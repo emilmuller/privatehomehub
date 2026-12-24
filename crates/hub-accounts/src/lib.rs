@@ -4,6 +4,7 @@
 //! for. So neither the AI nor a restore point can point somebody's account at something it was not meant for.
 
 mod services;
+mod typed;
 mod web;
 
 use std::{
@@ -20,7 +21,8 @@ use serde_json::Value;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub use services::{OTHER, places_for_calendars, servers_for_mail};
+pub use services::{OTHER, places_for_calendars, servers_for_mail, service_for_mail};
+pub use typed::{typed_name, typed_passwords};
 
 /// What an account is wanted for. Many services have a way of their own for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,7 +160,7 @@ impl Accounts {
             Login::Tokens(tokens) => format!("Bearer {}", *self.access(account, tokens).await?),
         };
         let mut key = HeaderValue::from_str(&Zeroizing::new(text))
-            .map_err(|_| Error::SignIn("The hub has to sign in there again".into()))?;
+            .map_err(|_| Error::SignIn("The hub needs to sign in to this account again".into()))?;
         key.set_sensitive(true);
         Ok(key)
     }

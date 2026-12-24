@@ -21,7 +21,7 @@ pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     let files = &work.account.hub.files;
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
-        WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Somebody here is not at home here".into())),
+        WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Someone here is not at home here".into())),
         WorksFor::Chat(_) | WorksFor::Home => files.viewer_of_the_home().await?,
     })
 }
@@ -96,7 +96,7 @@ impl Job for ReadDocument {
         let mut text = format!("# {}, {count} pages, {characters} characters\n", about(&read.file, &zone));
         let asks_for_a_part = input.page.is_some() || input.line.is_some() || input.pages.is_some();
         if characters == 0 {
-            text += "\nNothing is written in it that could be read.\n";
+            text += "\nIt contains no readable text.\n";
         } else if let Some(words) = &input.find {
             text += &places(pages, words);
         } else if asks_for_a_part {

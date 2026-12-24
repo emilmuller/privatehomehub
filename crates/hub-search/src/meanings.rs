@@ -3,6 +3,11 @@
 //! Each number takes a byte in the file, and only its sign is kept in memory. The signs of a hundred thousand pieces fit
 //! into 5 MB and are compared in about a millisecond, which is enough to know what is worth a closer look.
 
+use std::{
+    collections::HashSet,
+    hash::{BuildHasherDefault, Hasher},
+};
+
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction};
 
 use crate::Result;
@@ -34,6 +39,28 @@ const MODELS: TableDefinition<u32, &str> = TableDefinition::new("models");
 
 /// Where a text stands in the list, and which one it is.
 pub type Place = (u64, u64);
+
+/// Many texts by their numbers. These come from a good hash already, and there can be a million of them.
+pub type Texts = HashSet<u64, BuildHasherDefault<AsItIs>>;
+
+#[derive(Default)]
+pub struct AsItIs(u64);
+
+impl Hasher for AsItIs {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, number: u64) {
+        self.0 = number;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 type Done<T = ()> = Result<T, redb::Error>;
 

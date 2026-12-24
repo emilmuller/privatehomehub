@@ -15,7 +15,8 @@ pub use release::{Release, Sealed};
 pub use semver::Version;
 pub use source::{RELEASE_FILE, Source, save};
 
-/// The version of this program. The machine that builds a release says which one it is.
+/// The version of this program. The computer that builds a release sets it. Every release is newer than what somebody
+/// builds from source, so its installer can replace that.
 pub const VERSION: &str = match option_env!("HOMEHUB_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
@@ -31,10 +32,14 @@ pub const RELEASES: &str = match option_env!("HOMEHUB_RELEASES") {
 };
 
 /// Fingerprints of the keys that may sign a release. There can be two for a while, so that one can follow the other.
-/// Whoever builds a hub of their own and wants to sign its releases sets `HOMEHUB_RELEASE_KEY`.
-const TRUSTED: &[&str] = match option_env!("HOMEHUB_RELEASE_KEY") {
-    Some(key) => &[key],
-    None => &[],
+/// Anyone who signs releases of their own sets `HOMEHUB_RELEASE_KEY`.
+///
+/// A program without a version of its own was built from source. It can't tell whether a release is older than itself, so
+/// it accepts none.
+const TRUSTED: &[&str] = match (option_env!("HOMEHUB_VERSION"), option_env!("HOMEHUB_RELEASE_KEY")) {
+    (None, _) => &[],
+    (_, Some(key)) => &[key],
+    (_, None) => &["1a9c3626f2686449bf6e265e0bc22aa5dc3cc1c7a10a066ca2d43ea754764b3a"],
 };
 
 /// Whether this program accepts releases at all.
@@ -54,7 +59,7 @@ pub fn version() -> Version {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("this version is not signed by the people who make Private Home Hub")]
+    #[error("this version isn't signed by the makers of Private Home Hub")]
     NotGenuine,
     #[error("the download is damaged")]
     Damaged,
@@ -62,9 +67,9 @@ pub enum Error {
     NothingForThisSystem,
     #[error("there is no version here yet")]
     Nothing,
-    #[error("the release key is not right")]
+    #[error("the release key is incorrect")]
     Key,
-    #[error("new versions cannot be downloaded: {0}")]
+    #[error("updates can't be downloaded: {0}")]
     Web(#[from] reqwest::Error),
     #[error(transparent)]
     Disk(#[from] std::io::Error),

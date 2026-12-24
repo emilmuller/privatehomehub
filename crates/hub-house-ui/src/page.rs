@@ -18,7 +18,7 @@ use hub_ui::{
 };
 
 use crate::{
-    PLUGINS, controls,
+    HOUSE, PLUGINS, controls,
     notes::{Note, Weight, notes, warmth},
     state::{House, act},
     tile::{Tiles, menu},
@@ -131,7 +131,7 @@ impl HousePage {
                 cx.notify();
             }))
         });
-        let content = div().size_full().flex().flex_col().child(side_title("House", div(), window, cx)).child(
+        let content = div().size_full().flex().flex_col().child(side_title(HOUSE.name, div(), window, cx)).child(
             div()
                 .id("house-rooms")
                 .flex()
@@ -164,13 +164,14 @@ impl HousePage {
             .collect();
         // In the room itself, it says so at the top.
         let off = (!lamps.is_empty() && !is_alone).then(|| {
-            Button::new(SharedString::from(format!("{key} off")), "Lights off").kind(Kind::Subtle).on_click(
-                move |_, window, cx| {
+            Button::new(SharedString::from(format!("{key} off")), "Turn off lights")
+                .icon(Icon::Power)
+                .kind(Kind::Subtle)
+                .on_click(move |_, window, cx| {
                     for lamp in &lamps {
                         act(lamp, hub_client::protocol::house::Command::new("off"), window, cx);
                     }
-                },
-            )
+                })
         });
         // Names often tell where something is, and nobody likes to sort eighty devices.
         let sorts = (room.name.is_none() && room.tiles.len() >= MANY).then(|| {
@@ -191,7 +192,6 @@ impl HousePage {
                     .id(SharedString::from(format!("{key} name")))
                     .role(gpui_kit::Role::Link)
                     .min_w_0()
-                    .cursor_pointer()
                     .hover(|this| this.opacity(0.75))
                     .on_click(cx.listener(move |this, _, _, cx| this.go(Some(to.clone()), cx)))
                     .child(name)
@@ -278,7 +278,6 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .pl(px(10.))
             .pr(px(13.))
             .rounded_full()
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .when(!device.reachable, |this| this.opacity(0.55))
             .on_click(move |_: &ClickEvent, window, cx| controls::open(&of, window, cx))
@@ -356,7 +355,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             })
             // One thing leads to what it can do. Several are on the page anyway.
             .when_some(first.filter(|_| note.devices.len() == 1), |this, device| {
-                this.cursor_pointer().on_click(move |_, window, cx| controls::open(&device, window, cx))
+                this.on_click(move |_, window, cx| controls::open(&device, window, cx))
             })
             .child(note.icon.size(px(20.)).flex_none())
             .child(div().min_w_0().truncate().text_strong(&style).child(note.words))
@@ -405,10 +404,10 @@ impl Render for HousePage {
                 _ => progress_ring("loading", px(28.), cx).into_any_element(),
             };
             let shown = div().size_full().flex().justify_center().p(px(28.)).child(shown);
-            return screen(Toolbar::new("House"), shown, cx).into_any_element();
+            return screen(Toolbar::new(HOUSE.name), shown, cx).into_any_element();
         };
         if all.is_empty() {
-            return screen(Toolbar::new("House"), nothing(cx), cx).into_any_element();
+            return screen(Toolbar::new(HOUSE.name), nothing(cx), cx).into_any_element();
         }
         let hidden = all.iter().filter(|device| device.hidden).count();
         let rooms = rooms(&all, self.with_hidden);
@@ -471,7 +470,10 @@ impl Render for HousePage {
                     .max_w(px(WIDEST))
                     .mx_auto()
                     .child(smooth("known").in_gap(px(26.)).children(known))
-                    .children(scenes)
+                    .children(scenes.map(|scenes| {
+                        let heading = div().text_subtitle(&cx.style()).child("Scenes");
+                        div().flex().flex_col().gap(px(10.)).child(heading).child(scenes)
+                    }))
                     .children(sections),
             );
         let list = self.list(&rooms, hidden, window, cx);

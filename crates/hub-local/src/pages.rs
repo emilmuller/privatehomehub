@@ -155,13 +155,13 @@ impl Pages {
             Some(_) => self.tab(conversation).await?,
             None => {
                 let tab = self.browsers().current(conversation).await;
-                tab.ok_or("No page is open. Say with `open` which one you want")?
+                tab.ok_or("No page is open. Use `open` to choose one")?
             }
         };
         let mut tab = tab.lock().await;
         tab.set_reach(self.reach(conversation, freedom));
         if let Some(device) = input.device {
-            tab.view().set_size(size(device));
+            tab.resize(size(device)).await.map_err(wrong)?;
         }
         if let Some(address) = &address {
             // What is shown should not have to wait for what is still loading.
@@ -177,20 +177,20 @@ impl Pages {
         let number = part.unwrap_or(1).max(1);
         let parts = seen.text.chars().count().div_ceil(PART).max(1);
         if number > parts {
-            return Err(format!("The page has only {parts} parts"));
+            return Err(format!("The page only has {parts} parts"));
         }
         let text: String = seen.text.chars().skip((number - 1) * PART).take(PART).collect();
         let is_from_here = self.sites.folder(&seen.address).is_some();
         let place = self.name(&seen.address) + if is_from_here { ", from the folder" } else { "" };
         let mut lines = vec![];
-        lines.extend(problem.as_ref().map(|problem| format!("{problem}\nThis is how the page looks now:\n")));
+        lines.extend(problem.as_ref().map(|problem| format!("{problem}\nThe page now looks like this:\n")));
         lines.push(format!("{}\n{place}", if seen.title.is_empty() { "(no title)" } else { &seen.title }));
         lines.extend(seen.notes.iter().map(|note| format!("({note})")));
         if !seen.console.is_empty() {
             lines.push(format!("\nIn the console since you last looked:\n{}", seen.console.join("\n")));
         }
         lines.push(if parts > 1 { format!("\n[Part {number} of {parts}]") } else { String::new() });
-        lines.push(if text.is_empty() { "There are no words on the page.".into() } else { text });
+        lines.push(if text.is_empty() { "The page has no text.".into() } else { text });
         let width = tab.view().size().width;
         let picture = tab.picture().await.map_err(|error| error.to_string()).and_then(|taken| {
             pictures::of_a_page(&taken, width).inspect_err(|error| tracing::warn!("A page cannot be shown: {error}"))

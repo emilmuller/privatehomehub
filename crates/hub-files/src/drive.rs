@@ -370,7 +370,7 @@ impl Drive {
         let name = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
         match self.find(&path.parent()).await? {
             Place::Folder(folder, _) => Ok((folder, name)),
-            Place::Top => Err(FilesError::NotAllowed("There is no room for more here")),
+            Place::Top => Err(FilesError::NotAllowed("There isn't enough space here")),
             _ => Err(FilesError::NotFound),
         }
     }
@@ -384,7 +384,7 @@ impl Drive {
         let is_photo = !is_folder && matches!(hub_media::kind("", name).0, FileKind::Photo | FileKind::Video);
         match folder.inside {
             Inside::Photos | Inside::Month(_) if !is_photo => {
-                Err(FilesError::NotAllowed("Only photos and videos go here"))
+                Err(FilesError::NotAllowed("Only photos and videos can be added here"))
             }
             _ => Ok(()),
         }
@@ -405,7 +405,7 @@ impl Drive {
             Err(error) => return Err(error),
         };
         if options.create_new && old.is_some() {
-            return Err(FilesError::BadRequest("It exists already".into()));
+            return Err(FilesError::BadRequest("It already exists".into()));
         }
         let to = self.destination(folder);
         let new = NewUpload {
@@ -453,7 +453,7 @@ impl Drive {
         match self.find(path).await? {
             Place::File(item) => Ok(item.id),
             Place::Folder(Folder { inside: Inside::Folder(id), .. }, _) => Ok(id),
-            _ => Err(FilesError::NotAllowed("This always stays where it is")),
+            _ => Err(FilesError::NotAllowed("This folder can't be changed")),
         }
     }
 
@@ -470,7 +470,7 @@ impl Drive {
         let source = self.find(from).await?;
         if let Place::Clutter(old_folder, old_name, clutter) = source {
             if !is_clutter(&name) {
-                return Err(FilesError::NotAllowed("This is only remembered and cannot become a file"));
+                return Err(FilesError::NotAllowed("This is only a placeholder and can't become a file"));
             }
             let mut all = self.files.0.drive.clutter();
             all.remove(&(old_folder, old_name));
@@ -499,7 +499,8 @@ impl Drive {
             keep_version(&mut tx, old.id, blob_id(blob)?).await?;
             sqlx::query(
                 "update items old set blob = new.blob, width = new.width, height = new.height, seconds = new.seconds,
-                     taken_at = case when old.kind in ('photo', 'video') then old.taken_at else new.taken_at end
+                     taken_at = case when old.kind in ('photo', 'video') then old.taken_at else new.taken_at end,
+                     edited_at = case when old.kind in ('photo', 'video') then now() else new.taken_at end
                  from items new where old.id = $1 and new.id = $2",
             )
             .bind(old.id)
@@ -539,12 +540,16 @@ impl Drive {
 
     async fn set_modified(&self, path: &DavPath, time: SystemTime) -> Result<()> {
         let Place::File(item) = self.find(path).await? else { return Ok(()) };
-        let time = Timestamp::try_from(time).map_err(|_| FilesError::BadRequest("There is no such time".into()))?;
+        let time = Timestamp::try_from(time).map_err(|_| FilesError::BadRequest("This time is invalid".into()))?;
         // For a photo it only counts if the camera did not write down when it was taken, which shows as the moment it
         // arrived.
         sqlx::query(
-            "update items set taken_at = $2 where id = $1
-               and (kind = 'file' or taken_at between added_at - interval '1 minute' and added_at + interval '1 minute')",
+            "update items i set taken_at = case when is_unknown then $2 else taken_at end,
+                 edited_at = case when edited_at is not null then $2 end
+             from (select id, kind = 'file' or taken_at between added_at - interval '1 minute'
+                                                            and added_at + interval '1 minute' as is_unknown
+                   from items where id = $1) o
+             where i.id = o.id and (is_unknown or edited_at is not null)",
         )
         .bind(item.id)
         .bind(time.to_sqlx())
@@ -783,13 +788,13 @@ impl About {
     }
 
     fn item(item: &Item) -> Self {
-        let (taken, added) = (moment(item.taken_at.to_jiff()), moment(item.added_at.to_jiff()));
+        let modified = item.edited_at.unwrap_or(item.taken_at);
         let version = item.blob.as_ref().map(|blob| blob.iter().take(16).map(|b| format!("{b:02x}")).collect());
         Self {
             folder: item.kind == "folder",
             len: item.len.unwrap_or_default() as u64,
-            modified: taken,
-            created: added,
+            modified: moment(modified.to_jiff()),
+            created: moment(item.added_at.to_jiff()),
             version,
         }
     }

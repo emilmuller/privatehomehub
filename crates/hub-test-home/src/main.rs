@@ -63,10 +63,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn start() -> anyhow::Result<()> {
-    anyhow::ensure!(
-        cfg!(debug_assertions),
-        "The test home has a password everybody knows. It is for development only."
-    );
+    anyhow::ensure!(cfg!(debug_assertions), "The test home has a password everyone knows. It is for development only.");
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
         .with_target(false)
@@ -88,7 +85,7 @@ async fn start() -> anyhow::Result<()> {
     config.homes_only_here = true;
     let data = config.data()?;
     prepare(&data, fresh)?;
-    empty(&data.join("phones"), &[])?;
+    empty(&data.join("phones"), &["emma", "rose"])?;
 
     pretend_ai::start(config.listen).await?;
     if pretend_weather {

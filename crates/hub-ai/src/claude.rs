@@ -18,6 +18,8 @@ use crate::{
 
 /// From the first word to the last.
 const LONGEST_ANSWER: Duration = Duration::from_secs(60 * 60);
+/// Under this name, the library gives the input of a call that is no valid JSON.
+const NOT_JSON: &str = "INVALID_JSON";
 
 fn client(endpoint: &Endpoint) -> Result<anthropic::Client> {
     let mut client = anthropic::Client::builder()
@@ -97,6 +99,18 @@ fn finished(model: &Model, mut message: Value) -> Reply {
         Value::Array(content) => content,
         _ => vec![],
     };
+    // What was not finished when the answer became too long.
+    for block in message["incomplete_content"].as_array_mut().into_iter().flatten() {
+        match block["type"].as_str() {
+            Some("incomplete_text") => content.push(json!({ "type": "text", "text": block["text"].take() })),
+            Some("incomplete_tool_use") => {
+                let input = json!({ NOT_JSON: block["partial_json"].take() });
+                let (id, name) = (block["tool_use_id"].take(), block["name"].take());
+                content.push(json!({ "type": "tool_use", "id": id, "name": name, "input": input }));
+            }
+            _ => {}
+        }
+    }
     // When another Claude took over after a refusal, what the first one thought and wanted to do no longer counts.
     if let Some(takeover) = content.iter().rposition(|block| block["type"] == "fallback") {
         let mut position = 0;
@@ -119,7 +133,9 @@ fn finished(model: &Model, mut message: Value) -> Reply {
                 _ => parts.push(Part::Text { text: block["text"].as_str().unwrap_or_default().trim_start().into() }),
             },
             "tool_use" => {
-                parts.push(Part::Call(ToolCall { id: text("id"), name: text("name"), input: block["input"].clone() }));
+                let input = &block["input"];
+                let input = if input[NOT_JSON].is_string() { &input[NOT_JSON] } else { input };
+                parts.push(Part::Call(ToolCall { id: text("id"), name: text("name"), input: input.clone() }));
             }
             "server_tool_use" if block["name"] == "web_search" => {
                 let query = block["input"]["query"].as_str().unwrap_or("the web");
@@ -226,7 +242,7 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         request.known_tools().map(define).collect()
     };
     if model.web_search && features.adaptive {
-        let mut search = json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 8 });
+        let mut search = json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 4 });
         if model.name.starts_with("claude-haiku") {
             // Otherwise it writes programs that pick out what matters. For a model this cheap, reading all is faster.
             search["allowed_callers"] = json!(["direct"]);

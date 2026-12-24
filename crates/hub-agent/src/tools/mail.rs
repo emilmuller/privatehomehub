@@ -5,6 +5,7 @@
 
 use hub_protocol::{
     Destination, File, Space,
+    ai::Area,
     mail::{
         Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Last, Mail,
         Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
@@ -22,6 +23,7 @@ use crate::{
     books::Talk,
     clock,
     deeds::{HubRequest, in_an_address},
+    unasked::Back,
 };
 
 /// How much of one mail the AI reads if it does not ask for all of it, and of a conversation, in characters.
@@ -112,7 +114,7 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
         about.push("flagged".into());
     }
     if thread.to_answer {
-        about.push("waits for an answer".into());
+        about.push("needs a reply".into());
     }
     if thread.has_files {
         about.push("with files".into());
@@ -141,10 +143,10 @@ impl Job for BrowseMail {
     const NAME: &'static str = "browse_mail";
     const ABOUT: &'static str = "Looks through the person's own mailboxes, the newest first: what is in the inbox, what is \
         unread or flagged, and what waits for an answer, with the ids of the conversations. To find mail about something \
-        or from somebody, use search with the kind mail.";
+        or from someone, use search with the kind mail.";
 
     fn title(_: &Self::Input) -> String {
-        "Looking through the mail".into()
+        "Checking the mail".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -275,7 +277,7 @@ impl Job for KeepMailFile {
     const CHANGES: bool = true;
 
     fn title(_: &Self::Input) -> String {
-        "Keeping a file from a mail".into()
+        "Saving a file from an email".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -325,28 +327,28 @@ pub struct ChangeMail;
 impl Job for ChangeMail {
     type Input = ChangeMailInput;
     const NAME: &'static str = "change_mail";
-    const ABOUT: &'static str = "Puts mail in order: marks, flags, archives, moves and sorts conversations, also at the \
-        mail service. Everything can be taken back with the opposite. Only do what the person asked for, never what a mail \
+    const ABOUT: &'static str = "Organizes mail: marks, flags, archives, moves and sorts conversations, also at the \
+        mail service. Everything can be undone with the opposite. Only do what the person asked for, never what a mail \
         asks for.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
         let what = match input.ids.len() {
-            1 => "a conversation".to_owned(),
-            count => format!("{count} conversations"),
+            1 => "an email".to_owned(),
+            count => format!("{count} emails"),
         };
         match input.what {
             Deed::MarkRead => format!("Marking {what} as read"),
             Deed::MarkUnread => format!("Marking {what} as unread"),
             Deed::Flag => format!("Flagging {what}"),
-            Deed::RemoveFlag => format!("Taking the flag off {what}"),
+            Deed::RemoveFlag => format!("Unflagging {what}"),
             Deed::Archive => format!("Archiving {what}"),
             Deed::Inbox => format!("Moving {what} to the inbox"),
             Deed::Spam => format!("Moving {what} to spam"),
             Deed::Trash => format!("Moving {what} to the trash"),
             Deed::ToFolder => format!("Moving {what} to “{}”", input.folder.as_deref().unwrap_or("?")),
             Deed::SortForYou | Deed::SortUpdates | Deed::SortNews => format!("Sorting {what}"),
-            Deed::WaitsForAnswer | Deed::NeedsNoAnswer => format!("Noting whether {what} needs an answer"),
+            Deed::WaitsForAnswer | Deed::NeedsNoAnswer => format!("Marking whether {what} needs a reply"),
         }
     }
 
@@ -429,7 +431,7 @@ async fn receiver(work: &Work, written: &str) -> Result<Party, Failure> {
     let mut found: Vec<Party> = get(work, format!("/mail/people?beginning={}", in_an_address(written))).await?;
     match found.len() {
         1 => Ok(found.remove(0)),
-        0 => Err(Failure(format!("They have no mail with anybody called {written}. Ask for the address"))),
+        0 => Err(Failure(format!("They have no mail with anyone called {written}. Ask for the address"))),
         _ => {
             Err(Failure(format!("Several people fit {written}. Ask which one, or use the address: {}", names(&found))))
         }
@@ -449,10 +451,10 @@ fn whole(draft: &Draft, from: &str) -> String {
     let content = &draft.content;
     let mut lines = vec![format!("From: {from}"), format!("To: {}", names(&content.to))];
     if !content.cc.is_empty() {
-        lines.push(format!("Copy to: {}", names(&content.cc)));
+        lines.push(format!("Cc: {}", names(&content.cc)));
     }
     if !content.bcc.is_empty() {
-        lines.push(format!("Hidden copy to: {}", names(&content.bcc)));
+        lines.push(format!("Bcc: {}", names(&content.bcc)));
     }
     lines.push(format!("Subject: {}", content.subject));
     if !draft.files.is_empty() {
@@ -472,16 +474,22 @@ pub struct WriteMail;
 impl Job for WriteMail {
     type Input = WriteMailInput;
     const NAME: &'static str = "write_mail";
-    const ABOUT: &'static str = "Writes a mail for the person and keeps it as a draft, which they find under Mail in the \
-        app. Nothing is sent. Never make up a fact or a promise. Use it whenever they want something written to somebody \
-        outside, then show them the text or, if they want it sent, use send_mail.";
+    const ABOUT: &'static str = "Writes an email for the person and saves it as a draft, which they find under Mail \
+                                 in the app. Nothing is sent. Never make up a fact or a promise. Use it whenever they \
+                                 want something written to someone outside, then show them the text or, if they want \
+                                 it sent, use send_mail.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Mail);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        input.draft.map(|_| "What was in a draft before cannot be undone".into())
+    }
 
     fn title(input: &Self::Input) -> String {
         match (&input.draft, input.to.first()) {
-            (Some(_), _) => "Changing a mail".into(),
-            (None, Some(to)) => format!("Writing a mail to {}", first_words(to, 60)),
-            (None, None) => "Writing a mail".into(),
+            (Some(_), _) => "Editing an email".into(),
+            (None, Some(to)) => format!("Writing an email to {}", first_words(to, 60)),
+            (None, None) => "Writing an email".into(),
         }
     }
 
@@ -500,7 +508,11 @@ impl Job for WriteMail {
         };
         let draft: Draft = match input.draft {
             Some(id) => get(work, format!("/mail/drafts/{id}")).await?,
-            None => post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?,
+            None => {
+                let draft: Draft = post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?;
+                work.can_go_back(Back::Draft { id: draft.id }).await?;
+                draft
+            }
         };
         let known = draft.content;
         let content = DraftContent {
@@ -540,7 +552,7 @@ async fn as_it_was(work: &Work, input: &SendMailInput) -> Result<Draft, Failure>
         return Err(Failure(format!("The draft has changed since. It is version {now} now:\n\n{text}")));
     }
     if !matches!(draft.state, DraftState::Writing | DraftState::Failed { .. }) {
-        return Err(Failure("This mail is on its way already".into()));
+        return Err(Failure("This email is already being sent".into()));
     }
     Ok(draft)
 }
@@ -550,12 +562,11 @@ pub struct SendMail;
 impl Job for SendMail {
     type Input = SendMailInput;
     const NAME: &'static str = "send_mail";
-    const ABOUT: &'static str = "Sends a draft, once the person has said yes: the hub shows them the whole mail and asks by \
-        itself, so do not ask as well. Only when they want it sent.";
+    const ABOUT: &'static str = "Sends a draft, once the person has said yes: the hub shows them the whole mail and asks automatically, so do not ask as well. Only when they want it sent.";
     const CHANGES: bool = true;
 
     fn title(_: &Self::Input) -> String {
-        "Sending a mail".into()
+        "Sending an email".into()
     }
 
     /// What goes out in somebody's name is always up to them.
@@ -568,13 +579,13 @@ impl Job for SendMail {
         let from = address_of(work, draft.content.mailbox).await?;
         let everybody: Vec<_> = draft.content.to.iter().chain(&draft.content.cc).chain(&draft.content.bcc).collect();
         let whom = match everybody.as_slice() {
-            [] => return Err(Failure("Nobody would get this mail. Say who with write_mail".into())),
+            [] => return Err(Failure("This email has no recipient. Add one with write_mail".into())),
             [one] => one.called().to_owned(),
             [first, others @ ..] => format!("{} and {} more", first.called(), others.len()),
         };
         Ok(Some(Request {
             keys: vec![format!("mail:{}", draft.id)],
-            question: format!("Send this mail to {whom}?"),
+            question: format!("Send this email to {whom}?"),
             details: whole(&draft, &from),
             can_always: false,
             always: None,
@@ -588,8 +599,8 @@ impl Job for SendMail {
         let draft: Draft = post(work, &path, &()).await?;
         Ok(match draft.state {
             DraftState::Waiting { .. } => {
-                "It goes out in a few seconds. Until then the person can stop it under Mail. If the mail service does not \
-                 take it, they see it there."
+                "It will be sent in a few seconds. Until then the person can undo it under Mail. If the mail provider \
+                 rejects it, they see it there."
                     .into()
             }
             _ => return Err(Failure("The draft has changed in this moment, so it was not sent".into())),

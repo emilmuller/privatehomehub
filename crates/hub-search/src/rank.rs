@@ -23,7 +23,7 @@ use crate::{
     Hit, Hits, Key, Model, Part, Question, Result, Shelf, common, meanings,
     shelf::Card,
     shown::{LONG, SHORT, Text, Wanted, around},
-    words::{groups, words},
+    words::{groups, words, written},
 };
 
 /// What counts how much. The numbers come from trying them on questions whose answers are known.
@@ -373,7 +373,7 @@ fn by_words(shelf: &Shelf, reader: &Searcher, question: &Question, wanted: &[Wan
         any.push(term(fields.title, &word.word, 2.0 * whole));
         any.push(term(fields.words, &word.word, whole));
         // The groups of a long word together count as much as the word.
-        let groups = groups(&word.word);
+        let groups: Vec<String> = groups(&word.word).map(|group| written(group).collect()).collect();
         let each = whole / groups.len() as f32;
         any.extend(groups.iter().map(|group| term(fields.groups, group, each)));
         if word.is_open && word.word.chars().count() >= SHORTEST_BEGINNING {

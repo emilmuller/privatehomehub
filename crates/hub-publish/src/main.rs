@@ -1,8 +1,9 @@
 //! Makes a new version of Private Home Hub.
 //!
-//! The programs of each system are built on such a system and packed there with `pack`. Then somebody with the release
-//! key looks at them all together and signs them with `sign`. Without that, no hub and no app accepts them, whoever
-//! hands them out.
+//! The programs of each system are built on such a system and packed there with `pack`. `describe` writes down what is
+//! in all of the packages together, and somebody with the release key signs that with `sign`. Without it, no hub and no
+//! app accepts them, whoever hands them out. The description is a small file with the fingerprint of every package, so
+//! the packages and the key never have to be on the same computer.
 
 mod news;
 
@@ -18,6 +19,8 @@ use hub_release::{Fingerprint, Package, Part, Release, ReleaseKey, Sealed, TARGE
 use jiff::Timestamp;
 
 const RELEASE: &str = "release.json";
+/// What `describe` writes and `sign` reads.
+const UNSIGNED: &str = "unsigned.json";
 const ENDING: &str = ".tar.zst";
 
 #[derive(Parser)]
@@ -46,18 +49,22 @@ enum Command {
         #[arg(long)]
         to: PathBuf,
     },
-    /// Signs all packages in a folder as one version.
-    Sign {
+    /// Writes unsigned.json for all packages in a folder.
+    Describe {
         folder: PathBuf,
         #[arg(long)]
         version: Version,
-        /// What is new in each version, in words for the family.
+        /// The release notes of all versions.
         #[arg(long, default_value = "NEWS.md")]
         news: PathBuf,
+    },
+    /// Signs the unsigned.json in a folder and writes release.json. The packages can be somewhere else.
+    Sign {
+        folder: PathBuf,
         #[arg(long)]
         key: PathBuf,
     },
-    /// Looks at a signed version the way a hub does.
+    /// Checks a signed version and its packages the way a hub does.
     Check {
         folder: PathBuf,
         /// Who has to have signed it.
@@ -74,7 +81,8 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Pack { part, target, from, to } => pack(part, &target, &from, &to),
-        Command::Sign { folder, version, news, key } => sign(&folder, version, &news, &read_key(&key)?),
+        Command::Describe { folder, version, news } => describe(&folder, version, &news),
+        Command::Sign { folder, key } => sign(&folder, &read_key(&key)?),
         Command::Check { folder, fingerprint } => check(&folder, fingerprint),
     }
 }
@@ -87,11 +95,10 @@ fn new_key(file: &Path) -> anyhow::Result<()> {
     let key = Key::generate()?;
     let fingerprint = ReleaseKey::new(key.as_bytes())?.fingerprint();
     let text = format!(
-        "The release key of Private Home Hub\n\n{}\n\n\
-         Whoever has this key can put programs on the computer of everybody who uses this Private Home Hub. Keep it to\n\
-         yourself, and keep a second copy somewhere else, such as on paper or in a password manager. Without it, nobody\n\
-         can make new versions that the hubs out there accept.\n\n\
-         It is known by this fingerprint, which is not a secret:\n{fingerprint}\n",
+        "The release key of Private Home Hub\n\n{}\n\nAnyone with this key can install programs on the computers of \
+         everyone who uses this Private Home Hub. Keep it private,\nand store a second copy somewhere safe, such as \
+         on paper or in a password manager. Without it, nobody can publish\nupdates that existing hubs accept.\n\nIts \
+         fingerprint, which isn't secret:\n{fingerprint}\n",
         key.reveal().as_str()
     );
     // Never writes over a key, which could not be brought back.
@@ -99,7 +106,7 @@ fn new_key(file: &Path) -> anyhow::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut new = options.open(file).with_context(|| format!("{} could not be created", file.display()))?;
+    let mut new = options.open(file).with_context(|| format!("couldn't create {}", file.display()))?;
     std::io::Write::write_all(&mut new, text.as_bytes())?;
     new.sync_all()?;
     println!("{fingerprint}");
@@ -108,7 +115,7 @@ fn new_key(file: &Path) -> anyhow::Result<()> {
 
 /// Reads it from the file that `new-key` made, or from any other text with the key in a line of its own.
 fn read_key(file: &Path) -> anyhow::Result<ReleaseKey> {
-    let text = fs::read_to_string(file).with_context(|| format!("{} could not be read", file.display()))?;
+    let text = fs::read_to_string(file).with_context(|| format!("couldn't read {}", file.display()))?;
     let key = text.lines().find_map(|line| line.trim().parse::<Key>().ok()).context("there is no key in this file")?;
     Ok(ReleaseKey::new(key.as_bytes())?)
 }
@@ -141,9 +148,11 @@ fn read_package(path: &Path) -> anyhow::Result<Option<Package>> {
     Ok(Some(Package { part, target: target.into(), file: file.into(), size, fingerprint }))
 }
 
-fn sign(folder: &Path, version: Version, news: &Path, key: &ReleaseKey) -> anyhow::Result<()> {
+fn describe(folder: &Path, version: Version, news: &Path) -> anyhow::Result<()> {
+    let source: Version = env!("CARGO_PKG_VERSION").parse()?;
+    ensure!(version > source, "programs built from source have version {source}, so a release needs a higher one");
     let news = news::of(&version, &fs::read_to_string(news).with_context(|| format!("{}", news.display()))?);
-    ensure!(!news.is_empty(), "nothing says what is new in version {version}");
+    ensure!(!news.is_empty(), "the release notes for version {version} are missing");
     let mut packages = Vec::new();
     for file in fs::read_dir(folder)? {
         packages.extend(read_package(&file?.path())?);
@@ -151,21 +160,39 @@ fn sign(folder: &Path, version: Version, news: &Path, key: &ReleaseKey) -> anyho
     ensure!(!packages.is_empty(), "there are no packages in {}", folder.display());
     packages.sort_by(|a, b| a.file.cmp(&b.file));
     let release = Release { version, made: Timestamp::now(), news, packages };
-    fs::write(folder.join(RELEASE), serde_json::to_vec_pretty(&release.seal(key)?)?)?;
-    check(folder, key.fingerprint())
+    fs::write(folder.join(UNSIGNED), serde_json::to_vec_pretty(&release)?)?;
+    print(&release);
+    Ok(())
+}
+
+fn sign(folder: &Path, key: &ReleaseKey) -> anyhow::Result<()> {
+    let unsigned = folder.join(UNSIGNED);
+    let text = fs::read(&unsigned).with_context(|| format!("couldn't read {}", unsigned.display()))?;
+    let release: Release = serde_json::from_slice(&text)?;
+    let sealed = release.seal(key)?;
+    fs::write(folder.join(RELEASE), serde_json::to_vec_pretty(&sealed)?)?;
+    // What a hub will read, and not what was meant.
+    print(&sealed.open_from(&[key.fingerprint()])?);
+    Ok(())
 }
 
 fn check(folder: &Path, fingerprint: Fingerprint) -> anyhow::Result<()> {
     let sealed: Sealed = serde_json::from_slice(&fs::read(folder.join(RELEASE))?)?;
     let release = sealed.open_from(&[fingerprint])?;
-    println!("Version {} of {}", release.version, release.made);
-    release.news.iter().for_each(|line| println!("  {line}"));
     for package in &release.packages {
         let there = hub_release::fingerprint(&folder.join(&package.file))?;
         ensure!(there == (package.fingerprint.clone(), package.size), "{} is another file", package.file);
-        println!("{:>8.1} MB  {}", package.size as f64 / 1e6, package.file);
     }
+    print(&release);
     Ok(())
+}
+
+fn print(release: &Release) {
+    println!("Version {} of {}", release.version, release.made);
+    release.news.iter().for_each(|line| println!("  {line}"));
+    for package in &release.packages {
+        println!("{:>8.1} MB  {}  {}", package.size as f64 / 1e6, package.fingerprint, package.file);
+    }
 }
 
 #[cfg(test)]
@@ -193,7 +220,14 @@ mod tests {
         fs::write(out.join("PrivateHomeHubSetup.exe"), "").unwrap();
 
         let key = read_key(&key).unwrap();
-        sign(&out, Version::new(2, 0, 0), &news, &key).unwrap();
+        describe(&out, Version::new(2, 0, 0), &news).unwrap();
+        // The key is on a computer that has none of the packages.
+        let elsewhere = here.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::rename(out.join(UNSIGNED), elsewhere.join(UNSIGNED)).unwrap();
+        sign(&elsewhere, &key).unwrap();
+        fs::rename(elsewhere.join(RELEASE), out.join(RELEASE)).unwrap();
+        check(&out, key.fingerprint()).unwrap();
         let sealed: Sealed = serde_json::from_slice(&fs::read(out.join(RELEASE)).unwrap()).unwrap();
         let release = sealed.open_from(&[key.fingerprint()]).unwrap();
         assert_eq!(release.news, ["Snow on the first page", "Faster"]);
@@ -202,7 +236,8 @@ mod tests {
         hub_release::unpack(&out.join(&hub.file), &here.join("programs")).unwrap();
         assert_eq!(fs::read_dir(here.join("programs")).unwrap().count(), 5);
 
-        assert!(sign(&out, Version::new(3, 0, 0), &news, &key).is_err(), "nobody has said what is new");
+        assert!(describe(&out, Version::new(3, 0, 0), &news).is_err(), "nobody has said what is new");
+        assert!(describe(&out, Version::new(0, 1, 0), &news).is_err(), "programs from source would seem as new");
         fs::write(out.join(&hub.file), "something else").unwrap();
         assert!(check(&out, key.fingerprint()).is_err());
     }

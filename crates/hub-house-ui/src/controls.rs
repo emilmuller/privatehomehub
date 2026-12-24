@@ -106,7 +106,6 @@ fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
                 .border_2()
                 .border_color(if is_now { ring } else { gpui_kit::transparent_black() })
                 .p(px(2.))
-                .cursor_pointer()
                 .hover(|this| this.opacity(0.8))
                 .on_click(move |_, window, cx| act(&of, Command::to("color", name.clone()), window, cx))
                 .child(div().size_full().rounded_full().bg(rgb(color)))
@@ -129,7 +128,7 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
             .large()
             .on_click(move |_, window, cx| act(&of, step(&of, turns), window, cx))
     };
-    let (less, more) = (stepper("less", "minus", "Less", -1.), stepper("more", "add", "More", 1.));
+    let (less, more) = (stepper("less", "minus", "Decrease", -1.), stepper("more", "add", "Increase", 1.));
     let big = words::measure(target, unit);
     // The nearest step to wherever somebody points.
     let nearest = {
@@ -188,7 +187,7 @@ fn modes(device: &Device) -> Option<AnyElement> {
     let options = names.into_iter().map(Picked::from).collect();
     let label = match device.kind {
         DeviceKind::Media => "Source",
-        DeviceKind::Setting => "Position",
+        DeviceKind::Setting => "Option",
         _ => "Mode",
     };
     let choice = Choice::new("mode", options, now).label(label).placeholder("Choose").width(px(296.)).on_pick(pick);
@@ -210,7 +209,7 @@ fn deeds(device: &Device) -> Vec<Button> {
         button(device, "dock", "Return to dock", "home"),
         button(device, "lock", "Lock", "lock").filter(|_| device.is_on != Some(false)),
         button(device, "unlock", "Unlock", "unlock").filter(|_| device.is_on != Some(true)),
-        button(device, "disarm", "Turn off", "unlock").filter(|_| device.is_on != Some(false)),
+        button(device, "disarm", "Disarm", "unlock").filter(|_| device.is_on != Some(false)),
         button(device, "run", "Run", "play"),
     ];
     known.into_iter().flatten().collect()

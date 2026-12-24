@@ -134,12 +134,12 @@ impl Messages {
             let mut kept = self.kept();
             match kept.get(&(chat, share)) {
                 Some(known) if known.from != me => {
-                    return Err(MessagesError::bad("This is somebody else's"));
+                    return Err(MessagesError::bad("This belongs to someone else"));
                 }
                 Some(Kept { data: None, .. }) => return Err(MessagesError::NotFound),
                 Some(_) => {}
                 None if kept.values().filter(|kept| kept.from.address == me.address).count() >= MOST => {
-                    return Err(MessagesError::bad("Too many people know already where you are"));
+                    return Err(MessagesError::bad("You're already sharing your location with too many people"));
                 }
                 None => {}
             }

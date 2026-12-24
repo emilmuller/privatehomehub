@@ -39,10 +39,10 @@ mod tests {
         let who = |number: u128, name: &str| Who { id: Uuid::from_u128(number), name: name.into(), home: None };
         let all = [who(1, "Anna"), who(2, "Emil"), who(3, "Kari"), who(4, "Nils")];
         let me = Uuid::from_u128(2);
-        assert_eq!(lovers(&all[..1], me), "Anna loves it");
-        assert_eq!(lovers(&all[1..2], me), "You love it");
-        assert_eq!(lovers(&all[..3], me), "You, Anna and Kari love it");
-        assert_eq!(lovers(&all, me), "You, Anna and 2 others love it");
+        assert_eq!(lovers(&all[..1], me), "Anna likes this");
+        assert_eq!(lovers(&all[1..2], me), "You like this");
+        assert_eq!(lovers(&all[..3], me), "You, Anna and Kari like this");
+        assert_eq!(lovers(&all, me), "You, Anna and 2 others like this");
     }
 
     #[test]

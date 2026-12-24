@@ -108,12 +108,43 @@ async fn the_weather_is_asked_for_once_and_only_when_allowed() {
     assert!(shown.occurrences[0].location.starts_with("Snow, "), "{}", shown.occurrences[0].location);
     assert_eq!(asked.lock().unwrap().len(), 2);
     emil.allow_weather(false).await.unwrap();
-    assert!(emil.agenda(&request(at_home)).await.unwrap().problems[0].reason.contains("allow it"));
+    let told = emil.agenda(&request(at_home)).await.unwrap().problems.remove(0).reason;
+    assert!(told.contains("turn"), "{told}");
     emil.allow_weather(true).await.unwrap();
 
     // What is known survives a restart.
     let hub = hub.restart().await;
     assert_eq!(emil.forecast(None).await.unwrap().unwrap().made_at, forecast.made_at);
     assert_eq!(asked.lock().unwrap().len(), 2);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_night_sky_has_a_calendar_without_asking_anybody() {
+    let (address, asked) = pretend_yr().await;
+    let hub = TestHub::start_with(|config| config.weather_service = Some(address)).await;
+    let emil = owner(&hub).await;
+    let sky =
+        emil.calendars().await.unwrap().into_iter().find(|calendar| calendar.details.name == "Night sky").unwrap();
+    let request = AgendaRequest {
+        from: "2027-01-01".parse().unwrap(),
+        to: "2027-12-31".parse().unwrap(),
+        time_zone: "Europe/Oslo".into(),
+        calendars: vec![sky.id],
+    };
+    let without_home = emil.agenda(&request).await.unwrap();
+    assert!(without_home.occurrences.is_empty() && without_home.problems[0].reason.contains("location isn't set"));
+
+    let home = Location { address: "Storgata 12".into(), latitude: 59.913_9, longitude: 10.752_2, country: None };
+    emil.set_location(&home).await.unwrap();
+    let shown = emil.agenda(&request).await.unwrap();
+    assert!(shown.problems.is_empty(), "{:?}", shown.problems);
+    let find = |title: &str| shown.occurrences.iter().find(|shown| shown.title == title).expect(title);
+    let eclipse = find("Partial solar eclipse");
+    assert_eq!((eclipse.location.as_str(), &eclipse.look), ("Halfway up in the south-east around 11:13", &Look::Event));
+    assert!(eclipse.notes.contains("14%") && eclipse.sky.is_some() && !eclipse.busy);
+    assert_eq!(find("Jupiter at its brightest").look, Look::Mark);
+    assert!(find("Winter solstice").moment.is_some() && find("Winter solstice").sky.is_none());
+    assert!(asked.lock().unwrap().is_empty());
     hub.running.stop().await.unwrap();
 }

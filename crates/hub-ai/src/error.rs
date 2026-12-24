@@ -3,23 +3,23 @@ use std::time::Duration;
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     /// The provider or the way to it has a problem that usually passes.
-    #[error("the AI is not available right now: {message}")]
+    #[error("the AI isn't available right now: {message}")]
     Unavailable { message: String, retry_after: Option<Duration> },
     /// Nothing answers at the address of the provider, whichever model is asked.
-    #[error("nothing answers there: {0}")]
+    #[error("there is no response: {0}")]
     Unreachable(String),
     /// The account is empty, or its owner has set a limit with the provider that is reached.
-    #[error("the account with the AI provider has no credit left: {0}")]
+    #[error("the account with the AI provider is out of credit: {0}")]
     NoCredit(String),
     #[error("the conversation is too long for this model")]
     TooLong,
-    #[error("the AI provider did not accept the key: {0}")]
+    #[error("the AI provider rejected the API key: {0}")]
     NotAllowed(String),
     /// Repeating the request would fail again.
-    #[error("the AI provider did not accept the request: {0}")]
+    #[error("the AI provider rejected the request: {0}")]
     Rejected(String),
     /// Nothing here says this. It is for whoever counts what the answers cost.
-    #[error("this month's limit for the AI is used up")]
+    #[error("this month's AI budget is used up")]
     LimitReached,
 }
 

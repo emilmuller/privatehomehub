@@ -85,6 +85,7 @@ pub struct Section {
     pub opens: Option<fn(&Reference, &App) -> Option<Go>>,
     pub size: (f32, f32),
     pub tabbed: bool,
+    pub comes_back: bool,
     pub find: Option<Find>,
     pub create: Option<Create>,
     pub within: Option<Within>,
@@ -117,6 +118,7 @@ impl Section {
             opens: None,
             size: (1080., 740.),
             tabbed: false,
+            comes_back: false,
             find: None,
             create: None,
             within: None,
@@ -193,10 +195,26 @@ impl Section {
         self
     }
 
+    /// It opens with what somebody saw there last, see [`Thing::comes_back`].
+    pub const fn comes_back(mut self) -> Self {
+        self.comes_back = true;
+        self
+    }
+
     /// The whole section, for a window or a tab.
     pub fn thing(&self) -> Thing {
-        let thing = Thing::new(self.id, self.name, self.icon, self.size, self.open).whole();
-        if self.tabbed { thing.tabbed() } else { thing }
+        self.thing_at(self.id, self.open)
+    }
+
+    /// The same at a certain place in it. `key` is what the page says to [`now_showing`](crate::now_showing) there.
+    pub fn thing_at<V: Into<AnyView>>(
+        &self,
+        key: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) -> V + 'static,
+    ) -> Thing {
+        let thing = Thing::new(key, self.name, self.icon, self.size, open).whole();
+        let thing = if self.tabbed { thing.tabbed() } else { thing };
+        if self.comes_back { thing.comes_back() } else { thing }
     }
 
     /// What the search for everything finds in it, if the hub does not know about it. The hub finds all the rest itself.

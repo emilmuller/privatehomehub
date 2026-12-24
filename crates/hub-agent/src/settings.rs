@@ -5,7 +5,7 @@ use std::{
 };
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, HouseholdAutonomy};
 use hub_safe::{Safe, write_file};
 
 use crate::standins::Candidate;
@@ -84,8 +84,22 @@ impl Settings {
     /// The error says what a person has to correct.
     pub fn change(&self, mut new: AiSettings) -> Result<(), String> {
         new.providers = new.providers.into_iter().map(|provider| self.with_known_key(provider)).collect();
+        // Whoever changes the models may have opened the page before this was changed.
+        new.household = self.household();
+        self.set(new)
+    }
+
+    pub fn household(&self) -> HouseholdAutonomy {
+        self.get().household.clone()
+    }
+
+    pub fn set_household(&self, household: HouseholdAutonomy) -> Result<(), String> {
+        self.set(AiSettings { household, ..(*self.get()).clone() })
+    }
+
+    fn set(&self, new: AiSettings) -> Result<(), String> {
         check(&new)?;
-        self.write(&new).map_err(|error| format!("The settings could not be saved: {error}"))?;
+        self.write(&new).map_err(|error| format!("The settings couldn't be saved: {error}"))?;
         *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
         Ok(())
     }
@@ -267,29 +281,29 @@ fn check(settings: &AiSettings) -> Result<(), String> {
     let mut names = HashSet::new();
     for provider in &settings.providers {
         if provider.name.trim().is_empty() || !names.insert(&provider.name) {
-            return Err("Every provider needs a name of its own".into());
+            return Err("Each provider needs a unique name".into());
         }
         if let Some(address) = &provider.address
             && !reqwest::Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
         {
-            return Err(format!("{address} is not a web address"));
+            return Err(format!("{address} isn't a web address"));
         }
     }
     let known = |name: &String| names.contains(name);
     let mut models = HashSet::new();
     for model in &settings.models {
         if model.name.trim().is_empty() || !models.insert(&model.name) {
-            return Err("Every model needs a name of its own".into());
+            return Err("Each model needs a unique name".into());
         }
         if !known(&model.provider) {
-            return Err(format!("{} belongs to a provider that is not set up", model.name));
+            return Err(format!("{} belongs to a provider that isn't set up", model.name));
         }
         if model.context_window < SMALLEST_WINDOW {
-            return Err(format!("{} needs room for at least {SMALLEST_WINDOW} tokens to be useful", model.name));
+            return Err(format!("{} needs a context window of at least {SMALLEST_WINDOW} tokens", model.name));
         }
         if model.max_output < 1000 || model.max_output > model.context_window / 2 {
             return Err(format!(
-                "The longest answer of {} must be between 1000 tokens and half of its room",
+                "The maximum output of {} must be between 1000 tokens and half of its context window",
                 model.name
             ));
         }
@@ -297,14 +311,14 @@ fn check(settings: &AiSettings) -> Result<(), String> {
             .price
             .is_some_and(|price| [price.input, price.cached, price.output].iter().any(|dollars| *dollars < 0.))
         {
-            return Err(format!("The price of {} is below zero", model.name));
+            return Err(format!("The price of {} can't be negative", model.name));
         }
     }
     if settings.small_model.as_ref().is_some_and(|name| !models.contains(name)) {
-        return Err("The model for small jobs is not in the list".into());
+        return Err("The model for small tasks isn't in the list".into());
     }
     if settings.standins.iter().any(|name| !models.contains(name)) {
-        return Err("A model that steps in for others is not in the list".into());
+        return Err("A fallback model isn't in the list".into());
     }
     Ok(())
 }

@@ -51,6 +51,14 @@ oli on ovat sen se sina tai tama vai
 
 static WORDS: LazyLock<HashSet<&str>> = LazyLock::new(|| COMMON.split_whitespace().collect());
 
+/// They are all short.
+const LONGEST: usize = 9;
+
 pub fn is_common(word: &str) -> bool {
-    WORDS.contains(word)
+    word.len() <= LONGEST && WORDS.contains(word)
+}
+
+#[test]
+fn none_is_longer() {
+    assert_eq!(WORDS.iter().map(|word| word.len()).max(), Some(LONGEST));
 }

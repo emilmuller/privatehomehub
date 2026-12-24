@@ -22,7 +22,10 @@ pub const PATIENCE: Duration = Duration::from_secs(60);
 /// What went wrong with a server, in words for people.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Trouble {
-    /// Only the person can change that, by signing in again.
+    /// The server does not know this name with this password (any more).
+    #[error("The username or password is incorrect")]
+    Wrong,
+    /// Something else that only the person can change, and has to before the hub gets in.
     #[error("{0}")]
     SignIn(String),
     /// It may work later.
@@ -35,7 +38,7 @@ impl From<async_imap::error::Error> for Trouble {
         tracing::debug!("A mail server has a problem: {error}");
         Self::Later(match error {
             async_imap::error::Error::No(why) | async_imap::error::Error::Bad(why) => {
-                format!("The service says: {}", readable(&why))
+                format!("The server responded: {}", readable(&why))
             }
             _ => "The connection to the service was lost".into(),
         })
@@ -53,7 +56,38 @@ impl From<hub_accounts::Error> for Trouble {
 
 impl From<tokio::time::error::Elapsed> for Trouble {
     fn from(_: tokio::time::error::Elapsed) -> Self {
-        Self::Later("The service does not answer".into())
+        Self::Later("The server isn't responding".into())
+    }
+}
+
+/// Why a server does not let the hub in. Servers say it in their own words, and only some of them use the codes that there
+/// are for it (RFC 5530).
+fn refusal(host: &str, said: &str) -> Trouble {
+    let low = said.to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| low.contains(word));
+    if says(&["application-specific", "app password", "app-specific"]) {
+        Trouble::SignIn("This account needs an app password instead of the usual password".into())
+    } else if says(&["not enabled for imap", "imap access is disabled", "imap is disabled", "enable imap"]) {
+        Trouble::SignIn(
+            "IMAP is turned off for this account. Turn it on in the provider's mail settings, then try again".into(),
+        )
+    } else if says(&["web browser", "webalert", "web login"]) {
+        Trouble::SignIn(
+            "The provider wants to be sure that it's you. Sign in there once in your browser, then try again".into(),
+        )
+    } else if says(&["[unavailable]", "[inuse]", "[limit]", "[serverbug]", "too many", "temporar", "try again later"]) {
+        Trouble::Later(format!("{host} isn't letting anyone in right now. It says: {}", readable(said)))
+    } else if says(&[
+        "authenticationfailed",
+        "credential",
+        "password",
+        "authentication fail",
+        "login fail",
+        "invalid login",
+    ]) {
+        Trouble::Wrong
+    } else {
+        Trouble::SignIn(format!("{host} refused the sign-in. It says: {}", readable(said)))
     }
 }
 
@@ -173,33 +207,48 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + std::fmt::Debug> Wire for T {}
 pub type Line = Box<dyn Wire>;
 pub type Mailroom = Session<Line>;
 
+/// The address at a domain that can never exist (RFC 2606), so nobody has it for real.
+fn is_made_up(address: &str) -> bool {
+    address.rsplit(['.', '@']).next().is_some_and(|last| ["example", "test", "invalid"].contains(&last))
+}
+
 /// Opens connections to mail servers.
 #[derive(Clone)]
 pub struct Lines {
     tls: TlsConnector,
-    /// Only ever false in tests, whose servers are on the same computer and have no certificates.
-    only_public: bool,
+    /// Only to try things out: servers on this computer, without certificates, that have the mail of all made-up addresses.
+    /// Everybody else's mail is where it really is.
+    pretend: Option<Servers>,
 }
 
 impl Lines {
-    pub fn new(only_public: bool) -> anyhow::Result<Self> {
+    pub fn new(pretend: Option<Servers>) -> anyhow::Result<Self> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
             .with_platform_verifier()?
             .with_no_client_auth();
-        Ok(Self { tls: TlsConnector::from(Arc::new(config)), only_public })
+        Ok(Self { tls: TlsConnector::from(Arc::new(config)), pretend })
+    }
+
+    /// The servers that stand in for the ones of this address, if it is a made-up one.
+    pub fn pretend_for(&self, address: &str) -> Option<&Servers> {
+        self.pretend.as_ref().filter(|_| is_made_up(address))
+    }
+
+    fn is_pretend(&self, server: &Server) -> bool {
+        self.pretend.as_ref().is_some_and(|servers| [&servers.has, &servers.sends].contains(&server))
     }
 
     async fn dial(&self, server: &Server) -> Result<TcpStream, Trouble> {
         let cannot = |error: io::Error| {
             tracing::debug!("{} cannot be reached: {error}", server.host);
-            Trouble::Later(format!("{} cannot be reached right now", server.host))
+            Trouble::Later(format!("The hub can't reach {} right now", server.host))
         };
         let dial = async {
-            let addresses = match self.only_public {
-                true => hub_internet::find_public(&server.host, server.port).await?,
-                false => tokio::net::lookup_host((server.host.as_str(), server.port)).await?.collect(),
+            let addresses = match self.is_pretend(server) {
+                true => tokio::net::lookup_host((server.host.as_str(), server.port)).await?.collect(),
+                false => hub_internet::find_public(&server.host, server.port).await?,
             };
             TcpStream::connect(&*addresses).await
         };
@@ -227,7 +276,7 @@ impl Lines {
     async fn seal(&self, server: &Server, line: Line) -> Result<Line, Trouble> {
         let wrong = |error: &dyn std::fmt::Display| {
             tracing::info!("{} does not prove who it is: {error}", server.host);
-            Trouble::Later(format!("{} could not prove who it is, so the hub did not sign in", server.host))
+            Trouble::Later(format!("The identity of {} couldn't be verified, so the hub didn't sign in", server.host))
         };
         let name = ServerName::try_from(server.host.clone()).map_err(|error| wrong(&error))?;
         let sealed = tokio::time::timeout(PATIENCE, self.tls.connect(name, line)).await?;
@@ -239,7 +288,7 @@ impl Lines {
         let first = servers.login_for(address);
         match self.enter_as(&servers.has, &first, proof).await {
             // Apple knows some people only by the first half of their address.
-            Err(Trouble::SignIn(_)) if servers.has.host.ends_with(".me.com") && first.contains('@') => {
+            Err(Trouble::Wrong) if servers.has.host.ends_with(".me.com") && first.contains('@') => {
                 self.enter_as(&servers.has, first.split('@').next().unwrap_or_default(), proof).await
             }
             other => other,
@@ -248,7 +297,7 @@ impl Lines {
 
     async fn enter_as(&self, server: &Server, login: &str, proof: &Proof) -> Result<Mailroom, Trouble> {
         let line: Line = Box::new(self.dial(server).await?);
-        let line = if self.only_public { self.seal(server, line).await? } else { line };
+        let line = if self.is_pretend(server) { line } else { self.seal(server, line).await? };
         let mut client = Client::new(line);
         let enter = async {
             let greeting = client.read_response().await.map_err(async_imap::error::Error::from)?;
@@ -265,10 +314,7 @@ impl Lines {
         tokio::time::timeout(PATIENCE, enter).await?.map_err(|error| match error {
             async_imap::error::Error::No(why) | async_imap::error::Error::Bad(why) => {
                 tracing::info!("{} does not let the hub in: {}", server.host, readable(&why));
-                Trouble::SignIn(match why.to_lowercase().contains("application-specific") {
-                    true => "The usual password does not work for this. It needs one that is made for apps".into(),
-                    false => "The name or the password is not right".into(),
-                })
+                refusal(&server.host, &why)
             }
             other => other.into(),
         })
@@ -286,7 +332,8 @@ impl Lines {
         let server = &servers.sends;
         let line: Line = Box::new(self.dial(server).await?);
         // From the first byte on this port, and after a word on all others.
-        let is_sealed = self.only_public && server.port == SMTP_PORT;
+        let is_open = self.is_pretend(server);
+        let is_sealed = !is_open && server.port == SMTP_PORT;
         let line = if is_sealed { self.seal(server, line).await? } else { line };
         // A large mail over a slow line takes its time.
         let patience = Duration::from_secs(10 * 60);
@@ -299,7 +346,7 @@ impl Lines {
                 return Err(mail_send::Error::UnexpectedReply(greeting));
             }
             let mut can = client.ehlo(ME).await?;
-            if self.only_public && !is_sealed {
+            if !is_open && !is_sealed {
                 let answer = client.cmd(b"STARTTLS\r\n").await?;
                 if !answer.is_positive_completion() {
                     return Err(mail_send::Error::MissingStartTls);
@@ -330,11 +377,13 @@ impl Lines {
                     let why = answer.message;
                     // Outlook does this to new accounts.
                     Trouble::SignIn(match why.contains("SmtpClientAuthentication is disabled") {
-                        true => "Outlook does not let other programs send mail from this account yet".into(),
-                        false => "The service does not let the hub send mail from this account".into(),
+                        true => "Outlook doesn't allow other apps to send mail from this account yet".into(),
+                        false => "The provider doesn't allow the hub to send mail from this account".into(),
                     })
                 }
-                UnexpectedReply(answer) => Trouble::Later(format!("The service says: {}", readable(&answer.message))),
+                UnexpectedReply(answer) => {
+                    Trouble::Later(format!("The server responded: {}", readable(&answer.message)))
+                }
                 _ => Trouble::Later("The connection to the service was lost".into()),
             }
         })
@@ -389,6 +438,84 @@ mod tests {
         );
         assert_eq!(Server::read("127.0.0.1:1143", 993).unwrap().port, 1143);
         assert_eq!(Server::read("mail example", 993), None);
+    }
+
+    /// Signs in to a real mailbox and out again, without looking at any mail. For a person who wants to know what their
+    /// service says, with their address and a file that has the password:
+    ///
+    /// `HOMEHUB_TRY_MAIL=me@gmail.com HOMEHUB_TRY_MAIL_PASSWORD=file cargo test -p hub-mail --lib -- --ignored --nocapture real_mailbox`
+    #[tokio::test]
+    #[ignore = "needs a real mailbox"]
+    async fn gets_into_a_real_mailbox() {
+        let address = hub_accounts::typed_name(&std::env::var("HOMEHUB_TRY_MAIL").expect("the address"));
+        let file = std::env::var("HOMEHUB_TRY_MAIL_PASSWORD").expect("the path of a file with the password");
+        let typed = zeroize::Zeroizing::new(std::fs::read_to_string(file).expect("a file that can be read"));
+        let service = hub_accounts::service_for_mail(&address).expect("a service that the hub knows");
+        let (has, sends) = hub_accounts::servers_for_mail(service).expect("servers");
+        let servers = Servers {
+            has: Server::read(has, IMAP_PORT).unwrap(),
+            sends: Server::read(sends, SMTP_PORT).unwrap(),
+            login: None,
+        };
+        let lines = Lines::new(None).unwrap();
+        let mut is_in = false;
+        for password in hub_accounts::typed_passwords(&typed) {
+            // Only what it looks like. Nobody needs to see it.
+            let others = password.chars().filter(|c| !c.is_ascii_alphanumeric()).count();
+            let length = password.chars().count();
+            match lines.enter(&servers, &address, &Proof::Password(password)).await {
+                Ok(mut room) => {
+                    is_in = true;
+                    let _ = room.logout().await;
+                    println!("{} lets the hub in with {length} characters", servers.has.host);
+                    break;
+                }
+                Err(why) => println!("Not with {length} characters, {others} of them no letters or digits: {why}"),
+            }
+        }
+        assert!(is_in);
+    }
+
+    #[test]
+    fn a_made_up_address_never_leads_to_a_real_service() {
+        let pretend = Servers {
+            has: Server::read("127.0.0.1:1143", IMAP_PORT).unwrap(),
+            sends: Server::read("127.0.0.1:1587", SMTP_PORT).unwrap(),
+            login: None,
+        };
+        let lines = Lines::new(Some(pretend.clone())).unwrap();
+        assert_eq!(lines.pretend_for("bob@bergs.example"), Some(&pretend));
+        for real in ["me@gmail.com", "me@example.com", "example@post.org", "me"] {
+            assert_eq!(lines.pretend_for(real), None, "{real}");
+        }
+        // Whoever types the address of another program on this computer does not get there.
+        assert!(lines.is_pretend(&pretend.has) && !lines.is_pretend(&Server::read("127.0.0.1:22", 0).unwrap()));
+        assert_eq!(Lines::new(None).unwrap().pretend_for("bob@bergs.example"), None);
+    }
+
+    #[test]
+    fn why_a_server_does_not_let_the_hub_in() {
+        let why = |said: &str| refusal("imap.gmail.com", said);
+        // What Gmail, Outlook, Dovecot and others say.
+        for wrong in [
+            r#"code: None, info: Some("[AUTHENTICATIONFAILED] Invalid credentials (Failure)")"#,
+            r#"code: None, info: Some("LOGIN failed.")"#,
+            r#"code: None, info: Some("[AUTHENTICATIONFAILED] Authentication failed.")"#,
+        ] {
+            assert!(matches!(why(wrong), Trouble::Wrong), "{wrong}");
+        }
+        let app = why(
+            r#"code: Some(Alert), info: Some("Application-specific password required: https://support.google.com")"#,
+        );
+        assert!(matches!(&app, Trouble::SignIn(why) if why.contains("app password")), "{app}");
+        let browser = why(r#"code: None, info: Some("[WEBALERT https://accounts.google.com] Web login required.")"#);
+        assert!(matches!(&browser, Trouble::SignIn(why) if why.contains("browser")), "{browser}");
+        let off = why(r#"code: Some(Alert), info: Some("Your account is not enabled for IMAP use.")"#);
+        assert!(matches!(&off, Trouble::SignIn(why) if why.contains("IMAP")), "{off}");
+        let full = why(r#"code: Some(Alert), info: Some("Too many simultaneous connections. (Failure)")"#);
+        assert!(matches!(&full, Trouble::Later(why) if why.ends_with("Too many simultaneous connections. (Failure)")));
+        let other = why(r#"code: None, info: Some("The moon is in the way")"#);
+        assert!(matches!(&other, Trouble::SignIn(why) if why.ends_with("The moon is in the way")), "{other}");
     }
 
     #[test]

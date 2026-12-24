@@ -43,7 +43,7 @@ async fn album_of_a_trip(world: &mut World) -> anyhow::Result<()> {
     let (rome, _) = photos(world, Space::Household).await?;
     let answer = world.ask("Can you make an album of our trip to Rome?").await?;
     let albums = world.anna.albums().await?;
-    world.check_saw("makes one album that everybody has", albums.len() == 1, format!("{albums:?}"));
+    world.check_saw("makes one album that everyone has", albums.len() == 1, format!("{albums:?}"));
     let inside = match albums.first() {
         Some(album) => world.anna.album(album.id, 0).await?,
         None => Vec::new(),

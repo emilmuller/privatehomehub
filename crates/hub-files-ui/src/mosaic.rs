@@ -90,7 +90,6 @@ pub fn mosaic(
                 .id(("photo", at))
                 .role(Role::Button)
                 .aria_label(shot.in_words())
-                .cursor_pointer()
                 .on_click(move |_, window, cx| on_click(at, window, cx));
             cells.push(cell);
             index += 1;

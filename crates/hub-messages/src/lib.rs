@@ -28,7 +28,7 @@ use hub_guests::Guests;
 use hub_home::Home;
 use hub_homes::Homes;
 use hub_live::{Live, To};
-use hub_protocol::{HubKey, chats::*};
+use hub_protocol::{HubKey, chats::*, meet::Guest};
 use hub_vault::Vault;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,8 @@ struct Inner {
     calls: hub_relay::Calls,
     far_calls: calls::FarCalls,
     guests: Guests,
+    /// Who is at the door of other homes, as each of them said it last.
+    far_guests: Mutex<HashMap<Uuid, Vec<Guest>>>,
     /// The page that guests open, if it is not the usual one.
     guest_page: Option<String>,
     renewing_links: tokio::sync::Mutex<()>,
@@ -132,6 +134,7 @@ impl Messages {
             calls,
             far_calls: Default::default(),
             guests,
+            far_guests: Default::default(),
             guest_page: page,
             renewing_links: Default::default(),
             changed: Mutex::new(Some([changed_calls, changed_guests])),

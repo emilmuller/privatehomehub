@@ -25,15 +25,15 @@
             try {
                 return JSON.parse(answer.text);
             } catch {
-                throw new OutsideError('The answer cannot be understood');
+                throw new OutsideError('The response is invalid JSON');
             }
         };
         return answer;
     };
     const good = answer => {
         if (answer.ok) return answer.text.trim() ? answer.json() : null;
-        const known = { 401: 'The sign-in is not accepted', 403: 'This is not allowed there', 404: 'It is not there' };
-        throw new OutsideError(known[answer.status] ?? `It answered with an error (${answer.status})`);
+        const known = { 401: 'The sign-in was rejected', 403: 'Access denied', 404: 'Not found' };
+        throw new OutsideError(known[answer.status] ?? `The service returned an error (${answer.status})`);
     };
 
     const rows = list => [list].flat(Infinity).filter(Boolean);
@@ -81,7 +81,7 @@
         run(does) {
             try {
                 const done = does();
-                if (done instanceof Promise) throw new TypeError('Leave out async and await: everything here waits by itself');
+                if (done instanceof Promise) throw new TypeError('Leave out async and await: every call here already waits');
                 return json({ done });
             } catch (error) {
                 if (error instanceof Asks) return json({ asks: { setting: error.setting, why: error.message } });

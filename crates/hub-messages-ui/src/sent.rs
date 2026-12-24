@@ -128,7 +128,6 @@ impl Files {
                 .h(px(height))
                 .rounded(round)
                 .overflow_hidden()
-                .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if file.is_video() {
@@ -238,7 +237,6 @@ impl Files {
             .rounded(px(15.))
             .bg(ink.opacity(0.07))
             .hover(|this| this.bg(ink.opacity(0.12)))
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.open(&open, cx);
@@ -279,7 +277,6 @@ impl Files {
             .pb(px(8.))
             .text_caption(&style)
             .text_color(style.colors.critical)
-            .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.trouble = None;
                 cx.notify();

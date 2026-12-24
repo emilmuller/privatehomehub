@@ -7,10 +7,12 @@ mod apps;
 mod away;
 mod carers;
 mod codes;
+mod passkeys;
 mod pictures;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 pub use codes::Code;
+pub use passkeys::{FoundPasskey, NewPasskey};
 
 use hub_crypto::{
     away::AwayKey,
@@ -239,6 +241,8 @@ impl Vault {
             sqlx::query("delete from devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from known_devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from codes where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
+            // They lock an account key that is no more.
+            sqlx::query("delete from passkeys where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
             sqlx::query(
@@ -451,23 +455,31 @@ impl Vault {
 }
 
 async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
-    // Signing in again on the same device takes the place of the last time.
-    sqlx::query("delete from devices where user_id = $1 and key_thumbprint = $2")
-        .bind(user_id)
-        .bind(device.key.thumbprint().as_slice())
-        .execute(&mut **tx)
-        .await?;
     let token = new_secret();
-    sqlx::query(
-        "insert into devices (user_id, name, platform, key_thumbprint, token_hash) values ($1, $2, $3, $4, $5)",
+    // A device that signs in again stays the one it was, also in its chats, and the last time it signed in is over.
+    let known = sqlx::query(
+        "update devices set name = $3, platform = $4, token_hash = $5, signed_in_at = now(), last_seen_at = now()
+         where user_id = $1 and key_thumbprint = $2",
     )
     .bind(user_id)
+    .bind(device.key.thumbprint().as_slice())
     .bind(device.name)
     .bind(device.platform)
-    .bind(device.key.thumbprint().as_slice())
     .bind(hash_secret(&token).as_slice())
     .execute(&mut **tx)
     .await?;
+    if known.rows_affected() == 0 {
+        sqlx::query(
+            "insert into devices (user_id, name, platform, key_thumbprint, token_hash) values ($1, $2, $3, $4, $5)",
+        )
+        .bind(user_id)
+        .bind(device.name)
+        .bind(device.platform)
+        .bind(device.key.thumbprint().as_slice())
+        .bind(hash_secret(&token).as_slice())
+        .execute(&mut **tx)
+        .await?;
+    }
     if let Some(endpoint) = device.away {
         away::goes_by(tx, user_id, &device.key.thumbprint(), &endpoint).await?;
     }

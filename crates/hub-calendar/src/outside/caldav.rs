@@ -42,7 +42,7 @@ type Result<T> = std::result::Result<T, Trouble>;
 impl From<Problem> for Trouble {
     fn from(problem: Problem) -> Self {
         match problem {
-            Problem::Unreachable(_) => Self::Later("It cannot be reached right now".into()),
+            Problem::Unreachable(_) => Self::Later("It can't be reached right now".into()),
             other => Self::Refused(other.to_string()),
         }
     }
@@ -120,18 +120,18 @@ impl Client<'_> {
         let status = response.status();
         let refused = |what: &str| Err(Trouble::Refused(what.into()));
         match status {
-            StatusCode::UNAUTHORIZED => Err(Trouble::SignIn("The name or the password is not right".into())),
+            StatusCode::UNAUTHORIZED => Err(Trouble::SignIn("The username or password is incorrect".into())),
             StatusCode::NOT_FOUND | StatusCode::GONE => Err(Trouble::Gone),
             // Passed on, because it means something else for every question.
             StatusCode::FORBIDDEN | StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED => Ok(response),
             StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT => {
                 let wait = response.headers().get(RETRY_AFTER).and_then(|wait| wait.to_str().ok()).unwrap_or("a while");
                 tracing::debug!("A calendar service wants the hub to wait: {wait}");
-                Err(Trouble::Later("It has had enough of the hub for now".into()))
+                Err(Trouble::Later("The hub sent too many requests".into()))
             }
-            StatusCode::PAYLOAD_TOO_LARGE | StatusCode::INSUFFICIENT_STORAGE => refused("It has no room for this"),
+            StatusCode::PAYLOAD_TOO_LARGE | StatusCode::INSUFFICIENT_STORAGE => refused("There isn't enough space"),
             status if status.is_server_error() => Err(Trouble::Later(format!("It has a problem right now ({status})"))),
-            status if status.is_client_error() => Err(Trouble::Refused(format!("It does not take this ({status})"))),
+            status if status.is_client_error() => Err(Trouble::Refused(format!("It rejected the change ({status})"))),
             _ => Ok(response),
         }
     }
@@ -144,7 +144,7 @@ impl Client<'_> {
         match response.status() {
             StatusCode::MULTI_STATUS => {}
             StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
-                return Err(Trouble::Refused("It does not let the hub in here".into()));
+                return Err(Trouble::Refused("It denied access to the hub".into()));
             }
             _ => return Err(Trouble::Refused("There are no calendars at this address".into())),
         }
@@ -351,7 +351,7 @@ impl Client<'_> {
         match response.status() {
             StatusCode::PRECONDITION_FAILED => Ok(Written::TooLate),
             StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
-                Err(Trouble::Refused("It does not let the hub change this event".into()))
+                Err(Trouble::Refused("The hub has no permission to change this event".into()))
             }
             _ => {
                 let tag = response.headers().get(ETAG).and_then(|tag| tag.to_str().ok());
@@ -373,7 +373,7 @@ impl Client<'_> {
             Ok(response) => match response.status() {
                 StatusCode::PRECONDITION_FAILED => Ok(Written::TooLate),
                 StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
-                    Err(Trouble::Refused("It does not let the hub delete this event".into()))
+                    Err(Trouble::Refused("The hub has no permission to delete this event".into()))
                 }
                 _ => Ok(Written::Done(None)),
             },

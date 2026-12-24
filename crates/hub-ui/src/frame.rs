@@ -5,18 +5,20 @@
 //! screen(Toolbar::new("Files").right(new_folder), body)
 //! ```
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global,
-    MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px,
-    relative, size,
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight,
+    Global, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point,
+    px, relative, size,
 };
 
 use crate::{
     ActiveStyle, Icon, Platform, Sign, StyledText,
-    drawer::{self, list_folds},
+    button::OnClick,
+    drawer::{self, WhereButton, list_folds},
     logo,
     window::window_buttons,
 };
@@ -70,6 +72,7 @@ pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
 pub fn forget_window(window: WindowId, cx: &mut App) {
     cx.default_global::<Windows>().0.remove(&window);
     cx.default_global::<Corners>().0.remove(&window);
+    drawer::forget(window, cx);
 }
 
 /// What the button in the corner of the windows does. The app sets it.
@@ -135,6 +138,8 @@ pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
 const ROOM_FOR_ONE_LINE: f32 = 560.;
 /// About what the list takes that is beside an inner toolbar.
 const LIST: f32 = 280.;
+/// A list that hangs under its name is a little wider than most are beside a page.
+const LEAST_UNDER_NAME: f32 = 250.;
 
 /// The top of a page. It moves the window, and has the tools of the page and the buttons of the window in it.
 #[derive(IntoElement, Default)]
@@ -147,6 +152,8 @@ pub struct Toolbar {
     right: Vec<AnyElement>,
     bare: bool,
     inner: bool,
+    places: Option<SharedString>,
+    on_title: Option<(SharedString, OnClick)>,
 }
 
 impl Toolbar {
@@ -158,6 +165,16 @@ impl Toolbar {
     /// window shows the same.
     pub fn sign(mut self, sign: impl IntoElement) -> Self {
         self.sign = Some(sign.into_any_element());
+        self
+    }
+
+    /// The title opens more about what the page is about. `name` says what, for the pointer and for a screen reader.
+    pub fn on_title(
+        mut self,
+        name: impl Into<SharedString>,
+        listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_title = Some((name.into(), Rc::new(listener)));
         self
     }
 
@@ -185,9 +202,17 @@ impl Toolbar {
         self
     }
 
-    /// Beside a list that reaches up to the top of the window, with a [`side_title`] of its own.
+    /// Beside a list that reaches up to the top of the window, with a [`side_title`] of its own. In a narrow window the
+    /// title is a button that opens that list, unless there is a way back to it before the title.
     pub fn inner(mut self) -> Self {
         self.inner = true;
+        self
+    }
+
+    /// What the list beside it has in it, such as “Letters”. For a page without a title, or with one that says nothing
+    /// about the list: this is what the button is called then.
+    pub fn places(mut self, name: impl Into<SharedString>) -> Self {
+        self.places = Some(name.into());
         self
     }
 
@@ -203,17 +228,80 @@ impl RenderOnce for Toolbar {
         let style = cx.style();
         let c = &style.colors;
         let active = window.is_window_active();
-        // Its list is behind a button then, and nothing is left of it.
+        // Its list opens from the title then, and nothing is left of it.
         let folds = self.inner && list_folds(window, cx);
+        // Before a path it is there as well, and a title makes way for a button that leads back.
+        let (places, lead) = (self.places.filter(|_| folds), self.lead);
+        let is_place = folds && lead.is_none() && !self.title.is_empty();
+        let name = places.clone().or_else(|| is_place.then(|| self.title.clone())).filter(|_| lead.is_none());
+        let before = places.filter(|_| lead.is_some()).map(WhereButton);
+        let has_title = name.is_some() || !self.title.is_empty() || self.detail.is_some() || self.sign.is_some();
         let inner = self.inner && !folds;
         let edge = if inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
         let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
-        // Something else can be in its place, such as a path.
-        let has_title = !self.title.is_empty() || self.detail.is_some();
-        let is_stacked = self.detail.is_some() && room < px(ROOM_FOR_ONE_LINE);
+        let is_stacked = self.detail.is_some() && name.is_none() && room < px(ROOM_FOR_ONE_LINE);
         let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= px(0.));
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
+        // In a narrow window a name that opens the list needs all of the room.
+        let is_told = name.is_none() || room >= px(ROOM_FOR_ONE_LINE);
+        let detail = self.detail.filter(|_| is_told).map(|detail| {
+            div()
+                .min_w_0()
+                .truncate()
+                // These quieter words make room before the title does.
+                .map(|mut this| {
+                    this.style().flex_shrink = Some(1000.);
+                    this
+                })
+                .text_caption(&style)
+                .text_color(c.text_tertiary)
+                .child(detail)
+        });
+        // Without a title the quieter words are in the middle, not on its line.
+        let title = match name {
+            Some(name) => Some(WhereButton(name).into_any_element()),
+            None => Some(self.title).filter(|title| !title.is_empty()).map(|title| {
+                div()
+                    .text_subtitle(&style)
+                    .truncate()
+                    .when(!active, |this| this.text_color(c.text_secondary))
+                    .child(title)
+                    .into_any_element()
+            }),
+        };
+        let title = div()
+            .flex()
+            .min_w_0()
+            .map(|this| match is_stacked {
+                true => this.flex_col(),
+                false => this.items_baseline().gap(px(8.)),
+            })
+            .children(title)
+            .children(detail);
+        let title = match self.on_title {
+            Some((name, on_click)) => div()
+                .id("title")
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .occlude()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.))
+                .px(px(6.))
+                .py(px(3.))
+                .mx(px(-6.))
+                .rounded(style.metrics.control_radius)
+                .hover(|this| this.bg(c.subtle_hover))
+                .active(|this| this.bg(c.subtle_pressed))
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                .on_click(move |event, window, cx| on_click(event, window, cx))
+                .children(sign)
+                .child(title)
+                .into_any_element(),
+            None => div().flex().min_w_0().items_center().gap(px(6.)).children(sign).child(title).into_any_element(),
+        };
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
         div()
@@ -236,40 +324,10 @@ impl RenderOnce for Toolbar {
                     .pl(edge)
                     .pr(px(8.))
                     .children(menu)
-                    .children(sign)
-                    .children(folds.then(drawer::button))
-                    .children(self.lead)
-                    .children(has_title.then(|| {
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .pr(px(8.))
-                            .map(|this| match is_stacked {
-                                true => this.flex_col(),
-                                false => this.items_baseline().gap(px(8.)),
-                            })
-                            // Without a title the quieter words are in the middle, not on its line.
-                            .children(Some(self.title).filter(|title| !title.is_empty()).map(|title| {
-                                div()
-                                    .text_subtitle(&style)
-                                    .truncate()
-                                    .when(!active, |this| this.text_color(c.text_secondary))
-                                    .child(title)
-                            }))
-                            .children(self.detail.map(|detail| {
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    // These quieter words make room before the title does.
-                                    .map(|mut this| {
-                                        this.style().flex_shrink = Some(1000.);
-                                        this
-                                    })
-                                    .text_caption(&style)
-                                    .text_color(c.text_tertiary)
-                                    .child(detail)
-                            }))
-                    }))
+                    .children(before)
+                    .children(lead)
+                    // Something else can be in its place, such as a path.
+                    .children(has_title.then(|| div().flex().min_w_0().pr(px(8.)).child(title)))
                     .children(tools(self.left))
                     .child(div().flex_1())
                     .children(tools(self.right)),
@@ -368,6 +426,12 @@ fn edge(window: &Window, cx: &App) -> Pixels {
 /// The top of a list that reaches up to the top of the window. It moves the window like the rest of the title bar.
 pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, window: &Window, cx: &App) -> Div {
     let style = cx.style();
+    // The list hangs under its name then, which is on the title bar.
+    if list_folds(window, cx) {
+        let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title.into());
+        let title = title.text_color(style.colors.text_tertiary);
+        return div().flex().flex_none().items_center().h(px(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
+    }
     let menu = window_menu_button(window, cx).filter(|_| is_at_top(window, cx));
     div()
         .relative()
@@ -467,50 +531,70 @@ pub fn side_width(name: &'static str, usual: f32, cx: &App) -> f32 {
 }
 
 /// A list beside a page. People can drag its edge.
-pub fn side(name: &'static str, edge: Edge, usual: f32, content: impl IntoElement, cx: &App) -> impl IntoElement {
-    let style = cx.style();
-    let c = &style.colors;
-    let width = side_width(name, usual, cx);
-    let (least, most) = (usual * 0.7, usual * 1.9);
-    let handle = div()
-        .id(name)
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .w(px(7.))
-        .map(|this| if edge == Edge::Left { this.right(px(-3.)) } else { this.left(px(-3.)) })
-        .cursor(CursorStyle::ResizeLeftRight)
-        .occlude()
-        .child(div().h_full().w(px(1.)).mx(px(3.)))
-        .hover(|this| this.bg(c.accent.opacity(0.35)))
-        .on_drag(SideDrag(name), |_, _, _, cx| cx.new(|_| Empty))
-        .on_drag_move(move |event: &DragMoveEvent<SideDrag>, window, cx| {
-            if event.drag(cx).0 != name {
-                return;
-            }
-            // The handle stays under the pointer, so what counts is how far away from its middle that is.
-            let away = event.event.position.x - event.bounds.center().x;
-            let away = if edge == Edge::Left { away } else { -away };
-            let wanted = (side_width(name, usual, cx) + away.as_f32()).clamp(least, most);
-            cx.default_global::<Sides>().0.insert(name, wanted);
-            window.refresh();
-        })
-        .on_click(move |event, window, cx| {
-            if event.click_count() == 2 {
-                cx.default_global::<Sides>().0.insert(name, usual);
+pub fn side(name: &'static str, edge: Edge, usual: f32, content: impl IntoElement, _: &App) -> Side {
+    Side { name, edge, usual, content: content.into_any_element() }
+}
+
+#[derive(IntoElement)]
+pub struct Side {
+    name: &'static str,
+    edge: Edge,
+    usual: f32,
+    content: AnyElement,
+}
+
+impl RenderOnce for Side {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { name, edge, usual, content } = self;
+        let style = cx.style();
+        let c = &style.colors;
+        let width = side_width(name, usual, cx);
+        let (least, most) = (usual * 0.7, usual * 1.9);
+        // It hangs under its name then, as high as what is in it, see `with_list`.
+        if edge == Edge::Left && list_folds(window, cx) {
+            let width = px(width.max(LEAST_UNDER_NAME));
+            return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
+        }
+        let handle = div()
+            .id(name)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(7.))
+            .map(|this| if edge == Edge::Left { this.right(px(-3.)) } else { this.left(px(-3.)) })
+            .cursor(CursorStyle::ResizeLeftRight)
+            .occlude()
+            .child(div().h_full().w(px(1.)).mx(px(3.)))
+            .hover(|this| this.bg(c.accent.opacity(0.35)))
+            .on_drag(SideDrag(name), |_, _, _, cx| cx.new(|_| Empty))
+            .on_drag_move(move |event: &DragMoveEvent<SideDrag>, window, cx| {
+                if event.drag(cx).0 != name {
+                    return;
+                }
+                // The handle stays under the pointer, so what counts is how far away from its middle that is.
+                let away = event.event.position.x - event.bounds.center().x;
+                let away = if edge == Edge::Left { away } else { -away };
+                let wanted = (side_width(name, usual, cx) + away.as_f32()).clamp(least, most);
+                cx.default_global::<Sides>().0.insert(name, wanted);
                 window.refresh();
-            }
-        });
-    div()
-        .relative()
-        .flex_none()
-        .w(px(width))
-        .h_full()
-        .bg(c.side)
-        .border_color(c.divider)
-        .map(|this| if edge == Edge::Left { this.border_r_1() } else { this.border_l_1() })
-        .child(content)
-        .child(handle)
+            })
+            .on_click(move |event, window, cx| {
+                if event.click_count() == 2 {
+                    cx.default_global::<Sides>().0.insert(name, usual);
+                    window.refresh();
+                }
+            });
+        div()
+            .relative()
+            .flex_none()
+            .w(px(width))
+            .h_full()
+            .bg(c.side)
+            .border_color(c.divider)
+            .map(|this| if edge == Edge::Left { this.border_r_1() } else { this.border_l_1() })
+            .child(content)
+            .child(handle)
+    }
 }
 
 /// So that views can be shown while something is dragged.

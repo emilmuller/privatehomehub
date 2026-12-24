@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::{
     commands::keys,
     desk,
-    sections::{SECTIONS, places},
+    sections::{places, sections},
     window_menu,
 };
 
@@ -246,7 +246,7 @@ impl Finder {
         self.ask_hub(cx);
 
         let before = std::mem::take(&mut self.sections);
-        for section in SECTIONS.iter().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
+        for section in sections().filter(|section| self.filter == 0 && section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
             let hits = before.iter().find(|group| group.name == section.name).map(|group| group.hits.clone());
@@ -577,7 +577,7 @@ fn is_said_to_somebody(words: &str) -> bool {
 
 /// Every place to go and everything that can be made, whoever looks for it.
 fn known(cx: &mut App) -> Vec<Hit> {
-    let mine = || SECTIONS.iter().filter(|section| section.is_for_me(cx));
+    let mine = || sections().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
     known.push(Hit::new(Icon::Home, "Home", keys("Ctrl+1"), |_, cx| desk::show_home(cx)));
     let mut places = places(cx);

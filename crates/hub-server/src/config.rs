@@ -111,8 +111,9 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_SIGN_IN_SERVICE", global = true, hide = true, value_name = "URL")]
     pub sign_in_service: Option<String>,
 
-    /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for every mailbox, and without encryption. The first
-    /// one speaks IMAP and the second one SMTP.
+    /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for made-up addresses such as `me@post.example`, and
+    /// without encryption. The first one speaks IMAP and the second one SMTP. All other mailboxes are where they really
+    /// are.
     #[arg(long, env = "HOMEHUB_MAIL_SERVICE", global = true, hide = true, value_name = "SERVERS")]
     pub mail_service: Option<String>,
 

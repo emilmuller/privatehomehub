@@ -150,6 +150,8 @@ pub struct PretendDisk {
     pub power: Power,
     /// How many milliseconds it takes to remove a file. What else happens meanwhile matters.
     pub removal: AtomicU64,
+    /// Somebody moves something while the folders are being read: after how many of them, from where, and where to.
+    pub meanwhile: Mutex<Option<(usize, String, String)>>,
 }
 
 impl PretendDisk {
@@ -160,6 +162,7 @@ impl PretendDisk {
             source: Arc::new(source),
             power: Power::default(),
             removal: AtomicU64::default(),
+            meanwhile: Mutex::default(),
         }
     }
 
@@ -202,6 +205,20 @@ impl PretendDisk {
             thing.whole = true;
         }
         Ok((thing.content.clone().ok_or(io::ErrorKind::IsADirectory)?, version))
+    }
+
+    fn move_meanwhile(&self) {
+        let mut meanwhile = lock(&self.meanwhile);
+        match &mut *meanwhile {
+            None => {}
+            Some((folders @ 1.., ..)) => *folders -= 1,
+            Some((_, from, to)) => {
+                if lock(&self.things).find(to).is_err() {
+                    let _ = self.put(from, to);
+                }
+                *meanwhile = None;
+            }
+        }
     }
 
     /// Moves something, and replaces what is there if it is a file.
@@ -263,7 +280,7 @@ impl PretendDisk {
 }
 
 fn changed() -> io::Error {
-    io::Error::other("somebody changed it")
+    io::Error::other("someone changed it")
 }
 
 impl Disk for PretendDisk {
@@ -272,7 +289,13 @@ impl Disk for PretendDisk {
         things.find("").map(|_| things.made)
     }
 
+    fn find(&self, key: u64) -> io::Result<Option<String>> {
+        let things = lock(&self.things);
+        Ok(things.all.contains_key(&key).then(|| things.path(key)))
+    }
+
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
+        self.move_meanwhile();
         let things = lock(&self.things);
         let at = things.find(folder)?;
         let entry = |(key, thing): (&u64, &Thing)| Entry {
@@ -485,6 +508,7 @@ impl Shelves {
             size: content.map_or(0, |content| content.len() as u64),
             content: print.map(Print::bytes),
             taken_at: at,
+            edited_at: None,
             revision: self.next(),
         };
         self.items.insert(id, Kept { item, owner, trashed: false });

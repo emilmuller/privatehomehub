@@ -72,7 +72,9 @@ fn event(calendar: Uuid, title: &str, when: When, repeat: Option<Repeat>) -> Eve
 async fn agenda(session: &Session, from: Date, to: Date, calendars: &[Uuid]) -> Vec<Occurrence> {
     let request = AgendaRequest { from, to, time_zone: HOME.into(), calendars: calendars.to_vec() };
     let agenda = session.agenda(&request).await.unwrap();
-    assert_eq!(agenda.problems, []);
+    // The night sky depends on where the home is, which nobody has said here.
+    let problems: Vec<_> = agenda.problems.iter().filter(|it| !it.reason.contains("location isn't set")).collect();
+    assert!(problems.is_empty(), "{problems:?}");
     agenda.occurrences
 }
 
@@ -255,7 +257,7 @@ async fn calendars_that_fill_themselves() {
     let emirates = emil.add_calendar(&calendar("Dubai", Audience::Family, content(None))).await.unwrap().id;
     let shown = agenda(&emil, date(2031, 1, 1), date(2032, 1, 1), &[emirates]).await;
     let eid = shown.iter().find(|o| o.title == "Eid al-Fitr").unwrap();
-    assert!(eid.location.contains("عيد الفطر · Can be a day off"), "{}", eid.location);
+    assert!(eid.location.contains("عيد الفطر · May be a day off"), "{}", eid.location);
     assert!(emil.add_calendar(&calendar("Flags", Audience::Family, content(Some("flag-days")))).await.is_err());
 
     let content = CalendarContent::SpecialDays { days: vec!["full-moon".into(), "easter-sunday".into()] };
@@ -405,7 +407,7 @@ async fn follows_a_calendar_of_somebody_else() {
         }
     };
     assert!(refused("/page").await.contains("no calendar at this address"));
-    assert!(refused("/nothing").await.contains("nothing at this address"));
+    assert!(refused("/nothing").await.contains("no calendar at this address"));
 
     // Without a name it gets its own.
     let added = emil.add_calendar(&calendar("", Audience::Family, followed("/moved"))).await.unwrap();

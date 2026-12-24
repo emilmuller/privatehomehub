@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::chats::{CHATS, POSITIONS, SIGNALS, Writing};
+use crate::{
+    chats::{CHATS, POSITIONS, SIGNALS, Writing},
+    meet::GUESTS,
+};
 
 /// Something changed on the hub. Sent to every app the moment it happens.
 ///
@@ -25,7 +28,7 @@ impl Changed {
     /// writing. The hub cannot open any of it, so nothing that it works out has changed.
     pub fn is_sealed(&self) -> bool {
         let is_sealed = |topic: &String| {
-            [CHATS, SIGNALS, POSITIONS].contains(&topic.as_str()) || Writing::from_topic(topic).is_some()
+            [CHATS, SIGNALS, POSITIONS, GUESTS].contains(&topic.as_str()) || Writing::from_topic(topic).is_some()
         };
         self.topics.as_ref().is_some_and(|topics| topics.iter().all(is_sealed))
     }

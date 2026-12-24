@@ -47,8 +47,9 @@ pub(crate) struct Shown {
     pub front: watch::Sender<String>,
     pub size: watch::Sender<Size>,
     pub sights: broadcast::Sender<Sight>,
-    /// Held while a picture is taken: the browser goes back to the size it had before, and would forget a new one.
-    pub still: Mutex<()>,
+    /// The page that has its size already, and which one. Held while a picture is taken: the browser goes back to the
+    /// size it had before, and would forget a new one.
+    pub fitted: Mutex<Option<(String, Size)>>,
     /// Held while the page is filmed, because a page can only be filmed once at a time.
     pub filming: Mutex<()>,
     /// Counts who has come to look on, because everybody wants to begin with a whole picture.
@@ -58,14 +59,18 @@ pub(crate) struct Shown {
 impl Shown {
     /// Lets the page have the size that is wanted now, and returns it.
     pub async fn fit(&self, connection: &Connection, session: &str) -> Result<Size> {
-        let _still = self.still.lock().await;
+        let mut fitted = self.fitted.lock().await;
         let size = *self.size.borrow();
+        if fitted.as_ref().is_some_and(|(page, its)| page == session && *its == size) {
+            return Ok(size);
+        }
         // How many pixels of the screen there are for each one of the page was decided when the browser started, because
         // it only films in full sharpness then.
         let how = json!({
             "width": size.width, "height": size.height, "deviceScaleFactor": 0, "mobile": size.is_phone,
         });
         connection.call(Some(session), "Emulation.setDeviceMetricsOverride", how).await?;
+        *fitted = Some((session.into(), size));
         Ok(size)
     }
 }

@@ -7,6 +7,7 @@ use gpui_kit::{
     App, Bounds, Context, FontWeight, Hsla, Pixels, Role, SharedString, Subscription, WeakEntity, Window,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px, size,
 };
+use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
 use hub_ui::{
     ActiveStyle, Avatar, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, keep_on_top, remove_system_shadow,
@@ -89,7 +90,12 @@ impl Render for Ringing {
         let other = self.other.clone();
         let kind = if self.call.video { "Video call" } else { "Voice call" };
         // In a group, the name matters more. What kind of call it is, the picture in front says.
-        let words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let mut words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let mut name = other.name.clone();
+        let hides = reveals(cx) == Reveals::Nothing;
+        if hides {
+            (name, words) = ("Incoming call".into(), kind.to_owned());
+        }
         let sign = Icon::Named(if self.call.video { "video-call" } else { "call" }).size(px(14.)).plain();
         let id = self.call.id;
         let answer = |video: bool| {
@@ -106,7 +112,19 @@ impl Render for Ringing {
             .flex_none()
             .size(px(56.))
             .child(waves("who-calls", px(56.), GREEN, Duration::from_millis(2600)))
-            .child(div().relative().child(Avatar::new(other.name.clone()).of(other.person).size(px(56.))));
+            .child(div().relative().map(|this| {
+                match hides {
+                    true => this
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(56.))
+                        .rounded_full()
+                        .bg(GREEN)
+                        .child(Icon::Named("call").size(px(26.)).plain().text_color(gpui_kit::white())),
+                    false => this.child(Avatar::new(other.name).of(other.person).size(px(56.))),
+                }
+            }));
         div().size_full().p(FLOATING_SHADOW).font_family(style.text_font.clone()).child(
             div().relative().size_full().child(floating_sheet(radius)).child(
                 div()
@@ -130,7 +148,7 @@ impl Render for Ringing {
                                     .line_height(px(24.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c.text)
-                                    .child(other.name),
+                                    .child(name),
                             )
                             .child(
                                 div()
@@ -181,7 +199,6 @@ pub fn round(
         .justify_center()
         .size(width)
         .rounded_full()
-        .cursor_pointer()
         .bg(color)
         .hover(|this| this.bg(lighter))
         .active(|this| this.bg(darker))

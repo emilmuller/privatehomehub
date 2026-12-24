@@ -14,6 +14,7 @@ hub-dates.workspace = true
 hub-home.workspace = true
 hub-live.workspace = true
 hub-protocol.workspace = true
+hub-astronomy.workspace = true
 hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true

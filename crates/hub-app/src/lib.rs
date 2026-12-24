@@ -8,6 +8,7 @@
 //!   window that has it already. [`now_showing`] says that a page shows something else now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
+//! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
 //! - [`can_undo`] lets people take back what they did, and [`gone`] also says so.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
@@ -15,7 +16,8 @@
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
-//! - [`nudge`] gets somebody's attention, also when they are busy with something else.
+//! - [`nudge`] gets somebody's attention, also when they are busy with something else. Whatever comes up by itself asks
+//!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names.
@@ -36,6 +38,7 @@ mod news;
 mod nudge;
 mod online;
 pub mod open;
+mod own;
 mod place_search;
 mod reference;
 mod section;
@@ -55,8 +58,12 @@ pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, every_minute, on_any_change, on_change};
-pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
+pub use nudge::{
+    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
+    others_watch, reveals, take_back, tell_about, tells_about,
+};
 pub use online::{Online, follow, online, runtime};
+pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
 pub use section::{
@@ -142,7 +149,7 @@ pub fn test_account() -> Option<TestAccount> {
     Some(TestAccount { username: username.into(), password: password.into(), hub: hub.into() })
 }
 
-/// Where the app keeps its own files.
+/// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`].
 pub fn folder() -> Option<std::path::PathBuf> {
     match std::env::var_os("HOMEHUB_APP_DATA") {
         Some(folder) => Some(folder.into()),

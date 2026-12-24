@@ -234,7 +234,7 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
     };
     let title = match kind {
         "picture" | "video" if is_enclosed && !about.is_empty() => about,
-        "picture" => "Picture".into(),
+        "picture" => "Image".into(),
         "photo" if is_from_a_camera(&row.name) => "Photo".into(),
         "video" if is_from_a_camera(&row.name) => "Video".into(),
         _ => row.name,

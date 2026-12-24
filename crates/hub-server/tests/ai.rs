@@ -12,6 +12,7 @@ use std::{
 
 use axum::{Json, Router, extract::State, routing::post};
 use common::{TestHub, family, owner, refusal};
+use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
 use hub_client::{
     Ai, Chats, Error, Hub as FoundHub, Session,
@@ -19,10 +20,10 @@ use hub_client::{
     protocol::{
         KeepsOrder, Location, ProblemCode, Space,
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Computer,
-            Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, Freedom,
-            IdeaOutcome, Initiative, Instead, NOT_NOW, NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor,
-            computer::CommandState,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
+            AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
+            ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
+            NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor, computer::CommandState,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
@@ -44,6 +45,8 @@ struct Say {
     slowly: Option<Duration>,
     /// Answers with this error instead.
     error: Option<(u16, &'static str)>,
+    /// The answer becomes too long when this many signs of the last call are still missing.
+    missing: Option<usize>,
 }
 
 fn say(text: &str) -> Say {
@@ -171,11 +174,16 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         let id = format!("call_{}", Uuid::now_v7().simple());
         let mut add = |call: Value| chunks.push(json!({ "choices": [{ "delta": { "tool_calls": [call] } }] }));
         add(json!({ "index": index, "id": id, "function": { "name": name, "arguments": "" } }));
-        for bit in input.to_string().chars().collect::<Vec<_>>().chunks(20) {
+        let mut input: Vec<_> = input.to_string().chars().collect();
+        if index + 1 == say.calls.len() {
+            input.truncate(input.len() - say.missing.unwrap_or_default());
+        }
+        for bit in input.chunks(20) {
             add(json!({ "index": index, "function": { "arguments": bit.iter().collect::<String>() } }));
         }
     }
-    chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+    let reason = if say.missing.is_some() { "length" } else { "stop" };
+    chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
     chunks.push(json!({ "choices": [], "usage": { "prompt_tokens": 100, "completion_tokens": 10 } }));
     let pause = say.slowly;
     let events = futures::stream::iter(chunks.into_iter().enumerate()).then(move |(number, chunk)| async move {
@@ -185,6 +193,23 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default().data(chunk.to_string()))
     });
     axum::response::sse::Sse::new(events).into_response()
+}
+
+fn at(level: Autonomy) -> AutonomySettings {
+    AutonomySettings { level, asks: vec![] }
+}
+
+/// Lets the AI look around, and waits until it is through with what it found.
+async fn idea(ai: &Ai) -> Idea {
+    assert!(ai.look_around().await.unwrap().found);
+    for _ in 0..200 {
+        let idea = ai.ideas().await.unwrap().ideas[0].clone();
+        if idea.outcome.is_some() || idea.suggestion.as_ref().is_some_and(|suggestion| suggestion.call.is_some()) {
+            return idea;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nothing came of it: {:#?}", ai.ideas().await);
 }
 
 /// Waits until a condition holds, looking at the conversation again and again.
@@ -392,7 +417,7 @@ async fn another_model_steps_in_when_one_has_no_credit() {
         (1, Some("Outside"), Absence::NoCredit)
     );
     let told = async {
-        while ai.notifications().await.unwrap().iter().all(|told| !told.title.contains("Outside has no credit left")) {
+        while ai.notifications().await.unwrap().iter().all(|told| !told.title.contains("Outside is out of credit")) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     };
@@ -712,7 +737,8 @@ async fn it_works_on_its_own_and_with_helpers() {
 
     ai.say(id, "remind me here").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).pop().unwrap().0.contains("has passed"));
+    let said = results(&details).pop().unwrap().0;
+    assert!(said.contains("in the past"), "{said}");
 
     let id = new_chat(&ai).await;
     ai.say(id, "Use two helpers").await.unwrap();
@@ -794,7 +820,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
 
     // Nobody waits for anything or wants the AI to act by itself, so what the family does is not kept.
-    ai.set_initiative(Initiative::Never).await.unwrap();
+    ai.choose_autonomy(&at(Autonomy::OnlyWhenAsked)).await.unwrap();
     sqlx::raw_sql("delete from happenings").execute(&mut books).await.unwrap();
     day(&emil, Audience::Family, "Dentist").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -830,7 +856,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     assert!(details.entries.iter().any(|entry| {
         matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("New (event): Class trip") && text.contains("Tell them the day."))
     }));
-    assert!(!is_private(&mut books, id).await, "everybody could see it");
+    assert!(!is_private(&mut books, id).await, "everyone could see it");
     assert!(ai.schedules().await.unwrap()[0].is_over());
     assert_eq!(asked(&model, "surprise"), 0);
 
@@ -867,6 +893,8 @@ async fn it_suggests_something_that_nobody_asked_for() {
     })
     .await;
     let ai = emil.ai();
+    let nobody = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), ..HouseholdAutonomy::default() };
+    ai.choose_household_autonomy(&nobody).await.unwrap();
     let (before, _) = (new_chat(&ai).await, new_chat(&anna.ai()).await);
     let day = async |session: &Session, audience: Audience, title: &str| {
         session.add_event(&whole_day(session, audience, title).await).await.unwrap();
@@ -966,11 +994,144 @@ async fn it_suggests_something_that_nobody_asked_for() {
     assert_eq!(model.seen.lock().unwrap().len(), requests);
 
     // With nobody who wants anything, nothing is written down.
-    ai.set_initiative(Initiative::Never).await.unwrap();
+    ai.choose_autonomy(&at(Autonomy::OnlyWhenAsked)).await.unwrap();
     day(&emil, Audience::Family, "Garage opens").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!noted(&mut books).await.iter().any(|noted| noted.contains("Garage opens")));
     assert!(ai.conversation(before).await.unwrap().entries.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_does_by_itself_only_what_can_be_undone() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let steps = |seen: &Seen| {
+        seen.messages().iter().filter(|message| message["role"] == "tool").map(Seen::text).collect::<Vec<_>>()
+    };
+    let add = |database: &str, sql: &str| {
+        call("change_data", json!({ "database": database, "summary": "Adding the bags", "statements": [sql] }))
+    };
+    const BAGS: &str = "insert into entities (kind, name) values ('thing', 'Bags for the plastic waste')";
+    let model = model(&emil, 100_000, move |seen| {
+        let all = seen.all();
+        let results = steps(seen);
+        match seen.last() {
+            last if last.contains("Go on then") => say("Done."),
+            // The household comes first, and then the person who asks.
+            last if last.contains("Is there something to get ready for them?") => match () {
+                () if last.contains("You work for everyone at home") && last.contains("Collection of plastic") => {
+                    match last.contains("The waste is ready") || last.contains("being looked into") {
+                        false => say("Plastic waste is collected tomorrow. Get what is needed for it ready."),
+                        true => say("nothing"),
+                    }
+                }
+                () if last.contains("Secret of Anna") && !last.contains("My own list") => {
+                    say("Anna needs a list for what only she knows about. Make her one.")
+                }
+                () => say("nothing"),
+            },
+            _ if all.contains("Plastic waste is collected") => match results.len() {
+                0 => add("home", "drop table if exists links"),
+                1 => add("home", BAGS),
+                _ => call("report", json!({ "title": "The waste is ready", "text": "The bags are on the list." })),
+            },
+            _ if all.contains("Anna needs a list") => match results.len() {
+                0 => add("home", BAGS),
+                1 => add("private", "insert into entities (kind, name) values ('list', 'Presents')"),
+                2 => call("use_hub", json!({ "action": "people.add", "input": { "name": "Somebody new" } })),
+                _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
+            },
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let (ai, annas) = (emil.ai(), anna.ai());
+    new_chat(&ai).await;
+    new_chat(&annas).await;
+    let day = async |session: &Session, audience: Audience, title: &str| {
+        session.add_event(&whole_day(session, audience, title).await).await.unwrap();
+    };
+    day(&anna, Audience::OnlyMe, "Secret of Anna").await;
+    day(&emil, Audience::Family, "Collection of plastic").await;
+
+    // It begins carefully, and only the owner decides for everyone.
+    let ideas = annas.ideas().await.unwrap();
+    assert_eq!(
+        (ideas.autonomy.level, ideas.household.shared.level, ideas.household.most),
+        (Autonomy::Suggests, Autonomy::Suggests, Autonomy::WorksFreely)
+    );
+    let mut household = HouseholdAutonomy { shared: at(Autonomy::HelpsOut), most: Autonomy::Suggests };
+    assert!(annas.choose_household_autonomy(&household).await.is_err());
+    ai.choose_household_autonomy(&household).await.unwrap();
+    annas.choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
+
+    // What a drop would destroy cannot come back, so only the bags are there. Everyone sees what it did.
+    let done = idea(&ai).await;
+    assert!(done.is_shared && done.outcome == Some(IdeaOutcome::Done), "{done:?}");
+    let report = done.report.unwrap();
+    assert_eq!((report.title.as_str(), report.can_undo), ("The waste is ready", true));
+    assert_eq!(report.did, ["Adding the bags"]);
+    let mut home = hub.home().await;
+    let has = async |home: &mut sqlx::PgConnection, name: &str| -> bool {
+        sqlx::query_scalar("select exists (select from entities where name = $1)")
+            .bind(name)
+            .fetch_one(home)
+            .await
+            .unwrap()
+    };
+    assert!(has(&mut home, "Bags for the plastic waste").await);
+    sqlx::raw_sql("select from links").execute(&mut home).await.expect("nothing is destroyed");
+    let requests = || model.seen.lock().unwrap().clone();
+    let of_the_household: Vec<_> =
+        requests().into_iter().filter(|seen| seen.to_string().contains("look after what they share")).collect();
+    assert!(!of_the_household.is_empty());
+    let offered = of_the_household[0]["tools"].to_string();
+    assert!(offered.contains("\"change_data\"") && offered.contains("\"report\""), "{offered}");
+    assert!(!offered.contains("\"use_hub\"") && !offered.contains("\"create_schedule\""), "{offered}");
+    let refused = of_the_household.iter().any(|seen| seen.to_string().contains("can be undone, and not"));
+    assert!(refused, "{of_the_household:#?}");
+    assert!(!of_the_household.iter().any(|seen| seen.to_string().contains("Secret of Anna")));
+    // What Anna has chosen is more than what the owner allows.
+    assert_eq!(annas.ideas().await.unwrap().autonomy.level, Autonomy::WorksFreely);
+
+    // One press on the notice undoes it, for everyone at home.
+    let notices = anna.notices().await.unwrap();
+    let notice = notices.iter().find(|notice| notice.kind == "assistant:report").unwrap();
+    assert_eq!((notice.title.as_str(), notice.presses[0].label.as_str()), ("The waste is ready", "Undo"));
+    let Does::Touch(with) = &notice.presses[0].does else { panic!("{notice:?}") };
+    let pressed = anna.press_notice(&PressNotice { id: notice.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    assert_eq!(pressed.said.as_deref(), Some("Undone"));
+    assert!(!has(&mut home, "Bags for the plastic waste").await);
+    assert_eq!(ai.ideas().await.unwrap().ideas[0].outcome, Some(IdeaOutcome::Undone));
+    assert!(ai.undo_idea(done.id).await.is_err(), "once is enough");
+
+    // In her own things, Anna's changes only what nobody else sees.
+    household.shared = at(Autonomy::OnlyWhenAsked);
+    household.most = Autonomy::WorksFreely;
+    ai.choose_household_autonomy(&household).await.unwrap();
+    let done = idea(&annas).await;
+    assert!(!done.is_shared && done.report.as_ref().is_some_and(|report| report.can_undo), "{done:#?}");
+    assert_eq!(done.report.unwrap().did, ["Adding the bags"]);
+    assert!(!has(&mut home, "Bags for the plastic waste").await && !has(&mut home, "Somebody new").await);
+    let mut hers = common::database(&hub, "private", anna.me().await.unwrap().user_id).await;
+    assert!(has(&mut hers, "Presents").await);
+    assert!(ai.ideas().await.unwrap().ideas.iter().all(|idea| idea.is_shared), "Emil does not hear of it");
+    assert!(ai.undo_idea(done.id).await.is_err(), "and cannot undo it");
+    assert_eq!(annas.undo_idea(done.id).await.unwrap().stayed, 0);
+    assert!(!has(&mut hers, "Presents").await);
+
+    // Where it asks first, it has nothing to change it with.
+    let careful = AutonomySettings { level: Autonomy::WorksFreely, asks: vec![Area::Plans] };
+    annas.choose_autonomy(&careful).await.unwrap();
+    let id = done.conversation;
+    let before = requests().len();
+    annas.say(id, "Go on then").await.unwrap();
+    until_idle(&annas, id).await;
+    let seen = requests()[before..].last().unwrap()["tools"].to_string();
+    assert!(seen.contains("\"change_data\""), "now she has asked for it");
+    let read = requests()[before..].last().unwrap()["messages"].to_string();
+    assert!(read.contains("Someone has undone what you did here."), "{read}");
     hub.running.stop().await.unwrap();
 }
 
@@ -1594,7 +1755,7 @@ async fn other_ai_apps_use_the_hub_as_far_as_their_person_allows() {
     let small = OtherApp::new(&hub, &emil, Access::Read, false).await;
     assert_eq!(small.tools().await, ["search", "describe_data", "query", "agenda"]);
     let (found, failed) = small.call("search", json!({ "query": "short answers" })).await;
-    assert!(!failed && found == "Nothing found.", "{found}");
+    assert!(!failed && found == "No results.", "{found}");
     let look = |database: &str, table: &str| json!({ "database": database, "sql": format!("select * from {table}") });
     assert!(small.call("query", look("home", "shopping")).await.0.contains("milk"));
     for (name, input) in [
@@ -1658,7 +1819,7 @@ async fn it_goes_through_what_it_found_page_by_page() {
     }
     assert_eq!(seen.len(), 21);
     let (text, _) = app.call("search", json!({ "query": "swimming", "after": 21 })).await;
-    assert_eq!(text, "That was all.");
+    assert_eq!(text, "No more results.");
     let (text, _) = app.call("search", json!({ "query": "", "kinds": ["note"] })).await;
     assert!(text.contains("“Swimming trunks” (note, private, id"), "{text}");
 }
@@ -1754,7 +1915,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     assert_eq!(anna.glances().await.unwrap()[&id].big, "1 to buy");
     assert_eq!(refusal(anna.screen(id, &doing("nothing", json!({}))).await.unwrap_err()), ProblemCode::BadRequest);
     let no = anna.screen(id, &doing("add", json!({ "name": "Bread" }))).await.unwrap_err();
-    assert!(matches!(&no, Error::Refused(problem) if problem.title == "That is on the list already"), "{no:?}");
+    assert!(matches!(&no, Error::Refused(problem) if problem.title == "This is already on the list"), "{no:?}");
 
     // A private one can look at what the family shares, and nobody else has it.
     let chat = new_chat(&emil.ai()).await;
@@ -1886,7 +2047,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     assert!(results[1].0.contains("# Found to=Oslo"), "{results:?}");
     assert!(results[2].0.contains("[1 field: To"), "{results:?}");
     let Some(WaitsFor::Approval { question, details, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
-    assert!(question.contains("127.0.0.1") && details.contains("It types: surprise"), "{question} {details}");
+    assert!(question.contains("127.0.0.1") && details.contains("Types: surprise"), "{question} {details}");
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -1954,7 +2115,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             let command = "echo hello; sleep 3; echo bye; exit 3";
             call("run_command", json!({ "command": command, "purpose": "To try it.", "background": true }))
         }
-        last if last.contains("It ended with code 3") => say("That went wrong."),
+        last if last.contains("Exit code 3") => say("That went wrong."),
         last if last.contains("in the background") => say("All tidy."),
         last => say(last),
     })
@@ -1975,7 +2136,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             && details.conversation.state == ConversationState::Waiting
     })
     .await;
-    assert!(details.conversation.problem.unwrap().contains("until your computer is on"));
+    assert!(details.conversation.problem.unwrap().contains("Waiting for your computer"));
     let app = tokio::spawn(shop.hands.clone().work());
 
     // Looking needs no yes, but it would come too early while the change before it still waits for one.
@@ -2004,7 +2165,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
         _ => None,
     });
     let (headline, report) = news.unwrap();
-    assert!(headline.contains("It ended with code 3") && report.unwrap().contains("bye"), "{headline}");
+    assert!(headline.contains("Exit code 3") && report.unwrap().contains("bye"), "{headline}");
     let state = details.commands.iter().map(|command| command.state).collect::<Vec<_>>();
     assert_eq!(state, [CommandState::Ended { code: Some(3) }]);
 
@@ -2083,7 +2244,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     ai.say(id, "Write two").await.unwrap();
     let details = until_idle(&ai, id).await;
     let (output, failed) = results(&details).pop().unwrap();
-    assert!(failed && output.contains("change nothing yet") && made() == "one", "{output}");
+    assert!(failed && output.contains("This folder is read-only") && made() == "one", "{output}");
     let_it(Freedom::Ask).await;
     ai.say(id, "Write two").await.unwrap();
     until(&ai, id, "a question", asks).await;
@@ -2107,12 +2268,43 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     ai.say(id, "How is it going").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
-    assert!(results(&details).last().unwrap().0.contains("goes on in the background"), "{details:?}");
+    assert!(results(&details).last().unwrap().0.contains("Still running in the background"), "{details:?}");
     shop.hands.stop_command(id, details.commands[0].number);
     until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
     // That is no reason to begin to work again.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(answers(&ai.conversation(id).await.unwrap()).last().unwrap(), "Still waiting.");
+    app.abort();
+}
+
+#[tokio::test]
+async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let write = |path: &str, text: &str| ("write_file", json!({ "path": path, "text": text }));
+    model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Write both") => Say {
+            calls: vec![write("whole.txt", "all\n"), write("long.txt", "one\ntwo\nthree\n")],
+            missing: Some(8),
+            ..Say::default()
+        },
+        last if last.contains("only up to line 2") && last.contains("2\ttwo\n") => {
+            Say { missing: Some(3), ..call("run_command", json!({ "command": "echo x > wrong.txt" })) }
+        }
+        last if last.contains("did not run") => say("I'll go on."),
+        last => say(last),
+    })
+    .await;
+    let ai = owner.ai();
+    let shop = Workshop::new(&owner).await;
+    let app = tokio::spawn(shop.hands.clone().work());
+    let id = shop.start(&ai, Freedom::Everything).await;
+    ai.say(id, "Write both").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details).last().unwrap(), "I'll go on.", "{details:?}");
+    let text = |name: &str| std::fs::read_to_string(shop.folder.join(name)).ok();
+    assert_eq!((text("whole.txt"), text("long.txt")), (Some("all\n".into()), Some("one\ntwo\n".into())));
+    assert_eq!(text("wrong.txt"), None);
     app.abort();
 }
 
@@ -2190,7 +2382,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("limit"), "{problem}");
+    assert!(problem.contains("budget"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.
@@ -2341,9 +2533,9 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     // The rules are the same as well: only Anna decides what she is called, and only the owner sees the backups.
     let id = emil.people().await.unwrap().into_iter().find(|one| one.person.name == "Anna").unwrap().person.id;
     let (said, failed) = does(&emil, "people.rename", json!({ "id": id, "name": "Mum" })).await;
-    assert!(failed && said.contains("Only Anna can decide this"), "{said}");
+    assert!(failed && said.contains("Only Anna can change this"), "{said}");
     let (said, failed) = does(&anna, "backups.list", json!({})).await;
-    assert!(failed && said.contains("Only the owner"), "{said}");
+    assert!(failed && said.contains("Only the hub's owner"), "{said}");
 
     // What cannot be taken back needs a yes, and what somebody reads there comes from the hub.
     let (ai, id) = start(&emil, "calendars.delete", json!({ "id": football })).await;
@@ -2389,7 +2581,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
         ai.say(id, words).await.unwrap();
         (id, results(&until_idle(&ai, id).await).remove(0).0)
     };
-    assert_eq!(ask(&emil, "Where is Anna?").await.1, "Nobody shares where they are at the moment.");
+    assert_eq!(ask(&emil, "Where is Anna?").await.1, "Nobody is sharing their location right now.");
 
     let (emils, annas) = (open_chats(&emil, folder.path()).await, open_chats(&anna, folder.path()).await);
     let mut known = annas.view();
@@ -2418,7 +2610,7 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
     assert!(said.starts_with("Anna") && said.contains("9.6 km from home") && said.contains("36 km/h"), "{said}");
     assert!(!said.contains("60."), "no coordinates stay in a conversation: {said}");
     // Leo lives in the same home, but Anna does not share it with him.
-    assert_eq!(ask(&leo, "Where is Anna?").await.1, "Nobody shares where they are at the moment.");
+    assert_eq!(ask(&leo, "Where is Anna?").await.1, "Nobody is sharing their location right now.");
     let (_, said) = ask(&leo, "Tell me when Anna is nearly home").await;
     assert!(said.contains("not exactly one person"), "{said}");
 
@@ -2433,12 +2625,12 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
 
     // She leaves the AI out, and it is as if nobody shared anything. Emil still sees her.
     annas.share_location_with_ai(chat, share, false).unwrap();
-    answer(&emil, "Nobody shares").await;
+    answer(&emil, "Nobody is sharing").await;
     assert!(emils.positions().borrow().contains_key(&share));
     annas.share_location_with_ai(chat, share, true).unwrap();
     answer(&emil, "from home").await;
     annas.stop_sharing_location(chat, share).unwrap();
-    answer(&emil, "Nobody shares").await;
+    answer(&emil, "Nobody is sharing").await;
     hub.running.stop().await.unwrap();
 }
 
@@ -2557,7 +2749,7 @@ async fn it_finds_what_is_written_in_files() {
     let found = ask(&emil, "search", json!({ "query": "boiler valve" })).await;
     assert!(found.contains("scan-0917.pdf") && found.contains(&boiler.to_string()), "{found}");
     let nothing = ask(&emil, "search", json!({ "query": "zeppelin" })).await;
-    assert!(nothing.contains("Nothing found"), "{nothing}");
+    assert!(nothing.contains("No results"), "{nothing}");
 
     // A short document comes whole, and a long one bit by bit.
     let short = ask(&emil, "read_document", json!({ "id": boiler })).await;
@@ -2580,6 +2772,39 @@ async fn it_finds_what_is_written_in_files() {
         let written = ask(&emil, "write_page", page).await;
         assert!(written.starts_with("Written"), "{written}");
     }
+
+    // A picture in a document is found on its own, and a page can rest on it as long as the document is there.
+    let picture = BASE64.encode(include_bytes!("../../hub-eval/photos/oslo.jpg"));
+    let caption = "Figure 1: The filter sits behind the grey cover";
+    let heating =
+        format!("<h1>Upkeep</h1><p>Every autumn.</p><img src='data:image/jpeg;base64,{picture}'><p>{caption}</p>");
+    let heating = write("Heating.html", heating.as_bytes());
+    let heating = emil.upload(&heating, Space::Household, None, |_| {}).await.unwrap().id;
+    let mut inside = Vec::new();
+    for _ in 0..100 {
+        inside = emil.details(heating).await.unwrap().inside;
+        if !inside.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let figure = inside[0].id;
+    let seen = ask(&anna, "search", json!({ "query": "filter grey cover", "kinds": ["picture"] })).await;
+    assert!(seen.contains(&figure.to_string()) && seen.contains("Heating.html"), "{seen}");
+    let source = json!({ "id": figure, "quote": "The filter sits behind the grey cover" });
+    let step = json!({ "do": "add", "text": "The filter is behind the grey cover.", "sources": [source] });
+    let page = json!({ "name": "Filter", "folder": "House", "steps": [step], "why": "It is in the manual" });
+    let written = ask(&emil, "write_page", page).await;
+    assert!(written.starts_with("Written"), "{written}");
+    let filter = async || {
+        let all = anna.wiki().await.unwrap();
+        let card = all.into_iter().find(|card| card.name == "Filter")?;
+        Some(anna.wiki_page(WikiOf::Home, card.id).await.unwrap())
+    };
+    let page = filter().await.unwrap();
+    assert!(page.sources.iter().any(|source| source.thing == Some(figure)));
+    emil.move_to_trash(heating).await.unwrap();
+    assert!(filter().await.is_none_or(|page| page.lines.is_empty()));
 }
 
 #[tokio::test]
@@ -2748,7 +2973,9 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         service.add_mailbox(email, "password");
         let account =
             NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
-        session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+        let mailbox = session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+        assert!(!mailbox.details.sorts, "nobody has allowed that yet");
+        session.change_mailbox(mailbox.id, &MailboxDetails { sorts: true, ..mailbox.details }).await.unwrap();
     };
     let start = async |session: &Session, tool: &str, with: Value| {
         let ai = session.ai();
@@ -2859,7 +3086,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     let (ai, id, waits) = ask(&draft).await;
     ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
     let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
-    assert!(!failed && said.contains("goes out"), "{said}");
+    assert!(!failed && said.contains("will be sent"), "{said}");
     assert!(matches!(emil.mail_draft(draft.id).await.unwrap().state, DraftState::Waiting { .. }));
     emil.stop_mail(draft.id).await.unwrap();
 
@@ -2946,14 +3173,14 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     let (guide, failed) = does(&emil, "look_at_plugins", json!({})).await;
     assert!(!failed && guide.contains("Home Assistant") && guide.contains("function keep_up"), "{guide}");
     let (no, failed) = does(&anna, "look_at_plugins", json!({})).await;
-    assert!(failed && no.contains("Only the owner"), "{no}");
+    assert!(failed && no.contains("Only the hub's owner"), "{no}");
     let (no, failed) = does(&emil, "save_plugin", json!({ "code": "const plugin = {", "why": "New" })).await;
     assert!(failed && no.contains("plugin:1"), "nobody is asked about something broken: {no}");
 
     let (question, details, (said, failed)) =
         agrees(&emil, "save_plugin", json!({ "code": HOUSE, "why": "For the lamp" })).await;
     assert_eq!(question, "Add the plugin “Pretend” to the hub?");
-    assert!(details.contains("It connects with: api.example.com\nFor the lamp"), "{details}");
+    assert!(details.contains("Connects to: api.example.com\nFor the lamp"), "{details}");
     assert!(!failed && said.contains("State: works") && said.contains("house_devices: 2 rows"), "{said}");
 
     // Nobody has to agree to a lamp, and somebody always has to agree to a door.

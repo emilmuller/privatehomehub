@@ -228,18 +228,18 @@ async fn devices_come_and_go() {
 
     // All of them are switched off, and what Emil writes meanwhile is on a new one at once.
     let (off, laptop) = (anna.close().await, laptop.close().await);
-    emil.chats.say(chat, "Is anybody there?").unwrap();
+    emil.chats.say(chat, "Is anyone there?").unwrap();
     emil.sees("it on its way", |view| {
         let last = view.chat(chat)?.messages.last()?.clone();
         (last.is_mine && last.number.is_some()).then_some(())
     })
     .await;
     let borrowed = Person::open(&another_device(&hub, "anna", "battery staple").await, folder.path()).await;
-    borrowed.reads(chat, "Is anybody there?").await;
+    borrowed.reads(chat, "Is anyone there?").await;
     borrowed.session.sign_out().await.unwrap();
     let anna = Person::open(&off, folder.path()).await;
     let laptop = Person::open(&laptop, folder.path()).await;
-    anna.reads(chat, "Is anybody there?").await;
+    anna.reads(chat, "Is anyone there?").await;
 
     // Closed for a while, and written to meanwhile. Writing works before there is a connection.
     let session = anna.close().await;

@@ -57,7 +57,7 @@ impl Files {
             return Err(FilesError::BadRequest("Only photos can be edited".into()));
         }
         if !edit.is_valid() {
-            return Err(FilesError::BadRequest("Such an edit is not possible".into()));
+            return Err(FilesError::BadRequest("This edit isn't possible".into()));
         }
         let taken = self.taken(&photo).await?;
         if edit.is_nothing() {
@@ -77,8 +77,8 @@ impl Files {
         });
         let (made, previews) = made
             .await
-            .map_err(|_| FilesError::BadRequest("This photo cannot be edited".into()))?
-            .map_err(|error| FilesError::BadRequest(format!("This photo cannot be edited: {error}")))?;
+            .map_err(|_| FilesError::BadRequest("This photo can't be edited".into()))?
+            .map_err(|error| FilesError::BadRequest(format!("This photo can't be edited: {error}")))?;
         let name = match photo.name.rsplit_once('.') {
             Some((stem, _)) if photo.mime != made.mime => format!("{stem}.{}", made.ending),
             _ => photo.name.clone(),
@@ -90,9 +90,9 @@ impl Files {
         if taken.before.is_none() {
             sqlx::query(
                 "insert into items (audience, parent, kind, name, mime, blob, width, height, taken_at, latitude, longitude,
-                                    uploaded_by, live_name, motion_at, motion_len, edited_from)
+                                    uploaded_by, live_name, motion_at, motion_len, edited_at, edited_from)
                  select audience, id, 'part', name, mime, blob, width, height, taken_at, latitude, longitude, uploaded_by,
-                        live_name, motion_at, motion_len, true
+                        live_name, motion_at, motion_len, edited_at, true
                  from items where id = $1 and blob = $2",
             )
             .bind(id)
@@ -143,7 +143,7 @@ impl Files {
         // Its name may have been changed since, but not what kind of file it is.
         sqlx::query(
             r"update items i set blob = o.blob, mime = o.mime, width = o.width, height = o.height, edit = null,
-                  motion_at = o.motion_at, motion_len = o.motion_len,
+                  motion_at = o.motion_at, motion_len = o.motion_len, edited_at = o.edited_at,
                   name = case when i.mime = o.mime then i.name
                               else regexp_replace(i.name, '\.[^.]*$', '') || coalesce(substring(o.name from '\.[^.]*$'), '')
                          end
@@ -198,7 +198,7 @@ impl Files {
         let len: i64 =
             sqlx::query_scalar("select len from blobs where id = $1").bind(blob).fetch_one(&self.0.pool).await?;
         if len as u64 > hub_media::MAX_PICTURE {
-            return Err(FilesError::BadRequest("This photo is too large to be edited".into()));
+            return Err(FilesError::BadRequest("This photo is too large to edit".into()));
         }
         let content = self.0.store.read(&blob_id(blob)?, key, 0..len as u64).await?;
         Ok(content.map_ok(|bytes| bytes.to_vec()).try_concat().await?)

@@ -1,5 +1,6 @@
 use std::{collections::HashSet, ops::Range};
 
+use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
 use hub_protocol::{ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, Space};
 use jiff::Timestamp;
@@ -37,6 +38,8 @@ pub(crate) struct Item {
     pub height: Option<i32>,
     pub seconds: Option<f32>,
     pub taken_at: SqlTimestamp,
+    /// When its content last changed.
+    pub edited_at: Option<SqlTimestamp>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub location: Option<String>,
@@ -64,7 +67,7 @@ macro_rules! items {
     ($rest:literal) => {
         concat!(
             "select i.id, i.audience, i.parent, i.kind, i.name, i.mime, i.blob, b.len, i.width, i.height, i.seconds,
-                    i.taken_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
+                    i.taken_at, i.edited_at, i.latitude, i.longitude, i.location, i.uploaded_by, i.added_at, i.trashed_at,
                     i.out_of_photos, i.motion_at, i.motion_len, i.motion, i.stack,
                     i.edit is not null as edited,
                     p.source is not null as has_preview, p.glimpse,
@@ -295,7 +298,7 @@ impl Files {
         }
         if let Some(keep_out) = change.keep_out_of_photos {
             if item.kind != "folder" {
-                return Err(FilesError::BadRequest("Only a folder can be kept out of Photos".into()));
+                return Err(FilesError::BadRequest("Only folders can be hidden from Photos".into()));
             }
             sqlx::query("update items set out_of_photos = $2 where id = $1")
                 .bind(id)
@@ -327,7 +330,7 @@ impl Files {
         self.check_folder(audience, to.parent).await?;
         let inside: Vec<Item> = self.with_contents(item.id).await?;
         if inside.iter().any(|i| Some(i.id) == to.parent) {
-            return Err(FilesError::BadRequest("A folder cannot be moved into itself".into()));
+            return Err(FilesError::BadRequest("A folder can't be moved into itself".into()));
         }
         if audience == item.audience {
             sqlx::query("update items set parent = $2 where id = $1")
@@ -338,7 +341,7 @@ impl Files {
             return Ok(());
         }
         if to.space == Space::Private && inside.iter().any(|i| i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed("Only the person who added something can take it away from the others"));
+            return Err(FilesError::NotAllowed("Only the person who added this can make it private"));
         }
 
         // The other audience has another key, so everything is sealed again first.
@@ -443,7 +446,8 @@ impl Files {
             return Err(FilesError::NotFound);
         }
         let taken: Vec<String> = sqlx::query_scalar(
-            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is null",
+            "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is \
+             null",
         )
         .bind(viewer.audience(to.space))
         .bind(to.parent)
@@ -579,7 +583,7 @@ impl Files {
         }
         let inside = self.with_contents(id).await?;
         if !viewer.is_owner && inside.iter().any(|i| i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed("Only the person who added something can delete it for good"));
+            return Err(FilesError::NotAllowed("Only the person who added this can delete it permanently"));
         }
         let all: Vec<Uuid> = [id].into_iter().chain(self.video_in_trash(viewer, &item).await?).collect();
         sqlx::query("delete from items where id = any($1)").bind(all).execute(&self.0.pool).await?;
@@ -619,6 +623,11 @@ impl Files {
 
     pub async fn preview(&self, viewer: &Viewer, id: Uuid, size: PreviewSize) -> Result<ByteStream> {
         let item = self.item(viewer, id).await?;
+        if size == PreviewSize::Screen
+            && let Some(jpeg) = self.sharp_preview(&item).await?
+        {
+            return Ok(futures::stream::iter([Ok(jpeg.into())]).boxed());
+        }
         let blob: Vec<u8> = sqlx::query_scalar("select blob from previews where source = $1 and size = $2")
             .bind(item.blob)
             .bind(preview_name(size))
@@ -648,7 +657,8 @@ pub(crate) async fn add_blob(tx: &mut PgConnection, audience: Uuid, stored: &hub
 pub(crate) fn preview_name(size: PreviewSize) -> &'static str {
     match size {
         PreviewSize::Small => "small",
-        PreviewSize::Large => "large",
+        // Made from the photo itself, unless there is no more in it than this.
+        PreviewSize::Large | PreviewSize::Screen => "large",
     }
 }
 
@@ -680,7 +690,7 @@ pub(crate) fn clean_file_name(name: &str) -> Result<String> {
         return Err(FilesError::BadRequest("The name is empty or too long".into()));
     }
     if name.chars().all(|c| c == '.') {
-        return Err(FilesError::BadRequest("The name needs a letter or a number".into()));
+        return Err(FilesError::BadRequest("The name needs at least one letter or number".into()));
     }
     Ok(name.into())
 }

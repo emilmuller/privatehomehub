@@ -55,7 +55,7 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
     ("Bilder fra bursdagen", "for_you", "Sends the photos of the birthday and says thanks for coming", false, false),
     ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
     ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
-    ("New sign-in to your account", "updates", "Somebody signed in on Windows from Oslo", false, false),
+    ("New sign-in to your account", "updates", "Someone signed in on Windows from Oslo", false, false),
     ("Your train to Bergen", "updates", "Train 61 on 29 January at 08:25, carriage 4", false, true),
     ("The library misses three books", "updates", "Three books go back by 4 January", false, true),
     ("Five soups for a dark week", "news", "Recipes for soups, from lentils to fish", false, false),
@@ -154,7 +154,7 @@ const LETTERS: &[Letter] = &[
     },
     Letter {
         talk: "signin", from: ("Photo Prints", "security@photoprints.example"), to: &[BOB], subject: "New sign-in to your account",
-        at: (2, 22, 41), text: "Somebody signed in to your account on Windows from Oslo. If it was you, there is nothing to do.", ..EMPTY
+        at: (2, 22, 41), text: "Someone signed in to your account on Windows from Oslo. If it was you, there is nothing to do.", ..EMPTY
     },
     Letter {
         talk: "train", from: ("The Railway", "tickets@railway.example"), to: &[BOB], subject: "Your train to Bergen", at: (3, 12, 0),
@@ -248,7 +248,8 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
     let account =
         NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
-    person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    let mailbox = person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    person.change_mailbox(mailbox.id, &MailboxDetails { sorts: true, ..mailbox.details }).await?;
     Ok(())
 }
 

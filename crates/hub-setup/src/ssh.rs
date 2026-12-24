@@ -65,8 +65,8 @@ impl Remote {
             .map_err(|error| match error {
                 russh::Error::IO(_) => Error::Unreachable,
                 russh::Error::UnknownKey => Error::NotSuited(format!(
-                    "this is not the computer that was there the last time. If you have set it up anew, \
-                     \"ssh-keygen -R {host}\" makes this one forget the old one"
+                    "the identity of this computer has changed. If you reinstalled it, run \"ssh-keygen -R {host}\" \
+                     on this one and try again"
                 )),
                 other => other.into(),
             })?;
@@ -146,8 +146,8 @@ async fn finish(channel: &mut russh::Channel<client::Msg>) -> Result<String> {
     match status {
         Some(0) => Ok(String::from_utf8_lossy(&said).into_owned()),
         _ => Err(Error::NotSuited(match String::from_utf8_lossy(&complaint).trim() {
-            "" => "that computer did not do what it was asked".into(),
-            words => format!("that computer says: {words}"),
+            "" => "a command failed on that computer".into(),
+            words => format!("a command failed on that computer: {words}"),
         })),
     }
 }
@@ -172,16 +172,16 @@ fn target(about: &str) -> Result<&'static str, &'static str> {
     // Whatever it says to everybody who comes in stands before that.
     let lines: Vec<&str> = about.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     let [.., system, processor, bits, user] = lines[..] else {
-        return Err("nobody knows what kind of computer that is");
+        return Err("the operating system of that computer is unknown");
     };
     match (system, processor, bits, user) {
         ("Linux", _, _, "0") => {
-            Err("the hub cannot belong to the user root. Use the name of an ordinary user of that computer")
+            Err("the hub can't run as the user root. Use the name of a regular user of that computer")
         }
         ("Linux", "aarch64", "64", _) => Ok("aarch64-unknown-linux-gnu"),
         ("Linux", "x86_64", "64", _) => Ok("x86_64-unknown-linux-gnu"),
-        ("Linux", ..) => Err("the hub needs a computer with a 64-bit system, such as Raspberry Pi OS (64-bit)"),
-        _ => Err("the hub can only be put onto computers with Linux from here"),
+        ("Linux", ..) => Err("the hub needs a 64-bit system, such as Raspberry Pi OS (64-bit)"),
+        _ => Err("from here, the hub can only be installed on computers with Linux"),
     }
 }
 

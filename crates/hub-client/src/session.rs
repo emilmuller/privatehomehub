@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::Stream;
-use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, password::Registration};
+use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey, InviteCreated,
     Location, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person, PersonPicture, PersonSummary, Place,
@@ -30,6 +30,8 @@ struct Inner {
     nonce: Mutex<String>,
     /// The account key, sealed with the code that gets in on this device, if there is one.
     code: Mutex<Option<Bytes>>,
+    /// The passkey that they use on this device, if they do.
+    passkey: Mutex<Option<Bytes>>,
 }
 
 /// What an app stores about a user of this device. Contains secrets, so it belongs in the system's credential store.
@@ -50,6 +52,9 @@ pub struct SavedSession {
     /// The account key, sealed with the code. It takes the hub as well to open it, which only allows a few tries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Bytes>,
+    /// The passkey that they use here. Naming it spares them the question which one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    passkey: Option<Bytes>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -88,6 +93,11 @@ impl SavedSession {
         Self { code: None, ..self }
     }
 
+    /// The same after their passkey was refused.
+    pub fn without_passkey(self) -> Self {
+        Self { passkey: None, ..self }
+    }
+
     /// Leaves out everything that gets in without the password or the code.
     pub fn locked(self) -> Self {
         Self { open: None, ..self }
@@ -95,6 +105,15 @@ impl SavedSession {
 
     pub(crate) fn hub_key(&self) -> HubKey {
         self.hub_key
+    }
+
+    /// Whether they have used a passkey here.
+    pub fn has_passkey(&self) -> bool {
+        self.passkey.is_some()
+    }
+
+    pub(crate) fn passkey(&self) -> Option<&Bytes> {
+        self.passkey.as_ref()
     }
 
     pub(crate) fn code(&self) -> Option<&Bytes> {
@@ -135,6 +154,7 @@ impl Session {
             username: signed_in.me.username,
             nonce: Mutex::default(),
             code: Mutex::new(code.filter(|_| signed_in.has_code)),
+            passkey: Mutex::default(),
         }))
     }
 
@@ -148,11 +168,34 @@ impl Session {
             device_key: inner.device_key.as_bytes().to_vec().into(),
             open: Some(Open { token: inner.token.clone(), account_key: inner.account_key.as_bytes().to_vec().into() }),
             code: self.code().clone(),
+            passkey: self.passkey().clone(),
         }
     }
 
     fn code(&self) -> MutexGuard<'_, Option<Bytes>> {
         self.0.code.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn passkey(&self) -> MutexGuard<'_, Option<Bytes>> {
+        self.0.passkey.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers which one it was, unless its name is too long for a credential store.
+    pub(crate) fn uses_passkey(&self, credential_id: &Bytes) {
+        *self.passkey() = Some(credential_id.clone()).filter(|id| id.0.len() <= 256);
+    }
+
+    pub(crate) fn forget_passkey_here(&self) {
+        *self.passkey() = None;
+    }
+
+    pub(crate) fn uses_passkey_of(&self, saved: &SavedSession) {
+        *self.passkey() = saved.passkey.clone();
+    }
+
+    /// The passkey that they use on this device. [`save`](Self::save) has something new to say when it changes.
+    pub fn passkey_here(&self) -> Option<Bytes> {
+        self.passkey().clone()
     }
 
     /// Reaches the hub again. The next request shows whether it still accepts this device.
@@ -172,6 +215,7 @@ impl Session {
             username: saved.username,
             nonce: Mutex::default(),
             code: Mutex::new(saved.code),
+            passkey: Mutex::new(saved.passkey),
         })))
     }
 
@@ -214,6 +258,11 @@ impl Session {
         &self.0.account_key
     }
 
+    /// Seals what a device keeps for this user, so that nobody else who uses it can read it. `purpose` says what it is.
+    pub fn locker(&self, purpose: &str) -> Locker {
+        Locker::new(&self.account_key().derive(purpose))
+    }
+
     pub async fn me(&self) -> Result<Me, Error> {
         let me: Me = self.get("/me").await?;
         self.hub().road.learn_addresses(&me.addresses);
@@ -224,7 +273,8 @@ impl Session {
         self.send(Method::POST, "/auth/sign-out", |request| request).await.map(drop)
     }
 
-    /// Ends this session, but leaves the code, which gets in again on this device. See [`Hub::sign_in_with_code`].
+    /// Ends this session, but the device stays one of theirs. The code or a passkey gets in again. See
+    /// [`Hub::sign_in_with_code`] and [`Hub::sign_in_with_passkey`].
     pub async fn lock(&self) -> Result<(), Error> {
         self.send(Method::POST, "/auth/lock", |request| request).await.map(drop)
     }

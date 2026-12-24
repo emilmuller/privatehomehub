@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{AnswerFor, Failure, Job, Output, Place, Request, SUGGEST, Work, screen, sharing};
+use super::{AnswerFor, Failure, Job, Output, Place, REPORT, Request, SUGGEST, Work, screen, sharing};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
@@ -72,7 +72,7 @@ impl Job for Show {
         if input.place == Place::Private || !input.code.contains("actions") {
             return Ok(None);
         }
-        let question = format!("Let “{}” change what the whole family sees?", input.title);
+        let question = format!("Let “{}” change shared data?", input.title);
         Ok(sharing(work, &question, input.code.clone()))
     }
 
@@ -139,8 +139,8 @@ pub fn is_end(path: &[Entry]) -> bool {
         match &entry.body {
             Body::Result { output, failed: false, .. } if output == COMPLETE => ended = true,
             Body::Result { name, output, failed: false, .. } if AnswerFor::is_passed_on(name, output) => ended = true,
-            // What comes after a suggestion is a letter.
-            Body::Result { name, failed: false, .. } if name == SUGGEST => ended = true,
+            // What comes after them is a letter.
+            Body::Result { name, failed: false, .. } if [SUGGEST, REPORT].contains(&&**name) => ended = true,
             // Something else was looked up or went wrong at the same time.
             Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
             Body::Ai { .. } => return ended,

@@ -1,5 +1,6 @@
 //! Does what people do in the app, see [`deeds`].
 
+use hub_protocol::ai::Area;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -35,6 +36,12 @@ impl Job for UseHub {
     const NAME: &'static str = "use_hub";
     const ABOUT: &'static str = "";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Plans);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        let is_open = deeds::find(&input.action).is_none_or(|deed| deed.is_harmless);
+        (!is_open).then(|| format!("The hub cannot undo {}", input.action))
+    }
 
     fn about() -> String {
         format!(
@@ -74,7 +81,7 @@ impl Job for UseHub {
         let (status, answer) = hands.ask(*user, request).await?;
         if !(200..300).contains(&status) {
             let why = answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned);
-            return Err(Failure(format!("That did not work: {why}")));
+            return Err(Failure(format!("That failed: {why}")));
         }
         let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };

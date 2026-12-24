@@ -27,8 +27,10 @@ use crate::{
 };
 
 const MOST_FILES: usize = 600;
-/// Of one file, so that a single one does not hide all the others.
-const MOST_FINDS: usize = 30;
+/// Of each file when there are many finds, so that a single one does not hide all the others.
+const FEW_FINDS: usize = 30;
+/// Up to this many characters, all finds are shown.
+const ALL_FINDS: usize = 12_000;
 const LONGEST_LINE: usize = 600;
 const LONGEST_FIND: usize = 300;
 const LARGEST_FILE: u64 = 20 * 1024 * 1024;
@@ -63,7 +65,7 @@ fn size(bytes: u64) -> String {
 pub fn list(here: &Place, input: &FolderAt) -> Outcome {
     let (place, root) = (inside(here.folder, &input.path)?, inside(here.folder, "")?);
     if !place.is_dir() {
-        return Err(format!("{} is not a folder", input.path));
+        return Err(format!("{} isn't a folder", input.path));
     }
     let mut walk = walk(&place);
     let files = chosen_files(&input.files);
@@ -90,10 +92,10 @@ pub fn list(here: &Place, input: &FolderAt) -> Outcome {
         lines += 1;
     }
     if more > 0 {
-        let _ = writeln!(out, "… and {more} more. Look into a folder, or only for some files");
+        let _ = writeln!(out, "… and {more} more. Look in a folder, or only for some files");
     }
     said(match (out.trim_end(), files) {
-        ("", Some(files)) => format!("No file fits {files}"),
+        ("", Some(files)) => format!("No file matches {files}"),
         ("", None) => "The folder is empty".into(),
         (out, _) => out.into(),
     })
@@ -126,7 +128,7 @@ fn similar(place: &Path) -> String {
     });
     match names.take(5).collect::<Vec<_>>() {
         names if names.is_empty() => String::new(),
-        names => format!(". Next to it there is {}", names.join(", ")),
+        names => format!(". The same folder has {}", names.join(", ")),
     }
 }
 
@@ -138,7 +140,7 @@ pub fn short(line: &str) -> String {
     cut(line, LONGEST_LINE)
 }
 
-fn cut(line: &str, longest: usize) -> String {
+pub fn cut(line: &str, longest: usize) -> String {
     match line.char_indices().nth(longest) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.into(),
@@ -154,7 +156,7 @@ pub fn read(here: &Place, input: &FileAt) -> Outcome {
         return Ok(ComputerResult { output, pictures: vec![picture], ..Default::default() });
     }
     if !is_text(&bytes) {
-        return Err(format!("{} is not a text. It has {}", input.path, size(bytes.len() as u64)));
+        return Err(format!("{} isn't a text file. It has {}", input.path, size(bytes.len() as u64)));
     }
     // Files that are not UTF-8 are readable at least, but writing them back would break them, see `edit`.
     let text = String::from_utf8_lossy(&bytes);
@@ -177,10 +179,10 @@ pub fn read(here: &Place, input: &FileAt) -> Outcome {
         last = number + 1;
     }
     if last < from {
-        return Err(format!("The file has only {all} lines"));
+        return Err(format!("The file only has {all} lines"));
     }
     if last < all {
-        let _ = writeln!(out, "[{} more lines. Go on with from_line {}]", all - last, last + 1);
+        let _ = writeln!(out, "[{} more lines. Continue with from_line {}]", all - last, last + 1);
     }
     out.push_str(&rules_on_the_way(here, &place));
     said(out.trim_end())
@@ -204,6 +206,8 @@ fn rules_on_the_way(here: &Place, place: &Path) -> String {
 #[derive(Default)]
 struct Finds {
     lines: String,
+    /// Where the first few of them end.
+    few: Option<usize>,
     shown: usize,
     count: usize,
     /// Lines around the finds, which are not next to each other.
@@ -232,7 +236,10 @@ impl Sink for Collect<'_> {
 
     fn matched(&mut self, _: &Searcher, found: &SinkMatch<'_>) -> Result<bool, io::Error> {
         self.finds.count += 1;
-        if !self.only_count && self.finds.shown < MOST_FINDS {
+        if !self.only_count && self.finds.lines.len() <= ALL_FINDS {
+            if self.finds.shown == FEW_FINDS {
+                self.finds.few = Some(self.finds.lines.len());
+            }
             self.finds.shown += 1;
             self.line(found.line_number(), ':', found.bytes());
         }
@@ -303,14 +310,23 @@ pub fn search(here: &Place, input: &FindIn) -> Outcome {
             WalkState::Continue
         })
     });
-    let found = found.into_inner().unwrap_or_default();
+    let mut found = found.into_inner().unwrap_or_default();
+    // Everything if it is not much, so that nobody has to read the files as well. Otherwise a few from each.
+    if found.values().map(|finds: &Finds| finds.lines.len()).sum::<usize>() > ALL_FINDS {
+        for finds in found.values_mut() {
+            if let Some(end) = finds.few {
+                finds.lines.truncate(end);
+                finds.shown = FEW_FINDS;
+            }
+        }
+    }
 
     let mut out = String::new();
     if is_plain {
-        out.push_str("[This is no regular expression, so it was searched for as it is]\n");
+        out.push_str("[This isn't a valid regular expression, so it was searched for as plain text]\n");
     }
     if found.is_empty() {
-        out.push_str("Nothing was found");
+        out.push_str("No results");
         return said(out);
     }
     let mut left = Vec::new();
@@ -330,7 +346,7 @@ pub fn search(here: &Place, input: &FindIn) -> Outcome {
     if !left.is_empty() {
         let names = left.iter().take(40).map(String::as_str).collect::<Vec<_>>().join(", ");
         let more = if left.len() > 40 { format!(" and {} more files", left.len() - 40) } else { String::new() };
-        let _ = write!(out, "There is no room for what is in {names}{more}. Search for something narrower");
+        let _ = write!(out, "The results from {names}{more} don't fit. Search for something narrower");
     }
     said(out.trim_end())
 }
@@ -338,7 +354,7 @@ pub fn search(here: &Place, input: &FindIn) -> Outcome {
 /// Puts the new content in place in one go, so that nothing is ever half written.
 pub fn put(place: &Path, path: &str, content: &[u8]) -> Result<(), String> {
     let wrong = |error: io::Error| format!("{path}: {error}");
-    let name = place.file_name().ok_or_else(|| format!("{path} is not a file"))?.to_string_lossy().into_owned();
+    let name = place.file_name().ok_or_else(|| format!("{path} isn't a file"))?.to_string_lossy().into_owned();
     if let Some(parent) = place.parent() {
         fs::create_dir_all(parent).map_err(wrong)?;
     }
@@ -365,11 +381,25 @@ fn replace(here: &Place, place: &Path, old: Option<&[u8]>, new: &str, output: St
     Ok(ComputerResult { output, changes, ..Default::default() })
 }
 
+/// `done` says what happened to the file.
+fn written(input: &NewFile, done: &str) -> String {
+    let last = input.text.lines().enumerate().last();
+    match last.filter(|_| input.unfinished) {
+        Some((at, line)) => format!(
+            "{done}, but only up to line {0}, because your answer became too long there. This is the last line:\n\
+             {0}\t{line}\nWrite the rest with edit_file, in several calls: replace this line with itself and what comes \
+             after it.",
+            at + 1
+        ),
+        None => done.into(),
+    }
+}
+
 pub fn write(here: &Place, input: &NewFile) -> Outcome {
     let place = to_change(here.folder, &input.path)?;
     let old = place.exists().then(|| bytes(&place, &input.path)).transpose()?;
     let Some(old) = old.as_ref().filter(|old| !old.is_empty()) else {
-        return replace(here, &place, old.as_deref(), &input.text, "The file is written".into());
+        return replace(here, &place, old.as_deref(), &input.text, written(input, "File created"));
     };
     let now = String::from_utf8_lossy(old);
     let now = now.strip_prefix('\u{feff}').unwrap_or(&now);
@@ -385,13 +415,13 @@ pub fn write(here: &Place, input: &NewFile) -> Outcome {
     // The AI does not see how lines end on Windows.
     let windows = now.contains("\r\n") && !input.text.contains("\r\n");
     let new = if windows { input.text.replace('\n', "\r\n") } else { input.text.clone() };
-    replace(here, &place, Some(old), &new, "The file is replaced".into())
+    replace(here, &place, Some(old), &new, written(input, "File replaced"))
 }
 
 pub fn edit(here: &Place, input: &Edits) -> Outcome {
     let place = to_change(here.folder, &input.path)?;
     let old = bytes(&place, &input.path)?;
-    let text = str::from_utf8(&old).map_err(|_| format!("{} is not a text in UTF-8", input.path))?;
+    let text = str::from_utf8(&old).map_err(|_| format!("{} isn't a UTF-8 text file", input.path))?;
     match apply(text, &here.desk.versions(&place), &input.changes) {
         Ok(edited) => replace(here, &place, Some(&old), &edited.text, edited.summary),
         Err(problem) => {

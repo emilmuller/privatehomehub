@@ -7,9 +7,14 @@
 //! - `engine` is the one thread that decides. Everything else sends it something.
 //! - `sound` is about what is heard and `pictures` about what is seen, each on threads of their own.
 //!
-//! The microphone and the camera are only on while the person is in a call and wants them to be.
+//! The microphone and the camera are only on while the person is in a call and wants them to be, or while they try them
+//! out (`testing`).
 
+#[cfg(windows)]
+mod dressing;
 mod engine;
+#[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "effects only come where there are cameras"))]
+mod pace;
 #[cfg(windows)]
 mod pictures;
 #[cfg(not(windows))]
@@ -18,24 +23,34 @@ mod pictures;
 #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
 mod sizing;
 mod sound;
+mod testing;
 mod tones;
 
 use std::{
     collections::HashMap,
     net::IpAddr,
-    sync::{Arc, Mutex, PoisonError, mpsc},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        mpsc,
+    },
     time::Duration,
 };
 
 use hub_call::relay::Wish;
+use hub_sound::Wanted;
 
 pub use hub_audio::{Choice, microphones, speakers};
 pub use hub_call::{
+    guests::Guest,
     keys::{Kind, Part},
     ring::{Ending, From, Giving, Stage},
 };
-pub use hub_video::Image;
+pub use hub_looks::{Behind, Look, Scene};
+pub use hub_video::{Coding, Image};
 use serde::{Deserialize, Serialize};
+pub use testing::{SoundTest, Testing};
 use tokio::sync::watch;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -73,8 +88,46 @@ pub trait Chats: Send + 'static {
     }
 
     /// This device is not in a call on the hub any more. If it was the last one of a group, the chat should know of the
-    /// call. Between two people, [`Chats::over`] says so.
-    fn leave(&self, _chat: Uuid, _video: bool) {}
+    /// call, unless it was a meeting to which nobody came. Between two people, [`Chats::over`] says so.
+    fn leave(&self, _chat: Uuid, _video: bool, _is_meeting: bool) {}
+
+    /// Whether people without an account can join the calls of a chat with a link at the moment.
+    fn is_open(&self, _chat: Uuid) -> bool {
+        false
+    }
+
+    /// Tells the hub that a guest may come in, or has to go.
+    fn decide(&self, _chat: Uuid, _guest: Uuid, _is_in: bool) {}
+
+    /// Gives a guest the key and says who else is there. In the order in which it is called. `answer` hears whether it
+    /// got to the hub.
+    fn tell_guest(&self, _: ToGuest, answer: Box<dyn FnOnce(bool) + Send>) {
+        answer(false);
+    }
+
+    /// Makes another key for the calls of a chat, if this is still the newest epoch.
+    fn new_key(&self, _chat: Uuid, _epoch: u64) {}
+}
+
+/// What a guest needs to take part in a call.
+#[derive(Debug, Clone)]
+pub struct ToGuest {
+    pub chat: Uuid,
+    /// See [`Guest::id`].
+    pub guest: Uuid,
+    pub epoch: u64,
+    pub key: Zeroizing<[u8; 32]>,
+    pub people: Vec<Present>,
+}
+
+/// Somebody in a call, as guests see them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Present {
+    pub account: Uuid,
+    pub part: Part,
+    pub giving: Giving,
+    /// What a guest calls themselves.
+    pub guest: Option<String>,
 }
 
 /// What the hub needs to know to let a device into a call.
@@ -108,6 +161,16 @@ pub struct Devices {
     pub microphone: Option<String>,
     pub speakers: Option<String>,
     pub camera: Option<String>,
+    /// Others hear everything in the room, such as an instrument, and not only voices.
+    pub all_sound: bool,
+    /// Others do not hear what the computer plays while this person shares a screen.
+    pub mute_screen: bool,
+}
+
+impl Devices {
+    fn wanted(&self) -> Wanted {
+        if self.all_sound { Wanted::Everything } else { Wanted::Voices }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -118,6 +181,8 @@ pub struct Setup {
     pub devices: Devices,
     /// Uses made-up sound and pictures and opens neither microphone nor camera nor speakers. For trying things.
     pub pretend: bool,
+    /// What the made-up camera sees, such as a photo of somebody at a desk. Without it, that is a ball and a head.
+    pub pretend_view: Option<PathBuf>,
     /// Only uses these addresses. For tests on one computer.
     pub places: Option<Vec<IpAddr>>,
 }
@@ -130,8 +195,14 @@ pub enum Trouble {
     MicrophoneNotAllowed,
     NoSpeakers,
     NoCamera,
+    /// There is one, but it gives no pictures. Most of the time another app uses it.
+    CameraBusy,
     CameraNotAllowed,
     NoScreen,
+    /// The background can't be hidden on this computer, so the camera is off.
+    NoEffects,
+    /// Others see the screen, but do not hear what the computer plays.
+    NoScreenSound,
 }
 
 /// How well a call goes.
@@ -162,6 +233,8 @@ pub struct CallView {
     pub giving: Giving,
     /// More than one other person may take part.
     pub group: bool,
+    /// People can still join with a link.
+    pub is_open: bool,
     /// Who else is in it. While it rings, that is whoever called.
     pub others: Vec<Person>,
     pub trouble: Vec<Trouble>,
@@ -174,6 +247,8 @@ pub struct Person {
     pub account: Uuid,
     /// Somebody can be there with two devices.
     pub device: Uuid,
+    /// What a guest calls themselves, whom only this call knows. Then the account is [`Guest::id`].
+    pub guest: Option<String>,
     /// For [`Place`]. `None` as long as nothing comes from there.
     pub seat: Option<u16>,
     pub giving: Giving,
@@ -188,6 +263,8 @@ pub struct Person {
 pub enum Place {
     /// What the person themselves sends, as in a mirror.
     Mine,
+    /// The same, for a window in which they choose how they look. Only there while somebody holds a [`Preview`].
+    Preview,
     /// The camera or the screen of somebody, by [`Person::seat`].
     Camera(u16),
     Screen(u16),
@@ -203,6 +280,12 @@ struct Views {
     seen: Arc<Mutex<HashMap<Place, Seen>>>,
     /// How large each place is drawn, in pixels.
     drawn: Arc<Mutex<HashMap<Place, (u32, u32)>>>,
+    /// How the person wants to look. The camera asks for it with every picture.
+    look: Arc<Mutex<Look>>,
+    /// How many windows show them themselves, whether they are in a call or not.
+    previews: Arc<AtomicUsize>,
+    /// Why they don't.
+    preview_trouble: watch::Sender<Option<Trouble>>,
 }
 
 impl Views {
@@ -213,6 +296,15 @@ impl Views {
     #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
     fn show(&self, place: Place, picture: Option<Image>) {
         self.seen(place).send_replace(picture.map(Arc::new));
+    }
+
+    #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
+    fn look(&self) -> Look {
+        self.look.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn previews(&self) -> bool {
+        self.previews.load(Relaxed) > 0
     }
 
     /// The size of a place, or `None` if nobody said it yet.
@@ -254,6 +346,7 @@ impl Views {
 pub struct Caller {
     inputs: Arc<Inputs>,
     views: Views,
+    pretend: bool,
 }
 
 struct Inputs(mpsc::Sender<Input>);
@@ -264,13 +357,23 @@ impl Drop for Inputs {
     }
 }
 
+/// Somebody looks at themselves. See [`Caller::preview`].
+pub struct Preview(Caller);
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.0.views.previews.fetch_sub(1, Relaxed);
+        self.0.tell(Input::Preview);
+    }
+}
+
 impl Caller {
     pub fn start(setup: Setup, chats: impl Chats) -> std::io::Result<Self> {
         let (inputs, received) = mpsc::channel();
-        let views = Views::default();
+        let (views, pretend) = (Views::default(), setup.pretend);
         let engine = Engine::new(setup, Box::new(chats), inputs.clone(), views.clone());
         std::thread::Builder::new().name("calls".into()).spawn(move || engine.run(&received))?;
-        Ok(Self { inputs: Arc::new(Inputs(inputs)), views })
+        Ok(Self { inputs: Arc::new(Inputs(inputs)), views, pretend })
     }
 
     fn tell(&self, input: Input) {
@@ -281,6 +384,26 @@ impl Caller {
     /// Calls everybody in a chat, with the camera on or off.
     pub fn call(&self, chat: Uuid, video: bool) {
         self.tell(Input::Call { chat, video });
+    }
+
+    /// Begins a meeting in a chat, or joins the call that goes on there. It does not ring at the others.
+    pub fn meet(&self, chat: Uuid, video: bool) {
+        self.tell(Input::Meet { chat, video });
+    }
+
+    /// The hub says who came to a chat with a link. Those who still wait are in there as well.
+    pub fn guests(&self, chat: Uuid, guests: Vec<Guest>) {
+        self.tell(Input::Guests(chat, guests));
+    }
+
+    /// Lets a guest into the call of this moment.
+    pub fn admit(&self, guest: Uuid) {
+        self.tell(Input::Decide { guest, is_in: true });
+    }
+
+    /// Removes a guest from the call of this moment.
+    pub fn remove(&self, guest: Uuid) {
+        self.tell(Input::Decide { guest, is_in: false });
     }
 
     /// Lets a call that comes in be heard. Until then it is only shown, because this may be a bad moment.
@@ -317,6 +440,35 @@ impl Caller {
 
     pub fn use_devices(&self, devices: Devices) {
         self.tell(Input::Use(devices));
+    }
+
+    /// From now on, others see the person like this.
+    pub fn use_look(&self, look: Look) {
+        *self.views.look.lock().unwrap_or_else(PoisonError::into_inner) = look;
+        self.tell(Input::Preview);
+    }
+
+    /// Shows the person themselves at [`Place::Preview`] for as long as somebody holds what comes back. This turns the
+    /// camera on, but nothing of it leaves this device unless there is a call with the camera on.
+    pub fn preview(&self) -> Preview {
+        self.views.previews.fetch_add(1, Relaxed);
+        self.tell(Input::Preview);
+        Preview(self.clone())
+    }
+
+    /// Why there is nothing at [`Place::Preview`].
+    pub fn preview_trouble(&self) -> watch::Receiver<Option<Trouble>> {
+        self.views.preview_trouble.subscribe()
+    }
+
+    /// Records what the microphone hears, and then plays it to the person. Nobody else hears any of it.
+    pub fn test_microphone(&self, devices: &Devices) -> SoundTest {
+        SoundTest::microphone(devices.clone(), self.pretend)
+    }
+
+    /// Plays what it sounds like when somebody calls.
+    pub fn test_speakers(&self, devices: &Devices) -> SoundTest {
+        SoundTest::speakers(devices.clone(), self.pretend)
     }
 
     /// Something that [`Chats::signal`] said on another device.

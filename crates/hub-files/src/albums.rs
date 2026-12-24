@@ -131,18 +131,28 @@ impl Files {
         .await?)
     }
 
+    /// Which of these are in the album already.
+    pub async fn those_in_album(&self, viewer: &Viewer, album: Uuid, items: &[Uuid]) -> Result<Vec<Uuid>> {
+        self.album_audience(viewer, album).await?;
+        Ok(sqlx::query_scalar("select item from album_items where album = $1 and item = any($2)")
+            .bind(album)
+            .bind(items)
+            .fetch_all(&self.0.pool)
+            .await?)
+    }
+
     pub async fn add_to_album(&self, viewer: &Viewer, album: Uuid, item: Uuid) -> Result<()> {
         let audience = self.album_audience(viewer, album).await?;
         let item = self.item(viewer, item).await?;
         if item.kind == "folder" {
-            return Err(FilesError::BadRequest("An album holds photos and videos, not folders".into()));
+            return Err(FilesError::BadRequest("Albums can only contain photos and videos, not folders".into()));
         }
         if item.kind == "enclosed" {
-            return Err(FilesError::BadRequest("It is a part of a document. Copy it to Photos first".into()));
+            return Err(FilesError::BadRequest("This is part of a document. Copy it to Photos first".into()));
         }
         if item.audience != audience {
             // Quietly sharing a private photo would be the worst possible surprise.
-            return Err(FilesError::BadRequest("Share the photo with the household first".into()));
+            return Err(FilesError::BadRequest("Share the photo with everyone at home first".into()));
         }
         sqlx::query("delete from not_in_albums where album = $1 and item = $2")
             .bind(album)

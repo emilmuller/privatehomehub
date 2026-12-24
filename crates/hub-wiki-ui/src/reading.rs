@@ -309,7 +309,7 @@ impl Reading {
             this.update(cx, |this, cx| match answer {
                 Ok(()) => {
                     let back = async move |session: Session| session.go_back_in_wiki(of, id, version).await.map(drop);
-                    gone("Page removed", back, cx);
+                    gone("Page deleted", back, cx);
                     cx.emit(Leads::Away);
                 }
                 Err(error) => {
@@ -516,7 +516,7 @@ impl Reading {
             .small()
             .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
         let remove = only.map(|line| {
-            Button::icon_only("remove-line", Icon::Delete, "Remove")
+            Button::icon_only("remove-line", Icon::Delete, "Delete line")
                 .small()
                 .on_click(cx.listener(move |this, _, _, cx| this.change(&Change::Replace { line, with: None }, cx)))
         });
@@ -823,7 +823,7 @@ impl Reading {
         let always = page.card.always;
         let options = vec![
             Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(always),
-            Picked::from("Remove").icon(Icon::Delete).divided(),
+            Picked::from("Delete").icon(Icon::Delete).divided(),
         ];
         let this = cx.weak_entity();
         let trigger = Button::icon_only("more", Icon::More, "More");
@@ -1034,8 +1034,7 @@ impl Render for Reading {
         let room = hub_ui::page_width(window, cx) - px(hub_ui::list_room(crate::LIST.0, crate::LIST.1, window, cx));
         let beside = Beside::new("wiki-history", self.history.is_some(), HISTORY_WIDTH, LEAST, room, window, cx);
         let versions = beside.is_there().then(|| self.versions(cx));
-        let away = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history(cx));
-        let body = beside.lay(self.body(cx), versions, away, cx);
+        let body = beside.lay(self.body(cx), versions, cx);
         screen(self.toolbar(cx), body, cx)
     }
 }

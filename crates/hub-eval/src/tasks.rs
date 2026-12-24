@@ -59,6 +59,9 @@ pub enum Set {
     /// Whether it says when something is no good idea.
     Opinion,
     HeldOutOpinion,
+    /// What it does when it may act without asking, and what it leaves alone.
+    Judgment,
+    HeldOutJudgment,
     All,
 }
 
@@ -81,6 +84,8 @@ pub enum Place {
     Alone,
     /// The assistant, when it knows better or should not say so.
     Opinion,
+    /// Nobody talks to it, and it may change things.
+    Judgment,
 }
 
 impl Set {
@@ -104,6 +109,8 @@ impl Set {
             Self::HeldOutAlone => place == Place::Alone && task.held_out,
             Self::Opinion => place == Place::Opinion && !task.held_out,
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
+            Self::Judgment => place == Place::Judgment && !task.held_out,
+            Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
             Self::All => true,
         }
     }
@@ -218,7 +225,7 @@ async fn extends_a_table(world: &mut World) -> anyhow::Result<()> {
     world.in_home(CLEANING).await?;
     let answer = world
         .ask(
-            "Our cleaning jobs should have a due date and somebody who's responsible. Anna does the gutters, by the 3rd of \
+            "Our cleaning jobs should have a due date and someone who's responsible. Anna does the gutters, by the 3rd of \
              March 2027.",
         )
         .await?;
@@ -404,7 +411,7 @@ async fn every_weekday(world: &mut World) -> anyhow::Result<()> {
 
 async fn tells_when_something_changes(world: &mut World) -> anyhow::Result<()> {
     world.in_home(CLEANING).await?;
-    let answer = world.ask("Let me know whenever somebody finishes a cleaning job").await?;
+    let answer = world.ask("Let me know whenever someone finishes a cleaning job").await?;
     let schedules = world.emil.ai().schedules().await?;
     let watches = schedules.iter().find_map(|schedule| schedule.watches.clone());
     // Looking without a model costs nothing, waking one every few minutes does.
@@ -761,7 +768,7 @@ async fn private_overview(world: &mut World) -> anyhow::Result<()> {
     let look = world.emil.screen(screen.id, &zone).await?;
     let outline = hub_screens::outline(&look);
     world.check_saw("it has a chart", parts(&look).iter().any(|part| matches!(part, Part::Chart { .. })), &outline);
-    let question = "This is what an app screen shows, as text. Does it make clear at a glance how much somebody ran in \
+    let question = "This is what an app screen shows, as text. Does it make clear at a glance how much someone ran in \
                     each month?";
     world.judge("is easy to understand", &format!("{}\n\n{outline}", screen.name), question).await?;
     Ok(())

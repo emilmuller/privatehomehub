@@ -127,7 +127,6 @@ impl Choose {
             .flex_none()
             .size(TILE)
             .rounded(px(8.))
-            .cursor_pointer()
             .when(place.is_some(), |this| this.bg(c.selected_border))
             .hover(|this| this.opacity(0.9))
             .on_click(cx.listener(move |this, _, _, cx| this.turn(&photo_of, cx)))

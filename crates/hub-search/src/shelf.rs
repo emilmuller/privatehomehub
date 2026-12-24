@@ -4,7 +4,7 @@
 //! begins anew instead of being repaired.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -14,10 +14,11 @@ use jiff::Timestamp;
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
 use tantivy::{
-    Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term,
-    collector::DocSetCollector,
+    DocId, Index, IndexReader, IndexWriter, ReloadPolicy, Score, Searcher, SegmentReader, TantivyDocument, Term,
+    collector::{Collector, DocSetCollector, SegmentCollector},
+    columnar::Column,
     merge_policy::NoMergePolicy,
-    query::{TermQuery, TermSetQuery},
+    query::{AllQuery, Query, TermQuery, TermSetQuery},
     schema::{
         FAST, Field, INDEXED, IndexRecordOption, STRING, Schema, TantivyDocument as Document, TextFieldIndexing,
         TextOptions, Value,
@@ -28,7 +29,7 @@ use uuid::Uuid;
 
 use crate::{
     Key, Model, Part, Result, Thing,
-    meanings::{self, Signs},
+    meanings::{self, Signs, Texts},
     pieces::{pieces, with_its_place},
     words::Reader,
 };
@@ -356,14 +357,13 @@ impl Shelf {
     }
 
     /// The numbers of all texts that stand here.
-    fn texts(&self) -> Result<HashSet<u64>> {
-        let searcher = self.searcher();
-        let mut all = HashSet::new();
-        for segment in searcher.segment_readers() {
-            let numbers = segment.fast_fields().u64("text")?;
-            all.extend(segment.doc_ids_alive().filter_map(|doc| numbers.first(doc)));
-        }
-        Ok(all)
+    fn texts(&self) -> Result<Texts> {
+        self.texts_of(&AllQuery)
+    }
+
+    /// The numbers of the texts that belong to pieces for which this is true.
+    pub(crate) fn texts_of(&self, query: &dyn Query) -> Result<Texts> {
+        Ok(self.searcher().search(query, &TextCollector)?)
     }
 
     /// The pieces with these texts.
@@ -458,19 +458,45 @@ impl Shelf {
         *lock(&self.signs) = None;
         Ok(())
     }
+}
 
-    /// The numbers of the texts that belong to pieces for which this is true.
-    pub(crate) fn texts_of(&self, query: &dyn tantivy::query::Query) -> Result<HashSet<u64>> {
-        let searcher = self.searcher();
-        let mut all = HashSet::new();
-        let mut numbers = Vec::new();
-        for segment in searcher.segment_readers() {
-            numbers.push(segment.fast_fields().u64("text")?);
-        }
-        for address in searcher.search(query, &DocSetCollector)? {
-            all.extend(numbers[address.segment_ord as usize].first(address.doc_id));
-        }
+/// Finds the numbers of texts without reading the pieces themselves.
+struct TextCollector;
+
+struct SegmentTexts {
+    numbers: Column<u64>,
+    all: Texts,
+}
+
+impl Collector for TextCollector {
+    type Fruit = Texts;
+    type Child = SegmentTexts;
+
+    fn for_segment(&self, _: u32, segment: &SegmentReader) -> tantivy::Result<SegmentTexts> {
+        Ok(SegmentTexts { numbers: segment.fast_fields().u64("text")?, all: Texts::default() })
+    }
+
+    fn requires_scoring(&self) -> bool {
+        false
+    }
+
+    fn merge_fruits(&self, segments: Vec<Texts>) -> tantivy::Result<Texts> {
+        let mut segments = segments.into_iter();
+        let mut all = segments.next().unwrap_or_default();
+        segments.for_each(|others| all.extend(others));
         Ok(all)
+    }
+}
+
+impl SegmentCollector for SegmentTexts {
+    type Fruit = Texts;
+
+    fn collect(&mut self, piece: DocId, _: Score) {
+        self.all.extend(self.numbers.first(piece));
+    }
+
+    fn harvest(self) -> Texts {
+        self.all
     }
 }
 

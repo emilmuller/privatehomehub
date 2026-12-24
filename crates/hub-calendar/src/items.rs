@@ -276,7 +276,7 @@ fn found_day(day: Occurrence) -> Row {
             when: day.when,
             repeat: None,
             location: day.location,
-            notes: String::new(),
+            notes: day.notes,
             color: None,
             icon: None,
             busy: false,

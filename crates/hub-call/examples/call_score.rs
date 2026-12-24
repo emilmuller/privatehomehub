@@ -68,7 +68,7 @@ fn call(name: &str, weather: Weather, near: bool, want: u32) -> String {
     let (parts, key) = ([new_part(), new_part()], CallKey::new(1, [7; 32]));
     let mut sides = [0, 1].map(|n| {
         let mut talk = Talk::new(start, parts[n], key.clone(), &places[n..=n], n == 0).unwrap();
-        talk.show(Showing { camera: want, screen: 0 });
+        talk.show(Showing { camera: want, ..Showing::default() });
         Side {
             talk,
             network: Network::new(weather, n as u64 + 1),

@@ -109,7 +109,6 @@ impl Shown {
                 .px(px(10.))
                 .py(px(7.))
                 .rounded(style.metrics.control_radius)
-                .cursor_pointer()
                 .hover(move |this| this.bg(hover))
                 .on_click(move |_, _, cx| open_from_anywhere(&to_open, cx))
                 .child(picture.unwrap_or_else(sign))

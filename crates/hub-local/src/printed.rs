@@ -1,7 +1,8 @@
 //! What a command has printed.
 
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 
+use encoding_rs::WINDOWS_1252;
 use regex::Regex;
 
 use crate::files::short;
@@ -44,7 +45,7 @@ impl Printed {
         match self.start.get(from..) {
             Some(start) if self.left_out == 0 => readable(&[start, end].concat()),
             Some(start) if !start.is_empty() => {
-                format!("{}\n[… {} bytes were not kept …]\n{}", readable(start), self.left_out, readable(end))
+                format!("{}\n[… {} bytes omitted …]\n{}", readable(start), self.left_out, readable(end))
             }
             _ => readable(end),
         }
@@ -66,7 +67,7 @@ impl Printed {
         let line = self.text(0).len() - text.len();
         let line = self.text(0)[..line].lines().count() + start.lines().count() + 1;
         format!(
-            "{start}[… {lines} lines are left out. look_at_command shows them with number {number} and from_line {line}, \
+            "{start}[… {lines} lines omitted. look_at_command shows them with number {number} and from_line {line}, \
              or with find …]\n{end}"
         )
     }
@@ -79,7 +80,7 @@ impl Printed {
         let wanted = text.lines().enumerate().skip(from.saturating_sub(1));
         for (at, line) in wanted.filter(|(_, line)| find.is_none_or(|find| find.is_match(line))) {
             if out.len() > SHOWN_START + SHOWN_END {
-                let _ = writeln!(out, "[There is more. Go on with from_line {}, it has {all} lines]", at + 1);
+                let _ = writeln!(out, "[There is more. Continue with from_line {}, it has {all} lines]", at + 1);
                 break;
             }
             let _ = writeln!(out, "{}\t{}", at + 1, short(line));
@@ -98,10 +99,28 @@ impl Printed {
     }
 }
 
+/// Lines that are not in UTF-8 come from programs that still write the way Windows did for a long time.
+fn letters(bytes: &[u8]) -> Cow<'_, str> {
+    // It may have been cut in the middle of a letter.
+    let rest = bytes.iter().take(3).take_while(|byte| **byte & 0b1100_0000 == 0b1000_0000).count();
+    let bytes = match str::from_utf8(bytes) {
+        Ok(text) => return text.into(),
+        Err(error) if error.valid_up_to() == 0 => &bytes[rest..],
+        Err(_) => bytes,
+    };
+    let lines = bytes.split_inclusive(|byte| *byte == b'\n').map(|line| match str::from_utf8(line) {
+        Ok(text) => text.into(),
+        // The last letter is still on its way.
+        Err(error) if error.error_len().is_none() => String::from_utf8_lossy(&line[..error.valid_up_to()]),
+        Err(_) => WINDOWS_1252.decode_without_bom_handling(line).0,
+    });
+    lines.collect::<String>().into()
+}
+
 /// Without colors, and with only the last state of lines that were written again and again, such as how far a download
 /// has come.
 fn readable(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
+    let text = letters(bytes);
     let mut plain = String::with_capacity(text.len());
     let mut signs = text.chars().peekable();
     while let Some(sign) = signs.next() {
@@ -146,6 +165,14 @@ mod tests {
     }
 
     #[test]
+    fn old_letters_are_read_too() {
+        assert_eq!(readable("blåbær\n".as_bytes()), "blåbær\n");
+        assert_eq!(readable(b"bl\xe5b\xe6r\nbl\xc3\xa5\n"), "blåbær\nblå\n");
+        // Cut in the middle of a letter, at both ends.
+        assert_eq!(readable(b"\xa5b\xc3\xa6r og bl\xc3"), "bær og bl");
+    }
+
+    #[test]
     fn the_middle_of_long_outputs_is_left_out_but_can_be_found() {
         let mut printed = Printed::default();
         printed.add(b"before\n");
@@ -169,7 +196,7 @@ mod tests {
         (0..20).for_each(|_| printed.add(&block));
         assert_eq!(printed.count(), 20 * 1024 * 1024);
         assert!(printed.end.len() <= 2 * END);
-        assert!(printed.text(0).contains("were not kept"));
+        assert!(printed.text(0).contains("bytes omitted"));
         assert_eq!(printed.text(printed.count() - 3), "xxx");
     }
 }

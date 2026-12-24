@@ -19,15 +19,15 @@ impl Files {
     pub async fn set_facts(&self, viewer: &Viewer, facts: Vec<PhotoFacts>) -> Result<Vec<PhotoFacts>> {
         let bad = |words: &str| Err(FilesError::BadRequest(words.into()));
         if facts.len() > MOST {
-            return bad("These are too many at once");
+            return bad("Too many photos were selected");
         }
         let place_of = |fact: &PhotoFacts| fact.place.and_then(|place| place.at);
         if facts.iter().filter_map(place_of).any(|(lat, long)| !(lat.abs() <= 90. && long.abs() <= 180.)) {
-            return bad("This place is not on Earth");
+            return bad("This location is invalid");
         }
         let ids: Vec<Uuid> = facts.iter().map(|fact| fact.id).collect();
         if ids.iter().collect::<HashSet<_>>().len() < ids.len() {
-            return bad("A photo is there twice");
+            return bad("A photo was selected twice");
         }
 
         let mut tx = self.0.pool.begin().await?;

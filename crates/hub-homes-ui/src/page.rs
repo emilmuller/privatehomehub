@@ -1,7 +1,7 @@
-use std::collections::HashSet;
-
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Role as Aria, SharedString, Window, div, px, white};
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, Role as Aria, SharedString, Window, div, px, white,
+};
 use hub_app::{Account, HomePeople, Loaded, every_minute, failure, keep_in, online, words::until};
 use hub_client::{
     Error, Session,
@@ -11,8 +11,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, Notice, Painting, Sky, StyledText, Tone, Toolbar, home_place, paper, row,
-    screen, smooth,
+    ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Sky, StyledText, Tone, Toolbar, home_place, menu, paper,
+    row, screen, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -27,17 +27,28 @@ use crate::{
 /// As wide as the page gets. The village needs more room than lines to read.
 const WIDTH: f32 = 960.;
 
+/// What the page needs from the window that it is in.
+pub enum Wish {
+    /// To be seen.
+    ComeForward,
+    /// To write to somebody in another home.
+    Write(Uuid),
+}
+
 pub struct HomesPage {
     pub homes: Loaded<Homes>,
-    /// Homes that show everything about them. `None` until somebody has opened or closed one.
-    open: Option<HashSet<Uuid>>,
+    /// The one that is shown alone, instead of all of them.
+    showing: Option<Uuid>,
     pub trouble: Option<SharedString>,
     village: Entity<Painting>,
     /// What the village shows.
     painted: Option<(Vec<House>, Moon)>,
 }
 
+impl EventEmitter<Wish> for HomesPage {}
+
 impl HomesPage {
+    /// The one in this window.
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
         keep_in(window, cx, |_, cx| Self::new(cx))
     }
@@ -49,7 +60,7 @@ impl HomesPage {
         cx.observe(&village, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<HomePeople>(|_, cx| cx.notify()).detach();
         every_minute(cx);
-        Self { homes: Loaded::Loading, open: None, trouble: None, village, painted: None }
+        Self { homes: Loaded::Loading, showing: None, trouble: None, village, painted: None }
     }
 
     /// Asks the hub for something. What comes of it arrives with everything else that changes.
@@ -72,22 +83,21 @@ impl HomesPage {
         cx.notify();
     }
 
-    /// With a single home there is nothing to choose from, so it is open from the beginning.
-    fn is_open(&self, home: Uuid) -> bool {
-        match &self.open {
-            Some(open) => open.contains(&home),
-            None => self.homes.ready().is_some_and(|homes| homes.homes.len() == 1),
-        }
+    /// The homes that are connected.
+    pub fn all(&self) -> &[OtherHome] {
+        self.homes.ready().map(|homes| homes.homes.as_slice()).unwrap_or_default()
     }
 
-    pub fn turn(&mut self, home: Uuid, cx: &mut Context<Self>) {
-        let was_open = self.is_open(home);
-        let open = self.open.get_or_insert_default();
-        if was_open {
-            open.remove(&home);
-        } else {
-            open.insert(home);
-        }
+    /// The one that is shown alone. It can go away while somebody looks at it, and then all of them are shown.
+    pub fn showing(&self) -> Option<Uuid> {
+        self.showing.filter(|showing| self.all().iter().any(|home| home.id == *showing))
+    }
+
+    /// Shows one of them, or all.
+    pub fn come_forward(&mut self, home: Option<Uuid>, cx: &mut Context<Self>) {
+        self.showing = home;
+        self.trouble = None;
+        cx.emit(Wish::ComeForward);
         cx.notify();
     }
 
@@ -127,13 +137,12 @@ impl HomesPage {
                 HomeState::Ended { .. } => "Disconnected",
             };
             let id = home.id;
-            let look = cx.listener(move |this, _, _, cx| this.turn(id, cx));
+            let look = cx.listener(move |this, _, _, cx| this.come_forward(Some(id), cx));
             names.push(
                 name(x, width, home.name.clone().into(), state, cx)
                     .id(("house", index_of(id)))
                     .role(Aria::Button)
                     .aria_label(format!("{}, {state}", home.name))
-                    .cursor_pointer()
                     .on_click(look)
                     .into_any_element(),
             );
@@ -190,12 +199,15 @@ impl HomesPage {
                             .primary()
                             .large()
                             .wide()
-                            .on_click(cx.listener(Self::invite)),
+                            .on_click(cx.listener(|this, _, window, cx| this.invite(window, cx))),
                     );
             let accept =
                 way(Icon::Named("mail-open"), "Got an invitation?", "Paste the message your friends sent you.", cx)
                     .child(
-                        Button::new("accept", "Use an invitation").large().wide().on_click(cx.listener(Self::accept)),
+                        Button::new("accept", "Use an invitation")
+                            .large()
+                            .wide()
+                            .on_click(cx.listener(|this, _, window, cx| this.accept(window, cx))),
                     );
             div().flex().flex_wrap().gap(px(16.)).child(invite).child(accept).into_any_element()
         } else {
@@ -206,13 +218,31 @@ impl HomesPage {
         div().flex().flex_col().gap(px(22.)).child(words).child(ways).into_any_element()
     }
 
-    fn invite(&mut self, _: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn toolbar(&self, is_owner: bool, cx: &mut Context<Self>) -> Toolbar {
+        let toolbar = Toolbar::new("Other homes");
+        // Until there is one, both ways to begin are on the page.
+        if self.all().is_empty() || !is_owner {
+            return toolbar;
+        }
+        let options = vec![
+            Picked::from("Invite a home").icon(Icon::Send).note("Create an invitation to send them"),
+            Picked::from("Use an invitation").icon(Icon::Named("mail-open")).note("Paste the message they sent you"),
+        ];
+        let button = Button::new("connect", "Connect a home").icon(Icon::Add).folds().opens_menu();
+        let this = cx.weak_entity();
+        toolbar.right(menu("connect-menu", button, Anchor::TopRight, options, move |index, window, cx| {
+            let _ =
+                this.update(cx, |this, cx| if index == 0 { this.invite(window, cx) } else { this.accept(window, cx) });
+        }))
+    }
+
+    fn invite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(homes) = self.homes.ready().cloned() {
             window.defer(cx, move |window, cx| invite::Invite::open(homes, window, cx));
         }
     }
 
-    fn accept(&mut self, _: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn accept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(homes) = self.homes.ready().cloned() {
             window.defer(cx, move |window, cx| accept::Accept::open(homes, window, cx));
         }
@@ -248,10 +278,7 @@ impl HomesPage {
         let content = if homes.homes.is_empty() {
             self.beginning(is_owner, cx)
         } else {
-            let cards = homes
-                .homes
-                .iter()
-                .map(|home| one::card(home, homes, is_owner, self.is_open(home.id), cx).into_any_element());
+            let cards = homes.homes.iter().map(|home| one::card(home, is_owner, cx).into_any_element());
             div().flex().flex_col().gap(px(12.)).children(cards.collect::<Vec<_>>()).into_any_element()
         };
         div()
@@ -323,39 +350,28 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> gpui_ki
 
 impl Render for HomesPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.paint(cx);
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let has_homes = self.homes.ready().is_some_and(|homes| !homes.homes.is_empty());
-        let mut toolbar = Toolbar::new("Homes");
-        if has_homes && is_owner {
-            let accept = Button::new("accept", "Use an invitation").icon(Icon::Named("mail-open")).kind(Kind::Subtle);
-            toolbar = toolbar.right(accept.folds().on_click(cx.listener(Self::accept))).right(
-                Button::new("invite", "Invite a home")
-                    .icon(Icon::Add)
-                    .primary()
-                    .folds()
-                    .on_click(cx.listener(Self::invite)),
-            );
-        }
-        let body = match &self.homes {
-            Loaded::Ready(homes) => self.body(homes, is_owner, cx),
-            other => other.show(cx, |_| div().into_any_element()),
+        let showing = self.showing();
+        let one = showing.and_then(|id| self.homes.ready()?.homes.iter().find(|home| home.id == id)).cloned();
+        let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));
+        let trouble = smooth("trouble").in_gap(px(18.)).children(trouble);
+        let page = div().flex().flex_col().gap(px(18.)).max_w(px(WIDTH)).mx_auto();
+        let (toolbar, content) = match (one, &self.homes) {
+            (Some(home), Loaded::Ready(homes)) => {
+                let content = page.child(trouble).child(one::page(&home, homes, is_owner, cx));
+                (one::toolbar(&home, is_owner, cx), content)
+            }
+            _ => {
+                self.paint(cx);
+                let body = match &self.homes {
+                    Loaded::Ready(homes) => self.body(homes, is_owner, cx),
+                    other => other.show(cx, |_| div().into_any_element()),
+                };
+                (self.toolbar(is_owner, cx), page.child(self.village(cx)).child(trouble).child(body))
+            }
         };
-        let content = div().id("homes").size_full().overflow_y_scroll().px(px(28.)).pt(px(20.)).pb(px(36.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(18.))
-                .max_w(px(WIDTH))
-                .mx_auto()
-                .child(self.village(cx))
-                .child(
-                    smooth("trouble")
-                        .in_gap(px(18.))
-                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
-                )
-                .child(body),
-        );
-        screen(toolbar, content, cx)
+        let id = SharedString::from(showing.map_or_else(|| "homes".to_owned(), |home| format!("home-{home}")));
+        let content = div().id(id).size_full().overflow_y_scroll().px(px(28.)).pt(px(20.)).pb(px(36.)).child(content);
+        screen(toolbar.inner(), content, cx)
     }
 }

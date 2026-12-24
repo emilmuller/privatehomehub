@@ -68,8 +68,8 @@ impl Job for Search {
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
-            "" => "Looking at what is new".into(),
-            query => format!("Looking for “{}”", first_words(query, 60)),
+            "" => "Checking what's new".into(),
+            query => format!("Searching for “{}”", first_words(query, 60)),
         }
     }
 
@@ -102,7 +102,7 @@ impl Job for Search {
         }
         let seen = input.after + finds.finds.len() as u32;
         if finds.finds.is_empty() {
-            text += if input.after == 0 { "Nothing found." } else { "That was all." };
+            text += if input.after == 0 { "No results." } else { "No more results." };
         } else if finds.total > seen {
             text += &format!("\n[{} more. Use after: {seen} to see them.]", finds.total - seen);
         }

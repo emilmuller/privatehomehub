@@ -30,7 +30,7 @@ pub use identity::{Address, safety_number};
 pub use messenger::Messenger;
 pub use post::{Post, PostError};
 pub use signals::Heard;
-pub use state::{ChatKind, MemberRole};
+pub use state::{ChatKind, MeetingLink, MemberRole};
 pub use view::{Body, ChatView, Delivery, Kept, MemberView, Message, Quote, Reach, View};
 pub use whereabouts::{ForAi, Position, Share, Sharing};
 

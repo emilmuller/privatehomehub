@@ -116,7 +116,8 @@ impl Mail {
             match draft.state {
                 DraftState::Waiting { until } => self.send_later(user, draft.id, until),
                 DraftState::Sending => {
-                    let reason = "The hub was switched off while it sent this. Look under Sent whether it went out";
+                    let reason =
+                        "The hub was turned off while sending this. Check your Sent folder to see if it was sent";
                     let failed = DraftState::Failed { reason: reason.into() };
                     store.set_draft_state(draft.id, &["sending"], &failed).await?;
                 }
@@ -164,8 +165,8 @@ impl Mail {
             let Err(stopped) = self.stay(user, mailbox, &signals, &mut failures).await else { return };
             let wait = match stopped {
                 Stopped::Here(MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound)) => return,
-                Stopped::There(Trouble::SignIn(reason)) => {
-                    self.set_state(user, &signals, MailboxState::SignIn { reason });
+                Stopped::There(trouble @ (Trouble::Wrong | Trouble::SignIn(_))) => {
+                    self.set_state(user, &signals, MailboxState::SignIn { reason: trouble.to_string() });
                     LOCKED_OUT
                 }
                 other => {

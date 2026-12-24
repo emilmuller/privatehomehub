@@ -47,7 +47,7 @@ impl Faces {
             // Somebody of a home that only the other one knows, or who does not want to be found from here. They are the
             // same person every time, and nobody else.
             None => {
-                let mut hash = blake3::Hasher::new_derive_key("private home hub: somebody of a home of friends");
+                let mut hash = blake3::Hasher::new_derive_key("private home hub: someone of a home of friends");
                 hash.update(&speaker.home.0).update(speaker.person.as_bytes());
                 let bytes = *hash.finalize().as_bytes();
                 let id = uuid::Builder::from_custom_bytes(*bytes.first_chunk().expect("32 bytes")).into_uuid();

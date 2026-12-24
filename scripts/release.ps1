@@ -5,11 +5,13 @@ Signs a version that GitHub has built, and publishes it if you say so.
 .DESCRIPTION
 1. Write what is new into NEWS.md, commit it, and push a tag such as v0.2.0. GitHub builds the programs for all systems
    into a draft, which nobody else sees.
-2. Run this. It gets the draft, checks that GitHub has built every file from this repository, and signs all of them with
-   your release key. The key never leaves this computer.
+2. Run this. It gets the draft, checks that all tests have passed and that GitHub has built every file from this
+   repository, and signs all of them with your release key. The key never leaves this computer.
 3. Run it again with -Publish. From then on, every hub gets the version by itself.
 
 Needs the command line program of GitHub, https://cli.github.com, signed in as somebody who may write to the repository.
+On a computer without it, `homehub-release sign` needs only the small unsigned.json that `homehub-release describe` has
+written somewhere else, and gives back release.json.
 
 .PARAMETER Version
 Such as 0.2.0.
@@ -37,10 +39,12 @@ try {
         $files = gh release view $tag --repo $repository --json assets --jq '.assets[].name'
         if ($files -notcontains 'release.json') { throw "Version $Version is not signed yet." }
         Invoke-Program 'gh' @('release', 'edit', $tag, '--repo', $repository, '--draft=false', '--latest')
-        Write-Host "Version $Version is out."
+        Write-Host "Version $Version was published."
         return
     }
-    if (-not $Key) { throw 'Say where your release key is, with -Key.' }
+    if (-not $Key) { throw 'Specify your release key with -Key.' }
+    $result = gh run list --repo $repository --workflow release.yml --branch $tag --limit 1 --json conclusion --jq '.[].conclusion'
+    if ($result -ne 'success') { throw "The build of $tag on GitHub isn't finished or has failed." }
 
     $folder = Join-Path 'target' "release-$Version"
     if (Test-Path $folder) { Remove-Item $folder -Recurse }
@@ -52,11 +56,12 @@ try {
         Invoke-Program 'gh' @('attestation', 'verify', $file.FullName, '--repo', $repository, '--source-ref',
             "refs/tags/$tag", '--signer-workflow', "$repository/.github/workflows/release.yml")
     }
-    Invoke-Program 'cargo' @('run', '--release', '--bin', 'homehub-release', '--', 'sign', $folder, '--version',
-        $Version, '--key', $Key)
+    $tool = @('run', '--release', '--bin', 'homehub-release', '--')
+    Invoke-Program 'cargo' ($tool + @('describe', $folder, '--version', $Version))
+    Invoke-Program 'cargo' ($tool + @('sign', $folder, '--key', $Key))
     Copy-Item 'scripts\install.sh' $folder
     Invoke-Program 'gh' @('release', 'upload', $tag, (Join-Path $folder 'release.json'),
         (Join-Path $folder 'install.sh'), '--repo', $repository, '--clobber')
-    Write-Host "Version $Version is signed. Nobody sees it before you run this again with -Publish."
+    Write-Host "Version $Version is signed. To publish it, run this again with -Publish."
 }
 finally { Pop-Location }

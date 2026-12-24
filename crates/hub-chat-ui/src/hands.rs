@@ -3,7 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{Account, keep, online};
+use hub_app::{Account, keep, online, own_folder};
 use hub_client::protocol::ai::{Computer, Freedom};
 use hub_local::{Chosen, Folders, History, Pages, this_computer};
 use tokio::sync::oneshot;
@@ -22,11 +22,11 @@ impl Hands {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let Account { session, me } = cx.global::<Account>().clone();
-        let place = hub_app::folder().unwrap_or_else(std::env::temp_dir);
+        let place = own_folder(cx).unwrap_or_else(std::env::temp_dir);
         let folders = Arc::new(Folders::open(place.join("folders-for-the-ai.json"), me.user_id));
-        let history = History::open(&place.join(format!("changes-by-the-ai-{}.redb", me.user_id)));
+        let history = History::open(&place.join("changes-by-the-ai.redb"));
         let history = history.inspect_err(|error| tracing::warn!("Nothing can be undone: {error}")).ok();
-        let pages = Pages::new(place.join(format!("browser-{}", me.user_id)));
+        let pages = Pages::new(place.join("browser"));
         let works = hub_local::Hands::new(session.ai(), me.device_id, folders.clone(), history.map(Arc::new), pages);
         let (work, end) = oneshot::channel();
         let working = works.clone().work();

@@ -137,12 +137,12 @@
             Object.assign(globalThis, { me: about.me, today: about.today, now: about.now, shared: about.shared });
         },
         act({ action, with: given, values }, actions) {
-            if (typeof actions?.[action] !== 'function') throw new Error(`There is no action called ${action}`);
+            if (typeof actions?.[action] !== 'function') throw new Error(`No action named ${action}`);
             try {
                 const said = actions[action]({ ...given, ...values }, remembered);
                 return json({ said: typeof said === 'string' ? said : null });
             } catch (error) {
-                // `throw new Error("That is on the list already")` is for people. Everything else is a mistake.
+                // `throw new Error("This is already on the list")` is for people. Everything else is a mistake.
                 if (Object.getPrototypeOf(error) !== Error.prototype) throw error;
                 return json({ refused: error.message });
             }

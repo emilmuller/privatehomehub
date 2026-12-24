@@ -3,7 +3,8 @@
 mod common;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, hash_map::DefaultHasher},
+    hash::{BuildHasher, BuildHasherDefault},
     io::Cursor,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -158,7 +159,11 @@ async fn immich() -> (SocketAddr, Shared) {
 }
 
 fn photo(seed: u8) -> Vec<u8> {
-    let picture = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, seed]));
+    // Each looks completely different. Several of nearly the same would count as one in an album.
+    let picture = image::RgbImage::from_fn(300, 200, |x, y| {
+        let square = BuildHasherDefault::<DefaultHasher>::default().hash_one((x / 50, y / 50, seed));
+        image::Rgb([square as u8, (square >> 8) as u8, (square >> 16) as u8])
+    });
     let mut jpeg = Cursor::new(Vec::new());
     picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
     jpeg.into_inner()
@@ -199,7 +204,7 @@ async fn staying_connected_to_immich() {
     {
         let mut there = there.lock().unwrap();
         let told = json!({
-            "isFavorite": true, "people": [{ "name": "anna" }, { "name": "Somebody else" }, { "name": "" }],
+            "isFavorite": true, "people": [{ "name": "anna" }, { "name": "Someone else" }, { "name": "" }],
             "exifInfo": { "dateTimeOriginal": "2023-07-01T12:00:00+00:00", "latitude": 59.5, "longitude": 10.25, "description": "Ice cream" },
         });
         there.put("a1", "ice.jpg", photo(1), told);
@@ -209,7 +214,7 @@ async fn staying_connected_to_immich() {
         there.files.insert("a3?edited".into(), photo(30));
         there.put("a4", "old.jpg", photo(4), json!({ "visibility": "archive" }));
         there.put("a5", "trash.jpg", photo(5), json!({ "isTrashed": true }));
-        there.put("a6", "theirs.jpg", photo(6), json!({ "ownerId": "somebody else" }));
+        there.put("a6", "theirs.jpg", photo(6), json!({ "ownerId": "someone else" }));
         there.album("s", "Summer", &["a1", "a2", "a6"]);
     }
 
@@ -219,7 +224,7 @@ async fn staying_connected_to_immich() {
         other => panic!("{other:?}"),
     };
     assert!(refused(emil.add_source(&new(address, "wrong")).await).contains("key"));
-    assert!(refused(emil.add_source(&new("127.0.0.1:1", KEY)).await).contains("does not answer"));
+    assert!(refused(emil.add_source(&new("127.0.0.1:1", KEY)).await).contains("isn't responding"));
     let source = emil.add_source(&new(format!("http://{address}/photos"), KEY)).await.unwrap();
     assert_eq!((source.address, source.account.as_str()), (format!("http://{address}"), "emil@example.com"));
     let id = source.id;

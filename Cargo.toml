@@ -59,6 +59,7 @@ hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
 hub-live = { path = "crates/hub-live" }
+hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
 hub-files = { path = "crates/hub-files" }
@@ -91,8 +92,11 @@ hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-meaning = { path = "crates/hub-meaning" }
+hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
 hub-search-models = { path = "crates/hub-search-models" }
+hub-astronomy = { path = "crates/hub-astronomy" }
+hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
@@ -104,6 +108,7 @@ hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-wiki-ui = { path = "crates/hub-wiki-ui" }
 hub-papers = { path = "crates/hub-papers" }
+hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }
 hub-release = { path = "crates/hub-release" }
 hub-updates = { path = "crates/hub-updates" }
@@ -122,6 +127,7 @@ astro-rust = "2.1.0"
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "settings"] }
 async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
 async-stream = "0.3.6"
+async-trait = "0.1.92"
 aws-lc-rs = "1"
 auto-launch = "0.6.1"
 axum = "0.8.9"
@@ -148,6 +154,7 @@ gethostname = "1.1.0"
 glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11"] }
+half = "2.7.1"
 hound = "3.5.1"
 http = "1.4"
 calamine = "0.40.0"
@@ -253,6 +260,11 @@ ttf-parser = "0.25.1"
 tzf-rs = "2.3.1"
 unicode-normalization = "0.1"
 url = "2.5.8"
+# The software passkeys that tests sign in with.
+passkey-authenticator = { version = "0.6.1", default-features = false }
+passkey-crypto = { version = "0.1.2", default-features = false, features = ["aws-lc-rs"] }
+passkey-types = { version = "0.6.1", default-features = false }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 uuid = { version = "1.29.3", features = ["v4", "v7", "v8", "serde"] }
 # Draws the earth behind the first page. The same version as the one that gpui brings along.
 wgpu = "31.0.1"
@@ -295,6 +307,10 @@ opt-level = 3
 
 # Drawing the map has to keep up with the mouse.
 [profile.dev.package.hub-map]
+opt-level = 3
+
+# The night sky of a whole year.
+[profile.dev.package.hub-astronomy]
 opt-level = 3
 [profile.dev.package.tiny-skia]
 opt-level = 3

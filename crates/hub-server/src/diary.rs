@@ -10,10 +10,10 @@ use hub_vault::Vault;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
-const NAMING: &str = "You name photo albums of a family. You get what is known about one. Answer with nothing but its \
-    name: two to five words, in the language of the entries in the calendar, or else of the name so far. Say what it was \
-    and not when, but keep the year if the name so far has one. Only use what you are told. If the name so far is good, \
-    answer with it.";
+const NAMING: &str = "You name a family's photo albums. You get what is known about one album. Reply with only its \
+                      name: two to five words, in the language of the calendar entries, or else of the current name. \
+                      Name the event, not the date, but keep the year if the current name has one. Only use what you \
+                      are told. If the current name is good, reply with it.";
 
 /// The weight of a birthday.
 const BIRTHDAY: u8 = 0;

@@ -1,12 +1,12 @@
-//! The whole page: chats on the left, the open one in the middle, and what there is to know about it on the right.
+//! The whole page: chats on the left, and the open one beside them.
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Role, SharedString, Stateful, Subscription, Task, Window, div, px,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Pixels, Role, SharedString,
+    Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
     BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show, show_and,
@@ -17,8 +17,8 @@ use hub_client::{
     protocol::{HubKey, ai::ConversationState},
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Edge, Field, Icon, Kind, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
-    motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
+    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
+    menu, motion::Rise, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -27,7 +27,8 @@ use crate::{
     MESSAGES,
     chats::Chats,
     conversation::Conversation,
-    details::{self, details},
+    deeds::deeds,
+    details::Details,
     faces::{ai_face, face, others},
     glance::last_words,
     old::{self, OldChats, OldTalk, old_face},
@@ -36,14 +37,61 @@ use crate::{
 };
 
 const LIST_WIDTH: f32 = 292.;
-/// What a conversation needs before something stands beside it.
-const LEAST: f32 = 360.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
-/// With even less, what the list can do as well is left to it.
-const ROOM_FOR_TOOLS: f32 = 540.;
 /// With less room than this there is only the list.
 const NARROW: Pixels = px(700.);
+
+/// What is next to the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    Chat(Uuid),
+    /// One from another app.
+    Old(Uuid),
+    /// The assistant, with the topic that is shown on its own.
+    Assistant(Option<Uuid>),
+}
+
+/// Stands before a [`Spot`] in the keys of windows. A chat without it has the window for itself.
+const IN: &str = "in:";
+const WITH_ASSISTANT: &str = "assistant";
+
+impl Spot {
+    fn from_key(key: &str) -> Option<Self> {
+        let place = key.strip_prefix(IN)?;
+        if let Some(old) = old::from_key(place) {
+            return Some(Self::Old(old));
+        }
+        match place.strip_prefix(WITH_ASSISTANT) {
+            Some("") => Some(Self::Assistant(None)),
+            Some(topic) => Some(Self::Assistant(Some(topic.strip_prefix(':')?.parse().ok()?))),
+            None => Some(Self::Chat(place.parse().ok()?)),
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Chat(id) => format!("{IN}{id}"),
+            Self::Old(id) => format!("{IN}{}", old::key_of(id)),
+            Self::Assistant(None) => format!("{IN}{WITH_ASSISTANT}"),
+            Self::Assistant(Some(topic)) => format!("{IN}{WITH_ASSISTANT}:{topic}"),
+        }
+    }
+}
+
+/// The key of the page with this next to the list.
+fn whole(spot: Option<Spot>) -> SharedString {
+    match spot {
+        Some(spot) => format!("{}:{}", MESSAGES.id, spot.key()).into(),
+        None => MESSAGES.id.into(),
+    }
+}
+
+/// Whether a window with this key has the list of all chats.
+pub fn is_whole(key: &str) -> bool {
+    let place = key.strip_prefix(MESSAGES.id);
+    place.is_some_and(|place| place.is_empty() || place.strip_prefix(':').is_some_and(|place| place.starts_with(IN)))
+}
 
 pub struct Messages {
     chats: Entity<Chats>,
@@ -62,16 +110,29 @@ pub struct Messages {
     /// Whether it is the open one.
     is_with_assistant: bool,
     search: Entity<InputState>,
-    shows_details: bool,
     /// There is only room for the list, so chats open in windows next to it.
     is_narrow: bool,
+    /// What somebody left here, while the chats are still being opened.
+    back_to: Option<Spot>,
+    /// What the window knows that this shows.
+    told: Option<Spot>,
     _changes: Vec<Subscription>,
 }
 
 impl Messages {
     /// The page in this window.
     pub fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        keep_in(window, cx, |window, cx| Self::new(None, window, cx))
+        Self::back_to(None, window, cx)
+    }
+
+    /// The same, as somebody left it.
+    fn back_to(spot: Option<Spot>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, |window, cx| {
+            let mut this = Self::new(None, window, cx);
+            (this.back_to, this.told) = (spot, spot);
+            this.come_back(window, cx);
+            this
+        })
     }
 
     fn new(only: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -79,8 +140,14 @@ impl Messages {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let old_chats = OldChats::of(cx);
         let mut changes = vec![
-            cx.observe(&chats, |_, _, cx| cx.notify()),
-            cx.observe(&old_chats, |_, _, cx| cx.notify()),
+            cx.observe_in(&chats, window, |this, _, window, cx| {
+                this.come_back(window, cx);
+                cx.notify();
+            }),
+            cx.observe_in(&old_chats, window, |this, _, window, cx| {
+                this.come_back(window, cx);
+                cx.notify();
+            }),
             // Nobody can be called without the hub.
             cx.observe_global::<HubIs>(|_, cx| cx.notify()),
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -90,6 +157,7 @@ impl Messages {
             changes.push(cx.observe(assistant, |_, _, cx| cx.notify()));
             assistant.update(cx, |assistant, cx| assistant.get_ready(cx));
             changes.push(cx.subscribe(assistant, |this, _, _: &ComeForward, cx| {
+                this.back_to = None;
                 this.is_with_assistant = true;
                 cx.notify();
             }));
@@ -105,8 +173,9 @@ impl Messages {
             assistant,
             is_with_assistant: false,
             search,
-            shows_details: false,
             is_narrow: page_width(window, cx) < NARROW,
+            back_to: None,
+            told: None,
             _changes: changes,
         };
         if let Some(only) = only {
@@ -121,14 +190,59 @@ impl Messages {
         this
     }
 
-    pub fn chats(&self) -> &Entity<Chats> {
-        &self.chats
+    /// What is next to the list now.
+    fn spot(&self, cx: &App) -> Option<Spot> {
+        if self.back_to.is_some() {
+            return self.back_to;
+        }
+        if self.is_with_assistant {
+            return Some(Spot::Assistant(self.assistant.as_ref()?.read(cx).topic(cx)));
+        }
+        let old = self.old.as_ref().map(|old| Spot::Old(old.read(cx).id));
+        old.or_else(|| Some(Spot::Chat(self.open.as_ref()?.read(cx).id)))
+    }
+
+    /// Opens what somebody left here, as soon as it is there. Whoever has gone on to something else stays with that.
+    fn come_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(spot) = self.back_to else { return };
+        let chats = self.chats.read(cx);
+        let (is_there, may_come) = match spot {
+            // A device that is new here gets them one after the other.
+            Spot::Chat(id) => (chats.view().chat(id).is_some(), !chats.view().online && chats.trouble().is_none()),
+            Spot::Old(id) => (self.old_chats.read(cx).has(id), self.old_chats.read(cx).is_loading()),
+            Spot::Assistant(_) => (true, false),
+        };
+        if !is_there && may_come {
+            return;
+        }
+        self.back_to = None;
+        if !is_there {
+            return;
+        }
+        // They may be typing somewhere else by now.
+        let is_free = window.focused(cx).is_none();
+        match spot {
+            Spot::Chat(id) => self.put(id, is_free && !self.is_narrow, window, cx),
+            Spot::Old(id) => self.old = Some(cx.new(|cx| OldTalk::new(id, true, cx))),
+            Spot::Assistant(topic) => {
+                self.is_with_assistant = true;
+                if let (Some(topic), Some(assistant)) = (topic, &self.assistant) {
+                    assistant.update(cx, |assistant, cx| assistant.show(topic, cx));
+                }
+            }
+        }
     }
 
     fn show(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_narrow && self.only.is_none() {
             return open_apart(id, cx);
         }
+        self.put(id, true, window, cx);
+    }
+
+    /// Puts a chat next to the list. `writes` if somebody wants to write in it.
+    fn put(&mut self, id: Uuid, writes: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.back_to = None;
         let is_open = self.old.take().is_none() && self.open.as_ref().is_some_and(|open| open.read(cx).id == id);
         let conversation = match self.known.get(&id) {
             Some(known) => {
@@ -144,7 +258,9 @@ impl Messages {
                 new
             }
         };
-        conversation.read(cx).composer.clone().update(cx, |composer, cx| composer.focus(window, cx));
+        if writes {
+            conversation.read(cx).composer.clone().update(cx, |composer, cx| composer.focus(window, cx));
+        }
         self.is_with_assistant = false;
         self.open = Some(conversation);
         cx.notify();
@@ -168,6 +284,7 @@ impl Messages {
             }
             return;
         }
+        self.back_to = None;
         self.is_with_assistant = false;
         let is_open = self.old.as_ref().is_some_and(|old| old.read(cx).id == id);
         if !is_open {
@@ -266,7 +383,6 @@ impl Messages {
             .mt(px(8.))
             .px(px(9.))
             .rounded(style.metrics.control_radius)
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.shows_old = !this.shows_old;
@@ -345,21 +461,10 @@ impl Messages {
                 2 => open_apart(id, cx),
                 _ => this.show(id, window, cx),
             }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
-                    let options = vec![
-                        Picked::from("Open").icon(Icon::Comment),
-                        Picked::from("Open in new window").icon(Icon::Apart),
-                    ];
-                    let this = cx.weak_entity();
-                    let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
-                        0 => drop(this.update(cx, |this, cx| this.show(id, window, cx))),
-                        _ => open_apart(id, cx),
-                    };
-                    open_menu(event.position, options, pick, window, cx);
-                }),
-            )
+            .right_click_menu({
+                let chat = chat.clone();
+                move |_, cx| deeds(&chat, false, cx)
+            })
             .into_any_element()
     }
 
@@ -402,6 +507,7 @@ impl Messages {
     fn header(&self, chat: &ChatView, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
         let c = &style.colors;
+        let id = chat.id;
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
         let words = match (names.len(), chat.gone) {
             (_, true) if chat.kind == ChatKind::Direct => "No longer connected".to_owned(),
@@ -430,28 +536,26 @@ impl Messages {
                 .bg(c.selected)
                 .border_1()
                 .border_color(c.selected_border)
-                .cursor_pointer()
                 .hover(|this| this.border_color(c.accent))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.shows_details = !this.shows_details;
-                    cx.notify();
-                }))
+                .on_click(move |_, window, cx| Details::show(id, window, cx))
                 .child(HomeAssistant::face("header-light", px(16.), cx))
                 .children(has_words.then(|| {
-                    let words = HomeAssistant::begins(cx);
+                    let words = HomeAssistant::name(cx);
                     div().text_caption(&style).text_color(c.text).child(words)
                 }))
         });
         let words = if has_ai && names.len() < 2 && !chat.gone {
-            format!("End-to-end encrypted. {} can read this chat", HomeAssistant::called(cx))
+            format!("End-to-end encrypted. {} can read this chat", HomeAssistant::begins(cx))
         } else {
             words
         };
         let words = home.map_or(words.clone(), |home| format!("{home} · {words}"));
-        let id = chat.id;
-        let about = if self.shows_details { "Hide details" } else { "Chat info" };
-        let mut toolbar =
-            Toolbar::new(chat.title.clone()).sign(div().pr(px(4.)).child(face(chat, px(28.), cx))).detail(words);
+        let mut toolbar = Toolbar::new(chat.title.clone())
+            .sign(div().pr(px(4.)).child(face(chat, px(28.), cx)))
+            .detail(words)
+            .on_title(if names.len() < 2 { "Contact info" } else { "Members" }, move |_, window, cx| {
+                Details::show(id, window, cx)
+            });
         let now = Timestamp::now();
         let live = chat.messages.iter().rev().filter(
             |message| matches!(&message.body, Body::Location { sharing, .. } if sharing.can_see && !sharing.is_over(now)),
@@ -499,7 +603,6 @@ impl Messages {
                     .bg(green.opacity(0.14))
                     .border_1()
                     .border_color(green.opacity(0.4))
-                    .cursor_pointer()
                     .hover(|this| this.border_color(green))
                     .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx))
                     .child(
@@ -522,19 +625,11 @@ impl Messages {
                 );
         }
         if self.only.is_none() {
-            let apart = Button::icon_only("apart", Icon::Apart, "Open in new window")
-                .on_click(move |_, _, cx| open_apart(id, cx));
             toolbar = toolbar.inner();
-            if room >= px(ROOM_FOR_TOOLS) {
-                toolbar = toolbar.right(apart);
-            }
         }
-        toolbar.right(Button::icon_only("details-button", Icon::Named("properties"), about).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.shows_details = !this.shows_details;
-                cx.notify();
-            },
-        )))
+        let (options, run) = deeds(chat, self.only.is_some(), cx);
+        let trigger = Button::icon_only("chat-deeds", Icon::More, "More");
+        toolbar.right(menu("chat-deeds-menu", trigger, Anchor::TopRight, options, run))
     }
 
     /// Nothing is open, or there is nothing yet.
@@ -547,7 +642,7 @@ impl Messages {
                 .child(Notice::new(Tone::Critical, "Couldn't open your chats").text(words))
                 .into_any_element();
         }
-        if !chats.is_open() {
+        if !chats.is_open() || self.back_to.is_some() {
             return div()
                 .size_full()
                 .flex()
@@ -801,8 +896,12 @@ pub fn open_apart(chat: Uuid, cx: &mut App) {
     show(thing, cx);
 }
 
-/// One chat, for a window or a tab.
+/// One chat, for a window or a tab, or the whole page with something next to the list.
 pub fn thing(chat: &str, cx: &mut App) -> Option<Thing> {
+    if let Some(spot) = Spot::from_key(chat) {
+        let page = move |window: &mut Window, cx: &mut App| Messages::back_to(Some(spot), window, cx);
+        return Some(MESSAGES.thing_at(whole(Some(spot)), page));
+    }
     if let Some(old) = old::thing(chat, cx) {
         return Some(old);
     }
@@ -859,12 +958,15 @@ impl Render for Messages {
         if chat.is_none() && self.only.is_none() {
             self.open = None;
         }
-        let shows = self.shows_details && chat.is_some();
         let shows_list = self.only.is_none();
+        let spot = self.spot(cx);
+        if shows_list && self.told != spot {
+            self.told = spot;
+            now_showing(whole(spot), MESSAGES.name, MESSAGES.icon, window, cx);
+        }
         self.is_narrow = page_width(window, cx) < NARROW;
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
-        let beside = Beside::new("details", shows, details::WIDTH, LEAST, room, window, cx);
         if let Some(assistant) = &self.assistant {
             let this = cx.weak_entity();
             let back: Back = Rc::new(move |_, cx| {
@@ -899,11 +1001,8 @@ impl Render for Messages {
                 .child(div().flex_1().min_w_0().h_full().child(old));
         }
         if let Some(open) = &self.open {
-            let room = room - px(beside.takes());
             open.update(cx, |open, _| open.room = room);
         }
-        let about = chat.as_ref().filter(|_| beside.is_there()).map(|chat| details(chat, cx));
-
         let (toolbar, middle) = match (&chat, &self.open) {
             (Some(chat), Some(open)) => {
                 let middle = div().size_full().child(open.clone()).into_any_element();
@@ -914,18 +1013,32 @@ impl Render for Messages {
                 (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
             }
         };
-        let this = cx.weak_entity();
-        let away = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.shows_details = false;
-                cx.notify();
-            });
-        };
-        let body = beside.lay(middle, about, away, cx);
         div()
             .size_full()
             .flex()
             .when(shows_list, |this| this.child(self.list(window, cx)))
-            .child(div().flex_1().min_w_0().h_full().child(screen(toolbar, body, cx)))
+            .child(div().flex_1().min_w_0().h_full().child(screen(toolbar, middle, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_finds_back_to_what_it_showed() {
+        let id = Uuid::from_u128(7);
+        for spot in [Spot::Chat(id), Spot::Old(id), Spot::Assistant(None), Spot::Assistant(Some(id))] {
+            assert_eq!(Spot::from_key(&spot.key()), Some(spot));
+            assert!(is_whole(&whole(Some(spot))));
+        }
+        assert!(is_whole(&whole(None)));
+        // One chat on its own is something else, and so is one that nobody can read.
+        for alone in [window_of(id), format!("messages:{}", old::key_of(id)).into(), "messages-of-others:in:".into()] {
+            assert!(!is_whole(&alone), "{alone}");
+        }
+        for other in [id.to_string(), old::key_of(id), "in:".into(), "in:assistants".into(), "in:assistant:x".into()] {
+            assert_eq!(Spot::from_key(&other), None, "{other}");
+        }
     }
 }

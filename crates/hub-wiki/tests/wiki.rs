@@ -310,7 +310,7 @@ async fn people_have_the_last_word() {
     let saved = wiki.save(&emil(), &by_hand("The house", text)).await.unwrap().page;
     assert_eq!((saved.version, saved.lines.len(), saved.lines[1].by.as_deref()), (1, 5, Some("Emil")));
     assert_eq!(saved.sources.len(), 1, "one change is one source");
-    refused(wiki.save(&anna(), &by_hand("the HOUSE", "Another one")).await, "There is a page");
+    refused(wiki.save(&anna(), &by_hand("the HOUSE", "Another one")).await, "already exists");
 
     // The keeper adds to it, and leaves what people wrote alone.
     let id = saved.card.id;
@@ -402,7 +402,7 @@ async fn people_have_the_last_word() {
     wiki.remove_page(&anna(), id).await.unwrap();
     assert!(matches!(wiki.page_called("Home sweet home", Sight::All).await, Err(WikiError::NotFound)));
     let edits = wiki.history(None, 100, Sight::All).await.unwrap();
-    assert_eq!((edits[0].why.as_str(), edits[0].by.as_deref(), edits[0].page), ("Removed", Some("Anna"), id));
+    assert_eq!((edits[0].why.as_str(), edits[0].by.as_deref(), edits[0].page), ("Deleted", Some("Anna"), id));
     assert!(edits[0].is_gone);
     let back = wiki.go_back(&emil(), id, 1).await.unwrap();
     assert_eq!((back.card.name.as_str(), texts(&back).join("\n")), ("The house", text.replace("\n\n", "\n")));
@@ -522,7 +522,7 @@ async fn what_is_private_stays_there() {
     let replace = Step::Replace { number: 1, text: "Buys a ring".into(), cites: a_ring(), check_on: None };
     refused(mine.write(private(write(Some(id), vec![replace]))).await, "is not private");
     mine.write(private(write(Some(id), vec![add("Buys a ring", a_ring())]))).await.unwrap();
-    refused(kit.wikis.home().write(private(new_page("Emil", vec![]))).await, "Everybody reads this wiki");
+    refused(kit.wikis.home().write(private(new_page("Emil", vec![]))).await, "Everyone reads this wiki");
 
     assert_eq!(mine.page(id, None, Sight::All).await.unwrap().lines.len(), 2);
     let seen = mine.page(id, None, Sight::Open).await.unwrap();

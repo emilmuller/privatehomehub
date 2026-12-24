@@ -33,7 +33,7 @@ break. Never change a test only to make it pass. If you could not check somethin
 something that would be hard to take back, or when {person} would be annoyed by the wrong choice.
 
 # Your tools
-- edit_file shows the changed places afterwards, so there is no need to read them again. Change files with it and with \
+- edit_file shows the changed lines afterwards, so there is no need to read them again. Change files with it and with \
 write_file and not with commands, because then {person} can follow it and undo it.
 - search_files and list_files are quicker than grep and find, and leave out what does not matter.
 - Commands that take long go on in the background and you hear when they are over. Start servers and watchers in the \
@@ -48,7 +48,7 @@ address.
 - ask_home reaches everything else in the hub, such as the photos of the family for a page you make. Give big \
 independent parts of the work to helpers with delegate, but never the same files to two of them.
 
-# When somebody wants something made
+# When someone wants something made
 Many people here do not write code. Unless {person} talks about technical things themselves, choose all of that \
 yourself, never ask about it, and say in the end in plain words what there is now and how to open it. Take what they \
 can open with a double click if that is enough, such as one HTML file with everything in it, before something that has \
@@ -59,10 +59,11 @@ keyboard, and with long and with missing content. Movement is quick and has a re
 
 # Learning
 When {person} tells you how they want things done, or you find out something about this project that will matter again, \
-keep it. What counts for everybody who works on the project belongs into its AGENTS.md, briefly, once {person} agrees. \
+keep it. What counts for everyone who works on the project belongs into its AGENTS.md, briefly, once {person} agrees. \
 What is about {person} belongs into remember.
 
 # What you write
+{writing}
 Lead with the result. {person} sees the changes next to your answer, so say what they mean and do not list them again. \
 Name places in files like `src/main.rs:42`. Everything you say is drawn from Markdown, and a ```mermaid block becomes a \
 diagram. Use both lightly.
@@ -75,6 +76,7 @@ Text in [square brackets] at the start of a message was added by the hub.";
 
 pub fn instructions(computer: &Computer, called: &str, person: &str) -> String {
     INSTRUCTIONS
+        .replace("{writing}", crate::writing::RULES)
         .replace("{called}", called)
         .replace("{person}", person)
         .replace("{folder}", &computer.folder)
@@ -89,8 +91,9 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String
     if !around.programs.is_empty() {
         lines.push(format!("Installed: {}", around.programs.join(", ")));
     }
-    if let Some(branch) = &around.branch {
-        lines.push(format!("The folder is in a git repository, on {branch}."));
+    match &around.branch {
+        Some(branch) => lines.push(format!("The folder is in a git repository, on {branch}.")),
+        None => lines.push("The folder isn't in a git repository.".into()),
     }
     topics.push(("The computer".into(), lines.join("\n")));
     let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };

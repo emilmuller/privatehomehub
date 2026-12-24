@@ -20,7 +20,7 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
     gate::{Gate, Internet, Reach, is_this_computer},
-    view::{Shown, Sight, View},
+    view::{Shown, Sight, Size, View},
 };
 
 const SCRIPT: &str = include_str!("page.js");
@@ -74,6 +74,8 @@ struct News {
     notes: Vec<String>,
     /// Lines in the console, and how often each was said in a row.
     console: Vec<(String, usize)>,
+    /// Hosts that the gate refused and that no page has complained about yet. Browsers ask for some on their own.
+    refused: Vec<String>,
     /// The pages it is about, because every tab hears of everything in the browser.
     sessions: HashSet<String>,
 }
@@ -90,6 +92,12 @@ impl News {
         } else if self.console.len() < MOST_LINES {
             self.console.push((line, 1));
         }
+    }
+
+    /// The refused hosts that a page could not load something from, which its console says.
+    fn take_missed(&mut self) -> Vec<String> {
+        let is_missed = |host: &mut String| self.console.iter().any(|(line, _)| line.contains(host.as_str()));
+        self.refused.extract_if(.., is_missed).collect()
     }
 }
 
@@ -140,7 +148,7 @@ impl Tab {
             front: watch::Sender::default(),
             size: watch::Sender::default(),
             sights: broadcast::Sender::new(64),
-            still: Mutex::default(),
+            fitted: Mutex::default(),
             filming: Mutex::default(),
             looks: watch::Sender::default(),
         });
@@ -165,6 +173,16 @@ impl Tab {
     /// For somebody who wants to see what the AI sees, and use it with their own hands.
     pub fn view(&self) -> View {
         View { connection: self.connection.clone(), shown: self.shown.clone() }
+    }
+
+    /// Lays the pages out for a window of this size, from now on.
+    pub async fn resize(&self, size: Size) -> Result<()> {
+        self.view().set_size(size);
+        self.fit().await
+    }
+
+    async fn fit(&self) -> Result<()> {
+        self.shown.fit(&self.connection, &self.front()?.session).await.map(|_| ())
     }
 
     pub fn is_watched(&self) -> bool {
@@ -215,7 +233,7 @@ impl Tab {
     }
 
     pub async fn go_to(&mut self, address: &str) -> Result<()> {
-        let url = Url::parse(address).map_err(|_| BrowserError::Page(format!("{address} is not a web address")))?;
+        let url = Url::parse(address).map_err(|_| BrowserError::Page(format!("{address} isn't a web address")))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(BrowserError::Page("Only web pages can be opened".into()));
         }
@@ -224,16 +242,16 @@ impl Tab {
         let went = self.connection.call(Some(&session), "Page.navigate", json!({ "url": url.as_str() })).await?;
         match went["errorText"].as_str() {
             Some("net::ERR_ABORTED") => {
-                Err(BrowserError::Page("This is a file to download and not a page. Try web_fetch".into()))
+                Err(BrowserError::Page("This is a file to download, not a page. Try web_fetch".into()))
             }
             Some("net::ERR_TUNNEL_CONNECTION_FAILED" | "net::ERR_PROXY_CONNECTION_FAILED") => {
                 let reason = match self.reach().internet {
                     Internet::Everywhere => "Only the public internet can be opened",
-                    Internet::Only(_) => "Nobody has allowed it, or it does not answer",
+                    Internet::Only(_) => "It isn't allowed, or it isn't responding",
                 };
-                Err(BrowserError::Page(format!("This website cannot be reached. {reason}")))
+                Err(BrowserError::Page(format!("This website can't be reached. {reason}")))
             }
-            Some(problem) => Err(BrowserError::Page(format!("The page cannot be opened: {problem}"))),
+            Some(problem) => Err(BrowserError::Page(format!("The page can't be opened: {problem}"))),
             None => Ok(()),
         }
     }
@@ -250,7 +268,7 @@ impl Tab {
     pub async fn picture(&self) -> Result<Vec<u8>> {
         let session = self.front()?.session.clone();
         let how = json!({ "format": "jpeg", "quality": 85, "optimizeForSpeed": true });
-        let _still = self.shown.still.lock().await;
+        let _fitted = self.shown.fitted.lock().await;
         let taken = self.connection.call(Some(&session), "Page.captureScreenshot", how).await?;
         let picture = STANDARD.decode(taken["data"].as_str().unwrap_or_default());
         picture.map_err(|error| BrowserError::Protocol(error.to_string()))
@@ -264,7 +282,7 @@ impl Tab {
             self.read().await?;
             let is_other = |number: u32| name_of(&before, number) != name_of(&self.text, number);
             if steps.iter().filter_map(number_in).any(is_other) {
-                let problem = "The page is not the same any more, so the numbers mean something else now";
+                let problem = "The page has changed, so the numbers have changed too";
                 return Err(BrowserError::Page(problem.into()));
             }
         }
@@ -356,7 +374,7 @@ impl Tab {
                 }
                 self.shown.front.send_replace(self.front()?.session.clone());
             }
-            None => return Err(BrowserError::Page("There is no page before this one".into())),
+            None => return Err(BrowserError::Page("There is no previous page".into())),
         }
         Ok(())
     }
@@ -404,7 +422,7 @@ impl Tab {
             0 => self.pages.last(),
             frame => self.frames.get(frame as usize - 1),
         };
-        let page = page.ok_or_else(|| BrowserError::Page(format!("There is no number {number}")))?;
+        let page = page.ok_or_else(|| BrowserError::Page(format!("There is no element with the number {number}")))?;
         Ok((page.clone(), number % FRAME))
     }
 
@@ -493,7 +511,7 @@ impl Tab {
                     .lock()
                     .await
                     .notes
-                    .push("This opened as a new page. Going back leads to the one before.".into());
+                    .push("This opened in a new page. Go back to return to the previous one.".into());
                 self.rest().await?;
             }
         }
@@ -502,14 +520,21 @@ impl Tab {
 
     /// The page in front as text, once it is ready.
     pub async fn look(&mut self) -> Result<Seen> {
+        // Nobody else does it when a person has chosen another size and does not look any more.
+        self.fit().await?;
         self.rest().await?;
         let mut seen = self.read().await?;
         let mut news = self.news.lock().await;
         seen.notes = std::mem::take(&mut news.notes);
-        let refused = self.gate.take_refused();
-        if !refused.is_empty() && self.reach().this_computer {
+        for host in self.gate.take_refused() {
+            if !news.refused.contains(&host) {
+                news.refused.push(host);
+            }
+        }
+        let refused = news.take_missed();
+        if !refused.is_empty() {
             seen.notes
-                .push(format!("The page wanted something from {}, which nobody has allowed.", refused.join(", ")));
+                .push(format!("The page tried to load something from {}, which isn't allowed.", refused.join(", ")));
         }
         let lines = std::mem::take(&mut news.console).into_iter();
         seen.console =

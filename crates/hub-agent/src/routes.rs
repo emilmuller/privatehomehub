@@ -12,10 +12,10 @@ use hub_protocol::{
     RestorePoint,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
-        ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, NewConversation, NewMessage,
-        Notification, Permission, Placed, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
-        SkillVersion, WaitsFor,
+        AutonomySettings, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation,
+        ConversationChange, ConversationDetails, ConversationKind, HouseholdAutonomy, Ideas, LookedAround,
+        NewConversation, NewMessage, Notification, Permission, Placed, Queued, Schedule, ScheduleChange, Skill,
+        SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
         computer::{ComputerNews, RunningCommand},
     },
     screens,
@@ -32,7 +32,7 @@ use crate::{
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
     finds::CONVERSATIONS,
-    hidden, initiative, mcp, settings, show, skills, tidy, timer, tools,
+    hidden, ideas, mcp, settings, show, skills, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -72,8 +72,11 @@ where
         .route("/schedules", get(schedules))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/ideas", get(ideas))
-        .route("/ideas/initiative", put(set_initiative))
         .route("/ideas/look", post(look_around))
+        .route("/ideas/{id}/answer", post(answer_idea))
+        .route("/ideas/{id}/undo", post(undo_idea))
+        .route("/autonomy", put(choose_autonomy))
+        .route("/autonomy/household", put(choose_for_the_household))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
         .route("/skills", get(list_skills))
@@ -398,14 +401,17 @@ fn require_words(message: &NewMessage) -> Result<(), ApiError> {
 }
 
 async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, ApiError> {
-    mine.talk(id).await?;
+    let talk = mine.talk(id).await?;
     require_words(&message)?;
+    if talk.shown.kind == ConversationKind::Idea {
+        ideas::taken_over(&mine.account, id).await?;
+    }
     let books = &mine.account.books;
     if let Some(zone) = message.time_zone.filter(|zone| jiff::tz::TimeZone::get(zone).is_ok()) {
         mine.account.set_time_zone(&zone).await?;
     }
     if let Some(replaced) = message.replaces {
-        let path = books.path(mine.talk(id).await?.head).await?;
+        let path = books.path(talk.head).await?;
         let is_message =
             |entry: &crate::books::Entry| entry.id == replaced && matches!(entry.body, Body::Person { .. });
         if !path.iter().any(is_message) {
@@ -475,7 +481,7 @@ async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     if books.run(id).await?.is_none() {
         let path = books.path(talk.head).await?;
         if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) || tools::is_end(&path) {
-            let letter = NewLetter::notice(Origin::Person, "Go on where you stopped.".into(), false);
+            let letter = NewLetter::notice(Origin::Person, "Continue".into(), false);
             Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
         } else if let Err(error) = books.start_run(id, Origin::Person).await {
             // Pressed on two devices at the same moment.
@@ -493,11 +499,11 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
     let call = mine.account.books.call(id).await?.ok_or_else(ApiError::not_found)?;
     match (&call.waits_for, &answer) {
         (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
-            return Err(ApiError::bad_request("This has to be allowed each time"));
+            return Err(ApiError::bad_request("This needs approval each time"));
         }
         (Some(WaitsFor::Approval { .. }), _) => {}
         (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
-        (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("This question needs an answer")),
+        (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("Enter an answer")),
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
@@ -586,17 +592,38 @@ async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
 // What the AI does without being asked
 
 async fn ideas(mine: Mine) -> Reply<Ideas> {
-    Ok(Json(initiative::ideas(&mine.account).await?))
+    Ok(Json(ideas::ideas(&mine.account).await?))
 }
 
-async fn set_initiative(mine: Mine, initiative: Sent<Initiative>) -> Reply<()> {
-    initiative::set_initiative(&mine.account, initiative?.0).await?;
+async fn choose_autonomy(mine: Mine, settings: Sent<AutonomySettings>) -> Reply<()> {
+    ideas::choose(&mine.account, &settings?.0).await?;
     Ok(Json(()))
+}
+
+async fn choose_for_the_household(
+    State(agents): State<Agents>,
+    _: Owner,
+    household: Sent<HouseholdAutonomy>,
+) -> Reply<()> {
+    ideas::choose_for_the_household(&agents.0.shared, household?.0).map_err(ApiError::bad_request)?;
+    Ok(Json(()))
+}
+
+async fn answer_idea(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply<()> {
+    let answer = answer?.0;
+    let account = ideas::whose(&mine.account, id).await?.ok_or_else(ApiError::not_found)?;
+    if ideas::answer(&account, id, &answer).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+/// Undoes what the AI did without being asked. For what is about the household, everyone at home can do that.
+async fn undo_idea(mine: Mine, Path(id): Path<Uuid>) -> Reply<Undone> {
+    let account = ideas::whose(&mine.account, id).await?.ok_or_else(ApiError::not_found)?;
+    ideas::undo(&account, id).await?.map(Json).ok_or_else(ApiError::not_found)
 }
 
 /// Somebody wants to know now, so it does not matter what time it is or how much was suggested today.
 async fn look_around(mine: Mine) -> Reply<LookedAround> {
-    let found = initiative::look_around(&mine.account).await.map_err(|error| {
+    let found = ideas::look_around(&mine.account).await.map_err(|error| {
         let error = error.to_string();
         let mut words = error.chars();
         let first = words.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default();
@@ -645,7 +672,7 @@ async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
 }
 
 async fn remove_skill(mine: Mine, skill: Sent<SkillName>) -> Reply<()> {
-    let why = "Removed by the person".to_owned();
+    let why = "Deleted by the person".to_owned();
     if skills::remove(&mine.account, &skill?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 

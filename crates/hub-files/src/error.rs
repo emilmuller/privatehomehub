@@ -13,7 +13,7 @@ pub enum FilesError {
     #[error("{0}")]
     BadRequest(String),
     /// It is not what the person saw any more, so what they did to it might destroy what somebody else did.
-    #[error("somebody else changed it in the meantime")]
+    #[error("someone else changed it in the meantime")]
     Conflict,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -49,7 +49,7 @@ impl From<FilesError> for ApiError {
         match error {
             FilesError::NotFound => Self::not_found(),
             FilesError::NotAllowed(why) => Self::new(ProblemCode::NotAllowed, why),
-            FilesError::Conflict => Self::new(ProblemCode::Conflict, "Somebody else changed it in the meantime"),
+            FilesError::Conflict => Self::new(ProblemCode::Conflict, "Someone else changed it in the meantime"),
             FilesError::BadRequest(why) => Self::bad_request(why),
             FilesError::Homes(error) => error.into(),
             FilesError::Talk(error) => error.into(),

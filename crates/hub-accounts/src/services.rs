@@ -41,15 +41,15 @@ const KNOWN: &[Known] = &[
         name: "iCloud",
         domains: &["icloud.com", "me.com", "mac.com"],
         calendars: Some("https://caldav.icloud.com/"),
-        about: "Apple wants a password made just for this. On your Apple Account page, open Sign-In and Security, then \
-                App-Specific Passwords, and make one for your hub.",
+        about: "Apple requires an app-specific password. On your Apple Account page, open Sign-In and Security, then \
+                App-Specific Passwords, and create one for your hub.",
         link: "https://account.apple.com/",
         mail: Mail {
             imap: "imap.mail.me.com",
             smtp: "smtp.mail.me.com:587",
             password: Some((
-                "Apple wants a password made just for this. On your Apple Account page, open Sign-In and Security, then \
-                 App-Specific Passwords, and make one for your hub.",
+                "Apple requires an app-specific password. On your Apple Account page, open Sign-In and Security, then \
+                 App-Specific Passwords, and create one for your hub.",
                 "https://account.apple.com/",
             )),
         },
@@ -61,14 +61,14 @@ const KNOWN: &[Known] = &[
         domains: &["gmail.com", "googlemail.com"],
         calendars: None,
         about: "In Google Calendar, open the settings of your calendar and copy the secret address in iCal format. \
-                Whoever has it can read the calendar, so give it to nobody else.",
+                Anyone with this link can read the calendar, so don't share it.",
         link: "https://calendar.google.com/calendar/r/settings",
         mail: Mail {
             imap: "imap.gmail.com",
             smtp: "smtp.gmail.com:465",
             password: Some((
-                "Google wants a password made just for this, which takes a minute. It has 16 letters, and you get it on the \
-                 page below. If the page says that this is not possible, turn on 2-Step Verification first.",
+                "Google requires an app password with 16 letters. Create one on the page below. If the page says that \
+                 app passwords aren't available, turn on 2-Step Verification first.",
                 "https://myaccount.google.com/apppasswords",
             )),
         },
@@ -84,12 +84,14 @@ const KNOWN: &[Known] = &[
             }),
             mail: Scopes { wanted: "https://mail.google.com/", needed: "https://mail.google.com/" },
             place: "https://apidata.googleusercontent.com/caldav/v2/{email}/user",
-            notice: "Google may say that it has not checked this app. That is your own hub, so choose Advanced and go on.",
-            about: "Google only lets programs in that it knows, so your hub needs a name there. It costs nothing.",
+            notice: "Google may warn that this app isn't verified. The app is your own hub, so select Advanced and \
+                     continue.",
+            about: "To let people sign in with Google, register your hub with Google once. It's free.",
             steps: &[
-                "Make a project in the Google Cloud console and turn on the CalDAV API in it.",
-                "Under Audience, choose External and publish the app, or everybody has to sign in again every week.",
-                "Under Clients, make one of the type Desktop app, and copy its two codes here.",
+                "Create a project in the Google Cloud console and enable the CalDAV API.",
+                "Under Audience, select External and publish the app. Otherwise everyone has to sign in again every \
+                 week.",
+                "Under Clients, create a client of the type Desktop app, and copy its ID and secret here.",
             ],
             link: "https://console.cloud.google.com/auth/clients",
         }),
@@ -100,7 +102,7 @@ const KNOWN: &[Known] = &[
         domains: &["outlook.com", "hotmail.com", "live.com", "msn.com"],
         calendars: None,
         about: "In Outlook, open the calendar settings, then Shared calendars. Publish your calendar and copy the ICS \
-                link. Whoever has it can read the calendar, so give it to nobody else.",
+                link. Anyone with this link can read the calendar, so don't share it.",
         link: "https://outlook.live.com/calendar/0/options/calendar/SharedCalendars",
         mail: Mail { imap: "outlook.office365.com", smtp: "smtp-mail.outlook.com:587", password: None },
         web: Some(Web {
@@ -115,13 +117,14 @@ const KNOWN: &[Known] = &[
                 needed: "https://outlook.office.com/IMAP.AccessAsUser.All",
             },
             place: "",
-            notice: "Microsoft asks whether this app may read and send your mail. That app is your own hub.",
-            about: "Microsoft only lets programs in that it knows, so your hub needs a name there. It costs nothing.",
+            notice: "Microsoft asks if this app can read and send your mail. The app is your own hub.",
+            about: "To let people sign in with Microsoft, register your hub with Microsoft once. It's free.",
             steps: &[
-                "Open App registrations in Microsoft Entra and make a new one, for personal accounts as well.",
+                "Open App registrations in Microsoft Entra and create a registration that also allows personal \
+                 accounts.",
                 "Under Authentication, add the platform Mobile and desktop applications with the address \
                  http://localhost, and allow public client flows.",
-                "Copy the Application (client) ID here. It needs no secret.",
+                "Copy the Application (client) ID here. You don't need a secret.",
             ],
             link: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
         }),
@@ -131,15 +134,15 @@ const KNOWN: &[Known] = &[
         name: "Fastmail",
         domains: &["fastmail.com", "fastmail.fm"],
         calendars: Some("https://caldav.fastmail.com/"),
-        about: "Fastmail wants a password made just for this. In its settings, open Privacy & Security, then App \
-                passwords, and make one for your hub.",
+        about: "Fastmail requires an app password. In the Fastmail settings, open Privacy & Security, then App \
+                passwords, and create one for your hub.",
         link: "https://app.fastmail.com/settings/security",
         mail: Mail {
             imap: "imap.fastmail.com",
             smtp: "smtp.fastmail.com:465",
             password: Some((
-                "Fastmail wants a password made just for this. In its settings, open Privacy & Security, then App \
-                 passwords, and make one for your hub.",
+                "Fastmail requires an app password. In the Fastmail settings, open Privacy & Security, then App \
+                 passwords, and create one for your hub.",
                 "https://app.fastmail.com/settings/security",
             )),
         },
@@ -150,13 +153,13 @@ const KNOWN: &[Known] = &[
         name: "Yahoo",
         domains: &["yahoo.com", "ymail.com", "rocketmail.com"],
         calendars: Some("https://caldav.calendar.yahoo.com/"),
-        about: "Yahoo wants a password made just for this. On your account page, open Security, then App passwords.",
+        about: "Yahoo requires an app password. On your account page, open Security, then App passwords.",
         link: "https://login.yahoo.com/account/security",
         mail: Mail {
             imap: "imap.mail.yahoo.com",
             smtp: "smtp.mail.yahoo.com:465",
             password: Some((
-                "Yahoo wants a password made just for this. On your account page, open Security, then App passwords.",
+                "Yahoo requires an app password. On your account page, open Security, then App passwords.",
                 "https://login.yahoo.com/account/security",
             )),
         },
@@ -167,13 +170,14 @@ const KNOWN: &[Known] = &[
         name: "Zoho",
         domains: &["zoho.com", "zohomail.com"],
         calendars: Some("https://calendar.zoho.com/"),
-        about: "If you sign in to Zoho in two steps, make an application-specific password for your hub first.",
+        about: "If you use two-factor authentication with Zoho, create an application-specific password for your hub \
+                first.",
         link: "https://accounts.zoho.com/home#security/app_password",
         mail: Mail {
             imap: "imap.zoho.com",
             smtp: "smtp.zoho.com:465",
             password: Some((
-                "Turn on IMAP in the settings of Zoho Mail. If you sign in to Zoho in two steps, also make an \
+                "Turn on IMAP in the Zoho Mail settings. If you use two-factor authentication, also create an \
                  application-specific password for your hub.",
                 "https://accounts.zoho.com/home#security/app_password",
             )),
@@ -212,9 +216,11 @@ fn calendar_sign_in(known: &Known) -> SignIn {
 fn other() -> Service {
     Service {
         id: OTHER.into(),
-        name: "Another service".into(),
+        name: "Other provider".into(),
         sign_in: SignIn::Password {
-            about: Some("If you sign in there in two steps, make a password for apps in its settings first.".into()),
+            about: Some(
+                "If you use two-factor authentication there, create an app password in its settings first.".into(),
+            ),
             link: None,
         },
         setup: None,
@@ -246,6 +252,12 @@ pub fn of(email: &str, part: Part, registered: &[String]) -> Option<Service> {
                 && known.domains.iter().any(|one| one.split('.').next() == domain.split('.').next()))
     };
     Some(KNOWN.iter().find(matches).map_or_else(other, |known| service(known, part, registered)))
+}
+
+/// The id of the known service that has the mail of an address, going by its ending.
+pub fn service_for_mail(email: &str) -> Option<&'static str> {
+    let service = of(email, Part::Mail, &[])?.id;
+    KNOWN.iter().find(|known| known.id == service).map(|known| known.id)
 }
 
 /// The servers for the mail of a known service: the one that has it and the one that sends it.

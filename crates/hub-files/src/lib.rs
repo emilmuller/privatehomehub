@@ -162,7 +162,7 @@ impl Files {
             self.tell_homes(),
             self.hear_from_homes(),
             hub_talk::work(self.clone()),
-            repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
+            repeat("Creating previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_documents.notify_one();
                 self.0.new_texts.notify_one();
@@ -170,15 +170,15 @@ impl Files {
                 self.make_previews().await?;
                 self.measure_pictures().await
             }),
-            repeat("Looking at pictures", MINUTE, &self.0.new_previews, || {
+            repeat("Analyzing pictures", MINUTE, &self.0.new_previews, || {
                 self.0.eyes.rest();
                 self.look_at_pictures()
             }),
-            repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
-            repeat("Taking documents apart", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
+            repeat("Recognizing people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
+            repeat("Processing documents", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
             repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
-            repeat("Keeping photos in order", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
-            repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),
+            repeat("Organizing photos", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
+            repeat("Backing up the databases", MINUTE, &self.0.home_changed, || self.update_homes()),
             repeat("Emptying the trash", 60 * MINUTE, &never, || self.sweep()),
         );
     }

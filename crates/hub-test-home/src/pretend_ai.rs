@@ -254,7 +254,7 @@ fn decide(messages: &[Value]) -> Say {
         let text = text(message);
         let is_from_hub =
             ["[For you to know", "[The pictures from the results"].iter().any(|start| text.starts_with(start));
-        message["role"] == "user" && !is_from_hub && !text.contains("The helper “")
+        message["role"] == "user" && !is_from_hub && !text.contains("Helper “")
     };
     let question = messages.iter().rfind(is_person).map(text).unwrap_or_default().to_lowercase();
     // How often the model has already been asked since the person wrote.
@@ -281,35 +281,35 @@ fn decide(messages: &[Value]) -> Say {
         let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
         return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
     }
-    if is_told("a sentence that somebody wants to keep of them for years") {
+    if is_told("a sentence that someone wants to keep of them for years") {
         return Say { text: "yes", ..Say::default() };
     }
     if is_told("You sort what is on a family's calendar") {
         return Say { made: day::natures(&question), ..Say::default() };
     }
-    if is_told("You write the one line that greets somebody") {
+    if is_told("You write the one line at the top of the home screen") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
     }
-    if is_told("and you look after the wiki of a chat") {
+    if is_told("and you maintain the wiki of a chat") {
         return Say { text: "The wiki is up to date.", ..Say::default() };
     }
-    if is_told("and you look after the wiki of") {
+    if is_told("and you maintain the wiki of") {
         let of = if is_told("the wiki of a family") { WikiOf::Home } else { WikiOf::Mine };
         let results: Vec<String> =
             messages[since..].iter().filter(|message| message["role"] == "tool").map(text).collect();
         return wiki::keep(of, &question, &results.join("\n"), turn);
     }
-    if is_told("Decide whether there is one thing it should get ready") {
+    if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
     }
     if is_told("# Nobody has asked for this") {
-        return ideas::look_into(&question, turn);
+        return ideas::look_into(&question, turn, is_told("You may also act here"));
     }
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
     }
     if about("nobody is waiting for you now") {
-        return Say { text: "Everything is in its place already.", ..Say::default() };
+        return Say { text: "There is nothing to change.", ..Say::default() };
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
@@ -322,23 +322,23 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
-            () if about("can you do") => "What the AI can do",
+            () if about("can you do") => "What the assistant can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => workshop::title(&question),
             () if about("birthday") => "Planning a birthday",
-            () if about("shopping") => "A shopping list for everybody",
+            () if about("shopping") => "A shopping list for everyone",
             () if about("pack") => "What to pack",
-            () if about("electricity") => "Our electricity",
-            () if about("boiler") => "The boiler that hums",
-            () if about("film") => "Ready for a film",
-            () if about("loan") => "What the loan costs",
+            () if about("electricity") => "Our electricity use",
+            () if about("boiler") => "Humming boiler",
+            () if about("film") => "Living room for a film",
+            () if about("loan") => "Loan payments",
             () if about("holiday") => "Train or ferry",
             () if about("warranty") => "The dishwasher's warranty",
             () if about("photos") => "Photos of us",
             () if about("dentist") => "Leo's dentist appointment",
-            () if about("keep an eye") => "Things to keep an eye on",
+            () if about("keep an eye") => "Daily plan and reminders",
             () if about("folder") => "Notes from the folder",
-            () => "A little chat",
+            () => "Chat",
         };
         return Say { text, ..Say::default() };
     }
@@ -354,28 +354,28 @@ fn decide(messages: &[Value]) -> Say {
         return packing(&question, turn);
     }
     if about("electricity") {
-        return piece("Numbers over time. A chart says it best.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
+        return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
     }
     if about("every departure") {
         return departures(turn);
     }
     if about("holiday") {
-        let done = messages.iter().map(text).map(|text| text.matches("” is done.").count()).sum::<usize>();
+        let done = messages.iter().map(text).map(|text| text.matches("” finished.").count()).sum::<usize>();
         return holiday(if done > 1 { 3 } else { turn });
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
     }
-    if about("film") {
+    if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
     }
     if about("photos") {
-        return piece("", "Here are the latest ones I found.", "Photos", "photos(\"photo\")");
+        return piece("", "Here are your latest photos.", "Photos", "photos(\"photo\")");
     }
     if about("dentist") {
         return piece(
             "That is in the calendar.",
-            "Here it is. Press it if you want to change something.",
+            "Here's the appointment. Select it to make changes.",
             "Dentist",
             DENTIST,
         );
@@ -415,14 +415,14 @@ fn in_a_chat(last: &str, turn: usize) -> Say {
             Say { calls: vec![("query", json!({ "database": "home", "sql": sql }))], ..Say::default() }
         }
         _ if about("dentist") => {
-            Say { text: "Leo is at the dentist on **Wednesday** from 14:15 to 15:00.", ..Say::default() }
+            Say { text: "Leo has a dentist appointment on Wednesday from 14:15 to 15:00.", ..Say::default() }
         }
         _ if about("shopping list") => shopping().turn(turn),
         _ if about("pack") => packing(last, turn),
         _ if about("electricity") => piece("", ELECTRICITY, "Electricity", ELECTRICITY_CODE),
-        _ if about("remind") => Say { text: "I will. You'll hear from me here.", ..Say::default() },
+        _ if about("remind") => Say { text: "OK. I'll notify you here.", ..Say::default() },
         _ => Say {
-            text: "I'm only pretending to be an AI here. Ask me when Leo's dentist appointment is, or to make a \
+            text: "I'm a test AI and only know a few answers. Ask me when Leo's dentist appointment is, or to make a \
                    shopping list.",
             ..Say::default()
         },
@@ -465,22 +465,23 @@ impl Build {
 
 fn shopping() -> Build {
     Build {
-        thinking: "They want a list everybody at home can use. There is no such table yet, so I make one, and a \
-                   screen, so that they can tick things off.",
-        first: "There is no list for that yet, so I'll build one.",
+        thinking: "They want a list that everyone at home can use. There is no table for it yet, so I create one, and \
+                   a screen to tick things off.",
+        first: "There's no shopping list yet, so I'll create one.",
         tables: &[
-            "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought boolean not null default false)",
+            "create table if not exists shopping (id uuid primary key default uuidv7(), name text not null, bought \
+             boolean not null default false)",
             "comment on table shopping is 'What the family has to buy.'",
-            "insert into shopping (name, bought) values ('Milk', false), ('Rye bread', false), ('Clementines', true), ('Light bulbs for the hall', false), ('Coffee', true)",
+            "insert into shopping (name, bought) values ('Milk', false), ('Rye bread', false), ('Clementines', true), \
+             ('Light bulbs for the hall', false), ('Coffee', true)",
         ],
         screen: json!({
-            "name": "Shopping", "place": "home", "icon": "basket", "why": "A list of what to buy",
-            "about": "What we have to buy",
+            "name": "Shopping", "place": "home", "icon": "basket", "why": "Things to buy",
+            "about": "Shopping",
             "code": include_str!("screens/shopping.js"),
             "trials": [{ "action": "add", "input": { "name": "Matches" } }]
         }),
-        last: "There is a **shopping list** now. Everybody at home sees it in their app, and what one of you ticks off \
-               is bought for all of you.",
+        last: "The shopping list is ready. Everyone at home can see it in the app, add items and tick them off.",
     }
 }
 
@@ -503,12 +504,13 @@ fn packing(question: &str, turn: usize) -> Say {
     );
     match turn {
         0 => Say {
-            thinking: "First I look at the trip and at what they took along on earlier ones.",
+            thinking: "Checking the trip and earlier packing lists.",
             calls: vec![(
                 "query",
                 json!({
                     "database": database,
-                    "sql": "select e.name as trip, i.name, i.packed_at from packing_items i join entities e on e.id = i.list"
+                    "sql": "select e.name as trip, i.name, i.packed_at from packing_items i join entities e on e.id = \
+                            i.list"
                 }),
             )],
             ..Say::default()
@@ -516,13 +518,13 @@ fn packing(question: &str, turn: usize) -> Say {
         1 => Say {
             calls: vec![(
                 "change_data",
-                json!({ "database": database, "summary": "Add what goes along on every trip", "statements": [add] }),
+                json!({ "database": database, "summary": "Add what is packed for every trip", "statements": [add] }),
             )],
             ..Say::default()
         },
         _ => Say {
-            text: "I put five things on the list that go along on every trip: **toothbrushes, phone chargers, rain \
-                   jackets, water bottles and something to read**. Take off what you don't need.",
+            text: "I added five things that you pack for every trip: toothbrushes, phone chargers, rain jackets, \
+                   water bottles and something to read.",
             ..Say::default()
         },
     }
@@ -536,32 +538,32 @@ fn piece(thinking: &'static str, text: &'static str, title: &str, code: &str) ->
 
 /// Shows the room with everything in it, or switches it.
 fn film(is_order: bool, turn: usize) -> Say {
-    let orders = json!([{ "devices": ["Film evening"], "do": "run" }]);
+    let orders = json!([{ "devices": ["Movie night"], "do": "run" }]);
     match (is_order, turn) {
         (false, _) => piece("They can set it up themselves if I show them the room.", FILM, "Living room", FILM_CODE),
         (true, 0) => Say {
-            calls: vec![("use_devices", json!({ "what": "Getting ready for the film", "orders": orders }))],
+            calls: vec![("use_devices", json!({ "what": "Setting up the living room", "orders": orders }))],
             ..Say::default()
         },
-        (true, _) => Say { text: "Done. Enjoy the film!", ..Say::default() },
+        (true, _) => Say { text: "Done. The lights are dimmed and the blinds are closed.", ..Say::default() },
     }
 }
 
 fn weekend(turn: usize) -> Say {
     match turn {
         0 => Say {
-            thinking: "First I look at who is at home and what they already have planned.\n\nThen I can suggest \
-                       something that suits everybody, also Leo, who is the youngest.",
+            thinking: "Checking who is at home and what's already planned.",
             calls: vec![
                 (
                     "query",
-                    json!({ "database": "home", "sql": "select e.name, p.birthday from people p join entities e using (id)" }),
+                    json!({ "database": "home", "sql": "select e.name, p.birthday from people p join entities e using \
+                                                        (id)" }),
                 ),
                 ("search", json!({ "query": "things the family likes to do at the weekend" })),
             ],
             ..Say::default()
         },
-        _ => piece("", WEEKEND, "The weekend", WEEKEND_CODE),
+        _ => piece("", WEEKEND, "Weekend", WEEKEND_CODE),
     }
 }
 
@@ -582,12 +584,12 @@ fn warranty(found: Option<String>) -> Say {
     match id {
         Some(id) => piece(
             "",
-            "Yes, until **14 March 2028**. You bought it on 14 March 2025, and the receipt gives it three years. Here it is:",
+            "Yes, until 14 March 2028. You bought it on 14 March 2025, and the receipt gives a three-year warranty:",
             "The receipt",
             &format!("photos([\"{id}\"])"),
         ),
         None => Say {
-            text: "I can't find a receipt for it. If you still have it, take a photo of it and I'll remember.",
+            text: "I can't find a receipt for it. If you have it, take a photo and I'll save it.",
             ..Say::default()
         },
     }
@@ -597,22 +599,24 @@ fn warranty(found: Option<String>) -> Say {
 fn holiday(turn: usize) -> Say {
     let help = |way: &str| {
         let task = format!(
-            "Find every departure of the {way} to Bergen on the 10th of July, and say which one suits a family with children best."
+            "Find every departure of the {way} to Bergen on the 10th of July, and say which one suits a family with \
+             children best."
         );
         ("delegate", json!({ "title": format!("The {way}"), "task": task }))
     };
     match turn {
         0 => Say {
-            thinking: "Two things to compare that have nothing to do with each other. Two helpers can look at the same time.",
-            text: "I'm having two helpers look at both.",
+            thinking: "Two things to compare that don't depend on each other. Two helpers can work on them at the \
+                       same time.",
+            text: "I'll compare both.",
             calls: vec![help("train"), help("ferry")],
             ..Say::default()
         },
-        1 => Say { text: "They are at it. I'll tell you as soon as I know more.", ..Say::default() },
-        2 => Say { text: "The first answer is here. One more to go.", ..Say::default() },
+        1 => Say { text: "Both searches are running. I'll reply when they're done.", ..Say::default() },
+        2 => Say { text: "The first result is in. Waiting for the second.", ..Say::default() },
         _ => Say {
-            text: "Take the **train** at 08:25. It is there in time for dinner, and there is a carriage with a play area. \
-                   The ferry only leaves in the evening.",
+            text: "Take the train at 08:25. You arrive before dinner, and it has a carriage with a play area. The \
+                   ferry only leaves in the evening.",
             ..Say::default()
         },
     }
@@ -624,18 +628,18 @@ fn departures(turn: usize) -> Say {
                'password: tr4velcard' as login\nfrom generate_series(1, 300) n\norder by n";
     match turn {
         0 => Say {
-            thinking: "The timetable first.",
+            thinking: "Checking the timetable.",
             calls: vec![("query", json!({ "database": "home", "sql": sql }))],
             ..Say::default()
         },
-        _ => Say { text: "The one at **08:25** suits best. It has a carriage for families.", ..Say::default() },
+        _ => Say { text: "The 08:25 suits best. It has a family carriage.", ..Say::default() },
     }
 }
 
 fn birthday(turn: usize) -> Say {
     match turn {
         0 => Say {
-            text: "What a nice thing to plan! One question first.",
+            text: "One question first.",
             calls: vec![(
                 "ask_person",
                 json!({
@@ -646,8 +650,7 @@ fn birthday(turn: usize) -> Say {
             ..Say::default()
         },
         _ => Say {
-            text: "Lovely, that's what it will be. I'll remind you **three weeks before**, so that there is time for \
-                   invitations. Do you want me to write them?",
+            text: "OK. I'll remind you three weeks before, in time for the invitations. Should I write them?",
             ..Say::default()
         },
     }
@@ -660,7 +663,7 @@ fn keep_an_eye(turn: usize) -> Say {
     };
     match turn {
         0 => Say {
-            thinking: "They want me to look after things without being asked. I plan that and write down what I need.",
+            thinking: "They want regular work without asking for it each time. I plan it and save what I need.",
             calls: vec![
                 (
                     "remember",
@@ -675,9 +678,8 @@ fn keep_an_eye(turn: usize) -> Say {
                     json!({
                         "name": "weekly plan",
                         "about": "How to put together the plan for the week",
-                        "text": "1. Read the calendar of the coming week and look for days with little time.\n\
-                                 2. Look at the weather before planning anything in the garden.\n\
-                                 3. Three lines are enough. Bob reads it with his first coffee.",
+                        "text": "1. Read the calendar of the coming week and look for days with little time.\n2. \
+                                 Check the weather before planning anything in the garden.\n3. Keep it to three lines.",
                         "why": "Learned while planning"
                     }),
                 ),
@@ -688,19 +690,19 @@ fn keep_an_eye(turn: usize) -> Say {
             calls: vec![
                 plan(
                     "Plan for the day",
-                    "Look at the calendar, the weather and the open chores, and send Bob three lines about the day.",
+                    "Check the calendar, the weather and the open chores, and send Bob three lines about the day.",
                     json!({ "cron": "0 7 * * MON-FRI" }),
                 ),
                 plan(
                     "Water the plants",
-                    "Remind everybody who is at home, unless it rained during the night.",
+                    "Remind everyone who is at home, unless it rained during the night.",
                     json!({ "cron": "30 18 * * TUE,SAT" }),
                 ),
                 (
                     "create_schedule",
                     json!({
                         "title": "New wishes",
-                        "instructions": "Tell Bob when somebody at home has a new wish.",
+                        "instructions": "Tell Bob when someone at home has a new wish.",
                         "time": { "every_minutes": 5 },
                         "only_when_changed": { "home_query": "select count(*) from entities where kind = 'wish'" }
                     }),
@@ -713,15 +715,14 @@ fn keep_an_eye(turn: usize) -> Say {
                 "notify",
                 json!({
                     "title": "Frost tonight",
-                    "text": "It will be 4 degrees below zero. The lemon tree is still outside, so better take it in \
-                             before dinner."
+                    "text": "−4 °C is forecast, and the lemon tree is still outside. Bring it in this evening."
                 }),
             )],
             ..Say::default()
         },
         _ => Say {
-            text: "I'll look after it from now on. You get a short **plan for the day** every weekday at seven, and I \
-                   remind you of the plants on Tuesdays and Saturdays.",
+            text: "Done. You get a plan for the day every weekday at 7:00, and I remind you to water the plants on \
+                   Tuesdays and Saturdays.",
             ..Say::default()
         },
     }
@@ -731,12 +732,12 @@ fn keep_an_eye(turn: usize) -> Say {
 fn folder(turn: usize) -> Say {
     match turn {
         0 => Say {
-            thinking: "I look at what is there first.",
+            thinking: "Checking the files.",
             calls: vec![("list_files", json!({ "depth": 2 }))],
             ..Say::default()
         },
         1 => Say {
-            text: "I'll write down what I found.",
+            text: "Writing the overview.",
             calls: vec![(
                 "write_file",
                 json!({ "path": "overview.md", "text": "# What is in here\n\nA few files about the garden.\n" }),
@@ -744,17 +745,17 @@ fn folder(turn: usize) -> Say {
             ..Say::default()
         },
         2 => Say {
-            calls: vec![("run_command", json!({ "command": "ls -la", "purpose": "To see that the file is there." }))],
+            calls: vec![("run_command", json!({ "command": "ls -la", "purpose": "To check that the file is there." }))],
             ..Say::default()
         },
-        _ => Say { text: "There is an **overview.md** in your folder now.", ..Say::default() },
+        _ => Say { text: "I created overview.md in your folder.", ..Say::default() },
     }
 }
 
 fn secret(turn: usize) -> Say {
     match turn {
         0 => Say {
-            thinking: "This is about something private, so I look in Bob's own space.",
+            thinking: "This is private, so I look in Bob's private data.",
             calls: vec![("query", json!({ "database": "private", "sql": "select 'A telescope for Emma' as present" }))],
             ..Say::default()
         },
@@ -769,26 +770,20 @@ fn secret(turn: usize) -> Say {
             )],
             ..Say::default()
         },
-        _ => Say { text: "All right. Your secret is safe with me.", ..Say::default() },
+        _ => Say { text: "OK, I won't add it.", ..Say::default() },
     }
 }
 
-const HELLO: &str = "Hello! I'm only **pretending** to be an AI, so that you can try out the app without an account \
-    anywhere. Everything around me is real, though: when I make something, it really appears in your hub.\n\n\
-    Try one of these:\n\n\
-    - *Make a shopping list for us*, to see me build something\n\
-    - *What should we pack for our next trip?*, to put things on its list\n\
-    - *How much electricity do we use?*, for a chart\n\
-    - *When is Leo's dentist appointment?*, for an event you can change right here\n\
-    - *What should we do this weekend?*, for a plan with choices\n\
-    - *The boiler hums. What should I check?*, for a diagram\n\
-    - *How is the payment of our loan worked out?*, for formulas\n\
-    - *Should we take the train or the ferry on our holiday?*, to see helpers at work\n\
-    - *Show me some photos*, for photos\n\
-    - *Plan Leo's birthday*, and I'll ask you a question\n\
-    - *Share my secret*, and I'll need your permission";
+const HELLO: &str = "I'm a test AI, so you can try the app without an account. I only know a few answers, but \
+                     everything I create really appears in your hub.\n\nTry one of these:\n\n- *Make a shopping list \
+                     for us*: creates a screen\n- *What should we pack for our next trip?*: adds to a list\n- *How \
+                     much electricity do we use?*: a chart\n- *When is Leo's dentist appointment?*: an event you can \
+                     edit\n- *What should we do this weekend?*: a plan with choices\n- *The boiler hums. What should \
+                     I check?*: a diagram\n- *How is the payment of our loan worked out?*: formulas\n- *Should we \
+                     take the train or the ferry on our holiday?*: helpers\n- *Show me some photos*: photos\n- *Plan \
+                     Leo's birthday*: a question for you\n- *Share my secret*: a permission request";
 
-const BOILER: &str = r#"Mostly it is air in the pipes or too little pressure. Go through it in this order:
+const BOILER: &str = r#"The usual causes are air in the pipes or low pressure. Check them in this order:
 
 ```mermaid
 flowchart TD
@@ -803,7 +798,7 @@ flowchart TD
 
 If you smell gas, leave the house first and call from outside."#;
 
-const LOAN: &str = r#"The bank uses a fixed payment, so you pay the same every month while the part that is interest shrinks. With the loan \(L\), the monthly rate \(r\) and \(n\) months it is
+const LOAN: &str = r#"The bank uses a fixed payment: you pay the same amount every month, and the interest part gets smaller. With the loan \(L\), the monthly rate \(r\) and \(n\) months it is
 
 $$M = L \cdot \frac{r(1+r)^n}{(1+r)^n - 1}$$
 
@@ -818,8 +813,8 @@ M &= 3\,000\,000 \cdot \frac{0.00425 \cdot 1.00425^{300}}{1.00425^{300} - 1} \\
 
 One more thing: a fee of $5 and another of $10 are not formulas."#;
 
-const WEEKEND: &str = "It's just before Christmas, and everybody is at home. The light is lovely until about three, \
-    so I would go outside on Saturday and bake on Sunday. This is what you have already, and what I would add:";
+const WEEKEND: &str = "Everyone is at home this weekend, and it gets dark at about three. I suggest going outside on Saturday \
+    and baking on Sunday. Your plans so far, with two suggestions:";
 
 const WEEKEND_CODE: &str = r#"
 function view() {
@@ -829,21 +824,21 @@ function view() {
         list([
             { title: "Take the sledges up the hill", text: "Pack cocoa and buns", icon: "mountain", color: "blue", end: "13:00" },
             { title: "Bake with Rose", text: "Leo does the icing", icon: "cookie", color: "orange", end: "Sunday" },
-        ], { title: "My ideas" }),
-        row(button("Put both in the calendar", ask("Put both in the calendar"), { primary: true }),
-            button("Something calmer", ask("I would like something calmer"))),
+        ], { title: "Suggestions" }),
+        row(button("Add both to the calendar", ask("Add both to the calendar"), { primary: true }),
+            button("Other suggestions", ask("Show me other suggestions"))),
     ];
 }"#;
 
-const FILM: &str = "I can dim the lamps and close the blinds for you. Or set it up as you like it, right here:";
+const FILM: &str = "I can dim the lamps and close the blinds, or you can set everything up here:";
 
 const FILM_CODE: &str = r#"[
     devices({ room: "Living room" }),
-    row(button("Film evening", ask("Turn on Film evening"), { primary: true, icon: "tv" })),
+    row(button("Movie night", ask("Turn on Movie night"), { primary: true, icon: "tv" })),
 ]"#;
 
-const ELECTRICITY: &str = "It went up when it got cold, as every year. The car is what you can do most about: it charges \
-    when electricity costs the most.";
+const ELECTRICITY: &str = "Heating went up when it got cold, as every year. You can save most on the car, because it charges \
+    when electricity is most expensive.";
 
 const ELECTRICITY_CODE: &str = r#"[
     grid([stat("December so far", "1 140 kWh", { icon: "energy", color: "yellow" }),
@@ -851,7 +846,7 @@ const ELECTRICITY_CODE: &str = r#"[
     chart("bar", ["Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], [
         { name: "Heating", values: [120, 140, 380, 720, 1050, 780] },
         { name: "Car", values: [310, 290, 330, 340, 360, 240] },
-        { name: "Everything else", values: [260, 270, 280, 300, 320, 120] },
+        { name: "Other", values: [260, 270, 280, 300, 320, 120] },
     ], { unit: "kWh" }),
     row(button("Charge the car at night", ask("Charge the car at night from now on"))),
 ]"#;

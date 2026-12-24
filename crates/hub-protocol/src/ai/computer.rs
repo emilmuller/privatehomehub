@@ -63,6 +63,10 @@ pub struct NewFile {
     pub path: String,
     /// The complete text of the file.
     pub text: String,
+    /// The hub says so when the answer of the AI became too long before the text ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(skip)]
+    pub unfinished: bool,
 }
 
 /// `edit_file`

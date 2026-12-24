@@ -6,6 +6,7 @@
 
 mod account;
 mod answer;
+mod begun;
 mod books;
 mod chat;
 mod clock;
@@ -15,6 +16,7 @@ mod finds;
 mod folder;
 mod happenings;
 mod hidden;
+mod ideas;
 mod initiative;
 mod knowledge;
 mod mcp;
@@ -30,8 +32,10 @@ mod tidy;
 mod timer;
 mod tools;
 mod topics;
+mod unasked;
 mod whereabouts;
 mod work;
+mod writing;
 
 pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
@@ -253,7 +257,7 @@ impl Agents {
             closing: broadcast::channel(1).0,
         }));
         finds::add_to(&agents.0.shared.index, &agents);
-        initiative::add_to(&agents);
+        ideas::add_to(&agents);
         Ok(agents)
     }
 
@@ -416,6 +420,7 @@ impl Agents {
             _ => self.0.private_homes.open(id).await?.into(),
         };
         let account = Account::new(works_for, self.0.shared.clone(), books, private, self.0.live.listen(id));
+        account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)
     }

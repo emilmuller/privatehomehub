@@ -223,7 +223,7 @@ impl Files {
                     sqlx::query_as(jobs!("where b.id = $1")).bind(&source).fetch_optional(&self.0.pool).await?;
                 let job = job.ok_or_else(|| FilesError::BadRequest("A video has no text".into()))?;
                 self.read_text_of(&job, &OnceCell::new()).await?;
-                state().await?.ok_or_else(|| FilesError::BadRequest("The file cannot be read at the moment".into()))?
+                state().await?.ok_or_else(|| FilesError::BadRequest("The file can't be read right now".into()))?
             }
         };
         let pages = sqlx::query_as(

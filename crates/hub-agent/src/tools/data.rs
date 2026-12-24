@@ -5,13 +5,17 @@
 
 use std::time::Duration;
 
-use hub_home::sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with};
+use hub_home::{
+    sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
+    undo::{self, Recorded},
+};
+use hub_protocol::ai::Area;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use sqlx::{AssertSqlSafe, Connection};
 
-use super::{Failure, Job, Output, Place, Request, Work, sharing};
-use crate::account::Space;
+use super::{Failure, Job, Output, Place, Request, Work, first_words, sharing};
+use crate::{account::Space, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
 const LONGEST_STATEMENT: Duration = Duration::from_secs(30);
@@ -42,8 +46,8 @@ impl Job for DescribeData {
 
     fn title(input: &Self::Input) -> String {
         match input.database {
-            Place::Home => "Looking at what the family keeps".into(),
-            Place::Private => "Looking at what your private space holds".into(),
+            Place::Home => "Checking the family database".into(),
+            Place::Private => "Checking your private database".into(),
         }
     }
 
@@ -99,8 +103,8 @@ impl Job for Query {
 
     fn title(input: &Self::Input) -> String {
         match input.database {
-            Place::Home => "Reading the family's data".into(),
-            Place::Private => "Reading your private data".into(),
+            Place::Home => "Querying the family database".into(),
+            Place::Private => "Querying your private database".into(),
         }
     }
 
@@ -155,13 +159,19 @@ impl Job for ChangeData {
         changes that are hard to undo. Add RETURNING to see the changed rows, and RETURNING * when you delete, so \
         that you could put them back.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Plans);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        let shape = input.statements.iter().find(|statement| !undo::can_undo(statement))?;
+        Some(format!("Only rows and new tables can be undone, and not “{}”", first_words(shape, 60)))
+    }
 
     fn title(input: &Self::Input) -> String {
         input.summary.clone()
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let question = format!("Put this where the whole family can see it? {}", input.summary);
+        let question = format!("Share this with the whole family? {}", input.summary);
         let details = input.statements.join(";\n\n");
         Ok((input.database == Place::Home).then(|| sharing(work, &question, details)).flatten())
     }
@@ -174,14 +184,15 @@ impl Job for ChangeData {
         for statement in &input.statements {
             check(statement)?;
         }
-        if input.statements.iter().any(|statement| is_hard_to_undo(statement)) {
+        // Every row is written down then, and a restore point would disconnect everyone for a moment.
+        if !work.is_unasked() && input.statements.iter().any(|statement| is_hard_to_undo(statement)) {
             let label = format!("Before: {}", input.summary);
             space.restore_points.create_before_ai_change(&label).await?;
         }
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(space, &input.statements).await {
+            match change(work, input.database, &input.statements).await {
                 Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
                 other => break other?,
             }
@@ -191,9 +202,11 @@ impl Job for ChangeData {
     }
 }
 
-async fn change(space: &Space, statements: &[String]) -> Result<Vec<String>, Trouble> {
+async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<String>, Trouble> {
+    let space = place.space(&work.account);
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
+    let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = Vec::new();
     for (number, statement) in statements.iter().enumerate() {
         let statement = statement.trim().trim_end_matches(';');
@@ -209,11 +222,19 @@ async fn change(space: &Space, statements: &[String]) -> Result<Vec<String>, Tro
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
         return Err(Trouble::Other(format!(
-            "Nothing was changed. The hub itself needs {}, so these have to stay as they are.",
+            "Nothing was changed. The hub itself needs {}, so they can't be changed.",
             missing.join(", ")
         )));
     }
     space.home.announce_new_tables(&mut tx).await?;
+    if let Some(recording) = recording {
+        let too_much =
+            || Trouble::Other("Nothing was changed. This is too much at once to do without being asked".into());
+        let recorded = recording.end(&mut tx).await?.ok_or_else(too_much)?;
+        if recorded != Recorded::default() {
+            work.can_go_back(Back::Rows { place, recorded }).await?;
+        }
+    }
     tx.commit().await.map_err(|error| Trouble::Other(format!("It is not clear whether this took effect: {error}")))?;
     let _ = connection.close().await;
     if statements.iter().any(|s| starts_with(s, &["create table"]))
