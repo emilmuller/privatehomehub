@@ -12,7 +12,7 @@ use gpui_kit::{
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
-use hub_client::protocol::{Person, calendar::*};
+use hub_client::protocol::{Person, calendar::*, colors::GRAY};
 use hub_files_ui::Shelf;
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
@@ -447,7 +447,7 @@ impl CalendarPage {
     pub fn tints(&self, cx: &App) -> Tints {
         let style = cx.style();
         let of = |calendar: &Calendar| (calendar.id, Tint::of(&calendar.details.color, &style));
-        Tints { calendars: self.calendars.iter().map(of).collect(), other: Tint::of("#7A8794", &style) }
+        Tints { calendars: self.calendars.iter().map(of).collect(), other: Tint::of(GRAY, &style) }
     }
 
     /// The icon of an event or of its calendar, in this size, if one of them has any.

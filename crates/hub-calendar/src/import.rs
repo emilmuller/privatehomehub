@@ -5,7 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::calendar::{Audience, CalendarContent, CalendarDetails, Imported};
+use hub_protocol::{
+    calendar::{Audience, CalendarContent, CalendarDetails, Imported},
+    colors,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -15,9 +18,6 @@ use crate::{
     items::checked,
     store::{Change, Row, Store},
 };
-
-/// For calendars that come along, one after the other.
-const COLORS: [&str; 8] = ["#3F7AE0", "#2E9E6B", "#D9578C", "#E08A3C", "#7B61D9", "#2A9DB0", "#C2504A", "#8A8F3A"];
 
 impl Calendars {
     /// Adds the events of a file to a calendar.
@@ -68,11 +68,11 @@ impl Calendars {
         let calendar = match store.imported_into(&names).await? {
             Some(calendar) => calendar,
             None => {
-                let there = store.calendars().await?.len();
+                let there = store.calendars().await?;
                 let details = CalendarDetails {
                     name: name.trim().chars().take(60).collect(),
                     description: String::new(),
-                    color: COLORS[there % COLORS.len()].into(),
+                    color: colors::free(there.iter().map(|calendar| calendar.details.color.as_str())).into(),
                     icon: None,
                     people: vec![],
                     content: CalendarContent::Events,

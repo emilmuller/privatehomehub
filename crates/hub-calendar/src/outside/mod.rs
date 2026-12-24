@@ -23,6 +23,7 @@ use hub_protocol::{
         AccountCalendars, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, ConnectCalendars,
         FoundCalendar, Occurrence, OutsideCalendar,
     },
+    colors,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -38,12 +39,6 @@ use caldav::{Client, Found, Trouble};
 
 /// The part of the hub this is, for [`Account::used_for`].
 const PART: &str = "calendar";
-
-/// Colors for calendars whose service has none.
-const COLORS: [&str; 12] = [
-    "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
-    "#6D66E3", "#7A8794",
-];
 
 /// Which calendars here belong to an account, by their ids.
 type Uses = BTreeMap<Uuid, Use>;
@@ -209,15 +204,18 @@ impl Calendars {
             Err(trouble) => (vec![], Some(trouble.to_string())),
         };
         // One without a color gets one that this person sees nowhere else yet.
-        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.to_uppercase()).collect();
+        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.clone()).collect();
         taken.extend(found.iter().filter_map(|found| found.color.clone()));
-        let mut free =
-            COLORS.iter().filter(|color| !taken.iter().any(|taken| taken == *color)).chain(COLORS.iter().cycle());
+        let mut free = || {
+            let color = colors::free(taken.iter().map(String::as_str)).to_owned();
+            taken.push(color.clone());
+            color
+        };
         let calendars = found.into_iter().map(|found| OutsideCalendar {
             calendar: here(&found.address),
             address: found.address,
             name: found.name,
-            color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
+            color: found.color.unwrap_or_else(&mut free),
             can_write: found.can_write,
         });
         Ok(AccountCalendars {

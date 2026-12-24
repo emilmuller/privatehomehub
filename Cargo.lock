@@ -6639,6 +6639,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-astronomy"
+version = "0.1.0"
+dependencies = [
+ "astro-rust",
+ "hub-dates",
+ "hub-protocol",
+ "jiff 1.1.1",
+]
+
+[[package]]
+name = "hub-astronomy-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-astronomy",
+ "hub-client",
+ "hub-ui",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-atlas"
 version = "0.1.0"
 dependencies = [
@@ -6819,6 +6840,7 @@ dependencies = [
  "gpui-kit",
  "hub-accounts-ui",
  "hub-app",
+ "hub-astronomy-ui",
  "hub-client",
  "hub-dates",
  "hub-elements-ui",
@@ -7129,6 +7151,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "glam",
+ "hub-astronomy",
  "hub-gpu",
  "image",
  "jiff 1.1.1",
@@ -8541,6 +8564,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "hub-astronomy",
  "hub-calendar",
  "hub-dates",
  "hub-home",

@@ -4,13 +4,15 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, Entity, Hsla, Task, Window, canvas, div, fill, point, px, size};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Div, Entity, Hsla, Subscription, Task, Window, canvas, div, fill, point, px, size,
+};
 use hub_app::Section;
 use hub_calls::{Devices, SoundTest, Testing, Trouble};
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Link, Notice, StyledText, Tone, page, row, smooth, switch};
 
 use crate::{
-    Calls,
+    Calls, Now, chosen,
     devices::{Connected, Offer, Part, system_settings, trouble_in_words},
 };
 
@@ -22,8 +24,12 @@ pub const CALL_SETTINGS: Section =
 const LOOK: Duration = Duration::from_secs(2);
 
 struct CallSettings {
-    /// Nothing if this computer cannot make calls.
+    /// Nothing until calls are ready, or if this computer cannot make any.
     calls: Option<Entity<Calls>>,
+    /// Draws the page again when something changes in them.
+    _follow: Option<Subscription>,
+    /// What somebody chose earlier, for as long as calls are not ready.
+    chosen: Devices,
     /// Nothing until the first look is over.
     connected: Option<Connected>,
     test: Option<Test>,
@@ -44,10 +50,12 @@ struct Test {
 
 impl CallSettings {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let calls = Calls::here(cx);
-        if let Some(calls) = &calls {
-            cx.observe(calls, |_, _, cx| cx.notify()).detach();
-        }
+        // The window can be there before calls are, when the app opens it again after a start.
+        cx.observe_global::<Now>(|this, cx| {
+            this.find_calls(cx);
+            cx.notify();
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 let connected = cx.background_executor().spawn(async { Connected::now() }).await;
@@ -72,17 +80,36 @@ impl CallSettings {
             }
         })
         .detach();
-        Self { calls, connected: None, test: None, result: None, was_silent: false }
+        let mut this = Self {
+            calls: None,
+            _follow: None,
+            chosen: chosen::load(),
+            connected: None,
+            test: None,
+            result: None,
+            was_silent: false,
+        };
+        this.find_calls(cx);
+        this
+    }
+
+    fn find_calls(&mut self, cx: &mut Context<Self>) {
+        self.calls = Calls::here(cx);
+        self._follow = self.calls.as_ref().map(|calls| cx.observe(calls, |_, _, cx| cx.notify()));
     }
 
     fn devices(&self, cx: &App) -> Devices {
-        self.calls.as_ref().map(|calls| calls.read(cx).devices.clone()).unwrap_or_default()
+        self.calls.as_ref().map_or_else(|| self.chosen.clone(), |calls| calls.read(cx).devices.clone())
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Devices), cx: &mut Context<Self>) {
         (self.test, self.result, self.was_silent) = (None, None, false);
-        if let Some(calls) = &self.calls {
-            calls.update(cx, |calls, cx| calls.use_devices(change, cx));
+        match &self.calls {
+            Some(calls) => calls.update(cx, |calls, cx| calls.use_devices(change, cx)),
+            None => {
+                change(&mut self.chosen);
+                chosen::save(&self.chosen);
+            }
         }
         cx.notify();
     }
@@ -302,7 +329,7 @@ impl Render for CallSettings {
             .gap(px(16.))
             .text_body(&style)
             .text_color(style.colors.text)
-            .when(self.calls.is_none(), |this| {
+            .when(cx.try_global::<Now>().is_some_and(|now| now.0.is_none()), |this| {
                 this.child(
                     Notice::new(Tone::Critical, "This computer can't make calls").text("Restart the app to try again."),
                 )

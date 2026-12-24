@@ -7,9 +7,11 @@
 mod area;
 mod calendar;
 mod days;
+mod night_sky;
 mod routes;
 mod yr;
 
+pub use night_sky::NightSky;
 pub use routes::router;
 pub use yr::YR;
 
