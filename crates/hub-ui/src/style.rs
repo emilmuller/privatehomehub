@@ -316,7 +316,7 @@ impl Style {
 
 /// Painted icons go with the theme. Without one of our own they stay blue, whatever color the system has.
 fn lead(tones: Option<&Tones>) -> Lead {
-    tones.and_then(|tones| Lead::like(&tones.accent.to_string())).unwrap_or_default()
+    tones.map(|tones| Lead::like(tones.accent.0)).unwrap_or_default()
 }
 
 impl Style {

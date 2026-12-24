@@ -8244,6 +8244,7 @@ dependencies = [
  "hub-sources",
  "hub-stamp",
  "hub-sync",
+ "hub-themes",
  "hub-tls",
  "hub-updates",
  "hub-vault",

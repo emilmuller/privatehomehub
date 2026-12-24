@@ -104,6 +104,7 @@ hub-line.workspace = true
 hub-local.workspace = true
 hub-pretend-mail.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
+hub-themes.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 zip.workspace = true

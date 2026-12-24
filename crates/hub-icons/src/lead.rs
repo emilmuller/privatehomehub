@@ -29,13 +29,13 @@ impl Lead {
         Self { hue: hue.rem_euclid(360.).round() as u16 % 360, strength: (strength.clamp(0., 1.) * 100.).round() as u8 }
     }
 
-    /// The lead that goes with a color such as `#a5452f`. On something as large as an icon, yellow and what is close to it
+    /// The lead that goes with a color such as `0xa5452f`. On something as large as an icon, yellow and what is close to it
     /// look like mustard, so those get a warm orange.
-    pub fn like(color: &str) -> Option<Self> {
-        let [_, a, b] = read(color)?;
+    pub fn like(color: u32) -> Self {
+        let [_, a, b] = oklab(color);
         let hue = b.atan2(a).to_degrees().rem_euclid(360.);
         let hue = if (58. ..120.).contains(&hue) { 58. } else { hue };
-        Some(Self::new(hue, (a.hypot(b) / STRONG).min(1.)))
+        Self::new(hue, a.hypot(b) / STRONG)
     }
 
     /// The same color with this lead instead of blue. It looks as light as before, so everything stays as easy to see.
@@ -56,22 +56,26 @@ impl Lead {
     }
 }
 
-/// A color like `#439cf0` in OKLab: how light it is, how red or green, and how yellow or blue.
-/// <https://bottosson.github.io/posts/oklab/>
+/// A color as the drawings have it, such as `#439cf0`.
 fn read(color: &str) -> Option<[f32; 3]> {
-    let number = u32::from_str_radix(color.strip_prefix('#')?, 16).ok()?;
-    let [_, r, g, b] = number.to_be_bytes().map(|part| {
+    u32::from_str_radix(color.strip_prefix('#')?, 16).ok().map(oklab)
+}
+
+/// A color in OKLab: how light it is, how red or green, and how yellow or blue.
+/// <https://bottosson.github.io/posts/oklab/>
+fn oklab(color: u32) -> [f32; 3] {
+    let [_, r, g, b] = color.to_be_bytes().map(|part| {
         let part = f32::from(part) / 255.;
         if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) }
     });
     let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
     let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    Some([
+    [
         0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
         1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
         0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
-    ])
+    ]
 }
 
 /// The way back. Parts below 0 or above 1 mean that no screen has that color.
@@ -93,11 +97,10 @@ mod tests {
 
     #[test]
     fn goes_with_a_color() {
-        let blue = Lead::like("#1f78d8").unwrap();
+        let blue = Lead::like(0x1f78d8);
         assert!(blue.hue.abs_diff(BLUE) < 6 && blue.strength == 100, "{blue:?}");
-        assert!(Lead::like("#868c97").unwrap().strength < 20);
-        assert_eq!(Lead::like("#a07d45").unwrap().hue, 58);
-        assert_eq!(Lead::like("mustard"), None);
+        assert!(Lead::like(0x868c97).strength < 20);
+        assert_eq!(Lead::like(0xa07d45).hue, 58);
     }
 
     #[test]
