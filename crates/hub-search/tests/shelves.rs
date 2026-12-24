@@ -1,0 +1,211 @@
+//! Puts things on real shelves and looks for them.
+
+use std::{fs, path::Path};
+
+use hub_search::{Hit, Key, Model, Question, Result, Shelf, Thing, search};
+use jiff::Timestamp;
+use uuid::Uuid;
+
+fn thing(id: u128, title: &str, text: &str) -> Thing {
+    Thing {
+        key: Key::new("notes", Uuid::from_u128(id)),
+        version: 1,
+        kind: "note".into(),
+        title: title.into(),
+        within: "Our house".into(),
+        parts: vec![text.to_owned().into()],
+        at: None,
+    }
+}
+
+fn find(shelves: &[&Shelf], text: &str) -> Vec<Hit> {
+    search(shelves, &Question { text, most: 10, ..Question::default() }, None).unwrap()
+}
+
+fn titles(hits: &[Hit]) -> Vec<&str> {
+    hits.iter().map(|hit| hit.title.as_str()).collect()
+}
+
+fn some() -> Vec<Thing> {
+    vec![
+        thing(1, "Oppvaskmaskinen", "Fem års garanti fra 14. mars 2025. Kjøpt hos Elkjøp."),
+        thing(2, "Tannlege Leo", "Sentrum tannklinikk klokken halv ni."),
+        thing(3, "Boiler", "The plumber looked at the boiler and changed a valve."),
+        thing(4, "Handleliste", "Melk, brød, ost og epler."),
+        thing(5, "Hytta", "Nøkkelen til skiboden henger ved ytterdøra."),
+    ]
+}
+
+#[test]
+fn finds_words_in_all_their_forms() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    shelf.change(&some(), &[]).unwrap();
+    for (question, title) in [
+        ("garanti", "Oppvaskmaskinen"),
+        ("vaskmaskin garantien", "Oppvaskmaskinen"),
+        ("når er tannlegen", "Tannlege Leo"),
+        ("tanlege leo", "Tannlege Leo"),
+        ("boilers", "Boiler"),
+        ("BRØD", "Handleliste"),
+        ("skibod", "Hytta"),
+    ] {
+        assert_eq!(titles(&find(&[&shelf], question)).first(), Some(&title), "{question}");
+    }
+    assert!(find(&[&shelf], "fotballsko").is_empty());
+    assert!(find(&[&shelf], "").is_empty());
+
+    let typing = Question { text: "hand", most: 10, is_typing: true, ..Question::default() };
+    assert_eq!(titles(&search(&[&shelf], &typing, None).unwrap()), ["Handleliste"]);
+
+    let hit = &find(&[&shelf], "garanti")[0];
+    assert_eq!(&hit.part.text[hit.marks[0].clone()], "garanti");
+}
+
+#[test]
+fn what_changes_is_found_as_it_is_now() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    shelf.change(&some(), &[]).unwrap();
+    let mut changed = thing(4, "Handleliste", "Melk og kaffe.");
+    changed.version = 2;
+    shelf.change(&[changed], &[Key::new("notes", Uuid::from_u128(5))]).unwrap();
+    assert!(find(&[&shelf], "epler").is_empty());
+    assert_eq!(find(&[&shelf], "kaffe").len(), 1);
+    assert!(find(&[&shelf], "skiboden").is_empty());
+    let known = shelf.known("notes").unwrap();
+    assert_eq!((known.len(), known[&Uuid::from_u128(4)], shelf.count().unwrap()), (4, 2, 4));
+    assert!(shelf.known("note").unwrap().is_empty());
+
+    drop(shelf);
+    let shelf = Shelf::open(folder.path()).unwrap();
+    assert_eq!(find(&[&shelf], "kaffe").len(), 1);
+    assert_eq!(shelf.known("notes").unwrap().len(), 4);
+}
+
+/// Whether these bytes are anywhere in the folder.
+fn is_on_disk(folder: &Path, bytes: &[u8]) -> bool {
+    fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).any(|path| {
+        if path.is_dir() {
+            return is_on_disk(&path, bytes);
+        }
+        fs::read(&path).is_ok_and(|all| all.windows(bytes.len()).any(|some| some == bytes))
+    })
+}
+
+#[test]
+fn what_is_taken_away_leaves_the_disk() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let secret = "qzjxkvwp";
+    shelf.change(&some(), &[]).unwrap();
+    shelf.change(&[thing(9, "Gave", &format!("En {secret} til mamma"))], &[]).unwrap();
+    assert!(is_on_disk(folder.path(), secret.as_bytes()));
+    shelf.change(&[], &[Key::new("notes", Uuid::from_u128(9))]).unwrap();
+    shelf.tidy().unwrap();
+    assert!(!is_on_disk(folder.path(), secret.as_bytes()));
+    assert_eq!(find(&[&shelf], "garanti").len(), 1);
+}
+
+#[test]
+fn shelves_that_are_not_searched_leave_no_trace() {
+    let (home, bob, alice) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let open = |folder: &tempfile::TempDir| Shelf::open(folder.path()).unwrap();
+    let (home, bob, alice) = (open(&home), open(&bob), open(&alice));
+    home.change(&some(), &[]).unwrap();
+    bob.change(&[thing(20, "Gave til Alice", "Et armbånd og epler")], &[]).unwrap();
+
+    let before = find(&[&home, &alice], "epler gave");
+    let bobs = find(&[&home, &bob], "epler gave");
+    assert_eq!((bobs[0].shelf, bobs[0].title.as_str()), (1, "Gave til Alice"));
+    let many: Vec<_> = (100..200).map(|n| thing(n, "Gave", "epler epler")).collect();
+    bob.change(&many, &[]).unwrap();
+    // Not even the numbers may tell that somebody else has a hundred presents.
+    assert_eq!(find(&[&home, &alice], "epler gave"), before);
+}
+
+/// Understands three things in two languages.
+struct Pretend(&'static str);
+
+impl Model for Pretend {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn read(&self, texts: &[&str], _: bool) -> Result<Vec<Vec<f32>>> {
+        let notions = [["dentist", "tannlege"], ["warranty", "garanti"], ["water", "boiler"]];
+        let read = |text: &&str| {
+            let text = text.to_lowercase();
+            let mut all: Vec<f32> = (0..64).map(|n| if n % 2 == 0 { 0.1 } else { -0.1 }).collect();
+            for (n, words) in notions.iter().enumerate() {
+                if words.iter().any(|word| text.contains(word)) {
+                    all[n * 20..n * 20 + 20]
+                        .iter_mut()
+                        .enumerate()
+                        .for_each(|(n, x)| *x = if n % 3 == 0 { 1.0 } else { -1.0 });
+                }
+            }
+            all
+        };
+        Ok(texts.iter().map(read).collect())
+    }
+
+    fn range(&self) -> (f32, f32) {
+        (0.5, 1.0)
+    }
+}
+
+#[test]
+fn meanings_find_what_words_do_not() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    shelf.change(&some(), &[]).unwrap();
+    let model = Pretend("first");
+    let question = |text| Question { text, most: 10, ..Question::default() };
+    assert!(search(&[&shelf], &question("dentist"), Some(&model)).unwrap().is_empty());
+    assert_eq!(shelf.read_some(&model).unwrap(), 0);
+    let hits = search(&[&shelf], &question("dentist"), Some(&model)).unwrap();
+    assert_eq!(titles(&hits), ["Tannlege Leo"]);
+    assert!(hits[0].words < 0.1 && hits[0].meaning > 0.9);
+
+    // Another model reads everything again.
+    let model = Pretend("second");
+    assert_eq!(shelf.read_some(&model).unwrap(), 0);
+    assert_eq!(titles(&search(&[&shelf], &question("warranty"), Some(&model)).unwrap()), ["Oppvaskmaskinen"]);
+
+    // What did not change is not read again, and what is gone is forgotten.
+    shelf.change(&some(), &[]).unwrap();
+    assert_eq!(shelf.waiting().unwrap(), 0);
+    shelf.change(&[], &[Key::new("notes", Uuid::from_u128(1))]).unwrap();
+    shelf.tidy().unwrap();
+    assert!(search(&[&shelf], &question("warranty"), Some(&model)).unwrap().is_empty());
+}
+
+#[test]
+fn kinds_and_times_limit_what_is_found() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let day = |day: i64| Timestamp::from_second(1_800_000_000 + day * 86_400).unwrap();
+    let things: Vec<_> = (0..20)
+        .map(|n| Thing {
+            at: Some(day(n)),
+            kind: if n % 2 == 0 { "mail" } else { "event" }.into(),
+            ..thing(n as u128, &format!("Number {n}"), "About the school trip")
+        })
+        .collect();
+    shelf.change(&things, &[]).unwrap();
+    let question = Question {
+        text: "school trip",
+        kinds: &["mail"],
+        from: Some(day(10)),
+        until: Some(day(15)),
+        most: 10,
+        ..Question::default()
+    };
+    let mut found =
+        titles(&search(&[&shelf], &question, None).unwrap()).into_iter().map(str::to_owned).collect::<Vec<_>>();
+    found.sort();
+    assert_eq!(found, ["Number 10", "Number 12", "Number 14"]);
+    let newest = Question { text: "", ..question };
+    assert_eq!(titles(&search(&[&shelf], &newest, None).unwrap()), ["Number 14", "Number 12", "Number 10"]);
+}

@@ -8,7 +8,9 @@ use gpui_kit::{
 };
 use hub_app::{DraggedFiles, go_to, words};
 use hub_client::protocol::{File, FileKind};
-use hub_ui::{ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, menu, open_menu, status_bar};
+use hub_ui::{
+    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, list_folds, menu, open_menu, status_bar,
+};
 
 use super::{Explorer, habits::View, keys::keys, order::Column, places::Where, things};
 use crate::pick::{self, Wanted};
@@ -29,23 +31,23 @@ impl Explorer {
         let step = |id: &'static str, icon: &'static str, name: &str, able: bool| {
             Button::icon_only(id, Icon::Named(icon), name.to_owned()).disabled(!able)
         };
-        let ways = div()
-            .flex()
-            .flex_none()
-            .occlude()
-            .ml(px(-8.))
-            .child(
-                step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
-            )
-            .child(
-                step("ahead", "forward", &format!("Forward ({})", keys("Alt+Right")), !self.ahead.is_empty())
-                    .on_click(cx.listener(|this, _, window, cx| this.go_ahead(window, cx))),
-            )
-            .child(
-                step("up", "up-level", &format!("Up ({})", keys("Alt+Up")), up)
-                    .on_click(cx.listener(|this, _, window, cx| this.go_up(window, cx))),
-            );
+        let ways = div().flex().flex_none().occlude().ml(px(-8.)).child(
+            step("back", "back", &format!("Back ({})", keys("Alt+Left")), !self.back.is_empty())
+                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+        );
+        // The path leads up as well, and the mouse and the keys go forward.
+        let ways = match list_folds(window, cx) {
+            true => ways,
+            false => ways
+                .child(
+                    step("ahead", "forward", &format!("Forward ({})", keys("Alt+Right")), !self.ahead.is_empty())
+                        .on_click(cx.listener(|this, _, window, cx| this.go_ahead(window, cx))),
+                )
+                .child(
+                    step("up", "up-level", &format!("Up ({})", keys("Alt+Up")), up)
+                        .on_click(cx.listener(|this, _, window, cx| this.go_up(window, cx))),
+                ),
+        };
         let path = div().flex_1().min_w_0().occlude().child(self.path(room, cx));
         // It takes whatever the tools leave.
         let lead = div()
@@ -98,7 +100,9 @@ impl Explorer {
         let aside = gpui_kit::component::Selectable::selected(aside, self.habits.read(cx).aside());
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
         let search = div().w(px((room * 0.2).clamp(120., 220.))).px(px(4.)).child(search);
-        let toolbar = Toolbar::new("").inner().lead(lead).right(search).right(view).right(aside);
+        let toolbar = Toolbar::new("").inner().lead(lead).right(search).right(view);
+        // It has no room there in a narrow window.
+        let toolbar = if self.can_have_aside(window, cx) { toolbar.right(aside) } else { toolbar };
         let Some(target) = self.folders.read(cx).target(&self.here) else { return toolbar };
         let uploads = self.uploads.clone();
         let page = cx.entity().downgrade();
@@ -107,7 +111,10 @@ impl Explorer {
             Picked::from("Files from this computer").icon(Icon::File).divided(),
             Picked::from("A folder with everything in it").icon(Icon::Upload),
         ];
-        let trigger = Button::new("add", "Add").icon(Icon::Add).primary();
+        let trigger = match list_folds(window, cx) {
+            true => Button::icon_only("add", Icon::Add, "Add"),
+            false => Button::new("add", "Add").icon(Icon::Add).primary(),
+        };
         let add = menu("add-menu", trigger, Anchor::TopRight, options, move |index, window, cx| match index {
             0 => {
                 let _ = page.update(cx, |page, cx| page.make_folder(cx));

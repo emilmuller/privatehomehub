@@ -77,6 +77,7 @@ flowchart LR
     dates --> protocol
     files --> vision[hub-vision]
     files --> reader[hub-reader]
+    files --> search[hub-search]
     reader --> vision
     files --> web
     server --> agent[hub-agent]
@@ -126,6 +127,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
@@ -190,7 +192,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `Account::session(cx)` gives the page its `Session`.
 - `online(cx, call)` runs a call to the hub on tokio and returns a GPUI task with the answer. `Loaded::fetch` does the same and puts the answer in the page, and `Loaded::show` draws it, the wait for it, or what went wrong.
 - `keep(cx, make)` holds on to something for as long as the person is signed in. `keep_in(window, cx, make)` does that for one window. Pages are kept that way, because two windows can show the same section, and an input of gpui works only in the window it was made in.
-- `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` puts a list beside the page, and `status_bar` a line under it.
+- `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` makes a list for beside the page, `with_list` puts the two together, and `status_bar` is a line under it. In a window narrower than 700 the list folds away: the toolbar, if it is `inner()`, gets a button that brings it in front of the page. How much the list takes is `list_room`, never a width that was measured the last time. `to_go_to` makes the row of any list look the same where somebody is.
 - `open_menu` shows what a right click offers, `open_dialog` asks something, and `open_beside` shows something while people go on using the app.
 - `Section::finds` makes a section part of the search for everything, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
@@ -514,7 +516,7 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
 
-**The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size.
+**The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. A new line, such as after the hub was started again, is a new beginning.
 
 **Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
 

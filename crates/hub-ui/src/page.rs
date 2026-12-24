@@ -35,23 +35,25 @@ pub fn row(
     cx: &App,
 ) -> Div {
     let style = cx.style();
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(div().text_strong(&style).truncate().child(title.into()))
+        .child(div().text_caption(&style).child(text.into()));
     div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(16.))
+        .justify_end()
+        .gap_x(px(16.))
+        .gap_y(px(8.))
         .min_h(px(56.))
         .px(px(16.))
         .py(px(9.))
         .when(!first, |this| this.border_t_1().border_color(style.colors.divider))
-        .child(front)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().text_strong(&style).truncate().child(title.into()))
-                .child(div().text_caption(&style).child(text.into())),
-        )
+        // When there is no room for both, what can be done goes under the words instead of squeezing them.
+        .child(div().flex_1().min_w(px(230.)).flex().items_center().gap(px(16.)).child(front).child(words))
         .children(actions)
 }

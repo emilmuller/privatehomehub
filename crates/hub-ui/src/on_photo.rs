@@ -2,7 +2,8 @@ use std::{panic::Location, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, Window,
+    AnyElement, App, Bounds, Context, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    TextStyleRefinement, Window,
 };
 
 use crate::{
@@ -37,6 +38,12 @@ pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App
     OnPhoto(content, own)
 }
 
+/// Words and icons that nobody gave a colour take the one of the style, and not the one of the window.
+fn in_its_color<T>(style: &Style, window: &mut Window, draw: impl FnOnce(&mut Window) -> T) -> T {
+    let color = TextStyleRefinement { color: Some(style.colors.text), ..Default::default() };
+    window.with_text_style(Some(color), draw)
+}
+
 /// What to draw, and in which style.
 pub struct OnPhoto(AnyElement, fn(&App) -> Arc<Style>);
 
@@ -60,7 +67,7 @@ impl Element for OnPhoto {
         cx: &mut App,
     ) -> (LayoutId, Arc<Style>) {
         let style = self.1(cx);
-        (lend(&style, cx, |cx| self.0.request_layout(window, cx)), style)
+        (lend(&style, cx, |cx| in_its_color(&style, window, |window| self.0.request_layout(window, cx))), style)
     }
 
     fn prepaint(
@@ -72,7 +79,7 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) {
-        lend(style, cx, |cx| self.0.prepaint(window, cx));
+        lend(style, cx, |cx| in_its_color(style, window, |window| self.0.prepaint(window, cx)));
     }
 
     fn paint(
@@ -85,6 +92,6 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) {
-        lend(style, cx, |cx| self.0.paint(window, cx));
+        lend(style, cx, |cx| in_its_color(style, window, |window| self.0.paint(window, cx)));
     }
 }

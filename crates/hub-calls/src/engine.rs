@@ -742,7 +742,7 @@ impl Engine {
                     self.rings.connected(now, going.call);
                     (going.connected, going.interrupted, changed) = (true, None, true);
                     for sending in going.camera.iter().chain(&going.screen) {
-                        Kind::PICTURES.into_iter().for_each(|kind| sending.want_whole(kind));
+                        Kind::PICTURES.into_iter().for_each(|kind| sending.begin(kind));
                     }
                 }
                 Event::Interrupted => {

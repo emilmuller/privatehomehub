@@ -9,6 +9,7 @@ use std::{
 
 use futures::TryStreamExt;
 use hub_protocol::{File, Found, Space};
+use hub_search::Folded;
 use hub_vision::{Faces, Kind, Vector, Vision};
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx;
@@ -17,7 +18,6 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Models, Result, Viewer,
-    fold::Folded,
     items::{Item, blob_id, items},
     meanings::Meanings,
 };
