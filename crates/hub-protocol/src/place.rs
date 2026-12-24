@@ -57,3 +57,21 @@ pub struct StartByItself {
 pub struct NewHubName {
     pub name: String,
 }
+
+/// Something on the map: an address, a street, a town or a business.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapPlace {
+    pub name: String,
+    /// Such as "Japanese restaurant". Empty for an address.
+    #[serde(default)]
+    pub kind: String,
+    /// Where it is, in words. It does not repeat the name.
+    #[serde(default)]
+    pub address: String,
+    pub latitude: f64,
+    pub longitude: f64,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub website: Option<String>,
+}
