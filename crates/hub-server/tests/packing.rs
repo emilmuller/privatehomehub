@@ -61,7 +61,7 @@ async fn each_trip_has_a_list() {
     act(&emil, screen, &lisbon, "add", add("Passports, sun cream; Passports", None)).await;
     let person = anna.me().await.unwrap().person.id;
     let seen = act(&anna, screen, &lisbon, "add", add("Passports", Some(person))).await;
-    assert_eq!(titles(&seen), ["Passports", "sun cream", "Passports"]);
+    assert_eq!(titles(&seen), ["Passports", "Sun cream", "Passports"]);
     assert_eq!(items(&seen)[2].person.as_deref(), Some(anna.me().await.unwrap().person.name.as_str()));
     let again = Doing {
         action: "add".into(),
@@ -98,7 +98,7 @@ async fn each_trip_has_a_list() {
         people: vec![],
         about: vec![],
     };
-    let event = emil.add_event(&trip).await.unwrap();
+    emil.add_event(&trip).await.unwrap();
     trip.title = "Dinner".into();
     trip.when = When::Days { first: on(3), last: on(3) };
     emil.add_event(&trip).await.unwrap();
@@ -106,11 +106,12 @@ async fn each_trip_has_a_list() {
     assert_eq!(titles(&offered), ["Lisbon", "Kyoto", "Skiing"], "a dinner is not a trip");
     let begin = with(items(&offered)[2].press.as_ref());
     act(&anna, screen, &nothing, "begin", begin.clone()).await;
-    act(&emil, screen, &nothing, "begin", begin.clone()).await;
+    let skiing = act(&emil, screen, &nothing, "begin", begin.clone()).await.state;
+    let both = json!({ "list": skiing["list"], "like": kyoto.state["list"] });
+    assert_eq!(titles(&act(&emil, screen, &skiing, "copy", both).await), ["Passports", "Sun cream", "Passports"]);
     let seen = look(&emil, screen).await;
     assert_eq!(titles(&seen), ["Lisbon", "Skiing", "Kyoto"], "one list for each trip, the next one first");
     assert!(items(&seen)[1].text.as_ref().is_some_and(|text| text.ends_with("Hemsedal")), "{seen:?}");
-    let _ = event;
 
     // What only Anna takes along for the same trip stays with Anna.
     let mine = |session: &Session| {

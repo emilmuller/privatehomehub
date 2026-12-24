@@ -212,7 +212,7 @@ fn ask_for_change(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>)
     use gpui_kit::Focusable;
 
     let title = format!("Change {}", half.name);
-    let make = |window: &mut Window, cx: &mut Context<Wish>| {
+    let make = move |window: &mut Window, cx: &mut Context<Wish>| {
         let hint = "Such as: sort it by shop, or add a column for who buys it";
         let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
@@ -223,7 +223,7 @@ fn ask_for_change(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>)
         .detach();
         Wish { half: half.clone(), text }
     };
-    let make = |window: &mut Window, cx: &mut App| {
+    let make = move |window: &mut Window, cx: &mut App| {
         let view = cx.new(|cx| make(window, cx));
         let focus = view.read(cx).text.focus_handle(cx);
         Asked::focused(view, focus)

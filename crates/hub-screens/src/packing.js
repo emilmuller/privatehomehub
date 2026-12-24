@@ -25,12 +25,14 @@ function when({ starts, ends }) {
     if (from === to) return from;
     return month.length && to.endsWith(` ${month.join(" ")}`) ? `${first}–${to}` : `${from} – ${to}`;
 }
+// The lists that another one can begin with.
+const earlier = all => all.filter(l => l.things).slice(0, 50).map(l => ({ value: l.id, label: l.name }));
 const about = trip => [when(trip), trip.location].filter(Boolean).join(" · ");
 
 function view(state) {
     const all = trips();
     const open = all.find(l => l.id === state.list);
-    return open ? one(open, state) : overview(all);
+    return open ? one(open, all, state) : overview(all);
 }
 
 function overview(all) {
@@ -44,13 +46,13 @@ function overview(all) {
     const coming = all.filter(l => !is_over(l)).sort(soon);
     const over = all.filter(is_over).sort((a, b) => soon(b, a)).slice(0, 50);
     const planned = in_the_calendar(all.map(l => l.event)).sort(soon).slice(0, 4);
-    const earlier = all.filter(l => l.things).slice(0, 50).map(l => ({ value: l.id, label: l.name }));
+    const like = earlier(all);
     const start = button("New list", dialog([
         field("name", "Where to", { placeholder: "Such as Lisbon, or Grandma's" }),
         field("starts", "From", { kind: "date", optional: true }),
         field("ends", "Until", { kind: "date", optional: true }),
-        earlier.length && field("like", "Begin with the things of", {
-            kind: "choice", options: [{ value: "", label: "Nothing, it starts empty" }, ...earlier], optional: true,
+        like.length && field("like", "Begin with the things of", {
+            kind: "choice", options: [{ value: "", label: "Nothing, it starts empty" }, ...like], optional: true,
         }),
     ], act("create"), { title: "New packing list", button: "Make the list" }), { icon: "add", primary: true });
     return [
@@ -78,7 +80,7 @@ function in_the_calendar(known) {
         order by e.starts limit 30`).filter(e => !known.includes(e.id));
 }
 
-function one(trip, state) {
+function one(trip, trips, state) {
     const all = sql`
         select i.id, i.name, i.who, i.packed_at is not null as packed, p.name as person
         from packing_items i left join entities p on p.id = i.who
@@ -97,9 +99,10 @@ function one(trip, state) {
         buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
     });
     const left = seen.filter(i => !i.packed), packed = seen.filter(i => i.packed);
+    const like = earlier(trips);
     const details = [when(trip), trip.location].filter(Boolean).join(", ");
     const suggest = button("Suggest what to pack", ask(
-        `Suggest what to pack for “${trip.name}”${details && ` (${details})`} and put it on ${shared ? "our" : "my own"} packing list. `
+        `Suggest what to pack for “${trip.name}”${details && ` (${details})`} and put it on ${shared ? "our packing list" : "my packing list, the one only I see"}. `
         + "Think of the place, the weather there, who comes along and what we took on earlier trips."), { icon: "assistant" });
     return [
         row(
@@ -121,7 +124,12 @@ function one(trip, state) {
         packers.length > 0 && tabs("who", [{ value: "", label: "Everything" }, ...packers.map(p => ({ value: p.id, label: p.name.split(" ")[0] }))]),
         left.length ? list(left.map(row_for))
             : seen.length ? empty("Everything is packed", { icon: "suitcase", text: "Have a good trip." })
-            : empty("Nothing on the list yet", { icon: "suitcase", text: "Add things above, several at once with commas between them, or let the AI suggest some." }),
+            : empty("Nothing on the list yet", {
+                icon: "suitcase", text: "Add things above, several at once with commas between them, or let the AI suggest some.",
+                button: like.length ? button("Take the things of another trip", dialog([
+                    field("like", "Which one", { kind: "choice", options: like, value: like[0].value }),
+                ], act("copy", { list: trip.id }), { title: "The things of another trip", button: "Take them" }), { icon: "copy" }) : null,
+            }),
         packed.length > 0 && list(packed.map(row_for), { title: "Packed" }),
     ];
 }
@@ -138,10 +146,11 @@ function make({ name, event, starts, ends }) {
 const actions = {
     create({ name, starts, ends, like }, state) {
         state.list = make({ name, starts, ends: ends || starts });
-        if (like) {
-            sql`insert into packing_items (list, name, who) select ${state.list}::uuid, name, who from packing_items
-                where list = ${like} order by created_at, id`;
-        }
+        if (like) actions.copy({ list: state.list, like });
+    },
+    copy({ list, like }) {
+        sql`insert into packing_items (list, name, who) select ${list}::uuid, name, who from packing_items
+            where list = ${like} order by created_at, id`;
     },
     begin({ event }, state) {
         const [known] = sql`select id from packing_lists where event = ${event}`;
@@ -161,7 +170,8 @@ const actions = {
         state.list = null;
     },
     add({ list, name, who }) {
-        const things = name.split(/[;\n]|,\s+/).map(thing => thing.trim()).filter(Boolean);
+        const things = name.split(/[;\n]|,\s+/).map(thing => thing.trim()).filter(Boolean)
+            .map(thing => thing[0].toUpperCase() + thing.slice(1));
         const known = sql`select lower(name) as name from packing_items where list = ${list} and who is not distinct from ${who || null}::uuid`
             .map(i => i.name);
         const missing = things.filter((thing, at) => !known.includes(thing.toLowerCase()) && things.indexOf(thing) === at);

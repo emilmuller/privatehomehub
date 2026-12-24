@@ -196,7 +196,7 @@ impl FormView {
         match &self.fields[index] {
             Entry::Line(input) => {
                 let shown = hub_ui::Field::new(input, label.clone());
-                let shown = if field.label.is_empty() { shown.bare() } else { shown };
+                let shown = if field.label.is_empty() { shown.bare().large() } else { shown };
                 match field.kind {
                     FieldKind::Time => shown.icon(Icon::Clock),
                     _ if field.label.is_empty() && self.is_quick() => shown.icon(Icon::Add),

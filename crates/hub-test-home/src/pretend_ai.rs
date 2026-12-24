@@ -381,7 +381,7 @@ fn shopping() -> Build {
 
 /// Puts what people usually take along on the list for the trip they name between quotation marks, or on the next one.
 fn packing(question: &str, turn: usize) -> Say {
-    let is_private = question.contains("my own");
+    let is_private = question.contains("only i see");
     let trip = question.split_once('“').and_then(|(_, rest)| rest.split_once('”')).map_or("", |(trip, _)| trip);
     let trip = trip.replace('\'', "''");
     let database = if is_private { "private" } else { "home" };
