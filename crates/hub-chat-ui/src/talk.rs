@@ -1,13 +1,17 @@
 //! What a conversation looks like to people: the hub's entries, live events and open calls put together into
 //! [`Row`]s. Nothing here draws anything.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 use gpui_kit::SharedString;
 use hub_client::protocol::{
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
+        computer::{ChangeKind, CommandState, FileChange, Picture, RunningCommand},
     },
     screens::Look,
 };
@@ -33,6 +37,11 @@ pub enum Row {
     },
     /// Something to look at and use, in the middle of the answer.
     Piece(Shown),
+    /// The files on somebody's computer that are different now.
+    Changed {
+        number: usize,
+        changed: Arc<Changed>,
+    },
     /// The end of everything the AI did and said without anybody in between.
     Foot {
         number: usize,
@@ -59,6 +68,62 @@ pub struct Turn {
     pub steps: Vec<Step>,
     /// Each time a model was asked.
     pub made: Vec<Made>,
+}
+
+/// What the AI did to files between two things that somebody said.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Changed {
+    /// The calls that did it, first to last.
+    pub calls: Vec<SharedString>,
+    pub files: Vec<ChangedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangedFile {
+    pub path: SharedString,
+    pub kind: ChangeKind,
+    pub added: usize,
+    pub removed: usize,
+    /// One for each time it was changed.
+    pub diffs: Vec<SharedString>,
+}
+
+impl Changed {
+    pub fn by<'a>(steps: impl Iterator<Item = &'a Step>) -> Self {
+        let mut calls = Vec::new();
+        let mut files: BTreeMap<&str, ChangedFile> = BTreeMap::new();
+        for step in steps.filter(|step| !step.changes.is_empty()) {
+            calls.push(step.call.clone());
+            for change in step.changes.iter() {
+                let file = files.entry(&change.path).or_insert_with(|| ChangedFile {
+                    path: change.path.clone().into(),
+                    kind: change.kind,
+                    added: 0,
+                    removed: 0,
+                    diffs: Vec::new(),
+                });
+                file.kind = match (file.kind, change.kind) {
+                    // What is new stays new, whatever was done to it afterwards.
+                    (ChangeKind::Created, ChangeKind::Changed) => ChangeKind::Created,
+                    (ChangeKind::Deleted, ChangeKind::Created) => ChangeKind::Changed,
+                    (_, last) => last,
+                };
+                file.added += change.added;
+                file.removed += change.removed;
+                file.diffs.extend((!change.diff.is_empty()).then(|| change.diff.clone().into()));
+            }
+        }
+        Self { calls, files: files.into_values().collect() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// How many lines are new, and how many are gone.
+    pub fn lines(&self) -> (usize, usize) {
+        self.files.iter().fold((0, 0), |(added, removed), file| (added + file.added, removed + file.removed))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,7 +174,10 @@ impl Row {
     /// Two rows that are alike are the same one at another time.
     pub fn is_like(&self) -> (std::mem::Discriminant<Self>, usize) {
         let number = match self {
-            Self::Answer { number, .. } | Self::Work { number, .. } | Self::Foot { number, .. } => *number,
+            Self::Answer { number, .. }
+            | Self::Work { number, .. }
+            | Self::Changed { number, .. }
+            | Self::Foot { number, .. } => *number,
             _ => 0,
         };
         (std::mem::discriminant(self), number)
@@ -132,7 +200,7 @@ impl Said {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
     pub kind: StepKind,
     pub title: SharedString,
@@ -143,9 +211,15 @@ pub struct Step {
     pub input: SharedString,
     pub given: Arc<Value>,
     pub output: SharedString,
+    /// What the AI looked at.
+    pub pictures: Arc<[Picture]>,
+    /// What it did to files on somebody's computer.
+    pub changes: Arc<[FileChange]>,
+    /// The command that it started there, while it runs.
+    pub command: Option<Arc<RunningCommand>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StepKind {
     Screen,
     Thinking,
@@ -157,12 +231,14 @@ pub enum StepKind {
     Time,
     Helper,
     Showing,
+    #[default]
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StepState {
     Running,
+    #[default]
     Done,
     Failed,
 }
@@ -260,7 +336,9 @@ pub struct Talk {
     /// When each entry came, and how many pieces there were before it.
     places: Vec<(Uuid, Timestamp, usize)>,
     last: Option<Uuid>,
-    results: HashMap<String, (SharedString, bool)>,
+    results: HashMap<String, Came>,
+    /// By the call that started them.
+    commands: HashMap<String, Arc<RunningCommand>>,
     calls: Vec<Call>,
     queued: Vec<Queued>,
     /// The message that the AI starts with now. It does not have to wait, so nobody is told that it does.
@@ -268,6 +346,15 @@ pub struct Talk {
     /// Written here, but the hub has not confirmed it.
     sending: Vec<Said>,
     draft: Draft,
+}
+
+/// What came back from a call.
+#[derive(Clone, Default)]
+struct Came {
+    output: SharedString,
+    has_failed: bool,
+    pictures: Arc<[Picture]>,
+    changes: Arc<[FileChange]>,
 }
 
 /// What an event did to a conversation.
@@ -287,6 +374,7 @@ impl Talk {
             places: Vec::new(),
             last: None,
             results: HashMap::new(),
+            commands: details.commands.into_iter().map(|one| (one.call.clone(), Arc::new(one))).collect(),
             calls: details.calls,
             queued: Vec::new(),
             next: None,
@@ -315,7 +403,14 @@ impl Talk {
             created_at: at,
             updated_at: at,
         };
-        let details = ConversationDetails { conversation, entries: vec![], calls: vec![], queued: vec![], draft: None };
+        let details = ConversationDetails {
+            conversation,
+            entries: vec![],
+            calls: vec![],
+            queued: vec![],
+            draft: None,
+            commands: vec![],
+        };
         let mut talk = Self::new(details);
         talk.places.push((Uuid::nil(), at, 0));
         let call = |id: &str, kind, title: &str, shown| Piece::Call {
@@ -340,7 +435,7 @@ impl Talk {
                 AnswerPart::Step { call: id, name, title, state } => {
                     if *state != protocol::StepState::Working {
                         let has_failed = *state == protocol::StepState::Failed;
-                        talk.results.insert(id.clone(), (SharedString::default(), has_failed));
+                        talk.results.insert(id.clone(), Came { has_failed, ..Came::default() });
                     }
                     talk.pieces.push(call(id, StepKind::of(name), title, None));
                 }
@@ -351,7 +446,7 @@ impl Talk {
                         is_live: *is_live,
                         look: Some(Arc::new(look.clone())),
                     };
-                    talk.results.insert(id.clone(), (SharedString::default(), false));
+                    talk.results.insert(id.clone(), Came::default());
                     talk.pieces.push(call(id, StepKind::Showing, title, Some(shown)));
                 }
                 AnswerPart::Unknown(_) => {}
@@ -371,9 +466,26 @@ impl Talk {
                 *given = Arc::new(found.input.clone());
             }
         }
-        if let Some((output, _)) = self.results.get_mut(step) {
-            *output = found.output.clone().unwrap_or_default().into();
+        if let Some(came) = self.results.get_mut(step) {
+            came.output = found.output.clone().unwrap_or_default().into();
         }
+    }
+
+    /// Commands that go on while the AI does something else, first to last.
+    pub fn in_background(&self) -> Vec<Arc<RunningCommand>> {
+        let is_there = |one: &&Arc<RunningCommand>| one.in_background && one.state == CommandState::Running;
+        let mut all: Vec<_> = self.commands.values().filter(is_there).cloned().collect();
+        all.sort_by_key(|one| one.number);
+        all
+    }
+
+    /// Everything that the AI did to files so far.
+    pub fn changed(&self) -> Changed {
+        let steps = self.rows().into_iter().flat_map(|row| match row {
+            Row::Work { steps, .. } => steps,
+            _ => vec![],
+        });
+        Changed::by(steps.collect::<Vec<_>>().iter())
     }
 
     pub fn is_working(&self) -> bool {
@@ -434,6 +546,9 @@ impl Talk {
                 self.calls.push(call);
             }
             AiEvent::CallDone { call, .. } => self.calls.retain(|other| other.call != call),
+            AiEvent::Command { command } => {
+                self.commands.insert(command.call.clone(), Arc::new(command));
+            }
             _ => return Effect::Nothing,
         }
         Effect::Changed
@@ -457,8 +572,10 @@ impl Talk {
                     self.pieces.push(Piece::Interrupted);
                 }
             }
-            EntryBody::Result { call, output, failed } => {
-                self.results.insert(call, (output.into(), failed));
+            EntryBody::Result { call, output, failed, pictures, changes } => {
+                self.commands.retain(|started_by, command| *started_by != call || command.in_background);
+                let (pictures, changes) = (pictures.into(), changes.into());
+                self.results.insert(call, Came { output: output.into(), has_failed: failed, pictures, changes });
             }
             EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
         }
@@ -486,17 +603,15 @@ impl Talk {
                 Piece::Thought(text) => rows.step(thought(text.clone(), StepState::Done)),
                 Piece::Text(text) => rows.answer(text.clone(), false),
                 Piece::Call { id, kind, title, input, given, built, shown } => {
-                    let (output, state) = match self.results.get(id) {
-                        Some((output, failed)) => {
-                            (output.clone(), if *failed { StepState::Failed } else { StepState::Done })
-                        }
+                    let (came, state) = match self.results.get(id) {
+                        Some(came) => (came.clone(), if came.has_failed { StepState::Failed } else { StepState::Done }),
                         // The question itself is shown instead.
                         None if self.waiting().any(|call| call.call == *id) => continue,
                         // An interrupted call has no result.
                         None if self.conversation.state == ConversationState::Idle => {
-                            (SharedString::default(), StepState::Done)
+                            (Came::default(), StepState::Done)
                         }
-                        None => (SharedString::default(), StepState::Running),
+                        None => (Came::default(), StepState::Running),
                     };
                     let step = Step {
                         kind: *kind,
@@ -505,7 +620,10 @@ impl Talk {
                         call: id.clone().into(),
                         input: input.clone(),
                         given: given.clone(),
-                        output,
+                        output: came.output,
+                        pictures: came.pictures,
+                        changes: came.changes,
+                        command: self.commands.get(id).cloned(),
                     };
                     if state == StepState::Done
                         && self.results.contains_key(id)
@@ -526,13 +644,11 @@ impl Talk {
                 Piece::Notice(text, Some(report)) => {
                     rows.finish();
                     rows.step(Step {
-                        kind: StepKind::Helper,
+                        // The rest of what happens by itself are commands on somebody's computer.
+                        kind: if text.starts_with("The helper") { StepKind::Helper } else { StepKind::Computer },
                         title: text.clone(),
-                        state: StepState::Done,
-                        call: SharedString::default(),
-                        input: SharedString::default(),
-                        given: Arc::default(),
                         output: report.clone(),
+                        ..Step::default()
                     });
                 }
                 Piece::Notice(text, None) => {
@@ -634,6 +750,8 @@ struct Rows {
     built: Vec<Built>,
     /// What the AI did since somebody said something, and how often that happened.
     turn: Turn,
+    /// The steps since then that did something to files.
+    did: Vec<Step>,
     has_answered: bool,
     turns: usize,
     /// When what comes next was said, and when the rows before it were.
@@ -661,6 +779,10 @@ impl Rows {
         // It belongs to what was said last, not to what comes now.
         let at = self.dates.last().copied().unwrap_or(self.at);
         self.all.extend(self.built.drain(..).map(Row::Built));
+        let changed = Changed::by(self.did.drain(..).collect::<Vec<_>>().iter());
+        if !changed.is_empty() {
+            self.push(Row::Changed { number: self.turns, changed: Arc::new(changed) });
+        }
         let turn = std::mem::take(&mut self.turn);
         if std::mem::take(&mut self.has_answered) || !turn.steps.is_empty() || !turn.made.is_empty() {
             self.push(Row::Foot { number: self.turns, turn: Arc::new(turn) });
@@ -680,6 +802,9 @@ impl Rows {
     }
 
     fn step(&mut self, step: Step) {
+        if !step.changes.is_empty() {
+            self.did.push(step.clone());
+        }
         if let Some(Row::Work { steps, .. }) = self.all.last_mut() {
             steps.push(step);
             return;
@@ -742,10 +867,8 @@ fn thought(text: SharedString, state: StepState) -> Step {
         kind: StepKind::Thinking,
         title: if is_title { text.clone() } else { THINKING.into() },
         state,
-        call: SharedString::default(),
-        input: SharedString::default(),
-        given: Arc::default(),
         output: text,
+        ..Step::default()
     }
 }
 
@@ -777,7 +900,7 @@ impl StepKind {
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "show" => Self::Showing,
-            "delegate" => Self::Helper,
+            "delegate" | "ask_home" => Self::Helper,
             _ if tool.contains("file") || tool.contains("command") => Self::Computer,
             _ => Self::Other,
         }

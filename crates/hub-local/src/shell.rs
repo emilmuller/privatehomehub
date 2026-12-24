@@ -1,0 +1,129 @@
+//! What commands run in.
+
+#[cfg(windows)]
+use std::path::Path;
+use std::path::PathBuf;
+
+use tokio::process::Command;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(unix, allow(dead_code))]
+pub enum Shell {
+    /// Also on Windows where git is installed, because models know it far better than PowerShell.
+    Bash(PathBuf),
+    /// Version 7, which has to be installed.
+    PowerShell(PathBuf),
+    /// The old one, which every Windows has.
+    WindowsPowerShell,
+}
+
+/// What programs should know: nobody is there to answer a question or to look at a page, and nobody needs colors.
+const NOBODY_IS_THERE: [(&str, &str); 26] = [
+    ("PAGER", "cat"),
+    ("GIT_PAGER", "cat"),
+    ("GH_PAGER", "cat"),
+    ("AWS_PAGER", ""),
+    ("TERM", "dumb"),
+    ("NO_COLOR", "1"),
+    ("CI", "true"),
+    ("GIT_EDITOR", "true"),
+    ("GIT_SEQUENCE_EDITOR", "true"),
+    ("EDITOR", "true"),
+    ("VISUAL", "true"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GCM_INTERACTIVE", "never"),
+    ("GH_PROMPT_DISABLED", "1"),
+    ("PYTHONUNBUFFERED", "1"),
+    ("PYTHONUTF8", "1"),
+    ("PIP_NO_INPUT", "1"),
+    ("PIP_DISABLE_PIP_VERSION_CHECK", "1"),
+    ("npm_config_yes", "true"),
+    ("npm_config_fund", "false"),
+    ("npm_config_audit", "false"),
+    ("npm_config_progress", "false"),
+    ("npm_config_update_notifier", "false"),
+    ("CARGO_TERM_PROGRESS_WHEN", "never"),
+    ("DEBIAN_FRONTEND", "noninteractive"),
+    ("DOTNET_CLI_TELEMETRY_OPTOUT", "1"),
+];
+
+#[cfg(windows)]
+const COMMAND: &str = "HOMEHUB_COMMAND";
+
+impl Shell {
+    #[cfg(unix)]
+    pub fn here() -> Self {
+        let bash = ["/bin/bash", "/usr/bin/bash"].into_iter().map(PathBuf::from).find(|bash| bash.exists());
+        Self::Bash(bash.or_else(|| which::which("bash").ok()).unwrap_or_else(|| "/bin/sh".into()))
+    }
+
+    #[cfg(windows)]
+    pub fn here() -> Self {
+        if let Some(bash) = git_bash() {
+            return Self::Bash(bash);
+        }
+        let installed =
+            std::env::var_os("ProgramFiles").map(|programs| Path::new(&programs).join("PowerShell/7/pwsh.exe"));
+        match which::which("pwsh").ok().or(installed.filter(|place| place.exists())) {
+            Some(place) => Self::PowerShell(place),
+            None => Self::WindowsPowerShell,
+        }
+    }
+
+    /// For the AI, which has to write for it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Bash(_) if cfg!(windows) => "Git Bash",
+            Self::Bash(place) if place.ends_with("sh") => "sh",
+            Self::Bash(_) => "bash",
+            Self::PowerShell(_) => "PowerShell 7",
+            Self::WindowsPowerShell => "Windows PowerShell 5.1, which does not know && and ||",
+        }
+    }
+
+    pub fn command(&self, text: &str) -> Command {
+        let mut command = match self {
+            #[cfg(unix)]
+            Self::Bash(place) => {
+                let mut command = Command::new(place);
+                command.args(["-c", text]);
+                command
+            }
+            // It cuts what is longer than about 8 KB when it reads its own command line, so the text comes another way.
+            // The coding agent pi has found that out.
+            #[cfg(windows)]
+            Self::Bash(place) => {
+                let mut command = Command::new(place);
+                command.args(["-c", &format!("eval -- \"unset {COMMAND}; ${COMMAND}\"")]).env(COMMAND, text);
+                command
+            }
+            Self::PowerShell(place) => power_shell(place.clone(), text),
+            Self::WindowsPowerShell => power_shell("powershell.exe".into(), text),
+        };
+        command.envs(NOBODY_IS_THERE);
+        command
+    }
+}
+
+fn power_shell(place: PathBuf, text: &str) -> Command {
+    // On lines of their own, so that messages about mistakes only show what the AI wrote. PowerShell would turn every
+    // code of another program into 1.
+    let script = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n{text}\n\
+         if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}; exit 0"
+    );
+    let mut command = Command::new(place);
+    // Without the policy, not even npm would start.
+    command.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+    command
+}
+
+/// Only the one that comes with git. The `bash.exe` of Windows itself starts another system.
+#[cfg(windows)]
+fn git_bash() -> Option<PathBuf> {
+    let folders = [("ProgramFiles", "Git"), ("ProgramFiles(x86)", "Git"), ("LOCALAPPDATA", "Programs/Git")];
+    let usual = folders.into_iter().filter_map(|(name, git)| Some(Path::new(&std::env::var_os(name)?).join(git)));
+    let git = which::which("git").ok();
+    let elsewhere = git.iter().flat_map(|git| git.ancestors().skip(2).take(3).map(ToOwned::to_owned));
+    usual.chain(elsewhere).map(|git| git.join("bin").join("bash.exe")).find(|bash| bash.exists())
+}

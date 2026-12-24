@@ -294,13 +294,13 @@ impl Welcome {
             );
         }
         page.child(
-            self.field(Ask::Place, "Invitation link or address")
+            self.field(Ask::Place, "Invitation or address")
                 .icon(Icon::Link)
-                .hint("Paste your invitation link, or enter the hub's address, such as 192.168.1.20."),
+                .hint("Paste your invitation, or enter the hub's address, such as 192.168.1.20."),
         )
         .child(self.go_on("Continue", cx))
         .children(
-            Self::can_make_hub()
+            (self.nearby.is_empty() && Self::can_make_hub())
                 .then(|| Door::new("no-hub", "No hub yet?", "Set up a new one").icon(Icon::Add).on_click(no_hub)),
         )
     }

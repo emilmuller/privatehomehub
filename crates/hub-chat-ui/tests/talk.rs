@@ -28,7 +28,14 @@ fn conversation(state: ConversationState) -> Conversation {
 
 fn talk(draft: Option<Draft>) -> Talk {
     let conversation = conversation(ConversationState::Working);
-    Talk::new(ConversationDetails { conversation, entries: vec![], calls: vec![], queued: vec![], draft })
+    Talk::new(ConversationDetails {
+        conversation,
+        entries: vec![],
+        calls: vec![],
+        queued: vec![],
+        draft,
+        commands: vec![],
+    })
 }
 
 fn entry(body: EntryBody) -> AiEvent {
@@ -92,13 +99,25 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
     let mut talk = talk(None);
     let thought = AiPart::Thinking { text: "Milk is out.".into() };
     talk.apply(entry(EntryBody::Ai { parts: vec![thought, call("a"), call("b")], interrupted: false, made: None }));
-    talk.apply(entry(EntryBody::Result { call: "a".into(), output: "Done".into(), failed: false }));
+    talk.apply(entry(EntryBody::Result {
+        call: "a".into(),
+        output: "Done".into(),
+        failed: false,
+        pictures: vec![],
+        changes: vec![],
+    }));
     let states = |talk: &Talk| match &talk.rows()[..] {
         [Row::Work { steps, .. }, ..] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
         other => panic!("{other:?}"),
     };
     assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Running]);
-    talk.apply(entry(EntryBody::Result { call: "b".into(), output: "No".into(), failed: true }));
+    talk.apply(entry(EntryBody::Result {
+        call: "b".into(),
+        output: "No".into(),
+        failed: true,
+        pictures: vec![],
+        changes: vec![],
+    }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Failed]);
 }
@@ -132,7 +151,13 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
     };
     talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     assert!(is_at_work(&talk));
-    talk.apply(entry(EntryBody::Result { call: "a".into(), output: "Done".into(), failed: false }));
+    talk.apply(entry(EntryBody::Result {
+        call: "a".into(),
+        output: "Done".into(),
+        failed: false,
+        pictures: vec![],
+        changes: vec![],
+    }));
     assert!(is_at_work(&talk));
     talk.apply(thinks(0, "\n\n"));
     assert!(is_at_work(&talk));

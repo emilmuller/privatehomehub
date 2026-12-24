@@ -1,0 +1,175 @@
+//! What a command has printed.
+
+use std::fmt::Write;
+
+use regex::Regex;
+
+use crate::files::short;
+
+/// Of very long outputs the beginning and the end are kept, because that is where the reasons are. In bytes.
+const START: usize = 1024 * 1024;
+const END: usize = 2 * 1024 * 1024;
+/// How much of it the AI gets at once, in characters.
+const SHOWN_START: usize = 8000;
+const SHOWN_END: usize = 14_000;
+
+/// Both outputs in the order in which they came.
+#[derive(Default)]
+pub struct Printed {
+    start: Vec<u8>,
+    end: Vec<u8>,
+    left_out: usize,
+}
+
+impl Printed {
+    pub fn add(&mut self, bytes: &[u8]) {
+        let room = START.saturating_sub(self.start.len()).min(bytes.len());
+        self.start.extend_from_slice(&bytes[..room]);
+        self.end.extend_from_slice(&bytes[room..]);
+        // Not every time, because moving it is slow.
+        if self.end.len() > 2 * END {
+            let over = self.end.len() - END;
+            self.end.drain(..over);
+            self.left_out += over;
+        }
+    }
+
+    /// How many bytes came.
+    pub fn count(&self) -> usize {
+        self.start.len() + self.left_out + self.end.len()
+    }
+
+    fn text(&self, from: usize) -> String {
+        let end = &self.end[from.saturating_sub(self.start.len() + self.left_out).min(self.end.len())..];
+        match self.start.get(from..) {
+            Some(start) if self.left_out == 0 => readable(&[start, end].concat()),
+            Some(start) if !start.is_empty() => {
+                format!("{}\n[… {} bytes were not kept …]\n{}", readable(start), self.left_out, readable(end))
+            }
+            _ => readable(end),
+        }
+    }
+
+    /// What came after so many bytes. The middle is left out when it is long, and how to get it is written there.
+    pub fn since(&self, from: usize, number: u32) -> String {
+        let text = self.text(from);
+        if text.len() <= SHOWN_START + SHOWN_END {
+            return text;
+        }
+        let start = &text[..text.floor_char_boundary(SHOWN_START)];
+        let start = &start[..start.rfind('\n').map_or(start.len(), |end| end + 1)];
+        let end = &text[text.ceil_char_boundary(text.len() - SHOWN_END)..];
+        let end = &end[end.find('\n').map_or(0, |start| start + 1)..];
+        let left_out = &text[start.len()..text.len() - end.len()];
+        let lines = left_out.lines().count();
+        // Counted in everything it has ever printed, the same as in `lines`.
+        let line = self.text(0).len() - text.len();
+        let line = self.text(0)[..line].lines().count() + start.lines().count() + 1;
+        format!(
+            "{start}[… {lines} lines are left out. look_at_command shows them with number {number} and from_line {line}, \
+             or with find …]\n{end}"
+        )
+    }
+
+    /// Its lines with their numbers, from one on or only those that fit.
+    pub fn lines(&self, from: usize, find: Option<&Regex>) -> String {
+        let text = self.text(0);
+        let all = text.lines().count();
+        let mut out = String::new();
+        let wanted = text.lines().enumerate().skip(from.saturating_sub(1));
+        for (at, line) in wanted.filter(|(_, line)| find.is_none_or(|find| find.is_match(line))) {
+            if out.len() > SHOWN_START + SHOWN_END {
+                let _ = writeln!(out, "[There is more. Go on with from_line {}, it has {all} lines]", at + 1);
+                break;
+            }
+            let _ = writeln!(out, "{}\t{}", at + 1, short(line));
+        }
+        out
+    }
+
+    /// Only the end, for people who watch.
+    pub fn end(&self, longest: usize) -> String {
+        // Enough for every sign, and for some colors that go away.
+        let text = self.text(self.count().saturating_sub(longest * 5));
+        let cut = text.ceil_char_boundary(text.len().saturating_sub(longest));
+        let is_whole = cut == 0 || text[..cut].ends_with('\n');
+        let end = &text[cut..];
+        if is_whole { end.into() } else { end[end.find('\n').map_or(0, |start| start + 1)..].into() }
+    }
+}
+
+/// Without colors, and with only the last state of lines that were written again and again, such as how far a download
+/// has come.
+fn readable(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut plain = String::with_capacity(text.len());
+    let mut signs = text.chars().peekable();
+    while let Some(sign) = signs.next() {
+        match sign {
+            '\u{1b}' => match signs.next() {
+                Some('[') => while signs.next().is_some_and(|sign| !('\u{40}'..='\u{7e}').contains(&sign)) {},
+                Some(']') => {
+                    while let Some(sign) = signs.next() {
+                        if sign == '\u{7}' || (sign == '\u{1b}' && signs.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                Some('(' | ')') => drop(signs.next()),
+                _ => {}
+            },
+            '\r' if signs.peek() == Some(&'\n') => {}
+            '\r' => {
+                let line = plain.rfind('\n').map_or(0, |end| end + 1);
+                // The last one is all there is when nothing else follows.
+                if signs.peek().is_some() {
+                    plain.truncate(line);
+                }
+            }
+            '\n' | '\t' => plain.push(sign),
+            sign if sign.is_control() => {}
+            sign => plain.push(sign),
+        }
+    }
+    plain
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colors_and_old_progress_go_away() {
+        let printed = b"\x1b[32mgreen\x1b[0m\r\n10%\r50%\r100%\ndone\x1b]0;title\x07!\r\n";
+        assert_eq!(readable(printed), "green\n100%\ndone!\n");
+        assert_eq!(readable(b"50%\r"), "50%");
+    }
+
+    #[test]
+    fn the_middle_of_long_outputs_is_left_out_but_can_be_found() {
+        let mut printed = Printed::default();
+        printed.add(b"before\n");
+        let from = printed.count();
+        (1..=5000).for_each(|line| printed.add(format!("line {line}\n").as_bytes()));
+        let shown = printed.since(from, 7);
+        assert!(shown.starts_with("line 1\n") && shown.ends_with("line 5000\n") && shown.len() < 23_000);
+        let line: usize = shown.split("from_line ").nth(1).unwrap().split(',').next().unwrap().parse().unwrap();
+        let first = printed.lines(line, None);
+        let last_shown = shown[..shown.find("[…").unwrap()].lines().last().unwrap().to_owned();
+        let next = format!("line {}", last_shown[5..].parse::<usize>().unwrap() + 1);
+        assert!(first.starts_with(&format!("{line}\t{next}\n")), "{next}: {}", &first[..40]);
+        assert_eq!(printed.lines(1, Some(&Regex::new("^line 4711$").unwrap())), "4712\tline 4711\n");
+        assert_eq!(printed.end(20), "line 4999\nline 5000\n");
+    }
+
+    #[test]
+    fn endless_outputs_need_only_some_room() {
+        let mut printed = Printed::default();
+        let block = vec![b'x'; 1024 * 1024];
+        (0..20).for_each(|_| printed.add(&block));
+        assert_eq!(printed.count(), 20 * 1024 * 1024);
+        assert!(printed.end.len() <= 2 * END);
+        assert!(printed.text(0).contains("were not kept"));
+        assert_eq!(printed.text(printed.count() - 3), "xxx");
+    }
+}

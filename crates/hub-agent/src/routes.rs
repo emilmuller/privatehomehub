@@ -16,6 +16,7 @@ use hub_protocol::{
         ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, NewConversation, NewMessage,
         Notification, Permission, Placed, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
         SkillVersion, WaitsFor,
+        computer::{ComputerNews, RunningCommand},
     },
     screens,
 };
@@ -31,7 +32,7 @@ use crate::{
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
     finds::CONVERSATIONS,
-    initiative, mcp, settings, show, skills, tidy, timer, tools,
+    hidden, initiative, mcp, settings, show, skills, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -65,8 +66,9 @@ where
         .route("/model", put(choose_model))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
-        .route("/calls/{id}/result", post(computer_result))
         .route("/computer/ready", post(computer_ready))
+        .route("/computer/commands", post(computer_command))
+        .route("/conversations/{id}/news", post(computer_news))
         .route("/schedules", get(schedules))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/ideas", get(ideas))
@@ -87,6 +89,8 @@ where
     let messages = Router::new()
         .route("/conversations/{id}/messages", post(send))
         .route("/messages", post(say))
+        // Files on the computer can be pictures as well.
+        .route("/calls/{id}/result", post(computer_result))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
     Router::new().nest("/ai", routes.merge(messages))
 }
@@ -301,6 +305,7 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
         calls: open.map(|call| show::call(call, waits_for(call))).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
+        commands: account.commands(id),
         conversation: look.talk.shown,
     }))
 }
@@ -310,6 +315,7 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     mine.talk(id).await?;
     let computer = change.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
     let leaves = computer.as_ref().is_some_and(|computer| computer.folder.is_empty());
+    let comes = computer.is_some() && !leaves;
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
              model = case when $3 is null then model else nullif($3, '') end, computer = case when $6 then null else coalesce($4::json, computer) end,
@@ -323,9 +329,22 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     .bind(leaves)
     .execute(&mine.account.books.pool)
     .await?;
+    if comes {
+        // What the computer from before has not done is for the one that takes over.
+        sqlx::query(
+            "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($2::text))::json
+             where conversation_id = $1 and state = 'waiting' and answer is null and waits_for->>'device_id' <> $2",
+        )
+        .bind(id)
+        .bind(mine.device.to_string())
+        .execute(&mine.account.books.pool)
+        .await?;
+    }
     mine.account.changed(CONVERSATIONS, id);
     let talk = mine.talk(id).await?;
     mine.account.show(talk.shown.clone());
+    // What waits for a yes may be allowed now.
+    mine.account.nudge(id);
     Ok(Json(talk.shown))
 }
 
@@ -337,6 +356,7 @@ async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
         return Err(ApiError::not_found());
     }
     account.nudge(id);
+    account.forget_commands(id);
     account.changed(CONVERSATIONS, id);
     account.emit(AiEvent::ConversationDeleted { conversation: id });
     account.schedules_changed();
@@ -398,6 +418,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         notice: false,
         content: message.content,
         later: message.later,
+        quiet: false,
         replaces: message.replaces,
         schedule: None,
         private: false,
@@ -493,12 +514,40 @@ fn is_for(call: &StoredCall, device: Uuid) -> bool {
 }
 
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
-    let result = result?.0;
+    let Some(result) = mine.account.answered(id, result?.0) else { return Ok(Json(())) };
     let call = mine.account.books.call(id).await?;
     if !call.is_some_and(|call| is_for(&call, mine.device)) {
         return Err(ApiError::not_found());
     }
     save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
+}
+
+/// Only the computer whose folder a conversation is about can say something about it.
+async fn here(mine: &Mine, conversation: Uuid) -> Result<Talk, ApiError> {
+    let talk = mine.talk(conversation).await?;
+    let is_here = talk.shown.computer.as_ref().is_some_and(|computer| computer.device_id == mine.device);
+    if is_here { Ok(talk) } else { Err(ApiError::not_found()) }
+}
+
+/// How a command is getting on. Only kept in memory, because what matters of it stands in the result.
+async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()> {
+    let mut command = command?.0;
+    here(&mine, command.conversation).await?;
+    command.printed = hidden::text(&command.printed);
+    command.command = hidden::text(&command.command);
+    mine.account.command(mine.device, command);
+    Ok(Json(()))
+}
+
+/// Something happened on a computer that the AI should know.
+async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
+    let ComputerNews { text, now } = news?.0;
+    here(&mine, id).await?;
+    // Files on somebody's own computer are as private as it gets.
+    let letter = NewLetter { quiet: !now, ..NewLetter::notice(Origin::Person, show::from_the_computer(&text), true) };
+    Books::post(&mut *mine.account.books.pool.acquire().await?, id, &letter).await?;
+    mine.account.nudge(id);
+    Ok(Json(()))
 }
 
 /// Gives a computer the work that waits for it.

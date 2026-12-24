@@ -239,6 +239,8 @@ impl Files {
         let path = self.0.store.upload_file(&name).await?;
         let facts = tokio::task::spawn_blocking(move || hub_media::facts(&path)).await.unwrap_or_default();
         let (mut kind, mime) = hub_media::kind(&request.mime, &request.name);
+        // Somebody else wrote what is in a mail, also when it is kept as a file.
+        let is_from_outside = viewer.hands_on || mime == "message/rfc822";
         if part_of.is_some() {
             kind = FileKind::Part;
         }
@@ -313,6 +315,9 @@ impl Files {
                 .bind(blob.as_bytes())
                 .execute(&mut *tx)
                 .await?;
+        }
+        if is_from_outside {
+            sqlx::query("select comes_from_outside(array[$1])").bind(item).execute(&mut *tx).await?;
         }
         self.remember(&mut tx, viewer, &request, item).await?;
         sqlx::query("delete from uploads where id = $1").bind(id).execute(&mut *tx).await?;

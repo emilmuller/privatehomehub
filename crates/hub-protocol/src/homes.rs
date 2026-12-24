@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{HubKey, LinkError};
+use crate::{HubKey, LinkError, link::find_link};
 
 /// The topic of everything in here.
 pub const HOMES: &str = "homes";
@@ -166,19 +166,8 @@ impl fmt::Debug for HomeLink {
 impl FromStr for HomeLink {
     type Err = LinkError;
 
-    /// Finds the link in a whole message too, because that is what people copy.
     fn from_str(text: &str) -> Result<Self, LinkError> {
-        let start = text.find(PREFIX).ok_or(LinkError)? + PREFIX.len();
-        let is_code = |c: &char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
-        let rest = &text[start..];
-        let read = |code: String| {
-            let json = BASE64URL_NOPAD.decode(code.as_bytes()).ok()?;
-            serde_json::from_slice::<Self>(&json).ok()
-        };
-        // Either it ends at the first space, or something has wrapped it.
-        read(rest.chars().take_while(is_code).collect())
-            .or_else(|| read(rest.chars().filter(|c| !c.is_whitespace()).take_while(is_code).collect()))
-            .ok_or(LinkError)
+        find_link(text, PREFIX).ok_or(LinkError)
     }
 }
 

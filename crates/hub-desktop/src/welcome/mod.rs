@@ -616,7 +616,7 @@ impl Welcome {
             self.wait_for(look, window, cx, |this, (hub, link, details), window, cx| {
                 this.open_link(hub, link, details, window, cx);
             });
-        } else if place.starts_with("homehub:") {
+        } else if place.contains("homehub:") {
             self.complain(Ask::Place, "This link is incomplete. Copy the whole link and paste it again.", window, cx);
         } else {
             self.wait_for(async move { Hub::find(&place).await }, window, cx, |this, hub, window, cx| {
