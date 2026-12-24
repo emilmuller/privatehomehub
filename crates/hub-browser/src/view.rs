@@ -105,7 +105,8 @@ impl View {
             return Ok(());
         }
         let result = self.film_all().await;
-        if result.is_err() {
+        if let Err(error) = &result {
+            tracing::warn!("A page is not shown any more: {error}");
             let _ = self.shown.sights.send(Sight::Gone);
         }
         result
