@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["torch", "sentence-transformers>=5", "transformers", "numpy", "mteb", "psutil"]
+# dependencies = ["torch", "sentence-transformers>=6.1", "transformers", "numpy", "mteb", "psutil", "pillow", "torchvision"]
 #
 # [[tool.uv.index]]
 # name = "pytorch"
@@ -9,6 +9,7 @@
 #
 # [tool.uv.sources]
 # torch = { index = "pytorch" }
+# torchvision = { index = "pytorch" }
 # ///
 """Compares models that read texts for the search, before the hub gets one of them.
 
@@ -40,6 +41,23 @@ BEFORE = {
     "microsoft/harrier-oss-v1-0.6b": (ASK, ""),
 }
 
+# The models that only run with code of their own, each with the revision whose code somebody has read. No other model
+# may bring code along: it would run with the rights of whoever compares the models.
+OWN_CODE = {
+    "perplexity-ai/pplx-embed-v1-0.6b": "2c4d510dd4a732063c31a0f70193e35067b51fd8",
+}
+
+
+def how_to_load(name, device):
+    import torch
+    from transformers import AutoConfig
+
+    whose = {"trust_remote_code": name in OWN_CODE, "revision": OWN_CODE.get(name)}
+    # The numbers inside these kinds of models do not fit into half precision, whatever the model is called.
+    kind = AutoConfig.from_pretrained(name, **whose).model_type
+    half = device == "cuda" and not any(large in kind for large in ("gemma", "pplx"))
+    return {**whose, "device": device, "model_kwargs": {"dtype": torch.float16 if half else torch.float32}}
+
 
 def say(**what):
     print(json.dumps(what, ensure_ascii=False), flush=True)
@@ -56,21 +74,23 @@ def written(text):
 
 class Reader:
     def __init__(self, name, device):
-        import torch
         from sentence_transformers import SentenceTransformer
 
-        kind = torch.float16 if device == "cuda" and "gemma" not in name else torch.float32
         self.name = name
-        self.model = SentenceTransformer(name, device=device, trust_remote_code=True, model_kwargs={"dtype": kind})
+        self.model = SentenceTransformer(name, **how_to_load(name, device))
         self.model.max_seq_length = min(self.model.max_seq_length or 1024, 1024)
 
     def read(self, texts, is_question, at_once=16):
         how = {"batch_size": at_once, "normalize_embeddings": True, "convert_to_numpy": True}
         if self.name in BEFORE:
             before = BEFORE[self.name][0 if is_question else 1]
-            return self.model.encode([before + text for text in texts], prompt="", **how).astype(np.float32)
-        read = self.model.encode_query if is_question else self.model.encode_document
-        return read(texts, **how).astype(np.float32)
+            vectors = self.model.encode([before + text for text in texts], prompt="", **how)
+        else:
+            read = self.model.encode_query if is_question else self.model.encode_document
+            vectors = read(texts, **how)
+        if not np.isfinite(vectors).all():
+            raise ValueError(f"{self.name} made something that is not a number")
+        return vectors.astype(np.float32)
 
 
 def count(home, order):
@@ -164,7 +184,8 @@ def norwegian(reader, name):
 
         def encode(self, inputs, *, prompt_type=None, **_):
             texts = [text for batch in inputs for text in batch["text"]]
-            return reader.read(texts, getattr(prompt_type, "value", prompt_type) == "query", 64)
+            # Some are long, and 64 of them at once are too much for the card with a model of 4B.
+            return reader.read(texts, getattr(prompt_type, "value", prompt_type) == "query", 16)
 
         def similarity(self, a, b):
             return np.asarray(a) @ np.asarray(b).T
@@ -182,7 +203,7 @@ def rerank(args):
     from sentence_transformers import CrossEncoder
 
     def load(device):
-        return CrossEncoder(args.reranker, device=device, trust_remote_code=True, max_length=512)
+        return CrossEncoder(args.reranker, max_length=512, **how_to_load(args.reranker, device))
 
     reader, judge = Reader(args.model, "cuda"), load("cuda")
     pairs = []
