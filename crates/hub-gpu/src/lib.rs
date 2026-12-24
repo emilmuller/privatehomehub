@@ -1,18 +1,27 @@
-//! Lets the graphics card draw a picture that nobody sees until the app shows it.
+//! Lets the graphics card draw a picture that nobody sees until the app shows it. It has nothing to do with how the app
+//! draws its windows, so whatever is slow here never holds up a click.
 
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, GenericImageView};
 
-use crate::Picture;
+pub use wgpu;
+
+/// A picture as blue, green, red and alpha, with the length of a line in bytes.
+pub struct Picture {
+    pub size: (u32, u32),
+    pub bytes: Vec<u8>,
+    pub stride: u32,
+}
 
 /// For how much light there is, which goes from the lamps of a village to the sun.
-pub(crate) const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+pub const LIGHT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// For what the eye gets to see.
-pub(crate) const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+pub const COLOUR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-pub(crate) struct Gpu {
+/// The graphics card, or the processor when there is none.
+pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub name: String,
@@ -102,14 +111,90 @@ impl Gpu {
         texture.create_view(&Default::default())
     }
 
-    pub fn sampler(&self) -> wgpu::Sampler {
+    /// Lets a shader work out what is in a room of this many steps in each direction. `entry` runs once for every
+    /// 4 by 4 by 4 of them, and writes to the only thing it is given.
+    pub fn volume(&self, module: &wgpu::ShaderModule, entry: &str, size: u32) -> wgpu::TextureView {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: size },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&Default::default());
+        let pipeline = self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }],
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        let groups = size.div_ceil(4);
+        pass.dispatch_workgroups(groups, groups, groups);
+        drop(pass);
+        self.queue.submit([encoder.finish()]);
+        view
+    }
+
+    /// Something to paint on that a later step looks at.
+    pub fn sheet(&self, (width, height): (u32, u32), format: wgpu::TextureFormat) -> wgpu::TextureView {
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        self.flat((width, height), format, usage).create_view(&Default::default())
+    }
+
+    fn flat(
+        &self,
+        (width, height): (u32, u32),
+        format: wgpu::TextureFormat,
+        usage: wgpu::TextureUsages,
+    ) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    /// For something that goes on where it began: only around the sides, or in every direction.
+    pub fn sampler(&self, in_every_direction: bool) -> wgpu::Sampler {
+        let upwards = if in_every_direction { wgpu::AddressMode::Repeat } else { wgpu::AddressMode::ClampToEdge };
         self.device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: upwards,
+            address_mode_w: upwards,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             anisotropy_clamp: 8,
+            ..Default::default()
+        })
+    }
+
+    /// For something that ends at its sides.
+    pub fn edge(&self) -> wgpu::Sampler {
+        self.device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         })
     }
@@ -197,7 +282,7 @@ impl Gpu {
 }
 
 /// One step of a picture.
-pub(crate) struct Painter {
+pub struct Painter {
     pipeline: wgpu::RenderPipeline,
     specks: Option<(wgpu::Buffer, u32)>,
 }
@@ -205,7 +290,7 @@ pub(crate) struct Painter {
 const SPECK: u64 = 8;
 
 /// A painter with everything that it needs, in the order in which its shader wants it.
-type Step<'a> = (&'a Painter, &'a [wgpu::BindingResource<'a>]);
+pub type Step<'a> = (&'a Painter, &'a [wgpu::BindingResource<'a>]);
 
 fn paint(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, onto: &wgpu::TextureView, steps: &[Step<'_>]) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -239,39 +324,23 @@ fn paint(gpu: &Gpu, encoder: &mut wgpu::CommandEncoder, onto: &wgpu::TextureView
     }
 }
 
-/// What is drawn on, and the way back from the graphics card.
-pub(crate) struct Canvas {
+/// Where the last step is painted, and the way back from the graphics card.
+pub struct Print {
     pub size: (u32, u32),
-    /// How much light there is, before it is a picture.
-    pub light: wgpu::TextureView,
     texture: wgpu::Texture,
     back: wgpu::Buffer,
 }
 
-impl Canvas {
-    pub fn new(gpu: &Gpu, (width, height): (u32, u32)) -> Self {
-        let texture = |format, usage| {
-            gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            })
-        };
-        let light = texture(LIGHT, wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
-        let texture = texture(COLOUR, wgpu::TextureUsages::COPY_SRC);
+impl Print {
+    pub fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
         let back = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: u64::from(Self::stride(width) * height),
+            size: u64::from(Self::stride(size.0)) * u64::from(size.1),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        Self { size: (width, height), light, texture, back }
+        Self { size, texture: gpu.flat(size, COLOUR, usage), back }
     }
 
     /// The bytes of a line, with what the graphics card wants at its end.
@@ -279,11 +348,13 @@ impl Canvas {
         (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
     }
 
-    /// First the light, and then the picture that is made of it.
-    pub fn paint(&self, gpu: &Gpu, light: &[Step<'_>], picture: &[Step<'_>]) -> Result<Picture> {
+    /// Paints on every sheet of `before` in this order, and then the picture.
+    pub fn paint(&self, gpu: &Gpu, before: &[(&wgpu::TextureView, &[Step<'_>])], last: &[Step<'_>]) -> Result<Picture> {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        paint(gpu, &mut encoder, &self.light, light);
-        paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), picture);
+        for (sheet, steps) in before {
+            paint(gpu, &mut encoder, sheet, steps);
+        }
+        paint(gpu, &mut encoder, &self.texture.create_view(&Default::default()), last);
         let stride = Self::stride(self.size.0);
         encoder.copy_texture_to_buffer(
             self.texture.as_image_copy(),
