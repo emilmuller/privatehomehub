@@ -90,6 +90,9 @@ async fn main() -> anyhow::Result<()> {
         let family = Family::move_in(link).await?;
         fill(&family, config.listen, &data).await?;
         family.leave().await?;
+    } else if let Err(error) = house::build_later(hub.address, &data).await {
+        // Such as when somebody has chosen another password meanwhile.
+        tracing::warn!("The house has no devices to try: {error:#}");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
     chats::stay(hub.address, &data).await?;
@@ -119,7 +122,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
-    house::build(family).await?;
+    house::build(&family.bob, data).await?;
     calendar::fill(family).await?;
     packing::fill(family).await?;
     let samples = data.join("samples");
