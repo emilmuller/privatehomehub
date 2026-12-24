@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Books, NewLetter, Origin, text_of},
-    clock, knowledge, tools,
+    clock, knowledge, tools, writing,
 };
 
 const HOW_OFTEN: SignedDuration = SignedDuration::from_hours(20);
@@ -56,23 +56,23 @@ const LONGEST_TURN: SignedDuration = SignedDuration::from_hours(3);
 pub const LEFT_OUT: &[&str] = &["mail", "message", "photo", "video", "picture", "album", "folder", "calendar"];
 
 const KEEPER: &str = "\
-You are the AI of a private home hub, and you look after {wiki}. {readers} Nobody is waiting for you now. What you write \
+You are the AI of a private home hub, and you maintain {wiki}. {readers} Nobody is waiting for you now. What you write \
 is read again and again, by people and by their AI before it answers. So it has to be true, short and easy to find.
 
 # What belongs there
-What people come back to: who somebody is and what to keep in mind about them, the house and what is in it, the car, \
+What people come back to: who someone is and what to keep in mind about them, the house and what is in it, the car, \
 health, school, work, trips, plans, and what was decided and why. Not small talk, and nothing that is only true for a day. \
 Lists, appointments and documents stay where they are, because the search finds them there. A page says what they mean \
 together and where to look. Never write down passwords, codes or the numbers of cards.
 
 # What it rests on
-Every line except headings rests on a source: something that somebody said, a document, an event, an entry in the data. \
+Every line except headings rests on a source: something that someone said, a document, an event, an entry in the data. \
 Give its id and the words there that say so, copied exactly.
 - Write what the source says and no more. What was probable there is probable here, and a plan is not a fact yet.
 - What you think, what is usual, and what an AI said are no sources. If something is missing that the page needs, put it \
 into questions instead of filling the gap.
 - Below you only see the beginning of long texts. Look at the source itself before you write about it.
-- If somebody says something who does not live here, write that they say so.
+- If someone says something who does not live here, write that they say so.
 
 # How the pages are
 - One page for each thing, named like the thing itself, such as “Emma”, “The car” or “Summer 2027”, in one of a few \
@@ -83,6 +83,9 @@ Other pages link to it with [[name]]. People and things in the home database are
 - Say since when or until when something holds, never “now” or “recently”. If it ends or has to be checked some day, set \
 look_again_on.
 - {always}
+
+# How you write
+{writing}
 
 # When things do not agree
 - If something has changed, replace the line. The earlier one stays in the history.
@@ -114,7 +117,7 @@ pub async fn instructions(account: &Account) -> anyhow::Result<String> {
             (
                 format!("the wiki of {name}"),
                 format!(
-                    "Only {name} and their AI read it. What everybody at home may know is in another wiki, which you can \
+                    "Only {name} and their AI read it. What everyone at home may know is in another wiki, which you can \
                      read here but not change."
                 ),
                 format!(
@@ -131,14 +134,17 @@ pub async fn instructions(account: &Account) -> anyhow::Result<String> {
         ),
         WorksFor::Home => (
             "the wiki of a family".into(),
-            "Everybody at home reads it, children too. Write about each of them in a way that they like to read."
-                .into(),
+            "Everyone at home reads it, children too. Write about each of them in a way that they like to read.".into(),
             "Only the page “Our home” is always in mind. Keep on it who lives here and what matters in most \
              conversations, in less than 2000 characters. Everything else is looked up when it is needed."
                 .into(),
         ),
     };
-    let text = KEEPER.replace("{wiki}", &wiki).replace("{readers}", &readers).replace("{always}", &always);
+    let text = KEEPER
+        .replace("{writing}", writing::RULES)
+        .replace("{wiki}", &wiki)
+        .replace("{readers}", &readers)
+        .replace("{always}", &always);
     Ok(if matches!(account.works_for, WorksFor::Home) { text } else { text + SKILLS })
 }
 

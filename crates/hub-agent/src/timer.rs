@@ -109,7 +109,7 @@ pub async fn create(
     let time_zone = account.time_zone().await?;
     let next = first(&new.when, new.watches.is_some(), &time_zone)?;
     let count: i64 = sqlx::query_scalar("select count(*) from schedules where enabled").fetch_one(pool).await?;
-    ensure!(count < MOST_SCHEDULES, "There are {count} schedules already. Remove some first");
+    ensure!(count < MOST_SCHEDULES, "There are already {count} tasks. Delete some first");
     // What was for once and is long over.
     sqlx::query(
         "delete from schedules where not enabled and rule::jsonb ? 'once' and last_at < now() - interval '30 days'",
@@ -192,7 +192,7 @@ fn first(when: &When, watches: bool, time_zone: &str) -> anyhow::Result<Timestam
             SHORTEST_GAP.as_mins()
         );
     }
-    clock::next(when, &zone, now).map_err(anyhow::Error::msg)?.context("This time has passed already")
+    clock::next(when, &zone, now).map_err(anyhow::Error::msg)?.context("This time is in the past")
 }
 
 /// Runs for as long as the hub does. `news` tells about changes in the databases that this account can read.
@@ -349,7 +349,7 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
         account.nudge(row.conversation_id);
     }
     if let Some(problem) = problem.filter(|_| row.failures + 1 == FAILURES_TO_REPORT) {
-        let title = format!("“{}” does not work right now", row.title);
+        let title = format!("“{}” isn't working right now", row.title);
         account.notify(Some(row.conversation_id), &title, &problem, false).await?;
     }
     Ok(())
@@ -411,7 +411,8 @@ async fn go_on(account: &Arc<Account>, row: &Row, waits: Waits<'_>) -> anyhow::R
     }
     if is_once && row.seen.is_some() {
         text.push_str(&format!(
-            "\n\nThe hub has stopped waiting. If this is not all you need, go on waiting with change_schedule and the id {}.",
+            "\n\nThe hub has stopped waiting. If this is not all you need, go on waiting with change_schedule and the \
+             id {}.",
             row.id
         ));
     }

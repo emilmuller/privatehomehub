@@ -146,7 +146,7 @@ fn shortcut(link: &Path, program: &Path, id: &str) -> io::Result<()> {
         if let Some(folder) = program.parent() {
             shortcut.SetWorkingDirectory(&HSTRING::from(folder))?;
         }
-        shortcut.SetDescription(&HSTRING::from("Your home, on your own computer"))?;
+        shortcut.SetDescription(&HSTRING::from("The private hub for your home"))?;
         let about: IPropertyStore = shortcut.cast()?;
         about.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(id))?;
         about.Commit()?;

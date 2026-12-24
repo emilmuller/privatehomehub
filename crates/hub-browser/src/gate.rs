@@ -172,7 +172,8 @@ async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
         // Some programs only listen on one of the two.
         let both =
             [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port))];
-        let nobody = |_| format!("Nothing answers at {host}:{port}. The program there is not running, or not yet.");
+        let nobody =
+            |_| format!("Connection refused by {host}:{port}. The program isn't running, or hasn't started yet.");
         return TcpStream::connect(both.as_slice()).await.map_err(nobody);
     }
     if !reach.allows(host) {
@@ -180,11 +181,11 @@ async fn connect(url: &Url, rules: &Mutex<Rules>) -> Result<TcpStream, String> {
         if !rules.refused.iter().any(|known| known == host) {
             rules.refused.push(host.into());
         }
-        return Err(format!("Nobody has allowed this page to reach {host}."));
+        return Err(format!("Access to {host} isn't allowed on this page."));
     }
-    let found = find_public(host, port).await.map_err(|_| format!("{host} cannot be found on the internet."))?;
+    let found = find_public(host, port).await.map_err(|_| format!("{host} can't be found on the internet."))?;
     // The address that was checked is the one that is used, so a name cannot lead somewhere else a moment later.
-    TcpStream::connect(found.as_slice()).await.map_err(|_| format!("{host} does not answer."))
+    TcpStream::connect(found.as_slice()).await.map_err(|_| format!("{host} isn't responding."))
 }
 
 async fn refuse(mut browser: TcpStream, status: &str, why: &str) -> io::Result<()> {

@@ -37,16 +37,16 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
-    #[error("There is no browser on this computer. Chrome, Edge, Brave or Chromium has to be installed")]
+    #[error("There is no browser on this computer. Install Chrome, Edge, Brave or Chromium")]
     Missing,
-    #[error("The browser could not be started: {0}")]
+    #[error("The browser couldn't be started: {0}")]
     Start(String),
     #[error("The browser was closed. Open the page again")]
     Gone,
     /// In words for whoever uses the page.
     #[error("{0}")]
     Page(String),
-    #[error("The browser refused: {0}")]
+    #[error("The browser returned an error: {0}")]
     Protocol(String),
 }
 

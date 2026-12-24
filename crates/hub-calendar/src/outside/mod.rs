@@ -69,7 +69,7 @@ impl Calendars {
             return Ok(FoundCalendar::Account { service, username: text.into() });
         }
         if !is_link(text) {
-            return invalid("Paste a link to a calendar, or type the email address of an account that has one");
+            return invalid("Paste a link to a calendar, or enter the email address of an account that has one");
         }
         let address = follow::tidy(text);
         let Some(found) = self.look(&address, &Default::default()).await? else {
@@ -89,7 +89,7 @@ impl Calendars {
     pub fn register(&self, service: &str, registration: Option<&Registration>) -> Result<()> {
         let is_empty = |text: &str| text.trim().is_empty() || text.contains(char::is_whitespace);
         if registration.is_some_and(|new| is_empty(&new.id) || new.secret.as_deref().is_some_and(is_empty)) {
-            return invalid("These are not the codes from the service. They have no spaces in them");
+            return invalid("These aren't valid. A client ID and secret have no spaces");
         }
         Ok(self.accounts.register(service, registration)?)
     }
@@ -109,19 +109,19 @@ impl Calendars {
     pub async fn add_account(&self, viewer: Viewer, new: NewAccount) -> Result<AccountCalendars> {
         let username = new.username.trim();
         if username.is_empty() || new.password.is_empty() {
-            return invalid("It needs a name and a password");
+            return invalid("Enter a username and a password");
         }
         match self.accounts.service(&new.service, Part::Calendars).map(|service| service.sign_in) {
             Some(SignIn::Password { .. }) => {}
-            Some(_) => return invalid("This service does not let the hub in with a password"),
-            None => return invalid("The hub does not know this service"),
+            Some(_) => return invalid("This provider doesn't allow signing in with a password"),
+            None => return invalid("The hub doesn't support this provider"),
         }
         // Apple shows its passwords in groups, and people copy the spaces around them.
         let password = new.password.trim();
         let account = Account::new(viewer.user, &new.service, username, password);
         let places = hub_accounts::places_for_calendars(&new.service, new.address.as_deref(), username);
         if places.is_empty() {
-            return invalid("Where is it? Enter the address of its calendars, which its help pages call CalDAV");
+            return invalid("Enter the CalDAV address of the calendar. You can find it on the provider's help pages");
         }
         self.keep_account(viewer, account, places).await
     }
@@ -302,7 +302,9 @@ impl Calendars {
                 .map(|account| account.id)
                 .next();
             if owner.is_none() {
-                return invalid(format!("Only whoever connected this calendar of {service} can decide who sees it"));
+                return invalid(format!(
+                    "Only the person who connected this calendar from {service} can choose who sees it"
+                ));
             }
         }
         let rows = from.events_of(id).await?;

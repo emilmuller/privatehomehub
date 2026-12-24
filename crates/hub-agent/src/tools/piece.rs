@@ -72,7 +72,7 @@ impl Job for Show {
         if input.place == Place::Private || !input.code.contains("actions") {
             return Ok(None);
         }
-        let question = format!("Let “{}” change what the whole family sees?", input.title);
+        let question = format!("Let “{}” change shared data?", input.title);
         Ok(sharing(work, &question, input.code.clone()))
     }
 

@@ -40,12 +40,12 @@ fn notice(paper: &Paper, asked: &Asked) -> Notice {
     let is_read = paper.state == PaperState::Read;
     let titles: Vec<&str> = open.iter().map(|proposal| proposal.what.title()).collect();
     let text =
-        if is_read { format!("{from}To add: {}", titles.join(", ")) } else { "The hub could not read it.".into() };
+        if is_read { format!("{from}To add: {}", titles.join(", ")) } else { "The hub couldn't read it.".into() };
 
     // Whatever somebody should check is not added with one press.
     let is_sure = |proposal: &&Proposal| proposal.doubt.is_none() && proposal.already.is_none();
     let all = match open.len() {
-        1 => "Add it".to_owned(),
+        1 => "Add".to_owned(),
         2 => "Add both".into(),
         count => format!("Add all {count}"),
     };
@@ -80,7 +80,7 @@ fn notices(papers: &[Paper], asked: &Asked) -> Vec<Notice> {
     let pile = later.first().map(|first| Notice {
         id: format!("pile-{}-{}", later.len(), first.id),
         kind: "waits".into(),
-        title: format!("{} letters wait for you", later.len()),
+        title: format!("{} documents to review", later.len()),
         text: later.iter().take(MOST).map(|notice| notice.title.as_str()).collect::<Vec<_>>().join(", "),
         presses: vec![],
         ..first.clone()
@@ -105,14 +105,13 @@ impl Lookout for Papers {
             let deed: Deed = serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
             let accepted = deed.proposals.iter().map(|id| Accept { proposal: *id, changed: None }).collect();
             self.accept(reader(asked), deed.paper, accepted).await.map_err(|error| error.to_string())?;
-            Ok(Pressed { said: Some(format!("Added what is in {}", notice.title)), back: Some(with.clone()) })
+            Ok(Pressed { said: Some(format!("Added everything from {}", notice.title)), back: Some(with.clone()) })
         })
     }
 
     fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
         Box::pin(async {
-            let deed: Deed =
-                serde_json::from_value(with.clone()).map_err(|_| "This cannot be taken back".to_owned())?;
+            let deed: Deed = serde_json::from_value(with.clone()).map_err(|_| "This can't be undone".to_owned())?;
             for proposal in deed.proposals {
                 // Its own rules apply: these are the letters of whoever asks, and nobody else's.
                 let done = Papers::take_back(self, reader(asked), deed.paper, proposal).await;
@@ -166,7 +165,7 @@ mod tests {
     fn a_letter_that_is_clear_takes_one_press() {
         let found = notices(&[letter(1, Some("2026-12-26"), None), letter(2, None, Some("Which year?"))], &asked());
         assert_eq!(found[0].text, "From Hillside School. To add: Pay for the trip");
-        assert_eq!((found[0].weight, found[0].presses[0].label.as_str()), (Weight::Matters, "Add it"));
+        assert_eq!((found[0].weight, found[0].presses[0].label.as_str()), (Weight::Matters, "Add"));
         assert_eq!((found[1].weight, found[1].presses.len()), (Weight::Note, 0));
     }
 

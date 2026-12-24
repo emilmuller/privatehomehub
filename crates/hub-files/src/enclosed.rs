@@ -266,7 +266,7 @@ impl Files {
     pub(crate) async fn own_item(&self, viewer: &Viewer, id: Uuid) -> Result<Item> {
         let item = self.item(viewer, id).await?;
         if item.kind == "enclosed" {
-            return Err(FilesError::BadRequest("It is a part of a document. Make a copy of it first".into()));
+            return Err(FilesError::BadRequest("This is part of a document. Make a copy of it first".into()));
         }
         Ok(item)
     }

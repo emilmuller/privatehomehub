@@ -44,20 +44,20 @@ pub fn line(facts: &str) -> String {
         Some((name, plan(rest)?))
     });
     let mut said = match plans.as_slice() {
-        [] if child.is_some() => format!("Nothing {day} is for you alone."),
-        [] => format!("Nobody expects you anywhere {day}, so take it slowly."),
-        [only] => format!("Most of {day} is yours. Only {only} wants you somewhere."),
-        [first, last] => format!("Two things to think of {day}: {first}, and then {last}."),
-        [first, .., last] => format!("It gets busy {day}. It begins with {first}, and {last} is the last thing."),
+        [] if child.is_some() => format!("Nothing planned for you {day}."),
+        [] => format!("Nothing planned {day}."),
+        [only] => format!("{only} is the only event {day}."),
+        [first, last] => format!("{first} {day}, then {last}."),
+        [first, .., last] => format!("{first} is the first event {day}, and {last} is the last."),
     };
     if let Some((name, plan)) = child {
-        said += &format!(" Only think of {name}: {plan}.");
+        said += &format!(" {name} has {plan}.");
     }
     let weather = facts.lines().find_map(|line| line.strip_prefix("Weather: ")).unwrap_or_default();
     if weather.contains("snow") {
-        said += " Dress warmly, there will be snow.";
+        said += " Snow is forecast, so dress warmly.";
     } else if weather.contains("rain") {
-        said += " Take something against the rain.";
+        said += " Rain is forecast, so bring an umbrella.";
     }
     said
 }
@@ -72,8 +72,8 @@ mod tests {
                      with Leo, at Main Street, on now\nWeather: light rain, 2 to 4 degrees\n";
         assert_eq!(
             line(facts),
-            "Two things to think of today: [Lunch with Priya](1) at 12:00, and then [Dentist with Leo](2) at 14:15. Take \
-             something against the rain."
+            "[Lunch with Priya](1) at 12:00 today, then [Dentist with Leo](2) at 14:15. Rain is forecast, so bring an \
+             umbrella."
         );
         let facts =
             "Thursday, 7 January. That is today.\nTheir child Leo, without them: [1] 16:30 to 17:45: Football\n";

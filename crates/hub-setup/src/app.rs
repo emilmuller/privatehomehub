@@ -89,7 +89,7 @@ pub fn take_away() -> io::Result<()> {
         let stopped = stop.output()?;
         if !stopped.status.success() {
             let words = String::from_utf8_lossy(&stopped.stderr).trim().to_owned();
-            return Err(io::Error::other(format!("The hub does not stop: {words}")));
+            return Err(io::Error::other(format!("The hub can't be stopped: {words}")));
         }
     }
     #[cfg(windows)]

@@ -1044,7 +1044,7 @@ impl Store {
         .await?;
         if changed.rows_affected() == 0 {
             self.draft_row(id).await?;
-            return Err(MailError::Invalid("This mail is on its way already".into()));
+            return Err(MailError::Invalid("This message is already being sent".into()));
         }
         Ok(())
     }

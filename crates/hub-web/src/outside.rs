@@ -99,7 +99,7 @@ where
 
     /// Takes a token as OAuth hands them out, or a password made for one app, with a username or as a token.
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
-        let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in with a password made for this app");
+        let signed_out = || ApiError::new(ProblemCode::SignedOut, "Sign in with an app password");
         let value = parts.headers.get(AUTHORIZATION).and_then(|value| value.to_str().ok()).ok_or_else(signed_out)?;
         let (scheme, value) = value.split_once(' ').ok_or_else(signed_out)?;
         let (username, secret) = match scheme.to_ascii_lowercase().as_str() {

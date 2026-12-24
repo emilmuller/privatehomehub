@@ -300,13 +300,13 @@ impl Hands {
     pub fn undo(&self, folder: &Path, steps: &[Step], again: bool, anyway: bool) -> Result<Undone, String> {
         let history = self.tools.history.as_ref().ok_or("Nothing was remembered on this computer")?;
         if self.tools.folders.freedom(folder).is_none() {
-            return Err("This folder was not chosen on this computer".into());
+            return Err("This folder wasn't selected on this computer".into());
         }
         let undone = history.undo(folder, steps, again, anyway).map_err(|error| error.to_string())?;
         if let (Undone::Done(files), Some(step)) = (&undone, steps.first())
             && !files.is_empty()
         {
-            let what = if again { "brought back what you did to" } else { "undone what you did to" };
+            let what = if again { "redone your changes to" } else { "undone your changes to" };
             let text = format!("The person has {what} {}.", files.join(", "));
             let _ = self.tell.send(Told::News(step.conversation, ComputerNews { text, now: false }));
         }
@@ -347,7 +347,7 @@ impl Tools {
     async fn perform(&self, call: ComputerCall) -> Outcome {
         let folder = PathBuf::from(&call.folder);
         let Some(freedom) = self.folders.freedom(&folder) else {
-            return Err("The person has not chosen this folder on this computer. They can do that in the app".into());
+            return Err("The person hasn't selected this folder on this computer. They can do that in the app".into());
         };
         let desk = self.desk(call.conversation);
         let step = Step { conversation: call.conversation, call: call.call };
@@ -386,7 +386,7 @@ impl Tools {
                 let computer::StopCommand { number } = read(input)?;
                 return self.commands.stop(step.conversation, number).await.and_then(said);
             }
-            name => return Err(format!("This app does not know {name}. It has to be updated")),
+            name => return Err(format!("This app doesn't support {name}. It needs an update")),
         };
         // Files can take a while, so they are not for the threads that everything else runs on.
         let (history, conversation, here) = (self.history.clone(), step.conversation, folder.clone());
@@ -455,7 +455,7 @@ async fn until_it_works<T: Future<Output = Result<(), Error>>>(send: impl Fn() -
 }
 
 fn read<T: DeserializeOwned>(input: serde_json::Value) -> Result<T, String> {
-    serde_json::from_value(input).map_err(|error| format!("The input does not fit: {error}"))
+    serde_json::from_value(input).map_err(|error| format!("The input is invalid: {error}"))
 }
 
 #[cfg(test)]

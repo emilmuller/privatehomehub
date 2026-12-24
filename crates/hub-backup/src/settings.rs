@@ -103,8 +103,8 @@ impl Target {
     pub fn ensure_connected(&self) -> anyhow::Result<()> {
         if let PlaceConfig::Folder(folder) = &self.place {
             let mark = mark(&folder.path);
-            ensure!(mark.is_some(), "The disk is not connected");
-            ensure!(mark == Some(self.id), "There is another backup in this folder now");
+            ensure!(mark.is_some(), "The disk isn't connected");
+            ensure!(mark == Some(self.id), "This folder now has a different backup");
         }
         Ok(())
     }

@@ -27,7 +27,7 @@ struct Deed {
 /// Whoever wrote, and not the one who reads it.
 fn who<'a>(line: &'a ThreadLine, mine: &[String]) -> &'a str {
     let is_mine = |party: &&Party| mine.iter().any(|own| own.eq_ignore_ascii_case(&party.address));
-    line.people.iter().rfind(|party| !is_mine(party)).or(line.people.last()).map_or("Somebody", Party::called)
+    line.people.iter().rfind(|party| !is_mine(party)).or(line.people.last()).map_or("Someone", Party::called)
 }
 
 fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
@@ -37,7 +37,7 @@ fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
         id: format!("{}-{}", line.id, line.at.as_second()),
         kind: "waits".into(),
         icon: "💬".into(),
-        title: format!("{} waits for your answer", who(line, mine)),
+        title: format!("{} is waiting for your reply", who(line, mine)),
         text: line.gist.clone().unwrap_or_else(|| line.subject.clone()),
         weight: Weight::Note,
         at: None,
@@ -46,7 +46,7 @@ fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
         about: Some(Thing::new(ThingKind::Mail, line.id)),
         opens: None,
         presses: vec![Press {
-            label: "Needs no answer".into(),
+            label: "No reply needed".into(),
             does: Does::Touch(serde_json::to_value(deed).unwrap_or_default()),
         }],
     }
@@ -69,7 +69,7 @@ fn notices(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> 
     names.truncate(MOST);
     vec![Notice {
         id: format!("pile-{}", waits[0].id),
-        title: format!("{} mails wait for your answer", waits.len()),
+        title: format!("{} emails need your reply", waits.len()),
         text: format!("From {}{more}", names.join(", ")),
         presses: vec![],
         ..waits[0].clone()
@@ -110,7 +110,7 @@ impl Lookout for Mail {
     fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
         Box::pin(async {
             self.settle(asked, with, true).await?;
-            Ok(Pressed { said: Some("It waits no longer".into()), back: Some(with.clone()) })
+            Ok(Pressed { said: Some("No longer waiting for a reply".into()), back: Some(with.clone()) })
         })
     }
 

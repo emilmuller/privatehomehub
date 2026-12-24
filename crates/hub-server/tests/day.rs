@@ -107,7 +107,7 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
     assert!(find(&hers, "nobody-free").is_none(), "as far as Anna knows, Emil is free");
     let open = find(&hers, "who-goes").expect("nobody has said that they take Leo");
     let all = serde_json::to_string(&hers).unwrap();
-    assert!(!all.contains("Surprise"), "nobody hears of somebody else's private plans: {all}");
+    assert!(!all.contains("Surprise"), "nobody hears of someone else's private plans: {all}");
 
     // Anna cannot either, so she can ask Emil. She takes him herself with one press, and Emil has nothing left to worry
     // about.

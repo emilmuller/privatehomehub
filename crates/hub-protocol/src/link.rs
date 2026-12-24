@@ -27,7 +27,7 @@ pub struct HubLink {
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("this is not a Home Hub link")]
+#[error("this isn't a Home Hub link")]
 pub struct LinkError;
 
 impl fmt::Display for HubLink {

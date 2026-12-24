@@ -80,7 +80,7 @@ impl ChatState {
     /// and should not. `leaving` are members who said that they want to go.
     pub(crate) fn may_become(&self, next: &Self, by: Address, leaving: &[Address]) -> Result<(), Error> {
         let refuse = |why| Err(Error::Forged(why));
-        let Some(author) = self.member(by) else { return refuse("a change by somebody who is not in the chat") };
+        let Some(author) = self.member(by) else { return refuse("a change by someone who is not in the chat") };
         if author.role == MemberRole::Ai && self != next {
             return refuse("a change by the AI");
         }
@@ -92,7 +92,7 @@ impl ChatState {
         let heir = left.heir();
         for (at, member) in next.members.iter().enumerate() {
             if next.members[..at].iter().any(|other| other.address == member.address) {
-                return refuse("somebody who is there twice");
+                return refuse("someone who is there twice");
             }
             match self.member(member.address) {
                 Some(_) if heir == Some(member.address) && member.role == MemberRole::Admin => {}
@@ -120,7 +120,7 @@ impl ChatState {
                 || leaving.contains(&member.address)
                 || (author.role == MemberRole::Admin && self.kind == ChatKind::Group);
             if !may {
-                return refuse("somebody removed by a member who may not do that");
+                return refuse("someone removed by a member who may not do that");
             }
         }
         Ok(())

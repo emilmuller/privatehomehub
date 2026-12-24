@@ -220,7 +220,7 @@ impl Names<'_> {
         match (self.contact(address), self.row.state.member(address)) {
             (Some(contact), _) => contact.name.clone(),
             (None, Some(member)) => member.name.clone(),
-            (None, None) => "Somebody".into(),
+            (None, None) => "Someone".into(),
         }
     }
 }

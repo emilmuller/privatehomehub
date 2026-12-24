@@ -354,7 +354,8 @@ impl Tables {
         table: &TableAbout,
     ) -> Result<(), TableError> {
         let there: Vec<String> = sqlx::query_scalar(
-            "select column_name::text from information_schema.columns where table_schema = 'public' and table_name = $1",
+            "select column_name::text from information_schema.columns where table_schema = 'public' and table_name = \
+             $1",
         )
         .bind(name)
         .fetch_all(&mut *connection)
@@ -372,7 +373,7 @@ impl Tables {
                  id uuid primary key default uuidv7(), plugin uuid not null, key text not null, unique (plugin, key));
              comment on table {quoted} is {};",
             quote_text(&format!(
-                "{} Filled by a plugin, so only for reading: what is changed here is overwritten.",
+                "{} Filled by a plugin and read-only: changes made here are overwritten.",
                 table.about.trim()
             )),
         );
@@ -540,7 +541,8 @@ impl Tables {
             let keys: Vec<&str> = new.iter().map(|row| row["key"].as_str().unwrap_or_default()).collect();
             let rooms: Vec<Option<&str>> = new.iter().map(|row| row["room"].as_str()).collect();
             sqlx::query(
-                "insert into entities (id, kind, name) select id, 'device', name from unnest($1::uuid[], $2::text[]) n (id, name)",
+                "insert into entities (id, kind, name) select id, 'device', name from unnest($1::uuid[], $2::text[]) \
+                 n (id, name)",
             )
             .bind(&ids)
             .bind(&names)

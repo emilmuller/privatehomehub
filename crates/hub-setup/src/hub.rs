@@ -79,7 +79,8 @@ pub async fn set_up_hub(
             #[cfg(windows)]
             command.creation_flags(crate::NO_WINDOW);
             let mut hub = command.spawn()?;
-            let said = BufReader::new(hub.stdout.take().ok_or_else(|| std::io::Error::other("the hub is silent"))?);
+            let said =
+                BufReader::new(hub.stdout.take().ok_or_else(|| std::io::Error::other("the hub isn't responding"))?);
             let done = listen(said, &heard).await;
             // Its programs are in the folder that goes away now.
             hub.wait().await?;
@@ -168,7 +169,7 @@ pub(crate) async fn listen(said: impl AsyncBufRead + Unpin, heard: &impl Fn(Stag
         match serde_json::from_str(&line) {
             Ok(Said::Doing(words)) => heard(Stage::Doing(words)),
             Ok(Said::New { setup_link }) => {
-                let link = setup_link.parse().map_err(|_| Error::Hub("the hub gave no link to set it up".into()))?;
+                let link = setup_link.parse().map_err(|_| Error::Hub("the hub didn't create a setup link".into()))?;
                 return Ok(Done::New(link));
             }
             Ok(Said::Known) => return Ok(Done::Known),
@@ -177,7 +178,7 @@ pub(crate) async fn listen(said: impl AsyncBufRead + Unpin, heard: &impl Fn(Stag
             Err(_) => {}
         }
     }
-    Err(Error::Hub("the hub ended without a word".into()))
+    Err(Error::Hub("the hub stopped without an error message".into()))
 }
 
 #[cfg(test)]

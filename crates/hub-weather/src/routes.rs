@@ -72,7 +72,7 @@ async fn forecast(
     let place = match (place.latitude, place.longitude) {
         (Some(latitude), Some(longitude)) => {
             if !((-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude)) {
-                return Err(ApiError::bad_request("this place is not on Earth"));
+                return Err(ApiError::bad_request("these coordinates are invalid"));
             }
             Some((latitude, longitude))
         }

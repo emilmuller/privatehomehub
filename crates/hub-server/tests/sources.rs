@@ -199,7 +199,7 @@ async fn staying_connected_to_immich() {
     {
         let mut there = there.lock().unwrap();
         let told = json!({
-            "isFavorite": true, "people": [{ "name": "anna" }, { "name": "Somebody else" }, { "name": "" }],
+            "isFavorite": true, "people": [{ "name": "anna" }, { "name": "Someone else" }, { "name": "" }],
             "exifInfo": { "dateTimeOriginal": "2023-07-01T12:00:00+00:00", "latitude": 59.5, "longitude": 10.25, "description": "Ice cream" },
         });
         there.put("a1", "ice.jpg", photo(1), told);
@@ -209,7 +209,7 @@ async fn staying_connected_to_immich() {
         there.files.insert("a3?edited".into(), photo(30));
         there.put("a4", "old.jpg", photo(4), json!({ "visibility": "archive" }));
         there.put("a5", "trash.jpg", photo(5), json!({ "isTrashed": true }));
-        there.put("a6", "theirs.jpg", photo(6), json!({ "ownerId": "somebody else" }));
+        there.put("a6", "theirs.jpg", photo(6), json!({ "ownerId": "someone else" }));
         there.album("s", "Summer", &["a1", "a2", "a6"]);
     }
 

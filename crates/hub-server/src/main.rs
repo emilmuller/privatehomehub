@@ -129,8 +129,8 @@ async fn run(config: &Config) -> anyhow::Result<End> {
     hub_server::run(config, |hub| {
         if let Some(link) = &hub.setup_link {
             println!(
-                "\nThis hub has no owner yet. Open Private Home Hub on this computer, or paste this link into it:\n\n\
-                 {link}\n"
+                "\nThis hub isn't set up yet. Open Private Home Hub on this computer, or paste this link into the \
+                 app:\n\n{link}\n"
             );
         }
     })
@@ -142,11 +142,11 @@ async fn install(config: &Config, by_itself: bool) -> anyhow::Result<()> {
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     match installed {
         Installed::New { setup_link } => println!(
-            "\nYour hub is running on {name}.\n\n\
-             It has no owner yet. Open Private Home Hub on your computer and paste this link into it. Whoever does that \
-             first owns the hub, so keep it to yourself:\n\n{setup_link}\n"
+            "\nYour hub is running on {name}.\n\nTo set it up, open Private Home Hub on your computer and paste this \
+             link into the app. Whoever uses the link first becomes the hub's owner, so don't share \
+             it:\n\n{setup_link}\n"
         ),
-        Installed::Known => println!("\nYour hub is running on {name}, with everything that was in it."),
+        Installed::Known => println!("\nYour hub is running on {name}. All its data is still there."),
     }
     Ok(())
 }
@@ -168,7 +168,7 @@ async fn install_for_app(config: &Config, by_itself: bool) -> anyhow::Result<()>
 async fn stop(config: &Config) -> anyhow::Result<()> {
     let programs = std::env::current_exe()?.parent().context("this program is in no folder")?.to_owned();
     let stopped = hub_server::stop_kept(&programs, &config.data()?).await?;
-    println!("{}", if stopped { "The hub has stopped." } else { "The hub was not running." });
+    println!("{}", if stopped { "The hub has stopped." } else { "The hub wasn't running." });
     Ok(())
 }
 
@@ -178,9 +178,9 @@ fn start_by_itself(config: &Config, on: bool) -> anyhow::Result<()> {
     println!(
         "{}",
         if on {
-            "The hub now starts when you sign in to this computer."
+            "The hub now starts automatically when you sign in to this computer."
         } else {
-            "The hub no longer starts by itself."
+            "The hub no longer starts automatically."
         }
     );
     Ok(())
@@ -196,7 +196,7 @@ async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<Path
     let mut key = String::new();
     std::io::stdin().read_line(&mut key)?;
     let made = hub_server::bring_back(config, place, &key).await?;
-    println!("Brought back the hub as it was at {made} UTC. Start it, and it fetches the files.");
+    println!("Restored the hub from the backup of {made} UTC. Start the hub to download the files.");
     Ok(())
 }
 
@@ -223,11 +223,11 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
                 }
             }
             RestorePointAction::Create { label } => {
-                println!("Made restore point {}", maintenance.create_restore_point(&label).await?.id);
+                println!("Created restore point {}", maintenance.create_restore_point(&label).await?.id);
             }
             RestorePointAction::Restore { id } => {
                 let replaced = maintenance.restore(id).await?;
-                println!("Done. The version before this is kept as restore point {}", replaced.id);
+                println!("Restored. The version before this was saved as restore point {}", replaced.id);
             }
         },
     }

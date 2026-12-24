@@ -245,7 +245,7 @@ impl Command {
             Takes::Mode => {
                 let mode = self.to.as_str().unwrap_or_default();
                 let known = details.modes.iter().find(|known| known.eq_ignore_ascii_case(mode.trim()));
-                let modes = || format!("{} knows {}, not “{mode}”", device.name, details.modes.join(", "));
+                let modes = || format!("{} has {}, not “{mode}”", device.name, details.modes.join(", "));
                 known.cloned().ok_or_else(modes)?.into()
             }
         };

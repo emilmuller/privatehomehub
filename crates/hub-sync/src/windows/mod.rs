@@ -81,7 +81,7 @@ fn plain(error: windows::core::Error) -> io::Error {
 }
 
 fn changed() -> io::Error {
-    io::Error::other("somebody changed it")
+    io::Error::other("someone changed it")
 }
 
 fn time(time: SystemTime) -> FileTime {

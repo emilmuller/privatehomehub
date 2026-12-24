@@ -818,7 +818,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     assert!(details.entries.iter().any(|entry| {
         matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("New (event): Class trip") && text.contains("Tell them the day."))
     }));
-    assert!(!is_private(&mut books, id).await, "everybody could see it");
+    assert!(!is_private(&mut books, id).await, "everyone could see it");
     assert!(ai.schedules().await.unwrap()[0].is_over());
     assert_eq!(asked(&model, "surprise"), 0);
 
@@ -1934,7 +1934,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
             let command = "echo hello; sleep 3; echo bye; exit 3";
             call("run_command", json!({ "command": command, "purpose": "To try it.", "background": true }))
         }
-        last if last.contains("It ended with code 3") => say("That went wrong."),
+        last if last.contains("Exit code 3") => say("That went wrong."),
         last if last.contains("in the background") => say("All tidy."),
         last => say(last),
     })
@@ -1984,7 +1984,7 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
         _ => None,
     });
     let (headline, report) = news.unwrap();
-    assert!(headline.contains("It ended with code 3") && report.unwrap().contains("bye"), "{headline}");
+    assert!(headline.contains("Exit code 3") && report.unwrap().contains("bye"), "{headline}");
     let state = details.commands.iter().map(|command| command.state).collect::<Vec<_>>();
     assert_eq!(state, [CommandState::Ended { code: Some(3) }]);
 
@@ -2087,7 +2087,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     ai.say(id, "How is it going").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
-    assert!(results(&details).last().unwrap().0.contains("goes on in the background"), "{details:?}");
+    assert!(results(&details).last().unwrap().0.contains("Still running in the background"), "{details:?}");
     shop.hands.stop_command(id, details.commands[0].number);
     until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
     // That is no reason to begin to work again.

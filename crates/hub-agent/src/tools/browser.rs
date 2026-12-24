@@ -84,9 +84,10 @@ pub struct BrowserUse;
 impl Job for BrowserUse {
     type Input = UseInput;
     const NAME: &'static str = "browser_use";
-    const ABOUT: &'static str = "Clicks, types and scrolls on the page that is open in the browser, and returns how \
-        the page looks afterwards. Numbers stay the same as long as the page does. Ask the person before you send, \
-        book, order or sign up for anything, and leave passwords and payments to them.";
+    const ABOUT: &'static str = "Clicks, types and scrolls on the page that is open in the browser, and returns the \
+                                 page afterwards. Numbers stay the same as long as the page does. Ask the person \
+                                 before you send, book, order or sign up for anything, and leave passwords and \
+                                 payments to them.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -107,8 +108,8 @@ impl Job for BrowserUse {
         let address = tab.lock().await.address().await?;
         let host = address.host_str().unwrap_or_default();
         let typed = input.steps.iter().filter_map(|step| match step {
-            Step::Type { text, .. } => Some(format!("It types: {text}")),
-            Step::Choose { option, .. } => Some(format!("It chooses: {option}")),
+            Step::Type { text, .. } => Some(format!("Types: {text}")),
+            Step::Choose { option, .. } => Some(format!("Selects: {option}")),
             _ => None,
         });
         let typed = typed.collect::<Vec<_>>().join("\n");
@@ -116,7 +117,8 @@ impl Job for BrowserUse {
             keys: vec![format!("web:{host}")],
             question: format!("Use the page on {host}?"),
             details: format!(
-                "{}\n{typed}\n\nThis conversation contains private things, and the website sees what is done there.",
+                "{}\n{typed}\n\nThis conversation contains private information, and the website can see what is \
+                 entered there.",
                 input.purpose
             ),
             can_always: true,
@@ -152,7 +154,7 @@ impl Job for BrowserLook {
     const ABOUT: &'static str = "Looks at the page that is open in the browser once more, or at a later part of it.";
 
     fn title(_: &Self::Input) -> String {
-        "Looking at the page".into()
+        "Checking the page".into()
     }
 
     fn is_offered(talk: &Talk) -> bool {

@@ -40,7 +40,7 @@ pub fn read(text: &str, zone: &TimeZone) -> Result<Timestamp, String> {
     if let Ok(at) = text.parse::<Timestamp>() {
         return Ok(at);
     }
-    let local: DateTime = text.parse().map_err(|_| format!("{text} is not a time such as 2026-12-24T08:00"))?;
+    let local: DateTime = text.parse().map_err(|_| format!("{text} isn't a time such as 2026-12-24T08:00"))?;
     Ok(local.to_zoned_datetime(zone.clone()).map_err(|error| error.to_string())?.timestamp())
 }
 

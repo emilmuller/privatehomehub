@@ -459,7 +459,7 @@ impl Messages {
     async fn take_over(&self, keeper: Uuid, chat: Uuid, kept: Kept) -> Result<bool> {
         let home = self.connected(keeper).ok_or(MessagesError::NotFound)?;
         if NewChat::id_of(home.key, &kept.seed.0) != chat {
-            return Err(MessagesError::bad("Another hub keeps this chat"));
+            return Err(MessagesError::bad("This chat is on another hub"));
         }
         let here = &self.0.key.0[..];
         let mut tx = self.0.pool.begin().await?;
@@ -925,7 +925,7 @@ type Answer<T> = std::result::Result<T, ApiError>;
 
 /// A hub only speaks for its own people.
 fn speaks_for(home: &FromHome, who: Address) -> Result<()> {
-    if home.key == who.home { Ok(()) } else { Err(MessagesError::bad("This is somebody of another home")) }
+    if home.key == who.home { Ok(()) } else { Err(MessagesError::bad("This person belongs to another home")) }
 }
 
 async fn visited(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<(Uuid, i64)>>> {
@@ -943,7 +943,7 @@ async fn start(
 ) -> Answer<StatusCode> {
     speaks_for(&home, by.address)?;
     if messages.home_with(what.keeper)?.is_some() {
-        return Err(ApiError::bad_request("Another hub keeps this chat"));
+        return Err(ApiError::bad_request("This chat is on another hub"));
     }
     messages.start(by, &what).await?;
     Ok(StatusCode::NO_CONTENT)

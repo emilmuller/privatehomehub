@@ -65,10 +65,10 @@ impl Calendars {
             return Ok(());
         }
         if known.len() >= MOST {
-            return invalid(format!("There is room for {MOST} places. Take one away first"));
+            return invalid(format!("You can add up to {MOST} places. Remove one first"));
         }
         let Some(time_zone) = time_zone_at(location.latitude, location.longitude).await else {
-            return invalid("Nobody knows what time it is there");
+            return invalid("The time zone of this place is unknown");
         };
         sqlx::query(
             "insert into world_places (name, address, latitude, longitude, country, time_zone)

@@ -201,7 +201,7 @@ pub trait Tool: Send + Sync {
 struct Hidden<J>(PhantomData<fn() -> J>);
 
 fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
-    T::deserialize(input).map_err(|error| Failure(format!("The input does not fit: {error}")))
+    T::deserialize(input).map_err(|error| Failure(format!("The input is invalid: {error}")))
 }
 
 impl<J: Job> Tool for Hidden<J> {
@@ -452,28 +452,28 @@ fn is_helper(talk: &Talk) -> bool {
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
     if key == WRITE_HOME {
-        return "Change what the whole family sees, after reading something of yours".into();
+        return "Change shared data after reading private information".into();
     }
     if let Some(deed) = key.strip_prefix("hub:").and_then(crate::deeds::find) {
-        return format!("{} ({}), after reading something of yours", deed.about.trim_end_matches('.'), deed.name);
+        return format!("{} ({}) after reading private information", deed.about.trim_end_matches('.'), deed.name);
     }
     if key == "files:share" {
-        return "Let the whole family see files of yours".into();
+        return "Share private files with the whole family".into();
     }
     if let Some((_, action)) = key.strip_prefix("plugin:").and_then(|rest| rest.split_once(':')) {
-        return format!("Let a plugin do “{action}”, after reading something of yours");
+        return format!("Let a plugin do “{action}” after reading private information");
     }
     if let Some((_, name)) = key.strip_prefix("message:").and_then(|rest| rest.split_once(':')) {
-        return format!("Write to {name}");
+        return format!("Message {name}");
     }
     if let Some(host) = key.strip_prefix("web:") {
-        return format!("Use {host}, after reading something of yours");
+        return format!("Use {host} after reading private information");
     }
     let folder = key.strip_prefix("computer:").and_then(|rest| rest.split_once(':')).map(|(_, rest)| rest);
     let Some(rest) = folder else { return key.into() };
     match rest.split_once(":run:") {
         Some((folder, command)) => format!("Run `{}` in {folder}", first_words(command, 80)),
-        None => format!("Change files in {}", rest.trim_end_matches(":write")),
+        None => format!("Edit files in {}", rest.trim_end_matches(":write")),
     }
 }
 

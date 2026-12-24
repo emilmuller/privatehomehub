@@ -102,13 +102,13 @@ impl Commands {
         let text = |note: String| if out.trim().is_empty() { note } else { format!("{}\n{note}", out.trim_end()) };
         match state {
             CommandState::Running => Ok(text(format!(
-                "[It goes on in the background as command {}. You will hear when it ends]",
+                "[Still running in the background as command {}. You will be told when it ends]",
                 job.number
             ))),
-            CommandState::Ended { code: Some(0) } if out.trim().is_empty() => Ok("Done, without any output".into()),
+            CommandState::Ended { code: Some(0) } if out.trim().is_empty() => Ok("Done, no output".into()),
             CommandState::Ended { code: Some(0) } => Ok(out),
-            CommandState::Ended { code: Some(code) } => Err(text(format!("[It ended with code {code}]"))),
-            CommandState::Ended { code: None } | CommandState::Stopped => Err(text("[It was stopped]".into())),
+            CommandState::Ended { code: Some(code) } => Err(text(format!("[Exit code {code}]"))),
+            CommandState::Ended { code: None } | CommandState::Stopped => Err(text("[Stopped]".into())),
         }
     }
 
@@ -127,7 +127,7 @@ impl Commands {
         command.wrap(JobObject);
         #[cfg(unix)]
         command.wrap(ProcessGroup::leader());
-        let mut child = command.spawn().map_err(|error| format!("The command could not be started: {error}"))?;
+        let mut child = command.spawn().map_err(|error| format!("The command couldn't be started: {error}"))?;
 
         let mut all = lock(&self.all);
         let mine = |job: &&Arc<Job>| job.step.conversation == step.conversation;
@@ -175,12 +175,12 @@ impl Commands {
         let most = Duration::from_secs(input.seconds.unwrap_or(0).min(LONGEST));
         if let Some(text) = &input.type_in {
             let mut stdin = job.stdin.lock().await;
-            let stdin = stdin.as_mut().ok_or("Only what was started with `background` can be typed into")?;
+            let stdin = stdin.as_mut().ok_or("Only commands started with `background` accept input")?;
             let typed = async {
                 stdin.write_all(text.as_bytes()).await?;
                 stdin.flush().await
             };
-            typed.await.map_err(|error| format!("It does not listen any more: {error}"))?;
+            typed.await.map_err(|error| format!("It no longer accepts input: {error}"))?;
             job.settle(most.max(QUIET), QUIET / 2).await;
         } else if !most.is_zero() {
             let _ = timeout(most, job.end()).await;
@@ -192,7 +192,7 @@ impl Commands {
                 lock(&job.printed).lines(from.unwrap_or(1), find.as_ref())
             }
         };
-        let mut text = if out.trim().is_empty() { "Nothing new".to_owned() } else { out.trim_end().to_owned() };
+        let mut text = if out.trim().is_empty() { "No new output".to_owned() } else { out.trim_end().to_owned() };
         let state = *job.state.borrow();
         if state != CommandState::Running {
             job.end_is_known.store(true, Relaxed);
@@ -204,12 +204,12 @@ impl Commands {
     pub async fn stop(&self, conversation: Uuid, number: u32) -> Result<String, String> {
         let job = self.find(conversation, number)?;
         if *job.state.borrow() != CommandState::Running {
-            return Ok(format!("It was over already. {}", in_words(*job.state.borrow(), &job)));
+            return Ok(format!("It had already ended. {}", in_words(*job.state.borrow(), &job)));
         }
         job.end_is_known.store(true, Relaxed);
         job.stop.notify_one();
         let _ = timeout(Duration::from_secs(10), job.end()).await;
-        Ok("It is stopped, with everything it had started".into())
+        Ok("Stopped, together with everything it had started".into())
     }
 
     /// Somebody at this computer does not want it any more. The AI hears about it when it goes on.
@@ -307,9 +307,9 @@ impl Job {
 fn in_words(state: CommandState, job: &Job) -> String {
     let seconds = Timestamp::now().duration_since(job.started_at).as_secs();
     match state {
-        CommandState::Running => format!("It has been running for {seconds} seconds"),
-        CommandState::Ended { code: Some(code) } => format!("It ended with code {code}"),
-        CommandState::Ended { code: None } | CommandState::Stopped => "It was stopped".into(),
+        CommandState::Running => format!("Running for {seconds} seconds"),
+        CommandState::Ended { code: Some(code) } => format!("Exit code {code}"),
+        CommandState::Ended { code: None } | CommandState::Stopped => "Stopped".into(),
     }
 }
 
@@ -337,9 +337,9 @@ async fn keep(job: Arc<Job>, mut child: Box<dyn ChildWrapper>, tell: UnboundedSe
     sleep(Duration::from_millis(500)).await;
     if *job.in_background.borrow() && !job.end_is_known.swap(true, Relaxed) {
         let printed = job.new_output();
-        let mut text = format!("Command {} (`{}`) is over. {}.", job.number, job.command, in_words(state, &job));
+        let mut text = format!("Command {} (`{}`) ended. {}.", job.number, job.command, in_words(state, &job));
         if !printed.trim().is_empty() {
-            let _ = write!(text, " What it has printed since you last looked:\n{}", printed.trim_end());
+            let _ = write!(text, " Output since you last looked:\n{}", printed.trim_end());
         }
         let _ = tell.send(Told::News(job.step.conversation, ComputerNews { text, now: true }));
     }

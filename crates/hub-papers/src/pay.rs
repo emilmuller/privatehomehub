@@ -44,12 +44,12 @@ pub fn doubt(amount: &Amount) -> Option<String> {
         amount.currency.eq_ignore_ascii_case("NOK") && !account.is_empty() && !(account.len() == 11 && mod11(&account))
     };
     if wrong_account {
-        return Some("Compare the account number with the letter, a digit seems to be wrong".into());
+        return Some("Compare the account number with the document. It seems to have a typo".into());
     }
     let reference = plain(&amount.reference);
     let is_kid = account.len() == 11 && reference.len() >= 2 && reference.bytes().all(|byte| byte.is_ascii_digit());
     if is_kid && !mod10(&reference) && !mod11(&reference) {
-        return Some("Compare the KID with the letter, a digit seems to be wrong".into());
+        return Some("Compare the KID with the document. It seems to have a typo".into());
     }
     None
 }

@@ -12,7 +12,7 @@ impl Reader for Calendars {
             }
             taken.take(id);
             let Ok(text) = bundle.text(id) else {
-                things.trouble(entry, "It cannot be read");
+                things.trouble(entry, "It can't be read");
                 continue;
             };
             let events = text.lines().filter(|line| line.trim_end().eq_ignore_ascii_case("BEGIN:VEVENT")).count();

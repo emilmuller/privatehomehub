@@ -105,7 +105,7 @@ pub fn rules_in(folder: &Path) -> Option<(PathBuf, String)> {
     }
     if let Some((end, _)) = out.char_indices().nth(LONGEST_RULES) {
         out.truncate(end);
-        out.push_str("…\n[This goes on. Read the file for the rest]");
+        out.push_str("…\n[Truncated. Read the file for the rest]");
     }
     Some((file, out.trim_end().into()))
 }
