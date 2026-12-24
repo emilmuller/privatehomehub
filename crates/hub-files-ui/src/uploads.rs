@@ -306,7 +306,7 @@ pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Makes the same folders on the hub, and lists the files that go into them.
-async fn all_in(
+pub(crate) async fn all_in(
     session: &Session,
     path: PathBuf,
     target: Target,

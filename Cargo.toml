@@ -37,6 +37,7 @@ hub-talk-ui = { path = "crates/hub-talk-ui" }
 hub-posts = { path = "crates/hub-posts" }
 hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
+hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-look = { path = "crates/hub-look" }
 hub-mail = { path = "crates/hub-mail" }
@@ -203,6 +204,7 @@ openmls = { version = "0.10.0", default-features = false, features = ["draft-iet
 openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
+parquet = { version = "60.2.0", default-features = false, features = ["json", "zstd"] }
 percent-encoding = "2.3"
 psl = "2.1.283"
 pollster = "1.0.3"

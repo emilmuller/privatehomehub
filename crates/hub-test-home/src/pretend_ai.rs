@@ -22,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{day, ideas, letters, mail, workshop};
+use crate::{day, ideas, letters, mail, projects, workshop};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -132,20 +132,12 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         "What should we do this weekend?",
         "Get the living room ready for a film",
         "The boiler hums. What should I check?",
-        "How is the monthly payment of our loan worked out?",
-        "Should we take the train or the ferry on our holiday?",
     ] {
         let id = ai.start(&NewConversation::default()).await?.id;
         ai.say(id, question).await?;
-        for _ in 0..200 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            let now = ai.conversation(id).await?;
-            if now.conversation.state != ConversationState::Working && now.queued.is_empty() {
-                break;
-            }
-        }
+        projects::wait(owner, id).await?;
     }
-    Ok(())
+    projects::fill(owner).await
 }
 
 /// Waits until it has nothing left to do. Helpers go on after a conversation has answered, and the hub also asks for
@@ -268,6 +260,9 @@ fn decide(messages: &[Value]) -> Say {
             ["dentist", "shopping list", "pack", "remind", "electricity"].iter().any(|word| last.contains(word));
         return Say { text: if is_for_me { "speak" } else { "quiet" }, ..Say::default() };
     }
+    if is_told("Somebody writes to their assistant") {
+        return Say { text: goes_to(&question), ..Say::default() };
+    }
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
     }
@@ -330,7 +325,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("dentist") => "Leo's dentist appointment",
             () if about("keep an eye") => "Daily plan and reminders",
             () if about("folder") => "Notes from the folder",
-            () => "Chat",
+            () => "Another question",
         };
         return Say { text, ..Say::default() };
     }
@@ -400,6 +395,21 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text: LONG, ..Say::default() };
     }
     Say { text: HELLO, ..Say::default() }
+}
+
+/// Where something belongs that somebody just says: to a project that it names, on with the newest chat, or to nothing.
+fn goes_to(question: &str) -> &'static str {
+    const PROJECTS: [&str; 4] = ["P1", "P2", "P3", "P4"];
+    let words = question.split_once("<message>").map_or("", |(_, words)| words);
+    let named = question.split("<project number=").skip(1).position(|project| {
+        let name = project.split("name=\"").nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+        name.split_whitespace().last().is_some_and(|word| words.contains(word))
+    });
+    match named {
+        Some(place) => PROJECTS.get(place).copied().unwrap_or("new"),
+        None if words.trim_start().starts_with("and ") => "1",
+        None => "new",
+    }
 }
 
 fn in_a_chat(last: &str, turn: usize) -> Say {
@@ -636,7 +646,7 @@ fn birthday(turn: usize) -> Say {
             calls: vec![(
                 "ask_person",
                 json!({
-                    "question": "What kind of party would Leo like?",
+                    "question": "What kind of party would be best?",
                     "choices": ["Swimming with friends", "A treasure hunt at home", "Just the family"]
                 }),
             )],

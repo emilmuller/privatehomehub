@@ -10,9 +10,12 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use hub_client::protocol::ai::{
-    Freedom, NewConversation,
-    page::{PageUse, Step},
+use hub_client::protocol::{
+    ai::{
+        Freedom, NewConversation,
+        page::{PageUse, Step},
+    },
+    projects::NewProject,
 };
 use hub_local::{Folders, Hands, Pages};
 use include_dir::{Dir, include_dir};
@@ -72,7 +75,9 @@ impl Desk {
         let computer = Some(hub_local::this_computer(me.device_id, &chosen));
         let hands = Hands::new(world.emil.ai(), me.device_id, folders, None, Pages::new(place.path().join("browser")));
         let app = tokio::spawn(hands.work());
-        let chat = world.emil.ai().start(&NewConversation { computer, ..NewConversation::default() }).await?.id;
+        let project = NewProject { name: name.into(), private: true, computer, ..NewProject::default() };
+        let project = Some(world.emil.ai().make_project(&project).await?.id);
+        let chat = world.emil.ai().start(&NewConversation { project, ..NewConversation::default() }).await?.id;
         let before = files(&folder);
         Ok(Self { folder, chat, app, before, place })
     }

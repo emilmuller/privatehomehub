@@ -14,7 +14,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Style, StyledText, T
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{bubble::WIDTH, ideas::Noticed, page::Assistant};
+use crate::{assistant::Assistant, bubble::WIDTH, ideas::Noticed};
 
 pub const NAME: &str = "Tasks";
 
@@ -27,14 +27,14 @@ pub struct Jobs {
 }
 
 /// Show everything that was said about this job.
-pub struct ShowTopic(pub Uuid);
+pub struct ShowChat(pub Uuid);
 
-impl EventEmitter<ShowTopic> for Jobs {}
+impl EventEmitter<ShowChat> for Jobs {}
 
 impl Jobs {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let noticed = cx.new(Noticed::new);
-        cx.subscribe(&noticed, |_, _, ShowTopic(topic), cx| cx.emit(ShowTopic(*topic))).detach();
+        cx.subscribe(&noticed, |_, _, ShowChat(chat), cx| cx.emit(ShowChat(*chat))).detach();
         let mut this = Self { noticed, schedules: Loaded::Loading, opened: None, trouble: None };
         this.load(cx);
         let listening = Assistant::listening(cx);
@@ -184,7 +184,7 @@ impl Jobs {
                         .gap(px(8.))
                         .child(
                             Button::new(("conversation", number), "Results")
-                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowTopic(conversation)))),
+                                .on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowChat(conversation)))),
                         )
                         .child(
                             Button::new(("remove", number), "Remove")
@@ -199,7 +199,6 @@ impl Jobs {
             .child(
                 div()
                     .id(("schedule", number))
-                    .cursor_pointer()
                     .map(|this| edges(this, index == 0, index + 1 == count && !is_open, &style))
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -219,7 +218,7 @@ impl Render for Jobs {
         let words = "How much your assistant does without being asked. Even at the highest level, it asks before writing \
                      to people outside your home, paying for something, unlocking a door or deleting something \
                      permanently.";
-        let asked = "Tasks run on your hub, even when your computer is off. Results show up in your chat. To add or \
+        let asked = "Tasks run on your hub, even when your computer is off. Results show up in your chats. To add or \
                      change a task, ask your assistant.";
         let section = |title: &'static str, words: &'static str| {
             div()
