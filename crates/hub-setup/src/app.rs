@@ -38,6 +38,12 @@ pub fn has_packages(folder: &Path) -> bool {
     folder.join(hub_release::RELEASE_FILE).exists()
 }
 
+/// Whether this is the installed app, and not one that somebody has downloaded or built.
+pub fn is_installed() -> bool {
+    let place = || fs::canonicalize(std::env::current_exe().ok()?.parent()?).ok();
+    place().is_some_and(|place| programs_folder().and_then(fs::canonicalize).is_ok_and(|programs| programs == place))
+}
+
 /// Whether the hub is on this computer too.
 pub fn has_hub() -> bool {
     programs_folder().is_ok_and(|programs| programs.join(file_name(SERVER)).exists())
@@ -72,7 +78,7 @@ pub fn keep_entry() {
 }
 
 /// Takes all programs away from this computer, and stops the hub before that. What people keep in the app and in the hub
-/// stays. The app may not run any more, except for the one that does this.
+/// stays. Only for the installed app, and nobody may be using it any more.
 pub fn take_away() -> io::Result<()> {
     let programs = programs_folder()?;
     if programs.join(file_name(KEEPER)).exists() {

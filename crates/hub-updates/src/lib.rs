@@ -246,11 +246,15 @@ impl Updates {
         Ok(())
     }
 
-    /// Gets the newest version if it is not here yet, and asks the hub to stop for it. The hub comes back by itself.
+    /// Gets the newest version if none is here yet, and asks the hub to stop for it. The hub comes back by itself.
     pub async fn install(&self) -> anyhow::Result<()> {
         let _alone = self.0.busy.lock().await;
         if let Some(obstacle) = self.obstacle() {
             bail!(obstacle);
+        }
+        // There may be an even newer one by now, such as after one that did not work.
+        if !matches!(self.now().doing, Doing::Ready { .. }) {
+            self.look_alone().await?;
         }
         self.get().await?;
         if let Err(error) = self.has_room().await {

@@ -106,6 +106,7 @@ impl Welcome {
             Step::Where => "where",
             Step::Here => "here",
             Step::There => "there",
+            Step::Prepare => "prepare",
             Step::Making(_) => "making",
             Step::SetUp { .. } => "set-up",
             Step::Account { .. } => "account",
@@ -125,6 +126,7 @@ impl Welcome {
             Step::Where => self.places(cx),
             Step::Here => self.here(cx),
             Step::There => self.there(cx),
+            Step::Prepare => self.prepare(cx),
             Step::Making(making) => self.making(making, cx),
             Step::SetUp { .. } => self.set_up(cx),
             Step::Account { hub, details, .. } => {
@@ -201,7 +203,7 @@ impl Welcome {
         };
         column()
             .child(heading(title, text, cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(div().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.)).children(
                 portraits.into_iter().map(|(turn, portrait)| div().child(portrait).rise(("portrait", turn), turn + 2)),
             ))
@@ -253,6 +255,10 @@ impl Welcome {
             } else if self.left_new_hub().is_some_and(|new| new.key() == hub.key()) {
                 let go_back = cx.listener(|this, _, window, cx| this.go_back(window, cx));
                 Door::new(("door", index), "A new hub", "Here on this computer").on_click(go_back)
+            } else if let Some(address) = hub.address().filter(|_| Self::can_make_hub()) {
+                // Whoever can sign in to its computer owns it, so that works as well as the link.
+                let take = cx.listener(move |this, _, window, cx| this.take_over(&address, window, cx));
+                Door::new(("door", index), "A new hub", "Nobody has moved in yet").on_click(take)
             } else {
                 Door::new(("door", index), "A new hub", "Paste the link that it shows, and it is yours")
             };
@@ -268,12 +274,10 @@ impl Welcome {
             .child("Looking around on your network");
         let page = column()
             .child(heading("Come on in", "Connect this device to the hub in your home.", cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(self.failure(cx))
             .child(self.sleeper(cx));
-        let no_hub = Self::can_make_hub().then(|| {
-            Link::new("no-hub", "I have no hub yet", cx.listener(|this, _, window, cx| this.make_hub(window, cx)))
-        });
+        let no_hub = cx.listener(|this, _, window, cx| this.make_hub(window, cx));
         let page = if self.nearby.is_empty() {
             page.child(searching)
         } else {
@@ -291,7 +295,7 @@ impl Welcome {
                     .flex()
                     .justify_between()
                     .child(Link::new("link", "I have a link or an address", use_link))
-                    .children(no_hub),
+                    .children(Self::can_make_hub().then(|| Link::new("no-hub", "I have no hub yet", no_hub))),
             );
         }
         page.child(
@@ -300,23 +304,27 @@ impl Welcome {
                 .hint("Got a link? Paste it here. The address of the hub works too, such as 192.168.1.20."),
         )
         .child(self.go_on("Continue", cx))
-        .children(no_hub.map(|link| div().flex().child(link)))
+        .children(Self::can_make_hub().then(|| {
+            Door::new("no-hub", "No hub yet?", "The app sets one up for you").icon(Icon::Add).on_click(no_hub)
+        }))
     }
 
     fn set_up(&self, cx: &mut Context<Self>) -> Div {
         column()
             .child(heading("Welcome home", "Your new hub is ready. Two names, and it is yours.", cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(
                 self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Everybody you invite sees this."),
             )
             .child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             .child(self.go_on("Next", cx))
-            .child(Link::new(
-                "another",
-                "We have a hub already",
-                cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
-            ))
+            .children((!self.has_made_hub).then(|| {
+                Link::new(
+                    "another",
+                    "We have a hub already",
+                    cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
+                )
+            }))
     }
 
     fn account(&self, purpose: LinkPurpose, title: String, text: String, cx: &mut Context<Self>) -> Div {
@@ -324,7 +332,7 @@ impl Welcome {
         let action = if purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
         column()
             .child(heading(title, text, cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .when(asks.contains(&Ask::Name), |this| {
                 this.child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             })
@@ -365,7 +373,7 @@ impl Welcome {
         column()
             .child(Light::new("assistant", px(56.)).working(has_name))
             .child(heading("One more at home", text, cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(
                 self.field(Ask::Assistant, "What do you want to call it?")
                     .icon(Icon::Sparkle)
@@ -390,7 +398,7 @@ impl Welcome {
         };
         column()
             .child(top)
-            .child(self.notice())
+            .child(self.notice(cx))
             .when(who.is_none(), |this| {
                 this.child(
                     self.field(Ask::Username, "Username").icon(Icon::Person).content_type(InputContentType::Username),
@@ -497,28 +505,36 @@ impl Welcome {
     }
 
     /// Trouble that does not belong to a field.
-    pub(super) fn notice(&self) -> impl IntoElement {
+    pub(super) fn notice(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let trouble = self.trouble.as_ref().filter(|trouble| trouble.at.is_none());
-        let notice = trouble.map(|trouble| Notice::new(Tone::Caution, trouble.words.clone()));
-        smooth("notice").in_gap(GAP).children(notice)
+        smooth("notice")
+            .in_gap(GAP)
+            .children(trouble.map(|trouble| self.caution(trouble.words.clone(), trouble.reason.clone(), cx)))
     }
 
-    /// The hub on this computer could not start. The reason comes from its log and is only for whoever asks.
-    fn failure(&self, cx: &Context<Self>) -> impl IntoElement {
-        let notice = self.failure_here.clone().map(|reason| {
-            let more = Link::new(
-                "why",
-                if self.shows_help { "Hide the reason" } else { "Show the reason" },
-                cx.listener(|this, _, _, cx| {
-                    this.shows_help = !this.shows_help;
-                    cx.notify();
-                }),
-            );
-            Notice::new(Tone::Caution, "The hub on this computer could not start")
-                .when(self.shows_help, |this| this.child(div().py(px(4.)).text_caption(&cx.style()).child(reason)))
-                .child(div().flex().child(more))
-        });
-        smooth("failure").in_gap(GAP).children(notice)
+    /// The hub on this computer could not start.
+    fn failure(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let words = "The hub on this computer could not start";
+        smooth("failure")
+            .in_gap(GAP)
+            .children(self.failure_here.clone().map(|reason| self.caution(words.into(), Some(reason), cx)))
+    }
+
+    /// The reason comes from a program, and is only for whoever asks.
+    fn caution(&self, words: SharedString, reason: Option<SharedString>, cx: &Context<Self>) -> Notice {
+        let notice = Notice::new(Tone::Caution, words);
+        let Some(reason) = reason else { return notice };
+        let more = Link::new(
+            "why",
+            if self.shows_help { "Hide the reason" } else { "Show the reason" },
+            cx.listener(|this, _, _, cx| {
+                this.shows_help = !this.shows_help;
+                cx.notify();
+            }),
+        );
+        notice
+            .when(self.shows_help, |this| this.child(div().py(px(4.)).text_caption(&cx.style()).child(reason)))
+            .child(div().flex().child(more))
     }
 
     pub(super) fn go_on(&self, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {

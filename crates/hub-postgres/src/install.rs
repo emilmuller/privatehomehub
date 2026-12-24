@@ -34,6 +34,7 @@ const SITES: [&str; 2] =
 
 async fn download(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
     let reply = client.get(url).send().await.and_then(|reply| reply.error_for_status());
+    let reply = reply.map_err(reqwest::Error::without_url);
     let reply = reply.with_context(|| format!("PostgreSQL could not be downloaded from {url}"))?;
     Ok(reply.bytes().await.context("the PostgreSQL download was interrupted")?.into())
 }

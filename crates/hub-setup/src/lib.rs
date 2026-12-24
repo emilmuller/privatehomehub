@@ -17,9 +17,9 @@ mod ssh;
 #[cfg(windows)]
 mod windows;
 
-pub use app::{came_as_installer, has_hub, has_packages, install_app, keep_entry, newer_app, take_away};
+pub use app::{came_as_installer, has_hub, has_packages, install_app, is_installed, keep_entry, newer_app, take_away};
 pub use hub::{Done, Place, Stage, has_hub_for_here, has_hub_for_others, set_up_hub, sleeps, wake};
-pub use ssh::{Computer, likely_computer};
+pub use ssh::{Computer, host, likely_computer};
 
 /// For programs without a black window of their own.
 #[cfg(windows)]
