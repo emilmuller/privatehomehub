@@ -188,7 +188,7 @@ fn modes(device: &Device) -> Option<AnyElement> {
     let options = names.into_iter().map(Picked::from).collect();
     let label = match device.kind {
         DeviceKind::Media => "Source",
-        DeviceKind::Setting => "Position",
+        DeviceKind::Setting => "Option",
         _ => "Mode",
     };
     let choice = Choice::new("mode", options, now).label(label).placeholder("Choose").width(px(296.)).on_pick(pick);
