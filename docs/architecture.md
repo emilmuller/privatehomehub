@@ -63,7 +63,7 @@ flowchart LR
     mail --> papers
     mail --> index
     mail --> notice
-    desktop --> papersui[hub-papers-ui]
+    chatui --> papersui[hub-papers-ui]
     desktop --> mailui[hub-mail-ui]
     mailui --> papersui
     mailui --> accountsui[hub-accounts-ui]
@@ -238,7 +238,7 @@ flowchart LR
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
-| `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
+| `hub-papers-ui` | What came out of a letter, with the buttons to decide, for every page that shows one. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
@@ -608,16 +608,20 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 **Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour (`board`, and `hours` for where things go) and everything there is to look at (`matters`). The same has a window of its own. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
 
-## Paperwork
+## Letters
 
-Somebody hands in photos, a file or an email, and `hub-papers` proposes events, reminders and chores. Nothing is added before that person says yes, and everything that was added can be taken back.
+Somebody gives the assistant a letter: photos, a file, an email or pasted text. `hub-papers` reads it and proposes events, reminders and chores. Nothing is added before that person says yes, and everything that was added can be taken back.
 
 - `letter` makes pictures and text out of files, because not every model reads PDFs: photos, PDFs page by page, Word files, saved emails with what is attached to them.
 - `form` is the only tool the model gets. A letter comes from a stranger and may try to give orders, and a form with mistakes in it is the worst that can come of it.
 - `settle` works out which day is meant. The model copies "Thursday 14 January" or "week 8", and code finds the year and notices a weekday that does not fit. `pay` does the same for account numbers and KIDs, which have a check digit. What does not add up is shown as a doubt next to the proposal.
 - `understand` puts this together, and an invoice becomes a reminder with its amount. Nothing is paid.
 
-The originals are ordinary files in a private folder, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
+**Where people see it.** There is no page for letters. The assistant has the tool `read_letter`, which hands the files over and hears what came out, and the result of that call names the paper. The app shows it in that place with `hub_papers_ui::Suggestions`: a card for each proposal, to add, change or dismiss. A press goes to the hub and never to the model, and the AI has no action to accept a proposal. Mail shows the same view above a conversation. `Paper::place` says where that is, so that a notice about a letter leads there.
+
+**Files in a message** are `Content::File`: the app uploads them to the private folder “Paperwork” first, and the message only names them. Pictures are in the message itself, and `read_letter` keeps them, and pasted text, in the same folder. So there is always an original to find in Files and through the search.
+
+The originals are ordinary files, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
 
@@ -637,7 +641,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, and there is no "always" for it.
 
-**What else it does.** A conversation can be handed to the [paperwork](#paperwork), which proposes events and reminders. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 

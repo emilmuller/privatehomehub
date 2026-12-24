@@ -1,20 +1,27 @@
 //! Where people write to the AI.
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image, Pixels,
-    Role, SharedString, Subscription, Window, div, img, px, white,
+    Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Pixels, Role,
+    SharedString, Subscription, Window, div, img, px, white,
 };
-use hub_app::{DraggedFiles, Offer, ask_files, ask_folder, half_written, keep_half_written};
-use hub_client::protocol::ai::{Computer, Content, Freedom};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, go_on_with, menu, smooth, well};
+use hub_app::{Account, DraggedFiles, ask_files, ask_folder, failure, half_written, keep_half_written, online};
+use hub_client::protocol::{
+    FileKind,
+    ai::{Computer, Content, Freedom},
+};
+use hub_ui::{
+    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, menu, progress_ring, smooth, well,
+};
+
+use uuid::Uuid;
 
 use crate::{
+    attached::{self, Attached, AttachedFile, Found},
     hands::{self, Hands, name},
     look,
     motion::quick,
@@ -23,7 +30,11 @@ use crate::{
 
 pub struct Composer {
     text: gpui_kit::Entity<TextareaState>,
-    pictures: Vec<Arc<Image>>,
+    /// What goes along with the words, in the order it came.
+    attached: Vec<Attached>,
+    /// Somebody pressed Send while a file was still being uploaded.
+    sends_when_ready: bool,
+    trouble: Option<SharedString>,
     /// The AI is busy, so the button stops it as long as nothing is written.
     pub is_working: bool,
     /// The AI asked something, and what is written here is the answer.
@@ -51,8 +62,6 @@ impl EventEmitter<Said> for Composer {}
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(25.);
-/// What the largest models accept. Pictures beyond that would be refused after a long wait.
-const LARGEST_PICTURE: usize = 5_000_000;
 
 impl Composer {
     pub fn new(is_workshop: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -75,7 +84,9 @@ impl Composer {
         });
         Self {
             text,
-            pictures: Vec::new(),
+            attached: Vec::new(),
+            sends_when_ready: false,
+            trouble: None,
             is_working: false,
             is_answering: false,
             computer: None,
@@ -91,33 +102,47 @@ impl Composer {
     }
 
     fn is_empty(&self, cx: &Context<Self>) -> bool {
-        self.pictures.is_empty() && self.text.read(cx).value().trim().is_empty()
+        self.attached.is_empty() && self.text.read(cx).value().trim().is_empty()
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_empty(cx) {
             return;
         }
+        if !self.attached.iter().all(Attached::is_ready) {
+            self.sends_when_ready = true;
+            return cx.notify();
+        }
+        self.sends_when_ready = false;
+        self.trouble = None;
         let words = self.text.read(cx).value().trim().to_owned();
-        let pictures = std::mem::take(&mut self.pictures).into_iter().map(|picture| Content::Image {
-            media_type: picture.format.mime_type().into(),
-            data: STANDARD.encode(&picture.bytes),
-        });
+        let attached = std::mem::take(&mut self.attached);
+        let attached: Vec<_> = attached.iter().filter_map(Attached::content).collect();
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
-        cx.emit(Said::Send(pictures.chain(words).collect()));
+        cx.emit(Said::Send(attached.into_iter().chain(words).collect()));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
         keep_half_written(self.waits_at, "", cx);
         cx.notify();
     }
 
-    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+    fn paste(&mut self, item: &ClipboardItem, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut found = false;
         for entry in item.entries() {
-            if let ClipboardEntry::Image(image) = entry
-                && image.bytes.len() <= LARGEST_PICTURE
-            {
-                self.pictures.push(Arc::new(image.clone()));
-                found = true;
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    match attached::pasted(image) {
+                        Some(Found::Picture(picture)) => self.attached.push(Attached::Picture(picture)),
+                        Some(Found::File(path)) => self.upload(path, window, cx),
+                        None => continue,
+                    }
+                    found = true;
+                }
+                ClipboardEntry::ExternalPaths(paths) if paths.paths().iter().any(|path| path.is_file()) => {
+                    self.add_files(paths.paths().to_vec(), window, cx);
+                    // The other entries are the same in another form.
+                    return true;
+                }
+                _ => {}
             }
         }
         if found {
@@ -126,31 +151,118 @@ impl Composer {
         found
     }
 
-    fn choose_pictures(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let offer = Offer("Pictures", &["jpg", "jpeg", "png", "gif", "webp"]);
-        let chosen = ask_files("Show pictures", Some(offer), window);
-        cx.spawn(async move |this, cx| {
+    fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = ask_files("Add photos and files", None, window);
+        cx.spawn_in(window, async move |this, cx| {
             let paths = chosen.await;
-            let _ = this.update(cx, |this, cx| this.add_pictures(paths, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.add_files(paths, window, cx));
         })
         .detach();
     }
 
-    fn add_pictures(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let read = cx.background_executor().spawn(async move {
-                let read = paths.into_iter().filter_map(|path| {
-                    let kind = path.extension()?.to_str()?.to_lowercase();
-                    let kind = if kind == "jpg" { "jpeg".to_owned() } else { kind };
-                    let format = gpui_kit::ImageFormat::from_mime_type(&format!("image/{kind}"))?;
-                    let bytes = std::fs::read(path).ok().filter(|bytes| bytes.len() <= LARGEST_PICTURE)?;
-                    Some(Arc::new(Image::from_bytes(format, bytes)))
-                });
-                read.collect::<Vec<_>>()
+    /// Pictures are for the AI to look at right away. Everything else is uploaded, and it reads that when it has to.
+    fn add_files(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        self.trouble = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let found = cx.background_executor().spawn(async move { attached::read(paths) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for one in found {
+                    match one {
+                        Found::Picture(picture) => this.attached.push(Attached::Picture(picture)),
+                        Found::File(path) => this.upload(path, window, cx),
+                    }
+                }
+                cx.notify();
             });
-            let pictures = read.await;
-            let _ = this.update(cx, |this, cx| {
-                this.pictures.extend(pictures);
+        })
+        .detach();
+    }
+
+    fn upload(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let file = AttachedFile::on_its_way(&path);
+        let (key, name) = (file.key, file.name.clone());
+        self.attached.push(Attached::File(file));
+        let answer = online(cx, attached::upload(Account::session(cx), path));
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            this.update_in(cx, |this, window, cx| {
+                let place = this.place_of(key);
+                match (answer, place) {
+                    (Ok(id), Some(place)) => {
+                        if let Attached::File(file) = &mut this.attached[place] {
+                            file.id = Some(id);
+                        }
+                        if this.sends_when_ready {
+                            this.send(window, cx);
+                        }
+                    }
+                    // Taken out while it was on its way.
+                    (Ok(id), None) => throw_away(id, cx),
+                    (Err(error), place) => {
+                        if let Some(place) = place {
+                            this.attached.remove(place);
+                        }
+                        // Nothing goes out without what was meant to go along.
+                        this.sends_when_ready = false;
+                        let why = failure(&error, cx);
+                        this.trouble = Some(format!("Couldn't upload {name}. {why}").into());
+                    }
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn place_of(&self, key: Uuid) -> Option<usize> {
+        self.attached.iter().position(|one| matches!(one, Attached::File(file) if file.key == key))
+    }
+
+    fn remove(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Attached::File(AttachedFile { id: Some(id), was_there: false, .. }) = self.attached.remove(index) {
+            throw_away(id, cx);
+        }
+        if self.attached.is_empty() {
+            self.sends_when_ready = false;
+        }
+        cx.notify();
+    }
+
+    /// What is among the files of the hub already does not have to be uploaded again.
+    fn add_known(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, ids) = (Account::session(cx), files.ids.clone());
+        let answer = online(cx, async move {
+            let mut known = Vec::new();
+            for id in ids.iter() {
+                known.push(session.details(*id).await?.file);
+            }
+            Ok::<_, hub_client::Error>(known)
+        });
+        let dragged = files.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let known = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let known = match known {
+                    Ok(known) => known,
+                    Err(error) => {
+                        this.trouble = Some(failure(&error, cx));
+                        return cx.notify();
+                    }
+                };
+                let known = known.into_iter().filter(|file| file.kind != FileKind::Folder);
+                let (pictures, files): (Vec<_>, Vec<_>) =
+                    known.partition(|file| attached::is_picture(&file.name, file.size));
+                this.attached
+                    .extend(files.into_iter().map(|file| Attached::File(AttachedFile::known(file.id, file.name))));
+                if !pictures.is_empty() {
+                    let ids: Vec<_> = pictures.iter().map(|picture| picture.id).collect();
+                    let brought = dragged.only(ids).bring(cx);
+                    cx.spawn_in(window, async move |this, cx| {
+                        let Ok(paths) = brought.await else { return };
+                        let _ = this.update_in(cx, |this, window, cx| this.add_files(paths, window, cx));
+                    })
+                    .detach();
+                }
                 cx.notify();
             });
         })
@@ -167,25 +279,23 @@ impl Composer {
         .detach();
     }
 
-    /// Folders are for the AI to work in, and pictures to look at.
-    pub fn drop_in(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+    /// Folders are for the AI to work in, and everything else goes along with the message.
+    pub fn drop_in(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         match paths.iter().find(|path| path.is_dir()) {
             Some(folder) => cx.emit(Said::WorkIn(Some(folder.clone()))),
-            None => self.add_pictures(paths.to_vec(), cx),
+            None => self.add_files(paths.to_vec(), window, cx),
         }
     }
 
-    /// What can go along with the words: pictures, or a folder on this computer to work in.
+    /// What can go along with the words: photos and files, or a folder on this computer to work in.
     fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.is_workshop {
-            let add = Button::icon_only("more", Icon::Attach, "Add pictures");
-            return add
-                .on_click(cx.listener(|this, _, window, cx| this.choose_pictures(window, cx)))
-                .into_any_element();
+            let add = Button::icon_only("more", Icon::Attach, "Add photos and files");
+            return add.on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))).into_any_element();
         }
         let known = Hands::of_the_ai(cx).read(cx).folders.mine();
         let known: Vec<_> = known.into_iter().take(5).map(|chosen| chosen.folder).collect();
-        let mut options = vec![Picked::from("Add pictures").icon(Icon::Attach)];
+        let mut options = vec![Picked::from("Add photos and files").icon(Icon::Attach)];
         let work = "Work in a folder";
         options.extend(known.iter().enumerate().map(|(place, folder)| {
             let folder = folder.to_string_lossy().into_owned();
@@ -198,10 +308,10 @@ impl Composer {
             false => Picked::from("Choose another folder").icon(Icon::Add),
         });
         let this = cx.weak_entity();
-        let trigger = Button::icon_only("more", Icon::Add, "Add pictures or a folder");
+        let trigger = Button::icon_only("more", Icon::Add, "Add photos, files or a folder");
         menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| match index.checked_sub(1).map(|index| known.get(index)) {
-                None => this.choose_pictures(window, cx),
+                None => this.choose_files(window, cx),
                 Some(Some(folder)) => cx.emit(Said::WorkIn(Some(folder.clone()))),
                 Some(None) => this.choose_folder(window, cx),
             });
@@ -212,6 +322,67 @@ impl Composer {
             });
         })
         .into_any_element()
+    }
+
+    /// Something that goes along, with a button that takes it out again.
+    fn attachment(&self, index: usize, one: &Attached, cx: &Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let remove = |name: &'static str| {
+            div()
+                .id(("remove", index))
+                .role(Role::Button)
+                .aria_label(name)
+                .flex_none()
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove(index, cx);
+                }))
+                .child(Icon::Close.size(px(12.)))
+        };
+        match one {
+            Attached::Picture(picture) => div()
+                .relative()
+                .size(px(72.))
+                .rounded(px(12.))
+                .overflow_hidden()
+                .child(img(picture.clone()).size_full().object_fit(gpui_kit::ObjectFit::Cover).rounded(px(12.)))
+                .child(
+                    remove("Remove picture")
+                        .absolute()
+                        .top(px(4.))
+                        .right(px(4.))
+                        .bg(gpui_kit::black().opacity(0.6))
+                        .text_color(white()),
+                )
+                .into_any_element(),
+            Attached::File(file) => {
+                let front = match file.id {
+                    Some(_) => FileIcon::of(&file.name).size(px(20.)).into_any_element(),
+                    None => progress_ring(("uploading", index), px(18.), cx).into_any_element(),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .h(px(40.))
+                    .max_w(px(280.))
+                    .pl(px(12.))
+                    .pr(px(9.))
+                    .rounded(px(12.))
+                    .bg(c.subtle_hover)
+                    .child(div().flex_none().child(front))
+                    .child(div().min_w_0().truncate().text_body(&style).child(file.name.clone()))
+                    .child(remove("Remove file").text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)))
+                    .into_any_element()
+            }
+        }
     }
 
     /// Says where the AI works, for as long as it may.
@@ -328,6 +499,17 @@ impl Composer {
     }
 }
 
+/// Somebody took it out of the message again.
+fn throw_away(file: Uuid, cx: &mut gpui_kit::App) {
+    let session = Account::session(cx);
+    let answer = online(cx, async move { session.move_to_trash(file).await });
+    cx.spawn(async move |_| {
+        // Then it stays among the files, where people can delete it themselves.
+        let _ = answer.await;
+    })
+    .detach();
+}
+
 /// How freely the AI may work in a folder.
 const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
     (Freedom::Look, Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
@@ -365,37 +547,8 @@ impl Render for Composer {
             self.text.update(cx, |text, cx| text.set_placeholder(hint, window, cx));
         }
 
-        let pictures = self.pictures.iter().enumerate().map(|(index, picture)| {
-            div()
-                .relative()
-                .size(px(72.))
-                .rounded(px(12.))
-                .overflow_hidden()
-                .child(img(picture.clone()).size_full().object_fit(gpui_kit::ObjectFit::Cover).rounded(px(12.)))
-                .child(
-                    div()
-                        .id(("remove", index))
-                        .role(Role::Button)
-                        .aria_label("Remove picture")
-                        .absolute()
-                        .top(px(4.))
-                        .right(px(4.))
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(gpui_kit::black().opacity(0.6))
-                        .text_color(white())
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.pictures.remove(index);
-                            cx.notify();
-                        }))
-                        .child(Icon::Close.size(px(12.))),
-                )
-        });
-        let pictures: Vec<_> = pictures.collect();
+        let attached: Vec<_> =
+            self.attached.iter().enumerate().map(|(index, one)| self.attachment(index, one, cx)).collect();
         let more = self.more_menu(cx);
         let place = self.computer.as_ref().map(|computer| {
             div()
@@ -408,13 +561,17 @@ impl Render for Composer {
                 .child(self.place(computer, cx))
                 .child(self.freedom(computer, cx))
         });
+        let trouble = self
+            .trouble
+            .clone()
+            .map(|words| div().px(px(12.)).pt(px(4.)).text_caption(&style).text_color(c.critical).child(words));
         let dropped = c.selected;
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
             .appearance(false)
             .bordered(false)
             .aria_label("Message")
-            .on_paste(move |item, _, cx| this.update(cx, |this, cx| this.paste(item, cx)).unwrap_or(false))
+            .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
             .text_size(look::text_size(&style))
@@ -434,23 +591,16 @@ impl Render for Composer {
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus(window, cx)))
             .drag_over::<ExternalPaths>(move |this, _, _, _| this.bg(dropped))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.drop_in(paths.paths(), cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.drop_in(paths.paths(), window, cx)))
             .drag_over::<DraggedFiles>(move |this, _, _, _| this.bg(dropped))
-            .on_drop(cx.listener(|_, files: &DraggedFiles, _, cx| {
-                let brought = files.bring(cx);
-                cx.spawn(async move |this, cx| {
-                    let Ok(paths) = brought.await else { return };
-                    let _ = this.update(cx, |this, cx| this.drop_in(&paths, cx));
-                })
-                .detach();
-            }))
+            .on_drop(cx.listener(|this, files: &DraggedFiles, window, cx| this.add_known(files, window, cx)))
             .child(smooth("place").in_gap(px(10.)).children(place))
             .child(
-                smooth("pictures").in_gap(px(10.)).children(
-                    (!pictures.is_empty())
-                        .then(|| div().flex().flex_wrap().gap(px(8.)).pt(px(7.)).px(px(7.)).children(pictures)),
-                ),
+                smooth("attached").in_gap(px(10.)).children((!attached.is_empty()).then(|| {
+                    div().flex().flex_wrap().items_end().gap(px(8.)).pt(px(7.)).px(px(7.)).children(attached)
+                })),
             )
+            .child(smooth("trouble").in_gap(px(10.)).children(trouble))
             .child(
                 div()
                     .flex()

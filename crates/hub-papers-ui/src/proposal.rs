@@ -11,12 +11,12 @@ use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::page::Paperwork;
+use crate::suggestions::Suggestions;
 
-impl Paperwork {
-    pub fn proposal(&self, paper: Uuid, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
+impl Suggestions {
+    pub fn proposal(&self, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         match proposal.state {
-            ProposalState::Waiting => self.waiting(paper, proposal, is_only, cx),
+            ProposalState::Waiting => self.waiting(proposal, is_only, cx),
             ProposalState::Added { .. } => {
                 let words = match &proposal.what {
                     Suggested::Event(details) | Suggested::Reminder(details) => {
@@ -25,13 +25,13 @@ impl Paperwork {
                     }
                     Suggested::Chore(_) => "Added to chores".into(),
                 };
-                self.decided(paper, proposal, Icon::Success, words, "Undo", cx)
+                self.decided(proposal, Icon::Success, words, "Undo", cx)
             }
-            ProposalState::Dismissed => self.decided(paper, proposal, Icon::Close, "Skipped".into(), "Restore", cx),
+            ProposalState::Dismissed => self.decided(proposal, Icon::Close, "Skipped".into(), "Restore", cx),
         }
     }
 
-    fn waiting(&self, paper: Uuid, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn waiting(&self, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = proposal.id;
@@ -41,7 +41,7 @@ impl Paperwork {
         let add = Button::new(button("add"), "Add")
             .when(is_only, Button::primary)
             .busy(is_busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.accept(paper, &[id], cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.accept(&[id], cx)));
 
         if let Some(edit) = edit {
             let fields = edit.draw(&self.calendars, cx).into_any_element();
@@ -59,7 +59,7 @@ impl Paperwork {
         }));
         let leave_out = Button::icon_only(button("leave-out"), Icon::Close, "Skip")
             .disabled(is_busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.dismiss(paper, id, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)));
         let remark = |icon: Icon, color, words: String| {
             div()
                 .flex()
@@ -100,7 +100,6 @@ impl Paperwork {
     /// One line for what somebody has decided about.
     fn decided(
         &self,
-        paper: Uuid,
         proposal: &Proposal,
         icon: Icon,
         words: String,
@@ -128,7 +127,7 @@ impl Paperwork {
                 Button::new(SharedString::from(format!("back-{id}")), back)
                     .kind(Kind::Subtle)
                     .busy(self.busy.contains(&id))
-                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(paper, id, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx))),
             )
             .into_any_element()
     }

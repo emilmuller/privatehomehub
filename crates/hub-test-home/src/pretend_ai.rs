@@ -299,6 +299,13 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
     }
+    let given = messages.iter().rfind(is_person).and_then(letters::given);
+    if let Some(input) = given {
+        return match turn {
+            0 => Say { calls: vec![("read_letter", input)], ..Say::default() },
+            _ => Say { text: letters::about(&messages.last().map(text).unwrap_or_default()), ..Say::default() },
+        };
+    }
     if about("nobody is waiting for you now") {
         return Say { text: "There is nothing to change.", ..Say::default() };
     }
@@ -313,6 +320,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
+            () if about("engineer-visit") => "Engineer visit from FibreNet",
+            () if about("football-season") => "Football in spring",
+            () if about("oliver") => "Oliver's birthday party",
             () if about("can you do") => "What the assistant can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => workshop::title(&question),

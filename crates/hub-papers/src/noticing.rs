@@ -15,6 +15,9 @@ use crate::{Papers, Reader};
 /// More than this are one pile.
 const MOST: usize = 3;
 
+/// What the assistant is asked for a pile.
+const REVIEW: &str = "Show me the letters that still have something to add";
+
 /// What the button adds, and what takes that back.
 #[derive(Debug, Serialize, Deserialize)]
 struct Deed {
@@ -66,7 +69,8 @@ fn notice(paper: &Paper, asked: &Asked) -> Notice {
         people: vec![],
         private: true,
         about: Some(Thing::new(ThingKind::Paper, paper.id)),
-        opens: None,
+        // Where the person sees what would be added. What has no such place is at least there to read.
+        opens: paper.place.clone().or_else(|| Some(Thing::new(ThingKind::File, paper.originals.first()?.file))),
         presses: if is_read && open.iter().all(is_sure) { vec![add] } else { vec![] },
     }
 }
@@ -82,7 +86,9 @@ fn notices(papers: &[Paper], asked: &Asked) -> Vec<Notice> {
         kind: "waits".into(),
         title: format!("{} documents to review", later.len()),
         text: later.iter().take(MOST).map(|notice| notice.title.as_str()).collect::<Vec<_>>().join(", "),
-        presses: vec![],
+        about: None,
+        opens: None,
+        presses: vec![Press { label: "Review".into(), does: Does::Ask(REVIEW.into()) }],
         ..first.clone()
     });
     soon.into_iter().chain(pile).collect()
@@ -158,6 +164,7 @@ mod tests {
                 already: None,
                 state: ProposalState::Waiting,
             }],
+            place: None,
         }
     }
 

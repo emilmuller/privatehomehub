@@ -79,7 +79,7 @@ One thing has one name, everywhere.
 | Couldn't load / save / send ... | could not be loaded, did not make it |
 | Loading, Sending, Uploading ... | On its way |
 
-Pages and settings are called: Home, Assistant, Workshop, Calendar, Messages, Mail, Photos, Files, Paperwork, Posts, People, Map, Weather, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Startup and lock, Files in Explorer, Remote access, Backups, Restore points and Updates.
+Pages and settings are called: Home, Assistant, Workshop, Calendar, Messages, Mail, Photos, Files, Posts, People, Map, Weather, Smart home and Other homes; under Settings the groups You, This computer, AI and Your hub, with Appearance, Startup and lock, Files in Explorer, Remote access, Backups, Restore points and Updates.
 
 ## The assistant
 

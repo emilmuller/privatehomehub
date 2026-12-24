@@ -19,7 +19,6 @@ static PLACES: &[Section] = &[
     hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
-    hub_papers_ui::PAPERWORK,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
     hub_chat_ui::WORKSHOP,

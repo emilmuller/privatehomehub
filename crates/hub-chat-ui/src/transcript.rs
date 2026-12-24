@@ -35,6 +35,7 @@ use hub_client::{
     },
 };
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
+use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Light, Notice, StyledText, Tone, dialog_content, open_beside, paper, smooth,
 };
@@ -107,6 +108,8 @@ pub struct Transcript {
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
+    /// The letters that were in view, by the calls that read them.
+    letters: HashMap<SharedString, Entity<Suggestions>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
@@ -304,6 +307,7 @@ impl Transcript {
             folder: None,
             writings: Writings::default(),
             pieces: HashMap::new(),
+            letters: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -695,6 +699,10 @@ impl Transcript {
                 }
                 None => div().into_any_element(),
             },
+            Row::Letter { call, paper } => {
+                let letter = self.letter(call, paper, cx);
+                div().w_full().max_w(px(WIDTH)).py(px(6.)).child(letter).into_any_element()
+            }
             Row::Foot { number, turn } => self.foot(index, number, &turn, time, window, cx),
             Row::Built(built) => screen_card(index, built, cx).into_any_element(),
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
@@ -774,6 +782,25 @@ impl Transcript {
         .detach();
         self.pieces.insert(shown.call.clone(), piece.clone());
         Some(piece)
+    }
+
+    /// What the hub would add because of a letter. It is loaded when it comes into view for the first time, and is always
+    /// as it is now.
+    fn letter(&mut self, call: SharedString, paper: Uuid, cx: &mut Context<Self>) -> Entity<Suggestions> {
+        if let Some(letter) = self.letters.get(&call) {
+            return letter.clone();
+        }
+        let letter = Suggestions::new(paper, cx);
+        let of = call.clone();
+        cx.observe(&letter, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Letter { call, .. } if *call == of);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        self.letters.insert(call, letter.clone());
+        letter
     }
 
     /// What the AI did to files, with the way back.
@@ -1460,6 +1487,35 @@ pub fn said_bubble(
         1 => Some("1 picture".to_owned()),
         count => Some(format!("{count} pictures")),
     };
+    let files = said.files.iter().enumerate().map(|(index, (file, name))| {
+        let key = format!("photos:{file}");
+        div()
+            .id(SharedString::from(format!("file-{id}-{index}")))
+            .role(gpui_kit::Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(6.))
+            .rounded(px(10.))
+            .bg(ink.opacity(0.12))
+            .hover(|this| this.bg(ink.opacity(0.2)))
+            .cursor_pointer()
+            .text_body(&style)
+            .text_color(ink)
+            .child(Icon::File.size(px(16.)).flex_none())
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .on_click(move |_, _, cx| {
+                if let Some(thing) = hub_app::thing(&key, cx) {
+                    hub_app::show(thing, cx);
+                }
+            })
+    });
+    let files = (!said.files.is_empty()).then(|| {
+        let below = !said.text.is_empty();
+        div().flex().flex_col().items_start().gap(px(4.)).when(below, |this| this.pb(px(7.))).children(files)
+    });
     div()
         .relative()
         .min_w_0()
@@ -1481,6 +1537,7 @@ pub fn said_bubble(
                         .child(Icon::Attach.size(px(14.)))
                         .child(words)
                 }))
+                .children(files)
                 .children(words),
         )
 }
@@ -1488,7 +1545,7 @@ pub fn said_bubble(
 /// How somebody's own words look in the list of chats.
 pub fn you(said: &Said) -> SharedString {
     match said.text.trim() {
-        "" => "You: Picture".into(),
+        "" => format!("You: {}", said.files.first().map_or("Picture", |(_, name)| name)).into(),
         text => format!("You: {}", beginning(text)).into(),
     }
 }

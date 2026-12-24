@@ -31,7 +31,8 @@ use hub_home::{Home, HomeError, PrivateHomes};
 use hub_protocol::{
     ChangeFile, Destination, FileKind, NewFolder, Space,
     calendar::{Audience, DeleteEvent, EditEvent, EventDetails, Scope},
-    papers::{Accept, NewChore, Original, Page, Paper, Proposal, ProposalState, Suggested},
+    notices::Thing,
+    papers::{Accept, NewChore, Original, Page, Paper, PaperState, Proposal, ProposalState, Suggested},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use sqlx::Connection;
@@ -149,7 +150,9 @@ impl Papers {
         Ok(Destination { space, parent: Some(parent) })
     }
 
-    pub async fn hand_in(&self, reader: Reader, files: &[Uuid]) -> Result<Paper> {
+    /// Has files that belong together read. Handing in the same ones again only brings the paper to another `place`, with
+    /// everything that was decided about it.
+    pub async fn hand_in(&self, reader: Reader, files: &[Uuid], place: Option<Thing>) -> Result<Paper> {
         if files.is_empty() || files.len() > MOST_FILES {
             return Err(PapersError::Invalid(format!("A document can have up to {MOST_FILES} files")));
         }
@@ -171,7 +174,19 @@ impl Papers {
         }
         // What is in a letter is what somebody else says.
         self.0.files.come_from_outside(&me, files).await?;
-        let id = self.store(reader).await?.add(&title, files).await?;
+        let store = self.store(reader).await?;
+        if let Some(known) = store.made_of(files).await? {
+            if let Some(place) = place {
+                store.move_to(known, &place).await?;
+            }
+            let paper = self.paper(reader, known).await?;
+            return if matches!(paper.state, PaperState::Failed { .. }) {
+                self.read_again(reader, known).await
+            } else {
+                Ok(paper)
+            };
+        }
+        let id = store.add(&title, files, place.as_ref()).await?;
         self.do_later(Job::Read(reader, id));
         self.paper(reader, id).await
     }
@@ -331,6 +346,7 @@ impl Papers {
                 title: row.title,
                 sender: row.sender,
                 summary: row.summary,
+                place: row.place.map(|place| place.0),
             });
         }
         Ok(papers)

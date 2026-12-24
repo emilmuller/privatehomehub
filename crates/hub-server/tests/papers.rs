@@ -16,8 +16,12 @@ use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode, Space,
-        ai::{AiModel, AiProtocol, AiProvider, AiSettings},
+        ai::{
+            AiModel, AiProtocol, AiProvider, AiSettings, Content, ConversationState, EntryBody, NewConversation,
+            NewMessage,
+        },
         calendar::Audience,
+        notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
     },
 };
@@ -58,17 +62,52 @@ async fn reader(owner: &Session, form: Value) -> Seen {
     seen
 }
 
-async fn answer(
-    State((form, seen)): State<(Value, Seen)>,
-    Json(request): Json<Value>,
-) -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
+async fn answer(State((form, seen)): State<(Value, Seen)>, Json(request): Json<Value>) -> Sse<Events> {
+    let (name, arguments) = match for_the_assistant(&request) {
+        None => ("sort_letter", form),
+        Some(None) => return say("The trip is on 14 January."),
+        Some(Some(input)) => ("read_letter", input),
+    };
     seen.lock().await.push(request);
-    let function = json!({ "name": "sort_letter", "arguments": form.to_string() });
-    let events = [
+    let function = json!({ "name": name, "arguments": arguments.to_string() });
+    stream([
         json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_1", "function": function }] } }] }),
         json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
-    ];
+    ])
+}
+
+type Events = futures::stream::Iter<std::array::IntoIter<Result<Event, Infallible>, 2>>;
+
+fn stream(events: [Value; 2]) -> Sse<Events> {
     Sse::new(futures::stream::iter(events.map(|event| Ok(Event::default().data(event.to_string())))))
+}
+
+fn say(text: &str) -> Sse<Events> {
+    let events = [
+        json!({ "choices": [{ "delta": { "content": text } }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
+    ];
+    stream(events)
+}
+
+/// What the assistant does, in contrast to the model that sorts letters: it reads whatever came with a message, and then
+/// says something about it.
+fn for_the_assistant(request: &Value) -> Option<Option<Value>> {
+    let tools = request["tools"].as_array().map(Vec::as_slice).unwrap_or_default();
+    if tools.iter().any(|tool| tool["function"]["name"] == "sort_letter") {
+        return None;
+    }
+    let last = request["messages"].as_array()?.last()?;
+    if last["role"] != "user" || !tools.iter().any(|tool| tool["function"]["name"] == "read_letter") {
+        return Some(None);
+    }
+    let words = last.to_string();
+    let file = words.split_once("[Attached: ").and_then(|(_, file)| file.split_once(", id "));
+    Some(Some(match file {
+        Some((_, id)) => json!({ "files": [id[..36]] }),
+        None if words.contains("image_url") => json!({ "pictures": [1] }),
+        None => json!({ "text": true }),
+    }))
 }
 
 fn trip_and_bill() -> Value {
@@ -255,5 +294,79 @@ async fn what_cannot_be_read_says_why_and_can_be_tried_again() {
     let hub = hub.restart().await;
     assert_eq!(once_read(&emil, last.id).await.state, PaperState::Read);
     assert_eq!(emil.papers().await.unwrap().len(), 3);
+    hub.running.stop().await.unwrap();
+}
+
+/// Says this to the assistant in a conversation of its own, and returns that, what it heard about the letter, and which
+/// one is in the conversation then.
+async fn give(session: &Session, content: Vec<Content>) -> (Uuid, String, Option<Uuid>) {
+    let ai = session.ai();
+    let talk = ai.start(&NewConversation::default()).await.unwrap().id;
+    ai.send(talk, &NewMessage { content, ..NewMessage::default() }).await.unwrap();
+    for _ in 0..300 {
+        let details = ai.conversation(talk).await.unwrap();
+        let heard = details.entries.iter().find_map(|entry| match &entry.body {
+            EntryBody::Result { paper, output, .. } => Some((output.clone(), *paper)),
+            _ => None,
+        });
+        if let Some((output, paper)) = heard.filter(|_| details.conversation.state == ConversationState::Idle) {
+            return (talk, output, paper);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no letter: {:#?}", ai.conversation(talk).await.unwrap());
+}
+
+#[tokio::test]
+async fn the_assistant_reads_what_comes_with_a_message_and_people_decide_there() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let seen = reader(&emil, trip_and_bill()).await;
+
+    // An email that was dropped into the message.
+    let place = emil.papers_place().await.unwrap();
+    let device = tempfile::tempdir().unwrap();
+    let path = device.path().join("tur.eml");
+    std::fs::write(&path, "From: skole@example.com\r\nSubject: Tur\r\n\r\nTorsdag skal vi på tur.").unwrap();
+    let file = emil.upload(&path, place.space, place.parent, |_| {}).await.unwrap();
+    let attached = Content::File { id: file.id, name: file.name.clone() };
+    let (talk, heard, paper) = give(&emil, vec![attached.clone()]).await;
+    assert!(heard.contains("Nothing is added before they press Add"), "{heard}");
+    let paper = emil.paper(paper.unwrap()).await.unwrap();
+    assert_eq!(paper.originals[0].file, file.id);
+    assert_eq!(paper.place, Some(Thing::new(ThingKind::Chat, talk)));
+    assert!(paper.waits(), "the assistant adds nothing by itself");
+    assert!(emil.search_events("museet").await.unwrap().is_empty());
+    let paper = emil.accept_proposals(paper.id, &yes(&paper)).await.unwrap();
+    assert!(!paper.waits());
+
+    // Giving it to the assistant again shows the same letter there, with what was decided.
+    let (other, heard, again) = give(&emil, vec![attached.clone()]).await;
+    assert_eq!(again, Some(paper.id));
+    assert!(heard.contains("They have decided about all of it"), "{heard}");
+    assert_eq!(emil.paper(paper.id).await.unwrap().place, Some(Thing::new(ThingKind::Chat, other)));
+
+    // Nobody else gets to it, also not with the id.
+    let (_, heard, theirs) = give(&anna, vec![attached]).await;
+    assert!(heard.contains("There is nothing with this id") && theirs.is_none(), "{heard}");
+    assert!(anna.papers().await.unwrap().is_empty());
+
+    // A picture and pasted text are kept as private files, so there is always an original.
+    let picture = include_bytes!("../../hub-papers/letters/made/birthday-party.jpg");
+    let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, picture);
+    let (_, _, photo) = give(&emil, vec![Content::Image { media_type: "image/jpeg".into(), data }]).await;
+    let photo = emil.paper(photo.unwrap()).await.unwrap();
+    let original = &photo.originals[0];
+    assert!(original.name.ends_with(".jpg") && original.space == Space::Private, "{original:?}");
+    assert!(anna.file(original.file).await.is_err());
+    let words = "Torsdag 14. januar skal vi på tur til museet.";
+    let (_, _, pasted) = give(&emil, vec![Content::Text { text: words.into() }]).await;
+    assert_eq!(emil.paper_pages(pasted.unwrap()).await.unwrap(), [Page::Text { text: words.into() }]);
+
+    // The model that reads what strangers write still has nothing but the form.
+    let sorting = seen.lock().await.clone();
+    let sorting: Vec<_> = sorting.iter().filter(|request| request.to_string().contains("sort_letter")).collect();
+    assert!(sorting.len() >= 3);
+    assert!(sorting.iter().all(|request| request["tools"].as_array().unwrap().len() == 1));
     hub.running.stop().await.unwrap();
 }

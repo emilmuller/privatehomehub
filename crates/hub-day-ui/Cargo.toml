@@ -14,7 +14,6 @@ hub-chat-ui.workspace = true
 hub-client.workspace = true
 hub-mail-ui.workspace = true
 hub-messages-ui.workspace = true
-hub-papers-ui.workspace = true
 hub-ui.workspace = true
 hub-weather-ui.workspace = true
 jiff.workspace = true

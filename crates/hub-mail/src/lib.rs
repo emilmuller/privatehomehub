@@ -33,7 +33,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts, OTHER, Part};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_files::{Files, FilesError};
@@ -44,12 +44,13 @@ use hub_live::{Live, To};
 use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Destination, NewUpload, UploadState,
+    Destination,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     mail::{
         ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailFile, MailNews, Mailbox, MailboxDetails,
         MailboxState, NewMailbox, Party, Thread, Threads,
     },
+    notices::{Thing, ThingKind},
     papers::Paper,
 };
 use serde::{Deserialize, Serialize};
@@ -549,26 +550,7 @@ impl Mail {
         let files = &self.0.setup.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
         let me = if is_mine { me } else { me.handing_on() };
-        let new = NewUpload {
-            space: to.space,
-            parent: to.parent,
-            name,
-            mime,
-            size: content.len() as u64,
-            content: hub_protocol::Bytes(blake3::hash(&content).as_bytes().to_vec()),
-            modified_at: None,
-            replaces: None,
-            history: None,
-        };
-        Ok(match files.begin_upload(&me, new).await? {
-            UploadState::Send { upload, offset } => {
-                let rest = Bytes::from(content).slice(offset as usize..);
-                files.receive(&me, upload, offset, stream::iter([Ok::<_, std::io::Error>(rest)])).await?;
-                files.finish_upload(&me, upload).await?
-            }
-            UploadState::Done(file) => *file,
-            UploadState::Deleted => return Err(MailError::NotFound),
-        })
+        Ok(files.add(&me, to, name, mime, content).await?)
     }
 
     /// The content of a file of the hub.
@@ -608,7 +590,8 @@ impl Mail {
         let name = if name.trim().is_empty() { "Mail" } else { name.trim() };
         let file =
             self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to, mail.is_mine).await?;
-        let paper = papers.hand_in(reader_of_papers(reader), &[file.id]).await?;
+        let paper =
+            papers.hand_in(reader_of_papers(reader), &[file.id], Some(Thing::new(ThingKind::Mail, thread))).await?;
         store.remembered(thread).await?;
         self.tell(reader.user, MAIL);
         Ok(paper)
