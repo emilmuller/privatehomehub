@@ -263,7 +263,7 @@ pub enum Area {
     /// Events, lists and everything else that people keep track of.
     Plans,
     Files,
-    /// Drafts. It never sends one without being asked.
+    /// Where it is, and drafts. Without being asked it never sends one.
     Mail,
     /// To people at home.
     Messages,
@@ -702,6 +702,10 @@ pub struct Call {
     pub waits_for: Option<WaitsFor>,
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WaitsFor {
@@ -715,6 +719,9 @@ pub enum WaitsFor {
         /// What that would allow, when it is not obvious.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         always: Option<String>,
+        /// Whether [`Answer::AllowInConversation`] means more than this one time.
+        #[serde(default = "yes")]
+        can_repeat: bool,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {

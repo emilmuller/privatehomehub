@@ -2,8 +2,8 @@
 //! [`crate::autonomy`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, EventEmitter, Hsla, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::ago};
+use gpui_kit::{AnyElement, AnyView, Context, EventEmitter, Hsla, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, access_rows, failure, online, words::ago};
 use hub_client::{
     Error,
     protocol::ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, NOT_NOW, Report},
@@ -28,13 +28,22 @@ pub struct Noticed {
     /// What came of the last time somebody asked it to look.
     looked: Option<SharedString>,
     is_looking: bool,
+    /// What the sections of the app say about it, such as what it may do with mail.
+    pub(crate) access: Vec<AnyView>,
 }
 
 impl EventEmitter<ShowTopic> for Noticed {}
 
 impl Noticed {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut this = Self { ideas: Loaded::Loading, shows_all: false, opened: None, looked: None, is_looking: false };
+        let mut this = Self {
+            ideas: Loaded::Loading,
+            shows_all: false,
+            opened: None,
+            looked: None,
+            is_looking: false,
+            access: access_rows(cx),
+        };
         this.load(cx);
         let listening = Assistant::listening(cx);
         cx.subscribe(&listening, |this, _, event, cx| {

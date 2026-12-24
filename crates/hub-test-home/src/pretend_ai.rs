@@ -323,6 +323,7 @@ fn decide(messages: &[Value]) -> Say {
             () if about("boiler") => "Humming boiler",
             () if about("film") => "Living room for a film",
             () if about("loan") => "Loan payments",
+            () if about("erik") => "The boat",
             () if about("holiday") => "Train or ferry",
             () if about("warranty") => "The dishwasher's warranty",
             () if about("photos") => "Photos of us",
@@ -356,6 +357,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
+    }
+    if about("erik") {
+        return mail::tell_erik(messages.last().map(text).filter(|_| turn > 0), turn);
     }
     if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
@@ -770,7 +774,8 @@ const HELLO: &str = "I'm a test AI, so you can try the app without an account. I
                      edit\n- *What should we do this weekend?*: a plan with choices\n- *The boiler hums. What should \
                      I check?*: a diagram\n- *How is the payment of our loan worked out?*: formulas\n- *Should we \
                      take the train or the ferry on our holiday?*: helpers\n- *Show me some photos*: photos\n- *Plan \
-                     Leo's birthday*: a question for you\n- *Share my secret*: a permission request";
+                     Leo's birthday*: a question for you\n- *Tell Erik that I sell the boat*: an email\n- *Share my \
+                     secret*: a permission request";
 
 const BOILER: &str = r#"The usual causes are air in the pipes or low pressure. Check them in this order:
 

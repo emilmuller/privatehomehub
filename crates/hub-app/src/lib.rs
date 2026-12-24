@@ -66,8 +66,8 @@ pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
-    BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
-    set_badge, when_badges,
+    BRING, Badges, Create, Destination, Find, Goal, Hit, Section, access_rows, go_to, go_to_and, go_to_screen,
+    go_to_screen_called, offer_access, set_badge, when_badges,
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
