@@ -21,9 +21,11 @@ const is_over = trip => Boolean(trip.starts) && days_until(trip.ends || trip.sta
 function when({ starts, ends }) {
     if (!starts) return "";
     const [from, to] = [day(starts), day(ends || starts)];
-    const [first, ...month] = from.split(" ");
     if (from === to) return from;
-    return month.length && to.endsWith(` ${month.join(" ")}`) ? `${first}–${to}` : `${from} – ${to}`;
+    // The month and the year are only said once if they are the same.
+    const [first, month, year] = from.split(" ");
+    if (month && to.endsWith([" " + month, year].filter(Boolean).join(" "))) return `${first}–${to}`;
+    return year && to.endsWith(` ${year}`) ? `${first} ${month} – ${to}` : `${from} – ${to}`;
 }
 // The lists that another one can begin with.
 const earlier = all => all.filter(l => l.things).slice(0, 50).map(l => ({ value: l.id, label: l.name }));
@@ -115,7 +117,7 @@ function one(trip, trips, state) {
             ], act("rename", { id: trip.id }), { title: "Change the list", button: "Save" }), { icon: "edit" }),
         ),
         progress(all.length ? trip.packed / all.length : 0, {
-            label: [trip.name, when(trip)].filter(Boolean).join(", "), end: `${trip.packed} of ${all.length} packed`, color: "green",
+            label: [trip.name, when(trip)].filter(Boolean).join(", "), end: all.length ? `${trip.packed} of ${all.length} packed` : "", color: "green",
         }),
         form([
             field("name", "", { placeholder: "Add things, such as passports, sun cream" }),

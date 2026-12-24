@@ -16,24 +16,24 @@ use crate::family::Family;
 type Things = &'static [(&'static str, &'static str, bool)];
 
 const BEFORE: Things = &[
-    ("Passports, sun cream, first aid kit, playing cards", "", true),
-    ("Snorkel, sun hat", "Leo", true),
-    ("Swimsuit, e-reader", "Alice", true),
+    ("Passports, Sun cream, First aid kit, Playing cards", "", true),
+    ("Snorkel, Sun hat", "Leo", true),
+    ("Swimsuit, E-reader", "Alice", true),
 ];
 const SOON: Things = &[
-    ("Sleeping bags, board games", "", false),
+    ("Sleeping bags, Board games", "", false),
     ("Something for breakfast", "", true),
     ("Guitar", "Bob", false),
-    ("Teddy bear, wellies", "Leo", true),
+    ("Teddy bear, Wellies", "Leo", true),
 ];
 const IN_THE_CALENDAR: Things = &[
-    ("First aid kit, thermos", "", false),
+    ("First aid kit, Thermos", "", false),
     ("Playing cards", "", true),
-    ("Ski boots, goggles", "Emma", false),
-    ("Ski boots, helmet, mittens", "Leo", false),
+    ("Ski boots, Goggles", "Emma", false),
+    ("Ski boots, Helmet, Mittens", "Leo", false),
     ("Wool socks", "Alice", true),
 ];
-const ONLY_BOB: Things = &[("The present for Alice, running shoes", "", false), ("Book about sourdough", "", true)];
+const ONLY_BOB: Things = &[("The present for Alice, Running shoes", "", false), ("Book about sourdough", "", true)];
 
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let bob = &family.bob;
