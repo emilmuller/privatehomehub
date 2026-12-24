@@ -10,6 +10,7 @@
 //! The hub knows them too, because the AI chooses icons for the screens that it makes.
 
 mod draw;
+mod lead;
 mod read;
 
 use std::{
@@ -17,13 +18,15 @@ use std::{
     sync::LazyLock,
 };
 
+pub use lead::Lead;
 use read::{Icon, Icons};
 
 /// What to draw of an icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layer {
-    /// Painted in its own colors. An action has none, and is drawn in lines.
-    Colors,
+    /// Painted in its own colors, which are blue unless a theme leads with another one. An action has none, and is drawn in
+    /// lines.
+    Colors(Lead),
     /// All lines, for one color of your choice.
     Shape,
     /// The lines that take the color of the text.
@@ -101,7 +104,7 @@ mod tests {
     fn draws_every_icon_at_every_size() {
         for name in names() {
             for pixels in 8..=128 {
-                for layer in [Layer::Colors, Layer::Shape, Layer::Ink, Layer::Accent] {
+                for layer in [Layer::Colors(Lead::default()), Layer::Shape, Layer::Ink, Layer::Accent] {
                     let svg = svg(name, pixels, layer).unwrap();
                     assert!(!svg.contains("NaN") && !svg.contains("inf"), "{name} at {pixels}: {svg}");
                 }

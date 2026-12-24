@@ -10,6 +10,7 @@ use gpui_kit::{
     StyleRefinement, Styled, Subscription, UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 use hub_emoji::{Emoji, Group, Languages};
+use hub_icons::Lead;
 use jiff::tz::TimeZone;
 
 use crate::{ActiveStyle, Button, Field, Icon, Kind, StyledText, icon::painted};
@@ -55,7 +56,7 @@ impl RenderOnce for Picture {
             if let Some(ours) = ours {
                 return ours.size(size).into_any_element();
             }
-            match painted(emoji.as_str(), pixels, || hub_emoji::svg(emoji, pixels), cx) {
+            match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).into_any_element(),
                 // Newer than our pictures, so the system draws it.
                 None => div().text_emoji().text_size(size * 0.84).line_height(size).child(emoji.as_str()).into_any(),

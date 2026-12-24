@@ -1,12 +1,18 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
 };
 
 use crate::files::{names, patiently, remove, rename, sync_folder};
 
 /// Where the copy is, in the folder it is a copy of.
 const COPY: &str = "before-update";
+
+/// So many files are copied at the same time. A database has thousands of small ones, and Windows takes a moment to
+/// write out each. The hub is offline meanwhile.
+const AT_ONCE: usize = 8;
 
 /// A copy of somebody's data from right before an update.
 ///
@@ -58,13 +64,15 @@ impl Aside {
         fs::create_dir_all(&partial)?;
         #[cfg(unix)]
         fs::set_permissions(self.folder(), std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let mut plan = Plan::default();
         for item in self.items()? {
             let to = partial.join(&item);
             if let Some(folder) = to.parent() {
                 fs::create_dir_all(folder)?;
             }
-            copy(&self.data.join(&item), &to)?;
+            plan.add(&self.data.join(&item), &to)?;
         }
+        plan.copy()?;
         write_out(&partial)?;
         rename(&partial, &self.copy())?;
         sync_folder(&self.copy())
@@ -140,29 +148,56 @@ fn size(path: &Path) -> io::Result<u64> {
     names(path)?.iter().map(|name| size(&path.join(name))).sum()
 }
 
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let about = fs::symlink_metadata(from)?;
-    if about.is_dir() {
-        fs::create_dir(to)?;
-        for name in names(from)? {
-            copy(&from.join(&name), &to.join(&name))?;
+/// What to copy. The folders are there already.
+#[derive(Default)]
+struct Plan {
+    files: Vec<(PathBuf, PathBuf)>,
+    folders: Vec<(PathBuf, fs::Permissions)>,
+}
+
+impl Plan {
+    fn add(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let about = fs::symlink_metadata(from)?;
+        if about.is_dir() {
+            fs::create_dir(to)?;
+            for name in names(from)? {
+                self.add(&from.join(&name), &to.join(&name))?;
+            }
+            self.folders.push((to.to_owned(), about.permissions()));
+        } else if about.is_file() {
+            self.files.push((from.to_owned(), to.to_owned()));
         }
-        // PostgreSQL refuses a folder that others can read.
-        fs::set_permissions(to, about.permissions())
-    } else if about.is_file() {
-        // Takes no room and no time where the file system can share what is the same.
-        patiently(|| fs::copy(from, to)).map_err(|error| {
-            io::Error::new(error.kind(), format!("{} could not be copied: {error}", from.display()))
-        })?;
-        // There is no other way on Windows, and only for a file that is open for writing.
-        if cfg!(windows) && !about.permissions().readonly() {
-            fs::File::options().write(true).open(to)?.sync_all()?;
-        }
-        Ok(())
-    } else {
-        // Sockets, which mean nothing while nobody listens.
+        // Everything else is a socket, which means nothing while nobody listens.
         Ok(())
     }
+
+    fn copy(self) -> io::Result<()> {
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some((from, to)) = self.files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                // Nobody has to go on if one is missing.
+                copy_file(from, to).inspect_err(|_| next.store(self.files.len(), Ordering::Relaxed))?;
+            }
+            Ok(())
+        };
+        thread::scope(|scope| {
+            let threads: Vec<_> = (0..AT_ONCE).map(|_| scope.spawn(work)).collect();
+            threads.into_iter().try_for_each(|thread| thread.join().unwrap_or_else(|_| Err(io::Error::other("panic"))))
+        })?;
+        // PostgreSQL refuses a folder that others can read. Last, because some may allow no changes.
+        self.folders.into_iter().try_for_each(|(folder, permissions)| fs::set_permissions(folder, permissions))
+    }
+}
+
+fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    // Takes no room and no time where the file system can share what is the same.
+    patiently(|| fs::copy(from, to))
+        .map_err(|error| io::Error::new(error.kind(), format!("couldn't copy {}: {error}", from.display())))?;
+    // There is no other way on Windows, and only for a file that is open for writing.
+    if cfg!(windows) && !fs::symlink_metadata(to)?.permissions().readonly() {
+        fs::File::options().write(true).open(to)?.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Waits until the disk has all of it. At once, because a database is thousands of files.
@@ -249,7 +284,9 @@ mod tests {
         for steps in 0..8 {
             let data = tempfile::tempdir().unwrap();
             let folder = data.path().join("home");
-            copy(before.path(), &folder).unwrap();
+            let mut plan = Plan::default();
+            plan.add(before.path(), &folder).unwrap();
+            plan.copy().unwrap();
             let aside = Aside::new(&folder, LEFT_OUT);
             let mut left = steps;
             for item in aside.items().unwrap() {

@@ -603,3 +603,246 @@ async fn like_any_other_folder_in_windows() {
     let (left, files) = one.leave().await;
     assert_eq!(left, Left::Nothing, "{files:?}");
 }
+
+/// Asks Windows for the picture of a file in the way Explorer does, and prints its size and two of its colors.
+#[cfg(windows)]
+const PICTURE: &str = r#"
+param([string]$path, [int]$size)
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+
+public struct Size2 { public int Width, Height; }
+
+[ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IPictures { [PreserveSig] int GetImage(Size2 size, int how, out IntPtr picture); }
+
+public static class Explorer {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void SHCreateItemFromParsingName(
+        string path, IntPtr context, [MarshalAs(UnmanagedType.LPStruct)] Guid what, out IPictures item);
+
+    public static string Picture(string path, int size) {
+        IPictures item;
+        SHCreateItemFromParsingName(path, IntPtr.Zero, typeof(IPictures).GUID, out item);
+        IntPtr picture;
+        // Only a real picture, not the sign for this kind of file.
+        int result = item.GetImage(new Size2 { Width = size, Height = size }, 8, out picture);
+        if (result != 0) return "none " + result.ToString("x8");
+        using (Bitmap it = Bitmap.FromHbitmap(picture)) {
+            Color left = it.GetPixel(it.Width / 4, it.Height / 2), right = it.GetPixel(it.Width * 3 / 4, it.Height / 2);
+            return String.Format("{0}x{1} {2} {3}", it.Width, it.Height, Name(left), Name(right));
+        }
+    }
+
+    static string Name(Color it) {
+        return it.R > 200 && it.B < 80 ? "red" : it.B > 200 && it.R < 80 ? "blue" : it.ToString();
+    }
+}
+"@
+[Explorer]::Picture($path, $size)
+"#;
+
+/// Nobody wants to fetch all photos only to see which is which.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_are_seen_without_fetching_them() {
+    use std::{io::Cursor, os::windows::fs::MetadataExt, path::Path, process::Command};
+
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    let is_here =
+        |path: &Path| std::fs::metadata(path).is_ok_and(|it| it.file_attributes() & RECALL_ON_DATA_ACCESS == 0);
+    let outside = TempDir::new().unwrap();
+    let script = outside.path().join("picture.ps1");
+    std::fs::write(&script, PICTURE).unwrap();
+    // In a program of its own, as Explorer is one, too.
+    let picture = |path: &Path, size: u32| {
+        let done = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+            .args([script.as_os_str(), path.as_os_str()])
+            .arg(size.to_string())
+            .output()
+            .unwrap();
+        let (out, error) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+        assert!(done.status.success() && error.is_empty(), "{error}");
+        out.trim().to_owned()
+    };
+
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let new = NewFolder { space: Space::Household, parent: None, name: "Trip".into(), keep_out_of_photos: false };
+    let there = Destination { space: Space::Household, parent: Some(emil.create_folder(&new).await.unwrap().id) };
+    let (red, blue) = (image::Rgb([250, 10, 10]), image::Rgb([10, 10, 250]));
+    let mut photo = Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1200, 800, |x, _| if x < 600 { red } else { blue })
+        .write_to(&mut photo, image::ImageFormat::Jpeg)
+        .unwrap();
+    let id = upload(&emil, there, "beach.jpg", photo.get_ref()).await;
+    upload(&emil, there, "list.txt", CONTENTS[0]).await;
+    let begin = Instant::now();
+    while !emil.file(id).await.unwrap().has_preview {
+        assert!(begin.elapsed() < SOON, "the hub makes no preview");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let one = Computer::new(emil.clone(), "Emil");
+    one.has("For everyone/Trip/beach.jpg").await;
+    one.has("For everyone/Trip/list.txt").await;
+    one.settled().await;
+    let trip = one.place.path.join("For everyone").join("Trip");
+    let beach = trip.join("beach.jpg");
+    assert!(!is_here(&beach));
+    assert_eq!(picture(&beach, 96), "96x64 red blue");
+    assert_eq!(picture(&beach, 768), "768x512 red blue");
+    assert!(!is_here(&beach), "Windows fetched all of it to show it");
+    assert!(picture(&trip.join("list.txt"), 96).starts_with("none"));
+    assert!(!is_here(&trip.join("list.txt")), "Windows fetched all of it to show it");
+
+    // Another one that did not get to the hub yet, because nobody told the folder about it.
+    let mut turned = Cursor::new(Vec::new());
+    image::RgbImage::from_fn(1200, 800, |x, _| if x < 600 { blue } else { red })
+        .write_to(&mut turned, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::write(&beach, turned.get_ref()).unwrap();
+    assert_eq!(picture(&beach, 96), "96x64 blue red");
+
+    let (left, files) = one.leave().await;
+    assert_eq!(left, Left::Nothing, "{files:?}");
+}
+
+/// Programs look through all folders whenever they like, to look for viruses or to find things, also while this one
+/// goes away or comes back. None of them may get stuck.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_who_looks_through_it_gets_stuck() {
+    use std::{
+        path::Path,
+        process::{Child, Command, Stdio},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    /// What it looks at, since when, and what it has seen there.
+    type Look = Arc<Mutex<(PathBuf, Instant, Vec<String>)>>;
+
+    fn look(folder: &Path, now: &Look) {
+        *now.lock().unwrap() = (folder.into(), Instant::now(), Vec::new());
+        let mut folders = Vec::new();
+        for entry in std::fs::read_dir(folder).into_iter().flatten() {
+            // Whatever goes wrong with one, most programs ask for the next.
+            let seen = match &entry {
+                Ok(entry) => entry.file_name().to_string_lossy().into_owned(),
+                Err(error) => error.to_string(),
+            };
+            let mut now = now.lock().unwrap();
+            now.2.push(seen);
+            let count = now.2.len();
+            assert!(count < 10_000, "{} never ends: {:?}", folder.display(), &now.2[count - 10..]);
+            drop(now);
+            if let Ok(entry) = entry
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                folders.push(entry.path());
+            }
+        }
+        for folder in folders {
+            look(&folder, now);
+        }
+    }
+
+    struct Stops(Child);
+
+    impl Drop for Stops {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    for number in 0..12 {
+        let new =
+            NewFolder { space: Space::Household, parent: None, name: format!("{number}"), keep_out_of_photos: false };
+        let folder = emil.create_folder(&new).await.unwrap();
+        for file in 0..10 {
+            let there = Destination { space: Space::Household, parent: Some(folder.id) };
+            upload(&emil, there, &format!("{number} {file}.txt"), CONTENTS[0]).await;
+        }
+    }
+    let mut one = Computer::new(emil.clone(), "Emil");
+    one.has("For everyone/11/11 9.txt").await;
+    one.settled().await;
+
+    let now: Look = Arc::new(Mutex::new((PathBuf::new(), Instant::now(), Vec::new())));
+    let is_over = Arc::<AtomicBool>::default();
+    let looking = {
+        let (path, now, is_over) = (one.place.path.clone(), now.clone(), is_over.clone());
+        std::thread::spawn(move || {
+            while !is_over.load(Ordering::SeqCst) {
+                look(&path, &now);
+            }
+        })
+    };
+    // And one that does it in another way. It writes a line each time it is through.
+    let lines = tempfile::NamedTempFile::new().unwrap();
+    let script = format!(
+        "while ($true) {{ $all = @(Get-ChildItem -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath '{}'); \
+         [Console]::Out.WriteLine($all.Count); [Console]::Out.Flush() }}",
+        one.place.path.display()
+    );
+    let mut other = Stops(
+        Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdout(lines.reopen().unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let count = || std::fs::read_to_string(lines.path()).unwrap_or_default().lines().count();
+    let begin = Instant::now();
+    while count() == 0 {
+        assert!(begin.elapsed() < SOON, "PowerShell does not begin");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let mut stuck = Vec::new();
+    for turn in 0..8 {
+        // Some programs hold on to a folder, so it may take a second try until all of it is gone.
+        let left = one.drive.take().unwrap().leave().await;
+        let gone = one.place.path.clone();
+        eprintln!("{turn}: {left:?}, there is still one: {}", gone.exists());
+        let before = count();
+        let begin = Instant::now();
+        while count() < before + 2 && begin.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if count() < before + 2 {
+            stuck.push(format!("turn {turn}: PowerShell, after {left:?}"));
+        }
+        let (folder, since, seen) = now.lock().unwrap().clone();
+        if since.elapsed() > Duration::from_secs(5) {
+            stuck.push(format!("turn {turn}: {} after {} things", folder.display(), seen.len()));
+        }
+        if !stuck.is_empty() {
+            break;
+        }
+        one.start();
+        one.has("For everyone/11/11 9.txt").await;
+        one.settled().await;
+    }
+    is_over.store(true, Ordering::SeqCst);
+    let ended = other.0.try_wait().unwrap();
+    drop(other);
+    assert!(stuck.is_empty() && ended.is_none(), "{stuck:#?} {ended:?}");
+    looking.join().unwrap();
+    if one.drive.is_none() {
+        one.start();
+    }
+    one.settled().await;
+    let (left, files) = one.leave().await;
+    assert_eq!(left, Left::Nothing, "{files:?}");
+}

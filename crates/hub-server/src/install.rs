@@ -29,23 +29,23 @@ pub async fn install(config: &Config, by_itself: bool, say: impl Fn(&str)) -> an
     let (programs, data) = (programs_folder()?, config.data()?);
     std::fs::create_dir_all(&programs)?;
     let new = tempfile::tempdir_in(&programs)?;
-    say("Getting the programs");
+    say("Installing the program files");
     get_programs(config, new.path()).await?;
 
     let is_here = programs.join(file_name(SERVER)).exists();
     if is_here {
-        say("Stopping the hub that is here already");
+        say("Stopping the current hub");
         stop_kept(&programs, &data).await?;
     }
     for program in files_of_hub(new.path())? {
         hub_keeper::rename(&new.path().join(&program), &programs.join(&program))
-            .with_context(|| format!("{program} could not be put into {}", programs.display()))?;
+            .with_context(|| format!("Couldn't copy {program} to {}", programs.display()))?;
     }
 
-    say("Starting the hub. The first time, it gets its database, which can take a few minutes");
+    say("Starting the hub. The first start downloads the database and can take a few minutes");
     let _ = std::fs::remove_file(data.join(TROUBLE_FILE));
-    let hub =
-        StartByItself::in_folder(&programs, config)?.context("a hub with another database cannot stay by itself")?;
+    let hub = StartByItself::in_folder(&programs, config)?
+        .context("A hub that uses an external database can't be installed as a background program")?;
     match by_itself {
         // One that was here already stays the way its owner set it.
         true if !is_here => hub.set(true)?,
@@ -98,7 +98,7 @@ async fn wait(data: &Path) -> anyhow::Result<Installed> {
     while since.elapsed() < PATIENCE {
         let ready = tokio::time::timeout(Duration::from_secs(1), is_ready(data)).await;
         if let Ok(trouble) = std::fs::read_to_string(data.join(TROUBLE_FILE)) {
-            bail!("the hub could not start: {trouble}");
+            bail!("The hub couldn't start: {trouble}");
         }
         if ready != Ok(true) {
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -109,5 +109,5 @@ async fn wait(data: &Path) -> anyhow::Result<Installed> {
             Err(_) => Installed::Known,
         });
     }
-    bail!("the hub did not start. What it did is in {}", data.join("logs").display())
+    bail!("The hub didn't start. See the log in {}", data.join("logs").display())
 }

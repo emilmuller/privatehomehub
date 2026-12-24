@@ -56,6 +56,7 @@ impl From<RelayError> for MessagesError {
             RelayError::Full => "There are too many devices in this call",
             RelayError::Terms(_) => "The hub cannot reach this device",
             RelayError::Closed => "Calls do not work at the moment",
+            RelayError::Empty => "There is no call",
         })
     }
 }
@@ -257,18 +258,20 @@ impl Messages {
     /// Tells the members of a chat whenever somebody comes into its call or leaves it.
     pub(crate) async fn follow_calls(self, mut changed: UnboundedReceiver<Uuid>) {
         while let Some(chat) = changed.recv().await {
-            if let Err(error) = self.tell_of_call(chat).await {
+            self.0.guests.look_at_calls(&self.0.calls.going().await);
+            if let Err(error) = self.tell_chat_and_homes(chat, CALLS).await {
                 tracing::warn!("Nobody hears of a change in a call: {error}");
             }
         }
     }
 
-    async fn tell_of_call(&self, chat: Uuid) -> Result<()> {
-        self.tell_here(chat, CALLS).await?;
+    /// Tells everybody in a chat that is kept here that there is something new about a topic.
+    pub(crate) async fn tell_chat_and_homes(&self, chat: Uuid, topic: &str) -> Result<()> {
+        self.tell_here(chat, topic).await?;
         let members = self.members(chat).await?;
         let homes = self.0.homes.connected().into_iter();
         for home in homes.filter(|home| members.iter().any(|who| who.home == home.key)) {
-            self.0.homes.tell(home.id, CALLS);
+            self.0.homes.tell(home.id, topic);
         }
         Ok(())
     }

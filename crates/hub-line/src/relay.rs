@@ -18,8 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Kind, Part, Result,
+    browser::{Browser, Offer, Places},
+    end::End,
     line::{Lane, Line, Step, Terms},
-    pieces::{Missing, Piece},
+    pieces::{Missing, PIECE, Piece},
 };
 
 /// More devices than this do not fit into a call.
@@ -33,18 +35,16 @@ const QUIET: Duration = Duration::from_millis(2500);
 const KEPT: Duration = Duration::from_millis(1500);
 /// How often everybody is told how things are. What is said gets lost sometimes, so it is said again.
 const OFTEN: Duration = Duration::from_millis(500);
-/// Not even news comes more often than this.
-const SOON: Duration = Duration::from_millis(50);
 /// Between two requests for a whole picture from the same camera. One helps everybody who needs one.
 const PATIENCE: Duration = Duration::from_millis(250);
 /// Pictures that wait longer than this for their turn to leave are too many.
 const QUEUE: Duration = Duration::from_millis(120);
 /// A screen may be later than a face before it is left out.
 const LONG_QUEUE: Duration = Duration::from_millis(300);
-/// So may a camera for a moment after a whole picture, which is much larger than the others: that passes by itself...
-const PASSES: Duration = Duration::from_millis(500);
-/// ...on a line that had room for everything for so long.
-const TRUSTED: Duration = Duration::from_secs(10);
+/// A whole picture is much larger than the others, so those after it wait as long as it takes to leave, but no longer than
+/// this. Afterwards they catch up within a moment.
+const LARGEST: Duration = Duration::from_millis(500);
+const CATCHES_UP: Duration = Duration::from_millis(500);
 /// How long something has to fit before a better picture is tried again.
 const SETTLED: Duration = Duration::from_secs(2);
 /// The same for a screen. There is no smaller picture of it, and nobody wants to look at one that stands still.
@@ -59,8 +59,13 @@ const LARGE_NEEDS: u32 = 6_000_000;
 const SMALL_NEEDS: u32 = 180_000;
 /// Looking for more than this would fill a slow line for a moment.
 const EXPECTED_FAR: u32 = 8_000_000;
-/// What a voice needs, with everything around it.
+/// What a voice needs as long as nobody measured it, with everything around it.
 const VOICE: u32 = 110_000;
+/// What is around each packet of a voice: addresses and seals.
+const AROUND: usize = 60;
+
+/// What a line needs besides voices and pictures: reports on what arrived, and what the hub and a device say.
+pub const REPORTS: u32 = 16_000;
 
 /// What a device tells the hub.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,8 +88,14 @@ pub struct Notice {
     /// How many bits a second somebody can take of this camera, and everybody of this screen.
     pub camera: u32,
     pub screen: u32,
+    /// How much whoever has the worst line can take of each voice, with everything around it, in bits a second.
+    #[serde(default)]
+    pub voice: u32,
     /// The share that gets lost on the way to whoever has the worst line, from 0 to 1.
     pub loss: f32,
+    /// Somebody did not get much of what was said a moment ago.
+    #[serde(default)]
+    pub jammed: bool,
 }
 
 /// What to do because of something.
@@ -175,8 +186,8 @@ struct Getting {
     camera: Share,
     /// When it last got less than it wanted, because there was no room.
     narrow: Option<Instant>,
-    /// When the last whole picture came.
-    whole: Option<Instant>,
+    /// Until when a whole picture may hold up others, and for how long.
+    whole: Option<(Instant, Duration)>,
     screen: Share,
     /// The same for the screen.
     screen_narrow: Option<Instant>,
@@ -195,13 +206,17 @@ struct Passing {
 
 struct Seat {
     joined: Instant,
-    line: Line,
+    line: End,
     part: Part,
     connected: bool,
     heard: Instant,
     until: Instant,
     room: u32,
     loss: f32,
+    /// More was sent than fits a moment ago.
+    jammed: bool,
+    /// Nobody needs what was sent before this moment anymore.
+    fresh: Instant,
     wish: Wish,
     streams: BTreeMap<Kind, Stream>,
     getting: BTreeMap<u16, Getting>,
@@ -253,13 +268,36 @@ impl Relay {
             Line::lanes(0, kind).for_each(|lane| line.expect(lane));
         }
         Line::lanes(0, Kind::Word).for_each(|lane| line.open(lane));
-        for (&other, sits) in &mut self.seats {
-            sits.open(seat);
-            Line::lanes_of(other).for_each(|lane| line.open(lane));
-        }
+        self.seats.keys().for_each(|other| Line::lanes_of(*other).for_each(|lane| line.open(lane)));
         let terms = line.terms();
         line.agree(theirs)?;
         line.tick(now)?;
+        self.sit(now, seat, part, End::App(Box::new(line)));
+        Ok(Some((seat, terms)))
+    }
+
+    /// The same for a guest, whose browser wants SDP. Returns their seat and the answer.
+    pub fn join_browser(
+        &mut self,
+        now: Instant,
+        part: Part,
+        offer: &Offer,
+        places: &Places,
+    ) -> Result<Option<(u16, String)>> {
+        if self.seats.len() >= MOST {
+            return Ok(None);
+        }
+        let (mut browser, answer) = Browser::new(now, places, offer)?;
+        let seat = self.next;
+        self.next += 1;
+        self.seats.keys().for_each(|other| Line::lanes_of(*other).for_each(|lane| browser.open(lane)));
+        browser.tick(now)?;
+        self.sit(now, seat, part, End::Browser(Box::new(browser)));
+        Ok(Some((seat, answer)))
+    }
+
+    fn sit(&mut self, now: Instant, seat: u16, part: Part, line: End) {
+        self.seats.values_mut().for_each(|sits| sits.open(seat));
         let getting = self.seats.keys().map(|other| (*other, Getting::default())).collect();
         let sits = Seat {
             joined: now,
@@ -270,6 +308,8 @@ impl Relay {
             until: now,
             room: 0,
             loss: 0.,
+            jammed: false,
+            fresh: now,
             wish: Wish::default(),
             streams: BTreeMap::new(),
             getting,
@@ -280,12 +320,14 @@ impl Relay {
         self.seats.insert(seat, sits);
         self.tell_soon(now);
         self.share(now);
-        Ok(Some((seat, terms)))
     }
 
     pub fn leave(&mut self, now: Instant, seat: u16) {
         if self.seats.remove(&seat).is_some() {
-            self.seats.values_mut().for_each(|sits| drop(sits.getting.remove(&seat)));
+            for sits in self.seats.values_mut() {
+                sits.getting.remove(&seat);
+                sits.line.close(seat);
+            }
             self.tell_soon(now);
             self.share(now);
         }
@@ -345,11 +387,14 @@ impl Relay {
                 Step::Room(bits) => {
                     let is_less = bits < sits.room / 10 * 9;
                     sits.room = bits;
-                    let most = sits.for_pictures();
+                    let voice = sits.for_voice();
+                    let most = self.for_pictures(seat, now);
                     self.share(now);
                     // Whoever sends more than fits now should not have to wait until they are told.
-                    let is_too_much =
-                        |other: &Seat| is_less && other.told.1.camera > most && now >= other.told.0 + SOON;
+                    let is_too_much = |other: &Seat| {
+                        let told = &other.told.1;
+                        is_less && (told.camera.max(told.screen) > most || told.voice > voice)
+                    };
                     for (_, other) in self.seats.iter_mut().filter(|(other, _)| **other != seat) {
                         if is_too_much(other) {
                             (other.is_news, other.until) = (true, now);
@@ -357,9 +402,11 @@ impl Relay {
                     }
                 }
                 Step::Health(health) => {
-                    sits.loss = health.loss.max(sits.loss * 0.9);
-                    let soon = health.round_trip.is_some_and(|trip| trip < Duration::from_millis(30));
-                    sits.line.ask_again(Lane { whose: 0, kind: Kind::Voice, again: false }, soon);
+                    if health.jammed && !sits.jammed {
+                        // Most of it got lost. Sending all of that again would keep the line full for long.
+                        sits.fresh = now;
+                    }
+                    (sits.loss, sits.jammed) = (health.loss.max(sits.loss * 0.9), health.jammed);
                 }
                 Step::Arrived { lane, time, data } => self.pass(now, seat, lane, time, data),
                 Step::Wanted(lane, missing) => self.send_again(now, seat, lane, missing),
@@ -385,6 +432,9 @@ impl Relay {
         }
         let out = Lane { whose: seat, ..lane };
         if !kind.is_picture() {
+            if let Some(sits) = self.seats.get_mut(&seat) {
+                sits.streams.entry(kind).or_default().flow.add(now, data.len() + AROUND);
+            }
             for (_, other) in self.seats.iter_mut().filter(|(other, _)| **other != seat) {
                 other.send(now, out, time, true, data.clone());
             }
@@ -400,7 +450,7 @@ impl Relay {
         let spare = stream.has_layers && piece.back == 1;
         let mut begins = false;
         for (_, other) in self.seats.iter_mut().filter(|(other, _)| **other != seat) {
-            begins |= other.is_behind(now, out, piece.back == 0) && other.gives_up(now, out);
+            begins |= other.is_behind(now, out, &piece) && other.gives_up(now, out);
             if other.getting.entry(seat).or_default().wants(kind, &piece, spare) {
                 other.send(now, out, time, piece.is_last(), data.clone());
             }
@@ -413,12 +463,13 @@ impl Relay {
     /// Somebody misses pieces of a picture. Usually the hub still has them.
     fn send_again(&mut self, now: Instant, seat: u16, lane: Lane, missing: Vec<Missing>) {
         let Lane { whose, kind, .. } = lane;
+        let Some(fresh) = self.seats.get(&seat).map(|asks| asks.fresh) else { return };
         let mut found = Vec::new();
         let mut unknown = Vec::new();
         let Some(stream) = self.seats.get_mut(&whose).and_then(|sits| sits.streams.get_mut(&kind)) else { return };
         for one in missing {
             let before = found.len();
-            found.extend(stream.again(one));
+            found.extend(stream.again(one).filter(|(at, ..)| *at >= fresh));
             if found.len() == before && stream.missing.get(&one).is_none_or(|at| now >= *at + PATIENCE / 4) {
                 stream.missing.insert(one, now);
                 unknown.push(one);
@@ -427,10 +478,11 @@ impl Relay {
         if let Some(asks) = self.seats.get_mut(&seat) {
             let passing = asks.getting.get(&whose).and_then(|getting| getting.passing.get(&kind)).copied();
             let first = passing.and_then(|passing| passing.first);
-            for (picture, time, data) in found {
-                if first.is_some_and(|first| !is_later(first, picture)) {
-                    asks.send(now, Lane { whose, kind, again: true }, time, true, data);
-                }
+            found.retain(|(_, picture, ..)| first.is_some_and(|first| !is_later(first, *picture)));
+            let pieces: Vec<_> = found.into_iter().map(|(_, _, time, data)| (time, data)).collect();
+            if !pieces.is_empty() {
+                asks.line.send_again(now, lane, pieces);
+                asks.until = now;
             }
         }
         if let Some(sits) = self.seats.get_mut(&whose)
@@ -475,8 +527,9 @@ impl Relay {
             })
             .collect();
         let mut begins = Vec::new();
-        for (&seat, sits) in &mut self.seats {
-            for (whose, kind) in sits.divide(now, &rates) {
+        let rooms: Vec<u32> = self.seats.keys().map(|seat| self.for_pictures(*seat, now)).collect();
+        for ((&seat, sits), room) in self.seats.iter_mut().zip(rooms) {
+            for (whose, kind) in sits.divide(now, room, &rates) {
                 begins.push((whose, kind));
             }
             sits.line.want(sits.would_use(now, &rates));
@@ -485,6 +538,16 @@ impl Relay {
         for (whose, kind) in begins {
             self.ask_for_whole(now, whose, kind);
         }
+    }
+
+    /// What is left for pictures on the way to a device, once it can hear everybody and what their screens play.
+    fn for_pictures(&self, seat: u16, now: Instant) -> u32 {
+        let others = self.seats.iter().filter(|(other, _)| **other != seat);
+        let rate = |sits: &Seat, kind, unknown| {
+            sits.streams.get(&kind).map_or(unknown, |stream: &Stream| stream.flow.rate(now, unknown))
+        };
+        let sounds = others.map(|(_, sits)| rate(sits, Kind::Voice, VOICE) + rate(sits, Kind::ScreenSound, 0)).sum();
+        (self.seats.get(&seat).map_or(0, |sits| sits.room) / 10 * 9).saturating_sub(sounds)
     }
 
     /// Somebody came or went, which nobody should have to wait for.
@@ -501,20 +564,25 @@ impl Relay {
             let screen = self.seats.get(whose).and_then(|sits| sits.streams.get(&Kind::Screen));
             screen.is_some_and(|screen| screen.flow.rate(now, 1) > 0)
         };
-        let mut notice = Notice::default();
+        let mut notice = Notice { voice: u32::MAX, ..Notice::default() };
         for (other, sits) in others {
             notice.seats.push((*other, sits.part));
             if now >= sits.heard + QUIET {
                 notice.lost.push(*other);
             }
             notice.loss = notice.loss.max(sits.loss);
+            notice.jammed |= sits.jammed;
+            if sits.connected {
+                notice.voice = notice.voice.min(sits.for_voice());
+            }
+            let for_pictures = self.for_pictures(*other, now);
             let wished = sits.wish.cameras.iter().find(|(whose, _)| *whose == seat).map_or(0, |(_, height)| *height);
             // Whoever looks at several people has less room for each.
             let large = sits.wish.cameras.iter().filter(|(_, height)| *height > SMALL).count();
             let screens = sits.wish.screens.iter().filter(is_shared).count();
             // A little is left over, or not all of them would fit whenever one is larger for a moment.
             let small = (sits.wish.cameras.len() - large) as u32 * SMALL_NEEDS;
-            let room = |streams: usize| sits.for_pictures().saturating_sub(small) / 5 * 4 / streams.max(1) as u32;
+            let room = |streams: usize| for_pictures.saturating_sub(small) / 5 * 4 / streams.max(1) as u32;
             if wished > SMALL {
                 notice.height = notice.height.max(wished);
                 notice.camera = notice.camera.max(room(large + screens));
@@ -565,7 +633,7 @@ impl Seat {
     }
 
     /// Whether pictures wait here because there are more of them than fit through.
-    fn is_behind(&mut self, now: Instant, lane: Lane, is_whole: bool) -> bool {
+    fn is_behind(&mut self, now: Instant, lane: Lane, piece: &Piece) -> bool {
         if !self.gets(lane) || lane.kind == Kind::Small {
             return false;
         }
@@ -573,12 +641,13 @@ impl Seat {
         let Some(getting) = self.getting.get_mut(&lane.whose).filter(|_| lane.kind == Kind::Camera) else {
             return waits > LONG_QUEUE;
         };
-        if is_whole {
-            getting.whole = Some(now);
+        if piece.back == 0 && piece.index == 0 {
+            let bits = f64::from(piece.count) * PIECE as f64 * 8.;
+            let takes = Duration::from_secs_f64(bits / f64::from(self.room.max(1))).min(LARGEST);
+            getting.whole = Some((now + takes + CATCHES_UP, takes));
         }
-        let is_large =
-            getting.whole.is_some_and(|at| now < at + PASSES) && getting.narrow.is_none_or(|at| now >= at + TRUSTED);
-        waits > if is_large { LONG_QUEUE } else { QUEUE }
+        let whole = getting.whole.filter(|(until, _)| now < *until).map_or(Duration::ZERO, |(_, takes)| takes);
+        waits > QUEUE + whole
     }
 
     /// Goes on with something smaller at once. What waits already is late enough. Returns whether that is the small
@@ -598,16 +667,15 @@ impl Seat {
         self.getting.get(&lane.whose).is_some_and(|getting| getting.of(lane.kind) != Share::Nothing)
     }
 
-    /// What is left for pictures once everybody can be heard.
-    fn for_pictures(&self) -> u32 {
-        (self.room / 10 * 9).saturating_sub(self.getting.len() as u32 * VOICE)
+    /// The most that each voice may need that this device hears.
+    fn for_voice(&self) -> u32 {
+        (self.room.saturating_sub(REPORTS) / self.getting.len().max(1) as u32).max(1)
     }
 
-    /// Splits what fits through between the pictures this device wants. Screens come first, because people read them,
+    /// Splits what is `left` for pictures between those that this device wants. Screens come first, because people read them,
     /// and then the faces that are drawn the largest. Returns streams that need a whole picture to begin with.
-    fn divide(&mut self, now: Instant, rates: &BTreeMap<(u16, Kind), (u32, u32)>) -> Vec<(u16, Kind)> {
+    fn divide(&mut self, now: Instant, mut left: u32, rates: &BTreeMap<(u16, Kind), (u32, u32)>) -> Vec<(u16, Kind)> {
         let rate = |whose, kind| rates.get(&(whose, kind)).copied().unwrap_or_default();
-        let mut left = self.for_pictures();
         let mut begins = Vec::new();
         let mut cameras = self.wish.cameras.clone();
         cameras.sort_by_key(|(_, height)| std::cmp::Reverse(*height));
@@ -645,13 +713,15 @@ impl Seat {
                 begins.push((*whose, Kind::Screen));
             }
         }
-        left = left.saturating_sub(small);
+        let mut for_small = small.min(left);
+        left -= for_small;
         for (whose, height) in cameras {
             let Some(getting) = self.getting.get_mut(&whose) else { continue };
             let was = getting.camera;
             let ((all, base), (little, _)) = (rate(whose, Kind::Camera), rate(whose, Kind::Small));
             // What the small one would have used is free for the large one.
-            left += little;
+            let its = little.min(for_small);
+            (left, for_small) = (left + its, for_small - its);
             let wants_large = all > 0 && (height > SMALL || little == 0);
             getting.camera = if wants_large && take(&mut left, all, was == Share::All, &mut getting.narrow, SETTLED) {
                 Share::All
@@ -758,9 +828,9 @@ impl Stream {
         true
     }
 
-    /// The number of the picture, its time and the piece.
-    fn again(&self, missing: Missing) -> Vec<(u16, u32, Vec<u8>)> {
-        let fits = |(_, picture, index, ..): &&(Instant, u16, u16, u32, Vec<u8>)| missing.is_it(*picture, *index);
-        self.kept.iter().filter(fits).map(|(_, picture, _, time, data)| (*picture, *time, data.clone())).collect()
+    /// When it came, the number of the picture, its time and the piece.
+    fn again(&self, missing: Missing) -> impl Iterator<Item = (Instant, u16, u32, Vec<u8>)> {
+        let fits = move |(_, picture, index, ..): &&(Instant, u16, u16, u32, Vec<u8>)| missing.is_it(*picture, *index);
+        self.kept.iter().filter(fits).map(|(at, picture, _, time, data)| (*at, *picture, *time, data.clone()))
     }
 }

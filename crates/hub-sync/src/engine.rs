@@ -13,7 +13,9 @@ use std::{
 use futures::{FutureExt, StreamExt, stream::FuturesUnordered};
 use hub_client::{
     Error, Session, fingerprint,
-    protocol::{ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem},
+    protocol::{
+        ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Tree, TreeItem,
+    },
 };
 use jiff::{Timestamp, ZonedDateTime};
 use tokio::time::Instant;
@@ -77,13 +79,26 @@ pub enum Halt {
     Disk(io::Error),
 }
 
+/// What somebody deleted here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Gone {
+    pub files: u64,
+    pub folders: u64,
+}
+
+impl Gone {
+    pub fn all(self) -> u64 {
+        self.files + self.folders
+    }
+}
+
 /// What people may want to know.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
     /// How many files are on their way to the hub, or wait for it.
     pub busy: usize,
     /// Set if so much was deleted here that somebody should say whether it is meant for everybody.
-    pub deletes: Option<u64>,
+    pub deletes: Option<Gone>,
     pub troubles: Vec<Problem>,
 }
 
@@ -152,7 +167,7 @@ pub struct Engine<R, D> {
     troubles: HashMap<Who, Trouble>,
     refused: HashSet<Node>,
     put_back: Vec<Problem>,
-    deletes: Option<u64>,
+    deletes: Option<Gone>,
     may_delete: bool,
     /// How much was deleted for everybody lately, and when the last of it was.
     deleted: Option<(u64, Instant)>,
@@ -302,14 +317,14 @@ impl<R: Remote, D: Disk> Engine<R, D> {
         self.books.note(plan.settled, &plan.forgotten)?;
         self.waiting = plan.steps.iter().filter(|step| matches!(step, Step::Work(_))).count();
 
-        let deleted: u64 =
-            plan.steps.iter().map(|s| if let Step::Trash { seen, .. } = s { seen.things } else { 0 }).sum();
+        let gone = self.gone(&plan.steps);
+        let deleted = gone.all();
         // A question that somebody has not answered yet does not answer itself with time.
         if self.deletes.is_none() {
             self.deleted = self.deleted.filter(|(_, last)| last.elapsed() < AT_ONCE);
         }
         let lately = self.deleted.map_or(0, |(count, _)| count);
-        self.deletes = (deleted > 0 && lately + deleted > MANY && !self.may_delete).then_some(deleted);
+        self.deletes = (deleted > 0 && lately + deleted > MANY && !self.may_delete).then_some(gone);
         if self.may_delete && deleted == 0 && !goes_on && plan.steps.is_empty() {
             self.may_delete = false;
             self.deleted = None;
@@ -380,6 +395,39 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             refused: self.refused.clone(),
         };
         plan(&self.books.items, &self.books.placed, &self.local, &meanwhile)
+    }
+
+    /// What these steps would delete for everybody.
+    fn gone(&self, steps: &[Step]) -> Gone {
+        let trash =
+            steps.iter().filter_map(|step| if let Step::Trash { id, seen } = step { Some((id, seen)) } else { None });
+        let mut gone = Gone::default();
+        let mut inside: Option<HashMap<Uuid, Vec<Uuid>>> = None;
+        for (id, seen) in trash {
+            let is_folder = |item: &TreeItem| item.kind == FileKind::Folder;
+            if !self.books.items.get(id).is_some_and(is_folder) {
+                gone.files += seen.things;
+                continue;
+            }
+            let inside = inside.get_or_insert_with(|| {
+                let mut inside = HashMap::<_, Vec<_>>::new();
+                for item in self.books.items.values().filter(|item| is_folder(item)) {
+                    if let Some(parent) = item.parent {
+                        inside.entry(parent).or_default().push(item.id);
+                    }
+                }
+                inside
+            });
+            // No more often than there are things, in case folders are in each other.
+            let (mut folders, mut next) = (0, vec![*id]);
+            while let Some(id) = next.pop().filter(|_| folders < seen.things) {
+                folders += 1;
+                next.extend(inside.get(&id).into_iter().flatten());
+            }
+            gone.folders += folders;
+            gone.files += seen.things - folders;
+        }
+        gone
     }
 
     /// Reads the folders that may have changed.

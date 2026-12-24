@@ -3,7 +3,7 @@
 use std::{collections::HashMap, f32::consts::TAU, fmt::Write as _};
 
 use crate::{
-    Layer,
+    Layer, Lead,
     read::{Color, Corner, Form, Icon, Paint, Point, Shape},
 };
 
@@ -14,8 +14,10 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
     let has_room = |shape: &&Shape| (shape.from..shape.below).contains(&pixels);
     let mut canvas = Canvas { pixels, defs: String::new(), drawn: String::new() };
     let mut wide = 0.;
-    if layer == Layer::Colors && icon.has_colors() {
-        in_colors(icon.shapes.iter().filter(has_room), colors, &mut canvas);
+    if let Layer::Colors(lead) = layer
+        && icon.has_colors()
+    {
+        in_colors(icon.shapes.iter().filter(has_room), colors, lead, &mut canvas);
     } else {
         wide = in_lines(&icon.shapes.iter().filter(has_room).collect::<Vec<_>>(), layer, &mut canvas);
     }
@@ -26,7 +28,12 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
 }
 
 /// The painted version, for places where an icon is large.
-fn in_colors<'a>(shapes: impl Iterator<Item = &'a Shape>, colors: &HashMap<&'static str, Color>, canvas: &mut Canvas) {
+fn in_colors<'a>(
+    shapes: impl Iterator<Item = &'a Shape>,
+    colors: &HashMap<&'static str, Color>,
+    lead: Lead,
+    canvas: &mut Canvas,
+) {
     let pixels = canvas.pixels;
     let mut behind = String::new();
     for (number, shape) in shapes.enumerate() {
@@ -46,7 +53,7 @@ fn in_colors<'a>(shapes: impl Iterator<Item = &'a Shape>, colors: &HashMap<&'sta
         if shape.front && pixels >= 20 {
             canvas.shadow(number, &behind, &outline, kind);
         }
-        canvas.color(number, colors[name], &outline, kind);
+        canvas.color(number, colors[name], lead, &outline, kind);
         let _ = write!(behind, r##"{outline}{kind}="#fff"/>"##);
     }
 }
@@ -73,7 +80,7 @@ fn in_lines(shapes: &[&Shape], layer: Layer, canvas: &mut Canvas) -> f32 {
         let is_here = match layer {
             Layer::Ink => shape.paint == Paint::Ink,
             Layer::Accent => shape.paint == Paint::Accent,
-            Layer::Shape | Layer::Colors => true,
+            Layer::Shape | Layer::Colors(_) => true,
         };
         if is_here {
             // Something filled is as large as it was drawn, so it has no line around it.
@@ -115,13 +122,14 @@ impl Canvas {
         );
     }
 
-    fn color(&mut self, number: usize, color: Color, outline: &str, kind: &str) {
+    fn color(&mut self, number: usize, color: Color, lead: Lead, outline: &str, kind: &str) {
         // A straight line has no height of its own, so its color goes over the whole icon.
         let across = match kind {
             "stroke" => format!(r#"gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="{0}" y2="{0}""#, self.pixels),
             _ => r#"x1=".15" y1="0" x2=".85" y2="1""#.to_owned(),
         };
-        let Color { from, to } = color;
+        let Color { from, to, says } = color;
+        let [from, to] = [from, to].map(|color| if says { color.into() } else { lead.of(color) });
         let _ = write!(
             self.defs,
             r#"<linearGradient id="c{number}" {across}><stop stop-color="{from}"/><stop offset="1" stop-color="{to}"/></linearGradient>"#,

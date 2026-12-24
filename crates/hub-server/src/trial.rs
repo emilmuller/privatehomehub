@@ -18,7 +18,10 @@ use crate::{databases::Databases, hands::Inside};
 pub struct Trouble {
     /// For whom. Nobody means that it is about the whole home.
     pub user: Option<Uuid>,
-    /// In words. Says nothing about what is in the home.
+    /// Which part, such as a column or a question. Two versions tell by this whether they mean the same, so it stays as
+    /// it is.
+    pub part: String,
+    /// For the owner. Says nothing about what is in the home.
     pub what: String,
 }
 
@@ -78,9 +81,8 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
 pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<Vec<Trouble>> {
     let mut troubles = Vec::new();
     let mut lacks = |user, missing: Vec<String>| {
-        if !missing.is_empty() {
-            troubles.push(Trouble { user, what: format!("The database lacks {}", missing.join(", ")) });
-        }
+        let trouble = |part: String| Trouble { user, what: format!("Missing in the database: {part}"), part };
+        troubles.extend(missing.into_iter().map(trouble));
     };
     lacks(None, databases.home.missing_parts().await?);
     for (user, _) in databases.vault.owners().await? {
@@ -93,10 +95,10 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
             let what = match inside.ask(user, request).await {
                 // Some things are only for the owner, who is asked as well.
                 Ok((200 | 403, _)) => continue,
-                Ok((status, _)) => format!("{question} answers with {status}"),
-                Err(error) => format!("{question} has no answer: {error:#}"),
+                Ok((status, _)) => format!("Couldn't load {question}: error {status}"),
+                Err(error) => format!("Couldn't load {question}: {error:#}"),
             };
-            troubles.push(Trouble { user: Some(user), what });
+            troubles.push(Trouble { user: Some(user), part: (*question).into(), what });
         }
     }
     Ok(troubles)
@@ -112,7 +114,10 @@ pub fn remember(data: &Path, troubles: &[Trouble]) -> anyhow::Result<()> {
 pub fn is_no_worse(data: &Path, troubles: Vec<Trouble>) -> anyhow::Result<()> {
     let known: Vec<Trouble> =
         fs::read(data.join(KNOWN)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-    match troubles.into_iter().find(|trouble| !known.contains(trouble)) {
+    let is_new = |trouble: &Trouble| !known.iter().any(|old| (old.user, &old.part) == (trouble.user, &trouble.part));
+    let new: Vec<Trouble> = troubles.into_iter().filter(is_new).collect();
+    new.iter().for_each(|trouble| tracing::error!("{}", trouble.what));
+    match new.into_iter().next() {
         Some(Trouble { what, .. }) => bail!(what),
         None => Ok(()),
     }
@@ -136,12 +141,13 @@ mod tests {
     fn only_what_worked_before_counts() {
         let data = tempfile::tempdir().unwrap();
         fs::create_dir(data.path().join("updates")).unwrap();
-        let trouble = |what: &str| Trouble { user: None, what: what.into() };
-        assert!(is_no_worse(data.path(), vec![trouble("/papers answers with 500")]).is_err());
-        remember(data.path(), &[trouble("/papers answers with 500")]).unwrap();
-        is_no_worse(data.path(), vec![trouble("/papers answers with 500")]).unwrap();
+        let trouble = |part: &str, what: &str| Trouble { user: None, part: part.into(), what: what.into() };
+        assert!(is_no_worse(data.path(), vec![trouble("/papers", "error 500")]).is_err());
+        remember(data.path(), &[trouble("/papers", "error 500")]).unwrap();
+        // The new version may say it in other words.
+        is_no_worse(data.path(), vec![trouble("/papers", "no answer")]).unwrap();
         is_no_worse(data.path(), vec![]).unwrap();
-        let worse = vec![trouble("/papers answers with 500"), trouble("/photos answers with 500")];
-        assert_eq!(is_no_worse(data.path(), worse).unwrap_err().to_string(), "/photos answers with 500");
+        let worse = vec![trouble("/papers", "error 500"), trouble("/photos", "no photos")];
+        assert_eq!(is_no_worse(data.path(), worse).unwrap_err().to_string(), "no photos");
     }
 }

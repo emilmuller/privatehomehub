@@ -6474,6 +6474,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-range-header"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9171a2ea8a68358193d15dd5d70c1c10a2afc3e7e4c5bc92bc9f025cebd7359c"
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6938,6 +6944,7 @@ dependencies = [
  "image",
  "jiff 1.1.1",
  "regex",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
@@ -7261,6 +7268,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-guests"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "hub-call",
+ "hub-icons",
+ "hub-line",
+ "hub-meet",
+ "hub-protocol",
+ "hub-relay",
+ "hub-sockets",
+ "hub-sound",
+ "iroh",
+ "iroh-relay",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "hub-home"
 version = "0.1.0"
 dependencies = [
@@ -7434,6 +7467,7 @@ name = "hub-line"
 version = "0.1.0"
 dependencies = [
  "fastrand",
+ "reed-solomon-simd",
  "serde",
  "serde_json",
  "str0m",
@@ -7615,6 +7649,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-meet"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "data-encoding",
+ "flate2",
+ "hub-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-messages"
 version = "0.1.0"
 dependencies = [
@@ -7623,9 +7672,11 @@ dependencies = [
  "futures",
  "http-body-util",
  "hub-blobs",
+ "hub-guests",
  "hub-home",
  "hub-homes",
  "hub-live",
+ "hub-meet",
  "hub-protocol",
  "hub-reach",
  "hub-relay",
@@ -8298,6 +8349,7 @@ dependencies = [
  "data-encoding",
  "futures",
  "hub-client",
+ "image",
  "jiff 1.1.1",
  "redb",
  "serde",
@@ -8309,6 +8361,8 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]
@@ -8400,6 +8454,7 @@ dependencies = [
  "jiff 1.1.1",
  "raw-window-handle",
  "serde",
+ "serde_json",
  "sys-locale",
  "tracing",
  "unicode-normalization",
@@ -14174,6 +14229,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "readme-rustdocifier"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08ad765b21a08b1a8e5cdce052719188a23772bcbefb3c439f0baaf62c56ceac"
+
+[[package]]
 name = "realfft"
 version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14231,6 +14292,18 @@ checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
 dependencies = [
  "libredox",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "reed-solomon-simd"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cffef0520d30fbd4151fb20e262947ae47fb0ab276a744a19b6398438105a072"
+dependencies = [
+ "cpufeatures 0.2.17",
+ "fixedbitset",
+ "once_cell",
+ "readme-rustdocifier",
 ]
 
 [[package]]
@@ -17545,11 +17618,19 @@ checksum = "08a05a66a4fdd61cbbe0a1d755ffe0ca6aba159dd4820936a0ff8a8278245b9c"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
+ "futures-core",
+ "futures-util",
  "http",
  "http-body",
+ "http-body-util",
+ "http-range-header",
+ "httpdate",
+ "mime",
+ "mime_guess",
  "percent-encoding",
  "pin-project-lite",
  "tokio",
+ "tokio-util",
  "tower-layer",
  "tower-service",
  "tracing",

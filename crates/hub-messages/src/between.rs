@@ -23,7 +23,12 @@ use axum::{
 use futures::{StreamExt, stream};
 use hub_homes::{FromHome, HomeNews, Homes};
 use hub_live::{Changed, To};
-use hub_protocol::{Bytes, chats::*, homes::PEOPLE};
+use hub_protocol::{
+    Bytes,
+    chats::*,
+    homes::PEOPLE,
+    meet::{GUESTS, Guest, GuestDoor},
+};
 use hub_web::{ApiError, Body};
 use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
@@ -31,7 +36,7 @@ use tokio::sync::{Notify, broadcast::error::RecvError};
 use uuid::Uuid;
 
 use crate::{
-    Messages, MessagesError, PAGE, Result, Sender,
+    GuestWish, Messages, MessagesError, PAGE, Result, Sender,
     calls::FarJoin,
     chats::{Copied, LetterRow, MEMBERS, MemberRow, members_of, put_copy, put_letter, touch},
     hub_key,
@@ -250,6 +255,9 @@ impl Messages {
             });
         } else if topic == CALLS {
             self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
+        } else if topic == GUESTS {
+            // The apps ask for the ones of their chats.
+            self.0.live.tell(To::Everyone, GUESTS);
         } else if topic == CONTACTS || topic == PEOPLE {
             self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
         }
@@ -912,6 +920,8 @@ where
         .route("/chats/calls", get(going_calls))
         .route("/chats/{id}/call", post(join_call))
         .route("/chats/{id}/call/left", post(leave_call))
+        .route("/chats/{id}/guests", post(with_guests))
+        .route("/chats/{id}/guests/door", post(guest_door))
         .route("/chats/{id}/visit", post(visit))
         .route("/chats/{id}/letters", post(letter))
         .route("/chats/{id}/now", post(now))
@@ -1039,4 +1049,26 @@ async fn taken_back(
     }
     messages.take_back(chat, file, by).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn with_guests(
+    State(messages): State<Messages>,
+    home: FromHome,
+    Path(chat): Path<Uuid>,
+    Body(By { by, what }): Body<By<GuestWish>>,
+) -> Answer<Json<Vec<Guest>>> {
+    speaks_for(&home, by.address)?;
+    messages.require_kept_here(chat).await?;
+    Ok(Json(messages.with_guests(by, chat, what).await?))
+}
+
+async fn guest_door(
+    State(messages): State<Messages>,
+    home: FromHome,
+    Path(chat): Path<Uuid>,
+    Body(By { by, .. }): Body<By<()>>,
+) -> Answer<Json<GuestDoor>> {
+    speaks_for(&home, by.address)?;
+    messages.require_kept_here(chat).await?;
+    Ok(Json(messages.guest_door(by, chat).await?))
 }
