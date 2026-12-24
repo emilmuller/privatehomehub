@@ -27,7 +27,7 @@ pub struct WhereIs {
 impl WhereIs {
     pub fn new(person: Uuid, cx: &mut Context<Self>) -> Self {
         let (chats, places, pieces) = (Chats::of(cx), Places::of(cx), Pieces::of(cx));
-        let map = cx.new(|cx| MapView::new(cx).still().rounded(px(16.)));
+        let map = cx.new(|cx| MapView::new(cx).still().rounded(cx.style().metrics.card_radius));
         let changes = [
             cx.observe(&chats, |this, _, cx| this.arrange(cx)),
             cx.observe(&places, |this, _, cx| this.arrange(cx)),

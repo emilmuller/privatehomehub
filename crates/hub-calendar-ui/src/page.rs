@@ -8,15 +8,15 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
+    Anchor, AnyElement, App, Bounds, Context, Entity, FocusHandle, Global, KeyBinding, Pixels, Point, ScrollHandle,
     SharedString, Task, Window, actions, canvas, div, px,
 };
 use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_change, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
 use hub_files_ui::Shelf;
 use hub_ui::{
-    ActiveStyle, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, open_menu, page_width, region,
-    screen, side_width, smooth, status_bar,
+    ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, list_folds, list_room,
+    menu, open_menu, page_width, region, screen, smooth, status_bar, with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -715,8 +715,11 @@ impl CalendarPage {
         }
     }
 
-    fn toolbar(&self, shows_panel: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
-        let (heading, detail) = self.heading();
+    fn toolbar(&self, shows_panel: bool, folds: bool, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
+        let (mut heading, detail) = self.heading();
+        if folds && self.view == View::Month {
+            heading = self.day.strftime("%b").to_string();
+        }
         let view = VIEWS.iter().position(|view| *view == self.view).unwrap_or_default();
         let pick = cx.listener(|this, index: &usize, _, cx| this.show(VIEWS[*index], cx));
         let arrow = |id, icon, name, by| {
@@ -728,12 +731,16 @@ impl CalendarPage {
                     this.panel = Some(!shows_panel);
                     cx.notify();
                 }));
-        let mut toolbar = Toolbar::new(heading)
-            .detail(detail.trim().to_owned())
-            .lead(div().ml(px(-8.)).occlude().child(panel))
-            .left(arrow("back", Icon::ChevronLeft, "Earlier", -1))
-            .left(Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx))))
-            .left(arrow("on", Icon::ChevronRight, "Later", 1));
+        let mut toolbar = Toolbar::new(heading);
+        if !folds {
+            toolbar = toolbar.detail(detail.trim().to_owned()).lead(div().ml(px(-8.)).occlude().child(panel));
+        }
+        toolbar = toolbar.left(arrow("back", Icon::ChevronLeft, "Earlier", -1));
+        if !folds {
+            let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
+            toolbar = toolbar.left(today);
+        }
+        toolbar = toolbar.left(arrow("on", Icon::ChevronRight, "Later", 1));
         // Otherwise it is on the panel.
         if !shows_panel && room > px(900.) {
             let width = (room - px(760.)).clamp(px(170.), px(320.));
@@ -746,8 +753,26 @@ impl CalendarPage {
         } else {
             Button::icon_only("new", Icon::Add, "New event").on_click(new)
         };
-        toolbar = toolbar.right(div().pr(px(4.)).child(views)).right(div().pr(px(4.)).child(new));
+        toolbar = match folds {
+            true => toolbar.right(self.view_menu(view, cx)).right(new),
+            false => toolbar.right(div().pr(px(4.)).child(views)).right(div().pr(px(4.)).child(new)),
+        };
         if shows_panel { toolbar.inner() } else { toolbar }
+    }
+
+    /// The same as a menu, where there is no room for all of it.
+    fn view_menu(&self, view: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mut options: Vec<Picked> = VIEW_NAMES.iter().map(|name| Picked::from(*name)).collect();
+        options[view] = options[view].clone().chosen(true);
+        options.push(Picked::from("Go to today").icon(Icon::Calendar).divided());
+        let this = cx.weak_entity();
+        let trigger = Button::new("view-button", VIEW_NAMES[view]);
+        menu("view-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| match VIEWS.get(index) {
+                Some(view) => this.show(*view, cx),
+                None => this.go(this.today, cx),
+            });
+        })
     }
 
     /// What is next, and how much there is.
@@ -830,9 +855,11 @@ impl Render for CalendarPage {
         };
         let (from, count) = self.moved;
         let room = page_width(window, cx);
-        let shows_panel = self.panel.unwrap_or(room > px(820.));
+        let folds = list_folds(window, cx);
+        let shows_panel = folds || self.panel.unwrap_or(room > px(820.));
         let panel = shows_panel.then(|| crate::side::draw(self, window, cx));
-        let room = if shows_panel { room - px(side_width(crate::side::NAME, crate::side::WIDTH, cx)) } else { room };
+        let taken = if shows_panel { list_room(crate::side::NAME, crate::side::WIDTH, window, cx) } else { 0. };
+        let room = room - px(taken);
         let trouble = self.not_moved.clone().or(self.trouble.clone());
         let trouble = trouble.map(|words| div().px(px(12.)).py(px(8.)).child(Notice::new(Tone::Caution, words)));
         let body = div()
@@ -861,8 +888,11 @@ impl Render for CalendarPage {
                     .child(slide_in(("view", count), from, content)),
             )
             .child(self.status(cx));
-        let screen = screen(self.toolbar(shows_panel, room, cx), body, cx);
-        div().size_full().flex().children(panel).child(div().flex_1().min_w_0().h_full().child(screen))
+        let screen = screen(self.toolbar(shows_panel, folds, room, cx), body, cx);
+        match panel {
+            Some(panel) => with_list(panel, screen, AfterClick::Stays, window, cx),
+            None => screen,
+        }
     }
 }
 

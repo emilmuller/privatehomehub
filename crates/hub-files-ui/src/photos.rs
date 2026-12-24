@@ -24,9 +24,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, Toolbar,
-    begin_lasso, close_dialog, give_up_lasso, lasso, on_scrolled, open_menu, page_width, progress_ring, screen, side,
-    side_item, side_title, side_width, smooth, switch,
+    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone,
+    Toolbar, begin_lasso, close_dialog, give_up_lasso, lasso, list_room, on_scrolled, open_menu, page_width,
+    progress_ring, screen, side, side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -810,6 +810,8 @@ impl Photos {
             let share = share.on_click(move |_, window, cx| lend::ask(id, name.clone(), window, cx));
             toolbar = toolbar.right(share);
         }
+        // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
+        let searches = matches!(self.showing, Showing::Timeline | Showing::Found(_)) || room > px(1080.);
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
@@ -819,18 +821,29 @@ impl Photos {
                 .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
                 .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
             toolbar = toolbar.right(slides);
-            toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
-                "larger",
-                Icon::Named("zoom-in"),
-                "Larger",
-                1,
-            ));
+            if searches {
+                toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
+                    "larger",
+                    Icon::Named("zoom-in"),
+                    "Larger",
+                    1,
+                ));
+            }
         }
-        let width = (room - px(560.)).clamp(px(120.), px(260.));
-        let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-        toolbar
-            .right(div().w(width).px(px(4.)).child(search))
-            .right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone())))
+        let width = (room - px(560.)).clamp(px(110.), px(260.));
+        let search = if searches {
+            let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
+            div().w(width).px(px(4.)).child(search)
+        } else {
+            let search = Button::icon_only("search", Icon::Search, "Search in all photos").on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.go(Showing::Timeline, window, cx);
+                    this.search.update(cx, |search, cx| search.focus(window, cx));
+                },
+            ));
+            div().child(search)
+        };
+        toolbar.right(search).right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), room < px(640.))))
     }
 
     /// Our own first, and then those of each home that shares some.
@@ -1610,14 +1623,8 @@ impl Lassoed for Photos {
 
 impl Render for Photos {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The first time round the page has not been measured yet.
-        let width = match self.scroll.bounds().size.width.as_f32() {
-            0. => {
-                window.request_animation_frame();
-                800.
-            }
-            width => width,
-        };
+        let room = page_width(window, cx) - px(list_room("photo-places-list", 208., window, cx));
+        let width = room.as_f32();
         let arrived = self.arrived.at(window, cx);
         let content = self.content(width, window, cx);
         let page = div()
@@ -1678,9 +1685,9 @@ impl Render for Photos {
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
-        let room = page_width(window, cx) - px(side_width("photo-places-list", 208., cx));
         let screen = screen(self.toolbar(room, cx), page, cx);
-        div().size_full().flex().child(self.places(window, cx)).child(div().flex_1().min_w_0().h_full().child(screen))
+        let places = self.places(window, cx).into_any_element();
+        with_list(places, screen, AfterClick::Goes, window, cx)
     }
 }
 

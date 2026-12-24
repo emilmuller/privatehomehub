@@ -445,7 +445,10 @@ impl WeatherPage {
             }));
         }
         if !spot.calendars.is_empty() {
-            let button = Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar);
+            let button = match has_list {
+                true => Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar),
+                false => Button::icon_only("in-calendar", Icon::Calendar, "In the calendar"),
+            };
             let (options, on_pick) = Self::deeds(spot, cx);
             let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
             return bar.right(menu("in-calendar-menu", button, Anchor::TopRight, options, pick));
@@ -623,7 +626,8 @@ impl Render for WeatherPage {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .max_w(PAGE_WIDTH + px(120.))
+                    .max_w(PAGE_WIDTH + px(420.))
+                    .mx_auto()
                     .when(!has_list, |this| this.child(self.finder.clone()))
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words)))
                     .child(body),

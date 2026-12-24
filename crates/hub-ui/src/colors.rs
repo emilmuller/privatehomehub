@@ -97,8 +97,8 @@ impl Greys {
     fn of(platform: Platform, dark: bool) -> Self {
         let [window, pane, side, flyout] = match (platform, dark) {
             // The layers of Windows 11 are see-through, so that its Mica shows a little.
-            (Platform::Windows, true) => [rgb(0x202020), clear(0x3a3a3a, 0.45), clear(0x3a3a3a, 0.45), rgb(0x2c2c2c)],
-            (Platform::Windows, false) => [rgb(0xebeef2), clear(WHITE, 0.78), clear(WHITE, 0.78), rgb(0xfcfcfc)],
+            (Platform::Windows, true) => [rgb(0x202020), clear(0x3a3a3a, 0.45), clear(0x3a3a3a, 0.2), rgb(0x2c2c2c)],
+            (Platform::Windows, false) => [rgb(0xebeef2), clear(WHITE, 0.78), clear(WHITE, 0.46), rgb(0xfcfcfc)],
             (Platform::MacOs, true) => [rgb(0x2a2a2c), rgb(0x1e1e20), rgb(0x28282a), rgb(0x2e2e30)],
             (Platform::MacOs, false) => [rgb(0xececee), rgb(WHITE), rgb(0xf4f4f6), rgb(0xfafafa)],
             (Platform::Gnome, true) => [rgb(0x2e2e32), rgb(0x1d1d20), rgb(0x28282c), rgb(0x36363a)],

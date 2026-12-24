@@ -33,7 +33,9 @@ use hub_client::{
     Error, Session,
     protocol::{File, FileKind, Space, WallPhoto},
 };
-use hub_ui::{ActiveStyle, Icon, Lasso, Notice, Tone, page_width, screen, side_width, smooth};
+use hub_ui::{
+    ActiveStyle, AfterClick, Icon, Lasso, Notice, Tone, list_room, page_width, screen, side_width, smooth, with_list,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -492,7 +494,7 @@ impl Explorer {
     }
 
     fn whole_room(&self, window: &Window, cx: &App) -> f32 {
-        page_width(window, cx).as_f32() - side_width(TREE.0, TREE.1, cx)
+        page_width(window, cx).as_f32() - list_room(TREE.0, TREE.1, window, cx)
     }
 
     /// How wide the files can be, next to the tree and to what is shown at the side.
@@ -502,8 +504,12 @@ impl Explorer {
     }
 
     fn has_aside(&self, window: &Window, cx: &App) -> bool {
-        // In a narrow window the files need all there is.
-        self.habits.read(cx).aside() && page_width(window, cx) > px(760.)
+        self.habits.read(cx).aside() && self.can_have_aside(window, cx)
+    }
+
+    /// In a narrow window the files need all there is.
+    fn can_have_aside(&self, window: &Window, cx: &App) -> bool {
+        page_width(window, cx) > px(760.)
     }
 }
 
@@ -649,6 +655,7 @@ impl Render for Explorer {
             .child(self.status(cx))
             .child(self.uploads.clone());
         let screen = screen(self.toolbar(window, cx), page, cx);
+        let tree = self.tree(window, cx).into_any_element();
         div()
             .id("explorer")
             .key_context(keys::CONTEXT)
@@ -676,8 +683,7 @@ impl Render for Explorer {
                     this.go_ahead(window, cx);
                 }),
             )
-            .child(self.tree(window, cx))
-            .child(div().flex_1().min_w_0().h_full().child(screen))
+            .child(with_list(tree, screen, AfterClick::Goes, window, cx))
             .children(self.viewer.clone())
     }
 }
