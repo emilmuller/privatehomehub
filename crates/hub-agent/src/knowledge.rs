@@ -118,7 +118,7 @@ impl Account {
     }
 
     pub async fn zone(&self) -> sqlx::Result<TimeZone> {
-        Ok(clock::zone(&self.books.time_zone().await?))
+        Ok(clock::zone(&self.time_zone().await?))
     }
 }
 

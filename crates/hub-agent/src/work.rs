@@ -223,7 +223,7 @@ impl Thread {
             bodies.push(setup);
         }
         bodies.extend(context::news(&account, talk, private, self.path()).await?);
-        let note = context::note(Timestamp::now(), &account.books.time_zone().await?);
+        let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
             false => Body::Person { content: letter.content.clone(), note: note.clone() },
@@ -1053,8 +1053,9 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let messages = [hub_ai::Message::user(format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title."))];
     let request = hub_ai::Request {
-        system: "You name conversations. Answer with a title of two to six words in the language of the person, \
-                 without quotes or a full stop, that will help them find it again.",
+        system: "You name conversations. Answer with a title of two to six words, without quotes or a full stop, that \
+                 will help people find it again. Write it in the language they wrote in: an English message gets an \
+                 English title, whatever the names in it.",
         tools: &[],
         messages: &messages,
         job: "title",

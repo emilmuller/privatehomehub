@@ -27,7 +27,7 @@ async fn find(account: &Account, place: Place, name: &str) -> Result<Option<Row>
 }
 
 pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
-    let zone = clock::zone(&account.books.time_zone().await?);
+    let zone = clock::zone(&account.time_zone().await?);
     let person = match &account.works_for {
         WorksFor::Person { person: id, .. } => account.home.home.person(*id).await?,
         WorksFor::Chat(_) | WorksFor::Home => None,

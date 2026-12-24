@@ -128,7 +128,7 @@ fn line(found: &Found, zone: &TimeZone) -> String {
         about.push(first_words(&found.within, 120));
     }
     if let Some(at) = found.at {
-        about.push(clock::written(at, zone));
+        about.push(clock::written_briefly(at, zone));
     }
     if let Some(part) = &found.part {
         about.push(format!("“{}”", first_words(part, 60)));

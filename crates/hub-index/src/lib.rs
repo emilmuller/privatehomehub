@@ -12,6 +12,7 @@
 //! The index can be made again at any time, so it is in no backup and no restore point. What people search for is not
 //! written down anywhere.
 
+mod ahead;
 mod home;
 mod news;
 mod read;
@@ -33,6 +34,7 @@ use hub_search::{Hit, Model, Question, Shelf, search};
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
+pub use ahead::{Ahead, ahead};
 pub use home::HomeSource;
 pub use hub_search::{Key, Part, Thing};
 pub use news::{Change, How, News};

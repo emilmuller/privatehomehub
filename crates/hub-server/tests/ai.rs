@@ -859,6 +859,24 @@ async fn it_suggests_something_that_nobody_asked_for() {
     day(&emil, Audience::Family, "Garage closes").await;
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
     until_noted(&mut books, "Garage closes").await;
+    // Some things need months to get ready, wherever their day is written down.
+    let calendar = whole_day(&emil, Audience::Family, "").await.calendar;
+    let event = |title: &str, notes: &str, repeat: &str| {
+        format!(
+            "with e as (insert into entities (kind, name) values ('event', '{title}') returning id)
+             insert into events (id, calendar_id, starts, ends, notes, repeat)
+             select id, '{calendar}', current_date + 90, current_date + 90, '{notes}', {repeat} from e;"
+        )
+    };
+    let trip = event("Trip to Thailand", "They want six months on the passport", "null");
+    let training = event("Training", "", r#"'{"type":"rule","rule":"FREQ=WEEKLY"}'"#);
+    let passport = "create table passports (id uuid primary key references entities, runs_out date, issued date);
+        with p as (insert into entities (kind, name) values ('passport', 'Passport of Leo') returning id)
+        insert into passports select id, current_date + 120, current_date - 3000 from p;";
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{trip} {training} {passport}")))
+        .execute(&mut hub.home().await)
+        .await
+        .unwrap();
 
     let open = async || {
         for _ in 0..200 {
@@ -878,6 +896,13 @@ async fn it_suggests_something_that_nobody_asked_for() {
         let seen = model.seen.lock().unwrap();
         seen.iter().filter(|seen| seen["messages"].to_string().contains(words)).cloned().collect::<Vec<_>>()
     };
+    let facts = seen("Is there something to get ready")[0]["messages"].to_string();
+    let part = |title: &str| facts.split(title).nth(1).unwrap().split("## ").next().unwrap().to_owned();
+    let (after, dates) = (part("## What is on in the months after that"), part("## Dates in what they keep track of"));
+    assert!(after.contains("Trip to Thailand · Family · They want six months"), "{after}");
+    assert!(!after.contains("Training"), "{after}");
+    assert!(dates.contains("runs out: “Passport of Leo” (passport)") && !dates.contains("Thailand"), "{dates}");
+    assert_eq!(dates.matches("“").count(), 1, "{dates}");
     // Until somebody says yes, it can change nothing.
     let offered = |request: &Value| -> Vec<String> {
         request["tools"]
@@ -1862,12 +1887,16 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     })
     .await;
     let app = tokio::spawn(hub_local::serve(ai.clone(), folders));
+    let mut answered = None;
     for file in ["old", "tidy"] {
         let details = until(&ai, id, "a question", |details| {
-            matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Approval { .. }))
+            // The file is there a moment before the hub hears of it.
+            let new = details.calls.first().filter(|call| Some(call.id) != answered);
+            matches!(new.and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Approval { .. }))
                 && std::fs::read_to_string(folder.join("list.txt")).unwrap() == file
         })
         .await;
+        answered = Some(details.calls[0].id);
         ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
     }
     let details = until_idle(&ai, id).await;

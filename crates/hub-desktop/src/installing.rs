@@ -55,6 +55,11 @@ fn install() {
 }
 
 fn remove(quietly: bool) {
+    let sorry = |words: &str| if quietly { eprintln!("{words}") } else { tell(NAME, words) };
+    // It would take away another one than people think.
+    if !hub_setup::is_installed() {
+        return sorry(&format!("This is not the {NAME} that is installed on this computer, so nothing was removed."));
+    }
     let has_hub = hub_setup::has_hub();
     let question = if has_hub {
         format!(
@@ -70,7 +75,6 @@ fn remove(quietly: bool) {
     single::quit_other();
     drives::remove_all();
     if let Err(error) = hub_setup::take_away() {
-        let words = format!("Not everything could be removed.\n\n{error}");
-        if quietly { eprintln!("{words}") } else { tell(NAME, &words) }
+        sorry(&format!("Not everything could be removed.\n\n{error}"));
     }
 }

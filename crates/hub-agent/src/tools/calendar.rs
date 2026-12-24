@@ -1,6 +1,8 @@
 //! Looking at the calendar the way people see it. Changing it is work for `change_data`, but the database only knows the
 //! rules of what repeats, not the days that come out of them.
 
+use std::collections::HashMap;
+
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
 use hub_protocol::calendar::{AgendaRequest, Audience, EventStatus, Occurrence, When};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
@@ -8,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Work};
+use super::{Failure, Job, Output, Place, Work, first_words};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -61,32 +63,79 @@ impl Job for LookAtAgenda {
     }
 }
 
-/// Everything that is on for somebody between two days, with their own calendars.
-pub async fn coming_up(account: &Account, from: Date, until: Date) -> Result<String, Failure> {
-    let database = Place::Private;
-    let input = AgendaInput { database, from, until: Some(until), calendars: vec![], text: None, special_days: false };
-    let agenda = agenda(account, input).await?.text;
-    Ok(agenda.split("\nCalendars:\n").next().unwrap_or_default().trim().to_owned())
+/// What is on for somebody, with their own calendars: everything until `soon`, and then only what does not happen again and
+/// again until `later`. With what somebody has noted about it, because that often says what has to be done.
+pub async fn coming_up(account: &Account, from: Date, soon: Date, later: Date) -> Result<[String; 2], Failure> {
+    let (found, zone) = look_into(account, Place::Private, (from, later), vec![]).await?;
+    let day = |occurrence: &Occurrence| zone.to_datetime(occurrence.starts_at).date();
+    let is_single = |one: &Occurrence| one.event.is_some() && one.original.is_none();
+    let (near, far): (Vec<_>, Vec<_>) = found.agenda.occurrences.iter().partition(|one| day(one) <= soon);
+    let far: Vec<_> = far.into_iter().filter(|one| is_single(one)).collect();
+
+    let ids: Vec<Uuid> = near.iter().chain(&far).filter_map(|one| one.event).collect();
+    let mut notes = HashMap::new();
+    for home in [&account.home.home, &account.private.home] {
+        let some: Vec<(Uuid, String)> =
+            sqlx::query_as("select id, notes from events where id = any($1) and notes <> ''")
+                .bind(&ids)
+                .fetch_all(&mut *home.connection().await?)
+                .await?;
+        notes.extend(some);
+    }
+    let line = |one: &Occurrence| {
+        let note = one.event.and_then(|id| notes.get(&id)).map(|note| format!(" · {}", first_words(note, 200)));
+        format!("{}{}", line(one, &found, &zone), note.unwrap_or_default())
+    };
+    Ok([near, far].map(|some| days(&some, from, &zone, line)))
 }
 
-async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure> {
-    let zone = clock::zone(&account.books.time_zone().await?);
-    let until = input.until.unwrap_or(input.from);
+async fn look_into(
+    account: &Account,
+    database: Place,
+    (from, until): (Date, Date),
+    calendars: Vec<Uuid>,
+) -> Result<(Overview, TimeZone), Failure> {
+    let zone = clock::zone(&account.time_zone().await?);
     let request = AgendaRequest {
-        from: input.from,
+        from,
         to: until.checked_add(1.day())?,
         time_zone: zone.iana_name().unwrap_or("UTC").into(),
-        calendars: input.calendars,
+        calendars,
     };
-    let with_own = input.database == Place::Private;
     // The private space of a chat belongs to everybody in it, and not to one account.
     let viewer = match account.works_for {
         WorksFor::Person { user, person } => Some(Viewer { user, person }),
         WorksFor::Chat(_) | WorksFor::Home => None,
     };
     let providers = account.hub.calendar_providers.clone();
-    let own = Own { home: account.private.home.clone(), is_shown: with_own, viewer };
-    let found = overview(account.home.home.clone(), own, providers, request).await?;
+    let own = Own { home: account.private.home.clone(), is_shown: database == Place::Private, viewer };
+    Ok((overview(account.home.home.clone(), own, providers, request).await?, zone))
+}
+
+/// One line for each of them, under the day it begins on.
+fn days(all: &[&Occurrence], from: Date, zone: &TimeZone, line: impl Fn(&Occurrence) -> String) -> String {
+    let mut text = String::new();
+    let mut last = None;
+    for occurrence in all.iter().take(MOST) {
+        // Something that began before belongs to the first day that is shown.
+        let first = zone.to_datetime(occurrence.starts_at).date().max(from);
+        if last.replace(first) != Some(first) {
+            text.push_str(&format!("{}\n", first.strftime("%A %Y-%m-%d")));
+        }
+        text.push_str(&format!("- {}\n", line(occurrence)));
+    }
+    if all.is_empty() {
+        text.push_str("Nothing is on.\n");
+    }
+    if all.len() > MOST {
+        text.push_str(&format!("… and {} more. Ask for fewer days.\n", all.len() - MOST));
+    }
+    text
+}
+
+async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure> {
+    let until = input.until.unwrap_or(input.from);
+    let (found, zone) = look_into(account, input.database, (input.from, until), input.calendars).await?;
     let wanted = input.text.as_ref().map(|text| text.to_lowercase());
     let shown = |occurrence: &&Occurrence| {
         let has = |text: &str, wanted: &str| text.to_lowercase().contains(wanted);
@@ -97,22 +146,13 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         |id: Uuid| found.calendars.iter().any(|calendar| calendar.id == id && calendar.audience == Audience::OnlyMe);
     let private = all.iter().any(|occurrence| is_own(occurrence.calendar));
 
-    let mut text = String::new();
-    let mut last = None;
-    for occurrence in all.iter().take(MOST) {
-        // Something that began before belongs to the first day that is shown.
-        let first = zone.to_datetime(occurrence.starts_at).date().max(input.from);
-        if last.replace(first) != Some(first) {
-            text.push_str(&format!("{}\n", first.strftime("%A %Y-%m-%d")));
-        }
-        text.push_str(&format!("- {}\n", line(occurrence, &found, &zone)));
-    }
-    if all.is_empty() {
-        text.push_str("Nothing is on.\n");
-    }
-    if all.len() > MOST {
-        text.push_str(&format!("… and {} more. Ask for fewer days.\n", all.len() - MOST));
-    }
+    let mut text = days(&all, input.from, &zone, |occurrence| {
+        let id = occurrence.event.map(|id| {
+            let repeats = occurrence.original.map(|original| format!(", repeats, this one is {original}"));
+            format!(" · id {id}{}", repeats.unwrap_or_default())
+        });
+        format!("{}{}", line(occurrence, &found, &zone), id.unwrap_or_default())
+    });
     for problem in &found.agenda.problems {
         text.push_str(&format!("[Calendar {} is not complete: {}]\n", problem.calendar, problem.reason));
     }
@@ -137,7 +177,7 @@ fn day(day: Date) -> String {
     day.strftime("%-d %B").to_string()
 }
 
-/// Such as `16:00–17:00 Swimming · Kids · at Swimming hall · with Emma · id …`.
+/// Such as `16:00–17:00 Swimming · Kids · at Swimming hall · with Emma`.
 fn line(occurrence: &Occurrence, found: &Overview, zone: &TimeZone) -> String {
     let when = match &occurrence.when {
         When::Days { first, last } if first == last => "all day".into(),
@@ -169,10 +209,6 @@ fn line(occurrence: &Occurrence, found: &Overview, zone: &TimeZone) -> String {
         EventStatus::Confirmed => {}
         EventStatus::Tentative => parts.push("not certain yet".into()),
         EventStatus::Cancelled => parts.push("cancelled".into()),
-    }
-    if let Some(id) = occurrence.event {
-        let repeats = occurrence.original.map(|original| format!(", repeats, this one is {original}"));
-        parts.push(format!("id {id}{}", repeats.unwrap_or_default()));
     }
     parts.join(" · ")
 }

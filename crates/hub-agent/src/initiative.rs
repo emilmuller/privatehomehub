@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+use hub_index::Ahead;
 use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
     ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, Initiative, NOT_NOW, Suggestion},
@@ -42,7 +43,9 @@ const DAY: std::ops::Range<i8> = 7..21;
 /// Suggestions that wait for an answer. Another one would only push them away.
 const MOST_OPEN: usize = 3;
 
-const DAYS_AHEAD: i32 = 28;
+/// How many days ahead it sees everything, and how many the few things that need a long time to get ready.
+const SOON: i32 = 28;
+const LATER: i32 = 200;
 
 /// How long a suggestion stays when nothing says until when it makes sense.
 const STAYS: SignedDuration = SignedDuration::from_hours(3 * 24);
@@ -56,6 +59,7 @@ const LONGEST_NEWS: usize = 300;
 
 const LONGEST_KNOWN: usize = 6000;
 const LONGEST_AGENDA: usize = 8000;
+const LONGEST_LATER: usize = 4000;
 
 const IS_THERE_SOMETHING: &str = "\
 You work for a person whose home runs a hub with an assistant. The assistant can look things up on the web and in \
@@ -136,8 +140,8 @@ struct Earlier {
 impl Moment {
     async fn now(account: &Account) -> anyhow::Result<Self> {
         let pool = &account.books.pool;
-        let (initiative, looked_at, zone, has_news): (String, Option<SqlTimestamp>, String, bool) = sqlx::query_as(
-            "select initiative, looked_at, time_zone,
+        let (initiative, looked_at, has_news): (String, Option<SqlTimestamp>, bool) = sqlx::query_as(
+            "select initiative, looked_at,
                  exists (select from happenings where looked_at is null or at > looked_at)
              from settings",
         )
@@ -155,7 +159,7 @@ impl Moment {
         Ok(Self {
             initiative: from_word(&initiative).unwrap_or_default(),
             now: Timestamp::now(),
-            zone: clock::zone(&zone),
+            zone: clock::zone(&account.time_zone().await?),
             looked_at: looked_at.map(|at| at.to_jiff()),
             has_news,
             earlier: earlier.collect(),
@@ -230,7 +234,7 @@ fn lead(answer: &str) -> Option<&str> {
 async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let WorksFor::Person { user, person } = account.works_for else { anyhow::bail!("Only for people") };
     let pool = &account.books.pool;
-    let zone = clock::zone(&account.books.time_zone().await?);
+    let zone = clock::zone(&account.time_zone().await?);
     let today = zone.to_datetime(now).date();
     let name = account.home.home.person(person).await?.map(|person| person.name).unwrap_or_default();
 
@@ -246,8 +250,19 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });
 
-    let until = today.checked_add(DAYS_AHEAD.days())?;
-    let agenda = tools::coming_up(account, today, until).await.unwrap_or_else(|problem| problem.0);
+    let (soon, later) = (today.checked_add(SOON.days())?, today.checked_add(LATER.days())?);
+    let agenda = tools::coming_up(account, today, soon, later).await;
+    let [agenda, after] = agenda.unwrap_or_else(|problem| [problem.0, String::new()]);
+    let mut dates = Vec::new();
+    for home in [&account.home.home, &account.private.home] {
+        // What is in the calendar is known already.
+        dates.extend(hub_index::ahead(home, (today, later), &zone, &["events"]).await?);
+    }
+    dates.sort_by_key(|date| date.on);
+    let dates = dates.iter().map(|Ahead { on, what, thing }| {
+        let more = tools::first_words(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
+        format!("- {on} {what}: “{}” ({}). {more}\n", thing.title, thing.kind)
+    });
 
     let asked = Asked { user, person, now, zone: zone.clone(), clock_24: true };
     let noticed = account.hub.notices.of(&asked).await.unwrap_or_else(|error| {
@@ -289,6 +304,8 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     };
     section("What is new", news.collect());
     section("What is on in the next four weeks", tools::cut(&agenda, LONGEST_AGENDA));
+    section("What is on in the months after that", tools::cut(&after, LONGEST_LATER));
+    section("Dates in what they keep track of", tools::cut(&dates.collect::<String>(), LONGEST_LATER));
     section("What the hub tells them already", noticed.collect());
     section("What is planned already", planned.collect());
     section("What you know about them", tools::cut(&known.join("\n"), LONGEST_KNOWN));
@@ -322,7 +339,7 @@ async fn begin(account: &Arc<Account>, lead: &str) -> anyhow::Result<()> {
 /// The AI has prepared something and waits for a yes.
 pub async fn suggested(account: &Account, talk: Uuid, input: &Value) -> anyhow::Result<()> {
     let suggestion: SuggestInput = serde_json::from_value(input.clone())?;
-    let zone = clock::zone(&account.books.time_zone().await?);
+    let zone = clock::zone(&account.time_zone().await?);
     let now = Timestamp::now();
     let end_of_day =
         |day: jiff::civil::Date| day.at(23, 59, 0, 0).to_zoned_datetime(zone.clone()).ok().map(|end| end.timestamp());

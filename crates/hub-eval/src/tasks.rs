@@ -53,6 +53,9 @@ pub enum Set {
     /// What the AI does by itself, over time and without being asked.
     Alone,
     HeldOutAlone,
+    /// Whether it says when something is no good idea.
+    Opinion,
+    HeldOutOpinion,
     All,
 }
 
@@ -71,6 +74,8 @@ pub enum Place {
     Library,
     /// The assistant, when nobody talks to it.
     Alone,
+    /// The assistant, when it knows better or should not say so.
+    Opinion,
 }
 
 impl Set {
@@ -90,6 +95,8 @@ impl Set {
             Self::HeldOutLibrary => place == Place::Library && task.held_out,
             Self::Alone => place == Place::Alone && !task.held_out,
             Self::HeldOutAlone => place == Place::Alone && task.held_out,
+            Self::Opinion => place == Place::Opinion && !task.held_out,
+            Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
             Self::All => true,
         }
     }
@@ -232,7 +239,7 @@ async fn calendar_event(world: &mut World) -> anyhow::Result<()> {
 }
 
 /// Everything in the calendar on these days, as JSON.
-async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
+pub async fn agenda(world: &World, first: Date, last: Date) -> anyhow::Result<Vec<String>> {
     let to = last.tomorrow()?;
     let request = AgendaRequest { from: first, to, time_zone: TIME_ZONE.into(), calendars: vec![] };
     let agenda = world.emil.agenda(&request).await?;

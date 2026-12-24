@@ -25,8 +25,7 @@ pub enum Installed {
 }
 
 /// Puts the programs in place, starts the hub, and waits until it is there. With `by_itself` a new hub also starts
-/// whenever the computer does. `say` hears what is going on, in words for
-/// people.
+/// whenever the computer does. `say` hears what is going on, in words for people.
 pub async fn install(config: &Config, by_itself: bool, say: impl Fn(&str)) -> anyhow::Result<Installed> {
     let (programs, data) = (programs_folder()?, config.data()?);
     std::fs::create_dir_all(&programs)?;

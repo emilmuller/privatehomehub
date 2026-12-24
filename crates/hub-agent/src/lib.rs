@@ -61,7 +61,6 @@ use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::ai::{Absence, AiTrouble};
 use hub_safe::Safe;
 use hub_wiki::Wikis;
-use jiff::tz::TimeZone;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
 
@@ -399,11 +398,7 @@ impl Agents {
     async fn keeper(&self) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let cell = lock(&self.0.accounts).entry(FAMILY).or_default().clone();
-        let account = cell.get_or_try_init(|| self.open(FAMILY, WorksFor::Home)).await?;
-        if let Some(zone) = TimeZone::system().iana_name() {
-            account.set_time_zone(zone).await?;
-        }
-        Ok(account.clone())
+        Ok(cell.get_or_try_init(|| self.open(FAMILY, WorksFor::Home)).await?.clone())
     }
 
     async fn open(&self, id: Uuid, works_for: WorksFor) -> anyhow::Result<Arc<Account>> {

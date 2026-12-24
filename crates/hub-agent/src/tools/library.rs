@@ -38,7 +38,7 @@ fn space(work: &Work, place: Place) -> Result<Space, Failure> {
 }
 
 async fn zone(work: &Work) -> Result<TimeZone, Failure> {
-    Ok(clock::zone(&work.account.books.time_zone().await?))
+    Ok(clock::zone(&work.account.time_zone().await?))
 }
 
 fn is_private(files: &[File]) -> bool {

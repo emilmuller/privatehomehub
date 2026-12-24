@@ -1,7 +1,7 @@
 //! Setting up the hub of a home: on this computer, or on a small one that is always on. Nobody has to open a terminal for
 //! it.
 
-use std::{path::PathBuf, sync::OnceLock};
+use std::{path::PathBuf, sync::OnceLock, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, Task, Window, div, px};
@@ -22,19 +22,19 @@ use super::{
 /// The folder that the app was installed from, if it has the programs of the hub as well, such as a memory stick.
 pub static PACKAGES: OnceLock<PathBuf> = OnceLock::new();
 
+/// Where people get the program that prepares a memory card.
+const IMAGER: &str = "https://www.raspberrypi.com/software/";
+
 /// A hub that is being put in place.
 pub struct Making {
     /// The other computer, or this one.
     there: Option<String>,
     stage: Stage,
-    /// Hears how it goes, for as long as somebody looks.
-    _work: Task<()>,
 }
 
 /// What there is to do, in this order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
-    Greet,
     Get,
     Bring,
     Start,
@@ -43,8 +43,8 @@ enum Part {
 impl Part {
     fn of(stage: &Stage) -> Self {
         match stage {
-            Stage::Greeting => Self::Greet,
-            Stage::Getting(_) => Self::Get,
+            // Nobody sees this before the other computer has let the app in.
+            Stage::Greeting | Stage::Getting(_) => Self::Get,
             Stage::Sending(_) => Self::Bring,
             Stage::Doing(_) => Self::Start,
         }
@@ -66,23 +66,36 @@ impl Welcome {
         self.go_to(step, window, cx);
     }
 
-    fn make_hub_there(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A new hub that was set up on another computer, but has no owner yet. Setting it up again brings its link.
+    pub(super) fn take_over(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.form.set(Ask::Computer, hub_setup::host(address), window, cx);
         self.go_to(Step::There, window, cx);
-        let look = online(cx, hub_setup::likely_computer());
+    }
+
+    /// Looks for a small computer until there is one, such as while it starts for the first time.
+    pub(super) fn look_for_computer(&self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
-            let Some(address) = look.await else { return };
-            let _ = this.update_in(cx, |this, window, cx| {
-                if matches!(this.step, Step::There) && this.form.is_empty(Ask::Computer, cx) {
-                    this.form.set(Ask::Computer, address, window, cx);
-                    if this.form.is_focused(Ask::Computer, window, cx) {
-                        this.form.focus(Ask::Login, window, cx);
-                    }
-                    this.found_computer = true;
-                    cx.notify();
+            loop {
+                let Ok(look) = this.update(cx, |_, cx| online(cx, hub_setup::likely_computer())) else { return };
+                if let Some(address) = look.await {
+                    let _ = this.update_in(cx, |this, window, cx| this.found_computer(address, window, cx));
+                    return;
                 }
-            });
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+            }
         })
-        .detach();
+    }
+
+    fn found_computer(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.form.is_empty(Ask::Computer, cx) {
+            return;
+        }
+        self.form.set(Ask::Computer, address, window, cx);
+        if self.form.is_focused(Ask::Computer, window, cx) {
+            self.form.focus(Ask::Login, window, cx);
+        }
+        self.found_computer = true;
+        cx.notify();
     }
 
     pub(super) fn submit_there(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -98,12 +111,15 @@ impl Welcome {
         if password.is_empty() {
             return self.complain(Ask::Password, "Type the password that you chose for it.", window, cx);
         }
-        self.form.set(Ask::Password, "", window, cx);
         self.make(Some(address.clone()), Place::There(Computer { address, user, password }), true, window, cx);
+        // They stay here until the other computer has let the app in, because what they typed may not be right.
+        self.busy = true;
+        cx.notify();
     }
 
     pub(super) fn submit_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.make(None, Place::Here, self.starts_by_itself, window, cx);
+        self.show_making(None, Stage::Getting(0.), window, cx);
     }
 
     fn make(
@@ -121,40 +137,56 @@ impl Welcome {
             });
             made.await
         });
-        let stage = if there.is_some() { Stage::Greeting } else { Stage::Getting(0.) };
-        let work = cx.spawn_in(window, async move |this, cx| {
+        self.made = Some(cx.spawn_in(window, async move |this, cx| {
             while let Some(stage) = said.recv().await {
-                let shown = this.update(cx, |this, cx| {
-                    if let Step::Making(making) = &mut this.step {
-                        making.stage = stage;
-                        cx.notify();
-                    }
-                });
-                if shown.is_err() {
+                let there = there.clone();
+                if this.update_in(cx, |this, window, cx| this.show_making(there, stage, window, cx)).is_err() {
                     return;
                 }
             }
             let made = made.await;
-            // Going on ends this very task, so that must not happen from inside it.
-            let _ = this.update_in(cx, |_, window, cx| {
-                cx.defer_in(window, |this, window, cx| this.made(made, window, cx));
-            });
-        });
-        self.go_to(Step::Making(Making { there, stage, _work: work }), window, cx);
-        // There is no way back until it is done.
-        self.busy = true;
+            let _ = this.update_in(cx, |this, window, cx| this.made(there, made, window, cx));
+        }));
     }
 
-    fn made(&mut self, made: hub_setup::Result<Done>, window: &mut Window, cx: &mut Context<Self>) {
-        let Step::Making(Making { there, .. }) = &self.step else { return };
-        let address = there.clone().unwrap_or_else(|| "localhost".into());
+    fn show_making(&mut self, there: Option<String>, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
+        match &mut self.step {
+            Step::Making(making) => making.stage = stage,
+            _ if stage == Stage::Greeting => {}
+            _ => {
+                self.go_to(Step::Making(Making { there, stage }), window, cx);
+                // There is no way back until it is done.
+                self.busy = true;
+            }
+        }
+        cx.notify();
+    }
+
+    fn made(
+        &mut self,
+        there: Option<String>,
+        made: hub_setup::Result<Done>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let address = there.unwrap_or_else(|| "localhost".into());
         match made {
             Ok(Done::New(link)) => self.meet(meet_new(link), window, cx),
-            Ok(Done::Known) => self.meet(async move { Ok((Hub::find(&host(&address)).await?, None)) }, window, cx),
+            Ok(Done::Known) => {
+                self.meet(async move { Ok((Hub::find(&hub_setup::host(&address)).await?, None)) }, window, cx)
+            }
             Err(error) => {
-                self.go_back(window, cx);
+                self.leave_making(window, cx);
                 self.cannot_make(&error, window, cx);
             }
+        }
+    }
+
+    /// Back to where they can try again.
+    fn leave_making(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = false;
+        if matches!(self.step, Step::Making(_)) {
+            self.go_back(window, cx);
         }
     }
 
@@ -176,17 +208,18 @@ impl Welcome {
                     Ok((hub, link)) => {
                         this.step = Step::Looking;
                         this.before.clear();
+                        this.has_made_hub = true;
                         match link {
                             Some((link, details)) => this.open_link(hub, link, details, window, cx),
                             None => this.show_sign_in(hub, window, cx),
                         }
                     }
                     Err(error) => {
-                        this.go_back(window, cx);
+                        this.leave_making(window, cx);
                         let words = "The hub is there now, but this computer does not reach it. Look whether both are on \
                                      the same network, and try once more.";
                         tracing::warn!(%error, "the new hub does not answer");
-                        this.trouble = Some(Trouble { at: None, words: words.into() });
+                        this.trouble = Some(words.into());
                     }
                 }
                 cx.notify();
@@ -204,21 +237,32 @@ impl Welcome {
                              people in with SSH.";
                 self.complain(Ask::Computer, words, window, cx);
             }
-            WrongPassword => self.complain(Ask::Password, "The user name or the password is not right.", window, cx),
-            NotSuited(why) | Hub(why) => self.stumble(sentence(why), cx),
-            Release(error) => self.stumble(format!("The hub could not be fetched: {error}."), cx),
-            error => self.stumble(sentence(&error.to_string()), cx),
+            WrongPassword => {
+                self.form.set(Ask::Password, "", window, cx);
+                self.complain(Ask::Password, "The user name or the password is not right.", window, cx);
+            }
+            // Says it in words for people.
+            NotSuited(why) => self.stumble(sentence(why), None, cx),
+            Hub(why) => {
+                let words = "The hub is there, but could not start. Its computer needs the internet the first time.";
+                self.stumble(words, Some(sentence(why)), cx);
+            }
+            Release(error) => {
+                let words = "The programs of the hub could not be fetched. Look whether this computer has internet.";
+                self.stumble(words, Some(sentence(&error.to_string())), cx);
+            }
+            error => self.stumble("That did not work.", Some(sentence(&error.to_string())), cx),
         }
     }
 
-    fn stumble(&mut self, words: String, cx: &mut Context<Self>) {
-        self.trouble = Some(Trouble { at: None, words: words.into() });
+    fn stumble(&mut self, words: impl Into<SharedString>, reason: Option<String>, cx: &mut Context<Self>) {
+        self.trouble = Some(Trouble { at: None, words: words.into(), reason: reason.map(Into::into) });
         cx.notify();
     }
 
     /// Where the hub is to live.
     pub(super) fn places(&self, cx: &mut Context<Self>) -> Div {
-        let small = cx.listener(|this, _, window, cx| this.make_hub_there(window, cx));
+        let small = cx.listener(|this, _, window, cx| this.go_to(Step::There, window, cx));
         let here = cx.listener(|this, _, window, cx| this.go_to(Step::Here, window, cx));
         let text = "The hub is the program that keeps everything of your home. It lives on a computer of yours.";
         let doors = [
@@ -231,7 +275,7 @@ impl Welcome {
         ];
         column()
             .child(heading("Where should your home live?", text, cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(div().flex().flex_col().gap(px(10.)).children(
                 doors.into_iter().enumerate().map(|(turn, door)| div().child(door).rise(("place", turn), turn)),
             ))
@@ -250,7 +294,7 @@ impl Welcome {
         let text = "The others at home reach it whenever this computer is on. Nobody else does.";
         column()
             .child(heading("Your home on this computer", text, cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(switch(
                 "by-itself",
                 "Start the hub whenever this computer starts",
@@ -268,35 +312,32 @@ impl Welcome {
         } else {
             "The name that you gave it, such as raspberrypi.local, or its address."
         };
-        let prepare = Link::new(
-            "prepare",
-            "How do I prepare one?",
-            cx.listener(|this, _, _, cx| {
-                this.shows_help = !this.shows_help;
-                cx.notify();
-            }),
-        );
+        let prepare = cx.listener(|this, _, window, cx| this.go_to(Step::Prepare, window, cx));
         column()
             .child(heading("Your small computer", text, cx))
-            .child(self.notice())
+            .child(self.notice(cx))
             .child(self.field(Ask::Computer, "Name or address").icon(Icon::Chip).hint(hint))
             .child(self.field(Ask::Login, "User name on it").icon(Icon::Person))
             .child(self.field(Ask::Password, "Password on it").icon(Icon::Lock).password())
             .child(self.go_on("Set it up", cx))
-            .child(div().flex().child(prepare))
-            .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
-                Notice::new(Tone::Info, "A Raspberry Pi 4 or 5 is ready in ten minutes").child(steps(
-                    [
-                        "Put its memory card into this computer and open Raspberry Pi Imager, which is free at \
-                         raspberrypi.com/software.",
-                        "Choose Raspberry Pi OS Lite (64-bit). When it asks, choose a user name and a password, and \
-                         switch SSH on.",
-                        "Put the card into the Raspberry Pi, connect it with your router and with power, and give it \
-                         a few minutes.",
-                    ],
-                    cx,
-                ))
-            })))
+            .child(div().flex().child(Link::new("prepare", "How do I prepare one?", prepare)))
+    }
+
+    /// How a computer gets ready that has nothing on it yet.
+    pub(super) fn prepare(&self, cx: &mut Context<Self>) -> Div {
+        let text = "Any Raspberry Pi 4 or 5 will do. It takes about ten minutes.";
+        let steps = [
+            "Put its memory card into this computer, and open Raspberry Pi Imager. It is free.",
+            "Choose Raspberry Pi OS Lite (64-bit). Think of a user name and a password for it, and switch SSH on.",
+            "Put the card into the Raspberry Pi. Connect it with your router first and then with power, and give it a few \
+             minutes.",
+        ];
+        let ready = cx.listener(|this, _, window, cx| this.go_back(window, cx));
+        column()
+            .child(heading("Get it ready", text, cx))
+            .child(numbered(steps, cx))
+            .child(Button::new("ready", "It is ready").primary().large().wide().on_click(ready))
+            .child(div().flex().child(Link::new("imager", "Get Raspberry Pi Imager", |_, _, cx| cx.open_url(IMAGER))))
     }
 
     pub(super) fn making(&self, making: &Making, cx: &mut Context<Self>) -> Div {
@@ -308,9 +349,8 @@ impl Welcome {
         };
         let there = making.there.as_deref();
         let parts = [
-            there.map(|there| (Part::Greet, format!("Say hello to {there}"))),
             Some((Part::Get, "Get the programs".into())),
-            there.map(|_| (Part::Bring, "Bring them over".into())),
+            there.map(|there| (Part::Bring, format!("Bring them to {}", hub_setup::host(there)))),
             Some((Part::Start, "Start the hub and its database".into())),
         ];
         let parts = parts.into_iter().flatten().enumerate().map(|(turn, (part, words))| {
@@ -362,7 +402,7 @@ impl Welcome {
                         this.wakes = true;
                         if let Err(error) = hub_setup::wake() {
                             tracing::warn!(%error, "the hub on this computer could not be started");
-                            this.stumble(format!("The hub could not be started: {error}."), cx);
+                            this.stumble("The hub could not be started.", Some(sentence(&error.to_string())), cx);
                         }
                         cx.notify();
                     },
@@ -373,17 +413,26 @@ impl Welcome {
     }
 }
 
-fn steps<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> Div {
+fn numbered<const N: usize>(steps: [&'static str; N], cx: &Context<Welcome>) -> Div {
     let style = cx.style();
-    let secondary = style.colors.text_secondary;
-    div().flex().flex_col().gap(px(8.)).pt(px(8.)).children(steps.into_iter().enumerate().map(move |(turn, words)| {
+    div().flex().flex_col().gap(px(14.)).children(steps.into_iter().enumerate().map(|(turn, words)| {
+        let number = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded_full()
+            .bg(style.colors.subtle_hover)
+            .text_strong(&style)
+            .child((turn + 1).to_string());
         div()
             .flex()
-            .gap(px(10.))
+            .gap(px(12.))
             .text_body(&style)
-            .text_color(secondary)
-            .child(div().flex_none().w(px(14.)).child(format!("{}.", turn + 1)))
-            .child(div().flex_1().min_w_0().child(words))
+            .child(number)
+            .child(div().flex_1().min_w_0().pt(px(4.)).child(words))
+            .rise(("step", turn), turn)
     }))
 }
 
@@ -391,14 +440,6 @@ async fn meet_new(link: HubLink) -> Result<(Hub, Option<(HubLink, hub_client::pr
     let hub = Hub::from_link(&link).await?;
     let details = hub.inspect(&link).await?;
     Ok((hub, Some((link, details))))
-}
-
-/// The address of a computer without the port that lets people in to it, because the hub has another one.
-fn host(address: &str) -> String {
-    match address.rsplit_once(':') {
-        Some((host, port)) if !host.contains(':') && port.parse::<u16>().is_ok() => host.into(),
-        _ => address.into(),
-    }
 }
 
 fn sentence(words: &str) -> String {
