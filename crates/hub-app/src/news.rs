@@ -1,3 +1,8 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, Global, Task};
 use hub_client::protocol::Changed;
@@ -104,12 +109,53 @@ pub fn on_change<V: 'static>(
 }
 
 /// The same for a view that can show anything the hub knows, so that nobody can say which topics matter to it.
-pub fn on_any_change<V: 'static>(cx: &mut Context<V>, mut then: impl FnMut(&mut V, &mut Context<V>) + 'static) {
-    on_news(cx, move |this, changed, cx| {
+///
+/// There can be many such changes, and what has to be worked out again can take a while. So whatever changes before `then`
+/// is done waits, and is one change afterwards.
+pub fn on_any_change<V: 'static>(cx: &mut Context<V>, then: impl FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static) {
+    let turns = Turns::new(then);
+    on_news(cx, move |_, changed, cx| {
         if !changed.is_sealed() {
-            then(this, cx);
+            turns.take(cx);
         }
     });
+}
+
+/// Does the same thing again and again, but never twice at the same time.
+pub(crate) struct Turns<F>(Rc<Turn<F>>);
+
+struct Turn<F> {
+    work: RefCell<F>,
+    is_busy: Cell<bool>,
+    /// Somebody wanted it while it was being done.
+    again: Cell<bool>,
+}
+
+impl<F> Turns<F> {
+    pub(crate) fn new(work: F) -> Self {
+        Self(Rc::new(Turn { work: RefCell::new(work), is_busy: Cell::default(), again: Cell::default() }))
+    }
+
+    /// Now, or as soon as the last one is done. Everybody who comes in between shares that one.
+    pub(crate) fn take<V: 'static>(&self, cx: &mut Context<V>)
+    where
+        F: FnMut(&mut V, &mut Context<V>) -> Task<()> + 'static,
+    {
+        if self.0.is_busy.replace(true) {
+            return self.0.again.set(true);
+        }
+        let turn = self.0.clone();
+        cx.spawn(async move |view, cx| {
+            while let Ok(work) = view.update(cx, |view, cx| (*turn.work.borrow_mut())(view, cx)) {
+                work.await;
+                if !turn.again.take() {
+                    break;
+                }
+            }
+            turn.is_busy.set(false);
+        })
+        .detach();
+    }
 }
 
 pub(crate) fn on_news<V: 'static>(

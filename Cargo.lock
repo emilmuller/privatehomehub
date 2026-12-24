@@ -7355,6 +7355,7 @@ name = "hub-live"
 version = "0.1.0"
 dependencies = [
  "tokio",
+ "tracing",
  "uuid",
 ]
 

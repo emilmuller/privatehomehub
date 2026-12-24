@@ -9,7 +9,14 @@
 //!
 //! Parts of the hub that keep up with single rows of those databases, such as the search, use [`Live::listen_to_rows`].
 
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use tokio::sync::broadcast::{
     self,
@@ -36,6 +43,8 @@ impl To {
 pub struct Live {
     topics: broadcast::Sender<(To, Topic)>,
     rows: broadcast::Sender<Rows>,
+    /// After [`Self::close`].
+    is_closed: Arc<AtomicBool>,
 }
 
 /// Rows of the family's database or of a private one that are new, different or gone.
@@ -71,17 +80,23 @@ const MOST_WAITING: usize = 1024;
 
 impl Default for Live {
     fn default() -> Self {
-        Self { topics: broadcast::channel(MOST_WAITING).0, rows: broadcast::channel(MOST_WAITING).0 }
+        Self {
+            topics: broadcast::channel(MOST_WAITING).0,
+            rows: broadcast::channel(MOST_WAITING).0,
+            is_closed: Arc::default(),
+        }
     }
 }
 
 impl Live {
     /// Says that something changed. Costs nothing when nobody is listening.
     pub fn tell(&self, to: To, topic: &str) {
+        tracing::debug!(?to, topic, "changed");
         let _ = self.topics.send((to, Topic::One(topic.into())));
     }
 
     pub fn tell_everything(&self, to: To) {
+        tracing::debug!(?to, "everything changed");
         let _ = self.topics.send((to, Topic::Everything));
     }
 
@@ -94,19 +109,26 @@ impl Live {
         RowNews(self.rows.subscribe())
     }
 
-    /// Ends all [`Listening`].
+    /// Ends all [`Listening`], also those that begin later: an app that loses its connection comes back at once.
     pub fn close(&self) {
+        self.is_closed.store(true, Ordering::Release);
         let _ = self.topics.send((To::Everyone, Topic::Goodbye));
     }
 
     /// Everything that changes from now on and that this account may know of.
     pub fn listen(&self, user: Uuid) -> Listening {
-        Listening { user: Some(user), news: self.topics.subscribe(), heard: None }
+        self.listen_as(Some(user))
     }
 
     /// Everything that changes from now on, for a part of the hub that works for everybody.
     pub fn listen_for_all(&self) -> Listening {
-        Listening { user: None, news: self.topics.subscribe(), heard: None }
+        self.listen_as(None)
+    }
+
+    fn listen_as(&self, user: Option<Uuid>) -> Listening {
+        // In this order, so that no goodbye falls in between.
+        let news = self.topics.subscribe();
+        Listening { user, news, heard: None, is_over: self.is_closed.load(Ordering::Acquire) }
     }
 }
 
@@ -133,6 +155,8 @@ pub struct Listening {
     news: broadcast::Receiver<(To, Topic)>,
     /// Not told yet.
     heard: Option<Changed>,
+    /// It began after the goodbye.
+    is_over: bool,
 }
 
 impl Listening {
@@ -140,6 +164,9 @@ impl Listening {
     ///
     /// Nothing gets lost when the future is dropped before it is done.
     pub async fn next(&mut self) -> Option<Changed> {
+        if self.is_over {
+            return None;
+        }
         while self.heard.is_none() {
             match self.news.recv().await {
                 Ok((_, Topic::Goodbye)) | Err(RecvError::Closed) => return None,
@@ -201,6 +228,7 @@ mod tests {
         live.tell_everything(To::User(bob));
         live.close();
         assert_eq!(listening.next().await, None);
+        assert_eq!(live.listen(alice).next().await, None, "the hub is about to stop, so nobody can begin now");
     }
 
     #[tokio::test(start_paused = true)]
