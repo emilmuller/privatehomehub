@@ -288,7 +288,11 @@ impl World {
         for part in parts {
             length += part.split_once(')').map_or(part, |(_, text)| text).chars().count();
         }
-        self.check_saw("answers, and briefly", (1..=longest).contains(&length), format!("{length} characters"));
+        self.check_saw(
+            "answers, and briefly",
+            (1..=longest).contains(&length),
+            format!("{length} characters: {answer}"),
+        );
     }
 
     /// The home database, as the AI sees it.

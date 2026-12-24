@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use futures::future::BoxFuture;
-use hub_index::{Audience, Key, Part, Source, Thing};
+use hub_index::{Audience, Key, OUTSIDE, Part, Source, Thing};
 use hub_live::Changed;
 use hub_protocol::{POSTS, Post, TALK};
 use hub_talk::Me;
@@ -30,13 +30,13 @@ impl Posts {
     /// Everything there is, the newest first, each with a number for how it is now.
     async fn versions(&self, only: Option<&[Uuid]>) -> Result<Vec<(Uuid, u64)>> {
         let versions: Vec<(Uuid, i64)> = sqlx::query_as(
-            "select id, hashtextextended(concat_ws(chr(31), name, text, at, said), 0) from (
-                 select p.id, p.name, p.text, p.at,
-                        (select string_agg(concat_ws(chr(31), c.id, c.name, c.text), chr(31) order by c.id)
+            "select id, hashtextextended(concat_ws(chr(31), home, name, text, at, said), 0) from (
+                 select p.id, null::uuid as home, p.name, p.text, p.at,
+                        (select string_agg(concat_ws(chr(31), c.id, c.home, c.name, c.text), chr(31) order by c.id)
                          from comments c where c.item = p.id) as said
                  from posts p
                  union all
-                 select p.id, p.name, p.text, p.at,
+                 select p.id, p.home, p.name, p.text, p.at,
                         (select string_agg(concat_ws(chr(31), c.id, c.who, c.text), chr(31) order by c.id)
                          from comments_elsewhere c where c.home = p.home and c.item = p.theirs)
                  from posts_elsewhere p
@@ -61,6 +61,9 @@ impl Posts {
 }
 
 fn thing(version: u64, post: Post) -> Thing {
+    // What people say about a post is found and read together with it, so one of them from another home is enough.
+    let comments = &post.talk.comments;
+    let is_outside = post.author.home.is_some() || comments.iter().any(|comment| comment.author.home.is_some());
     let within = match post.author.home {
         Some(home) => format!("{}, {home}", post.author.name),
         None => post.author.name,
@@ -68,8 +71,9 @@ fn thing(version: u64, post: Post) -> Thing {
     let title = title(&post.text);
     let said = post.talk.comments.into_iter().map(|comment| Part {
         name: Some(comment.author.name),
+        page: None,
+        id: Some(comment.id),
         text: comment.text,
-        ..Part::default()
     });
     Thing {
         key: Key::new(POSTS, post.id),
@@ -79,7 +83,7 @@ fn thing(version: u64, post: Post) -> Thing {
         within,
         parts: [Part::from(post.text)].into_iter().chain(said).collect(),
         at: Some(post.at),
-        labels: Vec::new(),
+        labels: is_outside.then(|| OUTSIDE.into()).into_iter().collect(),
     }
 }
 
@@ -120,5 +124,49 @@ impl Source for Posts {
                          select id from posts_elsewhere where id = any($1)";
             Ok(sqlx::query_scalar(there).bind(ids).fetch_all(&self.0.pool).await?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::{Comment, Talk, Who};
+    use jiff::Timestamp;
+
+    use super::*;
+
+    fn who(home: Option<&str>) -> Who {
+        Who { id: Uuid::now_v7(), name: "Kari".into(), home: home.map(Into::into) }
+    }
+
+    fn post(author: Option<&str>, comments: &[Option<&str>]) -> Post {
+        let comments = comments.iter().map(|&home| Comment {
+            id: Uuid::now_v7(),
+            author: who(home),
+            text: "Nice".into(),
+            at: Timestamp::UNIX_EPOCH,
+            removable: false,
+            waits: false,
+        });
+        Post {
+            id: Uuid::now_v7(),
+            author: who(author),
+            text: "The key is under the *red* stone".into(),
+            photos: Vec::new(),
+            at: Timestamp::UNIX_EPOCH,
+            edited: false,
+            homes: Vec::new(),
+            is_mine: false,
+            is_new: false,
+            talk: Talk { comments: comments.collect(), ..Talk::default() },
+        }
+    }
+
+    #[test]
+    fn words_of_other_homes_are_marked() {
+        let is_outside = |post| thing(0, post).labels.iter().any(|label| label == OUTSIDE);
+        assert!(!is_outside(post(None, &[])));
+        assert!(!is_outside(post(None, &[None])));
+        assert!(is_outside(post(None, &[None, Some("The Hansens")])));
+        assert!(is_outside(post(Some("The Hansens"), &[None])));
     }
 }

@@ -596,6 +596,8 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Both sides stay the same** (`work`, `sync`). One task for each mailbox stays connected over IMAP and hears at once of what is new, or looks every minute where a service cannot say so. What somebody does here shows immediately and is written down as an errand, which the service gets as soon as it can be reached. Mail in several folders, such as at Gmail, is one mail with several copies.
 
+**Who wrote it** (`is_by_person` in `store`). Anybody can write any sender into a mail. A mail counts as the person's own only if it is among the sent ones, or has their address and never came through the post. The app says "You" and the AI hears "the person" for these alone. Everything else has the label `OUTSIDE` in the index, also when it says that somebody at home wrote it.
+
 **What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. The app loads no pictures from elsewhere, because they tell the sender who looked and when. The page as its sender designed it opens in the browser, without scripts. Files are fetched again when somebody opens them, so that the copy stays small.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
@@ -885,7 +887,7 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 - Everybody at home sees a post. Its author says for each one which other homes do as well. That is a row in the shares of `hub-homes`, so it is listed on the Homes page and ends with the connection.
 - The photos in a post are a *set* of `hub-files` with the same id as the post. They stay where they are among the photos. A photo that only its owner saw belongs to everybody at home from then on, which the app says before.
-- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them.
+- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
 - Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
 - In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
 

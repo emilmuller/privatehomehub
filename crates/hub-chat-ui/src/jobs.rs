@@ -47,11 +47,23 @@ impl Jobs {
         this
     }
 
+    /// Somebody comes back to the list. What is next stands at the top again.
+    pub fn come_back(&mut self, cx: &mut Context<Self>) {
+        if let Loaded::Ready(all) = &mut self.schedules {
+            all.sort_by_key(|schedule| (schedule.next_at.is_none(), schedule.next_at));
+            cx.notify();
+        }
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
+        // While somebody looks at the list, everything stays where it is, so that no press hits what has just moved there.
+        let places: Vec<Uuid> = self.schedules.ready().into_iter().flatten().map(|schedule| schedule.id).collect();
         let schedules = async move {
             let all = ai.schedules().await?;
-            Ok(all.into_iter().filter(|schedule| !schedule.is_over()).collect())
+            let mut all: Vec<Schedule> = all.into_iter().filter(|schedule| !schedule.is_over()).collect();
+            all.sort_by_key(|schedule| places.iter().position(|id| *id == schedule.id).unwrap_or(places.len()));
+            Ok(all)
         };
         Loaded::fetch(cx, |this: &mut Self| &mut this.schedules, schedules);
     }
