@@ -19,11 +19,11 @@ use hub_chat_ui::{
 };
 use hub_client::{
     messenger::{Address, Body, ChatKind, ChatView, MemberRole, Message},
-    protocol::ai::ConversationState,
+    protocol::{HubKey, ai::ConversationState},
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
-    motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width,
+    motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -295,11 +295,7 @@ impl Messages {
                 .gap(px(10.))
                 .h(px(46.))
                 .px(px(9.))
-                .rounded(style.metrics.control_radius)
-                .map(|this| match is_selected {
-                    true => this.bg(c.selected),
-                    false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-                })
+                .map(|this| to_go_to(this, is_selected, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_old(id, cx)))
                 .child(old_face(chat, px(30.)))
                 .child(
@@ -672,11 +668,7 @@ impl Entry {
             .gap(px(10.))
             .h(px(54.))
             .px(px(9.))
-            .rounded(style.metrics.control_radius)
-            .map(|this| match self.is_selected {
-                true => this.bg(c.selected),
-                false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-            })
+            .map(|this| to_go_to(this, self.is_selected, cx))
             .child(face)
             .child(
                 div()
@@ -732,6 +724,27 @@ pub fn address_of(person: Uuid, cx: &mut App) -> Option<Address> {
     let mut contacts = chats.view().contacts.iter();
     let contact = contacts.find(|contact| contact.person == Some(person) && contact.identity.is_some())?;
     (Some(contact.address) != me).then_some(contact.address)
+}
+
+/// Somebody who lives in another home, by what this hub knows them by, and their name.
+pub type Friend = (Uuid, String);
+
+/// Everybody whom one can write to in other homes, by the name of the home.
+pub fn friends(cx: &mut App) -> Vec<(String, Vec<Friend>)> {
+    let chats = Chats::of(cx);
+    let chats = chats.read(cx);
+    let Some(me) = chats.me() else { return Vec::new() };
+    let mut homes: Vec<(HubKey, String, Vec<Friend>)> = Vec::new();
+    let others = chats.view().contacts.iter().filter(|other| other.address.home != me.home && other.identity.is_some());
+    for (contact, person) in others.filter_map(|contact| Some((contact, contact.person?))) {
+        let friend = (person, contact.name.clone());
+        match homes.iter_mut().find(|(home, ..)| *home == contact.address.home) {
+            Some((.., people)) => people.push(friend),
+            None => homes.push((contact.address.home, contact.home.clone(), vec![friend])),
+        }
+    }
+    homes.sort_by_key(|(_, name, _)| name.to_lowercase());
+    homes.into_iter().map(|(_, name, people)| (name, people)).collect()
 }
 
 /// Opens the chat with somebody, or begins one.

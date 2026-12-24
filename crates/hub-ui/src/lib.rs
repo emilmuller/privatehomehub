@@ -63,7 +63,7 @@ pub use file_icon::FileIcon;
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, window_menu_button,
+    side_widths, status_bar, to_go_to, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};

@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global,
     MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px,
-    size,
+    relative, size,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Sign, StyledText, logo, window::window_buttons};
@@ -267,6 +267,18 @@ impl RenderOnce for Toolbar {
     }
 }
 
+/// Makes a row of a list into one that leads somewhere. Where somebody is looks the same in every list.
+pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    let side = relative(0.27);
+    let mark = || div().absolute().left_0().top(side).bottom(side).w(px(3.)).rounded_full().bg(c.accent);
+    row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
+        true => this.bg(c.subtle_pressed).child(mark()),
+        false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+    })
+}
+
 /// A place to go in the list beside a page. `count` says how much is there.
 pub fn side_item(
     id: impl Into<ElementId>,
@@ -305,15 +317,12 @@ pub fn side_item_with(
         .gap(px(9.))
         .h(px(30.))
         .px(px(10.))
-        .rounded(style.metrics.control_radius)
         .text_body(&style)
         .map(|this| match is_here {
-            true => this.bg(c.subtle_pressed).font_weight(FontWeight::MEDIUM),
-            false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
+            true => this.font_weight(FontWeight::MEDIUM),
+            false => this.text_color(c.text_secondary),
         })
-        .when(is_here, |this| {
-            this.child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(c.accent))
-        })
+        .map(|this| to_go_to(this, is_here, cx))
         .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))
