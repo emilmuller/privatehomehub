@@ -46,6 +46,11 @@ pub struct Colors {
 
     pub critical: Hsla,
     pub critical_background: Hsla,
+    /// What is new in a text that was changed. What is gone has the critical color.
+    pub added: Hsla,
+    /// Lines of a text have these very lightly behind them.
+    pub added_line: Hsla,
+    pub removed_line: Hsla,
 
     pub control: Hsla,
     pub control_hover: Hsla,
@@ -142,6 +147,9 @@ impl Colors {
             waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
             critical: either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)),
             critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
+            added: either(rgb(0x12733a), rgb(0x6fdc95)),
+            added_line: either(rgb(0x14a44d), rgb(0x4fd183)),
+            removed_line: either(rgb(0xe23b30), rgb(0xff7a88)),
             control: either(clear(WHITE, 0.72), ink(0.062)),
             control_hover: either(clear(0xf6f6f6, 0.72), ink(0.095)),
             control_pressed: either(clear(0xeeeeee, 0.6), ink(0.036)),

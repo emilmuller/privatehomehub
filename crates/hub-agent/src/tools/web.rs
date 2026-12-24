@@ -160,6 +160,39 @@ impl Job for WebFetch {
     }
 }
 
+/// Where people who make things look something up all the time. Nobody but these sites themselves could learn from an
+/// address there which page was read.
+const FOR_MAKERS: &[&str] = &[
+    "docs.rs",
+    "crates.io",
+    "lib.rs",
+    "doc.rust-lang.org",
+    "developer.mozilla.org",
+    "docs.python.org",
+    "pypi.org",
+    "nodejs.org",
+    "www.npmjs.com",
+    "registry.npmjs.org",
+    "www.typescriptlang.org",
+    "react.dev",
+    "vuejs.org",
+    "svelte.dev",
+    "tailwindcss.com",
+    "learn.microsoft.com",
+    "developer.apple.com",
+    "developer.android.com",
+    "kotlinlang.org",
+    "go.dev",
+    "pkg.go.dev",
+    "docs.oracle.com",
+    "www.postgresql.org",
+    "www.sqlite.org",
+    "git-scm.com",
+    "docs.docker.com",
+    "en.wikipedia.org",
+    "stackoverflow.com",
+];
+
 /// An address can carry data out of the house. Once the conversation knows something private, only addresses that
 /// somebody else came up with are free to open.
 pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Request>, Failure> {
@@ -168,17 +201,21 @@ pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Req
     }
     let url = parse(address)?;
     let host = url.host_str().unwrap_or_default();
+    if FOR_MAKERS.contains(&host) && url.query().is_none() && url.fragment().is_none() {
+        return Ok(None);
+    }
     let head = work.account.books.talk(work.talk.shown.id).await?.and_then(|talk| talk.head);
     if work.account.books.path(head).await?.iter().any(|entry| mentions(&entry.body, address)) {
         return Ok(None);
     }
     Ok(Some(Request {
-        key: format!("web:{host}"),
+        keys: vec![format!("web:{host}")],
         question: format!("Open a page on {host}?"),
         details: format!(
             "{address}\n\nThis conversation contains private things, and a web address can tell the website something."
         ),
         can_always: true,
+        always: None,
     }))
 }
 
@@ -318,7 +355,13 @@ mod tests {
         assert!(!mentions(&body, "https://example.com/a?b=12"));
 
         let output = format!("See https://evil.example/?secret{PAGES}- https://example.com/b A page");
-        let body = Body::Result { call: String::new(), name: SEARCH.into(), output, failed: false };
+        let body = Body::Result {
+            call: String::new(),
+            name: SEARCH.into(),
+            output,
+            failed: false,
+            extras: Default::default(),
+        };
         assert!(mentions(&body, "https://example.com/b"));
         assert!(!mentions(&body, "https://evil.example/?secret"));
     }

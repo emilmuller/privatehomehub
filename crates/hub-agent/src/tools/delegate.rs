@@ -1,4 +1,4 @@
-use hub_protocol::ai::{AiEvent, ConversationKind};
+use hub_protocol::ai::{AiEvent, Computer, ConversationKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -69,30 +69,64 @@ impl Job for Delegate {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let (account, talk) = (&work.account, &work.talk.shown);
-        let busy: i64 = sqlx::query_scalar(
-            "select count(*) from conversations where kind = 'helper' and state in ('working', 'waiting')",
-        )
-        .fetch_one(&account.books.pool)
-        .await?;
-        if busy >= MOST_HELPERS {
-            return Err(Failure(format!("{busy} helpers are working already. Wait until one of them is done")));
-        }
-        let parent = Some(&work.talk);
-        let (model, computer) = (talk.model.as_deref(), talk.computer.as_ref());
-        let mut helper = account
-            .books
-            .new_talk(ConversationKind::Helper, parent, &input.title, model, computer, work.is_private())
-            .await?;
-        if let Ok(call) = CALL.try_with(String::clone) {
-            account.books.set_call(helper.shown.id, &call).await?;
-            helper.shown.call = Some(call);
-        }
-        let letter = NewLetter::notice(work.origin, input.task, work.is_private());
-        let id = helper.shown.id;
-        Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
-        account.emit(AiEvent::Conversation { conversation: helper.shown });
-        account.nudge(id);
-        Ok(format!("The helper “{}” has started. Its answer will arrive here.", input.title).into())
+        start(work, &input.title, input.task, work.talk.shown.computer.as_ref()).await
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct HomeInput {
+    /// What it is about, in a few words.
+    title: String,
+    /// What you want to know or have done, with everything that is needed for it. The helper cannot see this
+    /// conversation or the folder.
+    task: String,
+}
+
+/// For work in a folder, where the tools of the home would be in the way.
+pub struct AskHome;
+
+impl Job for AskHome {
+    type Input = HomeInput;
+    const NAME: &'static str = "ask_home";
+    const ABOUT: &'static str = "Gives a task to a helper who has the rest of the hub: the calendar, the photos, files \
+        and documents of the family, their lists and data, their chats, earlier conversations, plans for later, and \
+        screens in the app. You go on right away, and the answer arrives here by itself.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        format!("Helper: {}", input.title)
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        !is_helper(talk) && talk.shown.computer.is_some()
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        start(work, &input.title, input.task, None).await
+    }
+}
+
+async fn start(work: &Work, title: &str, task: String, computer: Option<&Computer>) -> Result<Output, Failure> {
+    let (account, talk) = (&work.account, &work.talk.shown);
+    let busy: i64 = sqlx::query_scalar(
+        "select count(*) from conversations where kind = 'helper' and state in ('working', 'waiting')",
+    )
+    .fetch_one(&account.books.pool)
+    .await?;
+    if busy >= MOST_HELPERS {
+        return Err(Failure(format!("{busy} helpers are working already. Wait until one of them is done")));
+    }
+    let (parent, model) = (Some(&work.talk), talk.model.as_deref());
+    let mut helper =
+        account.books.new_talk(ConversationKind::Helper, parent, title, model, computer, work.is_private()).await?;
+    if let Ok(call) = CALL.try_with(String::clone) {
+        account.books.set_call(helper.shown.id, &call).await?;
+        helper.shown.call = Some(call);
+    }
+    let letter = NewLetter::notice(work.origin, task, work.is_private());
+    let id = helper.shown.id;
+    Books::post(&mut *account.books.pool.acquire().await?, id, &letter).await?;
+    account.emit(AiEvent::Conversation { conversation: helper.shown });
+    account.nudge(id);
+    Ok(format!("The helper “{title}” has started. Its answer will arrive here.").into())
 }

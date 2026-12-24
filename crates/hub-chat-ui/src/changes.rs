@@ -1,0 +1,382 @@
+//! What the AI did to files on this computer: which lines are new and which are gone, and the way back.
+
+use std::{collections::HashSet, time::Instant};
+
+use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Transformation, Window};
+use gpui_kit::{div, percentage, px, svg};
+use hub_client::protocol::ai::{
+    Computer,
+    computer::{ChangeKind, FileChange},
+};
+use hub_local::{Step, Undone};
+use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Kind, StyledText, paper, smooth};
+use uuid::Uuid;
+
+use crate::{
+    hands::{self, Hands},
+    talk::{Changed, ChangedFile},
+};
+
+/// The size of the letters, and what one line takes with that.
+const LETTERS: Pixels = px(12.);
+const LINE: f32 = 1.6 * 12.;
+/// Longer ones scroll.
+const HIGHEST: f32 = 440.;
+
+/// The lines around the changes of a file, in color.
+#[derive(Clone)]
+pub struct Lines {
+    state: Entity<DiffState>,
+    lines: usize,
+    /// How many places in the file they are from.
+    places: usize,
+}
+
+impl Lines {
+    /// Nothing if there is nothing to see, such as in a picture.
+    pub fn new(path: &str, diff: &str, cx: &mut App) -> Option<Self> {
+        // The name only says which language it is.
+        let name: String =
+            path.chars().map(|c| if c.is_control() || matches!(c, '"' | '\\') { '_' } else { c }).collect();
+        let files = DiffFile::parse(&format!("--- a/{name}\n+++ b/{name}\n{diff}"));
+        let files = files.inspect_err(|error| tracing::debug!("The changes cannot be shown: {error}")).ok()?;
+        let (lines, places) = measure(diff);
+        let state = cx.new(|cx| DiffState::new(files, cx).with_context_lines(None));
+        (lines > 0).then_some(Self { state, lines, places })
+    }
+
+    pub fn draw(&self, window: &Window, cx: &App) -> Div {
+        let style = cx.style();
+        // A thin line stands before each place.
+        let height = self.lines as f32 * LINE + self.places as f32 * window.rem_size().as_f32() * 0.25;
+        div().w_full().h(px(height.min(HIGHEST) + 2.)).rounded(px(8.)).overflow_hidden().child(
+            Diff::new(&self.state)
+                .header_visible(false)
+                .hunk_separator(DiffHunkSeparator::Simple)
+                .text_size(LETTERS)
+                .font_family(style.mono_font.clone())
+                .size_full(),
+        )
+    }
+}
+
+/// How many lines a diff shows, and how many places of the file they are from.
+fn measure(diff: &str) -> (usize, usize) {
+    let places = diff.lines().filter(|line| line.starts_with("@@ ")).count();
+    let others = diff.lines().filter(|line| line.starts_with('\\')).count();
+    (diff.lines().count() - places - others, places)
+}
+
+/// `+12 −3`, each in its color. Nothing for what did not happen.
+pub fn counts(added: usize, removed: usize, cx: &App) -> Option<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    let one = |sign: &str, count: usize, color| {
+        (count > 0).then(|| div().text_color(color).child(SharedString::from(format!("{sign}{count}"))))
+    };
+    let both = [one("+", added, c.added), one("−", removed, c.critical)];
+    (added + removed > 0)
+        .then(|| div().flex().flex_none().gap(px(6.)).text_caption(&style).children(both.into_iter().flatten()))
+}
+
+/// The last part of a path in full, and quietly where it is.
+pub fn path(path: &str, cx: &App) -> Div {
+    let style = cx.style();
+    let (folder, name) = path.rsplit_once('/').map_or(("", path), |(folder, name)| (folder, name));
+    div()
+        .flex()
+        .items_baseline()
+        .min_w_0()
+        .gap(px(8.))
+        .child(div().flex_none().max_w_full().truncate().text_body(&style).child(SharedString::from(name.to_owned())))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_caption(&style)
+                .text_color(style.colors.text_tertiary)
+                .child(SharedString::from(folder.to_owned())),
+        )
+}
+
+/// Everything that is different after the AI has done something, at the end of its answer.
+pub struct Card {
+    computer: Option<Computer>,
+    steps: Vec<Step>,
+    changed: Changed,
+    /// Whether it is undone. Nothing if this computer cannot do that.
+    is_undone: Option<bool>,
+    /// In view, by their place in the list.
+    open: HashSet<usize>,
+    lines: Vec<Option<Vec<Lines>>>,
+    /// Somebody else changed these since, so undoing would take that away too.
+    in_the_way: Option<Vec<String>>,
+    trouble: Option<SharedString>,
+    shows_all: bool,
+}
+
+/// It is about to have another height.
+pub struct Resizes(pub Instant);
+
+impl EventEmitter<Resizes> for Card {}
+
+/// So many files are listed before somebody wants to see all of them.
+const FEW: usize = 6;
+
+impl Card {
+    pub fn new(conversation: Uuid, computer: Option<Computer>, changed: &Changed, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            computer,
+            steps: Vec::new(),
+            changed: Changed::default(),
+            is_undone: None,
+            open: HashSet::new(),
+            lines: Vec::new(),
+            in_the_way: None,
+            trouble: None,
+            shows_all: false,
+        };
+        this.set(conversation, changed, cx);
+        this
+    }
+
+    /// There may be more of it later, when a command in the background changes something.
+    pub fn set(&mut self, conversation: Uuid, changed: &Changed, cx: &mut Context<Self>) {
+        self.steps = changed.calls.iter().map(|call| Step { conversation, call: call.to_string() }).collect();
+        self.take(changed.clone());
+        if !self.computer.as_ref().is_some_and(|computer| hands::is_here(computer, cx)) {
+            return;
+        }
+        let works = Hands::of_the_ai(cx).read(cx).works.clone();
+        let steps = self.steps.clone();
+        let known = cx.background_spawn(async move {
+            let undone: Vec<bool> = steps.iter().filter_map(|step| works.is_undone(step)).collect();
+            let is_undone = (!undone.is_empty()).then(|| undone.iter().all(|undone| *undone));
+            (is_undone, works.together(&steps))
+        });
+        cx.spawn(async move |this, cx| {
+            let (is_undone, together) = known.await;
+            this.update(cx, |this, cx| {
+                this.is_undone = is_undone;
+                // One change for each file instead of one for each step.
+                if !together.is_empty() {
+                    let files = together.into_iter().map(ChangedFile::from).collect();
+                    this.take(Changed { files, ..this.changed.clone() });
+                }
+                cx.emit(Resizes(Instant::now()));
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn take(&mut self, changed: Changed) {
+        if self.changed != changed {
+            self.lines = changed.files.iter().map(|_| None).collect();
+            self.open.retain(|place| *place < changed.files.len());
+            self.changed = changed;
+        }
+    }
+
+    fn toggle(&mut self, place: usize, cx: &mut Context<Self>) {
+        if !self.open.remove(&place) {
+            self.open.insert(place);
+        }
+        self.resizes(cx);
+    }
+
+    fn resizes(&self, cx: &mut Context<Self>) {
+        cx.emit(Resizes(Instant::now()));
+        cx.notify();
+    }
+
+    /// Puts the files back to how they were, or does the changes again after that.
+    fn undo(&mut self, anyway: bool, cx: &mut Context<Self>) {
+        let (Some(is_undone), Some(computer)) = (self.is_undone, &self.computer) else { return };
+        (self.in_the_way, self.trouble) = (None, None);
+        let works = Hands::of_the_ai(cx).read(cx).works.clone();
+        let (folder, steps) = (computer.folder.clone(), self.steps.clone());
+        let done = cx.background_spawn(async move { works.undo(folder.as_ref(), &steps, is_undone, anyway) });
+        cx.spawn(async move |this, cx| {
+            let done = done.await;
+            this.update(cx, |this, cx| {
+                match done {
+                    Ok(Undone::Done(_)) => this.is_undone = Some(!is_undone),
+                    Ok(Undone::ChangedSince(files)) => this.in_the_way = Some(files),
+                    Err(error) => this.trouble = Some(error.into()),
+                }
+                this.resizes(cx);
+            })
+        })
+        .detach();
+    }
+
+    fn head(&self, cx: &mut Context<Self>) -> Div {
+        let style = cx.style();
+        let c = &style.colors;
+        let (files, is_undone) = (&self.changed.files, self.is_undone == Some(true));
+        let words: SharedString = match (&files[..], is_undone) {
+            ([_], false) => "Changed 1 file".into(),
+            (files, false) => format!("Changed {} files", files.len()).into(),
+            (_, true) => "Undone".into(),
+        };
+        let (added, removed) = self.changed.lines();
+        let undo = self.is_undone.map(|_| {
+            let (words, icon) = if is_undone { ("Do it again", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
+            Button::new("undo", words)
+                .icon(icon)
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(|this, _, _, cx| this.undo(false, cx)))
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(40.))
+            .pl(px(14.))
+            .pr(px(6.))
+            .child(div().text_strong(&style).text_color(if is_undone { c.text_tertiary } else { c.text }).child(words))
+            .children(counts(added, removed, cx).filter(|_| !is_undone))
+            .child(div().flex_1())
+            .children(undo)
+    }
+
+    fn file(&mut self, place: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let file = self.changed.files[place].clone();
+        let is_open = self.open.contains(&place);
+        if is_open && self.lines[place].is_none() {
+            let lines = file.diffs.iter().filter_map(|diff| Lines::new(&file.path, diff, cx)).collect();
+            self.lines[place] = Some(lines);
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let kind = match file.kind {
+            ChangeKind::Created => Some(("New", c.added)),
+            ChangeKind::Deleted => Some(("Deleted", c.critical)),
+            ChangeKind::Changed => None,
+        };
+        let line = div()
+            .id(("file", place))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(32.))
+            .px(px(10.))
+            .mx(px(4.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .hover(|this| this.bg(c.subtle_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(place, cx)))
+            .child(FileIcon::of(&file.path))
+            .child(path(&file.path, cx).flex_1())
+            .children(kind.map(|(name, color)| div().flex_none().text_caption(&style).text_color(color).child(name)))
+            .children(counts(file.added, file.removed, cx))
+            .child(
+                svg()
+                    .path("icons/chevron-right.svg")
+                    .flex_none()
+                    .size(px(14.))
+                    .text_color(c.text_tertiary)
+                    .with_transformation(Transformation::rotate(percentage(if is_open { 0.25 } else { 0. }))),
+            );
+        let more = is_open.then(|| {
+            let lines = self.lines[place].iter().flatten().map(|lines| lines.draw(window, cx)).collect::<Vec<_>>();
+            let nothing = lines.is_empty().then(|| {
+                let words = "There are no lines to show, because this is not a text or it is very long.";
+                div().px(px(8.)).text_caption(&style).text_color(c.text_tertiary).child(words)
+            });
+            div().flex().flex_col().gap(px(6.)).px(px(8.)).pt(px(2.)).pb(px(8.)).children(lines).children(nothing)
+        });
+        div().flex().flex_col().child(line).child(smooth(("lines", place)).children(more)).into_any_element()
+    }
+
+    fn warning(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let style = cx.style();
+        let c = &style.colors;
+        let words = |words: SharedString| {
+            div()
+                .flex()
+                .gap(px(10.))
+                .px(px(14.))
+                .text_body(&style)
+                .child(Icon::Warning.size(px(16.)).mt(px(2.)).flex_none().text_color(c.waiting_text))
+                .child(div().flex_1().min_w_0().child(words))
+        };
+        if let Some(trouble) = &self.trouble {
+            return Some(div().pb(px(12.)).child(words(trouble.clone())));
+        }
+        let files = self.in_the_way.as_ref()?;
+        let names = files.iter().take(3).map(|file| file.rsplit('/').next().unwrap_or(file)).collect::<Vec<_>>();
+        let names = match files.len() {
+            1 => format!("{} was", names[0]),
+            0..=3 => format!("{} were", names.join(", ")),
+            many => format!("{} and {} more were", names.join(", "), many - 3),
+        };
+        let text = format!("{names} changed again since then. This would take those changes away as well.");
+        let buttons = div()
+            .flex()
+            .gap(px(8.))
+            .pl(px(40.))
+            .child(Button::new("anyway", "Do it anyway").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))))
+            .child(Button::new("leave", "Leave it").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+                this.in_the_way = None;
+                this.resizes(cx);
+            })));
+        Some(div().flex().flex_col().gap(px(10.)).pb(px(12.)).child(words(text.into())).child(buttons))
+    }
+}
+
+impl From<FileChange> for ChangedFile {
+    fn from(change: FileChange) -> Self {
+        let FileChange { path, kind, added, removed, diff } = change;
+        let diffs = if diff.is_empty() { vec![] } else { vec![diff.into()] };
+        Self { path: path.into(), kind, added, removed, diffs }
+    }
+}
+
+impl Render for Card {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let count = self.changed.files.len();
+        let shown = if self.shows_all || count <= FEW + 1 { count } else { FEW };
+        let is_undone = self.is_undone == Some(true);
+        let files: Vec<_> = (0..shown).map(|place| self.file(place, window, cx)).collect();
+        let more = (shown < count).then(|| {
+            let words = format!("Show {} more", count - shown);
+            div().px(px(4.)).child(Button::new("all", words).kind(Kind::Subtle).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.shows_all = true;
+                    this.resizes(cx);
+                },
+            )))
+        });
+        let radius = style.metrics.card_radius;
+        div().relative().w_full().rounded(radius).child(paper(radius)).child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .child(self.head(cx))
+                .child(smooth("warning").children(self.warning(cx)))
+                .child(smooth("files").children(
+                    (!is_undone).then(|| {
+                        div().flex().flex_col().pb(px(6.)).child(smooth("list").children(files).children(more))
+                    }),
+                )),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::measure;
+
+    #[test]
+    fn a_diff_is_measured_before_it_is_drawn() {
+        assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 0));
+        assert_eq!(measure("@@ -5 +5 @@\n-a\n+b\n@@ -9,2 +9 @@\n-c\n d\n\\ No newline at end of file\n"), (4, 2));
+        assert_eq!(measure(""), (0, 0));
+    }
+}

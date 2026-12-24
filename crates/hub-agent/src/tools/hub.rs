@@ -57,10 +57,11 @@ impl Job for UseHub {
             Effect::Final => true,
         };
         Ok(asks.then(|| Request {
-            key: format!("hub:{}", deed.name),
+            keys: vec![format!("hub:{}", deed.name)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: details(deed, &input.input),
             can_always: deed.effect != Effect::Final,
+            always: None,
         }))
     }
 

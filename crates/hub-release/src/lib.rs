@@ -42,6 +42,12 @@ pub fn trusts_somebody() -> bool {
     !TRUSTED.is_empty()
 }
 
+/// Where people get the app who do not have it yet, once there are releases.
+pub fn app_for_others() -> Option<String> {
+    let source: Source = RELEASES.parse().ok()?;
+    source.app().filter(|_| trusts_somebody()).map(Into::into)
+}
+
 pub fn version() -> Version {
     VERSION.parse().expect("the version of this program is one")
 }

@@ -534,7 +534,8 @@ impl Mail {
         to: Destination,
     ) -> Result<hub_protocol::File> {
         let (file, content) = self.file(reader, mail, index).await?;
-        self.keep(reader, file.name, file.mime, content, to).await
+        let is_mine = self.store(reader.user).await?.mail(mail).await?.is_mine;
+        self.keep(reader, file.name, file.mime, content, to, is_mine).await
     }
 
     async fn keep(
@@ -544,9 +545,11 @@ impl Mail {
         mime: String,
         content: Vec<u8>,
         to: Destination,
+        is_mine: bool,
     ) -> Result<hub_protocol::File> {
         let files = &self.0.setup.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
+        let me = if is_mine { me } else { me.handing_on() };
         let new = NewUpload {
             space: to.space,
             parent: to.parent,
@@ -604,7 +607,8 @@ impl Mail {
             .take(100)
             .collect();
         let name = if name.trim().is_empty() { "Mail" } else { name.trim() };
-        let file = self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to).await?;
+        let file =
+            self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to, mail.is_mine).await?;
         let paper = papers.hand_in(reader_of_papers(reader), &[file.id]).await?;
         store.remembered(thread).await?;
         self.tell(reader.user, MAIL);
