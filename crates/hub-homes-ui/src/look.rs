@@ -10,7 +10,7 @@ use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, colors_of, switch};
 use uuid::Uuid;
 
 /// A home as a small sign with a house on it, in a colour of its own.
-pub fn sign(name: &str, size: Pixels) -> impl IntoElement {
+pub fn sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
     let (light, deep) = colors_of(name);
     div()
         .flex()

@@ -51,6 +51,7 @@ impl Account {
         let mut changes = follow(cx, self.session.changes_and_silences());
         let_go(cx);
         hush(cx);
+        crate::own::make(self.me.user_id);
         cx.set_global(self);
         cx.set_global(SomebodyIsIn(true));
         cx.set_global(HubIs::There);

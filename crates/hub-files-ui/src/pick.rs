@@ -1,9 +1,9 @@
 //! Small menus that several places share.
 
-use std::{path::PathBuf, pin::Pin};
+use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, ElementId, Entity, Window, point, px};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
 use hub_app::{Account, ask_files, ask_folders, failure, online};
 use hub_client::protocol::{Album, NewAlbum, Person, Space};
 use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu, open_menu};
@@ -31,9 +31,13 @@ fn for_whom() -> Vec<Picked> {
     vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only me").icon(Icon::Lock)]
 }
 
+/// For an answer to [`for_whom`].
+fn space_of(index: usize) -> Space {
+    if index == 0 { Space::Household } else { Space::Private }
+}
+
 fn photos_for(index: usize, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
-    let space = if index == 0 { Space::Household } else { Space::Private };
-    ask_for(uploads, Target { space, folder: None }, Wanted::Photos, window, cx);
+    ask_for(uploads, Target { space: space_of(index), folder: None }, Wanted::Photos, window, cx);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,38 +76,55 @@ pub fn album(
         let option = Picked::from(album.name.clone()).icon(Icon::Album);
         if index == 0 { option.divided() } else { option }
     }));
-    let on_pick = std::rc::Rc::new(on_pick);
+    let on_pick = Rc::new(on_pick);
     menu(id, trigger, Anchor::BottomCenter, options, move |index, window, cx| {
         match index.checked_sub(1).and_then(|index| albums.get(index)) {
             Some(album) => on_pick(album.id, window, cx),
             None => {
                 let on_pick = on_pick.clone();
-                let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
-                    NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
-                        let session = Account::session(cx);
-                        let on_pick = on_pick.clone();
-                        let made = online(cx, async move { session.create_album(&NewAlbum { space, name }).await });
-                        window
-                            .spawn(cx, async move |cx| {
-                                let made = made.await;
-                                cx.update(|window, cx| match made {
-                                    Ok(album) => {
-                                        close_dialog(window, cx);
-                                        on_pick(album.id, window, cx);
-                                    }
-                                    Err(error) => {
-                                        failure(&error, cx);
-                                        close_dialog(window, cx);
-                                    }
-                                })
-                            })
-                            .detach();
-                    })
-                };
-                ask_name("New album", form, window, cx);
+                new_album(space, move |album, window, cx| on_pick(album, window, cx), window, cx);
             }
         }
     })
+}
+
+/// Asks who may see a new album and what it is called.
+pub fn ask_for_album(
+    at: Point<Pixels>,
+    on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_made = Rc::new(on_made);
+    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+        let on_made = on_made.clone();
+        new_album(space_of(index), move |album, window, cx| on_made(album, window, cx), window, cx);
+    };
+    open_menu(at, for_whom(), pick, window, cx);
+}
+
+fn new_album(space: Space, on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let on_made = Rc::new(on_made);
+    let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
+        NameForm::new("Name", "Create", window, cx, move |name, window, cx| {
+            let session = Account::session(cx);
+            let on_made = on_made.clone();
+            let made = online(cx, async move { session.create_album(&NewAlbum { space, name }).await });
+            window
+                .spawn(cx, async move |cx| {
+                    let made = made.await;
+                    cx.update(|window, cx| {
+                        close_dialog(window, cx);
+                        match made {
+                            Ok(album) => on_made(album.id, window, cx),
+                            Err(error) => drop(failure(&error, cx)),
+                        }
+                    })
+                })
+                .detach();
+        })
+    };
+    ask_name("New album", form, window, cx);
 }
 
 pub fn person(

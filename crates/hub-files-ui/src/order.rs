@@ -160,7 +160,7 @@ impl Order {
             .children(shown)
             .when_some(opens, |this, opens| {
                 let opens = std::cell::Cell::new(Some(opens));
-                this.role(Role::Button).aria_label(title.clone()).cursor_pointer().on_click(cx.listener(
+                this.role(Role::Button).aria_label(title.clone()).on_click(cx.listener(
                     move |_, _: &ClickEvent, _, cx| {
                         if let Some(opens) = opens.take() {
                             cx.emit(opens);

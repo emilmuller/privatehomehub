@@ -1,6 +1,5 @@
 //! Connected apps: which ones there are, what each may do, and letting new ones in.
 
-mod constellation;
 mod decide;
 mod look;
 mod page;

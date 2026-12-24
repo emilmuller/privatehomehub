@@ -60,8 +60,7 @@ pub fn draw(line: &ThreadLine, look: &Look, now: &ZonedDateTime, tools: impl Int
         .h(px(HEIGHT - 2.))
         .pl(px(14.))
         .pr(px(12.))
-        .pt(px(10.))
-        .cursor_pointer();
+        .pt(px(10.));
     to_go_to(row, look.is_open || look.is_chosen, cx)
         // What is new has the one orange thing in the row.
         .when(line.unread, |this| {

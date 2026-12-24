@@ -56,6 +56,10 @@ impl OldChats {
         self.0.ready().map_or(&[], Vec::as_slice)
     }
 
+    pub fn is_loading(&self) -> bool {
+        matches!(self.0, Loaded::Loading)
+    }
+
     pub fn has(&self, id: Uuid) -> bool {
         self.chat(id).is_some()
     }
@@ -74,7 +78,7 @@ pub fn old_face(chat: &OldChat, size: Pixels) -> AnyElement {
 
 /// An old chat for a window of its own, if `key` stands for one.
 pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
-    let id = key.strip_prefix(OLD)?.parse().ok()?;
+    let id = from_key(key)?;
     let chats = OldChats::of(cx);
     let title = chats.read(cx).chat(id).map_or_else(|| MESSAGES.name.into(), |chat| chat.title.clone());
     let key = format!("{}:{key}", MESSAGES.id);
@@ -85,6 +89,10 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
 
 pub fn key_of(chat: Uuid) -> String {
     format!("{OLD}{chat}")
+}
+
+pub fn from_key(key: &str) -> Option<Uuid> {
+    key.strip_prefix(OLD)?.parse().ok()
 }
 
 /// Messages are numbered from the beginning of the chat, however many of them are open.

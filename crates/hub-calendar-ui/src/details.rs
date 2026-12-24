@@ -173,7 +173,6 @@ impl Details {
                     .pr(px(9.))
                     .py(px(2.))
                     .rounded_full()
-                    .cursor_pointer()
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(move |_, window, cx| {
                         if let Some(thing) = thing(&key, cx) {

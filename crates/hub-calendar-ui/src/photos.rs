@@ -138,7 +138,6 @@ pub fn beside(
         .size(px(22.))
         .rounded(px(5.))
         .overflow_hidden()
-        .cursor_pointer()
         .hover(|this| this.opacity(0.85))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -171,7 +170,6 @@ pub fn behind(
         .inset(px(3.))
         .rounded(px(RADIUS))
         .overflow_hidden()
-        .cursor_pointer()
         .when(faint, |this| this.opacity(0.5))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
@@ -210,7 +208,6 @@ pub fn row(
                 .size_full()
                 .rounded(px(RADIUS))
                 .overflow_hidden()
-                .cursor_pointer()
                 .hover(|this| this.opacity(0.92))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_photos(day, id, cx)))
                 .child(page.shelf.photo(best, false, px(RADIUS), window, cx))
@@ -261,7 +258,6 @@ pub fn strip(
             .w(px(shape(photo) * height))
             .rounded(px(RADIUS))
             .overflow_hidden()
-            .cursor_pointer()
             .hover(|this| this.opacity(0.92))
             .on_click(cx.listener(move |this, _, _, cx| this.open_photos(day, id, cx)))
             .child(page.shelf.photo(photo, false, px(RADIUS), window, cx))

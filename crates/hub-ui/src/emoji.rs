@@ -294,7 +294,6 @@ fn cell(id: impl Into<gpui_kit::ElementId>, name: &'static str, height: Pixels) 
         .rounded(px(8.))
         .border_1()
         .border_color(gpui_kit::transparent_black())
-        .cursor_pointer()
 }
 
 impl Focusable for EmojiPicker {

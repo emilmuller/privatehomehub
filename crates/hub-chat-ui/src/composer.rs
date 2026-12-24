@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use hub_app::{DraggedFiles, Offer, ask_files, ask_folder, half_written, keep_half_written};
 use hub_client::protocol::ai::{Computer, Content, Freedom};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, menu, smooth, well};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, go_on_with, menu, smooth, well};
 
 use crate::{
     hands::{self, Hands, name},
@@ -58,8 +58,11 @@ impl Composer {
     pub fn new(is_workshop: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let waits_at = if is_workshop { "workshop" } else { "assistant" };
         let begun = half_written(waits_at, cx).unwrap_or_default();
-        let text =
-            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).default_value(begun));
+        let text = cx.new(|cx| {
+            let mut text = TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true);
+            go_on_with(begun, &mut text, window, cx);
+            text
+        });
         let typing = cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
             InputEvent::PressEnter { .. } => {}
@@ -103,7 +106,7 @@ impl Composer {
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(pictures.chain(words).collect()));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
-        keep_half_written(self.waits_at, "".into(), cx);
+        keep_half_written(self.waits_at, "", cx);
         cx.notify();
     }
 
