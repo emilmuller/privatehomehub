@@ -360,7 +360,8 @@ impl RenderOnce for SizedIcon {
             return place.children(image.map(|image| img(image).size(exact)));
         }
         let ink = given.unwrap_or_else(|| window.text_style().color);
-        let lines = |layer, color| svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color);
+        let lines =
+            |layer, color| svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color);
         match if look == Wish::Plain { Lines::One } else { Lines::of(ink, &cx.style()) } {
             Lines::Two(accent) => place.child(lines(Layer::Ink, ink)).child(lines(Layer::Accent, accent)),
             Lines::One => place.child(lines(Layer::Shape, ink)),
