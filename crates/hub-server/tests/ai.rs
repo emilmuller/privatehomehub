@@ -2514,29 +2514,43 @@ async fn it_finds_what_is_written_in_files() {
     assert_eq!(found(&emil, "SKAPET garanti").await, [ids[1]]);
     assert_eq!(found(&emil, "Northside expansion").await, [boiler]);
 
-    model(&emil, 100_000, move |seen| match seen.last() {
-        last if last.contains("INV-0917") && last.contains("Page 1") => say("In January 2028."),
-        last if last.contains("INV-0917") => call("read_document", json!({ "id": boiler })),
-        last if last.contains("## ") || last.contains("None of these") => say("That is all."),
-        last => call("find_text", json!({ "what": "it", "words": last })),
+    // The model calls what it is told to call.
+    model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let told = last.find(" {").filter(|_| !seen.last_is_result() && !seen.is_title());
+        let Some((before, input)) = told.map(|at| last.split_at(at)) else { return say("Done.") };
+        let name = before.split_whitespace().last().unwrap().to_owned().leak();
+        call(name, serde_json::from_str(&input[..=input.rfind('}').unwrap()]).unwrap())
     })
     .await;
-    let ask = async |session: &Session, words: &str| {
+    let ask = async |session: &Session, tool: &str, input: Value| {
         let ai = session.ai();
         let id = new_chat(&ai).await;
-        ai.say(id, words).await.unwrap();
-        let details = until_idle(&ai, id).await;
-        results(&details).into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+        ai.say(id, &format!("{tool} {input}")).await.unwrap();
+        results(&until_idle(&ai, id).await).remove(0).0
     };
-    let emils = ask(&emil, "kjoleskap garanti").await;
-    assert!(emils[0].contains("Papirer.txt") && emils[0].contains("fem års garanti fra 2024"), "{}", emils[0]);
-    assert!(!emils[0].contains("dagbok") && !emils[0].contains("hemmelig"), "{}", emils[0]);
-    let annas = ask(&anna, "kjoleskap garanti").await;
-    assert!(annas[0].contains("hemmelighet"), "{}", annas[0]);
-    let read = ask(&emil, "boiler valve").await;
-    assert!(read[1].contains("next service in January 2028"), "{}", read[1]);
-    let nothing = ask(&emil, "zeppelin").await;
-    assert!(nothing[0].contains("None of these words"), "{}", nothing[0]);
+    let emils = ask(&emil, "search", json!({ "query": "kjoleskap garanti" })).await;
+    assert!(emils.contains("Papirer.txt") && emils.contains("fem års garanti fra 2024"), "{emils}");
+    assert!(!emils.contains("dagbok") && !emils.contains("hemmelig"), "{emils}");
+    let annas = ask(&anna, "search", json!({ "query": "kjoleskap garanti" })).await;
+    assert!(annas.contains("hemmelighet"), "{annas}");
+    let found = ask(&emil, "search", json!({ "query": "boiler valve" })).await;
+    assert!(found.contains("scan-0917.pdf") && found.contains(&boiler.to_string()), "{found}");
+    let nothing = ask(&emil, "search", json!({ "query": "zeppelin" })).await;
+    assert!(nothing.contains("Nothing found"), "{nothing}");
+
+    // A short document comes whole, and a long one bit by bit.
+    let short = ask(&emil, "read_document", json!({ "id": boiler })).await;
+    assert!(short.contains("INV-0917") && short.contains("next service in January 2028"), "{short}");
+    let long = ask(&emil, "read_document", json!({ "id": ids[1] })).await;
+    assert!(long.len() < 5_000 && long.contains("It goes on with page 1, line ") && !long.contains("2024"), "{long}");
+    let place = ask(&emil, "read_document", json!({ "id": ids[1], "find": "garanti warranty" })).await;
+    assert!(place.contains("from line 899") && place.contains("fem års garanti fra 2024"), "{place}");
+    assert!(place.len() < 1_000 && !place.contains("more places"), "{place}");
+    let part = ask(&emil, "read_document", json!({ "id": ids[1], "page": 1, "line": 901 })).await;
+    assert!(part.contains("from line 901\nKjøleskapet har fem"), "{part}");
+    let refused = ask(&emil, "read_document", json!({ "id": ids[2], "find": "garanti" })).await;
+    assert!(!refused.contains("hemmelighet"), "{refused}");
 }
 
 #[tokio::test]

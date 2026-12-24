@@ -109,6 +109,10 @@ flowchart LR
     vision --> models[hub-models]
     meaning[hub-meaning] --> models
     meaning --> search
+    searchmodels[hub-search-models] --> meaning
+    searchmodels --> index
+    searchmodels --> ai
+    server --> searchmodels
     files --> reader[hub-reader]
     files --> search[hub-search]
     server --> index[hub-index]
@@ -173,6 +177,7 @@ flowchart LR
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
+| `hub-search-models` | Chooses the models that the search uses, on the hub or on another computer at home |
 | `hub-meaning` | Understands what texts mean, with a model that runs on the hub, for `hub-search` |
 | `hub-models` | What all models on the hub have in common: they are downloaded once, and leave memory when nobody needs them |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
@@ -337,9 +342,11 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model. Files from a mail, from another home and among the letters are marked as made by somebody who does not live here (`Viewer::handing_on`, `Files::come_from_outside`). The mark belongs to the content, so copies and what is in a document have it too.
 
-**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
+**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
 
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
+
+**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it, and finds out what its numbers mean (`trial.rs`). A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
 
@@ -473,7 +480,7 @@ To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the 
 
 `hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
 
-What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. Texts are compared in simple small letters, and found by the groups of three letters in them, so a word within a longer word counts. The search of the app and the AI's `find_text` and `read_document` both go through the `Viewer`.
+What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. The page of the files finds them by the groups of three letters in them, so a word within a longer word counts, and the [search for everything](#finding-things) by meaning too. The AI reads long documents in parts with `read_document`: it gets the beginning and an outline of what is where, then asks for pages, or for the places where a word is written (`passages.rs`). A `Viewer` says what somebody may read.
 
 - Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
 - Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.

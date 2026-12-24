@@ -1,17 +1,20 @@
 //! What is written in the family's documents, scans and photos.
 
-use hub_files::{Passage, Viewer};
+use hub_files::{TextPage, Viewer, passages};
 use hub_protocol::{File, FileKind, Space};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, cut};
+use super::{Failure, Job, Output, Work, first_words};
 use crate::{account::WorksFor, clock};
 
-const MOST_PASSAGES: usize = 12;
 /// Characters of a document at once.
 const AT_ONCE: usize = 24_000;
+/// Of one that is longer, so many show what it is.
+const BEGINNING: usize = 3_000;
+/// Places in a document where words are written.
+const MOST_PLACES: usize = 12;
 
 /// Who looks at the files: the person, or a chat, which only gets to see what belongs to everybody at home.
 pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
@@ -48,75 +51,23 @@ pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
     format!("“{}” ({kind} in {whose}, from {day}{taken}, id {})", file.name, file.id)
 }
 
-/// Where in a document something is.
-fn place(page: u32, pages: u32, name: Option<&str>, seen: bool) -> String {
-    let mut place = match pages {
-        ..2 => String::new(),
-        _ => format!(", page {page} of {pages}"),
-    };
-    if let Some(name) = name {
-        place += &format!(", “{name}”");
-    }
-    if seen {
-        place += ", read from a picture";
-    }
-    place
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub struct FindTextInput {
-    /// What you look for, in a few words of the person's language, such as: the dishwasher's warranty. They see it.
-    what: String,
-    /// Words that may be written there, not a question. Give every word that could stand there instead, in all languages
-    /// the family's papers may be in: "dishwasher oppvaskmaskin Bosch warranty garanti".
-    words: String,
-}
-
-pub struct FindText;
-
-impl Job for FindText {
-    type Input = FindTextInput;
-    const NAME: &'static str = "find_text";
-    const ABOUT: &'static str = "Finds what is written in all documents, scans and photos you may see: contracts, \
-        manuals, receipts, letters, spreadsheets, also a photo of a label or a note. Places with the most of the words come \
-        first, and words within longer words count. Use it for every question whose answer may be on paper, before \
-        you say that you do not know, and try other words if the first ones find nothing. Short passages come back. \
-        read_document has the rest.";
-
-    fn title(input: &Self::Input) -> String {
-        format!("Looking in the files for {}", super::first_words(&input.what, 60))
-    }
-
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let viewer = viewer(work).await?;
-        let found = work.account.hub.files.find_text(&viewer, &input.words, MOST_PASSAGES).await?;
-        let zone = clock::zone(&work.account.time_zone().await?);
-        let mut text = String::new();
-        for Passage { file, page, pages, name, text: passage, seen, words } in &found.passages {
-            text += &format!("## {}{}\n", about(file, &zone), place(*page, *pages, name.as_deref(), *seen));
-            text += &format!("Has: {}\n{passage}\n\n", words.join(", "));
-        }
-        if found.passages.is_empty() {
-            text += "None of these words is written in any file.\n";
-        }
-        if found.more > 0 {
-            text += &format!("[{} more files have fewer of the words.]\n", found.more);
-        }
-        if found.unread > 0 {
-            text += &format!("[{} new files have not been read yet and may have it.]\n", found.unread);
-        }
-        let private = found.passages.iter().any(|passage| passage.file.space == Space::Private);
-        Ok(Output { text, private })
-    }
-}
-
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadDocumentInput {
     /// The id of a file or photo.
     id: Uuid,
-    /// Begin at this page.
+    /// Read this page. The sheets of a spreadsheet and the slides of a presentation count as pages.
     #[serde(default)]
     page: Option<u32>,
+    /// Begin at this line of the page.
+    #[serde(default)]
+    line: Option<usize>,
+    /// How many pages, 1 if left out.
+    #[serde(default)]
+    pages: Option<u32>,
+    /// Do not read, but show every place where one of these words is written, also within longer words. Give all words that
+    /// could stand there, in the language of the document.
+    #[serde(default)]
+    find: Option<String>,
 }
 
 pub struct ReadDocument;
@@ -124,40 +75,39 @@ pub struct ReadDocument;
 impl Job for ReadDocument {
     type Input = ReadDocumentInput;
     const NAME: &'static str = "read_document";
-    const ABOUT: &'static str = "Reads what is written in one file or photo of the home hub, page by page. It works \
-        with PDFs, scans, photos, Word, spreadsheets, slides, saved emails and text.";
+    const ABOUT: &'static str = "Reads what is written in one file or photo of the home hub: PDFs, scans, photos, Word, \
+        spreadsheets, slides, saved emails and text. With only the id, a short one comes whole, and a long one with its \
+        beginning and an outline of what is where. Then read the pages you need, or use find.";
 
-    fn title(_: &Self::Input) -> String {
-        "Reading a document".into()
+    fn title(input: &Self::Input) -> String {
+        match &input.find {
+            Some(words) => format!("Searching a document for “{}”", first_words(words, 60)),
+            None => "Reading a document".into(),
+        }
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let viewer = viewer(work).await?;
         let read = work.account.hub.files.text_of(&viewer, input.id).await?;
         let zone = clock::zone(&work.account.time_zone().await?);
-        let pages = read.pages.last().map_or(0, |page| page.page);
-        let first = input.page.unwrap_or(1);
-        let mut text = format!("# {}, {pages} pages\n", about(&read.file, &zone));
-        for page in read.pages.iter().filter(|page| page.page >= first) {
-            let part =
-                format!("\n## Page {}{}\n{}\n", page.page, place(1, 1, page.name.as_deref(), page.seen), page.text);
-            let room = AT_ONCE.saturating_sub(text.chars().count());
-            if part.chars().count() <= room {
-                text += &part;
-                continue;
-            }
-            // A single long page is cut. Otherwise the next call begins with it.
-            if page.page == first {
-                text += &cut(&part, room);
-                text += "\n[find_text finds what is further down.]";
-            }
-            if page.page < pages {
-                text += &format!("\n[Go on with page {}.]", if page.page == first { first + 1 } else { page.page });
-            }
-            break;
-        }
-        if read.pages.iter().all(|page| page.text.is_empty()) {
-            text += "\nNothing is written in it that could be read.";
+        let pages = &read.pages;
+        let count = pages.last().map_or(0, |page| page.page);
+        let characters: usize = pages.iter().map(|page| page.text.chars().count()).sum();
+        let mut text = format!("# {}, {count} pages, {characters} characters\n", about(&read.file, &zone));
+        let asks_for_a_part = input.page.is_some() || input.line.is_some() || input.pages.is_some();
+        if characters == 0 {
+            text += "\nNothing is written in it that could be read.\n";
+        } else if let Some(words) = &input.find {
+            text += &places(pages, words);
+        } else if asks_for_a_part {
+            let first = input.page.unwrap_or(1);
+            let last = first.saturating_add(input.pages.unwrap_or(1).max(1) - 1);
+            text += &part(pages, (first, input.line.unwrap_or(1)), last, AT_ONCE);
+        } else if characters <= AT_ONCE {
+            text += &part(pages, (1, 1), count, usize::MAX);
+        } else {
+            text += &part(pages, (1, 1), count, BEGINNING);
+            text += &outline(pages);
         }
         if read.unseen {
             text += "\n[Some of it is a picture, which cannot be read at the moment.]";
@@ -167,4 +117,63 @@ impl Job for ReadDocument {
         }
         Ok(Output { text, private: read.file.space == Space::Private })
     }
+}
+
+/// What a page is called, and that it was read from a picture and may have mistakes.
+fn note(pages: &[TextPage], nr: u32) -> String {
+    let Some(page) = pages.iter().find(|page| page.page == nr) else { return String::new() };
+    let name = page.name.as_ref().map(|name| format!(", “{name}”")).unwrap_or_default();
+    format!("{name}{}", if page.seen { ", read from a picture" } else { "" })
+}
+
+fn part(pages: &[TextPage], from: (u32, usize), last: u32, room: usize) -> String {
+    let (pieces, next) = passages::excerpt(pages, from, last, room);
+    let mut text = String::new();
+    for piece in &pieces {
+        let from = if piece.line > 1 { format!(", from line {}", piece.line) } else { String::new() };
+        text += &format!("\n## Page {}{}{from}\n{}", piece.page, note(pages, piece.page), piece.text);
+    }
+    if pieces.is_empty() {
+        text += "\nNothing is written there.\n";
+    }
+    match next {
+        Some((page, 1)) => text += &format!("\n[It goes on with page {page}.]\n"),
+        Some((page, line)) => text += &format!("\n[It goes on with page {page}, line {line}.]\n"),
+        None => {}
+    }
+    text
+}
+
+fn outline(pages: &[TextPage]) -> String {
+    let sections = passages::outline(pages);
+    if sections.iter().all(|section| section.title.is_empty()) {
+        return "\nIt has no headings. Use find to get to the right page.\n".into();
+    }
+    let mut text = "\n# What is where\n".to_owned();
+    for section in sections {
+        let title = if section.title.is_empty() { "without a heading" } else { &section.title };
+        let place = match section.line {
+            1 => format!("page {}", section.page),
+            line => format!("page {}, line {line}", section.page),
+        };
+        text +=
+            &format!("{}- {title} ({place}, {} lines)\n", "  ".repeat(section.level.saturating_sub(1)), section.lines);
+    }
+    text
+}
+
+fn places(pages: &[TextPage], words: &str) -> String {
+    let found = passages::find(pages, words, MOST_PLACES + 1);
+    if found.is_empty() {
+        return "\nNone of these words is written in it.\n".into();
+    }
+    let mut text = String::new();
+    for place in found.iter().take(MOST_PLACES) {
+        text +=
+            &format!("\n## Page {}{}, from line {}\n{}\n", place.page, note(pages, place.page), place.line, place.text);
+    }
+    if found.len() > MOST_PLACES {
+        text += "\n[There are more places with fewer of the words.]\n";
+    }
+    text
 }

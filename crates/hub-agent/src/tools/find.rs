@@ -7,7 +7,7 @@ use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Work, first_words};
+use super::{Failure, Job, Output, Work, first_words, reading};
 use crate::{
     account::WorksFor,
     clock,
@@ -45,11 +45,11 @@ impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
     const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in both databases, \
-        the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, files with \
-        what is written in them, photos with who is in them and what they show, and pictures in documents. The best \
-        comes first, each with the passage that fits and its id. If nothing fits, nothing comes back, so try other words \
-        before you say that there is nothing. An empty query with kinds or days shows the newest. read_conversation, \
-        read_page and read_document show the whole of it, and query the data.";
+        the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, mail, posts, \
+        everything that is written in files, scans and photos, who is in photos and what they show, and pictures in \
+        documents. The best comes first, each with the passage that fits and its id. If nothing fits, nothing comes \
+        back, so try other words before you say that there is nothing. An empty query with kinds or days shows the \
+        newest. read_conversation, read_page and read_document show more of it, and query the data.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
@@ -69,6 +69,7 @@ impl Job for Search {
             until: input.until.map(|day| midnight(day.checked_add(1.day())?)).transpose()?,
             skip: input.after,
             most: AT_ONCE,
+            is_long: true,
             is_typing: false,
         };
         let finds = account.hub.index.search(&reader(work).await?, &find).await?;
@@ -86,6 +87,13 @@ impl Job for Search {
             text += if input.after == 0 { "Nothing found." } else { "That was all." };
         } else if finds.total > seen {
             text += &format!("\n[{} more. Use after: {seen} to see them.]", finds.total - seen);
+        }
+        let unread = match reading::viewer(work).await {
+            Ok(viewer) if input.after == 0 && !work.is_outside => account.hub.files.count_unread(&viewer).await?,
+            _ => 0,
+        };
+        if unread > 0 {
+            text += &format!("\n[{unread} new files have not been read yet, so what is written in them is not found.]");
         }
         if finds.finds.iter().any(|found| found.source == CONVERSATIONS) {
             text += FORGOTTEN;

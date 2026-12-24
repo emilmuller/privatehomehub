@@ -257,7 +257,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
         hidden::<whereabouts::WhereAreThey>(),
-        hidden::<reading::FindText>(),
         hidden::<reading::ReadDocument>(),
         hidden::<library::FindFiles>(),
         hidden::<library::BrowseFiles>(),
@@ -358,7 +357,6 @@ const FOR_IDEAS: &[&str] = &[SUGGEST, <memory::Remember as Job>::NAME, <script::
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
-    <reading::FindText as Job>::NAME,
     <reading::ReadDocument as Job>::NAME,
     <library::FindFiles as Job>::NAME,
     <library::BrowseFiles as Job>::NAME,

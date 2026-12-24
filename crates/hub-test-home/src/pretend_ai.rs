@@ -559,14 +559,16 @@ fn weekend(turn: usize) -> Say {
 /// Finds the answer on a receipt that somebody photographed. `found` is what the search says.
 fn warranty(found: Option<String>) -> Say {
     let Some(found) = found else {
-        let words = "dishwasher oppvaskmaskin warranty garanti receipt kvittering";
         return Say {
             thinking: "There may be a receipt for it, perhaps in Norwegian.",
-            calls: vec![("find_text", json!({ "what": "the dishwasher's warranty", "words": words }))],
+            calls: vec![(
+                "search",
+                json!({ "query": "warranty dishwasher garanti oppvaskmaskin", "kinds": ["photo"] }),
+            )],
             ..Say::default()
         };
     };
-    let rest = found.split_once("IMG_5021.jpg").and_then(|(_, rest)| rest.split_once(", id "));
+    let rest = found.split_once(", id ");
     let id = rest.and_then(|(_, id)| id.get(..36));
     match id {
         Some(id) => piece(
