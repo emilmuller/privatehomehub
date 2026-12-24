@@ -23,11 +23,11 @@ mod hub;
 mod nearby;
 mod old_chats;
 mod papers;
+mod plugins;
 mod road;
 mod screens;
 mod session;
 mod sign_in;
-mod plugins;
 mod sources;
 
 pub use ai::Ai;

@@ -89,13 +89,14 @@ fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Fail
                     let small = name.to_lowercase();
                     let near = all.iter().filter(|device| device.name.to_lowercase().contains(&small)).take(8);
                     let near = near.map(|device| device.name.as_str()).collect::<Vec<_>>().join(", ");
-                    let near = if near.is_empty() { "Look into house_devices".into() } else { format!("There is {near}") };
+                    let near =
+                        if near.is_empty() { "Look into house_devices".into() } else { format!("There is {near}") };
                     return Err(Failure(format!("There is no device called “{name}”{place}. {near}")));
                 }
                 _ => {
-                    let several = known.iter().map(|device| {
-                        format!("{} in {}", device.id, device.room.as_deref().unwrap_or("no room"))
-                    });
+                    let several = known
+                        .iter()
+                        .map(|device| format!("{} in {}", device.id, device.room.as_deref().unwrap_or("no room")));
                     let several = several.collect::<Vec<_>>().join(", ");
                     return Err(Failure(format!("Several are called “{name}”, so use an id: {several}")));
                 }
@@ -157,7 +158,8 @@ impl Job for UseDevices {
             .collect::<Vec<_>>()
             .await;
         if done.iter().all(|(_, done)| done.is_err()) {
-            let why = done.iter().filter_map(|(device, done)| Some(format!("{}: {}", device.name, done.as_ref().err()?)));
+            let why =
+                done.iter().filter_map(|(device, done)| Some(format!("{}: {}", device.name, done.as_ref().err()?)));
             return Err(Failure(why.collect::<Vec<_>>().join("\n")));
         }
         tokio::time::sleep(A_MOMENT).await;

@@ -137,9 +137,14 @@ pub struct ChangePlugin {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Step {
-    Done { plugin: Box<Plugin> },
+    Done {
+        plugin: Box<Plugin>,
+    },
     /// It needs this as well, such as the code of a second factor.
-    Asks { setting: String, why: String },
+    Asks {
+        setting: String,
+        why: String,
+    },
 }
 
 /// A program that the AI wrote, for a new plugin or one that it wrote before.

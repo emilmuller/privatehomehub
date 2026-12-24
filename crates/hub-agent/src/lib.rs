@@ -45,12 +45,12 @@ use std::{
 
 use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
-use hub_plugins::Plugins;
 use hub_browser::Browsers;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_index::Index;
 use hub_live::Live;
+use hub_plugins::Plugins;
 use hub_postgres::AccountDatabases;
 use hub_safe::Safe;
 use tokio::sync::{OnceCell, broadcast};

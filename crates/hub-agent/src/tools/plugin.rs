@@ -305,7 +305,8 @@ impl Job for UsePlugin {
 
 /// What the plugins offer, besides devices.
 pub fn known(account: &Account) -> Option<String> {
-    let lines = account.hub.plugins.abilities().into_iter().filter(|it| !it.actions.is_empty() || !it.tables.is_empty());
+    let lines =
+        account.hub.plugins.abilities().into_iter().filter(|it| !it.actions.is_empty() || !it.tables.is_empty());
     let lines = lines.map(|ability| {
         let tables = ability.tables.keys().cloned().collect::<Vec<_>>().join(", ");
         let tables = if tables.is_empty() { String::new() } else { format!(" It fills {tables}.") };
