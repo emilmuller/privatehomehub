@@ -12,8 +12,8 @@ use anthropic::{
 use serde_json::{Value, json};
 
 use crate::{
-    Content, Endpoint, Error, Message, Model, OfferedModel, Original, Part, Piece, Protocol, Reply, Request, Result,
-    Stop, ToolCall, ToolDefinition, Usage, http, types::plain_schema,
+    Content, Endpoint, Error, Message, Model, OfferedModel, Original, Part, Picture, Piece, Protocol, Reply, Request,
+    Result, Stop, ToolCall, ToolDefinition, Usage, http, types::plain_schema,
 };
 
 /// From the first word to the last.
@@ -333,14 +333,24 @@ fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
                         .collect(),
                 },
             ),
-            Message::Tool { call_id, output, is_error, opens, .. } => {
+            Message::Tool { call_id, output, is_error, pictures, opens, .. } => {
                 let opens: Vec<_> = opens
                     .iter()
                     .filter(|name| later.contains(&name.as_str()))
                     .map(|name| json!({ "type": "tool_reference", "tool_name": name }))
                     .collect();
-                // Claude reads the whole definitions there, which says more than any text.
-                let content = if opens.is_empty() { json!(output) } else { json!(opens) };
+                let content = if !opens.is_empty() {
+                    // Claude reads the whole definitions there, which says more than any text.
+                    json!(opens)
+                } else if pictures.is_empty() {
+                    json!(output)
+                } else {
+                    let pictures = pictures.iter().map(|Picture { media_type, data }| {
+                        let source = json!({ "type": "base64", "media_type": media_type, "data": data });
+                        json!({ "type": "image", "source": source })
+                    });
+                    std::iter::once(json!({ "type": "text", "text": output })).chain(pictures).collect()
+                };
                 let result =
                     json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
                 add("user", vec![result]);
@@ -463,6 +473,7 @@ mod tests {
             name: "delegate".into(),
             output: "Begun".into(),
             is_error: false,
+            pictures: vec![],
             opens: vec![],
         };
         let mut said = vec![Message::user("Hi"), answer(vec![program, search, found, call]), result];
@@ -511,6 +522,7 @@ mod tests {
                 name: "open_tools".into(),
                 output: "send_mail and one that is gone".into(),
                 is_error: false,
+                pictures: vec![],
                 opens: vec!["send_mail".into(), "gone".into()],
             },
         ];

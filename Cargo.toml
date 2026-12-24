@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Made-up projects for the AI to work on.
+exclude = ["crates/hub-eval/projects"]
 
 [workspace.package]
 version = "0.1.0"
@@ -140,7 +142,7 @@ eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
 glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
-gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "x11"] }
+gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11"] }
 hound = "3.5.1"
 http = "1.4"
 calamine = "0.40.0"

@@ -1,0 +1,297 @@
+//! Shows people the page that the AI uses, while it does, and lets them use it with their own hands.
+
+use std::{sync::Arc, time::Duration};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use tokio::sync::{Mutex, broadcast, watch};
+
+use crate::{
+    BrowserError, Result,
+    cdp::{Connection, GONE},
+};
+
+/// How large the window is that a page believes to be in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+    /// Phones lay pages out in their own way.
+    pub is_phone: bool,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        Self { width: 1280, height: 900, is_phone: false }
+    }
+}
+
+/// Something new for whoever looks on.
+#[derive(Debug, Clone)]
+pub enum Sight {
+    /// All of the page, as a JPEG.
+    Frame(Arc<Vec<u8>>),
+    /// The AI is about to press here, in pixels of the page.
+    Pointer((f32, f32)),
+    /// What is in front now.
+    Page { address: String, title: String },
+    /// The page is laid out for another window now.
+    Size(Size),
+    /// Nothing comes any more.
+    Gone,
+}
+
+/// What a tab and everybody who looks at it share.
+pub(crate) struct Shown {
+    /// The page in front.
+    pub front: watch::Sender<String>,
+    pub size: watch::Sender<Size>,
+    pub sights: broadcast::Sender<Sight>,
+    /// Held while a picture is taken: the browser goes back to the size it had before, and would forget a new one.
+    pub still: Mutex<()>,
+    /// Held while the page is filmed, because a page can only be filmed once at a time.
+    pub filming: Mutex<()>,
+    /// Counts who has come to look on, because everybody wants to begin with a whole picture.
+    pub looks: watch::Sender<u64>,
+}
+
+impl Shown {
+    /// Lets the page have the size that is wanted now, and returns it.
+    pub async fn fit(&self, connection: &Connection, session: &str) -> Result<Size> {
+        let _still = self.still.lock().await;
+        let size = *self.size.borrow();
+        // How many pixels of the screen there are for each one of the page was decided when the browser started, because
+        // it only films in full sharpness then.
+        let how = json!({
+            "width": size.width, "height": size.height, "deviceScaleFactor": 0, "mobile": size.is_phone,
+        });
+        connection.call(Some(session), "Emulation.setDeviceMetricsOverride", how).await?;
+        Ok(size)
+    }
+}
+
+/// What a button of the mouse does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Down,
+    Up,
+}
+
+/// Cheap to clone. It neither waits for the AI nor keeps it waiting.
+#[derive(Clone)]
+pub struct View {
+    pub(crate) connection: Connection,
+    pub(crate) shown: Arc<Shown>,
+}
+
+impl View {
+    /// Everything there is to see from now on.
+    pub fn sights(&self) -> broadcast::Receiver<Sight> {
+        self.shown.sights.subscribe()
+    }
+
+    /// Films the page as long as somebody looks at it, and ends when the browser does.
+    pub async fn film(&self) -> Result<()> {
+        // Whoever films already does it for this one, too.
+        self.shown.looks.send_modify(|looks| *looks += 1);
+        let _filming = self.shown.filming.lock().await;
+        if self.shown.sights.receiver_count() == 0 {
+            return Ok(());
+        }
+        let result = self.film_all().await;
+        if result.is_err() {
+            let _ = self.shown.sights.send(Sight::Gone);
+        }
+        result
+    }
+
+    async fn film_all(&self) -> Result<()> {
+        let mut front = self.shown.front.subscribe();
+        let mut size = self.shown.size.subscribe();
+        let mut looks = self.shown.looks.subscribe();
+        loop {
+            let session = front.borrow_and_update().clone();
+            size.mark_unchanged();
+            let mut events = self.connection.events();
+            let now = self.shown.fit(&self.connection, &session).await?;
+            let _ = self.shown.sights.send(Sight::Size(now));
+            self.tell_page(&session).await?;
+            let _film = Film { connection: &self.connection, session: &session };
+            self.connection
+                .call(Some(&session), "Page.startScreencast", json!({ "format": "jpeg", "quality": 88 }))
+                .await?;
+            loop {
+                let event = tokio::select! {
+                    changed = front.changed() => { changed.map_err(|_| BrowserError::Gone)?; break }
+                    changed = size.changed() => { changed.map_err(|_| BrowserError::Gone)?; break }
+                    changed = looks.changed() => { changed.map_err(|_| BrowserError::Gone)?; break }
+                    event = events.recv() => match event {
+                        Ok(event) if event.method == GONE => return Err(BrowserError::Gone),
+                        Ok(event) => event,
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => return Err(BrowserError::Gone),
+                    },
+                    () = tokio::time::sleep(Duration::from_secs(5)) => {
+                        if self.shown.sights.receiver_count() == 0 {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+                if event.session.as_deref() != Some(&session) {
+                    continue;
+                }
+                match event.method.as_str() {
+                    "Page.screencastFrame" => {
+                        // The next one only comes once this one was seen, so a slow computer never falls behind.
+                        let seen = json!({ "sessionId": event.params["sessionId"] });
+                        self.connection.tell(Some(&session), "Page.screencastFrameAck", seen);
+                        if let Ok(picture) = STANDARD.decode(event.params["data"].as_str().unwrap_or_default()) {
+                            let _ = self.shown.sights.send(Sight::Frame(Arc::new(picture)));
+                        }
+                    }
+                    "Page.loadEventFired" | "Page.navigatedWithinDocument" => self.tell_page(&session).await?,
+                    _ => {}
+                }
+            }
+            if self.shown.sights.receiver_count() == 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn tell_page(&self, session: &str) -> Result<()> {
+        let history = self.connection.call(Some(session), "Page.getNavigationHistory", json!({})).await?;
+        let now = history["currentIndex"].as_u64().and_then(|now| usize::try_from(now).ok()).unwrap_or(0);
+        let text = |name: &str| history["entries"][now][name].as_str().unwrap_or_default().to_owned();
+        let _ = self.shown.sights.send(Sight::Page { address: text("url"), title: text("title") });
+        Ok(())
+    }
+
+    /// The AI sees the page in this size too.
+    pub fn set_size(&self, size: Size) {
+        self.shown.size.send_if_modified(|now| {
+            let is_other = *now != size;
+            *now = size;
+            is_other
+        });
+    }
+
+    pub fn size(&self) -> Size {
+        *self.shown.size.borrow()
+    }
+
+    pub fn reload(&self) {
+        self.tell("Page.reload", json!({ "ignoreCache": true }));
+    }
+
+    /// The pointer is there now. `drags` with its button held down.
+    pub fn point(&self, at: (f32, f32), drags: bool) {
+        let (button, buttons) = if drags { ("left", 1) } else { ("none", 0) };
+        let event = json!({ "type": "mouseMoved", "x": at.0, "y": at.1, "button": button, "buttons": buttons });
+        self.tell("Input.dispatchMouseEvent", event);
+    }
+
+    /// Puts a text where the person writes.
+    pub fn write(&self, text: &str) {
+        self.tell("Input.insertText", json!({ "text": text }));
+    }
+
+    /// `times` is 2 for the second press of a double click.
+    pub fn press(&self, press: Press, at: (f32, f32), times: usize) {
+        let kind = if press == Press::Down { "mousePressed" } else { "mouseReleased" };
+        let buttons = i32::from(press == Press::Down);
+        let event = json!({
+            "type": kind, "x": at.0, "y": at.1, "button": "left", "buttons": buttons, "clickCount": times,
+        });
+        self.tell("Input.dispatchMouseEvent", event);
+    }
+
+    pub fn scroll(&self, at: (f32, f32), by: (f32, f32)) {
+        let event = json!({ "type": "mouseWheel", "x": at.0, "y": at.1, "deltaX": -by.0, "deltaY": -by.1 });
+        self.tell("Input.dispatchMouseEvent", event);
+    }
+
+    /// A key as browsers call it, such as `Enter` or `a`, what it writes if it writes something, and whether it goes
+    /// down or up.
+    pub fn key(&self, key: &str, text: Option<&str>, held: Held, press: Press) {
+        let kind = match (press, text) {
+            (Press::Up, _) => "keyUp",
+            (Press::Down, Some(_)) => "keyDown",
+            (Press::Down, None) => "rawKeyDown",
+        };
+        let (code, number) = code_of(key);
+        let mut event = json!({
+            "type": kind, "key": key, "code": code, "windowsVirtualKeyCode": number, "modifiers": held.bits(),
+        });
+        if let Some(text) = text.filter(|_| press == Press::Down) {
+            event["text"] = text.into();
+        }
+        self.tell("Input.dispatchKeyEvent", event);
+    }
+
+    fn tell(&self, method: &str, params: Value) {
+        let session = self.shown.front.borrow().clone();
+        self.connection.tell(Some(&session), method, params);
+    }
+}
+
+/// A film that ends when nobody makes it any more, also when somebody just stops looking. The browser would not begin a
+/// new one with a whole picture otherwise.
+struct Film<'a> {
+    connection: &'a Connection,
+    session: &'a str,
+}
+
+impl Drop for Film<'_> {
+    fn drop(&mut self) {
+        self.connection.tell(Some(self.session), "Page.stopScreencast", json!({}));
+    }
+}
+
+/// Keys that are held down while another one is pressed.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Held {
+    pub alt: bool,
+    pub control: bool,
+    pub command: bool,
+    pub shift: bool,
+}
+
+impl Held {
+    fn bits(self) -> u8 {
+        u8::from(self.alt) | u8::from(self.control) << 1 | u8::from(self.command) << 2 | u8::from(self.shift) << 3
+    }
+}
+
+/// What programs that look at the place of a key on the keyboard want to know, such as games.
+fn code_of(key: &str) -> (String, u32) {
+    let number = match key {
+        "Enter" => 13,
+        "Escape" => 27,
+        "Tab" => 9,
+        "Backspace" => 8,
+        "Delete" => 46,
+        "ArrowLeft" => 37,
+        "ArrowUp" => 38,
+        "ArrowRight" => 39,
+        "ArrowDown" => 40,
+        "PageUp" => 33,
+        "PageDown" => 34,
+        "Home" => 36,
+        "End" => 35,
+        " " => return ("Space".into(), 32),
+        _ => {
+            let mut letters = key.chars();
+            return match (letters.next(), letters.next()) {
+                (Some(letter), None) if letter.is_ascii_alphabetic() => {
+                    let letter = letter.to_ascii_uppercase();
+                    (format!("Key{letter}"), letter.into())
+                }
+                (Some(digit), None) if digit.is_ascii_digit() => (format!("Digit{digit}"), digit.into()),
+                _ => (String::new(), 0),
+            };
+        }
+    };
+    (key.into(), number)
+}

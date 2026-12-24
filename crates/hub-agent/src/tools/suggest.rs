@@ -3,7 +3,7 @@
 use hub_protocol::ai::{ConversationKind, NOT_NOW, WaitsFor};
 use jiff::civil::Date;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error};
 
 use super::{Failure, Job, Output, Work};
 use crate::books::Talk;
@@ -13,7 +13,8 @@ pub struct SuggestInput {
     /// What there is to have, in a few words for the front page of their app, such as "Winter tires on Saturday at 10?"
     pub title: String,
     /// Why now, and what you found: the facts they need to say yes without looking anything up. Two or three short
-    /// sentences. When it means writing to somebody, the exact words.
+    /// sentences, 300 characters at most. When it means writing to somebody, the exact words.
+    #[serde(deserialize_with = "brief")]
     pub text: String,
     /// What the button says, which is what you do then, such as "Book it" or "Put it into the calendar".
     pub button: String,
@@ -21,6 +22,19 @@ pub struct SuggestInput {
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     pub until: Option<Date>,
+}
+
+/// Instructions alone do not keep a model from telling everything it has found.
+fn brief<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    const MOST: usize = 400;
+    let text = String::deserialize(input)?;
+    match text.chars().count() {
+        ..=MOST => Ok(text),
+        long => Err(D::Error::custom(format!(
+            "the text has {long} characters, and nobody reads more than 300 between other things. Keep what they need to \
+             say yes, and tell them the rest when it is done"
+        ))),
+    }
 }
 
 pub struct Suggest;

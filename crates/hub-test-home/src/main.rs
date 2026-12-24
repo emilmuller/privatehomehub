@@ -23,6 +23,7 @@ mod pretend_ai;
 mod pretend_yr;
 mod real_ai;
 mod story;
+mod workshop;
 
 use std::{fs, net::SocketAddr, path::Path};
 

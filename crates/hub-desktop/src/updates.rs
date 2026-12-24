@@ -202,7 +202,7 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
         }
     }
     let ready = match got.await {
-        Ok(()) => programs.is_ready(VERSION, &version.to_string(), &data()).map_err(Into::into),
+        Ok(()) => programs.is_ready(VERSION, &version.to_string(), &data(), None).map_err(Into::into),
         Err(error) => Err(error),
     };
     cx.update(|cx| match ready {

@@ -203,11 +203,15 @@ pub async fn name_of(account: &Account, person: Uuid) -> anyhow::Result<String> 
 }
 
 /// What the AI has in mind about the family and whoever it works for, by topic, so that only what has changed is told
-/// again.
-pub async fn topics(account: &Account, is_private: bool) -> anyhow::Result<Vec<(String, String)>> {
+/// again. Whoever works on files on somebody's computer only needs what is `only_own`. The rest is there when they look.
+pub async fn topics(account: &Account, is_private: bool, only_own: bool) -> anyhow::Result<Vec<(String, String)>> {
     let zone = account.zone().await?;
     let mut topics = Vec::new();
-    for shelf in account.shelves(is_private).await? {
+    let shelves = match only_own {
+        true => vec![account.own_shelf(is_private).await?],
+        false => account.shelves(is_private).await?,
+    };
+    for shelf in shelves {
         let InMind { always, memos, others, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
         let whose = shelf.whose();
         for page in always {
@@ -216,9 +220,11 @@ pub async fn topics(account: &Account, is_private: bool) -> anyhow::Result<Vec<(
         topics.push((format!("Other pages of the wiki ({whose})"), list(&others)));
         let memos: Vec<String> = memos.iter().map(|memo| format!("- {}", in_words(memo, &zone))).collect();
         topics.push((format!("Kept lately and not on a page yet ({whose})"), short(memos)));
-        let questions = shelf.wiki.questions(shelf.sight).await?;
-        let questions = questions.iter().map(|open| format!("- {} (id {})", open.question, open.id)).collect();
-        topics.push((format!("What the wiki does not know yet ({whose})"), short(questions)));
+        if !only_own {
+            let questions = shelf.wiki.questions(shelf.sight).await?;
+            let questions = questions.iter().map(|open| format!("- {} (id {})", open.question, open.id)).collect();
+            topics.push((format!("What the wiki does not know yet ({whose})"), short(questions)));
+        }
         if hidden > 0 {
             let text = format!(
                 "There are {hidden} pages and memos from private conversations that are not shown here. search finds them \
