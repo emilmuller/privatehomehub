@@ -25,7 +25,9 @@ use crate::{
     account::{Account, WorksFor, lock},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
-    clock, context, tools,
+    clock, context,
+    standins::Candidate,
+    tools,
 };
 
 /// A chat between people that the AI is a member of.
@@ -476,6 +478,17 @@ pub(crate) async fn ask_small(
     question: String,
 ) -> anyhow::Result<String> {
     let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    Ok(ask(account, &line, job, instructions, question).await?.to_lowercase())
+}
+
+/// A few words from the first of these that answers.
+pub(crate) async fn ask(
+    account: &Account,
+    line: &[Candidate],
+    job: &'static str,
+    instructions: &str,
+    question: String,
+) -> anyhow::Result<String> {
     let messages = [Message::user(question)];
     let request = Request {
         system: instructions,
@@ -487,8 +500,8 @@ pub(crate) async fn ask_small(
         // Some models think before they say that one word.
         max_output: Some(2000),
     };
-    let (_, reply) = account.hub.reply_in_turn(&line, &request).await?;
-    Ok(reply.text().trim().to_lowercase())
+    let (_, reply) = account.hub.reply_in_turn(line, &request).await?;
+    Ok(reply.text().trim().to_owned())
 }
 
 /// The call that waits for a permission from the chat.

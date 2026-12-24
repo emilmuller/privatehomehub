@@ -4,8 +4,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, ChatStep, ChooseModel,
         ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack, PageName, PageVersion,
-        Permission, Placed, Queued, Schedule, ScheduleChange,
+        Ideas, Initiative, LookedAround, Memory, NewConversation, NewMemory, NewMessage, Notification, Page,
+        PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange,
     },
     screens::{Look, Touch},
 };
@@ -171,6 +171,20 @@ impl Ai {
 
     pub async fn remove_schedule(&self, id: Uuid) -> Result<(), Error> {
         self.with(Method::DELETE, &format!("/schedules/{id}"), &()).await
+    }
+
+    /// What the AI noticed by itself, and how much of that this person wants.
+    pub async fn ideas(&self) -> Result<Ideas, Error> {
+        self.get("/ideas").await
+    }
+
+    pub async fn set_initiative(&self, initiative: Initiative) -> Result<(), Error> {
+        self.with(Method::PUT, "/ideas/initiative", &initiative).await
+    }
+
+    /// Lets the AI look now whether there is something to do. It takes as long as a small model needs.
+    pub async fn look_around(&self) -> Result<LookedAround, Error> {
+        self.post("/ideas/look", &()).await
     }
 
     /// Newest first.

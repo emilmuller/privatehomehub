@@ -614,7 +614,9 @@ impl Assistant {
     pub fn at_hand(&self) -> Option<&Conversation> {
         let all = self.conversations.ready()?;
         let first = |state| {
-            let mut shown = all.iter().filter(|other| !other.archived && other.kind != ConversationKind::Helper);
+            // What it noticed by itself stands between everything else that people may look at when they like.
+            let is_quiet = |kind| matches!(kind, ConversationKind::Helper | ConversationKind::Idea);
+            let mut shown = all.iter().filter(|other| !other.archived && !is_quiet(other.kind));
             shown.find(|conversation| conversation.state == state)
         };
         first(ConversationState::Waiting).or_else(|| first(ConversationState::Working))

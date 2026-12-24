@@ -13,8 +13,9 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, ConversationKind, Memory, NewConversation, NewMemory, NewMessage, Notification, Page,
-        PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
+        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, Memory, NewConversation, NewMemory,
+        NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule,
+        ScheduleChange, WaitsFor,
     },
     screens,
 };
@@ -30,7 +31,7 @@ use crate::{
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
     finds::{CONVERSATIONS, MEMORIES},
-    mcp, pages, settings, show, tidy, timer, tools,
+    initiative, mcp, pages, settings, show, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -68,6 +69,9 @@ where
         .route("/computer/ready", post(computer_ready))
         .route("/schedules", get(schedules))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
+        .route("/ideas", get(ideas))
+        .route("/ideas/initiative", put(set_initiative))
+        .route("/ideas/look", post(look_around))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
         .route("/memories", get(memories).post(add_memory))
@@ -527,6 +531,28 @@ async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<Schedule
 
 async fn remove_schedule(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     if timer::remove(&mine.account, id).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+// What the AI does without being asked
+
+async fn ideas(mine: Mine) -> Reply<Ideas> {
+    Ok(Json(initiative::ideas(&mine.account).await?))
+}
+
+async fn set_initiative(mine: Mine, initiative: Sent<Initiative>) -> Reply<()> {
+    initiative::set_initiative(&mine.account, initiative?.0).await?;
+    Ok(Json(()))
+}
+
+/// Somebody wants to know now, so it does not matter what time it is or how much was suggested today.
+async fn look_around(mine: Mine) -> Reply<LookedAround> {
+    let found = initiative::look_around(&mine.account).await.map_err(|error| {
+        let error = error.to_string();
+        let mut words = error.chars();
+        let first = words.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default();
+        ApiError::bad_request(format!("{first}{}", words.as_str()))
+    })?;
+    Ok(Json(LookedAround { found }))
 }
 
 // Notifications

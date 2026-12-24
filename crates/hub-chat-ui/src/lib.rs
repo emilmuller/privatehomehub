@@ -15,6 +15,7 @@ pub mod days;
 mod exactly;
 mod glance;
 mod hands;
+mod ideas;
 mod jobs;
 mod mind;
 mod model;

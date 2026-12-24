@@ -88,7 +88,7 @@ fn call<'a>(
 ) -> futures::future::BoxFuture<'a, Result<String, Failure>> {
     Box::pin(async move {
         let tool = super::find(name)
-            .filter(|tool| tool.is_offered(&work.talk) && tool.name() != RunScript::NAME)
+            .filter(|tool| super::is_offered(*tool, &work.account, &work.talk) && tool.name() != RunScript::NAME)
             .ok_or_else(|| Failure(format!("There is no tool called {name}")))?;
         if super::missing_permission(tool, work, input).await?.is_some() {
             return Err(Failure(format!(

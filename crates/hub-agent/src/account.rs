@@ -19,7 +19,7 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    clock, happenings,
+    clock, happenings, initiative,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -57,6 +57,8 @@ pub struct Account {
     pub schedules_changed: Notify,
     /// Something is written down that a conversation may wait for.
     pub something_happened: Notify,
+    /// Held while it looks for something to do that nobody has asked for.
+    pub looking_around: tokio::sync::Mutex<()>,
     events: broadcast::Sender<Event>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
@@ -94,6 +96,7 @@ impl Account {
             private,
             schedules_changed: Notify::new(),
             something_happened: Notify::new(),
+            looking_around: tokio::sync::Mutex::default(),
             events: broadcast::channel(1024).0,
             workers: Mutex::default(),
             drafts: Mutex::default(),
@@ -104,6 +107,7 @@ impl Account {
         lock(&account.background).extend([
             tokio::spawn(timer::run(account.clone(), news)),
             tokio::spawn(happenings::run(account.clone())),
+            tokio::spawn(initiative::run(account.clone())),
             tokio::spawn(tidy::run(account.clone())),
         ]);
         account
@@ -268,7 +272,7 @@ impl Account {
     }
 
     /// The name of the model that somebody chose for this conversation, or for all of theirs.
-    async fn chosen(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+    pub async fn chosen(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
         match &talk.model {
             Some(name) => Ok(Some(name.clone())),
             None => self.books.model().await,

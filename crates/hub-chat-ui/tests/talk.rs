@@ -107,7 +107,8 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
 fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
     let mut talk = talk(None);
     let id = Uuid::now_v7();
-    let waits_for = Some(WaitsFor::Question { question: "Which milk?".into(), choices: vec![] });
+    let waits_for =
+        Some(WaitsFor::Question { question: "Which milk?".into(), details: String::new(), choices: vec![] });
     talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     talk.apply(AiEvent::Call {
         call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for },

@@ -152,6 +152,11 @@ pub struct CreateInput {
     /// conversation of its own, which suits regular work.
     #[serde(default)]
     here: bool,
+    /// True for regular work that takes no judgement: looking something up, adding it up, telling it. A small model does it
+    /// then, from your instructions alone, and costs next to nothing. It can hand over to you when it is harder than it
+    /// looked. False when it takes good judgement or good writing, or when much depends on it.
+    #[serde(default)]
+    routine: bool,
 }
 
 pub struct CreateSchedule;
@@ -190,7 +195,12 @@ impl Job for CreateSchedule {
         let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
         let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
         let conversation = input.here.then_some(work.talk.shown.id);
-        let schedule = timer::create(account, new, conversation, work.talk.shown.model.as_deref()).await?;
+        let mut model = work.talk.shown.model.clone();
+        if input.routine {
+            let chosen = account.chosen(&work.talk.shown).await?;
+            model = account.hub.settings.routine(chosen.as_deref()).or(model);
+        }
+        let schedule = timer::create(account, new, conversation, model.as_deref()).await?;
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
     }

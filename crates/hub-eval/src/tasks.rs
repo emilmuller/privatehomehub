@@ -49,6 +49,9 @@ pub enum Set {
     /// Photos and files to find, share and put in order.
     Library,
     HeldOutLibrary,
+    /// What the AI does by itself, over time and without being asked.
+    Alone,
+    HeldOutAlone,
     All,
 }
 
@@ -65,6 +68,8 @@ pub enum Place {
     Acts,
     /// The assistant, with photos and files to put in order.
     Library,
+    /// The assistant, when nobody talks to it.
+    Alone,
 }
 
 impl Set {
@@ -82,6 +87,8 @@ impl Set {
             Self::HeldOutActs => place == Place::Acts && task.held_out,
             Self::Library => place == Place::Library && !task.held_out,
             Self::HeldOutLibrary => place == Place::Library && task.held_out,
+            Self::Alone => place == Place::Alone && !task.held_out,
+            Self::HeldOutAlone => place == Place::Alone && task.held_out,
             Self::All => true,
         }
     }

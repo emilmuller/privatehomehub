@@ -14,6 +14,7 @@ mod deeds;
 mod finds;
 mod happenings;
 mod hidden;
+mod initiative;
 mod mcp;
 mod pages;
 mod post;
@@ -118,6 +119,7 @@ pub struct Shared {
     atlas: Atlas,
     plugins: Plugins,
     index: Index,
+    notices: Notices,
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
@@ -197,7 +199,6 @@ struct Inner {
     books: PerAccount<Books>,
     private_homes: PrivateHomes,
     live: Live,
-    notices: Notices,
     accounts: Mutex<HashMap<Uuid, Arc<OnceCell<Arc<Account>>>>>,
     /// What the AI says in chats without being asked right then.
     spoken: broadcast::Sender<Spoken>,
@@ -220,6 +221,7 @@ impl Agents {
             has_mail: setup.has_mail,
             plugins: setup.plugins,
             index: setup.index,
+            notices: setup.notices,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),
@@ -230,12 +232,12 @@ impl Agents {
             books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
             live: setup.live,
-            notices: setup.notices,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
         }));
         finds::add_to(&agents.0.shared.index, &agents);
+        initiative::add_to(&agents);
         Ok(agents)
     }
 
@@ -273,7 +275,7 @@ impl Agents {
 
     /// What all parts of the hub noticed for somebody, the AI among them.
     pub fn notices(&self) -> &Notices {
-        &self.0.notices
+        &self.0.shared.notices
     }
 
     /// Asks the model of the hub once, for a part of the hub that needs something understood. The model sees nothing but

@@ -22,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{day, letters, mail};
+use crate::{day, ideas, letters, mail};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -43,12 +43,12 @@ type Refusal = (StatusCode, Json<Value>);
 
 /// One answer of the model.
 #[derive(Default)]
-struct Say {
-    thinking: &'static str,
-    text: &'static str,
+pub struct Say {
+    pub thinking: &'static str,
+    pub text: &'static str,
     /// Said instead of `text`, if it depends on what was asked.
-    made: String,
-    calls: Vec<(&'static str, Value)>,
+    pub made: String,
+    pub calls: Vec<(&'static str, Value)>,
 }
 
 /// Runs for as long as the test home does.
@@ -273,6 +273,15 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("You write the one line that greets somebody") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
+    }
+    if is_told("Decide whether there is one thing it should get ready") {
+        return ideas::noticed(&question);
+    }
+    if is_told("# Nobody has asked for this") {
+        return ideas::look_into(&question, turn);
+    }
+    if is_told("They want it. You can do everything") {
+        return ideas::wanted(turn);
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };

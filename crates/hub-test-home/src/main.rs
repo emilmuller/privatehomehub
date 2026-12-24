@@ -12,6 +12,7 @@ mod family;
 mod files;
 mod friends;
 mod house;
+mod ideas;
 mod letters;
 mod mail;
 mod newer;

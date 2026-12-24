@@ -547,6 +547,12 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
 
+**Waiting and asking.** A schedule can also wait for something that is said in plain words, such as a mail from the garage or the day of the parents' evening. The hub writes down what the index hears of (`happenings.rs`), as far as that person may see it, and a small model says whether one of it is what somebody waits for. Only then the conversation goes on, with the same thread of thought as before. When somebody else at home knows the answer, the AI asks them in their own app, and their answer wakes the conversation in the same way, even days later.
+
+**Acting first.** Every few hours at most, a small model sees what is new, the calendar of the next four weeks and what is known about the person, and names one thing that is worth getting ready, or nothing (`initiative.rs`). The AI looks into it in a conversation where it can read everything and change nothing, and ends with one suggestion with one button, or silently. Suggestions are a `Notice`, next to everything else that the hub noticed. Each person chooses how many they want, and whoever does not want them gets fewer by themselves.
+
+**Routine work is cheap.** A plan that does the same every time is done by the small model. When something is harder than it looked, it hands the conversation over to the better one (`hand_over`), which goes on from the same place.
+
 **Web.** Only addresses on the public internet can be opened, checked after the name was looked up and at every redirect. Otherwise a web page could send the AI to the router.
 
 **The person's own computer.** Somebody can pick a folder there for a conversation, in the field where they write or by dropping it on it. The AI still thinks on the hub, and asks the app to do what has to happen on that computer (`hub-local`): list, read, search, write and change files, and run commands. The work goes on while the person is elsewhere in the app, and waits while the app is closed.

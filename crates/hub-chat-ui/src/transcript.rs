@@ -1181,7 +1181,7 @@ impl Transcript {
                     )
                     .into_any_element()
             }
-            Some(WaitsFor::Question { question, choices }) => {
+            Some(WaitsFor::Question { question, details, choices }) => {
                 let choices: Vec<_> = choices
                     .into_iter()
                     .enumerate()
@@ -1208,7 +1208,10 @@ impl Transcript {
                     })
                     .collect();
                 let hint = if choices.is_empty() { "Write your answer below" } else { "Or write something else below" };
+                let details = (!details.is_empty())
+                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(px(21.)).child(details));
                 card.child(head(Icon::Sparkle, question))
+                    .children(details)
                     .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
                     .child(div().text_caption(&style).child(hint))
                     .into_any_element()

@@ -15,7 +15,7 @@ pub struct ModelArgs {
     judge: Option<String>,
 
     /// The model for small jobs, such as deciding whether to speak up in a chat. The one that does the tasks when left
-    /// out. What it costs is not counted, because it costs next to nothing.
+    /// out.
     #[arg(long)]
     small: Option<String>,
 

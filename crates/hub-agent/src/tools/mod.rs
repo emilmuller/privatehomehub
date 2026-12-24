@@ -25,16 +25,19 @@ mod reading;
 mod schedule;
 mod screen;
 mod script;
+mod suggest;
 mod web;
 mod whereabouts;
 mod words;
 
 pub use ask::AnswerFor;
+pub use calendar::coming_up;
 pub use data::{look, shape};
 pub use house::{USE_DEVICES, known as known_devices};
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use plugin::known as known_plugins;
+pub use suggest::SuggestInput;
 pub use web::Web;
 pub use words::Words;
 
@@ -269,7 +272,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<ask::Notify>(),
         hidden::<ask::AskPerson>(),
         hidden::<ask::AnswerFor>(),
+        hidden::<suggest::Suggest>(),
         hidden::<delegate::Delegate>(),
+        hidden::<delegate::HandOver>(),
         hidden::<script::RunScript>(),
         hidden::<computer::ListFiles>(),
         hidden::<computer::ReadFile>(),
@@ -283,6 +288,10 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
 /// Putting things in order needs nothing else, and nobody is there to give permissions.
 const FOR_TIDYING: &[&str] =
     &["remember", "search", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
+
+/// What the AI may do for an idea of its own besides reading. Nobody has asked for it, so nothing can change before
+/// somebody says yes.
+const FOR_IDEAS: &[&str] = &[SUGGEST, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
@@ -306,6 +315,11 @@ const OF_THE_MAIL: &[&str] = &[
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
+pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
+
+/// The permission to write where everybody at home can read.
+pub const WRITE_HOME: &str = "home:write";
+
 pub fn find(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
 }
@@ -316,6 +330,7 @@ pub fn offered(account: &Account, talk: &Talk) -> impl Iterator<Item = &'static 
 
 pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
+    let is_idea = talk.shown.kind == ConversationKind::Idea;
     // In a chat, a question is simply something to say.
     let is_screen = tool.name().ends_with("_screen");
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
@@ -331,16 +346,24 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
     let is_mail = OF_THE_MAIL.contains(&tool.name());
+    let is_hand_over = tool.name() == <delegate::HandOver as Job>::NAME;
+    // Only for whoever does regular work in place of somebody better.
+    let is_small = || {
+        let model = talk.shown.model.as_deref();
+        talk.shown.kind == ConversationKind::Task && account.hub.settings.is_for_routine(model)
+    };
     tool.is_offered(talk)
         && (!is_mail || has_mail(account))
         && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
+        && (!is_hand_over || is_small())
         && (!(is_question || is_for_one || is_plugin) || account.chat().is_none())
 }
 
@@ -360,7 +383,7 @@ fn is_helper(talk: &Talk) -> bool {
 
 /// What somebody allowed for good, in their words. The keys are made where the permission is asked for.
 pub fn about_permission(key: &str) -> String {
-    if key == "home:write" {
+    if key == WRITE_HOME {
         return "Change what the whole family sees, after reading something of yours".into();
     }
     if let Some(deed) = key.strip_prefix("hub:").and_then(crate::deeds::find) {
@@ -407,7 +430,7 @@ fn sharing(work: &Work, question: &str, details: String) -> Option<Request> {
     // What a chat knows is no secret at home when everybody who lives there is in it.
     let is_known_anyway = work.account.chat().is_some_and(|chat| chat.is_whole_home());
     (work.is_private() && !is_known_anyway).then(|| Request {
-        key: "home:write".into(),
+        key: WRITE_HOME.into(),
         question: question.into(),
         details,
         can_always: true,
