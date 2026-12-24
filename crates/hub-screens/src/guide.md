@@ -11,16 +11,16 @@ function view(state) {
         open.length
             ? list(open.map(i => ({
                 title: i.name, person: i.who, checked: false, check: act("tick", { id: i.id, done: true }),
-                press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Change" }),
+                press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Edit" }),
                 buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
             })))
-            : empty("Nothing to buy", { icon: "basket", text: "Add what is missing, and everybody sees it." }),
+            : empty("Nothing to buy", { icon: "basket", text: "Everyone at home can add items." }),
         done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Bought" }),
     ];
 }
 const actions = {
     add({ name }) {
-        if (sql`select 1 from shopping where not bought and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        if (sql`select 1 from shopping where not bought and lower(name) = lower(${name})`.length) throw new Error("This is already on the list");
         sql`insert into shopping (name) values (${name})`;
     },
     rename({ id, name }) { sql`update shopping set name = ${name} where id = ${id}`; },
@@ -34,18 +34,18 @@ function glance() {
 ```
 
 - `view(state)` returns what is to be seen. It can only read. Return an array; `null` and `false` in it are left out, and plain text is fine.
-- `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("That is on the list already")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that somebody was told. Never return one that says it worked.
+- `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("This is already on the list")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that someone was told. Never return one that says it worked.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
 - `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. Return only what is between the two days, both included.
 - `notices()` is optional, for what `me` should do something about: something is late, nobody has taken it on, a warranty ends soon. It appears in the overview of their day among what the rest of the hub noticed, so return only what really needs them and never what is merely new or going well. Usually that is nothing. Return objects with an `id` that stays the same while it is about the same, a `kind` such as "late", `title` and `text` in a few words, `weight` ("note" for most, such as a chore that is late, "matters" when something goes wrong if nobody does anything, "urgent" when that is today), and `day`, `time` and `person` if they apply. Up to two `buttons` take care of it with one press: `button("Done", act("tick", { id, done: true }), { undo: act("tick", { id, done: false }) })`. Say many of the same as one.
-- `state` is an object that stays while somebody looks at the screen, for each person on their own. Keep choices there, not data.
+- `state` is an object that stays while someone looks at the screen, for each person on their own. Keep choices there, not data.
 
 ## What makes a screen good
 - It does the one thing people come for right away: what matters is on top, adding something takes one field and one press. Rare things go into a dialog.
-- It says what is so in the words of the family, in their language, without explaining itself. No title at the top: the app shows the name.
+- It says what is so in the words of the family, in their language, without explaining itself. Buttons, headings and empty lists use the words that every app uses: Add, Edit, Delete, Undo, Settings, “No items”. A button is a verb, a heading is a noun. No title at the top: the app shows the name.
 - It is practical. A plain list that people really use beats a clever system: no points, prizes, levels or rules nobody asked for.
 - It is calm. One primary button at most, colour only where it means something, tags only when they help to decide.
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.
 - Connect it to what is there already: people instead of names typed again, the calendar for what has a date.
-- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everybody” and “Only you”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.
+- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everyone” and “Only me”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.

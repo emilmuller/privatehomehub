@@ -93,7 +93,7 @@ fn below(root: &Path, path: &Rel) -> PathBuf {
 }
 
 fn changed() -> io::Error {
-    io::Error::other("somebody changed it")
+    io::Error::other("someone changed it")
 }
 
 fn time(time: SystemTime) -> FileTime {

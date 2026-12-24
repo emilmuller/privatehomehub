@@ -30,7 +30,6 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
             .rounded_full()
             .border_2()
             .border_color(if picked { tint.solid } else { transparent_black() })
-            .cursor_pointer()
             .on_click(move |_, window, cx| on_pick(color.clone(), window, cx))
             .child(
                 div()

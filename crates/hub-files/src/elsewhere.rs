@@ -237,7 +237,7 @@ impl Files {
         let blob = self.item(viewer, id).await?.blob.ok_or(FilesError::NotFound)?;
         let Some(blots) = self.blots(viewer, &blob).await? else {
             return Err(FilesError::NotAllowed(
-                "This format may say where it was taken, so other homes only see it small",
+                "Other homes only get a small version, because this format may include the location",
             ));
         };
         let mut at = range.start;
@@ -549,6 +549,7 @@ impl Files {
             Want::Motion => "motion",
             Want::Preview(PreviewSize::Small) => "preview/small",
             Want::Preview(PreviewSize::Large) => "preview/large",
+            Want::Preview(PreviewSize::Screen) => "preview/screen",
         };
         let mut request = Request::get(format!("/albums/{album}/files/{theirs}/{what}"));
         if let Some(range) = headers.get(header::RANGE) {
@@ -562,7 +563,7 @@ impl Files {
             StatusCode::NOT_FOUND => return Err(FilesError::NotFound),
             StatusCode::FORBIDDEN => {
                 return Err(FilesError::NotAllowed(
-                    "The other home only shows this one small, to not say where it was",
+                    "The other home only shares a small version, because the original may include the location",
                 ));
             }
             _ => return Err(HomesError::Nonsense.into()),

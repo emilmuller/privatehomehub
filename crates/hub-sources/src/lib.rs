@@ -136,7 +136,7 @@ impl Sources {
             let account = service::open(&self.0.http, source.service, &source.address, key).hello().await;
             if account.map_err(Trouble::for_people)? != source.account {
                 return Err(SourcesError::Refused(format!(
-                    "This key belongs to somebody else than {}",
+                    "This API key belongs to someone other than {}",
                     source.account
                 )));
             }

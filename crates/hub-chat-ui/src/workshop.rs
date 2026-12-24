@@ -8,7 +8,7 @@ use std::{
 
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Pixels, SharedString, Window, div, px};
 use hub_app::{Loaded, ask_folder, go_to_and, keep_in};
 use hub_client::protocol::ai::{Computer, Content, Conversation, ConversationChange, ConversationState};
 use hub_ui::{
@@ -434,11 +434,7 @@ impl Assistant {
         if !beside.is_there() && shown.is_none() {
             self.preview = None;
         }
-        let this = cx.weak_entity();
-        let away = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, Self::close_preview);
-        };
-        beside.lay(talk, self.preview.clone(), away, cx)
+        beside.lay(talk, self.preview.clone(), cx)
     }
 
     /// Shows the folder itself.

@@ -165,7 +165,7 @@ pub(crate) async fn hear<S: Subject>(subject: &S, from: &FromHome, thing: Uuid, 
                 .fetch_one(&books.pool)
                 .await?;
             if there >= MOST_COMMENTS {
-                return Err(TalkError::BadRequest("Your home has said a lot about this already".into()));
+                return Err(TalkError::BadRequest("Your home has reached the limit of comments here".into()));
             }
             sqlx::query(
                 "insert into comments (id, item, home, home_name, person, name, text, at, homes)

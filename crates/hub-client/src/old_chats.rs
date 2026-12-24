@@ -79,7 +79,7 @@ impl OldChat {
 }
 
 fn locker(session: &Session) -> Locker {
-    Locker::new(&session.account_key().derive("old chats"))
+    session.locker("old chats")
 }
 
 fn seal(locker: &Locker, place: &[Uuid], what: &impl Serialize) -> Bytes {

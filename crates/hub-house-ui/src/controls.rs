@@ -106,7 +106,6 @@ fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
                 .border_2()
                 .border_color(if is_now { ring } else { gpui_kit::transparent_black() })
                 .p(px(2.))
-                .cursor_pointer()
                 .hover(|this| this.opacity(0.8))
                 .on_click(move |_, window, cx| act(&of, Command::to("color", name.clone()), window, cx))
                 .child(div().size_full().rounded_full().bg(rgb(color)))
@@ -188,7 +187,7 @@ fn modes(device: &Device) -> Option<AnyElement> {
     let options = names.into_iter().map(Picked::from).collect();
     let label = match device.kind {
         DeviceKind::Media => "Source",
-        DeviceKind::Setting => "Position",
+        DeviceKind::Setting => "Option",
         _ => "Mode",
     };
     let choice = Choice::new("mode", options, now).label(label).placeholder("Choose").width(px(296.)).on_pick(pick);

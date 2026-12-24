@@ -97,7 +97,7 @@ pub fn apply(text: &str, seen: &[Arc<str>], changes: &[NewLines]) -> Result<Edit
         out.truncate(end.unwrap_or(out.len()));
     }
     if out == text {
-        return Err("It already says exactly that, so nothing was changed".into());
+        return Err("The file already says exactly that, so nothing was changed".into());
     }
     if shift != 0 && at < lines.len() {
         let way = if shift > 0 { "down" } else { "up" };
@@ -122,7 +122,7 @@ fn find(lines: &[&str], body: &str, seen: &[Arc<str>], change: &NewLines) -> Res
         let start = from.saturating_sub(1).min(lines.len().saturating_sub(1));
         let end = (start + (to - from).min(40) + 1).min(lines.len());
         let shown = show(lines, start.saturating_sub(AROUND)..(end + AROUND).min(lines.len()));
-        format!("{} {what} This is how it is there now:\n{shown}", numbers(from, to))
+        format!("{} {what} Now it reads:\n{shown}", numbers(from, to))
     };
     if from == 0 {
         return Err("Lines are counted from 1".into());

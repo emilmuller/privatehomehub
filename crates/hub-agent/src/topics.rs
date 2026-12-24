@@ -28,7 +28,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const PAUSE: Duration = Duration::from_secs(20 * 60);
 
 const CHOOSE: &str = "\
-Somebody writes to their assistant in one long chat. Behind it, every topic has a conversation of its own, and the \
+Someone writes to their assistant in one long chat. Behind it, every topic has a conversation of its own, and the \
 assistant only sees the conversation that a message goes to. You decide where the new message goes.
 
 First find out what the message is about. Words such as “it”, “she”, “that”, “a smaller one” or “the same” stand for \
@@ -38,7 +38,7 @@ older topic lead there, too.
 If the message has nothing of its own that says what it is about, it goes on with the newest topic. That is so for \
 “great”, “are you sure?”, “and tomorrow?”, “another one” and “no, the other one”.
 
-Choose new only if somebody who has read none of the topics would understand the message completely, and it is about \
+Choose new only if someone who has read none of the topics would understand the message completely, and it is about \
 something else than all of them, also if it is small, such as a question about the weather after planning a trip. One \
 day's shopping is one topic, and so is one trip or one party.
 

@@ -302,6 +302,17 @@ impl Update {
     }
 }
 
+/// Why the new version could not be started, for the owner.
+pub fn why_not_started(error: &io::Error) -> String {
+    // What systems say about a file that is no program for them: Windows leaves a gap where its name should be.
+    let foreign: &[i32] = if cfg!(windows) { &[193, 216] } else { &[8] };
+    if error.raw_os_error().is_some_and(|code| foreign.contains(&code)) {
+        "The new version isn't compatible with this computer".into()
+    } else {
+        format!("Couldn't start the new version: {error}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

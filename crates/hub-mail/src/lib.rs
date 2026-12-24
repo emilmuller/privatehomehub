@@ -81,7 +81,7 @@ pub type Ask = dyn for<'a> Fn(
 
 #[derive(Debug, thiserror::Error)]
 pub enum MailError {
-    #[error("there is no such mail")]
+    #[error("there is no such message")]
     NotFound,
     /// In words for the person.
     #[error("{0}")]
@@ -247,7 +247,7 @@ impl Mail {
     pub async fn find_service(&self, email: &str) -> Result<FoundService> {
         let email = email.trim().to_lowercase();
         let Some(service) = self.accounts().service_of(&email, Part::Mail).filter(|_| is_address(&email)) else {
-            return invalid("This is not an email address");
+            return invalid("This isn't an email address");
         };
         if service.id != OTHER {
             return Ok(FoundService { service, needs_servers: false });
@@ -297,13 +297,13 @@ impl Mail {
         // Some services show their passwords in groups, and people copy the spaces around them.
         let password = new.account.password.trim();
         if !is_address(&email) || password.is_empty() {
-            return invalid("It needs an email address and a password");
+            return invalid("Enter an email address and a password");
         }
         let service = &new.account.service;
         match self.accounts().service(service, Part::Mail).map(|service| service.sign_in) {
             Some(SignIn::Password { .. }) => {}
-            Some(_) => return invalid("This service does not let the hub in with a password"),
-            None => return invalid("The hub does not know this service"),
+            Some(_) => return invalid("This provider doesn't allow signing in with a password"),
+            None => return invalid("The hub doesn't support this provider"),
         }
         let account = Account::new(reader.user, service, &email, password);
         let said = new.account.address.as_deref().filter(|text| !text.trim().is_empty());
@@ -311,7 +311,7 @@ impl Mail {
             (Some(has), Some(sends)) => {
                 let both = (Server::read(has, IMAP_PORT), Server::read(sends, SMTP_PORT));
                 let (Some(has), Some(sends)) = both else {
-                    return invalid("These are not the names of servers. They look like mail.example.com");
+                    return invalid("These server names are invalid. They look like mail.example.com");
                 };
                 Servers { has, sends, login: None }
             }
@@ -321,12 +321,12 @@ impl Mail {
                     Some(Leads::To(servers)) => servers,
                     _ => {
                         return invalid(
-                            "Which servers does it use? The help pages of the service call them IMAP and SMTP",
+                            "Enter the IMAP and SMTP servers. You can find them on the provider's help pages",
                         );
                     }
                 },
             },
-            _ => return invalid("It needs both servers: the one that has the mail, and the one that sends it"),
+            _ => return invalid("Enter both servers: IMAP for incoming mail and SMTP for outgoing mail"),
         };
         self.keep_mailbox(reader, account, servers).await
     }
@@ -482,8 +482,7 @@ impl Mail {
         let mut visit = self.visit(reader.user, store, mailbox).await?;
         let raw = visit.raw(&places, &mail.message_id).await?;
         let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
-        let raw =
-            Arc::new(raw.ok_or_else(|| MailError::Service("The service does not have this mail any more".into()))?);
+        let raw = Arc::new(raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?);
         let mut raws = lock(&self.0.raws);
         raws.push_front((id, raw.clone()));
         raws.truncate(RAWS);
@@ -578,7 +577,7 @@ impl Mail {
         let me = files.viewer(reader.user, reader.person, false).await?;
         let file = files.file(&me, id).await?;
         if file.size > hub_protocol::mail::LARGEST_MAIL {
-            return invalid(format!("{} is too large for a mail", file.name));
+            return invalid(format!("{} is too large to send by email", file.name));
         }
         let pieces = files.content(&me, id, 0..u64::MAX, None).await?;
         let content =
@@ -638,7 +637,7 @@ impl Mail {
                 let is_done = answer.is_ok_and(|answer| answer.status().is_success());
                 if !is_done {
                     return Err(MailError::Service(
-                        "They did not take it. Try again later, or do it on their page".into(),
+                        "They rejected the request. Try again later, or unsubscribe on their page".into(),
                     ));
                 }
             }
@@ -646,7 +645,7 @@ impl Mail {
                 let mailbox = store.mailbox(mail.mailbox).await?;
                 self.write_and_forget(reader.user, &mailbox, to, subject).await?;
             }
-            Stop::Visit(_) => return invalid("This only works on their page"),
+            Stop::Visit(_) => return invalid("You can only unsubscribe on their page"),
         }
         Ok(())
     }

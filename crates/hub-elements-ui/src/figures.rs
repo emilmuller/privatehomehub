@@ -363,7 +363,6 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         .w_full()
         .max_w(px(widest))
         .aspect_ratio(ratio)
-        .cursor_pointer()
         .children(picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)))
         .on_click(move |_, window, cx| open.clone().open(window, cx));
     div()

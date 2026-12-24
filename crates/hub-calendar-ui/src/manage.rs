@@ -344,7 +344,6 @@ impl CalendarEditor {
                 .border_color(if picked { c.accent } else { c.control_border })
                 .bg(if picked { c.selected } else { c.control })
                 .hover(|this| this.bg(if picked { c.selected } else { c.control_hover }))
-                .cursor_pointer()
                 .child(sign)
                 .child(div().text_strong(&style).child(name))
                 .child(div().text_caption(&style).child(about))
@@ -444,7 +443,6 @@ impl CalendarEditor {
                         .px(px(10.))
                         .rounded(style.metrics.control_radius)
                         .hover(|this| this.bg(c.subtle_hover))
-                        .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.toggle(id);
                             cx.notify();

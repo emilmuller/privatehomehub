@@ -106,7 +106,6 @@ impl RenderOnce for Slider {
             .w_full()
             .h(px(HIGH))
             .rounded_full()
-            .cursor_pointer()
             .track_focus(&focus.handle)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 by_click(share_at(event.position.x, clicked.get()), window, cx);

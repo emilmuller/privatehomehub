@@ -170,6 +170,9 @@ pub enum Event {
     },
     AiCame,
     AiWent,
+    /// People without an account can join calls with a link from now on.
+    LinkCreated,
+    LinkTurnedOff,
     /// Somebody chose a new password after forgetting the old one, or somebody else pretends to be them. Comparing the
     /// safety number tells which.
     NewKeys {

@@ -42,8 +42,8 @@ impl Job for DescribeData {
 
     fn title(input: &Self::Input) -> String {
         match input.database {
-            Place::Home => "Looking at what the family keeps".into(),
-            Place::Private => "Looking at what your private space holds".into(),
+            Place::Home => "Checking the family database".into(),
+            Place::Private => "Checking your private database".into(),
         }
     }
 
@@ -99,8 +99,8 @@ impl Job for Query {
 
     fn title(input: &Self::Input) -> String {
         match input.database {
-            Place::Home => "Reading the family's data".into(),
-            Place::Private => "Reading your private data".into(),
+            Place::Home => "Querying the family database".into(),
+            Place::Private => "Querying your private database".into(),
         }
     }
 
@@ -161,7 +161,7 @@ impl Job for ChangeData {
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let question = format!("Put this where the whole family can see it? {}", input.summary);
+        let question = format!("Share this with the whole family? {}", input.summary);
         let details = input.statements.join(";\n\n");
         Ok((input.database == Place::Home).then(|| sharing(work, &question, details)).flatten())
     }
@@ -209,7 +209,7 @@ async fn change(space: &Space, statements: &[String]) -> Result<Vec<String>, Tro
     let missing = space.home.missing_parts_seen_by(&mut tx).await?;
     if !missing.is_empty() {
         return Err(Trouble::Other(format!(
-            "Nothing was changed. The hub itself needs {}, so these have to stay as they are.",
+            "Nothing was changed. The hub itself needs {}, so they can't be changed.",
             missing.join(", ")
         )));
     }

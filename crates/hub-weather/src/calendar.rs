@@ -31,20 +31,20 @@ impl Provider for WeatherService {
             kind,
         };
         let options = vec![
-            option(PLACE, "Where", "Such as where you go on holiday", OptionKind::Place { any: "Home".into() }),
-            option(FROM, "From", "Only show it from this day on", OptionKind::Day),
-            option(UNTIL, "Until", "Only show it up to this day", OptionKind::Day),
+            option(PLACE, "Location", "Such as a vacation destination", OptionKind::Place { any: "Home".into() }),
+            option(FROM, "From", "Only show the forecast from this day", OptionKind::Day),
+            option(UNTIL, "Until", "Only show the forecast until this day", OptionKind::Day),
             option(
                 SUN,
                 "Sunrise and sunset",
-                "On every day, also where there is no forecast yet",
+                "For every day, including days without a forecast",
                 OptionKind::Switch { default: false },
             ),
         ];
         let about = ProviderAbout {
             id: "weather".into(),
             name: "Weather".into(),
-            about: "The forecast from Yr, nine days ahead".into(),
+            about: "The nine-day forecast from Yr".into(),
             icon: "🌤".into(),
             options,
             offer: None,
@@ -61,8 +61,8 @@ impl Provider for WeatherService {
                     .home
                     .location()
                     .await
-                    .map_err(|_| "The hub cannot look up where home is".to_owned())?
-                    .ok_or("Nobody has said yet where home is. The owner can do that under Settings, Your home")?,
+                    .map_err(|_| "The hub can't look up your home's location".to_owned())?
+                    .ok_or("Your home's location isn't set. The owner can set it under Settings, Your home")?,
             };
             let day = |id| asked.options.get(id).and_then(Value::as_str).and_then(|day| day.parse::<Date>().ok());
             let from = day(FROM).map_or(asked.from, |from| from.max(asked.from));
@@ -75,9 +75,9 @@ impl Provider for WeatherService {
             let forecast = self.at(place.latitude, place.longitude).await;
             if forecast.is_none() && !wants_sun {
                 return Err(if self.is_allowed().await {
-                    "Yr does not answer right now. The hub keeps trying".into()
+                    "Yr isn't responding right now. The hub will try again".into()
                 } else {
-                    "The hub may not ask for the weather yet. The owner can allow it under Settings, Your home".into()
+                    "Weather is turned off. The owner can turn it on under Settings, Your home".into()
                 });
             }
             let zone = self.zone(place.latitude, place.longitude).await;
@@ -134,8 +134,8 @@ fn words(weather: &WeatherDay, sun: SunDay, zone: &TimeZone) -> String {
 fn sun_words(sun: SunDay, zone: &TimeZone) -> String {
     match sun {
         SunDay::Rises { .. } => format!("Sun {}", sun_hours(sun, zone).replace('–', " to ")),
-        SunDay::StaysUp => "The sun does not set".into(),
-        SunDay::StaysDown => "The sun stays below the horizon".into(),
+        SunDay::StaysUp => "Midnight sun".into(),
+        SunDay::StaysDown => "Polar night".into(),
     }
 }
 

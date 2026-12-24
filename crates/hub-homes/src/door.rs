@@ -33,7 +33,7 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
         let caller = parts.extensions.get::<Caller>().map(|caller| caller.0);
         let home = caller.and_then(|key| Homes::from_ref(state).known(key));
-        home.ok_or_else(|| ApiError::new(ProblemCode::NotAllowed, "These homes are not connected"))
+        home.ok_or_else(|| ApiError::new(ProblemCode::NotAllowed, "These homes aren't connected"))
     }
 }
 

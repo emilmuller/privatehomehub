@@ -46,7 +46,6 @@ pub fn draw(birthdays: &[Birthday], today: Date, cx: &App) -> impl IntoElement +
                     .flex_col()
                     .items_center()
                     .gap(px(3.))
-                    .cursor_pointer()
                     .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
                     .on_click(open)
                     .child(

@@ -347,9 +347,9 @@ impl Days {
         let edit = EditEvent { version: known.version, scope, original, undo: Some(undo), details };
         calendars.change_event(viewer, event, edit, &asked.zone).await?;
         let said = match reply {
-            None => format!("You go along to {title}"),
-            Some(Reply::No) => format!("You are not coming to {title}"),
-            Some(_) => format!("You are coming to {title}"),
+            None => format!("You're taking part in {title}"),
+            Some(Reply::No) => format!("You're not going to {title}"),
+            Some(_) => format!("You're going to {title}"),
         };
         Ok(Pressed { said: Some(said), back: Some(json!(undo)) })
     }
@@ -387,7 +387,7 @@ impl Lookout for Days {
 
     fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
         Box::pin(async {
-            let undo = serde_json::from_value(with.clone()).map_err(|_| "This cannot be taken back".to_owned())?;
+            let undo = serde_json::from_value(with.clone()).map_err(|_| "This can't be undone".to_owned())?;
             let viewer = Viewer { user: asked.user, person: asked.person };
             self.0.setup.calendars.undo(viewer, undo).await.map_err(|error| error.to_string())
         })

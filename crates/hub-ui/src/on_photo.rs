@@ -14,13 +14,22 @@ use crate::{
 /// Draws something that lies right on a photo. Everything in it gets the colours that read well there, whether the app
 /// is light or dark.
 pub fn on_photo(content: impl IntoElement) -> OnPhoto {
-    OnPhoto(content.into_any_element(), |cx| {
-        let mut style = Style::clone(&cx.style());
-        style.colors = style.colors.on_photo();
-        // Its words are white, so nothing below them may be.
-        style.dark = true;
-        Arc::new(style)
-    })
+    OnPhoto(content.into_any_element(), its_style)
+}
+
+/// The same for a view that draws all of it by itself, and asks for the style on the way.
+pub fn over_photo<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
+    let style = its_style(cx);
+    let content = lend(&style, cx, |cx| draw(cx).into_any_element());
+    OnPhoto(content, its_style)
+}
+
+fn its_style(cx: &App) -> Arc<Style> {
+    let mut style = Style::clone(&own(cx));
+    style.colors = style.colors.on_photo();
+    // Its words are white, so nothing below them may be.
+    style.dark = true;
+    Arc::new(style)
 }
 
 /// Draws something the way the app looks when it is dark, whatever it looks like otherwise. For what lies on a

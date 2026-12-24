@@ -24,7 +24,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender, between::By};
+use crate::{Messages, MessagesError, Result, Sender, between::By, hub_key};
 
 /// Even somebody who says nothing sends something every few seconds. After this long, they are gone.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -54,9 +54,9 @@ impl From<RelayError> for MessagesError {
     fn from(error: RelayError) -> Self {
         Self::bad(match error {
             RelayError::Full => "There are too many devices in this call",
-            RelayError::Terms(_) => "The hub cannot reach this device",
-            RelayError::Closed => "Calls do not work at the moment",
-            RelayError::Empty => "There is no call",
+            RelayError::Terms(_) => "The hub can't reach this device",
+            RelayError::Closed => "Calls aren't available right now",
+            RelayError::Empty => "There is no active call",
         })
     }
 }
@@ -221,17 +221,21 @@ impl Messages {
             return Ok(Vec::new());
         }
         // Only the keeper knows about the calls of a chat.
-        let chats: HashMap<Uuid, Vec<u8>> = sqlx::query_as(
+        let chats = self.keepers(me).await?;
+        let is_mine = |(keeper, call): &(HubKey, GoingCall)| chats.get(&call.chat) == Some(keeper);
+        Ok(going.into_iter().filter(is_mine).map(|(_, call)| call).collect())
+    }
+
+    /// The chats of this person, with the home that keeps each.
+    pub(crate) async fn keepers(&self, me: Sender) -> Result<HashMap<Uuid, HubKey>> {
+        let chats: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
             "select c.id, c.keeper from members m join chats c on c.id = m.chat where m.home = $1 and m.account = $2",
         )
         .bind(&me.address.home.0[..])
         .bind(me.address.account)
         .fetch_all(&self.0.pool)
-        .await?
-        .into_iter()
-        .collect();
-        let is_mine = |(keeper, call): &(HubKey, GoingCall)| chats.get(&call.chat).is_some_and(|it| it[..] == keeper.0);
-        Ok(going.into_iter().filter(is_mine).map(|(_, call)| call).collect())
+        .await?;
+        Ok(chats.into_iter().map(|(chat, keeper)| (chat, hub_key(keeper))).collect())
     }
 
     async fn going_here(&self) -> Vec<GoingCall> {

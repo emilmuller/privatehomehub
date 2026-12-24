@@ -88,7 +88,9 @@ pub fn take_over(asked: &[String]) -> bool {
     let Some(state) = programs.state() else { return false };
     hub_keeper::no_messages_from_windows();
     let started = programs.begin(None).and_then(|_| start(&[&[ON_TRIAL.to_owned()], asked].concat()));
-    let works = started.map_err(|error| error.to_string()).and_then(|mut new| programs.watch(&mut new, PATIENCE));
+    let works = started
+        .map_err(|error| hub_keeper::why_not_started(&error))
+        .and_then(|mut new| programs.watch(&mut new, PATIENCE));
     let Err(reason) = works else { return true };
     tracing::error!("Version {} does not work here: {reason}", state.to);
     if let Err(error) = programs.give_up(&reason) {

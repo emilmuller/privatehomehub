@@ -186,7 +186,6 @@ impl RenderOnce for Trigger {
             .border_color(if self.is_open { c.accent } else { c.control_border })
             .bg(if self.is_open { c.control_pressed } else { c.control })
             .hover(|this| this.bg(c.control_hover))
-            .cursor_pointer()
             .child(content)
     }
 }

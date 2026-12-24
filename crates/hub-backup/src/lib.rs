@@ -136,13 +136,13 @@ impl Backups {
     /// Adds a place after making sure that it works and does not hold the backup of another hub.
     pub async fn add(&self, new: NewBackup) -> anyhow::Result<Backup> {
         let mut target = Target::new(clean_name(&new.name)?, new.place);
-        ensure!(!self.is_main(&target.place), "Your files themselves are there. A copy has to be somewhere else");
+        ensure!(!self.is_main(&target.place), "Your files are stored there. Choose a different place for the backup");
         if let PlaceConfig::Folder(folder) = &mut target.place {
-            ensure!(folder.path.is_absolute(), "Please give the whole path of the folder");
+            ensure!(folder.path.is_absolute(), "Enter the full path of the folder");
             folder.path = disks::own_folder(&folder.path);
-            ensure!(!folder.path.starts_with(&self.0.data), "That is the disk folder the hub itself uses");
+            ensure!(!folder.path.starts_with(&self.0.data), "The hub already uses this folder for its files");
             // A place that already holds this hub's backup keeps being the same place.
-            tokio::fs::create_dir_all(&folder.path).await.context("The hub may not write there")?;
+            tokio::fs::create_dir_all(&folder.path).await.context("The hub has no permission to write there")?;
         }
         if let PlaceConfig::Folder(folder) = &target.place {
             target.beside_the_hub = self.is_beside(folder.path.clone()).await?;
@@ -154,7 +154,7 @@ impl Backups {
         let probe = tempfile::NamedTempFile::new()?;
         if let Some(name) = catalogue.names().await?.last() {
             match catalogue.get(name, probe.path()).await {
-                Err(Error::Unsealable) => anyhow::bail!("This place already holds the backup of another hub"),
+                Err(Error::Unsealable) => anyhow::bail!("This place already has the backup of another hub"),
                 other => other?,
             }
         }

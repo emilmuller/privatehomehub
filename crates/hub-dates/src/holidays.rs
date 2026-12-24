@@ -126,7 +126,7 @@ fn described(kind: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "school" => ("School closing days", "Days schools are closed", "🏫"),
         "unofficial" => ("Days to know", "Days that people celebrate without having them off", "💐"),
         "workday" => ("Special working days", "Days that are special, or worked to make up for others", "💼"),
-        "de_facto" => ("Days nearly everybody has off", "Though the law does not say so", "🌻"),
+        "de_facto" => ("Days nearly everyone has off", "Though the law does not say so", "🌻"),
         "armed_forces" => ("Armed forces", "Days off for the armed forces", "🎖️"),
         "catholic" => ("Catholic holidays", "Days off for Catholics", "⛪"),
         "orthodox" => ("Orthodox holidays", "Days off for Orthodox Christians", "☦️"),

@@ -136,7 +136,6 @@ impl HolidayPicker {
                     .rounded(style.metrics.control_radius)
                     .when(is_picked, |this| this.bg(c.selected))
                     .hover(|this| this.bg(c.subtle_hover))
-                    .cursor_pointer()
                     .text_body(&style)
                     .on_click(cx.listener(move |this, _, _, cx| this.pick(picked.clone(), cx)))
                     .child(Picture::new(&sign).size(px(16.)))
@@ -187,7 +186,6 @@ impl HolidayPicker {
                 .border_color(if is_picked { c.accent } else { c.control_border })
                 .bg(if is_picked { c.selected } else { c.control })
                 .hover(|this| this.bg(if is_picked { c.selected } else { c.control_hover }))
-                .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.pick(Picked { kind: id.clone(), ..this.picked.clone() }, cx);
                 }))

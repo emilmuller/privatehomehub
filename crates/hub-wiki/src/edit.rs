@@ -64,7 +64,7 @@ pub(crate) fn name_of(name: &str) -> Result<String> {
         return Err(refused("The page needs a name"));
     }
     if name.len() > LONGEST_NAME || name.contains(['[', ']', '|']) {
-        return Err(refused("The name of a page is short, and has no brackets and bars in it"));
+        return Err(refused("The name of a page has to be short, without brackets and bars"));
     }
     Ok(name)
 }
@@ -87,7 +87,7 @@ impl Draft {
         let mut tx = pool.begin().await?;
         let back = sqlx::query("update pages set gone_at = null where id = $1 and gone_at is not null");
         if let Err(error) = back.bind(page).execute(&mut *tx).await {
-            return Err(if is_twice(&error) { refused("Another page has its name now") } else { error.into() });
+            return Err(if is_twice(&error) { refused("Another page already has this name") } else { error.into() });
         }
         Self::in_a(tx, page).await
     }
@@ -173,7 +173,7 @@ impl Draft {
 
     pub async fn add(&mut self, place: String, new: NewLine) -> Result<i32> {
         if new.text.len() > LONGEST_LINE {
-            return Err(refused("One of the lines is too long. Make several of it, or keep it as a file"));
+            return Err(refused("One of the lines is too long. Split it, or keep it as a file"));
         }
         let (number, id) = (self.next, Uuid::now_v7());
         let (by_person, by_name) = new.by.map(|by| (by.id, by.name)).unzip();
@@ -289,7 +289,7 @@ impl Draft {
             return Ok(self.version - 1);
         }
         if self.lines.len() > MOST_LINES {
-            return Err(refused("The page is too long. Make several pages of it that link to each other"));
+            return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         sqlx::query("update pages set version = $1 where id = $2")
             .bind(self.version)
@@ -330,5 +330,5 @@ fn is_twice(error: &sqlx::Error) -> bool {
 }
 
 fn is_taken(name: &str) -> WikiError {
-    refused(format!("There is a page “{name}” already"))
+    refused(format!("A page “{name}” already exists"))
 }

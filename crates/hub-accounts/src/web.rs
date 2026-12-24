@@ -116,7 +116,7 @@ fn random() -> String {
 }
 
 fn again() -> Error {
-    Error::SignIn("The hub has to sign in there again".into())
+    Error::SignIn("The hub needs to sign in to this account again".into())
 }
 
 /// Who signed in. The answer came from the service itself over an encrypted connection, so its signature says nothing
@@ -200,14 +200,14 @@ impl Accounts {
             let is_theirs = waiting.get(&finish.id).is_some_and(|visit| visit.user == user);
             waiting.remove(&finish.id).filter(|visit| is_theirs && visit.since.elapsed() < PATIENCE)
         };
-        let visit = visit.ok_or_else(|| Error::SignIn("This took too long. Please try again".into()))?;
+        let visit = visit.ok_or_else(|| Error::SignIn("The sign-in timed out. Please try again".into()))?;
         let said: HashMap<String, String> = form_urlencoded::parse(finish.answer.as_bytes()).into_owned().collect();
         if said.get("state") != Some(&visit.state) {
-            return Err(Error::SignIn("This answer belongs to something else. Please try again".into()));
+            return Err(Error::SignIn("This response belongs to another sign-in. Please try again".into()));
         }
         let Some(code) = said.get("code") else {
             tracing::info!("Nobody was let in: {:?}", said.get("error"));
-            return Err(Error::SignIn("The hub was not let in".into()));
+            return Err(Error::SignIn("Access was denied".into()));
         };
         let form = [
             ("grant_type", "authorization_code"),
@@ -223,15 +223,17 @@ impl Accounts {
         if !scopes.split(' ').any(|scope| scope.eq_ignore_ascii_case(needed)) {
             let words = match visit.part {
                 Part::Calendars => {
-                    "The hub may not see your calendars. Sign in again, and leave the tick next to the calendar"
+                    "The hub has no access to your calendars. Sign in again, and keep the calendar permission selected"
                 }
-                Part::Mail => "The hub may not see your mail. Sign in again, and leave the tick next to the mail",
+                Part::Mail => {
+                    "The hub has no access to your mail. Sign in again, and keep the mail permission selected"
+                }
             };
             return Err(Error::SignIn(words.into()));
         }
         let (Some(refresh), Some(username)) = (granted.refresh_token, granted.id_token.as_deref().and_then(email_in))
         else {
-            return Err(Error::SignIn("The service did not say who signed in. Please try again".into()));
+            return Err(Error::SignIn("The provider didn't say who signed in. Please try again".into()));
         };
         let until = until(granted.expires_in);
         let mut account = Account::new(user, &visit.service, &username, "");
@@ -293,7 +295,7 @@ impl Accounts {
     async fn post(&self, address: &str, form: &[(&str, &str)]) -> Result<(StatusCode, Vec<u8>)> {
         let later = |problem: hub_internet::Problem| {
             tracing::debug!("A service does not answer: {problem}");
-            Error::Later("It cannot be reached right now".into())
+            Error::Later("It can't be reached right now".into())
         };
         let body = form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
         let mut headers = HeaderMap::new();
@@ -312,18 +314,17 @@ impl Accounts {
         form.extend(registration.secret.as_deref().map(|secret| ("client_secret", secret)));
         let (status, body) = self.post(&self.really(web.token), &form).await?;
         if status.is_success() {
-            return serde_json::from_slice(&body)
-                .map_err(|_| Error::Later("It gave no answer that makes sense".into()));
+            return serde_json::from_slice(&body).map_err(|_| Error::Later("It sent an invalid response".into()));
         }
         let error: Value = serde_json::from_slice(&body).unwrap_or_default();
         let error = error.get("error").and_then(Value::as_str).unwrap_or_default();
         tracing::info!("A service gave no key ({status}): {error}");
         Err(match error {
-            "invalid_client" | "unauthorized_client" => {
-                Error::SignIn("The service does not know this hub. Its owner has to set that up again".into())
-            }
+            "invalid_client" | "unauthorized_client" => Error::SignIn(
+                "The provider doesn't recognize this hub. The hub's owner needs to register it again".into(),
+            ),
             "invalid_grant" | "interaction_required" | "consent_required" | "login_required" => again(),
-            _ => Error::Later(format!("It has a problem right now ({status})")),
+            _ => Error::Later(format!("The provider has a problem right now ({status})")),
         })
     }
 }

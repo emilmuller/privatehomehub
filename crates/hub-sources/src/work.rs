@@ -184,7 +184,7 @@ impl Sources {
             arrived += piece.len() as u64;
             // The empty one at the end.
             if piece.is_empty() && expected.is_some_and(|expected| arrived < expected) {
-                return Err("The rest of it did not arrive".to_owned());
+                return Err("The rest of it wasn't received".to_owned());
             }
             Ok(piece)
         });

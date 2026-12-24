@@ -39,12 +39,12 @@ impl From<HomesError> for ApiError {
     fn from(error: HomesError) -> Self {
         match error {
             HomesError::NotFound => Self::not_found(),
-            HomesError::NotAllowed => Self::new(ProblemCode::NotAllowed, "Only they can decide that"),
-            HomesError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This invitation cannot be used any more"),
+            HomesError::NotAllowed => Self::new(ProblemCode::NotAllowed, "Only they can change that"),
+            HomesError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This invitation is no longer valid"),
             HomesError::Refused(why) => Self::refused(why),
             HomesError::Bridge(error) => {
                 tracing::debug!(%error, "another home could not be asked");
-                Self::refused("The other home does not answer at the moment")
+                Self::refused("The other home isn't responding right now")
             }
             other => Self::internal(other),
         }

@@ -35,7 +35,7 @@ impl From<async_imap::error::Error> for Trouble {
         tracing::debug!("A mail server has a problem: {error}");
         Self::Later(match error {
             async_imap::error::Error::No(why) | async_imap::error::Error::Bad(why) => {
-                format!("The service says: {}", readable(&why))
+                format!("The server responded: {}", readable(&why))
             }
             _ => "The connection to the service was lost".into(),
         })
@@ -53,7 +53,7 @@ impl From<hub_accounts::Error> for Trouble {
 
 impl From<tokio::time::error::Elapsed> for Trouble {
     fn from(_: tokio::time::error::Elapsed) -> Self {
-        Self::Later("The service does not answer".into())
+        Self::Later("The server isn't responding".into())
     }
 }
 
@@ -194,7 +194,7 @@ impl Lines {
     async fn dial(&self, server: &Server) -> Result<TcpStream, Trouble> {
         let cannot = |error: io::Error| {
             tracing::debug!("{} cannot be reached: {error}", server.host);
-            Trouble::Later(format!("{} cannot be reached right now", server.host))
+            Trouble::Later(format!("{} can't be reached right now", server.host))
         };
         let dial = async {
             let addresses = match self.only_public {
@@ -227,7 +227,7 @@ impl Lines {
     async fn seal(&self, server: &Server, line: Line) -> Result<Line, Trouble> {
         let wrong = |error: &dyn std::fmt::Display| {
             tracing::info!("{} does not prove who it is: {error}", server.host);
-            Trouble::Later(format!("{} could not prove who it is, so the hub did not sign in", server.host))
+            Trouble::Later(format!("The identity of {} couldn't be verified, so the hub didn't sign in", server.host))
         };
         let name = ServerName::try_from(server.host.clone()).map_err(|error| wrong(&error))?;
         let sealed = tokio::time::timeout(PATIENCE, self.tls.connect(name, line)).await?;
@@ -266,8 +266,8 @@ impl Lines {
             async_imap::error::Error::No(why) | async_imap::error::Error::Bad(why) => {
                 tracing::info!("{} does not let the hub in: {}", server.host, readable(&why));
                 Trouble::SignIn(match why.to_lowercase().contains("application-specific") {
-                    true => "The usual password does not work for this. It needs one that is made for apps".into(),
-                    false => "The name or the password is not right".into(),
+                    true => "This account needs an app password instead of the usual password".into(),
+                    false => "The username or password is incorrect".into(),
                 })
             }
             other => other.into(),
@@ -330,11 +330,13 @@ impl Lines {
                     let why = answer.message;
                     // Outlook does this to new accounts.
                     Trouble::SignIn(match why.contains("SmtpClientAuthentication is disabled") {
-                        true => "Outlook does not let other programs send mail from this account yet".into(),
-                        false => "The service does not let the hub send mail from this account".into(),
+                        true => "Outlook doesn't allow other apps to send mail from this account yet".into(),
+                        false => "The provider doesn't allow the hub to send mail from this account".into(),
                     })
                 }
-                UnexpectedReply(answer) => Trouble::Later(format!("The service says: {}", readable(&answer.message))),
+                UnexpectedReply(answer) => {
+                    Trouble::Later(format!("The server responded: {}", readable(&answer.message)))
+                }
                 _ => Trouble::Later("The connection to the service was lost".into()),
             }
         })
