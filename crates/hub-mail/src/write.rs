@@ -311,7 +311,9 @@ impl Mail {
             let proof = self.accounts().proof(&account).await?;
             match self.0.lines.send(&servers, &mailbox.address, to, &proof, raw).await {
                 Ok(()) => return Ok(()),
-                Err(Trouble::SignIn(_)) if !has_tried && self.accounts().was_refused(&account)? => has_tried = true,
+                Err(Trouble::Wrong | Trouble::SignIn(_)) if !has_tried && self.accounts().was_refused(&account)? => {
+                    has_tried = true
+                }
                 Err(trouble) => return Err(trouble.into()),
             }
         }
