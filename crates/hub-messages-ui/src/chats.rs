@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -10,7 +11,9 @@ use std::{
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{About, Account, Nudge, follow, keep, nudge, nudge_all, online, set_badge, shown_in, take_back};
+use hub_app::{
+    About, Account, Nudge, follow, keep, nudge, nudge_all, online, own_folder, set_badge, shown_in, take_back,
+};
 use hub_calls_ui::Calls;
 use hub_chat_ui::Assistant;
 use hub_client::{
@@ -75,9 +78,10 @@ impl Chats {
 
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
+        let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
         let assistant = Assistant::listening(cx);
         cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
-        let opened = online(cx, open(session.clone()));
+        let opened = online(cx, open(session.clone(), folder));
         cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
@@ -231,6 +235,11 @@ impl Chats {
         self.client.is_some()
     }
 
+    /// Whether what was said while this computer was off may still be on its way.
+    pub fn is_catching_up(&self) -> bool {
+        self.online_since.is_none_or(|since| since.elapsed() < CATCH_UP)
+    }
+
     pub fn trouble(&self) -> Option<SharedString> {
         self.trouble.clone()
     }
@@ -329,7 +338,7 @@ fn sees(chat: Uuid, cx: &App) -> bool {
     let Some(window) = cx.active_window() else { return false };
     // Only the main windows have the strip with the numbers.
     let Some(shown) = shown_in(window.window_id(), cx) else { return true };
-    shown == MESSAGES.id || shown == page::window_of(chat)
+    page::is_whole(&shown) || shown == page::window_of(chat)
 }
 
 /// The last thing that somebody else said.
@@ -352,8 +361,7 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
     }
 }
 
-async fn open(session: Session) -> Result<Client, Error> {
-    let folder = hub_app::folder().unwrap_or_else(std::env::temp_dir).join("chats");
+async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
     let mut tries = 0;
     loop {
         match session.chats(&folder).await {

@@ -1,50 +1,59 @@
-//! Everybody the hub knows: where they are, what is on with them, and when they have their birthday. Each of them has a
-//! window of their own.
+//! Everybody the hub knows: where they are, what is on with them, and when they have their birthday. Beside them are the
+//! homes of friends that are connected with this one. Each person can have a window of their own.
 
 mod care;
 mod one_line;
 mod person;
 mod year;
 
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, ClickEvent, Context, ElementId, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Hit, HomePeople, Loaded, Section, failure, online, show, words::capital};
+use gpui_kit::{
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, MouseButton, MouseDownEvent, SharedString,
+    Stateful, Window, div, px,
+};
+use hub_app::{Account, Hit, HomePeople, Loaded, Section, failure, keep_in, online, show, words::capital};
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
     Error, Session,
     protocol::{Person, PersonSummary, clean_name},
 };
+use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish, sign};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, Field, Icon, Link, Notice, StyledText, Tile, Tone, Toolbar, flyout,
-    motion::Rise, page_width, screen, smooth,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, StyledText, Tile, Tone,
+    Toolbar, flyout, list_room, motion::Rise, open_menu, page_width, screen, side, side_heading, side_item,
+    side_item_with, side_title, smooth, with_list,
 };
 use jiff::ZonedDateTime;
+use uuid::Uuid;
 
-pub const PEOPLE: Section =
-    Section::new("people", "People", Icon::People, |window, cx| cx.new(|cx| People::new(window, cx)).into())
-        .size(880., 760.)
-        .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
-        .finds(|words, cx| {
-            let known = HomePeople::all(cx).iter().filter(|person| person.name.to_lowercase().contains(words));
-            let hit = |person: &Person| {
-                let id = person.id;
-                Hit {
-                    icon: Icon::Person,
-                    color: None,
-                    title: person.name.clone().into(),
-                    note: "".into(),
-                    open: Rc::new(move |_, cx| show(person::thing(id, cx), cx)),
-                }
-            };
-            gpui_kit::Task::ready(known.map(hit).collect())
-        });
+pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |window, cx| People::of(window, cx).into())
+    .size(1080., 780.)
+    .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
+    .finds(|words, cx| {
+        let known = HomePeople::all(cx).iter().filter(|person| person.name.to_lowercase().contains(words));
+        let hit = |person: &Person| {
+            let id = person.id;
+            Hit {
+                icon: Icon::Person,
+                color: None,
+                title: person.name.clone().into(),
+                note: "".into(),
+                open: Rc::new(move |_, cx| show(person::thing(id, cx), cx)),
+            }
+        };
+        gpui_kit::Task::ready(known.map(hit).collect())
+    });
 
 /// What the hub says when this has to be fetched again.
 pub const TOPICS: &[&str] = &["entities", "people", "accounts"];
+
+/// The list beside the page, for [`hub_ui::side_width`].
+const LIST: &str = "people-list";
+const LIST_WIDTH: f32 = 220.;
 
 /// A birthday is worth a word from this many days before.
 const SOON: i32 = 30;
@@ -70,7 +79,20 @@ async fn add(session: &Session, name: &str, born: String) -> Result<Option<Perso
     Ok(Some(person))
 }
 
+/// What is shown beside the list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Here {
+    Everybody,
+    Person(Uuid),
+    /// The homes of friends, all of them or one.
+    Homes,
+}
+
 struct People {
+    here: Here,
+    /// Those that somebody looked at, so that going back to one is instant.
+    known: HashMap<Uuid, Entity<person::Person>>,
+    homes: Entity<HomesPage>,
     people: Loaded<Vec<PersonSummary>>,
     birthdays: Loaded<Vec<Birthday>>,
     /// For somebody new.
@@ -86,6 +108,10 @@ struct People {
 }
 
 impl People {
+    fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, Self::new)
+    }
+
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
@@ -101,7 +127,17 @@ impl People {
         });
         let next = next_for_everybody(cx);
         cx.observe(&next, |_, _, cx| cx.notify()).detach();
+        let homes = HomesPage::of(window, cx);
+        cx.observe(&homes, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&homes, |this, _, wish: &Wish, cx| match wish {
+            Wish::ComeForward => this.go(Here::Homes, cx),
+            Wish::Write(id) => write_to(*id, cx),
+        })
+        .detach();
         Self {
+            here: Here::Everybody,
+            known: HashMap::new(),
+            homes,
             people: Loaded::Loading,
             birthdays: Loaded::Loading,
             name,
@@ -113,6 +149,69 @@ impl People {
             next,
             friends: Steady::new(friends, cx),
         }
+    }
+
+    fn go(&mut self, here: Here, cx: &mut Context<Self>) {
+        self.here = here;
+        cx.notify();
+    }
+
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let at = |here: Here, item: Stateful<Div>, cx: &mut Context<Self>| {
+            item.on_click(cx.listener(move |this, _, _, cx| this.go(here, cx)))
+        };
+        let everybody = side_item("everybody", Icon::People, "Everyone", None, self.here == Here::Everybody, cx);
+        let people = self.people.ready().into_iter().flatten().map(|person| {
+            let (id, name) = (person.person.id, SharedString::from(person.person.name.clone()));
+            let face = Avatar::new(name.clone()).of(id).size(px(20.));
+            let is_here = self.here == Here::Person(id);
+            let item = side_item_with(ElementId::Uuid(id), face, name.clone(), None, is_here, cx);
+            item.on_mouse_down(MouseButton::Right, person_menu(id, name)).on_click(cx.listener(
+                move |this, event: &ClickEvent, _, cx| match event.click_count() {
+                    2 => show(person::thing(id, cx), cx),
+                    _ => this.go(Here::Person(id), cx),
+                },
+            ))
+        });
+        let people: Vec<_> = people.collect();
+        let homes = self.homes.read(cx);
+        let showing = homes.showing().filter(|_| self.here == Here::Homes);
+        let is_all = self.here == Here::Homes && showing.is_none();
+        let (named, all): (Vec<_>, _) =
+            (homes.all().iter().map(|home| (home.id, home.name.clone())).collect(), &self.homes);
+        let to = |home: Option<Uuid>, item: Stateful<Div>| {
+            let homes = all.clone();
+            item.on_click(move |_, _, cx| homes.update(cx, |homes, cx| homes.come_forward(home, cx)))
+        };
+        // The page with all of them has the ways to connect one.
+        let (icon, words) = match named.is_empty() {
+            true => (Icon::Add, "Connect a home"),
+            false => (Icon::Named("homes"), "All homes"),
+        };
+        let all_homes = to(None, side_item("homes", icon, words, None, is_all, cx));
+        let named = named.into_iter().map(|(id, name)| {
+            let front = sign(&name, px(18.));
+            to(Some(id), side_item_with(ElementId::Uuid(id), front, name, None, showing == Some(id), cx))
+        });
+        let named: Vec<_> = named.collect();
+        let content = div().size_full().flex().flex_col().child(side_title(PEOPLE.name, div(), window, cx)).child(
+            div()
+                .id("people-places")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(1.))
+                .px(px(8.))
+                .pb(px(12.))
+                .child(at(Here::Everybody, everybody, cx))
+                .children(people)
+                .child(side_heading(OTHER_HOMES.name, cx))
+                .child(all_homes)
+                .children(named),
+        );
+        side(LIST, Edge::Left, LIST_WIDTH, content, cx).into_any_element()
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
@@ -131,7 +230,7 @@ impl People {
                 match answer {
                     Ok(Some(person)) => {
                         this.asks = false;
-                        show(person::thing(person.id, cx), cx);
+                        this.go(Here::Person(person.id), cx);
                     }
                     Ok(None) => this.trouble = Some(care::NO_DAY.into()),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
@@ -175,7 +274,8 @@ impl People {
         let (id, name) = (person.person.id, person.person.name.clone());
         let note = self.note(person, cx);
         let is_there = self.where_they_are.get(cx).get(&id).is_some_and(|place| *place == note);
-        let open = move |_: &ClickEvent, _: &mut Window, cx: &mut App| show(person::thing(id, cx), cx);
+        let open = cx.listener(move |this, _: &ClickEvent, _, cx| this.go(Here::Person(id), cx));
+        let menu = person_menu(id, name.clone().into());
         let write = can_write_to(id, cx).then(|| write_button(id, &name));
         let top = Tile::new("open", name.clone(), open).child(
             div().flex().items_center().gap(px(14.)).child(Avatar::new(name.clone()).of(id).size(px(48.))).child(
@@ -199,6 +299,8 @@ impl People {
         );
         Card::new().flush().child(
             div()
+                .id("card")
+                .on_mouse_down(MouseButton::Right, menu)
                 .p(px(6.))
                 .flex()
                 .flex_col()
@@ -267,8 +369,7 @@ impl People {
                     let open = Link::new("known", format!("Open {}", first_name(name)), move |_, _, cx| {
                         open.update(cx, |this, cx| {
                             this.asks = false;
-                            show(person::thing(known, cx), cx);
-                            cx.notify();
+                            this.go(Here::Person(known), cx);
                         });
                     });
                     div()
@@ -318,17 +419,50 @@ impl People {
     }
 }
 
-fn write_button(id: uuid::Uuid, name: &str) -> impl IntoElement + use<> {
+/// What can be done with somebody, with a right click.
+fn person_menu(id: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    move |event, window, cx| {
+        cx.stop_propagation();
+        let mut options = vec![Picked::from("Open in new window").icon(Icon::Apart)];
+        if can_write_to(id, cx) {
+            options.push(Picked::from(format!("Message {}", first_name(&name))).icon(Icon::Comment));
+        }
+        let pick = move |index: usize, _: &mut Window, cx: &mut App| match index {
+            0 => show(person::thing(id, cx), cx),
+            _ => write_to(id, cx),
+        };
+        open_menu(event.position, options, pick, window, cx);
+    }
+}
+
+fn write_button(id: Uuid, name: &str) -> impl IntoElement + use<> {
     Button::icon_only("write", Icon::Comment, format!("Message {}", first_name(name)))
         .on_click(move |_, _, cx| write_to(id, cx))
 }
 
 impl Render for People {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = match self.here {
+            Here::Everybody => self.everybody(window, cx),
+            Here::Homes => self.homes.clone().into_any_element(),
+            Here::Person(id) => {
+                let known = self.known.entry(id);
+                let person = known.or_insert_with(|| cx.new(|cx| person::Person::new(id, true, window, cx)));
+                person.clone().into_any_element()
+            }
+        };
+        with_list(self.list(window, cx), page, AfterClick::Goes, window, cx)
+    }
+}
+
+impl People {
+    /// All of them at once, with what is on.
+    fn everybody(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         /// Narrower than this, a card has no room for what is on.
         const CARD: f32 = 330.;
         let style = cx.style();
-        let columns = ((f32::from(page_width(window, cx)) - 48.) / CARD).floor().clamp(1., 4.) as u16;
+        let room = f32::from(page_width(window, cx)) - list_room(LIST, LIST_WIDTH, window, cx);
+        let columns = ((room - 48.) / CARD).floor().clamp(1., 4.) as u16;
         let body = match &self.people {
             Loaded::Ready(people) => {
                 // Whoever is new comes into view, and the others only make room.
@@ -361,10 +495,11 @@ impl Render for People {
         };
         let add = self.somebody_else(cx).into_any_element();
         screen(
-            Toolbar::new(PEOPLE.name).right(add),
+            Toolbar::new("Everyone").inner().right(add),
             div().id("people").size_full().overflow_y_scroll().px(px(24.)).pt(px(20.)).pb(px(28.)).child(body),
             cx,
         )
         .bg(style.colors.pane)
+        .into_any_element()
     }
 }

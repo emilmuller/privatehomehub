@@ -15,6 +15,7 @@ use hub_client::{
         wiki::{NewWikiMemo, WikiMemo, WikiOf},
     },
 };
+use hub_elements_ui::links::safe_links;
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, page, row};
 use uuid::Uuid;
 
@@ -295,7 +296,7 @@ impl Mind {
         let skill = self.find(&open.name)?;
         let whose = if skill.name.shared { "Shared with everyone at home" } else { "Only you" };
         let about = format!("{whose} · Edited {}", ago(skill.changed_at));
-        let text = TextView::new(&open.text)
+        let text = safe_links(TextView::new(&open.text))
             .selectable(true)
             .style(look::markdown(&style, cx))
             .text_size(look::text_size(&style))

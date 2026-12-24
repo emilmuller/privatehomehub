@@ -71,7 +71,7 @@ impl RenderOnce for Tick {
             .rounded_full()
             .track_focus(&focus.handle)
             .when_some(self.on_change, |this, on_change| {
-                this.cursor_pointer().on_click(move |_, window, cx| {
+                this.on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_change(!on, window, cx);
                 })

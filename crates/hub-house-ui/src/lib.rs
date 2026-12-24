@@ -25,7 +25,7 @@ use hub_ui::Icon;
 pub use notes::{AtHome, at_home, follow_house};
 
 pub const HOUSE: Section =
-    Section::new("house", "House", Icon::Named("smart-home"), |window, cx| page::HousePage::of(window, cx).into())
+    Section::new("house", "Smart home", Icon::Named("smart-home"), |window, cx| page::HousePage::of(window, cx).into())
         .finds(page::find_everywhere);
 
 pub const PLUGINS: Section = Section::new("plugins", "Plugins", Icon::Named("puzzle"), |window, cx| {

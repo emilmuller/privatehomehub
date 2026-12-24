@@ -110,7 +110,10 @@ impl Conversation {
         let files = cx.new(|cx| Files::new(id, cx));
         let places = Places::of(cx);
         let changes = [
-            cx.observe(&chats, |this, _, cx| this.arrange(cx)),
+            cx.observe_in(&chats, window, |this, _, window, cx| {
+                this.mark_new(window, cx);
+                this.arrange(cx);
+            }),
             cx.observe(&places, |this, _, cx| {
                 if this.has_live_locations() {
                     this.keep_locations(cx);
@@ -155,6 +158,17 @@ impl Conversation {
         self.new_after = chat.filter(|chat| chat.unread > 0).map(|chat| chat.read);
         self.popup = None;
         self.arrange(cx);
+    }
+
+    /// What comes while nobody looks gets a line above it as well.
+    fn mark_new(&mut self, window: &Window, cx: &App) {
+        let chats = self.chats.read(cx);
+        let Some(chat) = chats.view().chat(self.id).filter(|chat| chat.unread > 0) else { return };
+        // What was said while the app was closed comes in several steps, and the line stays above the first.
+        let catches_up = self.new_after.is_none() && chats.is_catching_up();
+        if catches_up || !window.is_window_active() {
+            self.new_after = Some(chat.read);
+        }
     }
 
     /// Finds out what changed and only touches that.
@@ -754,7 +768,6 @@ impl Conversation {
             .rounded(px(14.))
             .bg(ink.opacity(0.08))
             .hover(|this| this.bg(ink.opacity(0.13)))
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.lead_to(message, cx);
@@ -837,7 +850,6 @@ impl Conversation {
                 .border_1()
                 .border_color(if is_mine { c.accent } else { c.card_border })
                 .shadow_sm()
-                .cursor_pointer()
                 .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -947,7 +959,6 @@ impl Conversation {
                 .justify_center()
                 .size(px(42.))
                 .rounded_full()
-                .cursor_pointer()
                 .text_emoji()
                 .text_size(px(25.))
                 .line_height(px(42.))
@@ -972,7 +983,6 @@ impl Conversation {
                     .justify_center()
                     .size(px(42.))
                     .rounded_full()
-                    .cursor_pointer()
                     .text_color(c.text_secondary)
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(|this, _, window, cx| this.show_all_emoji(window, cx)))
@@ -1019,7 +1029,6 @@ impl Conversation {
                 .h(px(38.))
                 .px(px(13.))
                 .rounded(px(14.))
-                .cursor_pointer()
                 .text_body(&style)
                 .when(is_critical, |this| this.text_color(c.critical))
                 .hover(|this| this.bg(c.subtle_hover))

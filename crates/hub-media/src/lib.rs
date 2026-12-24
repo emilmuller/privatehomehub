@@ -20,7 +20,7 @@ pub use film::{Decoder, Film, Kind, Part, Sample, Shot, sounds};
 pub use frame::{video_previews, video_still};
 pub use looks::{Looks, is_copy, looks, traits};
 pub use named::taken_at;
-pub use picture::{MAX_PICTURE, Previews, face, open, previews};
+pub use picture::{LARGE, MAX_PICTURE, Previews, face, open, previews, sharp};
 pub use unplaced::{Blot, Ink, blot, blots};
 
 pub type Result<T, E = MediaError> = std::result::Result<T, E>;
