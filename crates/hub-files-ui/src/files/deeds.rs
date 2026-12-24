@@ -50,11 +50,6 @@ pub enum Deed {
 }
 
 impl Deed {
-    /// Whether it is among the few that are offered for several at once.
-    pub fn for_many(self) -> bool {
-        matches!(self, Self::Save | Self::Share | Self::Hide | Self::Trash | Self::BringBack | Self::Erase)
-    }
-
     pub fn looks(self) -> (Icon, &'static str, &'static str) {
         match self {
             Self::Open => (Icon::Eye, "Open", "Enter"),
@@ -204,8 +199,16 @@ impl Explorer {
                 _ => vec![Deed::Save, Deed::Copy],
             };
         }
-        let share = if files.iter().any(|file| file.space == Space::Household) { Deed::Hide } else { Deed::Share };
-        let [file] = files else { return vec![Deed::Save, Deed::Cut, Deed::Copy, share, Deed::Trash] };
+        // Only who added something can take it away from the others.
+        let me = cx.global::<Account>().me.user_id;
+        let share = match files.iter().any(|file| file.space == Space::Household) {
+            false => Some(Deed::Share),
+            true => files.iter().all(|file| file.uploaded_by == me).then_some(Deed::Hide),
+        };
+        let [file] = files else {
+            let many = [Some(Deed::Save), Some(Deed::Cut), Some(Deed::Copy), share, Some(Deed::Trash)];
+            return many.into_iter().flatten().collect();
+        };
         let mut deeds = match file.kind {
             _ if open::is_program(&file.name) && file.kind == FileKind::File => vec![],
             FileKind::Photo => vec![Deed::Open, Deed::Apart],
@@ -223,7 +226,8 @@ impl Explorer {
         if file.kind == FileKind::Folder && self.can_paste(cx) {
             deeds.push(Deed::Paste);
         }
-        deeds.extend([Deed::Rename, share]);
+        deeds.push(Deed::Rename);
+        deeds.extend(share);
         match file.kind {
             FileKind::Photo => deeds.push(Deed::OnHome),
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
@@ -539,6 +543,7 @@ impl Explorer {
         let names = files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>().join("\n");
         cx.write_to_clipboard(ClipboardItem::new_string(names.clone()));
         cx.set_global(Held { files: files.into(), names, cut });
+        self.has_held = true;
         cx.notify();
     }
 
@@ -547,6 +552,7 @@ impl Explorer {
         let cut = cx.try_global::<Held>().is_some_and(|held| held.cut);
         if cut {
             cx.remove_global::<Held>();
+            self.has_held = self.can_paste(cx);
             cx.notify();
         }
         cut

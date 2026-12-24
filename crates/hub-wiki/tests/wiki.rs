@@ -142,6 +142,7 @@ fn memo(text: &str, quote: &str) -> NewMemo {
         by_name: "Anna".into(),
         at: "2026-12-24T12:00:00Z".parse().unwrap(),
         origin: Some(Origin { talk: CHAT, message: Uuid::now_v7(), is_chat: true }),
+        also_from: Vec::new(),
         outside: false,
     }
 }
@@ -464,6 +465,32 @@ async fn nothing_rests_on_what_is_gone() {
     wiki.write(party).await.unwrap();
     kit.wikis.forget_talk(CHAT).await.unwrap();
     assert!(wiki.history(None, 100, Sight::All).await.unwrap().iter().all(|edit| edit.name != "Surprise party"));
+
+    // A question and its answer are kept together, and go when either of them does.
+    let mut heard = kit.wikis.hear_what_is_kept();
+    let (question, answer) = (Uuid::now_v7(), Uuid::now_v7());
+    let origin = Some(Origin { talk: CHAT, message: answer, is_chat: true });
+    let trip = NewMemo {
+        origin,
+        also_from: vec![question],
+        ..memo("The trip is at 8", "Emil: When does the trip start?\nAnna: At 8")
+    };
+    let both = [HOME, For { whose: Audience::Own(EMIL), private: true }];
+    let there = async || kit.wikis.kept_from(CHAT).await.unwrap();
+    for (message, now) in [(question, "When does the party start?"), (answer, "At 9")] {
+        let id = kit.wikis.remember(trip.clone(), &both, &TimeZone::UTC).await.unwrap().id;
+        assert_eq!(heard.recv().await.unwrap(), CHAT);
+        let kept = there().await;
+        assert_eq!((kept.len(), kept[0].memo), (1, id));
+        assert!([None, Some(EMIL)].iter().all(|whose| kept[0].whose.contains(whose)), "{kept:?}");
+        assert!([question, answer].iter().all(|message| kept[0].messages.contains(message)), "{kept:?}");
+        kit.wikis.message_says(question, "When does the trip start? I forgot").await.unwrap();
+        assert_eq!(there().await, kept);
+        kit.wikis.message_says(message, now).await.unwrap();
+        assert!(there().await.is_empty() && wiki.memo(id).await.unwrap().is_none());
+        assert_eq!(heard.recv().await.unwrap(), CHAT);
+        while heard.try_recv().is_ok() {}
+    }
     kit.end().await;
 }
 
