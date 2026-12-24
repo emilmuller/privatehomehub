@@ -20,7 +20,8 @@ use crate::{commands::keys, desk, dock, sections::sections, window_menu};
 
 actions!(finder, [Up, Down, Take, Leave]);
 
-const KEYS: &str = "Finder > Input";
+/// Where the keys of the search count.
+const CONTEXT: &str = "Finder";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
 const LINE: Pixels = px(38.);
@@ -36,11 +37,12 @@ struct Open(Option<AnyWindowHandle>);
 impl Global for Open {}
 
 pub fn init(cx: &mut App) {
+    let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([
-        KeyBinding::new("up", Up, Some(KEYS)),
-        KeyBinding::new("down", Down, Some(KEYS)),
-        KeyBinding::new("enter", Take, Some(KEYS)),
-        KeyBinding::new("escape", Leave, Some(KEYS)),
+        KeyBinding::new("up", Up, Some(&keys)),
+        KeyBinding::new("down", Down, Some(&keys)),
+        KeyBinding::new("enter", Take, Some(&keys)),
+        KeyBinding::new("escape", Leave, Some(&keys)),
     ]);
 }
 
@@ -330,6 +332,16 @@ fn known(cx: &mut App) -> Vec<Hit> {
             known.push(hit(Icon::Add, create.name.into(), section.name.into(), Rc::new(make)));
         }
     }
+    for section in mine() {
+        for part in section.parts {
+            let id = section.id;
+            let go = move |_: &mut Window, cx: &mut App| match part.enter {
+                Some(enter) => go_to_and(id, enter, cx),
+                None => hub_app::go_to(id, cx),
+            };
+            known.push(hit(part.icon, part.name.into(), section.name.into(), Rc::new(go)));
+        }
+    }
     let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
     for section in settings {
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
@@ -423,7 +435,7 @@ impl Render for Finder {
                     .children(lines),
             );
         div()
-            .key_context("Search")
+            .key_context(CONTEXT)
             .size_full()
             .p(FLOATING_SHADOW)
             .font_family(style.text_font.clone())

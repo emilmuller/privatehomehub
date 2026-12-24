@@ -12,7 +12,7 @@ pub const SURE: f64 = 120.;
 /// it is not here, or there is nothing with a name around.
 pub fn describe(map: &Map, spot: Spot, unsure: f64) -> Option<String> {
     let on_map = spot.on_map();
-    let tile = Tile::at(on_map, Tile::CLOSEST);
+    let tile = Tile::at(on_map, Tile::STREETS);
     let metre = on_map.of_a_metre();
     let street = nearest(map, tile, on_map, "roads", |kind, _| match kind {
         "highway" | "major_road" | "minor_road" | "other" | "path" => Some(1.),
@@ -33,7 +33,7 @@ pub fn describe(map: &Map, spot: Spot, unsure: f64) -> Option<String> {
         });
         found.filter(|(_, away)| *away < far * metre)
     };
-    let place = place(Tile::CLOSEST, 1500.).or_else(|| place(11, 8000.)).or_else(|| place(8, 40_000.));
+    let place = place(Tile::STREETS, 1500.).or_else(|| place(11, 8000.)).or_else(|| place(8, 40_000.));
     match (street, place) {
         (Some((street, _)), Some((place, _))) if street != place => Some(format!("{street}, {place}")),
         (Some((name, _)), _) => Some(name),

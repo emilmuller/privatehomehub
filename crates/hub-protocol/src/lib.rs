@@ -55,7 +55,7 @@ pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
 pub use names::{NameError, clean_name, normalize_password, normalize_username};
-pub use place::{AllowWeather, Location, NewHubName, Outside, StartByItself, Weather};
+pub use place::{AllowWeather, Location, MapPlace, NewHubName, Outside, StartByItself, Weather};
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};
 pub use storage::*;
