@@ -299,8 +299,8 @@ fn an_invitation_waits_for_an_answer() {
     known.last("Dinner at Oslo Court").it.people[1].reply = Reply::Waiting;
     known.invited_by.insert(event, BOB);
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Are you coming to dinner at Oslo Court?");
-    assert_eq!(notices[0].text, "Friday at 19:00. Bob asks.");
+    assert_eq!(notices[0].title, "Dinner at Oslo Court?");
+    assert_eq!(notices[0].text, "Friday at 19:00. Bob asks if you are coming.");
     known.invited_by.insert(event, ALICE);
     assert!(known.notices().is_empty(), "nobody invites themselves");
 }

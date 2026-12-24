@@ -356,10 +356,10 @@ fn invitations(known: &Known, found: &mut Vec<Notice>) {
         let Some(event) = plan.it.event.filter(|_| is_open) else { continue };
         // An event that repeats is one invitation.
         let Some(by) = known.invited_by.get(&event).filter(|by| **by != me && said.insert(event)) else { continue };
-        let title = format!("Are you coming to {}?", in_a_sentence(&plan.it.title));
+        let title = format!("{}?", plan.it.title);
         let when =
             if plan.is_timed() { known.asked.at(plan.it.starts_at) } else { sentence(&known.asked.on(plan.day())) };
-        let text = format!("{when}. {} asks.", known.first_name(*by));
+        let text = format!("{when}. {} asks if you are coming.", known.first_name(*by));
         let answer = |label: &str, reply: Reply| Press {
             label: label.into(),
             does: touch(&Deed::Answer { event, original: plan.it.original, when: plan.it.when.clone(), reply }),

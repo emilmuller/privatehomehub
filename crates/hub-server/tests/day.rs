@@ -148,7 +148,7 @@ async fn invitations_and_chores_take_one_press() {
     let dinner = plan(&emil, family, "Dinner", (18, 20), &[(me, Reply::Yes), (she, Reply::Waiting)]).await;
     let asked = day(&anna).await;
     let invitation = find(&asked, "invitation").expect("Emil asks Anna");
-    assert_eq!(invitation.title, "Are you coming to dinner?");
+    assert_eq!(invitation.title, "Dinner?");
     assert!(find(&day(&emil).await, "invitation").is_none());
     anna.press_notice(&touch(invitation, "No")).await.unwrap();
     let event = emil.event(dinner.id).await.unwrap();
