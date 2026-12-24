@@ -164,7 +164,7 @@ impl Explorer {
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(window, cx),
             InputEvent::PressEnter { .. } => window.focus(&this.focus, cx),
-            _ => {}
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
         })
         .detach();
         let uploads = Uploads::of(cx);

@@ -565,7 +565,7 @@ impl Elsewhere {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_strong(&style).text_size(px(16.)).child(title))
+                    .child(div().text_strong(&style).text_as_large_as(px(16.)).child(title))
                     .child(div().text_caption(&style).child(caption)),
             )
             .into_any_element()
@@ -704,7 +704,7 @@ impl Elsewhere {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_strong(&style).text_size(px(16.)).child("Which calendars?"))
+                        .child(div().text_strong(&style).text_as_large_as(px(16.)).child("Which calendars?"))
                         .child(div().text_caption(&style).truncate().child(account.username.clone())),
                 ),
             )
