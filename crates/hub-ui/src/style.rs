@@ -70,13 +70,30 @@ impl Outside {
     }
 }
 
-/// Something nice to know about the sky over the home, when there is anything to say.
-pub fn outlook(cx: &App) -> Option<String> {
+/// What there is to know about the sky over the home, as far as the app knows where that is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Outlook {
+    /// How it is outside, such as `−3°, snow`.
+    pub weather: Option<String>,
+    /// Something in the sky worth a look tonight.
+    pub notable: Option<&'static str>,
+    /// When the sun sets or rises next.
+    pub sun: Option<String>,
+}
+
+pub fn outlook(cx: &App) -> Outlook {
     let Outside { place, weather } = Outside::get(cx);
-    let weather = weather.map(Weather::words);
-    let sun = Sky::outlook(&jiff::ZonedDateTime::now(), place);
-    let words: Vec<String> = weather.into_iter().chain(sun).collect();
-    (!words.is_empty()).then(|| words.join(" "))
+    let now = jiff::ZonedDateTime::now();
+    Outlook {
+        weather: weather.map(Weather::words),
+        notable: Sky::at(&now, place).has_full_moon().then_some("Full moon tonight"),
+        sun: place.map(|place| Sky::sun(&now, place)),
+    }
+}
+
+/// Whether there is something to see behind the sign-in and behind Home. Otherwise they are pages like all others.
+pub fn has_scene(_: &App) -> bool {
+    true
 }
 
 /// Where the home is, if the app knows.

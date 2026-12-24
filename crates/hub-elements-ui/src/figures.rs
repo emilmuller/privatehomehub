@@ -24,6 +24,7 @@ use markdown::mdast;
 
 use crate::{
     larger::{self, Larger},
+    links::safe_links,
     paint::paint,
 };
 
@@ -34,11 +35,12 @@ const USUAL: f32 = 660.;
 /// How long to wait for the rest of a diagram that is being written.
 const PATIENCE: Duration = Duration::from_secs(3);
 
-/// Draws the diagrams and formulas in this text. The text itself should have gone through [`ready`].
+/// Draws the diagrams and formulas in this text, and leaves only [`safe_links`]. The text itself should have gone through
+/// [`ready`].
 pub fn with_figures(text: TextView) -> TextView {
     static ALL: OnceLock<MarkdownExtensions> = OnceLock::new();
     let all = ALL.get_or_init(|| MarkdownExtensions::default().plugin(Formulas).plugin(Apart).plugin(Diagrams));
-    text.markdown_extensions(all.clone())
+    safe_links(text).markdown_extensions(all.clone())
 }
 
 /// Formulas in the middle of a sentence.
@@ -361,7 +363,6 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         .w_full()
         .max_w(px(widest))
         .aspect_ratio(ratio)
-        .cursor_pointer()
         .children(picture.map(|picture| img(picture).size_full().object_fit(ObjectFit::Contain)))
         .on_click(move |_, window, cx| open.clone().open(window, cx));
     div()

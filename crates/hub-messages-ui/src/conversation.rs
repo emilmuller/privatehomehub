@@ -768,7 +768,6 @@ impl Conversation {
             .rounded(px(14.))
             .bg(ink.opacity(0.08))
             .hover(|this| this.bg(ink.opacity(0.13)))
-            .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.lead_to(message, cx);
@@ -851,7 +850,6 @@ impl Conversation {
                 .border_1()
                 .border_color(if is_mine { c.accent } else { c.card_border })
                 .shadow_sm()
-                .cursor_pointer()
                 .hover(|this| this.border_color(c.accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -961,7 +959,6 @@ impl Conversation {
                 .justify_center()
                 .size(px(42.))
                 .rounded_full()
-                .cursor_pointer()
                 .text_emoji()
                 .text_size(px(25.))
                 .line_height(px(42.))
@@ -986,7 +983,6 @@ impl Conversation {
                     .justify_center()
                     .size(px(42.))
                     .rounded_full()
-                    .cursor_pointer()
                     .text_color(c.text_secondary)
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(cx.listener(|this, _, window, cx| this.show_all_emoji(window, cx)))
@@ -1033,7 +1029,6 @@ impl Conversation {
                 .h(px(38.))
                 .px(px(13.))
                 .rounded(px(14.))
-                .cursor_pointer()
                 .text_body(&style)
                 .when(is_critical, |this| this.text_color(c.critical))
                 .hover(|this| this.bg(c.subtle_hover))

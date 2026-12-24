@@ -4,7 +4,7 @@
 
 use std::ptr::NonNull;
 
-use hub_sound::{FRAME, RATE};
+use hub_sound::{RATE, Wanted};
 use opusic_sys as sys;
 
 use crate::{CallError, Result};
@@ -17,19 +17,29 @@ fn check(code: i32) -> Result<i32> {
     if code < 0 { Err(CallError::Opus(code)) } else { Ok(code) }
 }
 
-pub struct Encoder(NonNull<sys::OpusEncoder>);
+/// Takes one channel or two. The samples of two alternate.
+pub struct Encoder {
+    encoder: NonNull<sys::OpusEncoder>,
+    channels: usize,
+}
 
 // SAFETY: libopus keeps nothing that belongs to a thread.
 unsafe impl Send for Encoder {}
 
 impl Encoder {
-    pub fn new() -> Result<Self> {
+    pub fn new(wanted: Wanted, channels: usize) -> Result<Self> {
+        let (purpose, signal) = match wanted {
+            Wanted::Voices => (sys::OPUS_APPLICATION_VOIP, sys::OPUS_AUTO),
+            // Keeps the deep notes, which are only noise around a voice.
+            Wanted::Everything => (sys::OPUS_APPLICATION_AUDIO, sys::OPUS_SIGNAL_MUSIC),
+        };
         let mut error = 0;
         // SAFETY: the rate and number of channels are ones libopus knows, and `error` lives until the call is over.
-        let encoder = unsafe { sys::opus_encoder_create(RATE as i32, 1, sys::OPUS_APPLICATION_VOIP, &raw mut error) };
+        let encoder = unsafe { sys::opus_encoder_create(RATE as i32, channels as i32, purpose, &raw mut error) };
         check(error)?;
-        let mut this = Self(NonNull::new(encoder).ok_or(CallError::Opus(error))?);
+        let mut this = Self { encoder: NonNull::new(encoder).ok_or(CallError::Opus(error))?, channels };
         this.set(sys::OPUS_SET_COMPLEXITY_REQUEST, 10)?;
+        this.set(sys::OPUS_SET_SIGNAL_REQUEST, signal)?;
         // Every packet is equally large. If they were smaller for some sounds than for others, whoever sees them pass could
         // guess what is said, although they are sealed.
         this.set(sys::OPUS_SET_VBR_REQUEST, 0)?;
@@ -38,7 +48,7 @@ impl Encoder {
 
     fn set(&mut self, request: i32, value: i32) -> Result<()> {
         // SAFETY: every request used here takes one whole number.
-        check(unsafe { sys::opus_encoder_ctl(self.0.as_ptr(), request, value) }).map(drop)
+        check(unsafe { sys::opus_encoder_ctl(self.encoder.as_ptr(), request, value) }).map(drop)
     }
 
     /// Bits per second, all in all.
@@ -62,9 +72,9 @@ impl Encoder {
         // SAFETY: both buffers are as long as libopus is told.
         let length = check(unsafe {
             sys::opus_encode_float(
-                self.0.as_ptr(),
+                self.encoder.as_ptr(),
                 sound.as_ptr(),
-                sound.len() as i32,
+                (sound.len() / self.channels) as i32,
                 packet.as_mut_ptr(),
                 packet.len() as i32,
             )
@@ -77,12 +87,14 @@ impl Encoder {
 impl Drop for Encoder {
     fn drop(&mut self) {
         // SAFETY: it was made by `opus_encoder_create` and is not used again.
-        unsafe { sys::opus_encoder_destroy(self.0.as_ptr()) }
+        unsafe { sys::opus_encoder_destroy(self.encoder.as_ptr()) }
     }
 }
 
+/// Counts samples for each channel, as Opus does. Those of two channels alternate.
 pub struct Decoder {
     decoder: NonNull<sys::OpusDecoder>,
+    channels: usize,
     past: NonNull<sys::OpusDREDDecoder>,
 }
 
@@ -103,10 +115,10 @@ impl Drop for Past {
 }
 
 impl Decoder {
-    pub fn new() -> Result<Self> {
+    pub fn new(channels: usize) -> Result<Self> {
         let mut error = 0;
         // SAFETY: the rate and number of channels are ones libopus knows, and `error` lives until the call is over.
-        let decoder = unsafe { sys::opus_decoder_create(RATE as i32, 1, &raw mut error) };
+        let decoder = unsafe { sys::opus_decoder_create(RATE as i32, channels as i32, &raw mut error) };
         check(error)?;
         let decoder = NonNull::new(decoder).ok_or(CallError::Opus(error))?;
         // SAFETY: as above.
@@ -116,7 +128,7 @@ impl Decoder {
             unsafe { sys::opus_decoder_destroy(decoder.as_ptr()) };
             return Err(CallError::Opus(error));
         };
-        let this = Self { decoder, past };
+        let this = Self { decoder, channels, past };
         // From 5 on a small network fills gaps, from 7 on another one repairs what few bits did to a voice.
         // SAFETY: this request takes one whole number.
         check(unsafe { sys::opus_decoder_ctl(decoder.as_ptr(), sys::OPUS_SET_COMPLEXITY_REQUEST, 7) })?;
@@ -135,15 +147,15 @@ impl Decoder {
     }
 
     /// Continues for a moment when nothing arrived.
-    pub fn guess(&mut self, sound: &mut Frame16) -> Result<usize> {
+    pub fn guess(&mut self, sound: &mut [i16]) -> Result<usize> {
         self.run(std::ptr::null(), 0, sound)
     }
 
     fn run(&mut self, packet: *const u8, length: usize, sound: &mut [i16]) -> Result<usize> {
+        let most = (sound.len() / self.channels) as i32;
         // SAFETY: both buffers are as long as libopus is told. No packet at all means that it was lost.
-        let samples = unsafe {
-            sys::opus_decode(self.decoder.as_ptr(), packet, length as i32, sound.as_mut_ptr(), sound.len() as i32, 0)
-        };
+        let samples =
+            unsafe { sys::opus_decode(self.decoder.as_ptr(), packet, length as i32, sound.as_mut_ptr(), most, 0) };
         check(samples).map(|samples| samples as usize)
     }
 
@@ -178,7 +190,7 @@ impl Decoder {
                 past.0.as_ptr(),
                 before as i32,
                 sound.as_mut_ptr(),
-                sound.len() as i32,
+                (sound.len() / self.channels) as i32,
             )
         };
         check(samples).map(|samples| samples as usize)
@@ -189,8 +201,6 @@ impl Decoder {
         unsafe { sys::opus_decoder_ctl(self.decoder.as_ptr(), sys::OPUS_RESET_STATE) };
     }
 }
-
-pub type Frame16 = [i16; FRAME];
 
 impl Drop for Decoder {
     fn drop(&mut self) {

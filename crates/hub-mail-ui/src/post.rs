@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FontWeight, SharedString, Window, div, px};
+use gpui_kit::{App, Context, Entity, SharedString, Window, px};
 use hub_app::{About, Account, Loaded, Nudge, Says, go_to, keep, nudge, on_change, online, set_badge};
 use hub_client::protocol::mail::{
     Counts, DRAFTS, Draft, DraftState, FindNews, FindThreads, Kind, Mailbox, NewMail, Place, ThreadLine,
 };
-use hub_ui::{ActiveStyle, Avatar, StyledText, Tile, glance};
+use hub_ui::{Avatar, FRONT, Tile, front, glance, two_lines};
 use uuid::Uuid;
 
 use crate::{MAIL, show_thread, words};
@@ -183,8 +183,6 @@ impl Glance {
 impl Render for Glance {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         const SHOWN: usize = 2;
-        let style = cx.style();
-        let c = &style.colors;
         let mine = self.post.read(cx).addresses();
         let [to_answer, new] = self.lines.ready().cloned().unwrap_or_default();
         let (title, lines) = match to_answer.is_empty() {
@@ -194,8 +192,7 @@ impl Render for Glance {
         };
         let note = |title: &'static str, note: SharedString| {
             Tile::new("no-mail", title, |_, _, cx| go_to(MAIL.id, cx))
-                .child(div().text_body(&style).child(title))
-                .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(note))
+                .child(two_lines(front(MAIL.icon.size(px(32.))), title, note, false, cx))
                 .into_any_element()
         };
         let nothing = match &self.post.read(cx).mailboxes {
@@ -210,28 +207,10 @@ impl Render for Glance {
             let id = line.id;
             let who = words::people(&line.people, &mine);
             let subject = words::subject(&line.subject);
+            let gist = line.gist.clone().map_or(subject.clone(), SharedString::from);
+            let face = Avatar::new(who.clone()).size(FRONT);
             Tile::new(("mail", id.as_u64_pair().1), format!("{who}. {subject}"), move |_, _, cx| show_thread(id, cx))
-                .child(
-                    div().flex().items_center().gap(px(12.)).child(Avatar::new(who.clone()).size(px(36.))).child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_body(&style)
-                                    .when(line.unread, |this| this.font_weight(FontWeight::SEMIBOLD))
-                                    .truncate()
-                                    .child(who),
-                            )
-                            .child(
-                                div()
-                                    .text_body(&style)
-                                    .text_color(c.text_secondary)
-                                    .truncate()
-                                    .child(line.gist.clone().map_or(subject, SharedString::from)),
-                            ),
-                    ),
-                )
+                .child(two_lines(face, who, gist, line.unread, cx))
                 .into_any_element()
         });
         let tiles: Vec<_> = tiles.chain(nothing).collect();

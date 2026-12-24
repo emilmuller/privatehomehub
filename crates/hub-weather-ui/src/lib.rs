@@ -25,9 +25,12 @@ pub use words::{icon, warmth};
 /// What the hub says when there is a new forecast, or home is somewhere else, or somebody changed a calendar.
 const TOPICS: &[&str] = &["weather", "places", "calendars"];
 
-pub const WEATHER: Section =
-    Section::new("weather", "Weather", Icon::Named("weather"), |window, cx| page::WeatherPage::of(window, cx).into())
-        .size(1180., 800.);
+pub const WEATHER: Section = Section::new("weather", "Weather", Icon::Named("weather"), |window, cx| {
+    let page = page::WeatherPage::of(window, cx);
+    page.update(cx, |page, cx| page.take_keys(window, cx));
+    page.into()
+})
+.size(1180., 800.);
 
 /// Draws a view again every minute, because time goes on.
 fn every_minute<V: 'static>(cx: &mut Context<V>) -> Task<()> {

@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, AnyView, ClickEvent, Context, Div, FontWeight, Role, 
 use hub_app::Loaded;
 use hub_client::{
     Error, Session,
-    protocol::{Person, ProblemCode, calendar::*, screens::Part},
+    protocol::{Person, ProblemCode, calendar::*, colors::GRAY, screens::Part},
 };
 use hub_elements_ui::Live;
 use hub_ui::{ActiveStyle, Icon, Style, StyledText, region};
@@ -104,7 +104,7 @@ impl Seen {
     fn tint(&self, occurrence: &Occurrence, style: &Style) -> Tint {
         let calendar = self.known.calendar(occurrence.calendar);
         let color = occurrence.color.as_deref().or_else(|| Some(&calendar?.details.color));
-        Tint::of(color.unwrap_or("#7A8794"), style)
+        Tint::of(color.unwrap_or(GRAY), style)
     }
 
     fn open(&self, occurrence: &Occurrence) -> impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + use<> {
@@ -263,7 +263,6 @@ fn pressable(id: impl Into<gpui_kit::ElementId>, title: &str, style: &Style) -> 
         .aria_label(title.to_owned())
         .w_full()
         .rounded(style.metrics.control_radius)
-        .cursor_pointer()
         .hover(move |this| this.bg(hover))
 }
 

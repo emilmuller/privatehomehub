@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, FontWeight, Task, Window, div, px};
+use gpui_kit::{App, ClickEvent, Context, Task, Window, div, px};
 use hub_app::{Account, Loaded, go_to, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, Picture, StyledText, Tile, glance, region};
+use hub_ui::{ActiveStyle, Avatar, Picture, StyledText, Tile, front, glance, plate, region, two_lines};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
 use crate::{CALENDAR, TOPICS, layout, open_event, tint::Tint, words};
@@ -142,33 +142,23 @@ pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
 /// One thing that is on. A click opens it.
 pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
     let style = cx.style();
-    let c = &style.colors;
     let Found { occurrence, color, icon, people } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
     let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
     let face = |person: &Person| Avatar::new(person.name.clone()).of(person.id).size(px(22.));
     let faces: Vec<_> = people.iter().take(4).map(face).collect();
+    let sign = match icon {
+        Some(icon) => Picture::new(&icon).size(px(20.)).into_any_element(),
+        // Without a picture of its own it is a leaf of the calendar.
+        None => {
+            let day = now.time_zone().to_datetime(occurrence.starts_at).day();
+            div().text_strong(&style).text_size(px(15.)).child(day.to_string()).into_any_element()
+        }
+    };
+    let sign = plate(sign, Tint::of(&color, &style).solid.opacity(0.42));
     Tile::new(("next", index), format!("{}. {when}", occurrence.title), go).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(div().flex_none().w(px(4.)).h(px(36.)).rounded_full().bg(Tint::of(&color, &style).solid))
-            .children(icon.map(|icon| Picture::new(&icon).size(px(24.))))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_body(&style)
-                            .when(strong, |this| this.font_weight(FontWeight::SEMIBOLD))
-                            .truncate()
-                            .child(occurrence.title.clone()),
-                    )
-                    .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(when)),
-            )
+        two_lines(sign, occurrence.title.clone(), when, strong, cx)
             .child(div().flex().flex_none().gap(px(3.)).children(faces)),
     )
 }
@@ -214,8 +204,6 @@ pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &A
 
 impl Render for Next {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let c = &style.colors;
         let now = ZonedDateTime::now();
         let found = self.known.ready().map(|known| find(known, now.timestamp()));
         let is_free = found.as_ref().is_some_and(Vec::is_empty);
@@ -227,11 +215,9 @@ impl Render for Next {
             .map(|(index, found)| line(index, index == 0, found, &now, cx))
             .collect();
         glance("Upcoming", cx).children(lines).when(is_free, |this| {
-            this.child(
-                Tile::new("nothing", "No events", go).child(div().text_body(&style).child("No events")).child(
-                    div().text_body(&style).text_color(c.text_secondary).child("No events in the next two weeks"),
-                ),
-            )
+            let picture = front(CALENDAR.icon.size(px(32.)));
+            let words = two_lines(picture, "No events", "No events in the next two weeks", false, cx);
+            this.child(Tile::new("nothing", "No events", go).child(words))
         })
     }
 }
@@ -258,6 +244,8 @@ pub mod tests {
             ends_at,
             moment: None,
             location: String::new(),
+            notes: String::new(),
+            sky: None,
             color: None,
             icon: None,
             look: Look::Event,

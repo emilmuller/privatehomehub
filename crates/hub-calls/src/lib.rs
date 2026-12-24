@@ -7,7 +7,8 @@
 //! - `engine` is the one thread that decides. Everything else sends it something.
 //! - `sound` is about what is heard and `pictures` about what is seen, each on threads of their own.
 //!
-//! The microphone and the camera are only on while the person is in a call and wants them to be.
+//! The microphone and the camera are only on while the person is in a call and wants them to be, or while they try them
+//! out (`testing`).
 
 mod engine;
 #[cfg(windows)]
@@ -18,6 +19,7 @@ mod pictures;
 #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
 mod sizing;
 mod sound;
+mod testing;
 mod tones;
 
 use std::{
@@ -28,6 +30,7 @@ use std::{
 };
 
 use hub_call::relay::Wish;
+use hub_sound::Wanted;
 
 pub use hub_audio::{Choice, microphones, speakers};
 pub use hub_call::{
@@ -37,6 +40,7 @@ pub use hub_call::{
 };
 pub use hub_video::{Coding, Image};
 use serde::{Deserialize, Serialize};
+pub use testing::{SoundTest, Testing};
 use tokio::sync::watch;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -147,6 +151,16 @@ pub struct Devices {
     pub microphone: Option<String>,
     pub speakers: Option<String>,
     pub camera: Option<String>,
+    /// Others hear everything in the room, such as an instrument, and not only voices.
+    pub all_sound: bool,
+    /// Others do not hear what the computer plays while this person shares a screen.
+    pub mute_screen: bool,
+}
+
+impl Devices {
+    fn wanted(&self) -> Wanted {
+        if self.all_sound { Wanted::Everything } else { Wanted::Voices }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -171,6 +185,8 @@ pub enum Trouble {
     NoCamera,
     CameraNotAllowed,
     NoScreen,
+    /// Others see the screen, but do not hear what the computer plays.
+    NoScreenSound,
 }
 
 /// How well a call goes.
@@ -297,6 +313,7 @@ impl Views {
 pub struct Caller {
     inputs: Arc<Inputs>,
     views: Views,
+    pretend: bool,
 }
 
 struct Inputs(mpsc::Sender<Input>);
@@ -310,10 +327,10 @@ impl Drop for Inputs {
 impl Caller {
     pub fn start(setup: Setup, chats: impl Chats) -> std::io::Result<Self> {
         let (inputs, received) = mpsc::channel();
-        let views = Views::default();
+        let (views, pretend) = (Views::default(), setup.pretend);
         let engine = Engine::new(setup, Box::new(chats), inputs.clone(), views.clone());
         std::thread::Builder::new().name("calls".into()).spawn(move || engine.run(&received))?;
-        Ok(Self { inputs: Arc::new(Inputs(inputs)), views })
+        Ok(Self { inputs: Arc::new(Inputs(inputs)), views, pretend })
     }
 
     fn tell(&self, input: Input) {
@@ -380,6 +397,16 @@ impl Caller {
 
     pub fn use_devices(&self, devices: Devices) {
         self.tell(Input::Use(devices));
+    }
+
+    /// Records what the microphone hears, and then plays it to the person. Nobody else hears any of it.
+    pub fn test_microphone(&self, devices: &Devices) -> SoundTest {
+        SoundTest::microphone(devices.clone(), self.pretend)
+    }
+
+    /// Plays what it sounds like when somebody calls.
+    pub fn test_speakers(&self, devices: &Devices) -> SoundTest {
+        SoundTest::speakers(devices.clone(), self.pretend)
     }
 
     /// Something that [`Chats::signal`] said on another device.

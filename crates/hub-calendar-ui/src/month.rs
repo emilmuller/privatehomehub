@@ -167,7 +167,6 @@ fn week(
                         .rounded(px(4.))
                         .text_caption(&style)
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .cursor_pointer()
                         .hover(|this| this.bg(c.subtle_hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -300,7 +299,6 @@ fn day_cell(
                 .text_color(color)
                 .when(is_today, |this| this.bg(c.accent).font_weight(gpui_kit::FontWeight::SEMIBOLD))
                 .when(!is_today, |this| this.hover(|this| this.bg(c.subtle_hover)))
-                .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open_day(day, cx);
@@ -405,7 +403,6 @@ pub fn event(
         .id(id)
         .group(crate::tint::EVENT)
         .aria_label(title.clone())
-        .cursor_pointer()
         .when(occurrence.status == EventStatus::Cancelled, |this| this.line_through())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();

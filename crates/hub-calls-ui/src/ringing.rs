@@ -199,7 +199,6 @@ pub fn round(
         .justify_center()
         .size(width)
         .rounded_full()
-        .cursor_pointer()
         .bg(color)
         .hover(|this| this.bg(lighter))
         .active(|this| this.bg(darker))

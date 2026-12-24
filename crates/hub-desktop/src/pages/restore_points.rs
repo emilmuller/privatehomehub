@@ -126,9 +126,13 @@ impl RestorePoints {
 impl Render for RestorePoints {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = match &self.points {
-            Loaded::Ready(points) if points.is_empty() => {
-                Card::new().child(div().text_body(&cx.style()).child("No restore points yet.")).into_any_element()
-            }
+            Loaded::Ready(points) if points.is_empty() => Card::new()
+                .child(
+                    div()
+                        .text_body(&cx.style())
+                        .child("No restore points yet. One is created automatically every day."),
+                )
+                .into_any_element(),
             Loaded::Ready(points) => {
                 let mut card = Card::new().flush();
                 for (i, point) in points.iter().enumerate() {
@@ -138,7 +142,8 @@ impl Render for RestorePoints {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let text = "Created automatically every day. Use one to undo unwanted changes, for example by the AI.";
+        let text = "Take calendars, lists, and people back to an earlier version. Messages, photos, files, and mail \
+                    aren't affected.";
         page(
             "restore-points",
             "Restore points",

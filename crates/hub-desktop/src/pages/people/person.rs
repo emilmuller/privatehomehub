@@ -1,4 +1,4 @@
-//! One person, in a window of their own: what is on with them, photos of them, and what can be done for them.
+//! One person, beside the list of everybody or in a window of their own: what is on with them, photos of them, and what can be done for them.
 
 use std::time::Duration;
 
@@ -30,11 +30,13 @@ fn known(person: Uuid, cx: &App) -> (String, SharedString, Sign) {
 
 pub fn thing(person: Uuid, cx: &mut App) -> Thing {
     let (key, name, sign) = known(person, cx);
-    Thing::new(key, name, sign, (620., 780.), move |window, cx| cx.new(|cx| Person::new(person, window, cx)))
+    Thing::new(key, name, sign, (620., 780.), move |window, cx| cx.new(|cx| Person::new(person, false, window, cx)))
 }
 
-struct Person {
+pub struct Person {
     id: Uuid,
+    /// It stands beside the list of everybody.
+    is_inner: bool,
     people: Loaded<Vec<PersonSummary>>,
     birthdays: Loaded<Vec<Birthday>>,
     next: Entity<With>,
@@ -52,16 +54,18 @@ struct Person {
 }
 
 impl Person {
-    fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: Uuid, is_inner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
-        // Windows come back before the hub has said who is at home, and names change.
-        let say = move |window: &mut Window, cx: &mut App| {
-            let (key, name, sign) = known(id, cx);
-            now_showing(key, name, sign, window, cx);
-        };
-        window.defer(cx, say);
-        cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
+        if !is_inner {
+            // Windows come back before the hub has said who is at home, and names change.
+            let say = move |window: &mut Window, cx: &mut App| {
+                let (key, name, sign) = known(id, cx);
+                now_showing(key, name, sign, window, cx);
+            };
+            window.defer(cx, say);
+            cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
+        }
         let care = cx.new(|cx| Care::new(id, window, cx));
         cx.observe(&care, |_, _, cx| cx.notify()).detach();
         let birthday = cx.new(|cx| care::birthday(id, window, cx));
@@ -72,6 +76,7 @@ impl Person {
         .detach();
         Self {
             id,
+            is_inner,
             people: Loaded::Loading,
             birthdays: Loaded::Loading,
             next: next_with(id, cx),
@@ -305,7 +310,12 @@ impl Render for Person {
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))
                 .into_any_element(),
         };
-        div().size_full().flex().flex_col().bg(style.colors.pane).child(Toolbar::new("").bare()).child(
+        let toolbar = Toolbar::new("").bare();
+        let toolbar = match self.is_inner {
+            true => toolbar.inner().places(HomePeople::name(self.id, cx).unwrap_or(PEOPLE.name).to_owned()),
+            false => toolbar,
+        };
+        div().size_full().flex().flex_col().bg(style.colors.pane).child(toolbar).child(
             div()
                 .id("person")
                 .flex_1()

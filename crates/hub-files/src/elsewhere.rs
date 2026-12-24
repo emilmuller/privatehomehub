@@ -549,6 +549,7 @@ impl Files {
             Want::Motion => "motion",
             Want::Preview(PreviewSize::Small) => "preview/small",
             Want::Preview(PreviewSize::Large) => "preview/large",
+            Want::Preview(PreviewSize::Screen) => "preview/screen",
         };
         let mut request = Request::get(format!("/albums/{album}/files/{theirs}/{what}"));
         if let Some(range) = headers.get(header::RANGE) {

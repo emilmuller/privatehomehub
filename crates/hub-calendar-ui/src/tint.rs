@@ -5,13 +5,8 @@ use gpui_kit::{
     AnyElement, App, Div, Hsla, Rgba, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb,
     transparent_black,
 };
+use hub_client::protocol::colors::COLORS;
 use hub_ui::{ActiveStyle, Icon, Style, StyledText, legible};
-
-/// What people can pick from. Far enough apart to tell them from each other, also side by side.
-pub const COLORS: [&str; 12] = [
-    "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
-    "#6D66E3", "#7A8794",
-];
 
 /// Lets people pick a colour. One that came from another service stays among them.
 pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
@@ -30,7 +25,6 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
             .rounded_full()
             .border_2()
             .border_color(if picked { tint.solid } else { transparent_black() })
-            .cursor_pointer()
             .on_click(move |_, window, cx| on_pick(color.clone(), window, cx))
             .child(
                 div()
