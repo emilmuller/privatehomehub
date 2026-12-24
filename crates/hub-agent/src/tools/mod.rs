@@ -22,6 +22,7 @@ mod page;
 mod past;
 mod piece;
 mod plugin;
+mod project;
 mod reading;
 mod schedule;
 mod screen;
@@ -307,6 +308,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<plugin::SavePlugin>(),
         hidden::<plugin::UsePlugin>(),
         hidden::<past::ReadConversation>(),
+        hidden::<project::LookAtProjects>(),
+        hidden::<project::SaveProject>(),
         hidden::<web::SearchWeb>(),
         hidden::<web::WebFetch>(),
         hidden::<browser::BrowserOpen>(),
@@ -394,6 +397,8 @@ const IN_A_FOLDER: &[&str] = &[
     <past::ReadConversation as Job>::NAME,
     <page::ReadPage as Job>::NAME,
     <page::WritePage as Job>::NAME,
+    <project::LookAtProjects as Job>::NAME,
+    <project::SaveProject as Job>::NAME,
     <skill::SaveSkill as Job>::NAME,
     <ask::Notify as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
@@ -463,6 +468,8 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     // Only the owner can change plugins, and a chat has none.
     let is_plugin = [<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME].contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
+    let is_project =
+        [<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME].contains(&tool.name());
     let is_mail = OF_THE_MAIL.contains(&tool.name());
     let is_hand_over = tool.name() == <delegate::HandOver as Job>::NAME;
     // Only for whoever does regular work in place of somebody better.
@@ -488,7 +495,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!is_house || !account.hub.plugins.is_empty())
         && (!is_hand_over || is_small())
-        && (!(is_question || is_for_one || is_plugin) || account.chat().is_none())
+        && (!(is_question || is_for_one || is_plugin || is_project) || account.chat().is_none())
 }
 
 /// Never in a chat, also if everybody in it has a mailbox.

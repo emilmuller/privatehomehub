@@ -10,22 +10,22 @@ use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, StyledText, smooth};
 use regex::Regex;
 
 use crate::{
+    composer::WIDEST,
     hands::{self, Hands},
-    page::Assistant,
+    page::Page,
     terminal,
-    transcript::WIDTH,
 };
 
-impl Assistant {
+impl Page {
     pub(crate) fn background(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let open = self.open.as_ref()?.read(cx);
+        let open = self.open()?.read(cx);
         let running = open.talk().ready()?.in_background();
-        let is_here = self.computer(cx).is_some_and(|computer| hands::is_here(computer, cx));
+        let is_here = self.computer(cx).is_some_and(|computer| hands::is_here(&computer, cx));
         if running.is_empty() {
             return None;
         }
         let lines = running.iter().map(|command| self.running(command, is_here, cx)).collect::<Vec<_>>();
-        Some(div().w_full().max_w(px(WIDTH + 24.)).mx_auto().flex().flex_col().gap(px(2.)).pb(px(8.)).children(lines))
+        Some(div().w_full().max_w(px(WIDEST)).mx_auto().flex().flex_col().gap(px(2.)).pb(px(8.)).children(lines))
     }
 
     fn running(&self, command: &Arc<RunningCommand>, is_here: bool, cx: &mut Context<Self>) -> Div {
@@ -61,7 +61,6 @@ impl Assistant {
             .pl(px(14.))
             .pr(px(4.))
             .rounded(px(12.))
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.watched = if is_watched { None } else { Some(call.clone()) };

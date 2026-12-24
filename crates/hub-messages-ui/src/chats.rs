@@ -16,7 +16,6 @@ use hub_app::{
     take_back,
 };
 use hub_calls_ui::Calls;
-use hub_chat_ui::Assistant;
 use hub_client::{
     Chats as Client, Error, Session,
     messenger::{
@@ -80,8 +79,6 @@ impl Chats {
     fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
         let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
-        let assistant = Assistant::listening(cx);
-        cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
         let opened = online(cx, open(session.clone(), folder));
         let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
@@ -171,10 +168,8 @@ impl Chats {
         cx.notify();
     }
 
-    /// The assistant is one of the chats, also in how much is new.
     fn count(&self, cx: &mut Context<Self>) {
-        let assistant = Assistant::listening(cx).read(cx).unread();
-        set_badge(MESSAGES.id, self.view.unread() + assistant, cx);
+        set_badge(MESSAGES.id, self.view.unread(), cx);
     }
 
     /// Says what is new while the app is behind other windows or there is no time to look.

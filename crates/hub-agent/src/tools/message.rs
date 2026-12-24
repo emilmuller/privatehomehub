@@ -303,6 +303,7 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         when: When::Once(clock::read(&answer.by, &zone)?),
         watches: Some(Watch::Answer(AnswerWatch { from: from.clone(), question: question.into(), chat })),
         private: work.is_private(),
+        project: None,
     };
     Ok(timer::create(&work.account, new, Some(work.talk.shown.id), None).await?)
 }
