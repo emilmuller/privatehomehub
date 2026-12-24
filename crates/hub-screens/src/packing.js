@@ -182,8 +182,27 @@ const actions = {
     },
     change({ id, name, who }) { sql`update packing_items set name = ${name}, who = ${who || null}::uuid where id = ${id}`; },
     tick({ id, packed }) { sql`update packing_items set packed_at = case when ${packed} then now() end where id = ${id}`; },
+    tick_all({ ids, packed }) { sql`update packing_items set packed_at = case when ${packed} then now() end where id = any(${ids})`; },
     remove({ id }) { sql`delete from packing_items where id = ${id}`; },
 };
+
+// From the day before they leave until the day they do, once for each trip.
+function notices() {
+    const leaving = trips().filter(l => l.packed < l.things && l.starts && [0, 1].includes(days_until(l.starts)));
+    return leaving.map(trip => {
+        const left = sql`select id, name from packing_items where list = ${trip.id} and packed_at is null order by created_at, id`;
+        const ids = left.map(i => i.id), names = left.slice(0, 3).map(i => i.name).join(", ");
+        const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
+        const what = `${left.length} ${left.length === 1 ? "thing" : "things"}${shared ? "" : " on your own list"}`;
+        return {
+            id: `leaving-${trip.id}-${trip.starts}`, kind: "leaving", day: trip.starts,
+            weight: days_until(trip.starts) === 0 ? "urgent" : "matters",
+            title: `${trip.name} is ${day(trip.starts).toLowerCase()}`,
+            text: `${what} ${left.length === 1 ? "is" : "are"} not packed yet: ${names}${more}`,
+            buttons: [button("All packed", act("tick_all", { ids, packed: true }), { undo: act("tick_all", { ids, packed: false }) })],
+        };
+    });
+}
 
 // Only when it is time to pack. A list without a day counts for a month.
 function glance() {
