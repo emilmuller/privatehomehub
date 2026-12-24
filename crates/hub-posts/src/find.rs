@@ -1,0 +1,124 @@
+//! Makes posts findable, with what people say about them.
+
+use std::collections::HashMap;
+
+use futures::future::BoxFuture;
+use hub_index::{Audience, Key, Part, Source, Thing};
+use hub_live::Changed;
+use hub_protocol::{POSTS, Post, TALK};
+use hub_talk::Me;
+use jiff_sqlx::ToSqlx;
+use uuid::Uuid;
+
+use crate::{Posts, Result, Row, posts, title};
+
+impl Posts {
+    /// Tells the index when anything about posts can be different. It compares them and only reads what is.
+    pub(crate) async fn keep_findable(&self) {
+        let mut news = self.0.live.listen_for_all();
+        while let Some(changed) = news.next().await {
+            let is_ours = match &changed {
+                Changed::Everything => true,
+                Changed::Topics(topics) => topics.contains(POSTS) || topics.contains(TALK),
+            };
+            if is_ours {
+                self.0.index.look_again(POSTS, Audience::Home);
+            }
+        }
+    }
+
+    /// Everything there is, the newest first, each with a number for how it is now.
+    async fn versions(&self, only: Option<&[Uuid]>) -> Result<Vec<(Uuid, u64)>> {
+        let versions: Vec<(Uuid, i64)> = sqlx::query_as(
+            "select id, hashtextextended(concat_ws(chr(31), name, text, at, said), 0) from (
+                 select p.id, p.name, p.text, p.at,
+                        (select string_agg(concat_ws(chr(31), c.id, c.name, c.text), chr(31) order by c.id)
+                         from comments c where c.item = p.id) as said
+                 from posts p
+                 union all
+                 select p.id, p.name, p.text, p.at,
+                        (select string_agg(concat_ws(chr(31), c.id, c.who, c.text), chr(31) order by c.id)
+                         from comments_elsewhere c where c.home = p.home and c.item = p.theirs)
+                 from posts_elsewhere p
+             ) p
+             where $1::uuid[] is null or id = any($1) order by at desc, id desc",
+        )
+        .bind(only)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(versions.into_iter().map(|(id, version)| (id, version.cast_unsigned())).collect())
+    }
+
+    async fn things(&self, ids: &[Uuid]) -> Result<Vec<Thing>> {
+        // Before the posts themselves. If one changes in between, it is read once more.
+        let versions: HashMap<Uuid, u64> = self.versions(Some(ids)).await?.into_iter().collect();
+        let rows: Vec<Row> = sqlx::query_as(posts!("where id = any($1)")).bind(ids).fetch_all(&self.0.pool).await?;
+        // Everybody at home sees the same, and who looks only matters for what is new and what is theirs.
+        let anybody = Me { user: Uuid::nil(), person: Uuid::nil(), is_owner: false };
+        let posts = self.show(&anybody, rows, jiff::Timestamp::now().to_sqlx()).await?;
+        Ok(posts.into_iter().filter_map(|post| Some(thing(*versions.get(&post.id)?, post))).collect())
+    }
+}
+
+fn thing(version: u64, post: Post) -> Thing {
+    let within = match post.author.home {
+        Some(home) => format!("{}, {home}", post.author.name),
+        None => post.author.name,
+    };
+    let title = title(&post.text);
+    let said = post.talk.comments.into_iter().map(|comment| Part {
+        name: Some(comment.author.name),
+        text: comment.text,
+        ..Part::default()
+    });
+    Thing {
+        key: Key::new(POSTS, post.id),
+        version,
+        kind: "post".into(),
+        title,
+        within,
+        parts: [Part::from(post.text)].into_iter().chain(said).collect(),
+        at: Some(post.at),
+        labels: Vec::new(),
+    }
+}
+
+/// Posts are for everybody at home, so they only stand on the shelf of the family.
+impl Source for Posts {
+    fn name(&self) -> &'static str {
+        POSTS
+    }
+
+    fn kinds(&self) -> &'static [&'static str] {
+        &["post"]
+    }
+
+    fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
+        Box::pin(async move {
+            match audience {
+                Audience::Home => Ok(self.versions(None).await?),
+                Audience::Own(_) => Ok(Vec::new()),
+            }
+        })
+    }
+
+    fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
+        Box::pin(async move {
+            match audience {
+                Audience::Home => Ok(self.things(ids).await?),
+                Audience::Own(_) => Ok(Vec::new()),
+            }
+        })
+    }
+
+    fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            if audience != Audience::Home {
+                return Ok(Vec::new());
+            }
+            let there = "select id from posts where id = any($1) union all
+                         select id from posts_elsewhere where id = any($1)";
+            Ok(sqlx::query_scalar(there).bind(ids).fetch_all(&self.0.pool).await?)
+        })
+    }
+}

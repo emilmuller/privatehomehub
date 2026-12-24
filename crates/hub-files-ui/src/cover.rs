@@ -65,6 +65,11 @@ fn layers(
             }
             window.request_animation_frame();
         }
+        if glimpse.is_none()
+            && let Some(picture) = pictures.kept(id, PreviewSize::Small)
+        {
+            layers.push((picture.image, 1.0));
+        }
         for size in sizes {
             if let Some(picture) = pictures.get(id, *size, cx) {
                 let share = picture.since.elapsed().as_secs_f32() / FADE;

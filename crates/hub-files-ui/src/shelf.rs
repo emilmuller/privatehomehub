@@ -7,7 +7,9 @@ use uuid::Uuid;
 
 use crate::{
     cover::{follow, photo},
+    mosaic::{Room, mosaic, shot_in},
     pictures::Pictures,
+    shot::Shot,
     viewer::Viewer,
 };
 
@@ -18,6 +20,23 @@ impl Shelf {
     /// The view is drawn again when a picture arrives.
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Self {
         Self(follow(cx))
+    }
+
+    /// Draws several photos as wide as there is room, in rows. `on_click` says which one was meant.
+    pub fn mosaic(
+        &self,
+        shots: &[Shot],
+        room: Room,
+        on_click: impl Fn(usize, &mut Window, &mut App) + Clone + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        mosaic(shots, room, &self.0, on_click, window, cx)
+    }
+
+    /// One that may still be on this computer, filling whatever it is put in, which has to be `relative`.
+    pub fn shot(&self, it: &Shot, large: bool, radius: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
+        shot_in(it, large, radius, &self.0, window, cx)
     }
 
     /// Fills whatever it is put in, which has to be `relative`. `large` is for more than about 500 pixels.

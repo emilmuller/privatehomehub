@@ -487,7 +487,7 @@ impl Render for SafetyNumber {
                     .border_color(c.selected_border)
                     .font_family(style.mono_font.clone())
                     .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(18.))
+                    .text_as_large_as(px(18.))
                     .children(lines.collect::<Vec<_>>()),
             )
             .child(dialog_buttons(

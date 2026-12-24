@@ -426,7 +426,7 @@ impl Conversation {
             .pt(px(36.))
             .pb(px(12.))
             .child(face(chat, px(84.), cx))
-            .child(div().mt(px(16.)).text_subtitle(&style).text_size(px(27.)).child(chat.title.clone()))
+            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(px(27.)).child(chat.title.clone()))
             .child(div().mt(px(6.)).text_body(&style).text_color(c.text_secondary).child(who))
             .child(
                 div()

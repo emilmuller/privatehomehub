@@ -48,6 +48,8 @@ pub(crate) struct ShareRow {
 pub(crate) struct PersonRow {
     pub home: Uuid,
     pub id: Uuid,
+    /// What their own home knows them by.
+    pub theirs: Uuid,
     pub account: Option<Uuid>,
     pub name: String,
     pub version: Option<String>,
@@ -272,6 +274,13 @@ impl Store {
             .await?)
     }
 
+    pub async fn who_sees(&self, area: &str) -> Result<Vec<(String, Uuid)>> {
+        Ok(sqlx::query_as("select item, home from shares where area = $1 order by since, id")
+            .bind(area)
+            .fetch_all(&self.0)
+            .await?)
+    }
+
     pub async fn may(&self, home: Uuid, area: &str, item: &str) -> Result<bool> {
         Ok(sqlx::query_scalar("select exists (select from shares where home = $1 and area = $2 and item = $3)")
             .bind(home)
@@ -284,7 +293,7 @@ impl Store {
     // People who live there
 
     pub async fn people(&self) -> Result<Vec<PersonRow>> {
-        Ok(sqlx::query_as("select home, id, account, name, version from people order by lower(name), id")
+        Ok(sqlx::query_as("select home, id, theirs, account, name, version from people order by lower(name), id")
             .fetch_all(&self.0)
             .await?)
     }

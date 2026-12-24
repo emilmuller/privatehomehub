@@ -59,6 +59,13 @@ flowchart LR
     dayui --> calendarui
     desktop --> papersui[hub-papers-ui]
     papersui --> calendarui
+    server --> posts[hub-posts]
+    posts --> files
+    files --> talk[hub-talk]
+    talk --> homes
+    desktop --> postsui[hub-posts-ui]
+    postsui --> filesui
+    filesui --> talkui[hub-talk-ui]
     calendarui --> filesui
     files --> calendar
     server --> chatai[hub-chat-ai]
@@ -96,6 +103,7 @@ flowchart LR
     agent --> index
     index --> search
     index --> web
+    posts --> index
     reader --> vision
     files --> web
     server --> agent[hub-agent]
@@ -150,6 +158,8 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
+| `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
+| `hub-posts` | Posts of the family, and those that friends show them |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
@@ -186,6 +196,8 @@ flowchart LR
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
+| `hub-talk-ui` | Hearts and comments, wherever they are shown |
+| `hub-posts-ui` | The page with posts, and the place to write one |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
@@ -253,6 +265,8 @@ One PostgreSQL holds several databases that cannot reach each other. Each has it
 
 **`homes`** says which other homes are connected and what they may see. It is never rolled back either: a restore point must not bring back a connection that somebody has ended.
 
+**`posts`** has the posts and what people say about them. Only the server uses it, so that nobody can put words into the mouth of somebody else, and it is not rolled back.
+
 **`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. Each feature names the columns it relies on with `Home::needs` and brings its tables with `Home::update`, which keeps a list of migrations per feature.
 
 Rules:
@@ -262,6 +276,7 @@ Rules:
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - `PrivateHomes` can open everyone's database. Pass on the `PrivateHome` of one account, never the whole thing. The administrator's rights stay inside `hub_postgres::AccountDatabases`.
+- A part of the hub that keeps a database for every account asks for them once, with `AccountDatabases::each`. It gets a `PerAccount`, which opens each database once and never while it is being deleted.
 
 ### Restore points
 
@@ -275,9 +290,11 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Who may see what.** Each group of people that may see the same things has a shelf of its own, in a folder of its own under `index`: the family, each account, and each chat that the AI is in. A search opens the shelves of whoever asks and never touches the others. So there is no filter that could be forgotten, and not even the order of the hits says anything about what somebody else has. Before a hit is shown, whoever keeps the thing is asked whether it is still there for these people, and without an answer it stays out.
 
-**How it hears of changes.** Triggers on every table of `home` and the private databases say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
+**How it hears of changes.** Triggers on every table of `home` and the private databases say which ids the changed rows mention (`hub_rows` in `hub-home/src/announce.rs`), also for tables that the AI makes. Whatever somebody has just changed is taken in before the next answer, for which it waits up to 400 ms. To know that nothing is still on its way, a search sends a mark after the news (`Source::send_mark`) and waits until it comes in. When the hub starts, every source says what it has and in which version, so nothing is missed that happened meanwhile.
 
 **What a row becomes** (`hub-index/src/home.rs`). An entity is one thing, together with its details in other tables, the names of what it belongs to, and its links as sentences. A row with an id but without an entity is a thing too. If something gets another name, what mentions it is read again.
+
+**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it tidies up only pages and memories. A conversation in which something private was found is private from then on. Conversations, memories and pages are three sources in `hub-agent/src/finds.rs`.
 
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
 
@@ -718,12 +735,32 @@ People of another home have an id here that this hub gave them, so an id from el
 - People were to compare emoji. A number of 80 bits is less cute, and nobody can find a second key for it.
 - Each feature was to have its own list of what is shared. Then nobody can see in one place what another home may see, or end all of it at once.
 
-**Albums** (`hub-files/src/elsewhere.rs`) stay where they are. The other home gets the list, keeps it, and asks again when it hears that something changed. Every photo has an id of its own there, and `/files/{id}/content` and all the other routes for looking at files fetch it from the other home, also in parts, so apps hardly notice the difference. Only a person copies something. Changing it, or saying something about it, is not possible yet.
+**Albums** (`hub-files/src/elsewhere.rs`) stay where they are. The other home gets the list, keeps it, and asks again when it hears that something changed. Every photo has an id of its own there, and `/files/{id}/content` and all the other routes for looking at files fetch it from the other home, also in parts, so apps hardly notice the difference. Only a person copies something. They cannot change it, but they can say something about it, see *Posts and comments*.
 
 - Phones write into every photo where it was taken, which is often where somebody lives. The list leaves that out, and `hub-media/src/unplaced.rs` overwrites it in the file while it is sent. Nothing moves, so any part of a video can still be sent on its own. In videos everything goes that is neither picture nor sound, because cameras have many ways to write down where they went.
 - Formats in which nobody can tell are only shown small. So are PNG files that say where they are from, because their checksums would not be right any more.
 
 `cargo test-home --friends` starts a second home on the same computer, connected with the first. Test homes only ever look for others on the same computer (`--homes-only-here`).
+
+## Posts and comments
+
+What somebody wants to tell everybody is a post. What others say about it is a comment or a heart, and it is the same for photos and for whatever comes next.
+
+**`hub-talk` knows how people talk about things, and nothing about the things.** A feature implements `Subject`: which things there are, who may see them, and which other homes see them too. It gets the routes for hearts and comments, the ones for other homes, and `talks`, which is what people said about several things at once. Two tables in its own database hold what is said, so a thing and what was said about it are deleted together. The app has the same division: `hub_talk_ui::Conversation` shows and takes what people say about one thing, under a post and beside a photo.
+
+- What is said belongs to the home of the thing. Other homes send theirs there (`post_later`, so it also arrives when that home is away for a week) and keep a copy of all of it. Until it has arrived, a comment is only at home and says that it waits.
+- Nobody hears what was said before they were there. Every heart and every comment remembers which homes saw the thing at that moment, and a home that is added later only gets what comes after. Whoever wrote something among family did not write it for friends.
+- People are told apart by their home and their id there, because an id alone could be made up by another hub.
+- Whoever shared a thing can remove what others say about it, and everybody can take back their own words.
+- An app picks the id of a comment or a post. It shows it before the hub answers, and sending it twice changes nothing.
+
+**`hub-posts`** keeps posts in a database that only the server uses, because the AI may change everything in `home`, and nobody should read words in the name of somebody who never wrote them. The AI can write a post for a person, but only with their yes to every single one.
+
+- Everybody at home sees a post. Its author says for each one which other homes do as well. That is a row in the shares of `hub-homes`, so it is listed on the Homes page and ends with the connection.
+- The photos in a post are a *set* of `hub-files` with the same id as the post. They stay where they are among the photos. A photo that only its owner saw belongs to everybody at home from then on, which the app says before.
+- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them.
+- Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
+- In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
 
 ## Backups
 

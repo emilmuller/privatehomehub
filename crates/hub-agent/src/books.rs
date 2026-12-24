@@ -2,6 +2,7 @@
 //! that the AI can go on exactly where it was when the hub is restarted.
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
+use hub_postgres::AccountDatabase;
 use hub_protocol::ai::{
     Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
 };
@@ -363,7 +364,8 @@ async fn letters(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<Letter>> {
 }
 
 impl Books {
-    pub async fn open(pool: PgPool) -> anyhow::Result<Self> {
+    pub async fn open(database: &AccountDatabase<'_>) -> anyhow::Result<Self> {
+        let pool = database.pool();
         sqlx::migrate!().run(&pool).await?;
         Ok(Self { pool })
     }

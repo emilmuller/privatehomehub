@@ -35,6 +35,7 @@ pub fn area(id: &str) -> (Icon, &'static str) {
         "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
         "photos" => (Icon::Photos, "Photos"),
         "files" => (Icon::Folder, "Files"),
+        "posts" => (Icon::Named("posts"), "Posts"),
         "chats" | "messages" => (Icon::Named("messages"), "Messages"),
         _ => (Icon::Link, "Shared"),
     }

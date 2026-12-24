@@ -40,10 +40,7 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
         call: impl Fn(Session) -> F + 'static,
     ) {
-        let order = Rc::new(Order::default());
-        let fetch = move |cx: &mut Context<V>| {
-            Self::fetch_in_order(cx, place.clone(), call(Account::session(cx)), order.clone());
-        };
+        let fetch = Self::fetcher(place, call);
         fetch(cx);
         on_change(cx, topics, move |_, cx| fetch(cx));
     }
@@ -57,11 +54,8 @@ impl<T: Send + 'static> Loaded<T> {
         call: impl Fn(Session) -> F + 'static,
         any: impl Fn(&T) -> bool + 'static,
     ) {
-        let order = Rc::new(Order::default());
         let there = place.clone();
-        let fetch = Rc::new(move |cx: &mut Context<V>| {
-            Self::fetch_in_order(cx, place.clone(), call(Account::session(cx)), order.clone());
-        });
+        let fetch = Rc::new(Self::fetcher(place, call));
         fetch(cx);
         let waits = Rc::new(Cell::new(false));
         on_news(cx, move |this, changed, cx| {
@@ -81,6 +75,16 @@ impl<T: Send + 'static> Loaded<T> {
             })
             .detach();
         });
+    }
+
+    /// Fetches it and puts it in place every time it is called, for a page that decides itself when that is. An answer
+    /// that comes after a newer one does not count.
+    pub fn fetcher<V: 'static, F: Future<Output = Result<T, Error>> + Send + 'static>(
+        place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
+        call: impl Fn(Session) -> F + 'static,
+    ) -> impl Fn(&mut Context<V>) + 'static {
+        let order = Rc::new(Order::default());
+        move |cx| Self::fetch_in_order(cx, place.clone(), call(Account::session(cx)), order.clone())
     }
 
     /// Fetches it once and puts it in place. What was there stays in view in the meantime, and a failure only replaces

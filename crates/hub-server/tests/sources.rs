@@ -232,7 +232,7 @@ async fn staying_connected_to_immich() {
     let find = |name: &str| files.iter().find(|file| file.name == name).unwrap().id;
     let ice = emil.details(find("ice.jpg")).await.unwrap();
     assert_eq!((ice.file.taken_at.to_string().as_str(), ice.file.place), ("2023-07-01T12:00:00Z", Some((59.5, 10.25))));
-    assert_eq!((ice.hearts.len(), ice.comments[0].text.as_str(), ice.albums.len()), (1, "Ice cream", 1));
+    assert_eq!((ice.talk.hearts.len(), ice.talk.comments[0].text.as_str(), ice.albums.len()), (1, "Ice cream", 1));
     assert_eq!(ice.tags.iter().map(|tag| tag.tag.name.as_str()).collect::<Vec<_>>(), ["Anna"]);
     let live = emil.details(find("live.heic.jpg")).await.unwrap();
     assert_eq!(emil.content(live.parts[0].id, 0..100).await.unwrap(), "it moves");
@@ -261,8 +261,8 @@ async fn staying_connected_to_immich() {
     look(&emil, id).await;
     assert_eq!(names(&emil).await, ["edited.jpg", "ice.jpg", "live.heic.jpg", "new.jpg"]);
     assert_eq!(there.lock().unwrap().downloads, downloads + 1);
-    assert_eq!(emil.details(find("ice.jpg")).await.unwrap().hearts.len(), 0);
-    assert_eq!(emil.details(find("live.heic.jpg")).await.unwrap().hearts.len(), 1);
+    assert_eq!(emil.details(find("ice.jpg")).await.unwrap().talk.hearts.len(), 0);
+    assert_eq!(emil.details(find("live.heic.jpg")).await.unwrap().talk.hearts.len(), 1);
     assert_eq!(emil.albums().await.unwrap()[0].count, 3);
 
     // It is away for a while, and one photo does not work.

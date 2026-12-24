@@ -11,14 +11,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, HighlightStyle, Hsla, Role, StyleRefinement, UnderlineStyle, base::SelectableText, div, px,
 };
-use hub_elements_ui::{ready, with_figures};
 use hub_ui::{ActiveStyle, Icon};
 
-use crate::{bubble, look};
+use crate::{look, ready, with_figures};
 
-/// The messages of one chat that are more than plain words, laid out.
+/// How wide a diagram may be, which fits in every place where people write.
+const WIDE: f32 = 576.;
+
+/// What people wrote in one place, such as the messages of a chat, laid out where it is more than plain words.
 #[derive(Default)]
-pub struct Writings(HashMap<u64, Laid>);
+pub struct Writings {
+    laid: HashMap<u64, Laid>,
+    /// As small as the rest of the app, and not larger for reading.
+    is_small: bool,
+}
 
 struct Laid {
     text: String,
@@ -35,23 +41,31 @@ struct Shown {
 }
 
 impl Writings {
-    /// Draws what somebody wrote, to select, with a button for each page it leads to. `id` stands for the message.
+    /// For short things that stand below something else, such as comments.
+    pub fn small() -> Self {
+        Self { is_small: true, ..Self::default() }
+    }
+
+    /// Draws what somebody wrote, to select, with a button for each page it leads to. `id` stands for the message, or whatever it is.
     /// `is_colored` says that it stands on the color of the app.
     pub fn draw(&mut self, id: u64, text: &str, ink: Hsla, is_colored: bool, cx: &mut App) -> AnyElement {
         let style = cx.style();
-        if self.0.get(&id).is_none_or(|laid| laid.text != text) {
+        if self.laid.get(&id).is_none_or(|laid| laid.text != text) {
             let shown = markdown(text).map(|(markdown, is_sheet)| Shown {
                 state: cx.new(|cx| TextViewState::markdown(&ready(&markdown), cx)),
                 is_sheet,
                 is_wide: text.contains("```mermaid"),
             });
-            self.0.insert(id, Laid { text: text.to_owned(), shown });
+            self.laid.insert(id, Laid { text: text.to_owned(), shown });
         }
-        let (size, height) = (look::text_size(&style), px(22.));
+        let (size, height) = match self.is_small {
+            true => (style.metrics.body, px(20.)),
+            false => (look::text_size(&style), px(22.)),
+        };
         let links = links(text);
         let pages: Vec<AnyElement> =
             links.iter().take(3).enumerate().map(|(at, link)| page(at, &text[link.clone()], ink)).collect();
-        let words = match self.0.get(&id).and_then(|laid| laid.shown.as_ref()) {
+        let words = match self.laid.get(&id).and_then(|laid| laid.shown.as_ref()) {
             Some(Shown { state, is_sheet, is_wide }) => {
                 let is_sheet = *is_sheet && is_colored;
                 let ink = if is_sheet { style.colors.text } else { ink };
@@ -67,10 +81,7 @@ impl Writings {
                         this.mx(px(-9.)).my(px(-3.)).px(px(12.)).py(px(8.)).rounded(px(9.)).bg(style.colors.flyout)
                     })
                     .child(words);
-                div()
-                    .when(*is_wide, |this| this.w(px(bubble::WIDEST - 40.)).max_w_full())
-                    .child(sheet)
-                    .into_any_element()
+                div().when(*is_wide, |this| this.w(px(WIDE)).max_w_full()).child(sheet).into_any_element()
             }
             None => {
                 let shown = HighlightStyle {
