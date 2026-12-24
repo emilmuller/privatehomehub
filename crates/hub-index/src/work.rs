@@ -333,7 +333,7 @@ impl Index {
             let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
             let mut left = false;
             let mut error = None;
-            if let Some(model) = self.models().last().cloned() {
+            if let Some(model) = self.reading() {
                 for place in places {
                     let model = model.clone();
                     let began = Instant::now();

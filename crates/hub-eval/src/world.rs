@@ -87,10 +87,11 @@ impl World {
             apps_addresses: vec![],
             database_url: None,
             postgres_programs: Some(programs.into()),
-            // The one for reading pictures is small, and shared by all hubs.
+            // Those for reading pictures and for the search are small, and shared by all hubs.
             models: Some(models.at_home.clone()),
             no_photo_search: true,
             no_photo_reading: false,
+            no_search_model: false,
             allow_local_web: true,
             updates_from: None,
             kept: false,

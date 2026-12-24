@@ -102,8 +102,9 @@ async fn start() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let models = Arc::new(args.model.read(args.out.join("models"))?);
-    // All hubs use the same one, so it has to be there before they start.
+    // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;
+    hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))

@@ -22,7 +22,7 @@ use tantivy::{
 use crate::{
     Hit, Hits, Key, Model, Part, Question, Result, Shelf, common, meanings,
     shelf::Card,
-    shown::{Text, Wanted, around},
+    shown::{LONG, SHORT, Text, Wanted, around},
     words::{groups, words},
 };
 
@@ -185,7 +185,7 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
 fn page(best: Vec<Found>, question: &Question, wanted: &[Wanted], worth: &[f32]) -> Hits {
     let total = best.len();
     let some = best.into_iter().skip(question.skip).take(question.most);
-    Hits { hits: some.filter_map(|found| found.show(wanted, worth)).collect(), total }
+    Hits { hits: some.filter_map(|found| found.show(wanted, worth, question.is_long)).collect(), total }
 }
 
 impl Question<'_> {
@@ -210,10 +210,11 @@ struct Found {
 }
 
 impl Found {
-    fn show(self, wanted: &[Wanted], worth: &[f32]) -> Option<Hit> {
+    fn show(self, wanted: &[Wanted], worth: &[f32], is_long: bool) -> Option<Hit> {
         let Self { shelf, card, score, words, meaning, .. } = self;
-        let (text, marks) = around(&card.part.text, wanted, worth);
+        let (text, marks) = around(&card.part.text, wanted, worth, if is_long { LONG } else { SHORT });
         Some(Hit {
+            whole: card.text(),
             shelf,
             key: Key::from_text(&card.key)?,
             at: card.when(),

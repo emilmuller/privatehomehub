@@ -77,6 +77,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_NO_PHOTO_READING", global = true)]
     pub no_photo_reading: bool,
 
+    /// Do not run a model that reads what texts mean. Only words are found then, unless the owner chooses a model on another
+    /// computer. This saves a download of 240 MB and some work.
+    #[arg(long, env = "HOMEHUB_NO_SEARCH_MODEL", global = true)]
+    pub no_search_model: bool,
+
     /// Let the AI open web pages of this computer and of other devices at home. Off by default, because a web page
     /// could otherwise trick it into using them.
     #[arg(long, env = "HOMEHUB_ALLOW_LOCAL_WEB", global = true)]
@@ -150,6 +155,7 @@ impl Config {
             models,
             no_photo_search,
             no_photo_reading,
+            no_search_model,
             allow_local_web,
             updates_from,
             kept: _,
@@ -185,6 +191,7 @@ impl Config {
             ("homes-only-here", homes_only_here),
             ("no-photo-search", no_photo_search),
             ("no-photo-reading", no_photo_reading),
+            ("no-search-model", no_search_model),
             ("allow-local-web", allow_local_web),
         ];
         arguments.extend(switches.iter().filter(|(_, on)| **on).map(|(name, _)| format!("--{name}")));

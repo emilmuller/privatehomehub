@@ -88,7 +88,9 @@ hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-meaning = { path = "crates/hub-meaning" }
 hub-search = { path = "crates/hub-search" }
+hub-search-models = { path = "crates/hub-search-models" }
 hub-sync = { path = "crates/hub-sync" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }

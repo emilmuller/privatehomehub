@@ -37,6 +37,8 @@ mod topics;
 mod transcript;
 mod workshop;
 
+use std::rc::Rc;
+
 use gpui_kit::App;
 use hub_app::{Section, go_to_and};
 use hub_ui::Icon;
@@ -47,7 +49,7 @@ pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
 pub use page::{Assistant, Back, ComeForward};
-pub use setup::MODELS;
+pub use setup::{MODELS, SEARCH};
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// One of the chats in Messages, so it has no window of its own. Only its topics can have one.
@@ -60,6 +62,14 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .things(page::thing)
+        .opens(|thing, _| {
+            let topic = thing.is("conversations", "conversation")?;
+            Some(Rc::new(move |_, cx| {
+                if let Some(topic) = page::thing(&topic.to_string(), cx) {
+                    hub_app::show(topic, cx);
+                }
+            }))
+        })
         .finds(topics::find_everywhere);
 
 /// Where people make things with the AI, in folders on their computers.

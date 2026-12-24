@@ -128,6 +128,8 @@ pub struct Question<'a> {
     /// Leaves out so many of the best, because somebody has seen them already.
     pub skip: usize,
     pub most: usize,
+    /// Shows most of the piece that fits, and not only the lines around the words.
+    pub is_long: bool,
     /// What somebody else found who can look at pictures, for instance: the shelf it stands on, and how well it fits from 0
     /// to 1.
     pub suggested: &'a [(usize, Key, f32)],
@@ -159,6 +161,8 @@ pub struct Hit {
     pub part: Part,
     /// Where the words of the question are in the text of the part.
     pub marks: Vec<Range<usize>>,
+    /// The whole piece as a model reads it, with what it is a piece of.
+    pub whole: String,
     /// From 0 to 1. The same number is about as good for every question.
     pub score: f32,
     /// How much of the question is there as words, and how close the meaning is.

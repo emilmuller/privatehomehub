@@ -17,6 +17,7 @@ mod home;
 mod news;
 mod read;
 mod reader;
+mod rerank;
 mod routes;
 mod source;
 mod work;
@@ -30,7 +31,7 @@ use std::{
 
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::search::{Find, Finds, Found};
-use hub_search::{Hit, Model, Question, Shelf, search};
+use hub_search::{Hit, Model, Question, SearchError, Shelf, search};
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
@@ -39,6 +40,7 @@ pub use home::HomeSource;
 pub use hub_search::{Key, Part, Thing};
 pub use news::{Change, How, News};
 pub use reader::Reader;
+pub use rerank::Reranker;
 pub use routes::router;
 pub use source::{Audience, OPEN, OUTSIDE, Source, is_private, version_from, version_of};
 
@@ -58,7 +60,8 @@ pub struct Index(Arc<Inner>);
 struct Inner {
     folder: PathBuf,
     sources: RwLock<Vec<Arc<dyn Source>>>,
-    models: RwLock<Vec<Arc<dyn Model>>>,
+    models: RwLock<Models>,
+    reranker: RwLock<Option<Arc<dyn Reranker>>>,
     places: Mutex<HashMap<Audience, Arc<Place>>>,
     pending: Mutex<HashMap<Audience, Pending>>,
     /// Something has changed.
@@ -69,6 +72,12 @@ struct Inner {
     unread: Notify,
     /// What has just changed, for whoever wants to know at once.
     heard: broadcast::Sender<News>,
+}
+
+#[derive(Clone, Default)]
+struct Models {
+    reading: Option<Arc<dyn Model>>,
+    before: Option<Arc<dyn Model>>,
 }
 
 /// A shelf, and whose turn it is to put something on it.
@@ -87,6 +96,7 @@ impl Index {
             folder,
             sources: RwLock::default(),
             models: RwLock::default(),
+            reranker: RwLock::default(),
             places: Mutex::default(),
             pending: Mutex::default(),
             news: Notify::new(),
@@ -108,11 +118,29 @@ impl Index {
         self.add(Arc::new(HomeSource::new(home, private_homes, told)));
     }
 
-    /// The model that reads meanings from now on. Until it has read everything, the one before it goes on answering, so keep
-    /// that one in the list for as long: the newest comes last.
-    pub fn read_with(&self, models: Vec<Arc<dyn Model>>) {
-        *self.0.models.write().unwrap_or_else(PoisonError::into_inner) = models;
+    /// The model that reads everything from now on. The one before it goes on answering until that is done, so it is needed
+    /// for as long. Without any, only words are found.
+    pub fn read_with(&self, model: Option<Arc<dyn Model>>, before: Option<Arc<dyn Model>>) {
+        *self.0.models.write().unwrap_or_else(PoisonError::into_inner) = Models { reading: model, before };
         self.0.unread.notify_one();
+    }
+
+    /// Lets this put the best of what was found in order. Nobody does it otherwise.
+    pub fn rerank_with(&self, reranker: Option<Arc<dyn Reranker>>) {
+        *self.0.reranker.write().unwrap_or_else(PoisonError::into_inner) = reranker;
+    }
+
+    /// How many pieces of text the newest model has not read yet, and how many there are.
+    pub async fn progress(&self) -> anyhow::Result<(u64, u64)> {
+        let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
+        let Some(model) = self.reading() else { return Ok((0, 0)) };
+        tokio::task::spawn_blocking(move || {
+            places.iter().try_fold((0, 0), |(left, all), place| {
+                let (more, pieces) = place.shelf.progress(model.name())?;
+                Ok((left + more, all + pieces))
+            })
+        })
+        .await?
     }
 
     /// Says that these are new, different or gone, for these people. If something moves from one audience to another, call
@@ -177,8 +205,15 @@ impl Index {
         self.0.sources.read().unwrap_or_else(PoisonError::into_inner).iter().find(|s| s.name() == name).cloned()
     }
 
+    /// The model that reads what is new.
+    fn reading(&self) -> Option<Arc<dyn Model>> {
+        self.0.models.read().unwrap_or_else(PoisonError::into_inner).reading.clone()
+    }
+
+    /// Those that can answer.
     fn models(&self) -> Vec<Arc<dyn Model>> {
-        self.0.models.read().unwrap_or_else(PoisonError::into_inner).clone()
+        let Models { reading, before } = self.0.models.read().unwrap_or_else(PoisonError::into_inner).clone();
+        reading.into_iter().chain(before).collect()
     }
 
     async fn place(&self, audience: Audience) -> anyhow::Result<Arc<Place>> {
@@ -214,19 +249,43 @@ impl Index {
         }
         let suggested = if find.is_typing {
             self.sources().iter().for_each(|source| source.get_ready());
+            self.models().iter().for_each(|model| model.get_ready());
             Vec::new()
         } else {
             self.look_for(audiences, &find.text).await
         };
 
-        let most = find.most.clamp(1, MOST) as usize;
-        let mut finds = Finds::default();
-        let mut skip = find.skip as usize;
+        let (skip, most) = (find.skip as usize, find.most.clamp(1, MOST) as usize);
+        let reranker = self.0.reranker.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let reranker = reranker.filter(|_| skip < rerank::BEST && !find.is_typing && !find.text.trim().is_empty());
+        let (hits, total) = match reranker {
+            None => self.hits(reader, &places, find, &suggested, (skip, most)).await?,
+            Some(reranker) => {
+                // Always the same ones, or something could be on two pages and something else on none.
+                let first = (0, rerank::BEST.max(skip + most));
+                let (hits, total) = self.hits(reader, &places, find, &suggested, first).await?;
+                let hits = rerank::reranked(&*reranker, &find.text, hits, &suggested).await;
+                (hits.into_iter().skip(skip).take(most).collect(), total)
+            }
+        };
+        Ok(Finds { finds: hits.into_iter().map(found).collect(), total: total as u32 })
+    }
+
+    /// What is on these shelves and still there, from the best but so many, and how much there is in all.
+    async fn hits(
+        &self,
+        reader: &Reader,
+        places: &[Arc<Place>],
+        find: &Find,
+        suggested: &[(usize, Key, f32)],
+        (mut skip, most): (usize, usize),
+    ) -> anyhow::Result<(Vec<Hit>, usize)> {
+        let mut all = Vec::new();
         // Usually once. More often only if things have just disappeared.
-        for _ in 0..3 {
+        for n in 1.. {
             let (hits, total) = {
-                let (find, places, models) = (find.clone(), places.clone(), self.models());
-                let (suggested, most) = (suggested.clone(), most - finds.finds.len());
+                let (find, places, models) = (find.clone(), places.to_vec(), self.models());
+                let (suggested, most) = (suggested.to_vec(), most - all.len());
                 let (except, only_open) = (reader.except.clone(), reader.only_open);
                 tokio::task::spawn_blocking(move || {
                     let shelves: Vec<&Shelf> = places.iter().map(|place| &place.shelf).collect();
@@ -241,24 +300,31 @@ impl Index {
                         except: &except,
                         skip,
                         most,
+                        is_long: find.is_long,
                         suggested: &suggested,
                         is_typing: find.is_typing,
                     };
-                    search(&shelves, &question, &models).map(|hits| (hits.hits, hits.total))
+                    let hits = match search(&shelves, &question, &models) {
+                        Err(SearchError::Model(why)) => {
+                            tracing::warn!("Searching only for words, because the embedding model failed: {why}");
+                            search(&shelves, &question, &[])
+                        }
+                        hits => hits,
+                    };
+                    hits.map(|hits| (hits.hits, hits.total))
                 })
                 .await??
             };
-            skip += hits.len();
             let wanted = hits.len();
-            let there = self.still_there(audiences, hits).await;
+            skip += wanted;
+            let there = self.still_there(reader.audiences(), hits).await;
             let gone = wanted - there.len();
-            finds.total = total.saturating_sub(gone) as u32;
-            finds.finds.extend(there.into_iter().map(found));
-            if gone == 0 || finds.finds.len() >= most || skip >= total {
-                break;
+            all.extend(there);
+            if n == 3 || gone == 0 || all.len() >= most || skip >= total {
+                return Ok((all, total.saturating_sub(gone)));
             }
         }
-        Ok(finds)
+        unreachable!("the loop returns")
     }
 
     /// Asks those who can look at more than words.

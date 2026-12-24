@@ -5,7 +5,9 @@ use std::ops::Range;
 use crate::{Folded, words::groups};
 
 /// About two lines on a screen.
-const LENGTH: usize = 260;
+pub const SHORT: usize = 260;
+/// Most of a piece.
+pub const LONG: usize = 700;
 
 /// How well a word of a question is there, from 0 to 1, and in which word of the text.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -119,8 +121,8 @@ impl Wanted {
     }
 }
 
-/// The lines in which most of the words are, and where the words are in them.
-pub fn around(text: &str, wanted: &[Wanted], worth: &[f32]) -> (String, Vec<Range<usize>>) {
+/// The lines in which most of the words are, about so many bytes of them, and where the words are in them.
+pub fn around(text: &str, wanted: &[Wanted], worth: &[f32], length: usize) -> (String, Vec<Range<usize>>) {
     let read = Text::new(text);
     // Every place where one of the words is, with what it is worth.
     let mut places: Vec<(Range<usize>, usize)> = Vec::new();
@@ -136,7 +138,7 @@ pub fn around(text: &str, wanted: &[Wanted], worth: &[f32]) -> (String, Vec<Rang
     let here = |from: usize| {
         let mut seen = vec![false; wanted.len()];
         let mut found = (0.0, 0);
-        for (place, n) in places.iter().filter(|(place, _)| (from..from + LENGTH / 2).contains(&place.start)) {
+        for (place, n) in places.iter().filter(|(place, _)| (from..from + length / 2).contains(&place.start)) {
             if !std::mem::replace(&mut seen[*n], true) {
                 found = (found.0 + worth[*n], place.start - from);
             }
@@ -149,14 +151,14 @@ pub fn around(text: &str, wanted: &[Wanted], worth: &[f32]) -> (String, Vec<Rang
     let best = best.map(|(_, start)| start);
     let start = best.unwrap_or_default();
 
-    let mut from = text.floor_char_boundary(start.saturating_sub(LENGTH / 4));
+    let mut from = text.floor_char_boundary(start.saturating_sub(length / 4));
     if from > 0 {
         // The beginning of the sentence, the line or at least a word.
         let before = &text[from..start];
         let gap = before.find('\n').map(|at| at + 1).or_else(|| before.find(". ").map(|at| at + 2));
         from += gap.or_else(|| before.find(' ').map(|at| at + 1)).unwrap_or_default();
     }
-    let mut to = text.floor_char_boundary((from + LENGTH).min(text.len()));
+    let mut to = text.floor_char_boundary((from + length).min(text.len()));
     if to < text.len() {
         to = text[from..to].rfind([' ', '\n']).map_or(to, |at| from + at);
     }
@@ -233,7 +235,7 @@ mod tests {
     fn shows_where_most_words_are() {
         let filler = "Noe helt annet om garanti.\n".repeat(60);
         let text = format!("{filler}Oppvaskmaskinen har fem års garanti.\n{filler}");
-        let (shown, marks) = around(&text, &wanted(&["oppvaskmaskin", "garanti"]), &[2.0, 1.0]);
+        let (shown, marks) = around(&text, &wanted(&["oppvaskmaskin", "garanti"]), &[2.0, 1.0], SHORT);
         assert!(shown.starts_with("… Noe") || shown.starts_with("… Oppvask"), "{shown}");
         assert!(shown.ends_with('…'), "{shown}");
         let marked: Vec<&str> = marks.iter().map(|mark| &shown[mark.clone()]).collect();
@@ -242,10 +244,10 @@ mod tests {
 
     #[test]
     fn a_short_text_stays_whole() {
-        let (shown, marks) = around("Kjøp\n  kjøleskap", &wanted(&["kjoleskap"]), &[1.0]);
+        let (shown, marks) = around("Kjøp\n  kjøleskap", &wanted(&["kjoleskap"]), &[1.0], SHORT);
         assert_eq!(shown, "Kjøp kjøleskap");
         assert_eq!(&shown[marks[0].clone()], "kjøleskap");
-        assert_eq!(around("Kort", &wanted(&["lang"]), &[1.0]), ("Kort".into(), vec![]));
-        assert_eq!(around("", &wanted(&["lang"]), &[1.0]), (String::new(), vec![]));
+        assert_eq!(around("Kort", &wanted(&["lang"]), &[1.0], SHORT), ("Kort".into(), vec![]));
+        assert_eq!(around("", &wanted(&["lang"]), &[1.0], SHORT), (String::new(), vec![]));
     }
 }

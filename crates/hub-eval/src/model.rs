@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_client::protocol::ai::{AiEffort, AiEmbeddings, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_client::protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
 
 #[derive(clap::Args)]
 pub struct ModelArgs {
@@ -42,10 +42,6 @@ pub struct ModelArgs {
 
     #[arg(long, default_value_t = 32_000)]
     max_output: u32,
-
-    /// A model at the same address that turns texts into vectors.
-    #[arg(long)]
-    embeddings: Option<String>,
 
     /// Dollars per million tokens: read, read again from the provider's memory, written. Known for current Claude
     /// models, free for models at an address of your own.
@@ -123,7 +119,6 @@ impl ModelArgs {
                 })
                 .collect(),
             small_model: self.small.is_some().then(|| "Small".into()),
-            embeddings: self.embeddings.clone().map(|model| AiEmbeddings { provider, model }),
             ..AiSettings::default()
         };
         let judge = self.judge.as_ref().unwrap_or(&self.model);

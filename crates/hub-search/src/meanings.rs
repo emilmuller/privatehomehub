@@ -17,6 +17,10 @@ pub trait Model: Send + Sync {
 
     /// How close two texts are that have nothing to do with each other, and two that say the same.
     fn range(&self) -> (f32, f32);
+
+    /// Somebody is typing, so there will be a question to read. A good moment to load what that needs. It must not take any
+    /// time itself.
+    fn get_ready(&self) {}
 }
 
 /// By the model that made them and the number of the text.
@@ -54,6 +58,12 @@ pub fn in_use(book: &Database) -> Done<Option<(u32, String)>> {
     Ok(models.first()?.map(|(number, name)| (number.value(), name.value().to_owned())))
 }
 
+/// The model that reads what is new.
+pub fn newest(book: &Database) -> Done<Option<String>> {
+    let models = book.begin_read()?.open_table(MODELS)?;
+    Ok(models.last()?.map(|(_, name)| name.value().to_owned()))
+}
+
 /// Lets the model read these when it has time.
 pub fn wait_for(write: &WriteTransaction, texts: impl IntoIterator<Item = u64>) -> Done {
     let models = write.open_table(MODELS)?;
@@ -89,11 +99,7 @@ pub fn count_waiting(book: &Database) -> Done<u64> {
 /// Makes sure that this model reads everything. If another one did until now, that one goes on answering questions until
 /// this one is done. `texts` says what there is to read.
 pub fn begin_with(book: &Database, model: &str, texts: impl FnOnce() -> Result<Vec<u64>>) -> Result<()> {
-    let newest = || -> Done<Option<String>> {
-        let models = book.begin_read()?.open_table(MODELS)?;
-        Ok(models.last()?.map(|(_, name)| name.value().to_owned()))
-    };
-    if newest()?.is_some_and(|known| known == model) {
+    if newest(book)?.is_some_and(|known| known == model) {
         return Ok(());
     }
     let texts = texts()?;

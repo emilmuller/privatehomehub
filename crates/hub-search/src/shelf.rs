@@ -88,7 +88,7 @@ impl Card {
     }
 
     /// What the model reads for it.
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let name = self.part.name.as_deref().unwrap_or_default();
         with_its_place(&self.title, &self.within, name, &self.part.text)
     }
@@ -328,6 +328,14 @@ impl Shelf {
     /// How many pieces the model has not read yet.
     pub fn waiting(&self) -> Result<u64> {
         Ok(meanings::count_waiting(&self.book)?)
+    }
+
+    /// How many pieces this model has not read yet, and how many there are.
+    pub fn progress(&self, model: &str) -> Result<(u64, u64)> {
+        let all = self.searcher().num_docs();
+        let has_begun = meanings::newest(&self.book)?.is_some_and(|name| name == model);
+        // Several pieces with the same text are read once.
+        Ok((if has_begun { self.waiting()?.min(all) } else { all }, all))
     }
 
     /// The numbers of all texts that stand here.
