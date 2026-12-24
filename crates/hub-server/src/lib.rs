@@ -124,6 +124,12 @@ impl Hub {
     }
 
     pub async fn start(config: &Config) -> anyhow::Result<Self> {
+        // Everything a hub is made of goes through this one. On the stack of whoever waits for it, that would be more
+        // than the main thread of a program has room for on Windows.
+        Box::pin(Self::put_together(config)).await
+    }
+
+    async fn put_together(config: &Config) -> anyhow::Result<Self> {
         let data = config.data()?;
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
