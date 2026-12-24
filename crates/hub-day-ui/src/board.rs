@@ -423,7 +423,7 @@ fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
     18. + icon + letters(&plan.occurrence.title) + time.map_or(0., |time| letters(time) + 5.)
 }
 
-fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+pub(crate) fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     let it = &plan.occurrence;
     let mut lines = vec![it.title.clone(), when(&it.when, today)];
     lines.extend(Some(it.location.clone()).filter(|place| !place.is_empty()));

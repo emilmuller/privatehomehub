@@ -99,7 +99,7 @@ fn open_home(in_front: bool, cx: &mut App) {
     // From here on it is up to the door who comes in.
     desk.quiet = None;
     let was_quiet = std::mem::take(&mut desk.is_quiet);
-    let bounds = usual_place(HOME, size(px(1100.), px(780.)), cx);
+    let bounds = usual_place(HOME, size(px(1240.), px(820.)), cx);
     let options = hub_ui::app_window_options(NAME.into(), app_id(), bounds, size(px(340.), px(460.)));
     let options = WindowOptions { focus: in_front, ..options };
     let opening = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Desktop::new(window, cx)));

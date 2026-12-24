@@ -1,5 +1,6 @@
 use std::{collections::HashSet, ops::Range};
 
+use futures::StreamExt;
 use hub_blobs::{BlobId, ByteStream};
 use hub_protocol::{ChangeFile, Destination, File, FileKind, FolderPlace, NewFolder, PreviewSize, Seen, Space};
 use jiff::Timestamp;
@@ -620,6 +621,11 @@ impl Files {
 
     pub async fn preview(&self, viewer: &Viewer, id: Uuid, size: PreviewSize) -> Result<ByteStream> {
         let item = self.item(viewer, id).await?;
+        if size == PreviewSize::Screen
+            && let Some(jpeg) = self.sharp_preview(&item).await?
+        {
+            return Ok(futures::stream::iter([Ok(jpeg.into())]).boxed());
+        }
         let blob: Vec<u8> = sqlx::query_scalar("select blob from previews where source = $1 and size = $2")
             .bind(item.blob)
             .bind(preview_name(size))
@@ -649,7 +655,8 @@ pub(crate) async fn add_blob(tx: &mut PgConnection, audience: Uuid, stored: &hub
 pub(crate) fn preview_name(size: PreviewSize) -> &'static str {
     match size {
         PreviewSize::Small => "small",
-        PreviewSize::Large => "large",
+        // Made from the photo itself, unless there is no more in it than this.
+        PreviewSize::Large | PreviewSize::Screen => "large",
     }
 }
 
