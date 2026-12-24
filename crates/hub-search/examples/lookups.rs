@@ -1,13 +1,25 @@
 //! Asks the questions of `hub-eval/lookups` and counts how often the search finds the right thing. See the README there.
 //!
-//! `cargo run --release -p hub-search --example lookups` shows both files. Add `show` to see what went wrong with the ones
-//! to practise on. What went wrong with the others stays unsaid, because knowing it would spoil them.
+//! - `cargo run --release -p hub-search --example lookups` searches by words only.
+//! - `… lookups with bge-m3` also by meaning, with the numbers of that model from `vectors`.
+//! - `show` says what went wrong with the ones to practise on. What went wrong with the others stays unsaid, because
+//!   knowing it would spoil them.
+//! - `tune` tries other weights on the ones to practise on, and says which are better.
 
-use std::{collections::BTreeMap, error::Error, fs, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    error::Error,
+    fs,
+    path::Path,
+};
 
-use hub_search::{Key, Question, Shelf, Thing, search};
+use data_encoding::BASE64;
+use hub_search::{Hit, Key, Model, Question, Shelf, Thing, Weights, search_with};
 use serde::Deserialize;
+use tempfile::TempDir;
 use uuid::Uuid;
+
+type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 #[derive(Deserialize)]
 struct Home {
@@ -33,22 +45,100 @@ struct Asked {
     find: Vec<String>,
 }
 
+/// What a model said about the texts and questions of a home, in the same order.
+#[derive(Deserialize)]
+struct Vectors {
+    texts: Vec<String>,
+    questions: Vec<String>,
+}
+
+/// Knows by heart what the real one said.
+struct ByHeart {
+    texts: HashMap<String, Vec<f32>>,
+    questions: HashMap<String, Vec<f32>>,
+    range: (f32, f32),
+}
+
+impl ByHeart {
+    fn new(home: &Home, vectors: &Vectors, range: (f32, f32)) -> Result<Self> {
+        let numbers = |text: &String| -> Result<Vec<f32>> {
+            Ok(BASE64.decode(text.as_bytes())?.into_iter().map(|byte| f32::from(byte.cast_signed())).collect())
+        };
+        // As `with_its_place` writes it.
+        let written = |text: &Text| {
+            let lines = [text.title.trim(), text.text.trim()];
+            lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+        };
+        let texts = home.texts.iter().zip(&vectors.texts).map(|(text, all)| Ok((written(text), numbers(all)?)));
+        let questions = home.questions.iter().zip(&vectors.questions);
+        let questions = questions.map(|(asked, all)| Ok((asked.words.clone(), numbers(all)?)));
+        Ok(Self { texts: texts.collect::<Result<_>>()?, questions: questions.collect::<Result<_>>()?, range })
+    }
+}
+
+impl Model for ByHeart {
+    fn name(&self) -> &str {
+        "by heart"
+    }
+
+    fn read(&self, texts: &[&str], is_question: bool) -> hub_search::Result<Vec<Vec<f32>>> {
+        let known = if is_question { &self.questions } else { &self.texts };
+        let read = |text: &&str| known.get(*text).unwrap_or_else(|| panic!("nobody read this: {text}")).clone();
+        Ok(texts.iter().map(read).collect())
+    }
+
+    fn range(&self) -> (f32, f32) {
+        self.range
+    }
+}
+
+/// One of the homes, with everything on its shelves.
+struct Place {
+    home: Home,
+    shelves: BTreeMap<String, Shelf>,
+    model: Option<ByHeart>,
+    _folder: TempDir,
+}
+
 #[derive(Default)]
 struct Count {
     asked: u32,
     first: u32,
     among_five: u32,
+    /// One divided by the place of the right answer.
+    turned: f32,
     /// For questions without an answer.
     hits: usize,
     /// Something of their own that marks a conversation as private, although the answer is known to everybody.
     needlessly_private: u32,
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
-    let show = std::env::args().any(|word| word == "show");
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hub-eval/lookups");
-    for (name, show) in [("practice", show), ("held_out", false)] {
+impl Count {
+    fn add(&mut self, other: &Self) {
+        self.asked += other.asked;
+        self.first += other.first;
+        self.among_five += other.among_five;
+        self.turned += other.turned;
+        self.hits += other.hits;
+        self.needlessly_private += other.needlessly_private;
+    }
+
+    fn share(&self, count: u32) -> f32 {
+        100.0 * count as f32 / self.asked as f32
+    }
+}
+
+const WITHOUT_ANSWER: [&str; 2] = ["none", "elses"];
+
+impl Place {
+    fn open(name: &str, model: Option<&str>) -> Result<Self> {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hub-eval/lookups");
         let home: Home = serde_json::from_slice(&fs::read(folder.join(name).with_extension("json"))?)?;
+        let model = model.map(|model| {
+            let vectors = fs::read(folder.join(format!("vectors/{model}.{name}.json")))?;
+            ByHeart::new(&home, &serde_json::from_slice(&vectors)?, range(model))
+        });
+        let model = model.transpose()?;
         let place = tempfile::tempdir()?;
         let mut shelves = BTreeMap::new();
         for audience in home.viewers.values().flatten() {
@@ -69,13 +159,27 @@ fn main() -> Result<(), Box<dyn Error>> {
             };
             shelves[&text.audience].change(&[thing], &[])?;
         }
+        if let Some(model) = &model {
+            for shelf in shelves.values() {
+                while shelf.read_some(model)? > 0 {}
+            }
+        }
+        Ok(Self { home, shelves, model, _folder: place })
+    }
 
+    fn text(&self, hit: &Hit) -> &Text {
+        &self.home.texts[hit.key.id.as_u128() as usize]
+    }
+
+    fn ask(&self, weights: &Weights, show: bool) -> Result<BTreeMap<&str, Count>> {
+        let Self { home, shelves, model, .. } = self;
+        let models: Vec<&dyn Model> = model.iter().map(|model| model as &dyn Model).collect();
         let mut counts: BTreeMap<&str, Count> = BTreeMap::new();
         for asked in &home.questions {
             let own: Vec<_> = home.viewers[&asked.who].iter().map(|audience| &shelves[audience]).collect();
             let question = Question { text: &asked.words, most: 8, ..Question::default() };
-            let hits = search(&own, &question, &[])?.hits;
-            let found: Vec<&Text> = hits.iter().map(|hit| &home.texts[hit.key.id.as_u128() as usize]).collect();
+            let hits = search_with(weights, &own, &question, &models)?.hits;
+            let found: Vec<&Text> = hits.iter().map(|hit| self.text(hit)).collect();
             for text in &found {
                 assert!(home.viewers[&asked.who].contains(&text.audience), "{} must not see {}", asked.who, text.id);
             }
@@ -85,12 +189,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             count.asked += 1;
             count.first += u32::from(place == Some(0));
             count.among_five += u32::from(place.is_some_and(|place| place < 5));
+            count.turned += place.map_or(0.0, |place| 1.0 / (place + 1) as f32);
             if asked.find.is_empty() {
                 count.hits += found.len();
             } else {
                 let mut answers = home.texts.iter().filter(is_right);
                 let is_open = answers.all(|text| text.audience == "home");
                 count.needlessly_private += u32::from(is_open && found.iter().any(|text| text.audience != "home"));
+                count.hits += found.len();
             }
             if show && (place != Some(0) && !asked.find.is_empty() || asked.find.is_empty() && !found.is_empty()) {
                 println!("{}: “{}” wants {:?}", asked.tests, asked.words, asked.find);
@@ -99,31 +205,131 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        Ok(counts)
+    }
+}
 
-        println!("\n{name}: {} texts, {} questions", home.texts.len(), home.questions.len());
-        println!("{:10} {:>5} {:>7} {:>7} {:>6} {:>8}", "", "asked", "first", "five", "hits", "private");
-        let mut all = Count::default();
-        for (tests, count) in counts {
-            let Count { asked, first, among_five, hits, needlessly_private } = count;
-            if ["none", "elses"].contains(&tests) {
-                println!("{tests:10} {asked:5} {:>7} {:>7} {:6.1}", "", "", hits as f32 / asked as f32);
-                continue;
-            }
-            let share = |count: u32| 100.0 * count as f32 / asked as f32;
-            println!(
-                "{tests:10} {asked:5} {:6.0}% {:6.0}% {:>6} {needlessly_private:8}",
-                share(first),
-                share(among_five),
-                ""
-            );
-            all.asked += asked;
-            all.first += first;
-            all.among_five += among_five;
-            all.needlessly_private += needlessly_private;
+/// How close two texts are that have nothing to do with each other, and two that say the same.
+fn range(model: &str) -> (f32, f32) {
+    match model {
+        "bekko-embedding-v1-a25m" => (0.15, 0.6),
+        "bge-m3" => (0.32, 0.65),
+        "Qwen3-Embedding-4B" => (0.16, 0.6),
+        "embeddinggemma-2" => (0.59, 0.8),
+        "granite-embedding-311m-multilingual-r2" => (0.775, 0.9),
+        other => panic!("nobody knows the range of {other}"),
+    }
+}
+
+fn show(name: &str, place: &Place, counts: BTreeMap<&str, Count>) {
+    println!("\n{name}: {} texts, {} questions", place.home.texts.len(), place.home.questions.len());
+    println!("{:10} {:>5} {:>7} {:>7} {:>6} {:>6} {:>8}", "", "asked", "first", "five", "mrr", "hits", "private");
+    let mut all = Count::default();
+    let line = |name: &str, count: &Count| {
+        let (first, five) = (count.share(count.first), count.share(count.among_five));
+        let (turned, hits) = (count.turned / count.asked as f32, count.hits as f32 / count.asked as f32);
+        let Count { asked, needlessly_private, .. } = count;
+        println!("{name:10} {asked:5} {first:6.0}% {five:6.0}% {turned:6.3} {hits:6.1} {needlessly_private:8}");
+    };
+    for (tests, count) in &counts {
+        if WITHOUT_ANSWER.contains(tests) {
+            let hits = count.hits as f32 / count.asked as f32;
+            println!("{tests:10} {:5} {:>7} {:>7} {:>6} {hits:6.1}", count.asked, "", "", "");
+            continue;
         }
-        let share = |count: u32| 100.0 * count as f32 / all.asked as f32;
-        let (first, five) = (share(all.first), share(all.among_five));
-        println!("{:10} {:5} {first:6.0}% {five:6.0}% {:>6} {:8}", "all", all.asked, "", all.needlessly_private);
+        line(tests, count);
+        all.add(count);
+    }
+    line("all", &all);
+}
+
+/// One number for how good an answer is. A right hit further down is worth less, and hits that are none cost something.
+fn worth(counts: &BTreeMap<&str, Count>) -> f32 {
+    let mut worth = 0.0;
+    let mut asked = 0;
+    for (tests, count) in counts {
+        asked += count.asked;
+        worth += if WITHOUT_ANSWER.contains(tests) {
+            count.asked as f32 - 0.15 * count.hits as f32
+        } else {
+            count.turned - 0.01 * count.hits as f32 - 0.02 * count.needlessly_private as f32
+        };
+    }
+    worth / asked as f32
+}
+
+/// Changes one number at a time for as long as that helps.
+fn tune(place: &mut Place) -> Result<()> {
+    let mut best = Weights::default();
+    let mut most = worth(&place.ask(&best, false)?);
+    println!("{most:.4} with {best:?}");
+    let numbers: [fn(&mut Weights) -> &mut f32; 8] = [
+        |weights| &mut weights.title,
+        |weights| &mut weights.whole_title,
+        |weights| &mut weights.words,
+        |weights| &mut weights.meaning,
+        |weights| &mut weights.least,
+        |weights| &mut weights.least_of_best,
+        |weights| &mut weights.within,
+        |weights| &mut weights.recent,
+    ];
+    loop {
+        let before = most;
+        for number in numbers.iter().take(6) {
+            for step in [-0.2, -0.1, -0.05, -0.02, 0.02, 0.05, 0.1, 0.2] {
+                let mut other = best;
+                *number(&mut other) = (*number(&mut other) + step).clamp(0.0, 1.0);
+                let worth = worth(&place.ask(&other, false)?);
+                if worth > most + 0.0005 {
+                    (best, most) = (other, worth);
+                }
+            }
+        }
+        let range = place.model.as_ref().map(|model| model.range);
+        for (low, high) in [(-0.05, 0.0), (-0.02, 0.0), (0.02, 0.0), (0.05, 0.0), (0.0, -0.05), (0.0, 0.05)] {
+            let Some((old_low, old_high)) = range else { break };
+            let known = place.model.as_ref().map(|model| model.range);
+            if let Some(model) = &mut place.model {
+                model.range = (old_low + low, old_high + high);
+            }
+            let worth = worth(&place.ask(&best, false)?);
+            if worth > most + 0.0005 {
+                most = worth;
+            } else if let (Some(model), Some(known)) = (&mut place.model, known) {
+                model.range = known;
+            }
+        }
+        println!("{most:.4} with {best:?} and {:?}", place.model.as_ref().map(|model| model.range));
+        if most <= before {
+            return Ok(());
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let has = |word: &str| words.iter().any(|known| known == word);
+    let model = words.iter().position(|word| word == "with").and_then(|at| words.get(at + 1)).map(String::as_str);
+    if has("tune") {
+        return tune(&mut Place::open("practice", model)?);
+    }
+    // Any weight can be tried out, such as `least=0.2`.
+    let mut weights = Weights::default();
+    for (name, value) in words.iter().filter_map(|word| word.split_once('=')) {
+        let value = value.parse()?;
+        match name {
+            "words" => weights.words = value,
+            "meaning" => weights.meaning = value,
+            "whole_title" => weights.whole_title = value,
+            "least" => weights.least = value,
+            "least_of_best" => weights.least_of_best = value,
+            other => return Err(format!("there is no weight {other}").into()),
+        }
+    }
+    for (name, is_shown) in [("practice", has("show")), ("held_out", false)] {
+        let place = Place::open(name, model)?;
+        let counts = place.ask(&weights, is_shown)?;
+        show(name, &place, counts);
     }
     Ok(())
 }

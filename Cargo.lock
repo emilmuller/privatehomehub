@@ -7457,6 +7457,7 @@ name = "hub-search"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "data-encoding",
  "jiff 1.1.1",
  "redb",
  "serde",

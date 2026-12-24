@@ -53,8 +53,8 @@ impl Default for Weights {
             words: 0.9,
             meaning: 0.8,
             recent: 0.02,
-            least: 0.3,
-            least_of_best: 0.5,
+            least: 0.2,
+            least_of_best: 0.45,
         }
     }
 }
