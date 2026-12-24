@@ -9,7 +9,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, MouseButton,
     MouseDownEvent, Pixels, Point, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
-use hub_app::{Account, Hit, failure, online, show as show_thing};
+use hub_app::{Account, failure, online, show as show_thing};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -771,17 +771,6 @@ fn called<'a>(assistant: &'a Assistant, words: &'a [String]) -> impl Iterator<It
 fn has(name: &str, words: &[String]) -> bool {
     let name = name.to_lowercase();
     !words.is_empty() && words.iter().all(|word| name.contains(word))
-}
-
-/// For the search for everything: projects by name. The hub finds the chats.
-pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let words: Vec<String> = words.split_whitespace().map(str::to_owned).collect();
-    let assistant = Assistant::listening(cx).read(cx);
-    let hits = called(assistant, &words).take(3).map(|project| {
-        let id = project.id;
-        Hit::new(Icon::Folder, title(&project.name), "Project", move |_, cx| page::begin(Some(id), cx))
-    });
-    Task::ready(hits.collect())
 }
 
 /// Shows a chat, and if there is an entry, the place where it is.

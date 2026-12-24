@@ -30,7 +30,7 @@ pub struct SearchInput {
     /// in a document, or any other kind or table. Usually left out.
     #[serde(default)]
     kinds: Vec<String>,
-    /// Ids of people, albums, folders, calendars or anything else that it has to do with, all of them. Two people find the
+    /// Ids of people, projects, albums, folders, calendars or anything else that it has to do with, all of them. Two people find the
     /// photos with both.
     #[serde(default)]
     with: Vec<Uuid>,

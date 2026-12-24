@@ -2707,6 +2707,19 @@ async fn conversations_of_a_project_know_what_it_is_about() {
     let hers = anna.ai().project_things(cabin.id).await.unwrap();
     assert_eq!(hers.iter().map(|thing| thing.name.as_str()).collect::<Vec<_>>(), ["map.txt"]);
     assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
+
+    // The search can look only at what belongs to it.
+    let belongs = async |who: &Session| {
+        let found = who.find(&Find { with: vec![cabin.id], most: 20, ..Find::default() }).await.unwrap().finds;
+        let mut ids: Vec<Uuid> = found.into_iter().map(|found| found.id).collect();
+        ids.sort();
+        ids
+    };
+    let mut all = vec![cabin.id, things[0], things[1], first.id];
+    all.sort();
+    assert_eq!(belongs(&emil).await, all);
+    all.retain(|id| [cabin.id, things[0]].contains(id));
+    assert_eq!(belongs(&anna).await, all);
     let (of_anna, told) = ask(&anna, Some(cabin.id)).await;
     assert!(told.contains("nobody eats fish") && !told.contains("only this person sees"), "{told}");
     let changed = ProjectChange { about: Some("Fish is fine now.".into()), ..Default::default() };
@@ -2922,7 +2935,7 @@ async fn it_finds_what_is_written_in_files() {
     assert!(seen.contains(&figure.to_string()) && seen.contains("Heating.html"), "{seen}");
     let source = json!({ "id": figure, "quote": "The filter sits behind the grey cover" });
     let step = json!({ "do": "add", "text": "The filter is behind the grey cover.", "sources": [source] });
-    let page = json!({ "name": "Filter", "folder": "House", "steps": [step], "why": "It is in the manual" });
+    let page = json!({ "name": "Filter", "for_everybody": true, "steps": [step], "why": "It is in the manual" });
     let written = ask(&emil, "write_page", page).await;
     assert!(written.starts_with("Written"), "{written}");
     let filter = async || {

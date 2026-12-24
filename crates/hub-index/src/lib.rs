@@ -29,6 +29,7 @@ use std::{
     time::Duration,
 };
 
+use futures::future::join_all;
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::search::{Find, Finds, Found};
 use hub_search::{Hit, Model, Question, SearchError, Shelf, search};
@@ -332,17 +333,24 @@ impl Index {
         unreachable!("the loop returns")
     }
 
-    /// What counts for each of these ids, such as the folders in a folder.
+    /// What counts for each of these ids: what is connected with it, and the folders in a folder.
     async fn with(&self, audiences: &[Audience], ids: &[Uuid]) -> Vec<Vec<Uuid>> {
         let sources = self.sources();
+        let ask = || sources.iter().flat_map(|source| audiences.iter().map(move |audience| (source, *audience)));
+        let all = |answers: Vec<anyhow::Result<Vec<Uuid>>>| {
+            let answers = answers.into_iter().filter_map(|answer| {
+                answer.inspect_err(|error| tracing::error!("Cannot say what belongs to something: {error:#}")).ok()
+            });
+            answers.flatten().collect::<Vec<Uuid>>()
+        };
         let mut with = Vec::with_capacity(ids.len());
         for id in ids {
-            let asked =
-                sources.iter().flat_map(|source| audiences.iter().map(|audience| source.inside(*audience, *id)));
-            let inside = futures::future::join_all(asked).await.into_iter().filter_map(|inside| {
-                inside.inspect_err(|error| tracing::error!("Cannot say what is in something: {error:#}")).ok()
-            });
-            with.push([*id].into_iter().chain(inside.flatten()).collect());
+            let connected = ask().map(|(source, audience)| source.connected(audience, *id));
+            let mut any = vec![*id];
+            any.extend(all(join_all(connected).await));
+            let inside = all(join_all(ask().map(|(source, audience)| source.inside(audience, &any))).await);
+            any.extend(inside);
+            with.push(any);
         }
         with
     }
@@ -364,7 +372,7 @@ impl Index {
                 }
             })
         });
-        futures::future::join_all(asked).await.concat()
+        join_all(asked).await.concat()
     }
 
     /// Leaves out what is not there any more, or not for these people. If nobody can say, it is not shown.
@@ -389,7 +397,7 @@ impl Index {
                 }
             }
         });
-        let there: HashMap<_, _> = futures::future::join_all(asked).await.into_iter().flatten().collect();
+        let there: HashMap<_, _> = join_all(asked).await.into_iter().flatten().collect();
         let is_there = |hit: &Hit| {
             there.get(&(hit.shelf, hit.key.source.to_string())).is_some_and(|there| there.contains(&hit.key.id))
         };

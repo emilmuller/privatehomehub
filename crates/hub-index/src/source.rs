@@ -93,8 +93,14 @@ pub trait Source: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// What else counts when somebody looks for what has to do with this: the folders in a folder, for instance.
-    fn inside(&self, _audience: Audience, _id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+    /// What this is connected with, for whoever looks for what has to do with it. Only what the things themselves do not say
+    /// in [`Thing::with`], such as the conversations of a project.
+    fn connected(&self, _audience: Audience, _id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// What is inside of these, however deep: the folders in a folder, for instance.
+    fn inside<'a>(&'a self, _audience: Audience, _ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 

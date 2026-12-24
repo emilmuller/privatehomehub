@@ -82,8 +82,10 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .things(page::thing)
-        .finds(list::find_everywhere)
         .opens(|thing, _| {
+            if let Some(project) = thing.is("home", "project") {
+                return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
+            }
             let (chat, entry) = (thing.is("conversations", "conversation")?, thing.part);
             Some(Rc::new(move |_, cx| list::open(chat, entry, cx)))
         });

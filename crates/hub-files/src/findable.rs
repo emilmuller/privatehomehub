@@ -349,19 +349,19 @@ impl Source for Files {
         })
     }
 
-    fn inside(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+    fn inside<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
             let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
             // What everybody sees does not say that it is in a private album.
             let inside = sqlx::query_scalar(
                 "with recursive below as (
-                     select id from items where parent = $1 and audience = $2 and kind = 'folder'
+                     select id from items where parent = any($1) and audience = $2 and kind = 'folder'
                      union select i.id from items i join below b on i.parent = b.id where i.kind = 'folder')
                  select id from below
                  union all select i.id from albums a join album_items ai on ai.album = a.id join items i on i.id = ai.item
-                     where a.id = $1 and a.audience = $2 and i.audience <> $2",
+                     where a.id = any($1) and a.audience = $2 and i.audience <> $2",
             )
-            .bind(id)
+            .bind(ids)
             .bind(audience);
             Ok(inside.fetch_all(&self.0.pool).await?)
         })

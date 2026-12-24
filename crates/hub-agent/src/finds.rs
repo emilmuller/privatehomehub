@@ -110,6 +110,14 @@ impl Source for Conversations {
         let query = "select id from conversations where id = any($1) and kind in ('chat', 'task')";
         Box::pin(self.0.there(audience, query, ids))
     }
+
+    fn connected(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            let Some(books) = self.0.books(audience).await? else { return Ok(Vec::new()) };
+            let of_project = sqlx::query_scalar("select id from conversations where project_id = $1").bind(id);
+            Ok(of_project.fetch_all(&books.pool).await?)
+        })
+    }
 }
 
 /// A question says little without its answer, and an answer without its question.

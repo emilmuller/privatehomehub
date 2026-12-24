@@ -72,6 +72,16 @@ impl Table {
     pub fn has_things(&self) -> bool {
         self.column("id").is_some_and(|id| id.kind == "uuid") && !self.columns.iter().all(|column| column.left_out)
     }
+
+    /// Whether a row is no thing and only says that others belong together, such as a project and a file.
+    fn connects(&self) -> bool {
+        self.column("id").is_none() && self.ids().count() > 1
+    }
+
+    /// The columns with ids in them.
+    fn ids(&self) -> impl Iterator<Item = &Column> + Clone {
+        self.columns.iter().filter(|column| column.kind == "uuid" && !column.left_out)
+    }
 }
 
 /// One row of a table, by column.
@@ -215,6 +225,27 @@ impl Source for HomeSource {
                 mention.push("select to_id from links where from_id = any($1)".into());
             }
             look(&mut connection, mention, ids).await
+        })
+    }
+
+    fn connected(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
+            let tables = tables(&mut connection).await?;
+            let mut connected = Vec::new();
+            for table in tables.iter().filter(|table| table.connects()) {
+                for (from, to) in table.ids().flat_map(|from| table.ids().map(move |to| (from, to))) {
+                    if from.name != to.name {
+                        let (table, from, to) = (quoted(&table.name), quoted(&from.name), quoted(&to.name));
+                        connected.push(format!("select {to} from {table} where {from} = any($1) and {to} is not null"));
+                    }
+                }
+            }
+            if has_links(&mut connection).await? {
+                connected.push("select from_id from links where to_id = any($1)".into());
+                connected.push("select to_id from links where from_id = any($1)".into());
+            }
+            look(&mut connection, connected, &[id]).await
         })
     }
 }
