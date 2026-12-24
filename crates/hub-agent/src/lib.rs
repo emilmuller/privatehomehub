@@ -49,6 +49,7 @@ use hub_plugins::Plugins;
 use hub_browser::Browsers;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_index::Index;
 use hub_live::Live;
 use hub_postgres::AccountDatabases;
 use hub_safe::Safe;
@@ -87,6 +88,8 @@ pub struct Setup {
     pub atlas: Atlas,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// Everything that can be found.
+    pub index: Index,
 }
 
 /// What the work for all accounts has in common.
@@ -100,6 +103,7 @@ pub struct Shared {
     files: Files,
     atlas: Atlas,
     plugins: Plugins,
+    index: Index,
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
@@ -164,6 +168,7 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             plugins: setup.plugins,
+            index: setup.index,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),

@@ -32,7 +32,7 @@ use std::{
 use hub_home::{Home, HomeError};
 use hub_live::{Live, To};
 use hub_protocol::{
-    house::{ChangeDevice, Command, Device},
+    house::{ChangeDevice, Command, Device, HOUSE},
     plugins::{
         About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
         PluginState, Plugins as List, SettingKind, Step,
@@ -52,6 +52,28 @@ use program::{Log, Outcome, SharedSecrets, Task, World};
 pub use routes::router;
 use store::{Row, Store};
 use tables::Tables;
+
+/// What nobody looks for, and what changes with every click on a lamp.
+const NOT_FOUND: &[&str] = &[
+    "key",
+    "state",
+    "is_on",
+    "level",
+    "value",
+    "unit",
+    "target",
+    "mode",
+    "details",
+    "can",
+    "careful",
+    "reachable",
+    "minor",
+    "hidden",
+    "changed_at",
+    "their_name",
+    "their_room",
+    "missing_since",
+];
 
 /// How to write a plugin, for the AI.
 pub const GUIDE: &str = include_str!("guide.md");
@@ -135,6 +157,7 @@ impl Plugins {
     pub async fn open(pool: PgPool, safe: Safe, home: Home, live: Live, only_public: bool) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         tables::furnish_house(&home, &mut *home.connection().await?).await?;
+        home.leave_out_of_search(&[(HOUSE, NOT_FOUND)]).await?;
         let mut built_in = BTreeMap::new();
         for (key, code) in BUILT_IN {
             let manifest = program::read((*code).to_owned(), only_public).await;

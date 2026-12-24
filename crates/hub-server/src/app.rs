@@ -16,6 +16,7 @@ use hub_crypto::password::PasswordServer;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
+use hub_index::Index;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::Papers;
@@ -59,6 +60,7 @@ pub struct App {
     pub live: Live,
     pub map: place::Map,
     pub atlas: Atlas,
+    pub index: Index,
     pub weather: WeatherService,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
@@ -129,6 +131,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_homes::router())
         .merge(hub_backup::router())
         .merge(hub_apps::router())
+        .merge(hub_index::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest(

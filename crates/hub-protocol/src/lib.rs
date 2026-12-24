@@ -25,6 +25,7 @@ mod place;
 pub mod plugins;
 mod problem;
 pub mod screens;
+pub mod search;
 pub mod sources;
 mod storage;
 pub mod weather;

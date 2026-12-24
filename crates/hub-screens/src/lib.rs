@@ -101,7 +101,10 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
     sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
-    home.announce_new_tables(&mut connection).await
+    home.announce_new_tables(&mut connection).await?;
+    drop(connection);
+    // The apps list them all, and what is shown on them has tables of its own.
+    home.leave_out_of_search(&[("screens", &["*"])]).await
 }
 
 /// A screen that is there from the first day.

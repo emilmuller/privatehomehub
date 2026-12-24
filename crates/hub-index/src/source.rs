@@ -1,0 +1,80 @@
+use futures::future::BoxFuture;
+use hub_search::Thing;
+use uuid::Uuid;
+
+/// The people who may see something. Everything that can be found belongs to exactly one of these, and each has a shelf of
+/// its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Audience {
+    /// Everybody who lives here.
+    Home,
+    /// One account, or those who are in a chat together with the AI: the id under which `hub_postgres::AccountDatabases`
+    /// keeps their databases.
+    Own(Uuid),
+}
+
+/// What stands on the shelf of one account is private, unless its source gives it this label. It says that the person does
+/// not mind when others hear of it, such as a memory that has nothing private in it.
+pub const OPEN: &str = "open";
+/// The index gives this label to everything else there.
+pub(crate) const PRIVATE: &str = "private";
+
+/// A part of the hub that has something to find.
+///
+/// It says what there is and reads it out. Whenever something is new, different or gone, it calls [`Index::changed`].
+/// Everything else is the job of the index: words, meanings, order, and showing nothing that is not there any more.
+///
+/// What the family keeps in `home`, and people in their private database, needs no source. It is found by itself.
+///
+/// [`Index::changed`]: crate::Index::changed
+pub trait Source: Send + Sync {
+    /// Part of what a thing is called, so it never changes. Lowercase letters.
+    fn name(&self) -> &'static str;
+
+    /// Kinds of entities in the home databases that this source tells about, so that they are not found twice.
+    fn kinds(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Everything that these people may see, the most important or newest first, each with a number that is another one
+    /// whenever something about it is different. It is asked for when the hub starts, and has to be quick.
+    fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>>;
+
+    /// These things as they are now. Whatever is missing in the answer is gone, for these people at least.
+    fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>>;
+
+    /// Which of these are still there for these people. It is asked before anything is shown, whatever the index thinks.
+    fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+
+    /// What says something about these, such as their name, and is out of date when they change. Nothing if the source calls
+    /// [`Index::changed`](crate::Index::changed) for them anyway.
+    fn mention<'a>(&'a self, _audience: Audience, _ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Things that fit in a way that has nothing to do with words, such as photos that show it, and how well from 0 to 1.
+    /// The number has to mean the same for every question, because what is not good enough is left out.
+    fn look_for<'a>(&'a self, _audience: Audience, _text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+/// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.
+pub fn version_of(thing: &Thing) -> u64 {
+    let mut hash = blake3::Hasher::new();
+    let mut add = |text: &str| {
+        hash.update(&text.len().to_le_bytes());
+        hash.update(text.as_bytes());
+    };
+    add(&thing.kind);
+    add(&thing.title);
+    add(&thing.within);
+    add(&thing.at.map(|at| at.to_string()).unwrap_or_default());
+    thing.labels.iter().for_each(|label| add(label));
+    for part in &thing.parts {
+        add(part.name.as_deref().unwrap_or_default());
+        add(&part.page.unwrap_or_default().to_string());
+        add(&part.text);
+    }
+    hash.finalize().as_bytes().first_chunk().map_or(0, |first| u64::from_le_bytes(*first))
+}

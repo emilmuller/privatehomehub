@@ -188,8 +188,20 @@ pub async fn overview(family: Home, own: Own, providers: Providers, mut request:
 
 /// Puts the tables of the calendar into a database. Whoever opens a database does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
-    Store::open(home, audience).await.map(drop)
+    Store::open(home.clone(), audience).await?;
+    Ok(home.leave_out_of_search(NOT_FOUND).await?)
 }
+
+/// What nobody looks for, or what only this program understands.
+const NOT_FOUND: &[(&str, &[&str])] = &[
+    ("calendars", &["color", "icon", "content", "version"]),
+    ("events", &["color", "icon", "repeat", "skipped", "busy", "status", "reminders", "uid", "file", "version"]),
+    ("followed_calendars", &["*"]),
+    ("imported_events", &["*"]),
+    ("offered_calendars", &["*"]),
+    ("connected_calendars", &["*"]),
+    ("connected_events", &["*"]),
+];
 
 impl Calendars {
     pub fn new(

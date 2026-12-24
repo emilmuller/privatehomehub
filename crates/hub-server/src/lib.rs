@@ -35,6 +35,7 @@ use hub_chat_ai::ChatAi;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
+use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
@@ -93,6 +94,7 @@ pub struct Hub {
     paper_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     plugins: Plugins,
+    index_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
     away: Away,
@@ -186,6 +188,7 @@ impl Hub {
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
+        let index = Index::new(data.join("index"));
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: safe.clone(),
@@ -200,6 +203,7 @@ impl Hub {
             files: files.clone(),
             atlas: atlas.clone(),
             plugins: plugins.clone(),
+            index: index.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
@@ -256,6 +260,8 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
+        // Last, because it leaves out what the others tell about.
+        index.add_homes(databases.home.clone(), databases.private_homes.clone());
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
             secrets.away()?,
@@ -265,6 +271,7 @@ impl Hub {
             live.clone(),
         );
         let readers = readers(&databases).await?;
+        let audiences = audiences(&databases, &chat_ai).await?;
         if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
             tracing::warn!(%error, "the home begins without the screens every home has");
         }
@@ -291,6 +298,7 @@ impl Hub {
             live: live.clone(),
             map: place::Map::new()?,
             atlas,
+            index: index.clone(),
             weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
@@ -345,6 +353,7 @@ impl Hub {
             paper_work: tokio::spawn(papers.work(readers)),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
+            index_work: tokio::spawn(index.work(audiences, live.clone())),
             homes,
             plugins,
             away,
@@ -387,6 +396,7 @@ impl Hub {
         self.message_work.abort();
         self.paper_work.abort();
         self.source_work.abort();
+        self.index_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
         self.plugins.stop().await;
@@ -421,6 +431,14 @@ async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
         }
     }
     Ok(readers)
+}
+
+/// Everybody who can find something: the family, each account, and each chat that the AI is in.
+async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Vec<hub_index::Audience>> {
+    use hub_index::Audience::{Home, Own};
+    let accounts = databases.vault.owners().await?.into_iter().map(|(user, _)| user);
+    let own = accounts.chain(chat_ai.memories().await).map(Own);
+    Ok(std::iter::once(Home).chain(own).collect())
 }
 
 fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {

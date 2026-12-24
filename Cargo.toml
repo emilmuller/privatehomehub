@@ -66,6 +66,7 @@ hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
 hub-import = { path = "crates/hub-import" }
 hub-import-ui = { path = "crates/hub-import-ui" }
+hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
