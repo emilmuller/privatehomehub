@@ -443,6 +443,7 @@ impl Account {
             id,
             conversation: talk.id,
             call: String::new(),
+            answer: Uuid::nil(),
             folder: computer.folder.clone(),
             name: LOOK_AROUND.into(),
             input: serde_json::json!({}),
