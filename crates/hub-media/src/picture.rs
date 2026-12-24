@@ -76,9 +76,7 @@ pub fn face(picture: &[u8]) -> Result<Vec<u8>> {
     if picture.width() > FACE {
         picture = picture.resize_exact(FACE, FACE, FilterType::Lanczos3);
     }
-    let mut jpeg = Vec::new();
-    picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 90))?;
-    Ok(jpeg)
+    jpeg(&picture, 90)
 }
 
 /// The picture as it was saved, how to turn it, and what its colours mean.
@@ -146,7 +144,8 @@ fn upright(mut picture: DynamicImage, turn: Orientation, colours: Option<&[u8]>)
     picture
 }
 
-fn jpeg(picture: &DynamicImage, quality: u8) -> Result<Vec<u8>> {
+/// The file for a picture that is all there, see [`on_white`].
+pub fn jpeg(picture: &DynamicImage, quality: u8) -> Result<Vec<u8>> {
     let mut jpeg = Vec::new();
     picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, quality))?;
     Ok(jpeg)
@@ -162,7 +161,7 @@ fn to_ordinary_colours(picture: &mut RgbImage, profile: &[u8]) -> Result<(), mox
 }
 
 /// JPEG has no transparency.
-pub(crate) fn on_white(picture: DynamicImage) -> DynamicImage {
+pub fn on_white(picture: DynamicImage) -> DynamicImage {
     if !picture.color().has_alpha() {
         return if picture.color().has_color() { picture.to_rgb8().into() } else { picture.to_luma8().into() };
     }

@@ -4,23 +4,26 @@
 //! for the call itself. The work is done by `hub-calls`, on threads of its own, so a call goes on undisturbed whatever
 //! the app is busy with.
 
+mod backgrounds;
 mod chosen;
 mod devices;
+mod effects;
 mod grid;
+mod mirror;
 mod picture;
 mod quiet;
 mod ringing;
 mod settings;
 mod window;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
 use hub_app::{Account, HubIs, Loaded, Online, StaysOn, follow, stay_on};
 use hub_call_in::{Phone, others};
-use hub_calls::{CallView, Caller, Devices, Ending, Setup, Stage};
+use hub_calls::{CallView, Caller, Devices, Ending, Look, Setup, Stage};
 use hub_client::{
     Chats as Client,
     messenger::{ChatView, MemberView, Reach},
@@ -29,10 +32,12 @@ use hub_client::{
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
+pub use effects::open_effects;
 pub use ringing::GREEN;
 pub use settings::CALL_SETTINGS;
 
-/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then.
+/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then. If it is the path of
+/// a photo, that is what the made-up camera sees.
 const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
 
 /// The calls of whoever is signed in.
@@ -48,6 +53,7 @@ pub struct Calls {
     window: Option<AnyWindowHandle>,
     is_opening: bool,
     devices: Devices,
+    look: Look,
     /// How the last call that began here ended.
     ending: Option<Ending>,
     /// The computer does not go to sleep in the middle of a call.
@@ -80,8 +86,9 @@ fn news(caller: &Caller, ended: UnboundedReceiver<Ending>) -> impl Stream<Item =
 impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
     pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
-        let pretend = std::env::var_os(PRETEND).is_some();
-        let setup = Setup { pretend, devices: chosen::load(), ..Setup::default() };
+        let pretend = std::env::var_os(PRETEND).map(PathBuf::from);
+        let pretend_view = pretend.clone().filter(|view| view.is_file());
+        let setup = Setup { pretend: pretend.is_some(), pretend_view, devices: chosen::devices(), ..Setup::default() };
         let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
         let calls = phone
             .inspect_err(|error| tracing::error!(%error, "there can be no calls"))
@@ -92,6 +99,8 @@ impl Calls {
     }
 
     fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
+        let look = chosen::look();
+        phone.caller.use_look(look.clone());
         let mut news = follow(cx, news(&phone.caller, ended));
         cx.spawn(async move |this, cx| {
             while let Some(news) = news.recv().await {
@@ -132,7 +141,8 @@ impl Calls {
             seen: Vec::new(),
             window: None,
             is_opening: false,
-            devices: chosen::load(),
+            devices: chosen::devices(),
+            look,
             ending: None,
             stays_on: None,
             going: Loaded::Loading,
@@ -213,8 +223,16 @@ impl Calls {
     fn use_devices(&mut self, change: impl FnOnce(&mut Devices), cx: &mut Context<Self>) {
         change(&mut self.devices);
         cx.notify();
-        chosen::save(&self.devices);
+        chosen::save_devices(&self.devices);
         self.caller.use_devices(self.devices.clone());
+    }
+
+    /// Others see it with the next picture.
+    fn change_look(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
+        change(&mut self.look);
+        chosen::save_look(&self.look);
+        self.caller.use_look(self.look.clone());
+        cx.notify();
     }
 
     fn chat(&self, id: Uuid) -> Option<Arc<ChatView>> {
