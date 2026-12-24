@@ -11,10 +11,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight, Global,
     MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px,
-    size,
+    relative, size,
 };
 
-use crate::{ActiveStyle, Icon, Platform, Sign, StyledText, logo, window::window_buttons};
+use crate::{
+    ActiveStyle, Icon, Platform, Sign, StyledText,
+    drawer::{self, list_folds},
+    logo,
+    window::window_buttons,
+};
 
 /// What a window has around its page.
 #[derive(Default, Clone, Copy)]
@@ -164,7 +169,7 @@ impl Toolbar {
 
     /// Quieter words after the title.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some(detail.into()).filter(|detail: &SharedString| !detail.is_empty());
         self
     }
 
@@ -198,12 +203,14 @@ impl RenderOnce for Toolbar {
         let style = cx.style();
         let c = &style.colors;
         let active = window.is_window_active();
-        let edge = if self.inner { px(16.) } else { edge(window, cx) };
+        // Its list is behind a button then, and nothing is left of it.
+        let folds = self.inner && list_folds(window, cx);
+        let inner = self.inner && !folds;
+        let edge = if inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
-        let room = page_width(window, cx) - px(if self.inner { LIST } else { 0. });
+        let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
         let is_stacked = self.detail.is_some() && room < px(ROOM_FOR_ONE_LINE);
-        let menu =
-            window_menu_button(window, cx).filter(|_| at_top && !self.inner && around(window, cx).rail <= px(0.));
+        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= px(0.));
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
@@ -228,6 +235,7 @@ impl RenderOnce for Toolbar {
                     .pr(px(8.))
                     .children(menu)
                     .children(sign)
+                    .children(folds.then(drawer::button))
                     .children(self.lead)
                     .child(
                         div()
@@ -265,6 +273,18 @@ impl RenderOnce for Toolbar {
             )
             .when(at_top && style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
     }
+}
+
+/// Makes a row of a list into one that leads somewhere. Where somebody is looks the same in every list.
+pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    let side = relative(0.27);
+    let mark = || div().absolute().left_0().top(side).bottom(side).w(px(3.)).rounded_full().bg(c.accent);
+    row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
+        true => this.bg(c.subtle_pressed).child(mark()),
+        false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+    })
 }
 
 /// A place to go in the list beside a page. `count` says how much is there.
@@ -305,15 +325,12 @@ pub fn side_item_with(
         .gap(px(9.))
         .h(px(30.))
         .px(px(10.))
-        .rounded(style.metrics.control_radius)
         .text_body(&style)
         .map(|this| match is_here {
-            true => this.bg(c.subtle_pressed).font_weight(FontWeight::MEDIUM),
-            false => this.text_color(c.text_secondary).hover(|this| this.bg(c.subtle_hover)),
+            true => this.font_weight(FontWeight::MEDIUM),
+            false => this.text_color(c.text_secondary),
         })
-        .when(is_here, |this| {
-            this.child(div().absolute().left_0().top(px(8.)).bottom(px(8.)).w(px(3.)).rounded_full().bg(c.accent))
-        })
+        .map(|this| to_go_to(this, is_here, cx))
         .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))

@@ -7,7 +7,7 @@ use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
 /// Words with one space between them.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Folded {
+pub struct Folded {
     pub text: String,
     /// Where each byte of it was in the original.
     at: Vec<usize>,
@@ -86,7 +86,7 @@ impl Folded {
 }
 
 /// Every three letters that stand next to each other in a word.
-pub(crate) fn grams(folded: &str) -> Vec<i32> {
+pub fn grams(folded: &str) -> Vec<i32> {
     let mut all = BTreeSet::new();
     for word in folded.split(' ') {
         let letters: Vec<char> = word.chars().collect();

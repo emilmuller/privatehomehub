@@ -1,0 +1,143 @@
+//! Finds things by their words and by what they mean.
+//!
+//! What the same people may see stands on one [`Shelf`]: a folder of its own, with words, meanings and numbers about how
+//! rare a word is that come from nothing else. So whoever searches can only open the shelves they may see, and there is
+//! nothing to filter afterwards, which is where other searches give away what they hide: even how a hit is ranked would
+//! tell which words are in somebody else's letters.
+//!
+//! - **Words** are found with BM25, whole and in groups of four letters. The groups find a word inside of a longer one,
+//!   other forms of it and small mistakes, in every language that is written with letters.
+//! - **Meanings** come from a [`Model`], which the caller brings along. New things are found by their words at once, and
+//!   by their meaning as soon as the model has read them.
+//! - [`search`] puts both together, on a scale that is the same for every shelf and every question, so that weak hits can
+//!   be left out instead of filling the list.
+//!
+//! It knows nothing about people, the hub or where things come from, so an app can use it for what only its device can
+//! read.
+
+mod common;
+mod fold;
+mod meanings;
+mod pieces;
+mod rank;
+mod shelf;
+mod shown;
+mod words;
+
+use std::{borrow::Cow, ops::Range};
+
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+pub use fold::{Folded, grams};
+pub use meanings::Model;
+pub use rank::{Weights, search, search_with};
+pub use shelf::Shelf;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SearchError {
+    #[error("the index cannot be used: {0}")]
+    Words(#[from] tantivy::TantivyError),
+    #[error("the index cannot be read or written: {0}")]
+    Book(#[from] redb::Error),
+    #[error("a file of the index cannot be used: {0}")]
+    File(#[from] std::io::Error),
+    #[error("the model for meanings does not work: {0}")]
+    Model(String),
+}
+
+pub type Result<T, E = SearchError> = std::result::Result<T, E>;
+
+/// Which thing it is, for whoever put it there.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Key {
+    /// The part of the hub that it comes from, such as `calendar`.
+    pub source: Cow<'static, str>,
+    pub id: Uuid,
+}
+
+impl Key {
+    pub fn new(source: impl Into<Cow<'static, str>>, id: Uuid) -> Self {
+        Self { source: source.into(), id }
+    }
+
+    /// The source cannot have a slash in its name.
+    fn to_text(&self) -> String {
+        format!("{}/{}", self.source, self.id)
+    }
+
+    fn from_text(text: &str) -> Option<Self> {
+        let (source, id) = text.split_once('/')?;
+        Some(Self::new(source.to_owned(), id.parse().ok()?))
+    }
+}
+
+/// Something that can be found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Thing {
+    pub key: Key,
+    /// Another number whenever something about it is different.
+    pub version: u64,
+    /// Such as `event` or `mail`.
+    pub kind: Cow<'static, str>,
+    pub title: String,
+    /// In a few words, where it belongs and what goes for all of it, such as the name of the calendar or who wrote it.
+    pub within: String,
+    /// What is in it, in the order in which people read it.
+    pub parts: Vec<Part>,
+    /// When it happened or will happen.
+    pub at: Option<Timestamp>,
+}
+
+/// A page, a comment, or simply the text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part {
+    /// What this part is called, or who wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Which page it is, counted from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    pub text: String,
+}
+
+impl From<String> for Part {
+    fn from(text: String) -> Self {
+        Self { text, ..Self::default() }
+    }
+}
+
+/// What somebody looks for.
+#[derive(Debug, Clone, Default)]
+pub struct Question<'a> {
+    pub text: &'a str,
+    /// Only these kinds. All of them if there are none.
+    pub kinds: &'a [&'a str],
+    pub from: Option<Timestamp>,
+    pub until: Option<Timestamp>,
+    pub most: usize,
+    /// The last word may not be complete, because somebody is still typing.
+    pub is_typing: bool,
+}
+
+/// Something that was found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    /// Which of the shelves it stands on.
+    pub shelf: usize,
+    pub key: Key,
+    pub kind: String,
+    pub title: String,
+    pub within: String,
+    pub at: Option<Timestamp>,
+    /// The part that fits best, with the text cut to what is around the words.
+    pub part: Part,
+    /// Where the words of the question are in the text of the part.
+    pub marks: Vec<Range<usize>>,
+    /// From 0 to 1. The same number is about as good for every question.
+    pub score: f32,
+    /// How much of the question is there as words, and how close the meaning is.
+    pub words: f32,
+    pub meaning: f32,
+}

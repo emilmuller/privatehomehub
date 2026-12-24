@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use hub_places::Atlas;
+use hub_search::Folded;
 use uuid::Uuid;
 
-use crate::{Files, Result, facts::full_name, fold::Folded};
+use crate::{Files, Result, facts::full_name};
 
 /// So many photos get the name of their place at once.
 const BATCH: i64 = 5000;

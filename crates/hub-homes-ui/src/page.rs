@@ -164,7 +164,7 @@ impl HomesPage {
             .relative()
             .w_full()
             .h(px(HEIGHT))
-            .rounded(px(16.))
+            .rounded(cx.style().metrics.card_radius)
             .overflow_hidden()
             // What it begins with, until it is painted.
             .bg(gpui_kit::linear_gradient(
@@ -346,9 +346,9 @@ impl Render for HomesPage {
             } else {
                 Button::new("accept", "Use an invitation").kind(Kind::Subtle)
             };
-            toolbar = toolbar
-                .right(accept.on_click(cx.listener(Self::accept)))
-                .right(Button::new("invite", "Invite a home").icon(Icon::Add).on_click(cx.listener(Self::invite)));
+            toolbar = toolbar.right(accept.on_click(cx.listener(Self::accept))).right(
+                Button::new("invite", "Invite a home").icon(Icon::Add).primary().on_click(cx.listener(Self::invite)),
+            );
         }
         let body = match &self.homes {
             Loaded::Ready(homes) => self.body(homes, is_owner, cx),
