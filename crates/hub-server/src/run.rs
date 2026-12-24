@@ -60,7 +60,7 @@ pub async fn run(config: &Config, started: impl FnOnce(&Hub)) -> anyhow::Result<
     hub.stop().await?;
     if end == End::Update {
         // If this fails, the keeper finds nothing new and starts this version again.
-        if let Err(error) = tokio::task::spawn_blocking(move || updates.hand_over()).await? {
+        if let Err(error) = updates.hand_over() {
             tracing::error!("The update did not begin: {error:#}");
         }
     }

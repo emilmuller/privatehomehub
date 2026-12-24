@@ -33,6 +33,9 @@ pub enum Source {
     Folder(PathBuf),
 }
 
+/// The app under the name that people download it by. It puts itself in place when they open it.
+const SETUP_FILE: &str = "PrivateHomeHubSetup.exe";
+
 impl FromStr for Source {
     type Err = Error;
 
@@ -52,6 +55,15 @@ impl FromStr for Source {
 }
 
 impl Source {
+    /// Where people get the app who do not have it yet. Nothing if that is not a place that others can go to.
+    pub fn app(&self) -> Option<Url> {
+        match self {
+            Self::GitHub(url) => at(url, &format!("releases/latest/download/{SETUP_FILE}")).ok(),
+            Self::Web(url) => at(url, SETUP_FILE).ok(),
+            Self::Folder(_) => None,
+        }
+    }
+
     /// The newest release, still sealed.
     pub async fn newest(&self) -> Result<Sealed> {
         self.sealed(None).await
@@ -170,6 +182,11 @@ mod tests {
         assert!(matches!(source("https://example.com/hub"), Source::Web(url) if url.path() == "/hub/"));
         assert!(matches!(source("/media/stick"), Source::Folder(_)));
         assert!(matches!(source(r"C:\releases"), Source::Folder(_)));
+        let app = |place: &str| source(place).app().map(String::from);
+        let there = "https://github.com/emilmuller/privatehomehub/releases/latest/download/PrivateHomeHubSetup.exe";
+        assert_eq!(app("https://github.com/emilmuller/privatehomehub").as_deref(), Some(there));
+        assert_eq!(app("https://example.com/hub").as_deref(), Some("https://example.com/hub/PrivateHomeHubSetup.exe"));
+        assert_eq!(app("/media/stick"), None);
     }
 
     #[tokio::test]

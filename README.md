@@ -57,6 +57,12 @@ Add `--friends` for a second home on the same computer that is connected with it
 
 A feature that wants something to show adds a module to `crates/hub-test-home`.
 
+## Make things
+
+In the **Workshop**, the assistant works in a folder on your own computer. Say what you want, such as a page for a birthday, a game for the kids or a program that sorts your invoices, and it writes the files, tries them out and shows the result beside the conversation, where you can use it at once. It works in projects that you have already, too, also in large ones: it finds its way around, keeps to the rules in an `AGENTS.md`, runs the tests and leaves them passing.
+
+You decide for each folder how freely it may work, from only looking to doing everything by itself. Every change can be seen and undone. The thinking happens on the hub, so it goes on while you are elsewhere in the app, and nothing is sent to anybody but the AI that your home has chosen.
+
 ## Use the apps you already like
 
 Open **Settings**, then **Connected apps**, in Private Home Hub, make a password for a program such as Thunderbird, and enter it there with the address you are shown. Calendar programs that speak CalDAV can also add and change events, if you let them. Each app may only do what you allow, and you can disconnect it at any time.

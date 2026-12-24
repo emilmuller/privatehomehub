@@ -27,7 +27,7 @@ use hub_chat_ui::{
 };
 use hub_client::{
     Source,
-    messenger::{Body, ChatKind, ChatView, Content, Delivery, Message, Quote},
+    messenger::{Body, ChatKind, ChatView, Content, Delivery, Kept, Message, Quote},
     protocol::ai::ChatAnswer,
 };
 use hub_map_ui::MapView;
@@ -532,12 +532,13 @@ impl Conversation {
         let is_direct = self.chat.as_ref().is_some_and(|chat| chat.kind == ChatKind::Direct && !chat.has_ai());
         let group = SharedString::from(format!("said-{id}"));
 
-        let reactions = match &message.body {
-            Body::Text { reactions, .. } => reactions.as_slice(),
-            _ => &[],
+        let (reactions, kept) = match &message.body {
+            Body::Text { reactions, kept, .. } => (reactions.as_slice(), kept.as_slice()),
+            _ => (&[][..], &[][..]),
         };
         let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
         let has_reactions = reactions.is_some();
+        let kept: Vec<_> = kept.iter().map(|kept| self.kept(kept, cx)).collect();
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
 
@@ -601,6 +602,7 @@ impl Conversation {
             .children(name)
             .child(line)
             .children(reactions)
+            .children(kept)
             .children(note);
         let front = (!message.is_mine && !is_direct).then(|| {
             // Next to the last bubble, not next to the time under it.
@@ -850,6 +852,38 @@ impl Conversation {
             .mt(px(-7.))
             .px(px(10.))
             .children(pills.collect::<Vec<_>>())
+            .into_any_element()
+    }
+
+    /// What the AI made a memo of. Whoever is in the chat can take it back.
+    fn kept(&self, kept: &Kept, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let (id, memo) = (number(kept.memo), kept.memo);
+        let group = SharedString::from(format!("kept-{id}"));
+        let can_change = !self.is_gone() && self.chat.as_ref().is_some_and(|chat| chat.has_ai());
+        let forget = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
+            if let Some(chat) = &this.chat {
+                this.chats.read(cx).say(chat.id, Content::Forget { memo });
+            }
+        });
+        div()
+            .group(group.clone())
+            .max_w(px(bubble::WIDEST))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .pl(px(9.))
+            .pt(px(4.))
+            .text_caption(&style)
+            .text_color(c.text_tertiary)
+            .child(Icon::Named("bookmark").size(px(13.)).text_color(c.accent_text))
+            .child(div().min_w_0().line_clamp(2).child(kept.text.clone()))
+            .when(can_change, |this| {
+                let button = Button::icon_only(("forget", id), Icon::Close, "Don't keep this").small().on_click(forget);
+                this.child(div().flex_none().opacity(0.).group_hover(group, |this| this.opacity(1.)).child(button))
+            })
+            .rise(("kept", id), 0)
             .into_any_element()
     }
 

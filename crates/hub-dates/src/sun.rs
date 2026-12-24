@@ -60,7 +60,7 @@ fn half_day(latitude: f64, declination: f64) -> Result<f64, SunDay> {
 }
 
 /// How far north the sun stands, in radians, and how many seconds it runs ahead of a clock.
-fn sun(moment: f64) -> (f64, f64) {
+pub(crate) fn sun(moment: f64) -> (f64, f64) {
     let t = (moment - J2000) / DAY / 36_525.0;
     let mean_longitude = (280.466_46 + t * (36_000.769_83 + t * 0.000_303_2)).rem_euclid(360.0).to_radians();
     let anomaly = (357.529_11 + t * (35_999.050_29 - 0.000_153_7 * t)).to_radians();

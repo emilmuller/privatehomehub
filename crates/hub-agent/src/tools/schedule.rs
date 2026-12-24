@@ -140,7 +140,8 @@ pub struct CreateInput {
     /// A few words for the person's list of schedules.
     title: String,
     /// What to do when the time has come, written for somebody who does not know this conversation: the goal, where
-    /// the data is, and when the person should be notified.
+    /// the data is, and when the person should be notified. Say what matters about the words and leave them open, because an
+    /// example is copied every time.
     instructions: String,
     time: Time,
     /// Only wakes you when this has changed. Costs nothing while nothing happens, so prefer it for anything the

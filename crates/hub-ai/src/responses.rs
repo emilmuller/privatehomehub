@@ -4,8 +4,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 
 use crate::{
-    Content, Error, Message, Model, Original, Part, Piece, Protocol, Reply, Request, Result, Stop, ToolCall, Usage,
-    http,
+    Content, Error, Message, Model, Original, Part, Picture, Piece, Protocol, Reply, Request, Result, Stop, ToolCall,
+    Usage, http,
     http::Http,
     types::{parse_input, plain_schema},
 };
@@ -146,13 +146,17 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
     body
 }
 
+fn picture(Picture { media_type, data }: &Picture) -> Value {
+    json!({ "type": "input_image", "detail": "auto", "image_url": format!("data:{media_type};base64,{data}") })
+}
+
 fn items(model: &Model, message: &Message) -> Vec<Value> {
     match message {
         Message::User { content } => {
             let content = content.iter().map(|content| match content {
                 Content::Text { text } => json!({ "type": "input_text", "text": text }),
                 Content::Image { media_type, data } => {
-                    json!({ "type": "input_image", "detail": "auto", "image_url": format!("data:{media_type};base64,{data}") })
+                    picture(&Picture { media_type: media_type.clone(), data: data.clone() })
                 }
             });
             vec![json!({ "type": "message", "role": "user", "content": content.collect::<Vec<_>>() })]
@@ -177,7 +181,13 @@ fn items(model: &Model, message: &Message) -> Vec<Value> {
                 items
             }
         },
-        Message::Tool { call_id, output, .. } => {
+        Message::Tool { call_id, output, pictures, .. } => {
+            let output = if pictures.is_empty() {
+                json!(output)
+            } else {
+                let text = json!({ "type": "input_text", "text": output });
+                std::iter::once(text).chain(pictures.iter().map(picture)).collect()
+            };
             vec![json!({ "type": "function_call_output", "call_id": call_id, "output": output })]
         }
     }

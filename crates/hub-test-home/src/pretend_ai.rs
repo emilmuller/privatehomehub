@@ -22,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{day, ideas, letters, mail};
+use crate::{day, ideas, letters, mail, workshop};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -249,7 +249,9 @@ fn text(message: &Value) -> String {
 fn decide(messages: &[Value]) -> Say {
     let is_person = |message: &&Value| {
         let text = text(message);
-        message["role"] == "user" && !text.starts_with("[For you to know") && !text.contains("The helper “")
+        let is_from_hub =
+            ["[For you to know", "[The pictures from the results"].iter().any(|start| text.starts_with(start));
+        message["role"] == "user" && !is_from_hub && !text.contains("The helper “")
     };
     let question = messages.iter().rfind(is_person).map(text).unwrap_or_default().to_lowercase();
     // How often the model has already been asked since the person wrote.
@@ -269,6 +271,16 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
     }
+    if is_told("their home hub keeps what they will want to know again") {
+        // The hub puts a number in front of every message.
+        let said = question.lines().find(|line| line.contains("strawberries"));
+        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
+        let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
+        return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("a sentence that somebody wants to keep of them for years") {
+        return Say { text: "yes", ..Say::default() };
+    }
     if is_told("You sort what is on a family's calendar") {
         return Say { made: day::natures(&question), ..Say::default() };
     }
@@ -287,6 +299,9 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
     }
+    if about("nobody is waiting for you now") {
+        return Say { text: "Everything is in its place already.", ..Say::default() };
+    }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
     }
@@ -300,6 +315,7 @@ fn decide(messages: &[Value]) -> Say {
         let text = match () {
             () if about("can you do") => "What the AI can do",
             () if about("this weekend") => "Ideas for the weekend",
+            () if about("birthday page") || about("pocket money") => workshop::title(&question),
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "A shopping list for everybody",
             () if about("pack") => "What to pack",
@@ -316,6 +332,11 @@ fn decide(messages: &[Value]) -> Say {
             () => "A little chat",
         };
         return Say { text, ..Say::default() };
+    }
+    if is_told("in one folder on their own computer")
+        && let Some(say) = workshop::turn(&question, turn)
+    {
+        return say;
     }
     if about("shopping") {
         return shopping().turn(turn);

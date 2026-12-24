@@ -15,14 +15,15 @@ use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, Session,
     messenger::{
-        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Event, Heard, MemberRole, Position, Sharing, Text, View,
-        Wish,
+        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Event, Heard, Kept, MemberRole, Position, Sharing, Text,
+        View, Wish,
     },
     protocol::{
         Bytes, HubLink, ProblemCode,
         ai::*,
         chats::{Chat, JoinCall, NewPosition, NewSignal, SealedPosition, SealedSignal},
         screens::Touch,
+        wiki::WikiOf,
     },
 };
 use uuid::Uuid;
@@ -480,6 +481,129 @@ async fn the_ai_is_a_member_like_any_other() {
     assert_eq!(answers.iter().filter(|text| text.contains("Friday")).count(), 1);
     assert!(asked("Thank you") > 0);
     drop((emil, anna, leo));
+    hub.running.stop().await.unwrap();
+}
+
+/// What the AI kept of the messages in this chat, as this person sees it.
+fn kept(view: &View, chat: Uuid) -> Vec<(Uuid, Kept)> {
+    let messages = view.chat(chat).into_iter().flat_map(|chat| chat.messages.iter());
+    let kept = messages.filter_map(|message| match &message.body {
+        Body::Text { kept, .. } => Some(kept.iter().map(|kept| (message.id, kept.clone())).collect::<Vec<_>>()),
+        _ => None,
+    });
+    kept.flatten().collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let seen = model(&emil, |last| match () {
+        () if last.contains("Should the AI speak?") => "quiet",
+        () if last.contains("What is worth keeping") && last.contains("flower pot") => {
+            "4: The key is under the flower pot"
+        }
+        () if last.contains("What is worth keeping") && last.contains("The car") => {
+            "3: The car is at Hansen's until Friday"
+        }
+        () if last.contains("What is worth keeping") => {
+            "2: Anna is allergic to nuts\n1: The cat is 99\n1: The cat is a dog"
+        }
+        () if last.contains("The cat is a dog") => "No.",
+        () if last.contains("Do the messages say that?") => "Yes.",
+        () => "[quiet]",
+    })
+    .await;
+    let asked = || seen.lock().unwrap().iter().filter(|seen| seen.contains("What is worth keeping")).count();
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let emil = Person::open(&emil, folder.path()).await;
+    let anna = Person::open(&anna, folder.path()).await;
+    emil.knows(2).await;
+    emil.sees("the AI", |view| {
+        view.contacts.iter().any(|contact| contact.is_ai() && contact.identity.is_some()).then_some(())
+    })
+    .await;
+    let chat = emil.chats.start(ChatKind::Direct, "", "", &[anna.address], true).unwrap();
+    let says = async |who: &Person, text: &str| {
+        let message = who.chats.say(chat, text).unwrap();
+        emil.sees("that the AI listened", |view| {
+            let number = view.chat(chat)?.messages.iter().find(|other| other.id == message)?.number?;
+            let ai = view.chat(chat)?.members.iter().find(|member| member.role == MemberRole::Ai)?.read;
+            (ai >= number).then_some(())
+        })
+        .await;
+        // It writes it down a moment after it has read it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        message
+    };
+    let memos = async |who: &Session, of| {
+        let memos = who.wiki_memos(of, 0).await.unwrap().into_iter();
+        memos.map(|memo| (memo.text, memo.by.unwrap_or_default(), memo.private)).collect::<Vec<_>>()
+    };
+    let sees_kept = async |text: Option<&str>| {
+        for person in [&emil, &anna] {
+            person
+                .sees(&format!("{text:?} kept"), |view| {
+                    let kept = kept(view, chat);
+                    (kept.first().map(|(_, kept)| kept.text.as_str()) == text && kept.len() <= 1).then_some(())
+                })
+                .await;
+        }
+    };
+
+    // Both see what is kept, and it is in the wiki of either of them, but in nobody else's.
+    says(&emil, "The cat slept on my keyboard").await;
+    let nuts = says(&anna, "I am allergic to nuts, by the way").await;
+    hub.running.chat_ai().look_over(chat).await.unwrap();
+    sees_kept(Some("Anna is allergic to nuts")).await;
+    let shown = kept(&emil.chats.view().borrow(), chat);
+    assert_eq!(shown[0].0, nuts);
+    let of_both = [("Anna is allergic to nuts".to_owned(), "Anna".to_owned(), true)];
+    assert_eq!(memos(&emil.session, WikiOf::Mine).await, of_both);
+    assert_eq!(memos(&anna.session, WikiOf::Mine).await, of_both);
+    assert_eq!(memos(&leo, WikiOf::Mine).await, []);
+    assert_eq!(memos(&leo, WikiOf::Home).await, []);
+    // Everything is looked at once.
+    assert_eq!(asked(), 1);
+    hub.running.chat_ai().look_over(chat).await.unwrap();
+    assert_eq!(asked(), 1);
+
+    // Nobody else can make it look as if the AI had kept something, and everybody can take back what it did.
+    let lie = Content::Kept { message: nuts, memo: Uuid::now_v7(), text: "Anna owes Emil money".into() };
+    emil.chats.say(chat, lie).unwrap();
+    emil.chats.say(chat, Content::Forget { memo: shown[0].1.memo }).unwrap();
+    sees_kept(None).await;
+    let is_gone = async || {
+        for _ in 0..100 {
+            if memos(&emil.session, WikiOf::Mine).await.is_empty()
+                && memos(&anna.session, WikiOf::Mine).await.is_empty()
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("it is still there: {:?}", memos(&anna.session, WikiOf::Mine).await);
+    };
+    is_gone().await;
+
+    // It goes when the message says something else, and when the message goes.
+    let car = says(&emil, "The car is at Hansen's until Friday").await;
+    hub.running.chat_ai().look_over(chat).await.unwrap();
+    sees_kept(Some("The car is at Hansen's until Friday")).await;
+    emil.chats.say(chat, Content::Edit { message: car, text: "The boat is at Hansen's".into() }).unwrap();
+    sees_kept(None).await;
+    is_gone().await;
+    let key = says(&emil, "The key is under the flower pot").await;
+    hub.running.chat_ai().look_over(chat).await.unwrap();
+    sees_kept(Some("The key is under the flower pot")).await;
+    emil.chats.say(chat, Content::TakeBack { message: key }).unwrap();
+    is_gone().await;
+    assert!(emil.chats.view().borrow().unread() == 0);
+
+    drop((emil, anna));
     hub.running.stop().await.unwrap();
 }
 

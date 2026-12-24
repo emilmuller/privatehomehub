@@ -1,18 +1,19 @@
-//! A browser without a window, for the hub's AI.
+//! A browser without a window, for the AI.
 //!
 //! It uses a browser that is installed already, such as Chrome or Edge, and gives every conversation a clean one that
 //! forgets everything afterwards. The AI reads a page as text in which everything that can be used has a number, and
 //! uses it with a real pointer and real keys.
 //!
 //! - [`Browsers`] starts and stops the program.
-//! - [`Tab`] is what one conversation looks at.
-//! - `gate` keeps it away from devices at home.
+//! - [`Tab`] is what one conversation looks at, and [`View`] shows it to people while it is used.
+//! - `gate` decides how far its pages may reach, which is never to other devices at home.
 //! - `page.js` reads pages.
 
 mod cdp;
 mod gate;
 mod program;
 mod tab;
+mod view;
 
 use std::{
     collections::HashMap,
@@ -25,17 +26,18 @@ use serde_json::json;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+pub use gate::{Internet, Reach, is_this_computer};
+pub use hub_protocol::ai::page::{Step, Way};
 use program::Program;
-pub use tab::{Seen, Step, Tab, Way};
+pub use tab::{Seen, Tab};
+pub use view::{Held, Press, Sight, Size, View};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrowserError {
-    #[error(
-        "There is no browser on the computer of the hub. Chrome, Edge, Brave or Chromium has to be installed there"
-    )]
+    #[error("There is no browser on this computer. Chrome, Edge, Brave or Chromium has to be installed")]
     Missing,
     #[error("The browser could not be started: {0}")]
     Start(String),
@@ -66,16 +68,24 @@ struct Inner {
 #[derive(Clone)]
 pub struct Browsers {
     folder: PathBuf,
-    only_public: bool,
+    reach: Reach,
+    scale: f32,
     inner: Arc<Mutex<Inner>>,
 }
 
 impl Browsers {
-    /// `folder` is emptied. `only_public` is only ever false in tests.
-    pub fn new(folder: PathBuf, only_public: bool) -> Self {
+    /// `folder` is emptied. `reach` is how far pages may go as long as nobody decides something else for a [`Tab`].
+    pub fn new(folder: PathBuf, reach: Reach) -> Self {
         // Whatever is there is from a hub that was switched off at a bad moment.
         let _ = std::fs::remove_dir_all(&folder);
-        Self { folder, only_public, inner: Arc::default() }
+        Self { folder, reach, scale: 1., inner: Arc::default() }
+    }
+
+    /// How many pixels of the screen show one of a page, for people who look on. The next browser starts with it.
+    #[must_use]
+    pub fn sharp(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
     }
 
     /// Whether there is a program to browse with.
@@ -96,7 +106,7 @@ impl Browsers {
         let mut inner = self.inner.lock().await;
         if !inner.program.as_mut().is_some_and(Program::is_running) {
             inner.open.clear();
-            inner.program = Some(Program::start(&self.folder, self.only_public).await?);
+            inner.program = Some(Program::start(&self.folder, self.scale).await?);
             tokio::spawn(close_when_idle(Arc::downgrade(&self.inner)));
         }
         if let Some(open) = inner.open.get_mut(&conversation) {
@@ -104,9 +114,20 @@ impl Browsers {
             return Ok(open.tab.clone());
         }
         let connection = inner.program.as_ref().ok_or(BrowserError::Gone)?.connection.clone();
-        let tab = Arc::new(Mutex::new(Tab::open(connection).await?));
+        let tab = Arc::new(Mutex::new(Tab::open(connection, self.reach.clone()).await?));
         inner.open.insert(conversation, Open { tab: tab.clone(), used: Instant::now() });
         Ok(tab)
+    }
+
+    /// Forgets the page of a conversation, and everything it has left behind.
+    pub async fn close(&self, conversation: Uuid) {
+        let mut inner = self.inner.lock().await;
+        let Some(open) = inner.open.remove(&conversation) else { return };
+        if let Some(program) = &inner.program {
+            let context = open.tab.lock().await.context.clone();
+            let context = json!({ "browserContextId": context });
+            let _ = program.connection.call(None, "Target.disposeBrowserContext", context).await;
+        }
     }
 
     pub async fn stop(&self) {
@@ -124,8 +145,10 @@ async fn close_when_idle(inner: std::sync::Weak<Mutex<Inner>>) {
         let Some(inner) = inner.upgrade() else { return };
         let mut inner = inner.lock().await;
         let Some(connection) = inner.program.as_ref().map(|program| program.connection.clone()) else { return };
-        let old: Vec<Uuid> =
-            inner.open.iter().filter(|(_, open)| open.used.elapsed() > IDLE).map(|(id, _)| *id).collect();
+        // One that cannot be locked is being used right now.
+        let is_needed = |open: &Open| open.tab.try_lock().map_or(true, |tab| tab.is_watched());
+        let is_old = |open: &Open| open.used.elapsed() > IDLE && !is_needed(open);
+        let old: Vec<Uuid> = inner.open.iter().filter(|(_, open)| is_old(open)).map(|(id, _)| *id).collect();
         for id in old {
             if let Some(open) = inner.open.remove(&id) {
                 let context = open.tab.lock().await.context.clone();

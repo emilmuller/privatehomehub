@@ -21,7 +21,9 @@ use uuid::Uuid;
 use crate::{
     account::Account,
     answer::Composer,
-    books::{Body, Books, CallState, Entry, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of},
+    books::{
+        Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
+    },
     context::{self, Seen},
     finds::CONVERSATIONS,
     initiative, show,
@@ -102,7 +104,7 @@ impl Thread {
         let run = match books.run(id).await? {
             Some(run) => run,
             None => {
-                let Some(first) = letters.first() else { return Ok(Next::Rest) };
+                let Some(first) = letters.iter().find(|letter| !letter.quiet) else { return Ok(Next::Rest) };
                 books.start_run(id, first.origin()).await?
             }
         };
@@ -135,7 +137,8 @@ impl Thread {
         let is_searching = is_my_turn && is_searching == Some(true);
         let is_due = |letter: &&Letter| !is_my_turn || letter.interrupts() || !(letter.later || is_searching);
         let now: Vec<_> = letters.iter().filter(is_due).cloned().collect();
-        if !now.is_empty() {
+        // Quiet ones only join when it goes on anyway.
+        if now.iter().any(|letter| is_my_turn || !letter.quiet) {
             return self.open_letters(&talk, &run, now).await;
         }
         if let Some(at) = run.retry_at.0.filter(|at| *at > Timestamp::now()) {
@@ -215,14 +218,16 @@ impl Thread {
         let letters = &letters[replacing.unwrap_or(0)..];
         let ids: Vec<_> = letters.iter().map(|letter| letter.id).collect();
         let last = ids.last().copied();
-        let private = talk.private || letters.iter().any(|letter| letter.private);
+        let (around, setup) = tokio::join!(account.look_around(&talk.shown), context::setup(&account, talk));
+        let setup = setup?;
+        // Files on somebody's own computer are as private as it gets.
+        let private = talk.private || around.is_some() || letters.iter().any(|letter| letter.private);
 
         let mut bodies = Vec::new();
-        let setup = context::setup(&account, talk).await?;
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, talk, private, self.path()).await?);
+        bodies.extend(context::news(&account, talk, private, around.as_ref(), self.path()).await?);
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -294,8 +299,9 @@ impl Thread {
             return self.wait_for_room(talk, run, &DAY).await;
         }
         if talk.private
+            && talk.shown.computer.is_none()
             && !context::knows_private_background(self.path())
-            && let Some(news) = context::news(&account, talk, true, self.path()).await?
+            && let Some(news) = context::news(&account, talk, true, None, self.path()).await?
         {
             self.append(talk, vec![news], async |_| Ok(())).await?;
         }
@@ -538,7 +544,8 @@ impl Thread {
         };
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
-        bodies.extend(context::news(&self.account, talk, talk.private, &[]).await?);
+        let around = self.account.look_around(&talk.shown).await;
+        bodies.extend(context::news(&self.account, talk, talk.private, around.as_ref(), &[]).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -643,7 +650,7 @@ impl Thread {
         let (books, id) = (&account.books, talk.shown.id);
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
-            books.call_done(call.id, "The person stopped this.", true).await?;
+            books.call_done(call.id, "The person stopped this.", true, &Extras::default()).await?;
         }
         self.file_results(talk).await?;
         books.set_run_state(run.id, RunState::Stopped).await?;
@@ -681,6 +688,7 @@ impl Thread {
             name: call.call.name,
             output: call.output,
             failed: call.failed,
+            extras: call.extras,
         });
         self.append(talk, results.collect(), async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
@@ -702,31 +710,48 @@ impl Thread {
         }
         let speaks_up = letters.iter().any(Letter::interrupts);
         let work = Work::new(self.account.clone(), talk.clone(), run.origin());
-        let is_ready = |call: &&StoredCall| match call.state {
-            CallState::New | CallState::Started => true,
-            CallState::Waiting => call.answer.is_some() || speaks_up,
+        if speaks_up && let Some(computer) = &talk.shown.computer {
+            // What takes long there goes on in the background, so that the AI can listen.
+            self.account.emit_to(computer.device_id, AiEvent::ComputerHurry { conversation: talk.shown.id });
+        }
+        let held = held(&calls);
+        let mut is_new = false;
+        for (call, held) in calls.iter().zip(&held) {
+            is_new |= self.look_at_question(&work, call, *held).await?;
+        }
+        if is_new {
+            return Ok(Next::Again);
+        }
+        let is_ready = |(call, held): &(&StoredCall, &bool)| match call.state {
+            CallState::New | CallState::Started => !**held,
+            CallState::Waiting if call.answer.is_some() => !**held,
+            // The computer may be off for days, and it finishes on its own if it is on.
+            CallState::Waiting => speaks_up && !self.computer_is_busy(call),
             CallState::Done => false,
         };
-        let ready: Vec<_> = calls.iter().filter(is_ready).collect();
+        let ready: Vec<_> = calls.iter().zip(&held).filter(is_ready).map(|(call, _)| call).collect();
         if !ready.is_empty() {
             if run.is_waiting() || talk.shown.state != ConversationState::Working {
                 let books = &self.account.books;
                 books.set_run_state(run.id, RunState::Working).await?;
                 self.account.show(books.set_state(talk.shown.id, ConversationState::Working, None).await?.shown);
             }
-            // Calls that change something run one after another, in the order the model wrote them.
-            let changes = ready.iter().any(|call| tools::find(&call.call.name).is_none_or(|tool| tool.changes()));
-            let all = async {
-                if changes {
-                    for call in &ready {
-                        self.handle_call(&work, call, speaks_up).await?;
-                    }
-                } else {
-                    futures::future::try_join_all(ready.iter().map(|call| self.handle_call(&work, call, speaks_up)))
-                        .await?;
+            // The computer gets its calls in the order the model wrote them, and keeps to it.
+            let (there, here): (Vec<_>, Vec<_>) = ready.into_iter().partition(|call| is_on_the_computer(call));
+            let one_by_one = async |calls: &[&StoredCall]| {
+                for call in calls {
+                    self.handle_call(&work, call, speaks_up).await?;
                 }
                 Ok::<_, anyhow::Error>(())
             };
+            let all = futures::future::try_join(one_by_one(&there), async {
+                // Calls that change something run one after another as well.
+                if here.iter().any(|call| changes(call)) {
+                    return one_by_one(&here).await;
+                }
+                futures::future::try_join_all(here.iter().map(|call| self.handle_call(&work, call, speaks_up))).await?;
+                Ok(())
+            });
             tokio::pin!(all);
             loop {
                 tokio::select! {
@@ -747,16 +772,35 @@ impl Thread {
             self.file_results(talk).await?;
             return Ok(Next::Again);
         }
-        if !run.is_waiting() {
-            self.wait(talk, run, &calls).await?;
-        }
+        self.wait(talk, run, &calls).await?;
         Ok(Next::Rest)
+    }
+
+    /// Asks for a permission as soon as it is known to be missing, also for calls whose turn has not come, so that
+    /// people can answer everything at once. Nobody has to answer any more once it is not missing, because they allowed
+    /// something else for good. Returns whether something changed.
+    async fn look_at_question(&self, work: &Work, call: &StoredCall, held: bool) -> Result<bool> {
+        let is_open = matches!(call.waits_for, Some(WaitsFor::Approval { .. })) && call.answer.is_none();
+        if !(is_open || held && call.state == CallState::New) || !self.makes_sense(work, call) {
+            return Ok(false);
+        }
+        match self.question(work, call).await {
+            Ok(None) if is_open => {
+                self.account.books.answer_call(call.id, &serde_json::to_value(Answer::AllowOnce)?).await?;
+                Ok(true)
+            }
+            Ok(Some(question)) if !is_open => {
+                self.wait_for(work, call, question).await?;
+                Ok(true)
+            }
+            // What is wrong with it is told when its turn has come.
+            _ => Ok(false),
+        }
     }
 
     /// Nothing goes on before somebody answers.
     async fn wait(&self, talk: &Talk, run: &Run, calls: &[StoredCall]) -> Result<()> {
         let (account, books) = (&self.account, &self.account.books);
-        books.set_run_state(run.id, RunState::Waiting).await?;
         let waiting = calls.iter().filter_map(|call| call.waits_for.as_ref());
         let mut problem = None;
         let mut question = None;
@@ -771,7 +815,17 @@ impl Thread {
                 }
             }
         }
-        account.show(books.set_state(talk.shown.id, ConversationState::Waiting, problem).await?.shown);
+        // As long as the computer is busy, nobody has to do anything.
+        let state = match problem.is_none() && question.is_none() {
+            true => ConversationState::Working,
+            false => ConversationState::Waiting,
+        };
+        let is_new = !run.is_waiting();
+        if !is_new && talk.shown.state == state && talk.shown.problem.as_deref() == problem {
+            return Ok(());
+        }
+        books.set_run_state(run.id, RunState::Waiting).await?;
+        account.show(books.set_state(talk.shown.id, state, problem).await?.shown);
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
@@ -789,16 +843,13 @@ impl Thread {
 
     async fn handle_call(&self, work: &Work, call: &StoredCall, speaks_up: bool) -> Result<()> {
         let books = &self.account.books;
+        let mut extras = Extras::default();
         let result = match (call.state, &call.waits_for, &call.answer) {
             (CallState::Waiting, Some(waits_for), answer) => {
                 let answer = answer.clone().and_then(|answer| serde_json::from_value::<Answer>(answer).ok());
                 match (waits_for, answer) {
                     (WaitsFor::Computer { .. }, _) => {
                         if speaks_up && call.answer.is_none() {
-                            // The computer may be off for days, and it finishes on its own if it is on.
-                            if self.computer_is_busy(call) {
-                                return Ok(());
-                            }
                             self.cancel(call);
                             Err(Failure("The person wrote something before their computer did this.".into()))
                         } else {
@@ -806,6 +857,7 @@ impl Thread {
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets.
                             work.mark_private().await?;
+                            extras = Extras { pictures: result.pictures, changes: result.changes };
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
                     }
@@ -862,7 +914,7 @@ impl Thread {
         let line = self.account.line(&work.talk.shown).await?;
         let room = line.iter().map(|(model, _)| context::room(model) * 3 / 4).min();
         let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
-        books.call_done(call.id, &tools::cut(&output, longest), failed).await?;
+        books.call_done(call.id, &tools::cut(&output, longest), failed, &extras).await?;
         let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
         self.account.emit(AiEvent::CallDone { conversation, call });
         Ok(())
@@ -870,6 +922,39 @@ impl Thread {
 
     fn computer_is_busy(&self, call: &StoredCall) -> bool {
         matches!(call.waits_for, Some(WaitsFor::Computer { device_id }) if self.account.is_connected(device_id))
+    }
+
+    fn makes_sense(&self, work: &Work, call: &StoredCall) -> bool {
+        self.tool(work, call).is_some() && !call.call.input.is_string()
+    }
+
+    fn tool(&self, work: &Work, call: &StoredCall) -> Option<&'static dyn tools::Tool> {
+        // The hub itself hands over what somebody was asked, and no model can.
+        let is_there = |tool: &&dyn tools::Tool| {
+            tool.name() == tools::ANSWER_FOR || tools::is_offered(*tool, &self.account, &work.talk)
+        };
+        tools::find(&call.call.name).filter(is_there)
+    }
+
+    /// What somebody has to allow first, if anything.
+    async fn question(&self, work: &Work, call: &StoredCall) -> std::result::Result<Option<WaitsFor>, Failure> {
+        let Some(tool) = self.tool(work, call) else { return Ok(None) };
+        let Some(request) = tools::missing_permission(tool, work, &call.call.input).await? else { return Ok(None) };
+        if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat {
+            let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
+            return Err(Failure(text.into()));
+        }
+        if work.talk.shown.kind == ConversationKind::Idea {
+            let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what \
+                        you suggest.";
+            return Err(Failure(text.into()));
+        }
+        Ok(Some(WaitsFor::Approval {
+            question: request.question,
+            details: request.details,
+            can_always: request.can_always,
+            always: request.always,
+        }))
     }
 
     /// Runs a call. None when it has to wait for somebody.
@@ -880,36 +965,21 @@ impl Thread {
         is_allowed: bool,
     ) -> Result<Option<std::result::Result<String, Failure>>> {
         let input = &call.call.input;
-        let tool = tools::find(&call.call.name)
-            .filter(|tool| tool.name() == tools::ANSWER_FOR || tools::is_offered(*tool, &self.account, &work.talk));
-        let Some(tool) = tool else {
+        // Comes first, because it also counts for what can never work.
+        if self.repeats(call) >= MOST_REPEATS {
+            return Ok(Some(Err(Failure(STUCK.into()))));
+        }
+        let Some(tool) = self.tool(work, call) else {
             return Ok(Some(Err(Failure(format!("There is no tool called {}", call.call.name)))));
         };
         if input.is_string() {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
-        if self.repeats(call) >= MOST_REPEATS {
-            return Ok(Some(Err(Failure(STUCK.into()))));
-        }
         if !is_allowed {
-            match tools::missing_permission(tool, work, input).await {
+            match self.question(work, call).await {
                 Ok(None) => {}
-                Ok(Some(_)) if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat => {
-                    let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
-                    return Ok(Some(Err(Failure(text.into()))));
-                }
-                Ok(Some(_)) if work.talk.shown.kind == ConversationKind::Idea => {
-                    let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part \
-                                of what you suggest.";
-                    return Ok(Some(Err(Failure(text.into()))));
-                }
-                Ok(Some(request)) => {
-                    let waits_for = WaitsFor::Approval {
-                        question: request.question,
-                        details: request.details,
-                        can_always: request.can_always,
-                    };
-                    self.wait_for(work, call, waits_for).await?;
+                Ok(Some(question)) => {
+                    self.wait_for(work, call, question).await?;
                     return Ok(None);
                 }
                 Err(failure) => return Ok(Some(Err(failure))),
@@ -945,10 +1015,13 @@ impl Thread {
         let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
         let request = tool.permission(work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
-        match answer {
-            Answer::AllowInConversation => self.account.books.allow(&request.key, Some(work.talk.shown.id)).await?,
-            Answer::AllowAlways if request.can_always => self.account.books.allow(&request.key, None).await?,
-            _ => {}
+        let counts_for = match answer {
+            Answer::AllowInConversation => Some(work.talk.shown.id),
+            Answer::AllowAlways if request.can_always => None,
+            _ => return Ok(()),
+        };
+        for key in &request.keys {
+            self.account.books.allow(key, counts_for).await?;
         }
         Ok(())
     }
@@ -1005,10 +1078,34 @@ impl Thread {
     }
 }
 
+/// Whatever is not known could change something.
+fn changes(call: &StoredCall) -> bool {
+    tools::find(&call.call.name).is_none_or(|tool| tool.changes())
+}
+
+fn is_on_the_computer(call: &StoredCall) -> bool {
+    tools::find(&call.call.name).is_some_and(|tool| tool.is_on_the_computer())
+}
+
+/// Which calls have to wait for earlier ones. The computer keeps the order of what it has been given, but it does not
+/// know of a change that still needs a yes, and that a test after it would come too early.
+fn held(calls: &[StoredCall]) -> Vec<bool> {
+    let is_ahead = |earlier: &StoredCall, call: &StoredCall| {
+        let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. }));
+        let is_open = earlier.state != CallState::Done && !is_given;
+        is_open && is_on_the_computer(earlier) && (changes(earlier) || changes(call))
+    };
+    let is_held = |(at, call): (usize, &StoredCall)| {
+        is_on_the_computer(call) && calls[..at].iter().any(|earlier| is_ahead(earlier, call))
+    };
+    calls.iter().enumerate().map(is_held).collect()
+}
+
 pub fn computer_call(call: &StoredCall, folder: &str) -> ComputerCall {
     ComputerCall {
         id: call.id,
         conversation: call.conversation,
+        call: call.call.id.clone(),
         folder: folder.into(),
         name: call.call.name.clone(),
         input: call.call.input.clone(),

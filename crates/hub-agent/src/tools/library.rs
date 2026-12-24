@@ -307,10 +307,11 @@ fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: Stri
     };
     if reaches_home && !private.is_empty() {
         return Some(Request {
-            key: "files:share".into(),
+            keys: vec!["files:share".into()],
             question: format!("Let everybody at home see {} of yours?", many(private.len(), "file")),
             details: names(&private),
             can_always: false,
+            always: None,
         });
     }
     let at_home = reaches_home || touched.iter().any(|file| file.space == Space::Household);
