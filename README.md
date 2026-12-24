@@ -67,6 +67,8 @@ For other programs and systems, files and photos also open as a normal network d
 
 The other way around works too: calendars that live elsewhere can show up here. Press **+** in the calendar and choose **Elsewhere**. Paste the link of a calendar that somebody publishes, such as a school, or sign in to iCloud, Fastmail, Yahoo, Zoho or any other service that speaks CalDAV. What you change here then changes there, and the other way around. Only you see such a calendar until you share it. Google and Outlook calendars can be read right away, with their secret or published link. To change Google calendars from here too, the owner makes the hub known to Google once, which the app explains.
 
+Your mail can live here too. Open **Mail** and add the mailbox you have, such as Gmail, Outlook, iCloud or any other that speaks IMAP. It stays where it is, and what you do here happens there as well. The assistant puts newsletters aside, says in a line what a mail is about, writes answers with you, and puts dates and bills into your calendar. Nobody else at home can see your mail, not even by asking the assistant.
+
 An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a page with a code, which you type in under **Connected apps**.
 
 These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. An AI app that runs on somebody else's servers, such as Claude or ChatGPT on the web, can only reach an address that is open to the whole internet, for example with `tailscale funnel 7480`.

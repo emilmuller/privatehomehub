@@ -44,11 +44,7 @@ impl Purpose for ForMail {
         session.mail_services().await
     }
 
-    async fn sign_in(
-        session: Session,
-        account: NewAccount,
-        mut places: Vec<Option<String>>,
-    ) -> Result<Mailbox, Error> {
+    async fn sign_in(session: Session, account: NewAccount, mut places: Vec<Option<String>>) -> Result<Mailbox, Error> {
         let sends = places.pop().flatten();
         session.add_mailbox(&NewMailbox { account, sends }).await
     }
@@ -365,9 +361,7 @@ impl Connect {
                 }));
                 dialog_buttons(yes, no, None, cx).into_any_element()
             }
-            Step::Details { is_new: true, .. } => {
-                div().flex().justify_end().child(main("Done", cx)).into_any_element()
-            }
+            Step::Details { is_new: true, .. } => div().flex().justify_end().child(main("Done", cx)).into_any_element(),
             Step::Details { .. } => {
                 let leave = Button::new("disconnect", "Disconnect").on_click(cx.listener(|this, _, _, cx| {
                     this.is_leaving = true;

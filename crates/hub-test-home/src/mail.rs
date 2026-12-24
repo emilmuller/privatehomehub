@@ -40,7 +40,13 @@ struct Letter {
 
 /// What a mail is, by its subject: the kind, the gist, whether it needs an answer, and whether it has a day in it.
 const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
-    ("Cabin at Easter?", "for_you", "Wants to share the cabin from 24 March and asks who brings the sledges", true, false),
+    (
+        "Cabin at Easter?",
+        "for_you",
+        "Wants to share the cabin from 24 March and asks who brings the sledges",
+        true,
+        false,
+    ),
     ("Parents' evening for class 3B", "for_you", "Pick ten minutes on 21 January, before the 12th", true, true),
     ("The boat", "for_you", "Has found a buyer for the boat for 38,000 kr and needs a yes", true, false),
     ("Your electricity invoice", "for_you", "1,284 kr to pay by 14 January", false, true),
@@ -111,7 +117,6 @@ const LETTERS: &[Letter] = &[
         talk: "power", from: ("Nordlys Energy", "invoice@nordlys-energy.example"), to: &[BOB], subject: "Your electricity invoice",
         at: (0, 6, 30), is_new: true,
         html: Some(INVOICE),
-        file: Some(("Invoice 7731.pdf", "application/pdf", include_bytes!("../../hub-papers/letters/made/boiler-invoice.pdf"))),
         ..EMPTY
     },
     Letter {
@@ -332,13 +337,19 @@ pub fn written(question: &str) -> Value {
     let is = |word: &str| wish.contains(word);
     let body = match () {
         () if is("no, sorry") => "Thank you for asking. Sadly it does not work out this time, but please ask me again.",
-        () if is("come back to this") => "Thank you for your mail. I have to look into it first and will come back to you in a few days.",
+        () if is("come back to this") => {
+            "Thank you for your mail. I have to look into it first and will come back to you in a few days."
+        }
         () if question.contains("sledges") => {
             "Thursday it is! We will bring both sledges, and the helmets.\n\nEmma still does not eat fish, but she is happy \
              with anything that has cheese on it.\n\nWe are looking forward to it."
         }
-        () if question.contains("horten") => "Yes, please say yes. 38,000 is a fair price, and next week suits me well.\n\nThank you for taking care of it!",
-        () if question.contains("parents' evening") => "Thank you for the invitation. We would like to come at 18:20, if it is still free.",
+        () if question.contains("horten") => {
+            "Yes, please say yes. 38,000 is a fair price, and next week suits me well.\n\nThank you for taking care of it!"
+        }
+        () if question.contains("parents' evening") => {
+            "Thank you for the invitation. We would like to come at 18:20, if it is still free."
+        }
         () => "Thank you for your mail. Yes, gladly!",
     };
     json!({ "subject": "A few words", "text": format!("Hi {name},\n\n{body}\n\nBob") })

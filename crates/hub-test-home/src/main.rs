@@ -25,8 +25,8 @@ use std::{fs, net::SocketAddr, path::Path};
 use anyhow::Context;
 use clap::Parser;
 use family::Family;
-use hub_pretend_mail::PretendMail;
 use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT};
+use hub_pretend_mail::PretendMail;
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
 

@@ -141,7 +141,10 @@ impl Accounts {
 
     /// For the person it belongs to.
     pub fn about(&self, account: &Account, part: Part) -> accounts::Account {
-        let service = self.service(&account.service, part).or_else(|| self.service(OTHER, part)).expect("there are always others");
+        let service = self
+            .service(&account.service, part)
+            .or_else(|| self.service(OTHER, part))
+            .expect("there are always others");
         accounts::Account { id: account.id, service, username: account.username.clone() }
     }
 

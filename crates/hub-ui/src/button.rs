@@ -171,10 +171,11 @@ impl RenderOnce for Button {
         };
 
         let front = self.icon.map(|icon| icon.size(px(if self.small { 14. } else { 16. })));
-        let hint_color = if self.kind == Kind::Primary && !self.disabled { c.on_accent.opacity(0.75) } else { c.text_tertiary };
-        let hint = self.hint.map(|hint| {
-            div().text_caption(&style).text_color(hint_color).font_weight(FontWeight::NORMAL).child(hint)
-        });
+        let hint_color =
+            if self.kind == Kind::Primary && !self.disabled { c.on_accent.opacity(0.75) } else { c.text_tertiary };
+        let hint = self
+            .hint
+            .map(|hint| div().text_caption(&style).text_color(hint_color).font_weight(FontWeight::NORMAL).child(hint));
         let arrow = self.leads_to_menu.then(|| Icon::ChevronDown.size(px(12.)).plain().text_color(c.text_tertiary));
         let words = div().flex().items_center().gap(px(7.));
         let words = words.children(front).children(self.label).children(hint).children(arrow);

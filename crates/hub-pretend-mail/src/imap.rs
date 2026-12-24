@@ -78,7 +78,9 @@ fn quoted(text: &str) -> String {
 
 /// The parts of a mail, all on one level.
 fn structure(raw: &[u8]) -> String {
-    let Some(mail) = MessageParser::default().parse(raw) else { return "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 0 0)".into() };
+    let Some(mail) = MessageParser::default().parse(raw) else {
+        return "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 0 0)".into();
+    };
     let mut parts = String::from("(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"8BIT\" 10 1 NIL NIL NIL NIL)");
     for file in mail.attachments() {
         let kind = file.content_type();
@@ -190,7 +192,13 @@ impl Talk {
         Ok(())
     }
 
-    async fn answer(&mut self, tag: &str, command: &str, rest: &[String], literal: Option<Vec<u8>>) -> io::Result<String> {
+    async fn answer(
+        &mut self,
+        tag: &str,
+        command: &str,
+        rest: &[String],
+        literal: Option<Vec<u8>>,
+    ) -> io::Result<String> {
         let word = |at: usize| rest.get(at).cloned().unwrap_or_default();
         let done = "OK done".to_owned();
         Ok(match command {
@@ -256,7 +264,9 @@ impl Talk {
                     let state = folder.letters.iter().map(|letter| letter.state).max().unwrap_or(1);
                     (folder.letters.len(), folder.validity, folder.next_uid, state)
                 });
-                let Some((there, validity, next, state)) = about else { return Ok("NO there is no such folder".into()) };
+                let Some((there, validity, next, state)) = about else {
+                    return Ok("NO there is no such folder".into());
+                };
                 if command == "STATUS" {
                     self.say(format!("* STATUS {} (MESSAGES {there} UIDNEXT {next})\r\n", quoted(&word(0)))).await?;
                     return Ok(done);
@@ -278,8 +288,12 @@ impl Talk {
                 done
             }
             "APPEND" => {
-                let flags: Vec<String> =
-                    word(1).trim_matches(['(', ')']).split(' ').filter(|flag| flag.starts_with('\\')).map(str::to_owned).collect();
+                let flags: Vec<String> = word(1)
+                    .trim_matches(['(', ')'])
+                    .split(' ')
+                    .filter(|flag| flag.starts_with('\\'))
+                    .map(str::to_owned)
+                    .collect();
                 let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
                 let raw = literal.unwrap_or_default();
                 let put = self.office.change(|post| post.put(&self.me, &word(0), &raw, &flags, Timestamp::now()));
@@ -355,7 +369,9 @@ impl Talk {
             }
             "FETCH" => {
                 let wants = words[2..].join(" ");
-                let since = wants.split_once("CHANGEDSINCE ").and_then(|(_, rest)| rest.trim_end_matches(')').parse::<u64>().ok());
+                let since = wants
+                    .split_once("CHANGEDSINCE ")
+                    .and_then(|(_, rest)| rest.trim_end_matches(')').parse::<u64>().ok());
                 let shown: Vec<Vec<u8>> = self
                     .folder(&open, |folder| {
                         let all = folder.letters.iter().enumerate();

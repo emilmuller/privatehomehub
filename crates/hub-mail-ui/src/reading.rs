@@ -1,6 +1,9 @@
 //! One conversation: what the assistant says about it, every mail in it, and the answer somebody writes.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
@@ -199,28 +202,37 @@ impl Reading {
         let answer = cx.new(|cx| Composer::new(draft, is_new, window, cx));
         self._answers = Some(cx.subscribe_in(&answer, window, |this, _, done: &Done, window, cx| {
             match done {
-                Done::Written => return this.show_end(window),
+                Done::Written => return this.show_end(window, cx),
                 Done::Dropped => {}
                 Done::Sent(id) => {
                     cx.emit(Wants::Sent(*id));
-                    this.show_end(window);
+                    this.show_end(window, cx);
                 }
             }
             this.answer = None;
             cx.notify();
         }));
         self.answer = Some(answer);
-        self.show_end(window);
+        self.show_end(window, cx);
         cx.notify();
     }
 
     /// Down to the end, as soon as what is new there has been drawn.
-    fn show_end(&self, window: &mut Window) {
+    fn show_end(&self, window: &mut Window, cx: &mut Context<Self>) {
         let scroll = self.scroll.clone();
         window.on_next_frame(move |window, _| {
             scroll.scroll_to_bottom();
             window.refresh();
         });
+        // Some of it is still growing for a moment.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(250)).await;
+            this.update(cx, |this, cx| {
+                this.scroll.scroll_to_bottom();
+                cx.notify();
+            })
+        })
+        .detach();
     }
 
     /// Somebody goes to another conversation.
@@ -234,9 +246,10 @@ impl Reading {
 
     pub fn remember(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
-        let done = |_: &mut Self, paper: hub_client::protocol::papers::Paper, _: &mut Window, cx: &mut Context<Self>| {
-            hub_papers_ui::show(paper.id, cx);
-        };
+        let done =
+            |_: &mut Self, paper: hub_client::protocol::papers::Paper, _: &mut Window, cx: &mut Context<Self>| {
+                hub_papers_ui::show(paper.id, cx);
+            };
         self.ask(Busy::Remembering, async move |session| session.remember_mail(id).await, done, window, cx);
     }
 
@@ -363,7 +376,8 @@ impl Reading {
     /// What a mail says. It is laid out once, and can be selected.
     fn text(&mut self, mail: Uuid, is_quote: bool, text: &str, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let state = self.texts.entry((mail, is_quote)).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
+        let state =
+            self.texts.entry((mail, is_quote)).or_insert_with(|| cx.new(|cx| TextViewState::markdown(text, cx)));
         let ink = if is_quote { style.colors.text_secondary } else { style.colors.text };
         TextView::new(state)
             .selectable(true)
@@ -417,9 +431,8 @@ impl Reading {
         let words = line.gist.clone().map(|gist| {
             div().flex_1().min_w_0().pt(px(1.)).text_body(&style).text_size(look::text_size(&style)).child(gist)
         });
-        let deeds = (!deeds.is_empty()).then(|| {
-            div().flex().flex_wrap().gap(px(8.)).when(has_words, |this| this.pl(px(36.))).children(deeds)
-        });
+        let deeds = (!deeds.is_empty())
+            .then(|| div().flex().flex_wrap().gap(px(8.)).when(has_words, |this| this.pl(px(36.))).children(deeds));
         let light = has_words.then(|| Light::new("advice", px(22.)).working(self.busy.is_some()));
         Some(
             div()
@@ -586,12 +599,13 @@ impl Reading {
         });
         let quote_button = (!mail.quoted.is_empty()).then(|| {
             let name = if shows_quote { "Hide the earlier mails" } else { "Show the earlier mails it repeats" };
-            let button = Button::icon_only(("quote", turn), Icon::More, name).on_click(cx.listener(move |this, _, _, cx| {
-                if !this.quotes.remove(&id) {
-                    this.quotes.insert(id);
-                }
-                cx.notify();
-            }));
+            let button =
+                Button::icon_only(("quote", turn), Icon::More, name).on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.quotes.remove(&id) {
+                        this.quotes.insert(id);
+                    }
+                    cx.notify();
+                }));
             div().flex().child(button)
         });
         let files = (!mail.files.is_empty()).then(|| {
@@ -612,7 +626,9 @@ impl Reading {
                     .pl(px(50.))
                     .children(text)
                     .when(is_empty, |this| {
-                        this.child(div().text_body(&style).text_color(c.text_tertiary).child("There are no words in it."))
+                        this.child(
+                            div().text_body(&style).text_color(c.text_tertiary).child("There are no words in it."),
+                        )
                     })
                     .children(files)
                     .children(quote_button)
@@ -633,13 +649,18 @@ impl Reading {
         ];
         let (this, this_file) = (cx.weak_entity(), file.clone());
         let more = Button::icon_only(SharedString::from(format!("{id}-more")), Icon::ChevronDown, "Keep it");
-        let more =
-            menu(SharedString::from(format!("{id}-menu")), more, Anchor::TopRight, options, move |index, window, cx| {
+        let more = menu(
+            SharedString::from(format!("{id}-menu")),
+            more,
+            Anchor::TopRight,
+            options,
+            move |index, window, cx| {
                 let _ = this.update(cx, |this, cx| match index {
                     0 => this.keep_file(mail, &this_file, window, cx),
                     _ => this.save_file(mail, &this_file, window, cx),
                 });
-            });
+            },
+        );
         let opens = file.clone();
         let note = match is_program {
             true => format!("A program, {}. Only save it if you know them", size(file.size.cast_signed())),
@@ -733,9 +754,8 @@ impl Reading {
         let is_busy = self.busy == Some(Busy::Answering);
         let mine = self.post.read(cx).addresses();
         let last = thread.mails.iter().rfind(|mail| !mail.is_mine);
-        let among = last.map_or(0, |mail| {
-            mail.to.iter().chain(&mail.cc).filter(|party| !words::is_mine(party, &mine)).count()
-        });
+        let among =
+            last.map_or(0, |mail| mail.to.iter().chain(&mail.cc).filter(|party| !words::is_mine(party, &mine)).count());
         div()
             .flex()
             .flex_wrap()

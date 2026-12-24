@@ -47,8 +47,8 @@ use hub_protocol::{
     Destination, NewUpload, UploadState,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     mail::{
-        ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailFile, MailNews, Mailbox, MailboxDetails, MailboxState,
-        NewMailbox, Party, Thread, Threads,
+        ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailFile, MailNews, Mailbox, MailboxDetails,
+        MailboxState, NewMailbox, Party, Thread, Threads,
     },
     papers::Paper,
 };
@@ -175,7 +175,9 @@ fn servers_of(account: &Account) -> Option<Servers> {
 
 /// Whether something could be an email address.
 fn is_address(text: &str) -> bool {
-    let is_fine = |part: &str| !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c));
+    let is_fine = |part: &str| {
+        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
+    };
     text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
 }
 
@@ -318,7 +320,11 @@ impl Mail {
                 Some(servers) => servers,
                 None => match self.look_for(&email).await {
                     Some(Leads::To(servers)) => servers,
-                    _ => return invalid("Which servers does it use? The help pages of the service call them IMAP and SMTP"),
+                    _ => {
+                        return invalid(
+                            "Which servers does it use? The help pages of the service call them IMAP and SMTP",
+                        );
+                    }
                 },
             },
             _ => return invalid("It needs both servers: the one that has the mail, and the one that sends it"),
@@ -477,7 +483,8 @@ impl Mail {
         let mut visit = self.visit(reader.user, store, mailbox).await?;
         let raw = visit.raw(&places, &mail.message_id).await?;
         let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
-        let raw = Arc::new(raw.ok_or_else(|| MailError::Service("The service does not have this mail any more".into()))?);
+        let raw =
+            Arc::new(raw.ok_or_else(|| MailError::Service("The service does not have this mail any more".into()))?);
         let mut raws = lock(&self.0.raws);
         raws.push_front((id, raw.clone()));
         raws.truncate(RAWS);
@@ -494,7 +501,9 @@ impl Mail {
             match self.0.lines.enter(&servers, &mailbox.address, &proof).await {
                 Ok(room) => return Visit::begin(room, store, mailbox).await,
                 // The next key may still work.
-                Err(Trouble::SignIn(_)) if !has_tried && self.accounts().was_refused(&account).map_err(MailError::from)? => {
+                Err(Trouble::SignIn(_))
+                    if !has_tried && self.accounts().was_refused(&account).map_err(MailError::from)? =>
+                {
                     has_tried = true;
                 }
                 Err(trouble) => return Err(trouble.into()),
@@ -570,10 +579,11 @@ impl Mail {
             return invalid(format!("{} is too large for a mail", file.name));
         }
         let pieces = files.content(&me, id, 0..u64::MAX, None).await?;
-        let content = pieces.map(|piece| piece.map_err(FilesError::from)).try_fold(Vec::new(), async |mut all, piece| {
-            all.extend_from_slice(&piece);
-            Ok(all)
-        });
+        let content =
+            pieces.map(|piece| piece.map_err(FilesError::from)).try_fold(Vec::new(), async |mut all, piece| {
+                all.extend_from_slice(&piece);
+                Ok(all)
+            });
         Ok((file.name, file.mime, content.await?))
     }
 
@@ -588,7 +598,12 @@ impl Mail {
         let raw = self.raw(reader, mail.id).await?;
         let papers = &self.0.setup.papers;
         let to = papers.place(reader_of_papers(reader)).await?;
-        let name: String = mail.subject.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(100).collect();
+        let name: String = mail
+            .subject
+            .chars()
+            .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c })
+            .take(100)
+            .collect();
         let name = if name.trim().is_empty() { "Mail" } else { name.trim() };
         let file = self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to).await?;
         let paper = papers.hand_in(reader_of_papers(reader), &[file.id]).await?;
@@ -609,14 +624,19 @@ impl Mail {
                 let request = hub_internet::Request {
                     method: hub_internet::Method::POST,
                     address,
-                    headers: headers.into_iter().map(|(name, value)| (name.parse().expect("a name"), value.parse().expect("a value"))).collect(),
+                    headers: headers
+                        .into_iter()
+                        .map(|(name, value)| (name.parse().expect("a name"), value.parse().expect("a value")))
+                        .collect(),
                     body: Bytes::from_static(b"List-Unsubscribe=One-Click"),
                     key: None,
                 };
                 let answer = self.0.setup.internet.send(request).await;
                 let is_done = answer.is_ok_and(|answer| answer.status().is_success());
                 if !is_done {
-                    return Err(MailError::Service("They did not take it. Try again later, or do it on their page".into()));
+                    return Err(MailError::Service(
+                        "They did not take it. Try again later, or do it on their page".into(),
+                    ));
                 }
             }
             Stop::Write { to, subject } => {

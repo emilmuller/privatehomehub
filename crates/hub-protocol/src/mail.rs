@@ -400,8 +400,14 @@ mod tests {
     #[test]
     fn places_and_changes_look_simple_from_outside() {
         let json = |value: serde_json::Value| value.to_string();
-        assert_eq!(json(serde_json::to_value(Place::Inbox(Some(Kind::ForYou))).unwrap()), r#"{"in":"inbox","which":"for_you"}"#);
-        assert_eq!(json(serde_json::to_value(Change::Move(FolderRole::Trash)).unwrap()), r#"{"do":"move","to":"trash"}"#);
+        assert_eq!(
+            json(serde_json::to_value(Place::Inbox(Some(Kind::ForYou))).unwrap()),
+            r#"{"in":"inbox","which":"for_you"}"#
+        );
+        assert_eq!(
+            json(serde_json::to_value(Change::Move(FolderRole::Trash)).unwrap()),
+            r#"{"do":"move","to":"trash"}"#
+        );
         assert_eq!(json(serde_json::to_value(Change::Read(true)).unwrap()), r#"{"do":"read","to":true}"#);
     }
 }

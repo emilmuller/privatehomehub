@@ -120,6 +120,21 @@ pub fn sorted(letter: &str) -> Value {
             }],
         });
     }
+    if letter.contains("electricity invoice") {
+        return json!({
+            "title": "Electricity for December",
+            "sender": "Nordlys Energy",
+            "summary": "1,102 kWh for 1,284.00 kr, to pay by 14 January.",
+            "things": [{
+                "kind": "reminder",
+                "title": "Pay 1,284 kr to Nordlys Energy",
+                "day": { "day": 14, "month": 1 },
+                "notes": "Account 1506 88 42104",
+                "icon": "💡",
+                "quote": "Due 14 January",
+            }],
+        });
+    }
     json!({
         "text": "You're invited! Oliver is turning 9 and would love to celebrate with Emma!",
         "title": "Oliver's birthday party",

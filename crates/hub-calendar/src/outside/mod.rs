@@ -207,7 +207,11 @@ impl Calendars {
             color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
             can_write: found.can_write,
         });
-        Ok(AccountCalendars { account: self.accounts.about(account, Part::Calendars), calendars: calendars.collect(), problem })
+        Ok(AccountCalendars {
+            account: self.accounts.about(account, Part::Calendars),
+            calendars: calendars.collect(),
+            problem,
+        })
     }
 
     /// Connects calendars of an account. Their events arrive a moment later.

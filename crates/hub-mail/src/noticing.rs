@@ -160,7 +160,10 @@ mod tests {
         let mine = ["bob@bergs.example".to_owned()];
         let found = notices(&[line("Kari", 1), line("Bo", 20)], &mine, &asked());
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].title.as_str(), found[0].text.as_str()), ("Kari waits for your answer", "Asks whether Friday works"));
+        assert_eq!(
+            (found[0].title.as_str(), found[0].text.as_str()),
+            ("Kari waits for your answer", "Asks whether Friday works")
+        );
         assert!(found[0].private);
     }
 

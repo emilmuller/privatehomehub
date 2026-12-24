@@ -138,7 +138,8 @@ impl Mail {
     }
 
     async fn describe(&self, store: &crate::store::Store, threads: &[Uuid]) -> Result<String> {
-        let mut facts = format!("Today is {}.\n", self.zone().await.to_datetime(Timestamp::now()).strftime("%A, %Y-%m-%d"));
+        let mut facts =
+            format!("Today is {}.\n", self.zone().await.to_datetime(Timestamp::now()).strftime("%A, %Y-%m-%d"));
         for (index, thread) in threads.iter().enumerate() {
             let mails = store.mails_of(*thread).await?;
             let Some(mail) = mails.last() else { continue };

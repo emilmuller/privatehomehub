@@ -8,7 +8,7 @@ use hub_app::{
 };
 use hub_client::{
     Error,
-    protocol::ai::{AiEvent, Passing, MailWatch, PersonWatch, Schedule, ScheduleChange, Watch, When},
+    protocol::ai::{AiEvent, MailWatch, Passing, PersonWatch, Schedule, ScheduleChange, Watch, When},
 };
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Style, StyledText, Tone, row, switch};
 use jiff::{Timestamp, tz::TimeZone};

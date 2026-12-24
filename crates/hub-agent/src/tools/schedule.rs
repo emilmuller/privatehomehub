@@ -184,7 +184,8 @@ impl Job for CreateSchedule {
             Some(watched) => watched.read(work).await?,
             None => None,
         };
-        let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_) | Watch::Mail(_)));
+        let private =
+            work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_) | Watch::Mail(_)));
         let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
         let conversation = input.here.then_some(work.talk.shown.id);
         let schedule = timer::create(account, new, conversation, work.talk.shown.model.as_deref()).await?;

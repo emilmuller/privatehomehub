@@ -142,8 +142,19 @@ pub fn page(raw: &[u8]) -> Option<String> {
         .rm_clean_content_tags(["style"])
         .add_tags(["style", "font", "center"])
         .add_generic_attributes([
-            "style", "class", "id", "align", "valign", "width", "height", "bgcolor", "color", "face", "border",
-            "cellpadding", "cellspacing",
+            "style",
+            "class",
+            "id",
+            "align",
+            "valign",
+            "width",
+            "height",
+            "bgcolor",
+            "color",
+            "face",
+            "border",
+            "cellpadding",
+            "cellspacing",
         ])
         .add_url_schemes(["data"])
         .link_rel(Some("noopener noreferrer nofollow"));
@@ -167,8 +178,10 @@ static NOBODY: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Marks in front of a subject that say what somebody did with it, in many languages.
 static MARKS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*((re|sv|aw|antw|ref|odp|vá|ynt|rif|res|r|fwd?|vs|vb|vl|wg|tr|doorst|enc|rv|i)(\[\d+\])?\s*:\s*)+")
-        .expect("the pattern is right")
+    Regex::new(
+        r"(?i)^\s*((re|sv|aw|antw|ref|odp|vá|ynt|rif|res|r|fwd?|vs|vb|vl|wg|tr|doorst|enc|rv|i)(\[\d+\])?\s*:\s*)+",
+    )
+    .expect("the pattern is right")
 });
 static PASSED_ON: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(fwd?|vs|vb|wg|tr|doorst|enc|rv)(\[\d+\])?\s*:").expect("the pattern is right")
@@ -263,11 +276,15 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         format!("{}@made-up.homehub", &blake3::hash(head).to_hex()[..32])
     });
 
-    let page = mail.html_body().any(|part| part.is_content_type("text", "html")).then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let page = mail
+        .html_body()
+        .any(|part| part.is_content_type("text", "html"))
+        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
     let plain = || {
-        let is_flowed = mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
-            kind.attribute("format").is_some_and(|format| format.eq_ignore_ascii_case("flowed"))
-        });
+        let is_flowed =
+            mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
+                kind.attribute("format").is_some_and(|format| format.eq_ignore_ascii_case("flowed"))
+            });
         text::from_plain(&mail.text_bodies().collect::<Vec<_>>().join("\n\n"), is_flowed)
     };
     let from_page = page.as_deref().map(text::from_page).filter(|text| !text.is_empty());
@@ -284,7 +301,8 @@ pub fn read(raw: &[u8]) -> Option<Content> {
 
     let has = |name: &'static str| mail.headers().contains(name);
     let is_bulk = has("List-Unsubscribe") || has("List-Id") || {
-        let precedence = mail.headers().get("Precedence").and_then(|value| value.value().as_text().map(str::to_lowercase));
+        let precedence =
+            mail.headers().get("Precedence").and_then(|value| value.value().as_text().map(str::to_lowercase));
         precedence.is_some_and(|precedence| ["bulk", "list", "junk"].contains(&precedence.trim()))
     };
     let kind = if is_bulk {
@@ -349,7 +367,10 @@ mod tests {
              List-Unsubscribe-Post: List-Unsubscribe=One-Click",
             "Buy now",
         );
-        assert_eq!((news.kind, news.unsubscribe), (Kind::News, Some(Stop::Ask("https://shop.example/stop?x=1".into()))));
+        assert_eq!(
+            (news.kind, news.unsubscribe),
+            (Kind::News, Some(Stop::Ask("https://shop.example/stop?x=1".into())))
+        );
         let by_mail = mail(
             "From: Club <news@club.example>\nSubject: News\nList-Unsubscribe: <mailto:stop@club.example?subject=stop%20it>",
             "Hello",

@@ -102,8 +102,9 @@ impl Composer {
         let asks = words_to_ask(&content.text, is_answer);
         let wish = cx.new(|cx| InputState::new(window, cx).placeholder(asks));
         let post = Post::of(cx);
-        let mut changes: Vec<Subscription> =
-            [&to, &cc, &bcc].map(|one| cx.subscribe(one, |this: &mut Self, _, _: &Changed, cx| this.save_soon(cx))).into();
+        let mut changes: Vec<Subscription> = [&to, &cc, &bcc]
+            .map(|one| cx.subscribe(one, |this: &mut Self, _, _: &Changed, cx| this.save_soon(cx)))
+            .into();
         changes.push(cx.subscribe(&subject, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 this.save_soon(cx);
@@ -340,7 +341,11 @@ impl Composer {
                 Ok(draft) => {
                     let id = draft.id;
                     cx.emit(Done::Sent(id));
-                    gone("Your mail leaves in a moment", async move |session| session.stop_mail(id).await.map(drop), cx);
+                    gone(
+                        "Your mail leaves in a moment",
+                        async move |session| session.stop_mail(id).await.map(drop),
+                        cx,
+                    );
                 }
                 Err(error) => this.trouble = Some(failure(&error, cx)),
             }
@@ -396,10 +401,15 @@ impl Composer {
                 cx.notify();
                 continue;
             }
-            self.bring(name.clone(), async move |session: Session, id| {
-                let content = tokio::fs::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
-                session.attach_to_mail(id, &name, "application/octet-stream", content).await
-            }, window, cx);
+            self.bring(
+                name.clone(),
+                async move |session: Session, id| {
+                    let content = tokio::fs::read(&path).await.map_err(|error| Error::Disk(error.into()))?;
+                    session.attach_to_mail(id, &name, "application/octet-stream", content).await
+                },
+                window,
+                cx,
+            );
         }
     }
 
@@ -522,13 +532,13 @@ impl Composer {
             )
         });
         let more = (!self.shows_more).then(|| {
-            Button::new("more-receivers", "Copy to others").kind(Kind::Subtle).on_click(
-                cx.listener(|this, _, window, cx| {
+            Button::new("more-receivers", "Copy to others").kind(Kind::Subtle).on_click(cx.listener(
+                |this, _, window, cx| {
                     this.shows_more = true;
                     this.cc.focus_handle(cx).focus(window, cx);
                     cx.notify();
-                }),
-            )
+                },
+            ))
         });
         let subject = Input::new(&self.subject)
             .appearance(false)
@@ -540,9 +550,9 @@ impl Composer {
             .text_color(c.text)
             .text_size(style.metrics.subtitle)
             .line_height(px(22.));
-        let copies = self.shows_more.then(|| {
-            div().child(Self::line(self.cc.clone(), cx)).child(Self::line(self.bcc.clone(), cx))
-        });
+        let copies = self
+            .shows_more
+            .then(|| div().child(Self::line(self.cc.clone(), cx)).child(Self::line(self.bcc.clone(), cx)));
         div()
             .flex()
             .flex_col()
@@ -576,7 +586,7 @@ impl Composer {
                 let words = this.wish.read(cx).value().trim().to_owned();
                 this.have_written(words, window, cx);
             }));
-        let quick = (self.draft.thread.is_some() && !has_text && !has_words && !self.is_writing).then(|| {
+        let quick = (self.draft.thread.is_some() && !has_text && !self.is_writing).then(|| {
             let chips = QUICK.iter().enumerate().map(|(index, (label, words))| {
                 Button::new(("quick", index), *label)
                     .on_click(cx.listener(move |this, _, window, cx| this.have_written((*words).into(), window, cx)))

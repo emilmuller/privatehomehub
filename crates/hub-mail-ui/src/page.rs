@@ -5,9 +5,8 @@ use std::{collections::BTreeSet, ops::Range, time::Duration};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Global, KeyBinding, MouseButton,
-    MouseDownEvent, ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, actions, div,
-    px, uniform_list,
+    Anchor, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Global, KeyBinding, MouseButton, MouseDownEvent,
+    ScrollStrategy, SharedString, Subscription, Task, UniformListScrollHandle, Window, actions, div, px, uniform_list,
 };
 use hub_accounts_ui::{service_tile, service_tiles};
 use hub_app::{Account, Loaded, can_undo, failure, gone, keep_in, on_change, online, words::many};
@@ -390,9 +389,7 @@ impl MailPage {
         cx.spawn(async move |this, cx| {
             // Nobody should wait for that, but it has to come first.
             let back = back.await.unwrap_or_default();
-            let answer = this.update(cx, |_, cx| {
-                online(cx, async move { session.change_mail(threads, change).await })
-            });
+            let answer = this.update(cx, |_, cx| online(cx, async move { session.change_mail(threads, change).await }));
             let Ok(answer) = answer else { return };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -439,10 +436,9 @@ impl MailPage {
             Change::Read(on) => vec![(others(|line| !line.unread, on), Change::Read(!on))],
             Change::Flag(on) => vec![(others(|line| line.flagged, on), Change::Flag(!on))],
             Change::ToAnswer(on) => vec![(others(|line| line.to_answer, on), Change::ToAnswer(!on))],
-            Change::Sort(_) => threads
-                .iter()
-                .filter_map(|id| Some((vec![*id], Change::Sort(self.line(*id)?.kind))))
-                .collect(),
+            Change::Sort(_) => {
+                threads.iter().filter_map(|id| Some((vec![*id], Change::Sort(self.line(*id)?.kind)))).collect()
+            }
             Change::Move(_) | Change::MoveTo(_) => return None,
         })
     }
@@ -492,7 +488,13 @@ impl MailPage {
         cx.notify();
     }
 
-    fn toggle(&mut self, what: fn(&ThreadLine) -> bool, to: fn(bool) -> Change, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle(
+        &mut self,
+        what: fn(&ThreadLine) -> bool,
+        to: fn(bool) -> Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let meant = self.meant(cx);
         let all = meant.iter().all(|id| self.line(*id).is_some_and(what));
         self.change(meant, to(!all), window, cx);
@@ -626,9 +628,11 @@ impl MailPage {
                 .flex_col()
                 .gap(px(1.))
                 .children(main)
-                .child(smooth("folders").in_gap(px(1.)).children(
-                    folders.map(|folders| div().child(side_heading("Folders", cx)).children(folders)),
-                ))
+                .child(
+                    smooth("folders")
+                        .in_gap(px(1.))
+                        .children(folders.map(|folders| div().child(side_heading("Folders", cx)).children(folders))),
+                )
                 .child(side_heading(if mailboxes.len() > 1 { "Mailboxes" } else { "Mailbox" }, cx))
                 .children(boxes)
                 .child(add),
@@ -699,20 +703,23 @@ impl MailPage {
                 _ => return None,
             };
             let about = mailbox.clone();
-            let notice =
-                Notice::new(Tone::Caution, format!("{} {title}", mailbox.address)).text(reason.clone()).when(
-                    signs_in,
-                    |this| {
-                        this.child(div().pt(px(8.)).flex().child(Button::new("again", "Sign in again").on_click(
-                            move |_, window, cx| Connect::look_at(about.clone(), true, window, cx),
-                        )))
-                    },
-                );
+            let notice = Notice::new(Tone::Caution, format!("{} {title}", mailbox.address)).text(reason.clone()).when(
+                signs_in,
+                |this| {
+                    this.child(
+                        div().pt(px(8.)).flex().child(
+                            Button::new("again", "Sign in again")
+                                .on_click(move |_, window, cx| Connect::look_at(about.clone(), true, window, cx)),
+                        ),
+                    )
+                },
+            );
             Some(notice.into_any_element())
         });
-        let trouble = self.trouble.clone().map(|words| {
-            Notice::new(Tone::Critical, "That did not work").text(words).into_any_element()
-        });
+        let trouble = self
+            .trouble
+            .clone()
+            .map(|words| Notice::new(Tone::Critical, "That did not work").text(words).into_any_element());
         let _ = cx;
         needs.chain(trouble).collect()
     }
@@ -726,7 +733,9 @@ impl MailPage {
             Here::Drafts => "Drafts".into(),
             Here::In(Place::Folder(id)) => {
                 let all = mailboxes.iter().flat_map(|mailbox| &mailbox.folders);
-                all.into_iter().find(|folder| folder.id == id).map_or("Folder".into(), |folder| folder.name.clone().into())
+                all.into_iter()
+                    .find(|folder| folder.id == id)
+                    .map_or("Folder".into(), |folder| folder.name.clone().into())
             }
             Here::In(place) => words::place(place).0.into(),
         };
@@ -803,7 +812,9 @@ impl MailPage {
             .on_action(cx.listener(|this, _: &Trash, window, cx| {
                 this.change(this.meant(cx), Change::Move(FolderRole::Trash), window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Flag, window, cx| this.toggle(|line| line.flagged, Change::Flag, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &Flag, window, cx| this.toggle(|line| line.flagged, Change::Flag, window, cx)),
+            )
             .on_action(cx.listener(|this, _: &Unread, window, cx| {
                 this.toggle(|line| !line.unread, Change::Read, window, cx);
             }))
@@ -889,10 +900,12 @@ impl MailPage {
         let c = &style.colors;
         let id = line.id;
         let tool = |name: &'static str, icon: Icon, hint: &'static str, change: Change, cx: &mut Context<Self>| {
-            Button::icon_only((name, id.as_u64_pair().1), icon, hint).on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.change(vec![id], change, window, cx);
-            }))
+            Button::icon_only((name, id.as_u64_pair().1), icon, hint).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.change(vec![id], change, window, cx);
+                },
+            ))
         };
         let is_there = |role| match (self.here, role) {
             (Here::In(Place::Archive), FolderRole::Archive) | (Here::In(Place::Trash), FolderRole::Trash) => true,
@@ -1112,7 +1125,9 @@ impl MailPage {
                 .id("new-mail")
                 .size_full()
                 .overflow_y_scroll()
-                .child(div().w_full().max_w(px(780.)).mx_auto().px(px(28.)).pt(px(4.)).pb(px(40.)).child(writing.clone()))
+                .child(
+                    div().w_full().max_w(px(780.)).mx_auto().px(px(28.)).pt(px(4.)).pb(px(40.)).child(writing.clone()),
+                )
                 .rise(("writing", writing.entity_id()), 0)
                 .into_any_element()
         } else if self.chosen.len() > 1 {
@@ -1159,9 +1174,9 @@ impl MailPage {
         };
         let answer = (counts.to_answer > 0 && self.here != Here::In(Place::ToAnswer)).then(|| {
             let mailbox = self.mailbox;
-            Button::new("see-to-answer", "Show me").icon(Icon::Reply).on_click(cx.listener(
-                move |this, _, window, cx| this.go_to(Here::In(Place::ToAnswer), mailbox, window, cx),
-            ))
+            Button::new("see-to-answer", "Show me").icon(Icon::Reply).on_click(
+                cx.listener(move |this, _, window, cx| this.go_to(Here::In(Place::ToAnswer), mailbox, window, cx)),
+            )
         });
         div()
             .size_full()
@@ -1204,45 +1219,38 @@ impl Render for Welcome {
         let c = &style.colors;
         let services = self.services.ready().cloned().unwrap_or_default();
         let pick = |service: &Service, window: &mut Window, cx: &mut App| Connect::ask_for(service.clone(), window, cx);
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(28.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(14.))
-                    .max_w(px(500.))
-                    .text_center()
-                    .child(ENVELOPE.size(px(76.)))
-                    .child(div().text_title(&style).child("Your mail, sorted before you look"))
-                    .child(div().text_body(&style).text_color(c.text_secondary).child(
-                        "Add the mailbox you have. Your assistant puts newsletters aside, says in a line what a mail is \
+        div().size_full().flex().items_center().justify_center().p(px(28.)).child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(14.))
+                .max_w(px(500.))
+                .text_center()
+                .child(ENVELOPE.size(px(76.)))
+                .child(div().text_title(&style).child("Your mail, sorted before you look"))
+                .child(div().text_body(&style).text_color(c.text_secondary).child(
+                    "Add the mailbox you have. Your assistant puts newsletters aside, says in a line what a mail is \
                          about, and writes answers with you.",
-                    ))
-                    .child(div().pt(px(10.)).w(px(470.)).child(service_tiles(&services, pick, cx)))
-                    .child(
-                        div().pt(px(6.)).child(
-                            Button::new("add", "Add your mail")
-                                .primary()
-                                .large()
-                                .on_click(|_, window, cx| Connect::ask(window, cx)),
-                        ),
-                    )
-                    .child(
+                ))
+                .child(div().pt(px(10.)).w(px(470.)).child(service_tiles(&services, pick, cx)))
+                .child(
+                    div().pt(px(6.)).child(
+                        Button::new("add", "Add your mail")
+                            .primary()
+                            .large()
+                            .on_click(|_, window, cx| Connect::ask(window, cx)),
+                    ),
+                )
+                .child(
+                    div().flex().items_center().gap(px(8.)).child(Icon::Lock.size(px(14.))).child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(Icon::Lock.size(px(14.)))
-                            .child(div().text_caption(&style).child("Nobody else at home can see it, not even by asking the assistant.")),
-                    )
-                    .rise("welcome", 0),
-            )
+                            .text_caption(&style)
+                            .child("Nobody else at home can see it, not even by asking the assistant."),
+                    ),
+                )
+                .rise("welcome", 0),
+        )
     }
 }
 
@@ -1304,7 +1312,8 @@ async fn folders_of(session: Session, threads: Vec<Uuid>, place: Place) -> Resul
                 let thread = session.mail_thread(id).await?;
                 let there = folders.iter().filter(|folder| thread.folders.contains(&folder.id));
                 // What somebody sent stays where it is, whatever happens to the rest.
-                let mut there = there.filter(|folder| !matches!(folder.role, Some(FolderRole::Sent | FolderRole::Drafts)));
+                let mut there =
+                    there.filter(|folder| !matches!(folder.role, Some(FolderRole::Sent | FolderRole::Drafts)));
                 back.extend(there.next().map(|folder| match folder.role {
                     Some(role) => (vec![id], Change::Move(role)),
                     None => (vec![id], Change::MoveTo(folder.id)),

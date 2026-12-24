@@ -245,7 +245,11 @@ impl PretendMail {
             let state = post.state;
             let folder = post.mailboxes.get_mut(email).and_then(|mailbox| mailbox.folders.get_mut(folder));
             if let Some(letter) = folder.and_then(|folder| folder.letters.iter_mut().find(|letter| letter.uid == uid)) {
-                if on { letter.flags.insert(flag.into()) } else { letter.flags.remove(flag) };
+                if on {
+                    letter.flags.insert(flag.into())
+                } else {
+                    letter.flags.remove(flag)
+                };
                 letter.state = state;
             }
         });

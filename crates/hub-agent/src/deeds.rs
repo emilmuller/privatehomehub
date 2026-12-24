@@ -577,7 +577,8 @@ pub fn in_an_address(text: &str) -> String {
 /// Which folders there are is worth knowing, their ids are not.
 fn mailboxes(mut all: Value) -> Value {
     for mailbox in all.as_array_mut().into_iter().flatten() {
-        let folders = mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
+        let folders =
+            mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
         mailbox["folders"] = Value::Array(folders);
         mailbox["service"] = mailbox["service"]["name"].clone();
     }

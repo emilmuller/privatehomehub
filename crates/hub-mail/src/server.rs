@@ -157,7 +157,10 @@ fn read_settings(text: &str) -> Option<Servers> {
             (is_one && matches!(part("socketType"), Some("SSL" | "STARTTLS"))).then_some(())?;
             let is_whole = kind == "smtp" || part("socketType") == Some("SSL");
             let server = Server::read(part("hostname")?, 0).filter(|_| is_whole)?;
-            Some((Server { port: part("port")?.parse().ok()?, ..server }, part("username").unwrap_or_default().to_owned()))
+            Some((
+                Server { port: part("port")?.parse().ok()?, ..server },
+                part("username").unwrap_or_default().to_owned(),
+            ))
         })
     };
     let ((has, login), (sends, _)) = (server("incomingServer", "imap")?, server("outgoingServer", "smtp")?);
@@ -253,7 +256,8 @@ impl Lines {
             match proof {
                 Proof::Password(password) => client.login(login, password.as_str()).await.map_err(|(error, _)| error),
                 Proof::Token(token) => {
-                    let proof = Bearer { said: Some(format!("user={login}\x01auth=Bearer {}\x01\x01", token.as_str())) };
+                    let proof =
+                        Bearer { said: Some(format!("user={login}\x01auth=Bearer {}\x01\x01", token.as_str())) };
                     client.authenticate("XOAUTH2", proof).await.map_err(|(error, _)| error)
                 }
             }
@@ -300,9 +304,10 @@ impl Lines {
                 if !answer.is_positive_completion() {
                     return Err(mail_send::Error::MissingStartTls);
                 }
-                let line = self.seal(server, client.stream).await.map_err(|error| {
-                    mail_send::Error::Io(io::Error::other(error.to_string()))
-                })?;
+                let line = self
+                    .seal(server, client.stream)
+                    .await
+                    .map_err(|error| mail_send::Error::Io(io::Error::other(error.to_string())))?;
                 client = SmtpClient { stream: line, timeout: PATIENCE };
                 can = client.ehlo(ME).await?;
             }
@@ -378,7 +383,10 @@ mod tests {
 
     #[test]
     fn servers_as_people_type_them() {
-        assert_eq!(Server::read(" Mail.Example.com ", 993), Some(Server { host: "mail.example.com".into(), port: 993 }));
+        assert_eq!(
+            Server::read(" Mail.Example.com ", 993),
+            Some(Server { host: "mail.example.com".into(), port: 993 })
+        );
         assert_eq!(Server::read("127.0.0.1:1143", 993).unwrap().port, 1143);
         assert_eq!(Server::read("mail example", 993), None);
     }

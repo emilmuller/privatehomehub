@@ -10,8 +10,8 @@ use hub_protocol::{
     Destination, File,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, LARGEST_MAIL, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
+        ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, LARGEST_MAIL, MailNews,
+        MailPage, Mailbox, MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
     },
     papers::Paper,
 };
@@ -54,10 +54,7 @@ where
         .route("/mail/drafts/{id}/stop", post(stop_sending))
         .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
         .route("/mail/drafts/{id}/files/{index}", delete(detach))
-        .route(
-            "/mail/drafts/{id}/files",
-            post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)),
-        )
+        .route("/mail/drafts/{id}/files", post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)))
 }
 
 impl From<MailError> for ApiError {
@@ -225,12 +222,7 @@ struct Seen {
     version: Option<jiff::Timestamp>,
 }
 
-async fn send(
-    State(mail): State<Mail>,
-    me: SignedIn,
-    Path(id): Path<Uuid>,
-    Query(seen): Query<Seen>,
-) -> Reply<Draft> {
+async fn send(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>, Query(seen): Query<Seen>) -> Reply<Draft> {
     Ok(Json(mail.send(reader(&me), id, seen.version).await?))
 }
 
@@ -256,11 +248,7 @@ async fn attach(
     Ok(Json(mail.attach(reader(&me), id, &named.name, mime, &content).await?))
 }
 
-async fn attach_from_hub(
-    State(mail): State<Mail>,
-    me: SignedIn,
-    Path((id, file)): Path<(Uuid, Uuid)>,
-) -> Reply<Draft> {
+async fn attach_from_hub(State(mail): State<Mail>, me: SignedIn, Path((id, file)): Path<(Uuid, Uuid)>) -> Reply<Draft> {
     Ok(Json(mail.attach_from_hub(reader(&me), id, file).await?))
 }
 

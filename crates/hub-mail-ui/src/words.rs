@@ -182,7 +182,10 @@ mod tests {
         assert_eq!(people(&[kim.clone(), mia.clone()], &mine), "Mia and you");
         assert_eq!(people(&[school.clone(), mia.clone()], &mine), "Hill Road School and Mia");
         assert_eq!(people(std::slice::from_ref(&kim), &mine), "You");
-        assert_eq!(receivers(&[mia.clone(), kim.clone()], &[school.clone()], &mine), "to you, Mia and Hill Road School");
+        assert_eq!(
+            receivers(&[mia.clone(), kim.clone()], &[school.clone()], &mine),
+            "to you, Mia and Hill Road School"
+        );
         let many: Vec<_> = (0..6).map(|at| party("", &format!("p{at}@example.com"))).collect();
         assert_eq!(receivers(&many, &[], &mine), "to p0@example.com, p1@example.com, p2@example.com and 3 others");
     }

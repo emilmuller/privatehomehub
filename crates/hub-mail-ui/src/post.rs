@@ -32,9 +32,12 @@ impl Post {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.mailboxes, |session| async move {
-            session.mailboxes().await
-        });
+        Loaded::follow(
+            cx,
+            TOPICS,
+            |this: &mut Self| &mut this.mailboxes,
+            |session| async move { session.mailboxes().await },
+        );
         on_change(cx, TOPICS, |this, cx| {
             this.count(cx);
             this.ask_for_news(cx);
@@ -126,9 +129,9 @@ impl Post {
 }
 
 fn tell(mail: NewMail, cx: &mut App) {
-    let looks = cx.active_window().is_some_and(|window| {
-        hub_app::shown_in(window.window_id(), cx).is_some_and(|shown| shown == MAIL.id)
-    });
+    let looks = cx
+        .active_window()
+        .is_some_and(|window| hub_app::shown_in(window.window_id(), cx).is_some_and(|shown| shown == MAIL.id));
     // They see it come.
     if looks {
         return;
@@ -163,12 +166,17 @@ impl Glance {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let post = Post::of(cx);
         cx.observe(&post, |_, _, cx| cx.notify()).detach();
-        Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.lines, |session| async move {
-            let to_answer = FindThreads { place: Place::ToAnswer, ..Default::default() };
-            let new = FindThreads { place: Place::Inbox(Some(Kind::ForYou)), unread: true, ..Default::default() };
-            let (to_answer, new) = tokio::try_join!(session.mail_threads(&to_answer), session.mail_threads(&new))?;
-            Ok([to_answer.threads, new.threads])
-        });
+        Loaded::follow(
+            cx,
+            TOPICS,
+            |this: &mut Self| &mut this.lines,
+            |session| async move {
+                let to_answer = FindThreads { place: Place::ToAnswer, ..Default::default() };
+                let new = FindThreads { place: Place::Inbox(Some(Kind::ForYou)), unread: true, ..Default::default() };
+                let (to_answer, new) = tokio::try_join!(session.mail_threads(&to_answer), session.mail_threads(&new))?;
+                Ok([to_answer.threads, new.threads])
+            },
+        );
         Self { post, lines: Loaded::Loading }
     }
 }
@@ -231,4 +239,3 @@ impl Render for Glance {
         glance(title, cx).children(tiles)
     }
 }
-

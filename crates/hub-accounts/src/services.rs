@@ -2,7 +2,10 @@
 
 use hub_protocol::accounts::{Service, Setup, SignIn};
 
-use crate::{Part, web::{Scopes, Web}};
+use crate::{
+    Part,
+    web::{Scopes, Web},
+};
 
 /// A service the hub has never heard of. The person says where it is, or their email address does.
 pub const OTHER: &str = "other";
@@ -99,11 +102,7 @@ const KNOWN: &[Known] = &[
         about: "In Outlook, open the calendar settings, then Shared calendars. Publish your calendar and copy the ICS \
                 link. Whoever has it can read the calendar, so give it to nobody else.",
         link: "https://outlook.live.com/calendar/0/options/calendar/SharedCalendars",
-        mail: Mail {
-            imap: "outlook.office365.com",
-            smtp: "smtp-mail.outlook.com:587",
-            password: None,
-        },
+        mail: Mail { imap: "outlook.office365.com", smtp: "smtp-mail.outlook.com:587", password: None },
         web: Some(Web {
             authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
             token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",

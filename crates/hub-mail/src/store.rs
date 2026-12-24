@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_search::Folded;
 use hub_protocol::mail::{
-    Change, Counts, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind, Mail, MailFile, MailNews,
-    MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
+    Change, Counts, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind, Mail, MailFile,
+    MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
 };
+use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -216,7 +216,9 @@ pub struct DraftRow {
 impl DraftRow {
     pub fn state(&self) -> DraftState {
         match self.state.as_str() {
-            "waiting" => DraftState::Waiting { until: self.until.map_or(Timestamp::UNIX_EPOCH, |until| until.to_jiff()) },
+            "waiting" => {
+                DraftState::Waiting { until: self.until.map_or(Timestamp::UNIX_EPOCH, |until| until.to_jiff()) }
+            }
             "sending" => DraftState::Sending,
             "failed" => DraftState::Failed { reason: self.problem.clone().unwrap_or_default() },
             _ => DraftState::Writing,
@@ -259,7 +261,8 @@ fn search_words(words: &str) -> Option<String> {
 fn searchable(content: &Content, everybody: &[&Party]) -> String {
     let people = everybody.iter().flat_map(|party| [&party.name, &party.address]);
     let files = content.files.iter().map(|file| &file.name);
-    let all: Vec<&str> = [&content.subject].into_iter().chain(people).chain(files).chain([&content.text]).map(String::as_str).collect();
+    let all: Vec<&str> =
+        [&content.subject].into_iter().chain(people).chain(files).chain([&content.text]).map(String::as_str).collect();
     let mut words = Folded::new(&all.join(" ")).text;
     words.truncate(words.floor_char_boundary(MOST_WORDS));
     words
@@ -352,13 +355,12 @@ impl Store {
     pub async fn set_folders(&self, mailbox: Uuid, there: &[FolderThere]) -> Result<()> {
         let mut tx = self.0.begin().await?;
         let paths: Vec<_> = there.iter().map(|folder| folder.path.as_str()).collect();
-        let gone: Vec<Uuid> = sqlx::query_scalar(
-            "select id from folders where mailbox = $1 and path is not null and not path = any($2)",
-        )
-        .bind(mailbox)
-        .bind(&paths)
-        .fetch_all(&mut *tx)
-        .await?;
+        let gone: Vec<Uuid> =
+            sqlx::query_scalar("select id from folders where mailbox = $1 and path is not null and not path = any($2)")
+                .bind(mailbox)
+                .bind(&paths)
+                .fetch_all(&mut *tx)
+                .await?;
         for folder in gone {
             let mails: Vec<Uuid> = sqlx::query_scalar("delete from copies where folder = $1 returning mail")
                 .bind(folder)
@@ -417,7 +419,10 @@ impl Store {
 
     /// The service counts from the beginning again, so the numbers mean nothing any more. The mails stay.
     pub async fn forget_numbers(&self, folder: Uuid) -> Result<()> {
-        sqlx::query("update copies set uid = null, since = now() where folder = $1").bind(folder).execute(&self.0).await?;
+        sqlx::query("update copies set uid = null, since = now() where folder = $1")
+            .bind(folder)
+            .execute(&self.0)
+            .await?;
         Ok(())
     }
 
@@ -850,10 +855,11 @@ impl Store {
                 .await?;
             }
             Change::Move(role) => {
-                let mailboxes: Vec<Uuid> = sqlx::query_scalar("select distinct mailbox from threads where id = any($1)")
-                    .bind(threads)
-                    .fetch_all(&mut *tx)
-                    .await?;
+                let mailboxes: Vec<Uuid> =
+                    sqlx::query_scalar("select distinct mailbox from threads where id = any($1)")
+                        .bind(threads)
+                        .fetch_all(&mut *tx)
+                        .await?;
                 for mailbox in mailboxes {
                     let folder = folder_for(&mut tx, mailbox, role).await?;
                     move_to(&mut tx, threads, mailbox, folder, Some(role)).await?;
@@ -1040,7 +1046,8 @@ impl Store {
     }
 
     pub async fn remove_draft(&self, id: Uuid) -> Result<()> {
-        let gone = sqlx::query("delete from drafts where id = $1 and state <> 'sending'").bind(id).execute(&self.0).await?;
+        let gone =
+            sqlx::query("delete from drafts where id = $1 and state <> 'sending'").bind(id).execute(&self.0).await?;
         if gone.rows_affected() == 0 { Err(MailError::NotFound) } else { Ok(()) }
     }
 
@@ -1083,12 +1090,12 @@ impl Store {
             "with touched as (update drafts set changed_at = now() where id = $1)
              insert into draft_files (draft, name, mime, content) values ($1, $2, $3, $4)",
         )
-            .bind(draft)
-            .bind(name)
-            .bind(mime)
-            .bind(content)
-            .execute(&self.0)
-            .await?;
+        .bind(draft)
+        .bind(name)
+        .bind(mime)
+        .bind(content)
+        .execute(&self.0)
+        .await?;
         Ok(())
     }
 
@@ -1097,10 +1104,10 @@ impl Store {
             "with touched as (update drafts set changed_at = now() where id = $1)
              delete from draft_files where draft = $1 and id = $2",
         )
-            .bind(draft)
-            .bind(index)
-            .execute(&self.0)
-            .await?;
+        .bind(draft)
+        .bind(index)
+        .execute(&self.0)
+        .await?;
         Ok(())
     }
 
@@ -1188,12 +1195,8 @@ async fn mark(tx: &mut PgConnection, threads: &[Uuid], column: &str, flag: &str,
              and (not $3 or m.id = (select id from mails where thread = m.thread order by is_mine, at desc limit 1))
          returning m.id, m.mailbox, m.message_id"
     );
-    let changed: Vec<(Uuid, Uuid, String)> = sqlx::query_as(sqlx::AssertSqlSafe(query))
-        .bind(threads)
-        .bind(on)
-        .bind(is_one)
-        .fetch_all(&mut *tx)
-        .await?;
+    let changed: Vec<(Uuid, Uuid, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(threads).bind(on).bind(is_one).fetch_all(&mut *tx).await?;
     for (mail, mailbox, message_id) in changed {
         let query = format!(
             "update copies c set {column} = $2 from folders f
@@ -1290,7 +1293,13 @@ async fn move_to(
 }
 
 /// Finds the conversation of a new mail, or begins one. A mail can turn out to be what holds several together.
-async fn thread_for(tx: &mut PgConnection, mailbox: Uuid, content: &Content, kind: Kind, at: Timestamp) -> Result<Uuid> {
+async fn thread_for(
+    tx: &mut PgConnection,
+    mailbox: Uuid,
+    content: &Content,
+    kind: Kind,
+    at: Timestamp,
+) -> Result<Uuid> {
     let mut related = content.refs.clone();
     related.push(content.message_id.clone());
     let threads: Vec<Uuid> = sqlx::query_scalar(

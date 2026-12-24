@@ -190,13 +190,7 @@ impl Mail {
     }
 
     /// Stays at the service until something goes wrong.
-    async fn stay(
-        &self,
-        user: Uuid,
-        mailbox: Uuid,
-        signals: &Signals,
-        failures: &mut u32,
-    ) -> Result<(), Stopped> {
+    async fn stay(&self, user: Uuid, mailbox: Uuid, signals: &Signals, failures: &mut u32) -> Result<(), Stopped> {
         let store = self.store(user).await?;
         let row = store.mailbox(mailbox).await?;
         let mut visit = self.visit(user, store.clone(), row).await?;

@@ -2,8 +2,8 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        ChangeThreads, Change, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, MailNews, MailPage, Mailbox,
-        MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
+        Change, ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, MailNews, MailPage,
+        Mailbox, MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
     },
     papers::Paper,
 };
@@ -152,7 +152,8 @@ impl Session {
     }
 
     pub async fn detach_from_mail(&self, id: Uuid, index: u32) -> Result<Draft, Error> {
-        let response = self.send(Method::DELETE, &format!("/mail/drafts/{id}/files/{index}"), |request| request).await?;
+        let response =
+            self.send(Method::DELETE, &format!("/mail/drafts/{id}/files/{index}"), |request| request).await?;
         Ok(response.json().await?)
     }
 }

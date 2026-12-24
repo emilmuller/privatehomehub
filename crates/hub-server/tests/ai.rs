@@ -1814,11 +1814,14 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     let letter = |from: &str, subject: &str, text: &str| {
         let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
         let id = Uuid::now_v7();
-        format!("From: {from}\nTo: emil@post.example\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\n{text}\n")
+        format!(
+            "From: {from}\nTo: emil@post.example\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\n{text}\n"
+        )
     };
     let add = async |session: &Session, email: &str| {
         service.add_mailbox(email, "password");
-        let account = NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
+        let account =
+            NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
         session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
     };
     let start = async |session: &Session, tool: &str, with: Value| {
@@ -1870,7 +1873,8 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
 
     // Neither does the AI in a chat, even if nobody but him is in it.
     use hub_agent::{Member, Room, Said};
-    let person = emil.people().await.unwrap().into_iter().find(|one| one.person.name.starts_with("Emil")).unwrap().person.id;
+    let person =
+        emil.people().await.unwrap().into_iter().find(|one| one.person.name.starts_with("Emil")).unwrap().person.id;
     let room = Room {
         memory: Uuid::now_v7(),
         name: Some("Family".into()),
@@ -1883,9 +1887,14 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         let text = format!("Hubert, USE {}", json!({ "tool": tool, "with": with }));
         let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text, is_deed: false }];
         hub.running.agents().hear(room.clone(), said, |_| {}).await.unwrap();
-        let seen = model.seen.lock().unwrap().iter().rfind(|seen| seen.to_string().contains("called Hubert")).unwrap().clone();
+        let seen =
+            model.seen.lock().unwrap().iter().rfind(|seen| seen.to_string().contains("called Hubert")).unwrap().clone();
         let seen = Seen(seen);
-        assert!(seen.last().contains("no tool called") && !seen.0["tools"].to_string().contains("_mail"), "{}", seen.last());
+        assert!(
+            seen.last().contains("no tool called") && !seen.0["tools"].to_string().contains("_mail"),
+            "{}",
+            seen.last()
+        );
     }
 
     // It writes for him in the app.
@@ -1895,12 +1904,14 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     emil.remove_mail_draft(draft.id).await.unwrap();
 
     // What it wants to send waits for a yes to exactly this mail.
-    let (said, failed) = uses(&emil, "write_mail", json!({ "text": "Six is fine.", "to": ["kari"], "subject": "Dinner" })).await;
+    let (said, failed) =
+        uses(&emil, "write_mail", json!({ "text": "Six is fine.", "to": ["kari"], "subject": "Dinner" })).await;
     assert!(!failed && said.contains("kari@friends.example") && service.sent().is_empty(), "{said}");
     let draft = emil.mail_drafts().await.unwrap().remove(0);
     let ask = async |draft: &Draft| {
         let (ai, id) = start(&emil, "send_mail", json!({ "draft": draft.id, "version": draft.changed_at })).await;
-        let waits = until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
+        let waits =
+            until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
         (ai, id, waits)
     };
     let (ai, id, waits) = ask(&draft).await;
@@ -1932,7 +1943,14 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     service.deliver("emil@post.example", &letter("School <post@school.example>", "Trip on Monday", "Bring boots"));
     until(&ai, id, "that the mail wakes it", |details| details.entries.len() > before.entries.len()).await;
     until_idle(&ai, id).await;
-    let seen = model.seen.lock().unwrap().iter().map(Value::to_string).rfind(|seen| seen.contains("This mail has come")).unwrap();
+    let seen = model
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(Value::to_string)
+        .rfind(|seen| seen.contains("This mail has come"))
+        .unwrap();
     assert!(seen.contains("Trip on Monday") && !seen.contains("Fishing"), "{seen}");
 }
 

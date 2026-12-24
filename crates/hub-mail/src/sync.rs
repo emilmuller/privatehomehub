@@ -182,7 +182,8 @@ impl Visit {
             };
             fresh = all.iter().map(|uid| i64::from(*uid)).filter(|uid| !known.contains_key(uid)).collect();
             fresh.sort_unstable_by(|a, b| b.cmp(a));
-            gone = known.keys().copied().filter(|uid| !u32::try_from(*uid).is_ok_and(|uid| all.contains(&uid))).collect();
+            gone =
+                known.keys().copied().filter(|uid| !u32::try_from(*uid).is_ok_and(|uid| all.contains(&uid))).collect();
         }
 
         let marks = self.marks(folder.state.filter(|_| state.is_some()), &known, &mut gone).await?;
@@ -307,13 +308,15 @@ impl Visit {
         }
         for one in wanted {
             // One that nobody can read is still there, or the hub would ask for it for ever.
-            let mut content = contents.remove(&one.uid).unwrap_or_else(|| Content::unreadable(&format!(
-                "{}.{}.{}", self.mailbox.id, one.uid, one.size
-            )));
+            let mut content = contents
+                .remove(&one.uid)
+                .unwrap_or_else(|| Content::unreadable(&format!("{}.{}.{}", self.mailbox.id, one.uid, one.size)));
             // The date in a mail is what its sender says. When it came is what counts, as long as they are close, so
             // that a mail with a wrong clock does not end up in another year.
             content.at = match (content.at, one.came) {
-                (Some(says), Some(came)) if (says.duration_since(came)).abs() > jiff::SignedDuration::from_hours(48) => {
+                (Some(says), Some(came))
+                    if (says.duration_since(came)).abs() > jiff::SignedDuration::from_hours(48) =>
+                {
                     // Whoever moved to a new service brought mails that all came on the same day.
                     Some(says.min(came))
                 }
@@ -336,7 +339,11 @@ impl Visit {
     }
 
     /// A mail as it was sent, with everything in it.
-    pub async fn raw(&mut self, places: &[(String, Option<i64>)], message_id: &str) -> Result<Option<Vec<u8>>, Stopped> {
+    pub async fn raw(
+        &mut self,
+        places: &[(String, Option<i64>)],
+        message_id: &str,
+    ) -> Result<Option<Vec<u8>>, Stopped> {
         for (path, uid) in places {
             self.be_in(path).await?;
             let Some(uid) = self.number(*uid, message_id).await? else { continue };
@@ -451,7 +458,8 @@ impl Visit {
 }
 
 fn flags(one: &Fetch) -> (bool, bool) {
-    one.flags().fold((false, false), |(seen, flagged), flag| (seen || flag == Flag::Seen, flagged || flag == Flag::Flagged))
+    one.flags()
+        .fold((false, false), |(seen, flagged), flag| (seen || flag == Flag::Seen, flagged || flag == Flag::Flagged))
 }
 
 /// Numbers in the shortest form, such as `1:3,7`.
@@ -483,9 +491,10 @@ fn files(structure: &BodyStructure<'_>) -> Vec<MailFile> {
         let is_text = matches!(part, BodyStructure::Text { .. });
         let is_attached = common.disposition.as_ref().is_some_and(|how| how.ty.eq_ignore_ascii_case("attachment"));
         let find = |params: &async_imap::imap_proto::BodyParams<'_>| {
-            let found = params.iter().flatten().find(|(name, _)| {
-                name.eq_ignore_ascii_case("filename") || name.eq_ignore_ascii_case("name")
-            });
+            let found = params
+                .iter()
+                .flatten()
+                .find(|(name, _)| name.eq_ignore_ascii_case("filename") || name.eq_ignore_ascii_case("name"));
             found.map(|(_, value)| content::decoded(value))
         };
         let name = common.disposition.as_ref().and_then(|how| find(&how.params)).or_else(|| find(&common.ty.params));
@@ -529,11 +538,95 @@ fn mark_of(mark: &NameAttribute<'_>) -> String {
 
 /// What services without marks call their folders, in many languages.
 const NAMES: &[(FolderRole, &[&str])] = &[
-    (FolderRole::Sent, &["sent", "sent items", "sent messages", "sent mail", "sendt", "sendte elementer", "skickat", "gesendet", "gesendete elemente", "gesendete objekte", "envoyés", "éléments envoyés", "enviados", "elementos enviados", "inviata", "posta inviata", "verzonden", "verzonden items", "wysłane", "lähetetyt"]),
-    (FolderRole::Drafts, &["drafts", "draft", "utkast", "kladder", "entwürfe", "brouillons", "borradores", "bozze", "concepten", "rascunhos", "szkice", "luonnokset"]),
-    (FolderRole::Archive, &["archive", "archives", "arkiv", "archiv", "archivio", "archivo", "archief", "arquivo", "arkisto"]),
-    (FolderRole::Spam, &["spam", "junk", "junk e-mail", "junk email", "bulk mail", "søppelpost", "skräppost", "uønsket e-post", "junk-e-mail", "courrier indésirable", "correo no deseado", "posta indesiderata", "ongewenste e-mail", "roskaposti"]),
-    (FolderRole::Trash, &["trash", "deleted", "deleted items", "deleted messages", "bin", "papirkurv", "papperskorgen", "slettede elementer", "slettet", "papierkorb", "gelöschte elemente", "corbeille", "éléments supprimés", "papelera", "cestino", "prullenbak", "lixeira", "kosz", "roskakori"]),
+    (
+        FolderRole::Sent,
+        &[
+            "sent",
+            "sent items",
+            "sent messages",
+            "sent mail",
+            "sendt",
+            "sendte elementer",
+            "skickat",
+            "gesendet",
+            "gesendete elemente",
+            "gesendete objekte",
+            "envoyés",
+            "éléments envoyés",
+            "enviados",
+            "elementos enviados",
+            "inviata",
+            "posta inviata",
+            "verzonden",
+            "verzonden items",
+            "wysłane",
+            "lähetetyt",
+        ],
+    ),
+    (
+        FolderRole::Drafts,
+        &[
+            "drafts",
+            "draft",
+            "utkast",
+            "kladder",
+            "entwürfe",
+            "brouillons",
+            "borradores",
+            "bozze",
+            "concepten",
+            "rascunhos",
+            "szkice",
+            "luonnokset",
+        ],
+    ),
+    (
+        FolderRole::Archive,
+        &["archive", "archives", "arkiv", "archiv", "archivio", "archivo", "archief", "arquivo", "arkisto"],
+    ),
+    (
+        FolderRole::Spam,
+        &[
+            "spam",
+            "junk",
+            "junk e-mail",
+            "junk email",
+            "bulk mail",
+            "søppelpost",
+            "skräppost",
+            "uønsket e-post",
+            "junk-e-mail",
+            "courrier indésirable",
+            "correo no deseado",
+            "posta indesiderata",
+            "ongewenste e-mail",
+            "roskaposti",
+        ],
+    ),
+    (
+        FolderRole::Trash,
+        &[
+            "trash",
+            "deleted",
+            "deleted items",
+            "deleted messages",
+            "bin",
+            "papirkurv",
+            "papperskorgen",
+            "slettede elementer",
+            "slettet",
+            "papierkorb",
+            "gelöschte elemente",
+            "corbeille",
+            "éléments supprimés",
+            "papelera",
+            "cestino",
+            "prullenbak",
+            "lixeira",
+            "kosz",
+            "roskakori",
+        ],
+    ),
 ];
 
 /// Works out what each folder is for. Only one has each role, or nobody would know where to put things.
@@ -563,7 +656,8 @@ fn folders(there: Vec<Listed>) -> Vec<FolderThere> {
         .iter()
         .map(|folder| {
             let path = readable_name(&folder.path);
-            let short = folder.delimiter.as_deref().and_then(|delimiter| path.rsplit(delimiter).next().map(str::to_owned));
+            let short =
+                folder.delimiter.as_deref().and_then(|delimiter| path.rsplit(delimiter).next().map(str::to_owned));
             short.filter(|name| !name.is_empty()).unwrap_or(path)
         })
         .collect();
@@ -580,7 +674,9 @@ fn folders(there: Vec<Listed>) -> Vec<FolderThere> {
     folders
         .filter(|((folder, _), _)| {
             // The ones that only show mails of other folders once more.
-            !["noselect", "nonexistent", "flagged", "important"].iter().any(|mark| folder.marks.iter().any(|m| m == mark))
+            !["noselect", "nonexistent", "flagged", "important"]
+                .iter()
+                .any(|mark| folder.marks.iter().any(|m| m == mark))
         })
         .map(|((folder, role), name)| FolderThere {
             has_all: folder.marks.iter().any(|mark| mark == "all"),
@@ -621,7 +717,11 @@ mod tests {
     use super::*;
 
     fn listed(path: &str, marks: &[&str]) -> Listed {
-        Listed { path: path.into(), delimiter: Some("/".into()), marks: marks.iter().map(|m| (*m).to_owned()).collect() }
+        Listed {
+            path: path.into(),
+            delimiter: Some("/".into()),
+            marks: marks.iter().map(|m| (*m).to_owned()).collect(),
+        }
     }
 
     #[test]
@@ -649,7 +749,8 @@ mod tests {
 
     #[test]
     fn folders_without_marks() {
-        let there = folders(vec![listed("INBOX", &[]), listed("INBOX/Papirkurv", &[]), listed("Gel&APY-schte Elemente", &[])]);
+        let there =
+            folders(vec![listed("INBOX", &[]), listed("INBOX/Papirkurv", &[]), listed("Gel&APY-schte Elemente", &[])]);
         assert_eq!(there[1].role, Some(FolderRole::Trash));
         assert_eq!((there[2].role, there[2].name.as_str()), (None, "Gelöschte Elemente"));
     }

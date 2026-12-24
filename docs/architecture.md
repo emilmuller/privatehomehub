@@ -57,7 +57,16 @@ flowchart LR
     papers --> dates
     desktop --> dayui[hub-day-ui]
     dayui --> calendarui
+    server --> mail[hub-mail]
+    mail --> accounts
+    mail --> papers
+    mail --> index
+    mail --> notice
     desktop --> papersui[hub-papers-ui]
+    desktop --> mailui[hub-mail-ui]
+    mailui --> papersui
+    mailui --> accountsui[hub-accounts-ui]
+    calendarui --> accountsui
     papersui --> calendarui
     calendarui --> filesui
     files --> calendar
@@ -150,6 +159,8 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
+| `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
+| `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
@@ -186,6 +197,8 @@ flowchart LR
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
+| `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
+| `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
@@ -466,6 +479,26 @@ Somebody hands in photos, a file or an email, and `hub-papers` proposes events, 
 The originals are ordinary files in a private folder, and the paper and its proposals are in the private database of whoever handed it in. After sharing, the originals are files of the household, and the events in the family's calendars are linked to them. `already` compares with the calendars somebody can see, because both parents get the same letter.
 
 `crates/hub-papers/letters` has made-up letters with what should come out of them, and `cargo run -p hub-papers --example score` measures how often it does. Half of them are only for checking (`--held-out`), so do not look at them while improving the instructions.
+
+## Mail
+
+People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps a copy of all mail at home. The mail stays where it is as well, so every other program goes on working.
+
+**Whose it is.** Every person has a database of their own for mail. Whatever is asked begins with a `Reader`, and only the database of that reader is opened, so there is no filter that could be forgotten. The passwords and keys are in the safe. The AI reads mail with tools (`hub-agent/src/tools/mail.rs`) that exist only in the person's own conversations, and not at all in chats, not even if nobody else is in them. Search keeps mail on the shelf of its owner.
+
+**Both sides stay the same** (`work`, `sync`). One task for each mailbox stays connected over IMAP and hears at once of what is new, or looks every minute where a service cannot say so. What somebody does here shows immediately and is written down as an errand, which the service gets as soon as it can be reached. Mail in several folders, such as at Gmail, is one mail with several copies.
+
+**What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. The app loads no pictures from elsewhere, because they tell the sender who looked and when. The page as its sender designed it opens in the browser, without scripts. Files are fetched again when somebody opens them, so that the copy stays small.
+
+**Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
+
+**Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, and there is no "always" for it.
+
+**What else it does.** A conversation can be handed to the [paperwork](#paperwork), which proposes events and reminders. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can be told to wait for a certain mail and then do something.
+
+**Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
+
+`hub-pretend-mail` speaks IMAP and SMTP for made-up mailboxes. The tests and the test home use it, so no real mailbox is ever needed to work on this.
 
 ## The AI
 

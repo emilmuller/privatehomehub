@@ -4,9 +4,7 @@
 //! waits a moment, in which they can still stop it.
 
 use hub_ai::{Message, Stop, ToolDefinition};
-use hub_protocol::mail::{
-    Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, NewDraft, Party, Wish,
-};
+use hub_protocol::mail::{Begins, DRAFTS, Draft, DraftContent, DraftState, LARGEST_MAIL, MAIL, NewDraft, Party, Wish};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use mail_builder::{MessageBuilder, headers::address::Address};
 use serde::Deserialize;
@@ -136,7 +134,9 @@ impl Mail {
         let first = store.mailboxes().await?.into_iter().next();
         let Some(first) = first else { return invalid("There is no mailbox to write from") };
         let begins_with = match new.begins {
-            Some(Begins::Answer(mail) | Begins::AnswerAll(mail) | Begins::PassOn(mail)) => Some(store.mail(mail).await?),
+            Some(Begins::Answer(mail) | Begins::AnswerAll(mail) | Begins::PassOn(mail)) => {
+                Some(store.mail(mail).await?)
+            }
             None => None,
         };
         let mailbox = match (new.mailbox, &begins_with) {
@@ -204,7 +204,8 @@ impl Mail {
         }
         // Apps do not have to know what a file is.
         let mime = if mime == UNKNOWN { hub_media::kind(mime, name).1 } else { mime.to_owned() };
-        let name: String = name.chars().map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
+        let name: String =
+            name.chars().map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
         store.add_draft_file(id, if name.trim().is_empty() { "File" } else { &name }, &mime, content).await?;
         self.tell(reader.user, DRAFTS);
         store.draft(id).await
@@ -316,7 +317,13 @@ impl Mail {
     }
 
     /// Sends something that is no conversation.
-    pub(crate) async fn write_and_forget(&self, user: Uuid, mailbox: &MailboxRow, to: &str, subject: &str) -> Result<()> {
+    pub(crate) async fn write_and_forget(
+        &self,
+        user: Uuid,
+        mailbox: &MailboxRow,
+        to: &str,
+        subject: &str,
+    ) -> Result<()> {
         let raw = MessageBuilder::new()
             .message_id(new_id(mailbox))
             .from((mailbox.name.clone(), mailbox.address.clone()))

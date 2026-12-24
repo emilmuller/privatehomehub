@@ -1,7 +1,7 @@
 //! What one conversation looks like in the list.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, FontWeight, Role, SharedString, Stateful, Div, div, px};
+use gpui_kit::{App, Div, ElementId, FontWeight, Role, SharedString, Stateful, div, px};
 use hub_app::HomePeople;
 use hub_chat_ui::days::short_time;
 use hub_client::protocol::mail::ThreadLine;

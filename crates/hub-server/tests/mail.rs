@@ -39,7 +39,8 @@ async fn hub(skills: Skills) -> (PretendMail, TestHub) {
 }
 
 fn mailbox(email: &str, password: &str) -> NewMailbox {
-    let account = NewAccount { service: "other".into(), address: None, username: email.into(), password: password.into() };
+    let account =
+        NewAccount { service: "other".into(), address: None, username: email.into(), password: password.into() };
     NewMailbox { account, sends: None }
 }
 
@@ -95,7 +96,10 @@ async fn mail_arrives_and_what_somebody_does_with_it_reaches_the_service() {
         let found = threads(&emil, INBOX, |found| found.len() == 1 && found[0].mails == 2).await;
         let id = found[0].id;
         let whole = emil.mail_thread(id).await.unwrap();
-        assert_eq!(whole.mails.iter().map(|mail| mail.text.as_str()).collect::<Vec<_>>(), ["Friday at six?", "Or seven?"]);
+        assert_eq!(
+            whole.mails.iter().map(|mail| mail.text.as_str()).collect::<Vec<_>>(),
+            ["Friday at six?", "Or seven?"]
+        );
 
         // Reading, flagging and archiving count here at once and there a moment later.
         emil.change_mail(vec![id], Change::Read(true)).await.unwrap();
@@ -154,12 +158,16 @@ async fn what_happens_in_another_program_shows_up() {
     assert!(all.has_more);
     let after = all.threads.last().map(|last| Last { at: last.at, id: last.id });
     let next = emil.mail_threads(&FindThreads { place: INBOX, after, ..Default::default() }).await.unwrap();
-    assert!(!next.threads.is_empty() && !next.threads.iter().any(|one| all.threads.iter().any(|known| known.id == one.id)));
+    assert!(
+        !next.threads.is_empty() && !next.threads.iter().any(|one| all.threads.iter().any(|known| known.id == one.id))
+    );
 
     let search = FindThreads { words: "many-7 bo".into(), ..Default::default() };
     assert_eq!(emil.mail_threads(&search).await.unwrap().threads.len(), 1 + 10);
 
-    let uid = service.put(EMIL, "INBOX", &letter("Bo <bo@friends.example>", "New", "new", "", "Hi"), &[], Timestamp::now()).unwrap();
+    let uid = service
+        .put(EMIL, "INBOX", &letter("Bo <bo@friends.example>", "New", "new", "", "Hi"), &[], Timestamp::now())
+        .unwrap();
     threads(&emil, INBOX, |found| found[0].subject == "New" && found[0].unread).await;
     service.flag(EMIL, "INBOX", uid, "\\Seen", true);
     threads(&emil, INBOX, |found| !found[0].unread).await;

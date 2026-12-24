@@ -270,9 +270,7 @@ impl Render for Receivers {
                     cx.notify();
                 }
             }))
-            .child(
-                div().flex_none().w(px(40.)).h(px(26.)).flex().items_center().text_caption(&style).child(self.label),
-            )
+            .child(div().flex_none().w(px(40.)).h(px(26.)).flex().items_center().text_caption(&style).child(self.label))
             .child(
                 div()
                     .flex()

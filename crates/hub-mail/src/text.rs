@@ -6,7 +6,8 @@
 
 use htmd::{
     Element, HtmlToMarkdown,
-    element_handler::{HandlerResult, Handlers},
+    element_handler::{Context, HandlerResult, Handlers},
+    node::Node,
     options::{BrStyle, BulletListMarker, HrStyle, Options},
 };
 
@@ -50,9 +51,8 @@ fn without_introduction(text: &str) -> &str {
     let line = text.rfind('\n').map_or(0, |at| at + 1);
     let last = text[line..].trim();
     // The line can be broken in two, when the address in it is long.
-    let is_one = |line: &str| {
-        line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit())
-    };
+    let is_one =
+        |line: &str| line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit());
     if is_one(last) {
         return text[..line].trim_end();
     }
@@ -85,10 +85,12 @@ fn quotes_at_the_end(text: &str) -> Option<usize> {
 fn tidy(text: &str) -> String {
     let mut tidy = String::with_capacity(text.len());
     let mut empty = 0;
-    let text = text.replace(['\0', '\r', '\u{200b}', '\u{feff}', '\u{34f}', '\u{ad}', '\u{2007}'], "").replace('\u{a0}', " ");
+    let text =
+        text.replace(['\0', '\r', '\u{200b}', '\u{feff}', '\u{34f}', '\u{ad}', '\u{2007}'], "").replace('\u{a0}', " ");
     for line in text.lines() {
         // These hold letters apart in some languages, but not where there are none.
-        let is_filler = line.chars().all(|c| c.is_whitespace() || ['\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}'].contains(&c));
+        let is_filler =
+            line.chars().all(|c| c.is_whitespace() || ['\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}'].contains(&c));
         if is_filler {
             empty += 1;
             continue;
@@ -136,7 +138,9 @@ fn escaped(line: &str) -> String {
             let marks = start.find(|c| c != '>' && c != ' ').unwrap_or(start.len());
             start.split_at(marks)
         }
-        Some('-' | '*' | '•') if start.chars().nth(1) == Some(' ') => ("- ", start[start.chars().next().map_or(0, char::len_utf8)..].trim_start()),
+        Some('-' | '*' | '•') if start.chars().nth(1) == Some(' ') => {
+            ("- ", start[start.chars().next().map_or(0, char::len_utf8)..].trim_start())
+        }
         _ => ("", start),
     };
     let mut out = front.to_owned();
@@ -181,7 +185,9 @@ fn is_hidden(element: &Element) -> bool {
     let hides = ["display:none", "visibility:hidden", "max-height:0", "font-size:0", "mso-hide:all"];
     // `font-size:0.9em` is small and not gone.
     let is_zero = |rule: &str| {
-        style.find(rule).is_some_and(|at| !style[at + rule.len()..].starts_with(['.', '1', '2', '3', '4', '5', '6', '7', '8', '9']))
+        style
+            .find(rule)
+            .is_some_and(|at| !style[at + rule.len()..].starts_with(['.', '1', '2', '3', '4', '5', '6', '7', '8', '9']))
     };
     hides.iter().any(|rule| is_zero(rule)) || element.node.attr("hidden").is_some()
 }
@@ -190,8 +196,14 @@ fn is_hidden(element: &Element) -> bool {
 fn repeats(element: &Element) -> bool {
     let (class, id) = (attribute(element, "class"), attribute(element, "id"));
     let has = |names: &[&str]| class.split(' ').any(|class| names.contains(&class));
-    has(&["gmail_quote", "gmail_quote_container", "yahoo_quoted", "moz-cite-prefix", "protonmail_quote", "tutanota_quote"])
-        || ["divRplyFwdMsg", "appendonsend", "isReplyContent", "OLK_SRC_BODY_SECTION"].contains(&id.as_str())
+    has(&[
+        "gmail_quote",
+        "gmail_quote_container",
+        "yahoo_quoted",
+        "moz-cite-prefix",
+        "protonmail_quote",
+        "tutanota_quote",
+    ]) || ["divRplyFwdMsg", "appendonsend", "isReplyContent", "OLK_SRC_BODY_SECTION"].contains(&id.as_str())
         || id.starts_with("mail-editor-reference-message")
         || element.tag == "blockquote" && attribute(element, "type").eq_ignore_ascii_case("cite")
         || is_line_of_outlook(element)
@@ -200,7 +212,8 @@ fn repeats(element: &Element) -> bool {
 /// Outlook only draws a line above the names of who wrote what is below.
 fn is_line_of_outlook(element: &Element) -> bool {
     let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
-    element.tag == "div" && ["border-top:solid#e1e1e1", "border-top:solid#b5c4df"].iter().any(|line| style.contains(line))
+    element.tag == "div"
+        && ["border-top:solid#e1e1e1", "border-top:solid#b5c4df"].iter().any(|line| style.contains(line))
 }
 
 /// Everything after these belongs to what is repeated, not only what is in them.
@@ -229,26 +242,73 @@ fn block(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     Some(if content.trim().is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
 }
 
-/// A row that says something by itself, such as a line of a receipt, stays one line.
+/// What is in the cells of a row, without the empty ones that only make room.
+fn cells(handlers: &dyn Handlers, row: &Node, context: Context) -> Vec<String> {
+    let mut cells = vec![];
+    for child in row.children().iter().filter(|child| matches!(child.tag_name(), Some("td" | "th"))) {
+        let cell = handlers.handle(&child, context).map(|cell| cell.content).unwrap_or_default();
+        if !cell.trim().is_empty() {
+            cells.push(cell.trim().to_owned());
+        }
+    }
+    cells
+}
+
+/// Whether the cells of a row say something together, such as in a line of a receipt.
+fn is_line(cells: &[String]) -> bool {
+    let is_short =
+        |cell: &String| !cell.contains(['\n', BEGIN, END]) && !cell.starts_with(['#', '>']) && !cell.starts_with("- ");
+    cells.len() > 1 && cells.iter().all(is_short) && cells.iter().map(|cell| cell.chars().count()).sum::<usize>() < 160
+}
+
+/// A row that says something by itself stays one line.
 fn row(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     if is_hidden(element) {
         return Some("".into());
     }
-    let mut cells = vec![];
+    let cells = cells(handlers, element.node, element.context);
+    let content = cells.join(if is_line(&cells) { " · " } else { "\n\n" });
+    Some(if content.is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
+}
+
+/// Most tables in mails only hold a design in place, so what is in them stands one below the other. Those that really are
+/// tables stay together.
+fn table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let is_section = |node: &Node| matches!(node.tag_name(), Some("thead" | "tbody" | "tfoot"));
+    let is_row = |node: &Node| node.tag_name() == Some("tr");
+    let is_table = |node: &Node| node.tag_name() == Some("table");
+    let holds_another = element.node.children().iter().any(|child| child.find(|node| is_table(&node)).is_some());
+    if is_hidden(element) || repeats(element) || holds_another {
+        return block(handlers, element);
+    }
+    let mut rows = vec![];
+    let mut has_head = false;
     for child in element.node.children().iter() {
-        if matches!(child.tag_name(), Some("td" | "th")) {
-            let cell = handlers.handle(&child, element.context).map(|cell| cell.content).unwrap_or_default();
-            let cell = cell.trim();
-            if !cell.is_empty() {
-                cells.push(cell.to_owned());
-            }
+        let children = child.children();
+        let inside: Vec<Node> = if is_section(&child) { children.iter().collect() } else { vec![child] };
+        for row in inside.iter().filter(|node| is_row(node)) {
+            let is_head = row.children().iter().any(|cell| cell.tag_name() == Some("th"))
+                && !row.children().iter().any(|cell| cell.tag_name() == Some("td"));
+            has_head |= rows.is_empty() && is_head;
+            rows.push(cells(handlers, row, element.context));
         }
     }
-    let is_line = cells.len() > 1
-        && cells.iter().all(|cell| !cell.contains('\n') && !cell.starts_with(['#', '*', '>']))
-        && cells.iter().map(|cell| cell.chars().count()).sum::<usize>() < 160;
-    let content = cells.join(if is_line { " · " } else { "\n\n" });
-    Some(if content.is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
+    rows.retain(|row| !row.is_empty());
+    if rows.len() < 2 || !rows.iter().all(|row| is_line(row)) {
+        return block(handlers, element);
+    }
+    let columns = rows[0].len();
+    if !has_head || rows.iter().any(|row| row.len() != columns) {
+        let lines: Vec<String> = rows.iter().map(|row| row.join(" · ")).collect();
+        return Some(format!("\n\n{}\n\n", lines.join("  \n")).into());
+    }
+    let lines = rows.iter().map(|row| {
+        let cells: Vec<String> = row.iter().map(|cell| cell.replace('|', "\\|")).collect();
+        format!("| {} |", cells.join(" | "))
+    });
+    let mut lines: Vec<String> = lines.collect();
+    lines.insert(1, format!("|{}", " --- |".repeat(columns)));
+    Some(format!("\n\n{}\n\n", lines.join("\n")).into())
 }
 
 /// What a link says. Many newsletters have only a picture in it.
@@ -287,10 +347,8 @@ pub fn from_page(html: &str) -> Whole {
         ol_number_spacing: 1,
         ..Options::default()
     };
-    let blocks = vec![
-        "div", "table", "tbody", "thead", "tfoot", "td", "th", "section", "article", "header", "footer", "main",
-        "center",
-    ];
+    let blocks =
+        vec!["div", "tbody", "thead", "tfoot", "td", "th", "section", "article", "header", "footer", "main", "center"];
     let quote = |handlers: &dyn Handlers, element: &Element| match repeats(element) {
         true => block(handlers, element),
         false => handlers.fallback(element),
@@ -301,8 +359,12 @@ pub fn from_page(html: &str) -> Whole {
     };
     let converter = HtmlToMarkdown::builder()
         .options(options)
-        .skip_tags(vec!["head", "title", "style", "script", "noscript", "template", "svg", "form", "iframe", "object", "video", "audio"])
+        .skip_tags(vec![
+            "head", "title", "style", "script", "noscript", "template", "svg", "form", "iframe", "object", "video",
+            "audio",
+        ])
         .add_handler(blocks, block)
+        .add_handler(vec!["table"], table)
         .add_handler(vec!["tr"], row)
         .add_handler(vec!["a"], link)
         .add_handler(vec!["blockquote"], quote)
@@ -387,7 +449,8 @@ mod tests {
         assert_eq!(own, "Yes, **gladly**!  \nKim");
         assert!(quoted.contains("Will you come?") && quoted.contains("Bo wrote"), "{quoted}");
 
-        let plain = "Yes!\n\nKim\n\nDen man. 4. jan. 2027 kl. 09:12 skrev Bo\n<bo@example.com>:\n\n> Will you come?\n> Bo\n";
+        let plain =
+            "Yes!\n\nKim\n\nDen man. 4. jan. 2027 kl. 09:12 skrev Bo\n<bo@example.com>:\n\n> Will you come?\n> Bo\n";
         let (own, quoted) = from_plain(plain, false).split();
         assert_eq!((own.as_str(), quoted.as_str()), ("Yes!\n\nKim", "> Will you come?\n> Bo"));
     }
@@ -421,6 +484,16 @@ mod tests {
         let (own, _) = from_page(html).split();
         assert_eq!(own, "# Sale\n\nShoes · 2 · \\$ 59\n\n[Our shop](<https://shop.example/x>)\n\nBye");
         assert_eq!(beginning(&own, 40), "Sale Shoes · 2 · $ 59 Our shop Bye");
+    }
+
+    #[test]
+    fn tables_stay_together() {
+        let rows = "<tr><td>Milk</td><td><b>20 kr</b></td></tr><tr><td>Bread</td><td>35 | 40</td></tr>";
+        let (bill, _) = from_page(&format!("<table><tbody>{rows}</tbody></table>")).split();
+        assert_eq!(bill, "Milk · **20 kr**  \nBread · 35 | 40");
+        let head = "<thead><tr><th>What</th><th>Price</th></tr></thead>";
+        let (bill, _) = from_page(&format!("<table>{head}<tbody>{rows}</tbody></table>")).split();
+        assert_eq!(bill, "| What | Price |\n| --- | --- |\n| Milk | **20 kr** |\n| Bread | 35 \\| 40 |");
     }
 
     #[test]

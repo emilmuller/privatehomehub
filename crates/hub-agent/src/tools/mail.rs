@@ -7,7 +7,7 @@ use hub_protocol::{
     Destination, File, Space,
     mail::{
         Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindNews, FindThreads, FolderRole, Kind, Last,
-        Mail, Mailbox, MailNews, NewDraft, Party, Place, Thread, ThreadLine, Threads,
+        Mail, MailNews, Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -19,7 +19,10 @@ use uuid::Uuid;
 use super::{Failure, Job, Output, Request, Work, cut, first_words, is_helper};
 use crate::{
     account::{Account, WorksFor},
-    books::Talk, clock, deeds::{HubRequest, in_an_address}};
+    books::Talk,
+    clock,
+    deeds::{HubRequest, in_an_address},
+};
 
 /// How much of one mail the AI reads if it does not ask for all of it, and of a conversation, in characters.
 const OF_A_MAIL: usize = 12_000;
@@ -450,7 +453,9 @@ async fn receiver(work: &Work, written: &str) -> Result<Party, Failure> {
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => Err(Failure(format!("They have no mail with anybody called {written}. Ask for the address"))),
-        _ => Err(Failure(format!("Several people fit {written}. Ask which one, or use the address: {}", names(&found)))),
+        _ => {
+            Err(Failure(format!("Several people fit {written}. Ask which one, or use the address: {}", names(&found))))
+        }
     }
 }
 
@@ -535,7 +540,8 @@ impl Job for WriteMail {
             draft = post(work, &format!("{path}/files/hub/{file}"), &()).await?;
         }
         let from = address_of(work, draft.content.mailbox).await?;
-        let text = format!("Draft {}, version {}. It is not sent.\n\n{}", draft.id, draft.changed_at, whole(&draft, &from));
+        let text =
+            format!("Draft {}, version {}. It is not sent.\n\n{}", draft.id, draft.changed_at, whole(&draft, &from));
         Ok(Output { text, private: true })
     }
 }

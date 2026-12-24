@@ -2,9 +2,7 @@
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Window, div, px};
 use hub_accounts_ui::{OTHER, PlaceField, Purpose, SignInForm, Went, help, service_head, service_tile, service_tiles};
 use hub_app::{Account, Loaded, failure, online};
 use hub_client::{
