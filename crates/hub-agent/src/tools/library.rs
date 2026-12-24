@@ -1,17 +1,13 @@
-//! Photos and files: finding them, putting them in order and taking that back. Nothing here is lost for good, because
+//! Photos and files: looking through them, putting them in order and taking that back. The search finds them. Nothing here is lost for good, because
 //! only people empty the trash.
 
 use std::collections::HashMap;
 
-use hub_files::{Only, Viewer};
+use hub_files::Viewer;
 use hub_protocol::{
     ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort, Space,
 };
-use jiff::{
-    ToSpan,
-    civil::{Date, DateTime},
-    tz::TimeZone,
-};
+use jiff::{civil::DateTime, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -23,7 +19,6 @@ use super::{
 };
 use crate::{account::WorksFor, clock};
 
-const USUALLY: usize = 40;
 const MOST: usize = 200;
 
 /// Where somebody means. Everything in a chat belongs to everybody at home.
@@ -56,103 +51,6 @@ fn were(count: usize) -> &'static str {
 /// "1 photo" or "3 photos".
 fn many(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum Kind {
-    /// Photos and videos.
-    Photos,
-    /// Everything else, also the pictures in documents.
-    Documents,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub struct FindFilesInput {
-    /// What photos show, names of people, places, albums or files, or words written in them, such as: Anna with a dog in
-    /// Italy. Leave it out to get the newest ones that fit the rest.
-    #[serde(default)]
-    text: Option<String>,
-    /// The first day, such as 2026-07-01. Photos count from when they were taken.
-    #[serde(default)]
-    #[schemars(with = "Option<String>")]
-    from: Option<Date>,
-    /// The last day.
-    #[serde(default)]
-    #[schemars(with = "Option<String>")]
-    to: Option<Date>,
-    /// Ids of people who are all in the photo.
-    #[serde(default)]
-    people: Vec<Uuid>,
-    /// Only what is in this album.
-    #[serde(default)]
-    album: Option<Uuid>,
-    #[serde(default)]
-    kind: Option<Kind>,
-    #[serde(default)]
-    place: Option<Place>,
-    /// How many to show, up to 200. Usually 40.
-    #[serde(default)]
-    most: Option<usize>,
-}
-
-pub struct FindFiles;
-
-impl Job for FindFiles {
-    type Input = FindFilesInput;
-    const NAME: &'static str = "find_photos_and_files";
-    const ABOUT: &'static str = "Finds photos, videos and files of the home hub by what they show, who is in them, where \
-        and when they were taken, their album or their name. The best matches come first. Photos that look similar to the \
-        text come after those that really match, so the last ones may be wrong. Pictures, charts and files within \
-        documents are found too, with the document and the page they are on. They change only with their document. For \
-        what is written in documents, search is better.";
-
-    fn title(input: &Self::Input) -> String {
-        match input.text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-            Some(text) => format!("Looking for {}", first_words(text, 60)),
-            None => "Looking through photos and files".into(),
-        }
-    }
-
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let viewer = viewer(work).await?;
-        let zone = zone(work).await?;
-        let start = |day: Date| zone.to_timestamp(day.at(0, 0, 0, 0));
-        let only = Only {
-            from: input.from.map(start).transpose()?,
-            until: input.to.map(|day| start(day.checked_add(1.day())?)).transpose()?,
-            album: input.album,
-            people: input.people,
-            // Without anything to go by, what is newest is what somebody means.
-            photos: input.kind.map(|kind| matches!(kind, Kind::Photos)),
-        };
-        let place = input.place.map(|place| space(work, place)).transpose()?;
-        let text = input.text.unwrap_or_default();
-        let files = &work.account.hub.files;
-        if text.trim().is_empty() && only.is_everything() {
-            let mut recent = files.recent(&viewer).await?;
-            recent.retain(|file| place.is_none_or(|place| file.space == place));
-            return Ok(Output {
-                text: format!("The newest:\n{}", lines(&recent, &zone)),
-                private: is_private(&recent),
-            });
-        }
-        let mut found = files.search_only(&viewer, place, &text, &only).await?;
-        let all = found.files.len();
-        found.files.truncate(input.most.unwrap_or(USUALLY).clamp(1, MOST));
-        let mut said = match all {
-            0 => "Nothing fits.\n".into(),
-            _ => lines(&found.files, &zone),
-        };
-        if all > found.files.len() {
-            let more = if all < MOST { all.to_string() } else { format!("at least {all}") };
-            said += &format!("[These are {} of {more}.]\n", found.files.len());
-        }
-        if found.unseen > 0 {
-            said += &format!("[The hub has not looked at {} yet.]\n", many(found.unseen as usize, "new photo"));
-        }
-        Ok(Output { text: said, private: is_private(&found.files) })
-    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -190,7 +88,8 @@ impl Job for BrowseFiles {
     type Input = BrowseFilesInput;
     const NAME: &'static str = "browse_files";
     const ABOUT: &'static str = "Shows how photos and files are arranged in the home hub, with the ids to change them: \
-        albums, folders, what is in a folder, the trash, and what the hub did by itself to keep photos in order.";
+        albums, folders, what is in a folder, the trash, and what the hub did by itself to keep photos in order. \
+        search finds single ones.";
 
     fn title(input: &Self::Input) -> String {
         match input.show {
@@ -568,7 +467,7 @@ impl Job for ArrangePhotos {
     const CHANGES: bool = true;
     const ABOUT: &'static str = "Puts photos in order: makes and changes albums, says who is in photos and when and where they were taken, sorts \
         screenshots and pictures of papers out, chooses the best of nearly equal photos, and takes back what the hub \
-        did by itself. The hub learns from it. Look at the photos you found with find_photos_and_files before you put \
+        did by itself. The hub learns from it. Look at the photos you found with search before you put \
         them into an album, and leave out what does not belong there. Nothing is deleted, so do it and say \
         what you did instead of asking first. Only tag people if somebody told you who it is.";
 

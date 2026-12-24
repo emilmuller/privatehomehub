@@ -95,8 +95,8 @@ impl Wiki {
         }
         if work.draft.lines.is_empty() {
             return Err(refused(match change.id {
-                Some(_) => "Nothing would be left on the page. Remove it instead",
-                None => "There is nothing on the page yet",
+                Some(_) => "The page is empty. To remove it, use Remove.",
+                None => "The page is empty.",
             }));
         }
         let Work { mut draft, both, needs_hand, hand, .. } = work;

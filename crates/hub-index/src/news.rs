@@ -51,6 +51,7 @@ impl Change {
             parts: Vec::new(),
             at: None,
             labels: Vec::new(),
+            with: Vec::new(),
         };
         Ok(Some(Self { thing, how: How::Gone }))
     }

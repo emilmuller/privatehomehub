@@ -41,6 +41,7 @@ impl Drawer {
             parts: vec![text.to_owned().into()],
             at: Some("2026-03-03T10:00:00Z".parse().unwrap()),
             labels: labels.iter().map(|label| (*label).into()).collect(),
+            with: Vec::new(),
         };
         thing.version = version_of(&thing);
         self.0.lock().unwrap().insert((audience, key.id), thing);
@@ -659,5 +660,37 @@ async fn a_storm_of_changes() {
     let mut versions: Vec<u32> = edits.iter().map(|edit| edit.version).collect();
     versions.reverse();
     assert_eq!(versions, (1..=page.version).collect::<Vec<_>>());
+    kit.end().await;
+}
+
+/// The keeper writes several pages at once, and they often rest on the same document.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn several_pages_at_once_from_one_document() {
+    let kit = Kit::new().await;
+    let wiki = kit.wikis.home();
+    let manual = kit.drawer.put(Audience::Home, "Boiler manual", "Service once a year. 1.5 bar.", &[]);
+    let insurance = kit.drawer.put(Audience::Home, "Insurance", "Service once a year or no cover.", &[]);
+    let memo = kit.remember(&[Audience::Home], "Rune did the service", "Rune did the service", false).await;
+    let pages = (0..12).map(|n| {
+        let wiki = wiki.clone();
+        let (first, second) = if n % 2 == 0 { (&manual, &insurance) } else { (&insurance, &manual) };
+        let (first, second) = (Evidence::Thing(first.clone()), Evidence::Thing(second.clone()));
+        let page = Write {
+            about: Some(("Service once a year".into(), from(first.clone(), "Service once a year"))),
+            ..new_page(
+                &format!("Page {}", ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"][n]),
+                vec![
+                    add("Once a year", from(first, "Service once a year")),
+                    add("Rune did it", from(Evidence::Source(memo), "Rune did the service")),
+                    add("Every year", from(second, "Service once a year")),
+                ],
+            )
+        };
+        tokio::spawn(async move { wiki.write(page).await })
+    });
+    for page in futures::future::join_all(pages).await {
+        page.unwrap().unwrap();
+    }
+    assert_eq!(wiki.cards(Sight::All).await.unwrap().len(), 12);
     kit.end().await;
 }

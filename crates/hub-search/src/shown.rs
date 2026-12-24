@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::{Folded, words::groups};
+use crate::{Folded, common, words::groups};
 
 /// About two lines on a screen.
 pub const SHORT: usize = 260;
@@ -87,6 +87,10 @@ impl Wanted {
             return 1.0;
         }
         let letters = |word: &str| word.chars().count() as f32;
+        // Words such as “each” are in many others, and none of them has anything to do with it.
+        if !self.is_open && (common::is_common(wanted) || common::is_common(other)) {
+            return 0.0;
+        }
         if other.starts_with(wanted) {
             // While typing, nobody knows how the word ends.
             let share = letters(wanted) / letters(other);
@@ -95,12 +99,13 @@ impl Wanted {
         if wanted.len() < 3 || other.len() < 3 {
             return 0.0;
         }
-        // One is a part of the other, as in words that are written as one.
-        if other.contains(wanted) {
-            return 0.5 + 0.4 * letters(wanted) / letters(other);
+        // One is a part of the other, as in words that are written as one. With a single letter before it, as in “train” and
+        // “rain”, it is another word.
+        if let Some(before) = other.find(wanted) {
+            return if before == 1 { 0.0 } else { 0.5 + 0.4 * letters(wanted) / letters(other) };
         }
-        if other.len() >= SHORTEST_PART && wanted.contains(other) {
-            return 0.3 + 0.5 * letters(other) / letters(wanted);
+        if let Some(before) = wanted.find(other).filter(|_| other.len() >= SHORTEST_PART) {
+            return if before == 1 { 0.0 } else { 0.3 + 0.5 * letters(other) / letters(wanted) };
         }
         // A number that is nearly right is wrong.
         if wanted.starts_with(|c: char| c.is_ascii_digit()) || other.starts_with(|c: char| c.is_ascii_digit()) {
@@ -224,9 +229,17 @@ mod tests {
         ] {
             assert!((0.5..1.0).contains(&fit(word, other)), "{word} {other}: {}", fit(word, other));
         }
-        for (word, other) in
-            [("tannlege", "dyrlege"), ("2024", "2025"), ("hest", "fest"), ("skole", "skog"), ("bestemor", "bestefar")]
-        {
+        for (word, other) in [
+            ("tannlege", "dyrlege"),
+            ("2024", "2025"),
+            ("hest", "fest"),
+            ("skole", "skog"),
+            ("bestemor", "bestefar"),
+            ("beach", "each"),
+            ("the", "they"),
+            ("train", "rain"),
+            ("rain", "train"),
+        ] {
             assert_eq!(fit(word, other), 0.0, "{word} {other}");
         }
     }

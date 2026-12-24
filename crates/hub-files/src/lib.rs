@@ -55,7 +55,6 @@ pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
 pub use order::{Diary, DiaryDay};
 pub use routes::{between_homes, router};
-pub use search::Only;
 pub use texts::{FileText, TextPage};
 
 /// Everything about files. Cheap to clone.

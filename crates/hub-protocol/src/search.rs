@@ -12,6 +12,9 @@ pub struct Find {
     /// Only these kinds, such as `event` or `mail`. All of them if there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<String>,
+    /// Ids of people, albums, folders or anything else that it has to do with, all of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<Uuid>,
     /// Only what happens or was written in this time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<Timestamp>,
@@ -27,6 +30,9 @@ pub struct Find {
     /// The last word may not be complete, and the answer has to be quick.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_typing: bool,
+    /// The newest first, instead of the best.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_newest_first: bool,
 }
 
 fn is_zero(number: &u32) -> bool {

@@ -40,7 +40,7 @@ async fn ask<T: DeserializeOwned>(
     let (status, answer) = hands.ask(*user, HubRequest { method, path, body }).await?;
     match status {
         200..300 => Ok(serde_json::from_value(answer)?),
-        404 => Err(Failure("There is nothing with this id. Take one from find_mail or read_mail".into())),
+        404 => Err(Failure("There is nothing with this id. Take one from search, browse_mail or read_mail".into())),
         _ => Err(Failure(answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned))),
     }
 }
@@ -85,11 +85,7 @@ pub enum Where {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct FindMailInput {
-    /// Words that all have to be in the mail: names, addresses, the subject, the text or the names of files. The
-    /// beginning of a word is enough. Leave it out to see the newest.
-    #[serde(default)]
-    words: String,
+pub struct BrowseMailInput {
     #[serde(default)]
     place: Where,
     #[serde(default)]
@@ -138,20 +134,17 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
     )
 }
 
-pub struct FindMail;
+pub struct BrowseMail;
 
-impl Job for FindMail {
-    type Input = FindMailInput;
-    const NAME: &'static str = "find_mail";
-    const ABOUT: &'static str = "Finds mail in the person's own mailboxes, the newest first, with the ids of the \
-        conversations. Only words that are really there count, so try others, in the languages they get mail in, before you \
-        say that there is nothing.";
+impl Job for BrowseMail {
+    type Input = BrowseMailInput;
+    const NAME: &'static str = "browse_mail";
+    const ABOUT: &'static str = "Looks through the person's own mailboxes, the newest first: what is in the inbox, what is \
+        unread or flagged, and what waits for an answer, with the ids of the conversations. To find mail about something \
+        or from somebody, use search with the kind mail.";
 
-    fn title(input: &Self::Input) -> String {
-        match input.words.trim() {
-            "" => "Looking through the mail".into(),
-            words => format!("Looking for “{words}” in the mail"),
-        }
+    fn title(_: &Self::Input) -> String {
+        "Looking through the mail".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -176,7 +169,7 @@ impl Job for FindMail {
             Where::Spam => Place::Spam,
             Where::Trash => Place::Trash,
         };
-        let find = FindThreads { place, mailbox, words: input.words, unread: input.only_unread, after };
+        let find = FindThreads { place, mailbox, words: String::new(), unread: input.only_unread, after };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         if found.threads.is_empty() {
             return Ok(Output { text: "There is no such mail.".into(), private: true });

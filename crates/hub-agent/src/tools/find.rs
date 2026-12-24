@@ -6,8 +6,9 @@ use hub_wiki::MEMOS;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words, reading};
+use super::{Failure, Job, Output, Work, first_words, mail::ReadMail, reading};
 use crate::{
     account::WorksFor,
     clock,
@@ -16,17 +17,24 @@ use crate::{
 };
 
 /// What fits on one page. More of them would hide the good ones.
-const AT_ONCE: u32 = 8;
+const USUALLY: u32 = 8;
+const MOST: u32 = 200;
+/// With more of them, a line about each has to do.
+const LONG: u32 = 20;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchInput {
     /// What you look for, as somebody would say or write it, such as: warranty of the dishwasher.
     query: String,
-    /// Only these kinds, such as event, person, conversation, memo, page, file, photo, or any other kind or table.
-    /// Usually left out.
+    /// Only these kinds, such as event, person, conversation, memo, wiki, mail, file, photo, video, album, picture for one
+    /// in a document, or any other kind or table. Usually left out.
     #[serde(default)]
     kinds: Vec<String>,
-    /// Only what is from this day or later, such as 2026-12-24.
+    /// Ids of people, albums, folders, calendars or anything else that it has to do with, all of them. Two people find the
+    /// photos with both.
+    #[serde(default)]
+    with: Vec<Uuid>,
+    /// Only what is from this day or later, such as 2026-12-24. Photos count from when they were taken.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     from: Option<Date>,
@@ -34,6 +42,12 @@ pub struct SearchInput {
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     until: Option<Date>,
+    /// The newest first, instead of the best.
+    #[serde(default)]
+    newest_first: bool,
+    /// How many to show, up to 200. Usually 8. More are for photos and files that you want to do something with.
+    #[serde(default)]
+    most: Option<u32>,
     /// How many hits of this search you have seen, to get the next ones.
     #[serde(default)]
     after: u32,
@@ -48,8 +62,9 @@ impl Job for Search {
         the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, mail, posts, \
         everything that is written in files, scans and photos, who is in photos and what they show, and pictures in \
         documents. The best comes first, each with the passage that fits and its id. If nothing fits, nothing comes \
-        back, so try other words before you say that there is nothing. An empty query with kinds or days shows the \
-        newest. read_conversation, read_page and read_document show more of it, and query the data.";
+        back, so try other words before you say that there is nothing. What a photo shows is a guess, so the last \
+        ones may be wrong. An empty query with any of the other fields shows the newest. read_conversation, read_page \
+        and read_document show more of it, and query the data.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
@@ -62,15 +77,18 @@ impl Job for Search {
         let account = &work.account;
         let zone = account.zone().await?;
         let midnight = |day: Date| Ok::<_, Failure>(zone.to_zoned_datetime(day.at(0, 0, 0, 0))?.timestamp());
+        let most = input.most.unwrap_or(USUALLY).clamp(1, MOST);
         let find = Find {
             text: input.query,
             kinds: input.kinds,
+            with: input.with,
             from: input.from.map(midnight).transpose()?,
             until: input.until.map(|day| midnight(day.checked_add(1.day())?)).transpose()?,
             skip: input.after,
-            most: AT_ONCE,
-            is_long: true,
+            most,
+            is_long: most <= LONG,
             is_typing: false,
+            is_newest_first: input.newest_first,
         };
         let finds = account.hub.index.search(&reader(work).await?, &find).await?;
 
@@ -93,10 +111,14 @@ impl Job for Search {
             _ => 0,
         };
         if unread > 0 {
-            text += &format!("\n[{unread} new files have not been read yet, so what is written in them is not found.]");
+            text += &format!("\n[{unread} new files are still being read, so what is in them is not found yet.]");
         }
         if finds.finds.iter().any(|found| found.source == CONVERSATIONS) {
             text += FORGOTTEN;
+        }
+        // Whoever has no mail does not have to hear of it.
+        if finds.finds.iter().any(|found| found.kind == "mail") {
+            text += &format!("\n[{} shows all of a mail.]", <ReadMail as Job>::NAME);
         }
         Ok(Output { text, private: finds.finds.iter().any(|found| found.private) })
     }

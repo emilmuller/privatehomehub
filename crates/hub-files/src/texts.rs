@@ -3,10 +3,7 @@
 //! Reading a picture takes seconds even on a fast computer, so it happens once, a file at a time, with breaks. Until
 //! then, whoever asks for a file has it read right away.
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use futures::TryStreamExt;
 use hub_protocol::File;
@@ -16,10 +13,7 @@ use hub_vision::Words;
 use tokio::sync::OnceCell;
 use uuid::Uuid;
 
-use crate::{
-    Files, FilesError, Result, Viewer,
-    items::{Item, blob_id, items},
-};
+use crate::{Files, FilesError, Result, Viewer, items::blob_id};
 
 /// Anything larger is no document that people read.
 const LARGEST: i64 = 100 << 20;

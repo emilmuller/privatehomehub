@@ -99,6 +99,7 @@ impl Source for Conversations {
                     within: String::new(),
                     at: Some(talk.shown.updated_at),
                     labels: Vec::new(),
+                    with: Vec::new(),
                 });
             }
             Ok(things)
@@ -161,6 +162,7 @@ impl Skills {
                 // What it says holds now, whenever it was written.
                 at: None,
                 labels: if skill.private { Vec::new() } else { vec![OPEN.into()] },
+                with: Vec::new(),
             };
             thing.version = version_of(&thing);
             thing

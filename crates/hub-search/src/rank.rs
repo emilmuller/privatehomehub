@@ -67,6 +67,10 @@ const BY_MEANING: usize = 100;
 /// that has to do with it. So many of what is only found because of where it belongs keep their place.
 const MOST_WITHIN: usize = 3;
 
+/// Who wants the newest first wants only what is about it, and not something newer that has a little to do with it. This
+/// much of the best has to fit.
+const LEAST_OF_NEWEST: f32 = 0.7;
+
 /// Something longer is a text and not a question. Its first words have to do.
 const MOST_WORDS: usize = 32;
 
@@ -110,6 +114,13 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
         let collector = TopDocs::with_limit(BY_WORDS).order_by_score();
         for (_, address) in reader.search_with_statistics_provider(&query, &collector, &all)? {
             suggested.insert(address, shelf.card(reader, address)?);
+        }
+        if question.is_newest_first {
+            // There can be so many with these words that the newest are not among the best.
+            let collector = TopDocs::with_limit(pieces_for(question)).order_by_fast_field::<i64>("at", Order::Desc);
+            for (_, address) in reader.search(&by_all_words(shelf, reader, question, &wanted)?, &collector)? {
+                suggested.insert(address, shelf.card(reader, address)?);
+            }
         }
         // While somebody types, nobody can tell what they mean, and nobody wants to wait.
         let model = if question.is_typing { None } else { shelf.model()? };
@@ -167,8 +178,13 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
 
     let mut best: Vec<Found> = best.into_values().collect();
     best.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.card.key.cmp(&b.card.key)));
-    let least = best.first().map_or(0.0, |first| weights.least.max(first.score * weights.least_of_best));
+    let least_of_best = if question.is_newest_first { LEAST_OF_NEWEST } else { weights.least_of_best };
+    let least = best.first().map_or(0.0, |first| weights.least.max(first.score * least_of_best));
     best.retain(|found| found.score >= least);
+    if question.is_newest_first {
+        by_time(&mut best);
+        return Ok(page(best, question, &wanted, &worth));
+    }
     let mut many: HashMap<(usize, String), usize> = HashMap::new();
     let (mut best, others): (Vec<Found>, Vec<Found>) = best.into_iter().partition(|found| {
         if !found.is_like_the_others {
@@ -194,6 +210,7 @@ impl Question<'_> {
         (self.kinds.is_empty() || self.kinds.contains(&card.kind.as_str()))
             && self.from.is_none_or(|from| at.is_some_and(|at| at >= from))
             && self.until.is_none_or(|until| at.is_some_and(|at| at <= until))
+            && self.with.iter().all(|any| card.is_with(any))
             && !card.labels.iter().any(|label| self.without.contains(&label.as_str()))
             && !self.except.iter().any(|key| key.to_text() == card.key)
     }
@@ -317,6 +334,10 @@ fn only(shelf: &Shelf, question: &Question) -> Option<Box<dyn Query>> {
         };
         limits.push(Box::new(RangeQuery::new(at(question.from), at(question.until))));
     }
+    for any in question.with {
+        let any = any.iter().map(|id| Term::from_field_text(shelf.fields.with, &id.to_string()));
+        limits.push(Box::new(TermSetQuery::new(any)));
+    }
     let without = question.without.iter().map(|label| Term::from_field_text(shelf.fields.labels, label));
     let except = question.except.iter().map(|key| Term::from_field_text(shelf.fields.key, &key.to_text()));
     let not: Vec<Term> = without.chain(except).collect();
@@ -364,6 +385,24 @@ fn by_words(shelf: &Shelf, reader: &Searcher, question: &Question, wanted: &[Wan
     Ok(limited(Box::new(BooleanQuery::union(any)), shelf, question))
 }
 
+/// What has all of the words that say something.
+fn by_all_words(shelf: &Shelf, reader: &Searcher, question: &Question, wanted: &[Wanted]) -> Result<Box<dyn Query>> {
+    let is_any_rare = wanted.iter().any(|word| !common::is_common(&word.word));
+    let mut all: Vec<Box<dyn Query>> = Vec::new();
+    for word in wanted.iter().filter(|word| !is_any_rare || !common::is_common(&word.word)) {
+        let mut any = vec![word.word.clone()];
+        let mut terms = Vec::new();
+        for field in [shelf.fields.title, shelf.fields.words] {
+            if word.is_open && word.word.chars().count() >= SHORTEST_BEGINNING {
+                any.extend(endings(reader, field, &word.word)?);
+            }
+            terms.extend(any.iter().map(|word| Term::from_field_text(field, word)));
+        }
+        all.push(Box::new(TermSetQuery::new(terms)));
+    }
+    Ok(limited(Box::new(BooleanQuery::intersection(all)), shelf, question))
+}
+
 /// Words that begin like this one.
 fn endings(reader: &Searcher, field: Field, beginning: &str) -> Result<Vec<String>> {
     let mut words = HashSet::new();
@@ -402,16 +441,25 @@ fn by_meaning(shelf: &Shelf, reader: &Searcher, question: &Question, meant: &[f3
     found.into_iter().map(|address| Ok((address, shelf.card(reader, address)?))).collect()
 }
 
+/// Some things have many pieces.
+fn pieces_for(question: &Question) -> usize {
+    ((question.skip + question.most) * 5).max(50)
+}
+
+/// The newest first.
+fn by_time(found: &mut [Found]) {
+    found.sort_by(|a, b| b.card.at.cmp(&a.card.at).then_with(|| a.card.key.cmp(&b.card.key)));
+}
+
 /// What there is of these kinds and from this time, when somebody asks for nothing else.
 fn newest(shelves: &[&Shelf], readers: &[Searcher], question: &Question) -> Result<Hits> {
     let mut all: HashMap<String, Found> = HashMap::new();
-    if question.kinds.is_empty() && question.from.is_none() && question.until.is_none() {
+    if question.kinds.is_empty() && question.from.is_none() && question.until.is_none() && question.with.is_empty() {
         return Ok(Hits::default());
     }
     for (n, (shelf, reader)) in shelves.iter().zip(readers).enumerate() {
         let Some(query) = only(shelf, question) else { continue };
-        // Some things have many pieces.
-        let most = TopDocs::with_limit(((question.skip + question.most) * 5).max(50));
+        let most = TopDocs::with_limit(pieces_for(question));
         for (_, address) in reader.search(&query, &most.order_by_fast_field::<i64>("at", Order::Desc))? {
             let card = shelf.card(reader, address)?;
             let key = format!("{n}/{}", card.key);
@@ -426,6 +474,6 @@ fn newest(shelves: &[&Shelf], readers: &[Searcher], question: &Question) -> Resu
         }
     }
     let mut all: Vec<Found> = all.into_values().collect();
-    all.sort_by(|a, b| b.card.at.cmp(&a.card.at).then_with(|| a.card.key.cmp(&b.card.key)));
+    by_time(&mut all);
     Ok(page(all, question, &[], &[]))
 }

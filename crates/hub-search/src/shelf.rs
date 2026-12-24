@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use tantivy::{
     Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term,
     collector::DocSetCollector,
+    merge_policy::NoMergePolicy,
     query::{TermQuery, TermSetQuery},
     schema::{
         FAST, Field, INDEXED, IndexRecordOption, STRING, Schema, TantivyDocument as Document, TextFieldIndexing,
@@ -33,7 +34,7 @@ use crate::{
 };
 
 /// Another one when what is written, or how, has changed. Older shelves are made again.
-const FORMAT: &str = "3";
+const FORMAT: &str = "4";
 
 /// What tantivy takes at least while it writes.
 const MEMORY_TO_WRITE: usize = 15_000_000;
@@ -51,6 +52,7 @@ pub(crate) struct Fields {
     pub kind: Field,
     pub at: Field,
     pub labels: Field,
+    pub with: Field,
     pub text: Field,
     pub title: Field,
     pub words: Field,
@@ -75,11 +77,22 @@ pub(crate) struct Card {
     pub at: Option<i64>,
     #[serde(rename = "l", default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
+    #[serde(rename = "o", default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<Uuid>,
 }
 
 impl Card {
     pub fn when(&self) -> Option<Timestamp> {
         self.at.and_then(|at| Timestamp::from_second(at).ok())
+    }
+
+    fn id(&self) -> Option<Uuid> {
+        Some(Key::from_text(&self.key)?.id)
+    }
+
+    /// Whether it has to do with one of these, or is one of them.
+    pub fn is_with(&self, any: &[Uuid]) -> bool {
+        self.id().is_some_and(|id| any.contains(&id)) || self.with.iter().any(|id| any.contains(id))
     }
 
     /// Under which its meaning is kept.
@@ -219,6 +232,7 @@ impl Shelf {
                         part: Part { text: piece.text.to_owned(), ..piece.part.clone() },
                         at: thing.at.map(Timestamp::as_second),
                         labels: thing.labels.iter().map(|label| label.clone().into_owned()).collect(),
+                        with: thing.with.clone(),
                     };
                     let text = card.number();
                     writer.add_document(self.document(&card, text))?;
@@ -248,12 +262,15 @@ impl Shelf {
     }
 
     fn document(&self, card: &Card, text: u64) -> Document {
-        let Fields { key, kind, at, labels, text: number, title, words, groups, card: whole } = self.fields;
+        let Fields { key, kind, at, labels, with, text: number, title, words, groups, card: whole } = self.fields;
         let mut document = Document::new();
         document.add_text(key, &card.key);
         document.add_text(kind, &card.kind);
         if let Some(when) = card.at {
             document.add_i64(at, when);
+        }
+        for id in card.with.iter().copied().chain(card.id()) {
+            document.add_text(with, id.to_string());
         }
         for label in &card.labels {
             document.add_text(labels, label);
@@ -418,19 +435,23 @@ impl Shelf {
     }
 
     fn take_out(&self) -> Result<()> {
-        let untidy: Vec<_> = {
-            let segments = self.searcher().segment_readers().to_vec();
-            segments.iter().filter(|segment| segment.has_deletes()).map(|segment| segment.segment_id()).collect()
-        };
-        self.write(|writer| {
-            for segment in untidy {
-                // One at a time, so that a large index is not written again because of one small thing.
-                writer.merge(&[segment]).wait()?;
+        {
+            let mut place = lock(&self.writer);
+            // It may still be putting segments together in the background, and then the ones there are now are gone soon.
+            if let Some(writer) = place.take() {
+                writer.wait_merging_threads()?;
             }
-            Ok(())
-        })?;
-        if let Some(writer) = &*lock(&self.writer) {
+            let mut writer: IndexWriter = self.index.writer_with_num_threads(1, MEMORY_TO_WRITE)?;
+            writer.set_merge_policy(Box::new(NoMergePolicy));
+            for segment in self.index.searchable_segment_metas()? {
+                if segment.has_deletes() {
+                    // One at a time, so that a large index is not written again because of one small thing.
+                    writer.merge(&[segment.id()]).wait()?;
+                }
+            }
+            self.reader.reload()?;
             writer.garbage_collect_files().wait()?;
+            writer.wait_merging_threads()?;
         }
         let there = self.texts()?;
         meanings::forget_all_but(&self.book, |text| there.contains(&text))?;
@@ -469,6 +490,7 @@ fn schema() -> (Schema, Fields) {
         kind: schema.add_text_field("kind", STRING),
         at: schema.add_i64_field("at", FAST | INDEXED),
         labels: schema.add_text_field("labels", STRING),
+        with: schema.add_text_field("with", STRING),
         text: schema.add_u64_field("text", FAST | INDEXED),
         title: schema.add_text_field("title", read(false)),
         words: schema.add_text_field("words", read(false)),

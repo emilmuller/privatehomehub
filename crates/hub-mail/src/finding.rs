@@ -41,6 +41,7 @@ fn thing(mail: MailRow) -> Thing {
         at: Some(mail.at.to_jiff()),
         // That somebody at home wrote it is only what the mail says, unless it is the person who has it.
         labels: if mail.is_mine { vec![] } else { vec![OUTSIDE.into()] },
+        with: vec![mail.mailbox],
     }
 }
 

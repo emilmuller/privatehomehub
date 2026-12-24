@@ -90,6 +90,9 @@ pub struct Thing {
     pub at: Option<Timestamp>,
     /// Words that nobody finds it by, for [`Question::without`].
     pub labels: Vec<Cow<'static, str>>,
+    /// Ids of what it has to do with, such as who is in it and the album it belongs to, for [`Question::with`]. Its own
+    /// always counts as well.
+    pub with: Vec<Uuid>,
 }
 
 /// A page, a comment, or simply the text.
@@ -121,6 +124,8 @@ pub struct Question<'a> {
     pub kinds: &'a [&'a str],
     pub from: Option<Timestamp>,
     pub until: Option<Timestamp>,
+    /// Only what has to do with one of the ids in each of these, such as a folder and those that are in it.
+    pub with: &'a [Vec<Uuid>],
     /// Leaves out everything with one of these labels.
     pub without: &'a [&'a str],
     /// Leaves these out, because somebody has them in front of them.
@@ -135,6 +140,8 @@ pub struct Question<'a> {
     pub suggested: &'a [(usize, Key, f32)],
     /// The last word may not be complete, because somebody is still typing.
     pub is_typing: bool,
+    /// The newest first, instead of what fits best. Only what fits well is there then.
+    pub is_newest_first: bool,
 }
 
 /// A page of what was found, the best first. When there is a lot from one place, such as an album with the name that
