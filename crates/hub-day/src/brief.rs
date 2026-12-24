@@ -173,13 +173,11 @@ impl Facts {
                 words.sentence("").link(all_day);
                 words.say(&format!(" is all that is on {day}."));
             }
-            ([], None) if self.over > 0 => {
-                words.sentence("Nothing more is planned for today.");
-            }
             ([], None) => {
                 // Somebody else can still have to be somewhere.
                 let whom = if self.theirs.is_empty() { "" } else { "you " };
-                words.sentence(&format!("Nothing is planned for {whom}{day}."));
+                let more = if self.over > 0 { " more" } else { "" };
+                words.sentence(&format!("Nothing{more} is planned for {whom}{day}."));
             }
             ([only], _) if only.is_on => {
                 words.sentence("").link(only).say(&format!(" until {}, and nothing more after that.", only.until));
