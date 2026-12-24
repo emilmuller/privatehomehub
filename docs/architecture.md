@@ -10,7 +10,15 @@ flowchart LR
     screens --> app[hub-app]
     app --> ui[hub-ui]
     ui --> icons[hub-icons]
-    ui --> earth[hub-earth]
+    ui --> scenes[hub-scenes]
+    scenes --> earth[hub-earth]
+    scenes --> themes[hub-themes]
+    earth --> gpu[hub-gpu]
+    scenes --> gpu
+    client --> themes
+    server --> look[hub-look]
+    look --> themes
+    look --> dates
     app --> client[hub-client]
     import[hub-import] --> client
     client --> tls[hub-tls]
@@ -190,6 +198,7 @@ flowchart LR
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
 | `hub-posts` | Posts of the family, and those that friends show them |
 | `hub-notice` | The one place for what any part of the hub notices: asks them all, puts what matters first, remembers what somebody does not want to hear |
+| `hub-look` | The theme that each person chose, the themes made at home, and when holidays are |
 | `hub-day` | Each person's day: what to think of in the days ahead, and the day in one or two sentences |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |
 | `hub-sound` | Clean sound: takes out echo and noise, and makes everybody equally loud |
@@ -223,6 +232,8 @@ flowchart LR
 | `hub-import` | Reads what other services hand out and brings it to the hub, on the person's own device |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
 | `hub-earth` | Draws the earth from space, as it is right now |
+| `hub-scenes` | Draws what stands behind the sign-in and Home in every theme: planets, and landscapes made of numbers |
+| `hub-themes` | What a theme is, the ones that come with the app, and which one it is on a day. Only descriptions, for the hub and every app |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
@@ -383,9 +394,16 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **On the taskbar** of Windows, each part of the app is like a program of its own (`taskbar.rs` in `hub-app` decides, the one in `hub-ui` talks to Windows): it can be pinned there, has its own icon, and starts again from there. A number on the icon says how many new things there are, from `set_badge`, and a line under it how far something is, from `now_doing`. Home speaks for everything that has no window, so nothing is said twice. A click with the right button offers what each section `creates`, and `menus.rs` in `hub-desktop` fills these menus and the one in the Dock of a Mac. The program takes `--open <key>`, `--new <section>` and `--search` for that, and hands them to the app that runs. An app with `HOMEHUB_APP_DATA` or `HOMEHUB_SIGN_IN` is another app to the system, so trying things out changes nothing that somebody pinned.
 
-**The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the earth from space instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+**The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the scene of the theme instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
 
-**The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations and in a window that is not in use, which also gives back what it needs on the graphics card after a moment. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
+**A theme** (`hub-themes`) is a description of a few lines: a very dark tone, a very light one, an accent, and a scene. It never names the colour of a button. `Colors::new` works out all of them from the three tones, and makes a tone darker or lighter until everything on it can be read, so a theme that a person or the AI writes cannot go wrong. The tests check the contrast for every theme that comes with the app and for some absurd ones. Orange still means that something waits and red that something is wrong, in every theme. Without tones a theme takes the colours and the material of the system. Painted icons follow the accent (`hub_icons::Lead`). Things only move behind the sign-in and Home, never where people read or work.
+
+- A new scene is an entry in `Scene`, a shader and a line in `Stage::new` in `hub-scenes`. Most need no shader: `Land` describes a sky, ridges, trees, water, weather and buildings in numbers, and `land.wgsl` paints them. `cargo run -p hub-scenes --example look -- /tmp/look winter,mars` draws some to look at, and also a theme from a JSON file. After a change, `--example small` makes the small pictures for the page where people choose.
+- What somebody chose is in their private database, the themes made at home are in `home` (`hub-look`), and `GET /v1/themes` answers with all of it and the days of the holidays for a year. The app decides itself which theme it is today (`Themes::on`), so it changes at midnight without the hub. `look.json` keeps the last answer on each computer, because the sign-in comes before anybody has said who they are.
+- The seasons go by the latitude of the home and stay away in the tropics. The holidays are days of `hub-dates`, or a date such as a birthday. Neither changes anything until somebody turns it on.
+- Whatever a graphics card draws and moves in the app is a `hub_ui::live::Live`. It draws in the background, learns how much the card can do, gets slower when nobody does anything, stops when nobody sees it, and gives back the graphics card after a moment. The weather uses it too.
+
+**The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Every icon is drawn in lines in the color of the text, with a detail in the accent color, for menus, buttons and lists. Things, such as a calendar, are also painted, and a large icon that is not given a color shows itself that way: on Home, and with `.painted()` also in the title of a page. On the taskbar they always are. The painted ones share one small family, blue in three depths with grey and white. Amber, red and green are only there where they say something, and a test keeps it at that. A theme can lead with another color than blue (`Style::lead`): then all the others turn with it and stay as light as they were, except those three. The icon of the app and those on the taskbar are blue in every theme. On a button that has a color itself the lines are all in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
