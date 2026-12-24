@@ -101,6 +101,8 @@ flowchart LR
     sources --> files
     weather --> calendar
     calendar --> dates[hub-dates]
+    weather --> astronomy[hub-astronomy]
+    astronomy --> dates
     calendar --> web
     calendar --> internet
     calendar --> accounts[hub-accounts]
@@ -168,7 +170,8 @@ flowchart LR
 | `hub-player` | Plays videos of any length, reading only what it needs of them. |
 | `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
-| `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
+| `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
+| `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, and what there is to see in the sky. No I/O. |
 | `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
 | `hub-atlas` | Gets the parts of the map that somebody looks at, and keeps them for the home |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
@@ -232,6 +235,7 @@ flowchart LR
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
+| `hub-astronomy-ui` | A picture of the night sky that shows where to look |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
@@ -562,6 +566,10 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 **Copies of photos** (`hub-files/src/order/copies.rs`). Every picture gets a print: how light it is in 16 × 16 squares, and its colours in 8 × 8. Copies are found by numbers made from it, in an index, and then compared as a whole. On 200 real photos, all 800 smaller or worse copies were found, and 17 of 800 pictures that were shifted by a hundredth or changed in a small place were taken for one. Photos of the same size from within 45 seconds are never copies. The largest is the original, the others stand behind it, and only people move them to the trash.
 
 **Photos in the calendar** (`hub-files/src/on_calendar.rs`) are the best of each day: loved ones, sharp ones and those with people the family knows, without receipts and screenshots. Whoever looks sees the photos they may see anyway, also in a calendar for the whole family. For many days a few of each are enough, and somebody who asks for a single day gets all of them. The calendar is in everybody's list, but switched off until they tick it. A photo only fills a day of the month that has nothing else on; otherwise it is a small square beside the date. What somebody has ticked stays on their computer (`ticks.rs`).
+
+**The night sky** (`hub-astronomy`) is worked out at home, without asking anybody: where the sun, the moon and the planets stand, and from that the eclipses, the best night of each meteor shower, planets that come close to each other, and the days on which the sun turns around, stays up or stays away. All of it is for one place, because an eclipse in Oslo is none in Sydney. Something counts only if people can see it there: it is dark enough, it is over the horizon, and for meteors the moon does not outshine them. `NightSky` in `hub-weather` makes a calendar of it and adds what the forecast says about the clouds. Rare things are events with a time, and the others are marks beside the date. The tests compare it with another program (astronomy-engine), and the meteor showers come from the International Meteor Organization, whose list needs a look every few years.
+
+An occurrence can carry a `sky`, which says from where to look, when and at what. `SkyPicture` in `hub-astronomy-ui` draws it: the horizon with its directions, the real stars and planets, and a slider through the night. What is too small to see in the whole sky, such as the shadow on the moon, is in a circle beside it, as through binoculars.
 
 **Connected calendars** (`hub-calendar/src/outside`). The accounts of a person are in the safe (`hub-accounts`), and so is which calendar here belongs to which address there. It is in no database, because the AI and the rest of the family could otherwise point somebody's account at another calendar.
 

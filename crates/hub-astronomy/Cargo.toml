@@ -1,0 +1,16 @@
+[package]
+name = "hub-astronomy"
+description = "What there is to see in the sky from a place on Earth: eclipses, meteor showers, planets, the moon and the sun"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+astro-rust.workspace = true
+hub-dates.workspace = true
+hub-protocol.workspace = true
+jiff.workspace = true
+
+[lints]
+workspace = true

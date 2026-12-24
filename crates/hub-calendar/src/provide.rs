@@ -4,7 +4,10 @@
 
 use std::{pin::Pin, sync::Arc, time::Duration};
 
-use hub_protocol::calendar::{Look, ProviderAbout, When};
+use hub_protocol::{
+    calendar::{Look, ProviderAbout, When},
+    sky::SkyScene,
+};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -68,6 +71,10 @@ pub struct Provided {
     pub icon: Option<String>,
     /// The place, or anything else that is worth a second line.
     pub location: String,
+    /// The rest of what there is to say about it.
+    pub notes: String,
+    /// Where to look, for something in the sky.
+    pub sky: Option<Box<SkyScene>>,
     pub look: Look,
     /// The exact time, for something that is only a moment.
     pub moment: Option<Timestamp>,
@@ -88,6 +95,8 @@ impl Provided {
             when,
             icon: None,
             location: String::new(),
+            notes: String::new(),
+            sky: None,
             look: Look::Event,
             moment: None,
             opens: None,

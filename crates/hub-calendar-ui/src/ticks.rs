@@ -33,9 +33,10 @@ impl Ticks {
     }
 }
 
-/// Photos change how the whole calendar looks, so they wait until somebody wants them.
+/// Photos change how the whole calendar looks, and not everybody looks at the stars, so these wait until somebody wants
+/// them.
 fn usually_on(calendar: &Calendar) -> bool {
-    !matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == "photos")
+    !matches!(&calendar.details.content, CalendarContent::Provided { by, .. } if by == "photos" || by == "sky")
 }
 
 fn file(cx: &App) -> Option<PathBuf> {
