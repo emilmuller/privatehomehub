@@ -1038,7 +1038,6 @@ impl MailPage {
                 .flex_none()
                 .px(px(14.))
                 .py(px(10.))
-                .cursor_pointer()
                 .child(
                     div()
                         .flex()
@@ -1174,7 +1173,7 @@ impl MailPage {
         };
         let answer = (counts.to_answer > 0 && self.here != Here::In(Place::ToAnswer)).then(|| {
             let mailbox = self.mailbox;
-            Button::new("see-to-answer", "Show").icon(Icon::Reply).on_click(
+            Button::new("see-to-answer", "Show emails").icon(Icon::Reply).on_click(
                 cx.listener(move |this, _, window, cx| this.go_to(Here::In(Place::ToAnswer), mailbox, window, cx)),
             )
         });

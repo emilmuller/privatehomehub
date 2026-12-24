@@ -34,6 +34,9 @@ pub struct Moon {
     pub lit: f64,
     /// Where the sun shines on it from, as somebody who looks at it sees it: degrees from its right side upwards.
     pub lit_from: f64,
+    /// How far its north leans to the right, as somebody who looks at it sees it, from -180 to 180. Seen from the
+    /// south, it stands on its head.
+    pub leans: f64,
 }
 
 impl Stand {
@@ -74,7 +77,14 @@ pub fn moon_stands(moment: Timestamp, latitude: f64, longitude: f64) -> Moon {
     // The angle between the two, as we see them. Full is when they stand on opposite sides.
     let apart = sun_up * up + sun_flat * flat * ahead;
     let lit_from = (sun_up * flat - sun_flat * up * ahead).atan2(sun_flat * aside).to_degrees();
-    Moon { stand, lit: (1.0 - apart) / 2.0, lit_from }
+
+    // The sky leans as it turns, and the moon stands upright on the way that the earth takes around the sun.
+    let latitude = latitude.clamp(-89.9, 89.9).to_radians();
+    let sky = turn.sin().atan2(latitude.tan() * declination.cos() - declination.sin() * turn.cos());
+    let (aside, ahead) = (-PI / 2.0 - ascension).sin_cos();
+    let way = (TILT.sin() * aside).atan2(TILT.cos() * declination.cos() - TILT.sin() * declination.sin() * ahead);
+    let leans = ((sky - way + PI).rem_euclid(TAU) - PI).to_degrees();
+    Moon { stand, lit: (1.0 - apart) / 2.0, lit_from, leans }
 }
 
 fn seconds(moment: Timestamp) -> f64 {
@@ -121,5 +131,11 @@ mod tests {
         let evening = |latitude| moon_stands("2026-12-17T17:00:00Z".parse().unwrap(), latitude, 0.0);
         assert!(evening(51.48).lit_from.abs() < 90.0, "{:?}", evening(51.48));
         assert!(evening(-35.0).lit_from.abs() > 90.0, "{:?}", evening(-35.0));
+        // Around its highest, it stands upright in the north and on its head in the south. It leans to the left when
+        // it comes up, and to the right when it goes down.
+        let at = |moment: &str, latitude| moon_stands(moment.parse().unwrap(), latitude, 0.0).leans;
+        assert!(at("2026-12-24T00:20:00Z", 51.48).abs() < 12.0);
+        assert!(at("2026-12-24T00:20:00Z", -35.0).abs() > 168.0);
+        assert!(at("2026-12-23T17:00:00Z", 51.48) < -20.0 && at("2026-12-24T07:00:00Z", 51.48) > 20.0);
     }
 }

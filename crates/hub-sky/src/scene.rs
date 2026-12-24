@@ -136,7 +136,7 @@ impl Shot {
             anew,
             eye: eye(height),
             night,
-            sun: [sun_x, sun_y, height.to_radians(), 1.],
+            sun: [sun_x, sun_y, height.to_radians(), moon.leans.to_radians() as f32],
             moon: [moon_x, moon_y, moon.lit as f32, moon.lit_from.to_radians() as f32],
             clouds: [low, middle, high, heavy],
             drift: [-self.drift[0], self.drift[1], -self.drift[0] * 1.6, self.drift[1] * 1.6],

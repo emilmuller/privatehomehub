@@ -146,6 +146,10 @@ impl Render for NewChat {
             .flex()
             .flex_col()
             .gap(px(18.))
+            .when(!nobody, |this| {
+                let note = "Select one person, or several to create a group.";
+                this.child(div().text_body(&style).text_color(c.text_secondary).child(note))
+            })
             .child(div().flex().flex_col().gap(px(2.)).children(people))
             .when(nobody, |this| {
                 this.child(
@@ -199,7 +203,7 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(switch("with-ai", format!("Add {}", HomeAssistant::begins(cx)), on, cx, move |on, _, cx| {
+                .child(switch("with-ai", format!("Include {}", HomeAssistant::called(cx)), on, cx, move |on, _, cx| {
                     let _ = this.update(cx, |this, cx| change(this, on, cx));
                 }))
                 .child(div().text_caption(&style).child(if on { WITH_AI } else { WITHOUT_AI })),
@@ -277,7 +281,6 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
         .rounded(px(16.))
         .when(is_chosen, |this| this.bg(c.selected))
         .when(!is_chosen && can_read, |this| this.hover(|this| this.bg(c.subtle_hover)))
-        .when(can_read, |this| this.cursor_pointer())
         .when(!can_read, |this| this.opacity(0.5))
         .child(Avatar::new(contact.name.clone()).of(contact.person).size(px(40.)))
         .child(

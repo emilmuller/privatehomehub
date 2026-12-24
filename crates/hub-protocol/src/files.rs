@@ -265,6 +265,9 @@ pub enum PreviewSize {
     Small,
     /// 1600 pixels, for the whole screen.
     Large,
+    /// 3840 pixels, for a screen that shows more than the others have. It is made when an app asks for it, and not kept.
+    /// Where there is no more to show, it is the same as [`PreviewSize::Large`].
+    Screen,
 }
 
 /// A photo or video on the wall. Just enough to lay out a whole life of photos at once and to show something right away.

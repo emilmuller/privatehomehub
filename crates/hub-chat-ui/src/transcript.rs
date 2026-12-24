@@ -4,6 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -44,10 +45,11 @@ use crate::{
     bubble::{self, Side},
     changes::{self, Card, Lines, Resizes},
     code::{Code, Given},
-    exactly, look,
+    exactly, hands, look,
     motion::{FOLDING, appear, quick},
     news::beginning,
     page::Assistant,
+    places::{self, with_places},
     talk::{Built, Changed, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
@@ -100,6 +102,8 @@ pub struct Transcript {
     /// When rows appeared that were not there from the beginning.
     born: HashMap<usize, Instant>,
     texts: HashMap<usize, Entity<TextViewState>>,
+    /// Where the AI works, if that is on this computer. Its answers lead to the files in there.
+    folder: Option<Arc<PathBuf>>,
     writings: Writings,
     /// The pieces of answers that were in view, by the calls that made them.
     pieces: HashMap<SharedString, Entity<Live>>,
@@ -297,6 +301,7 @@ impl Transcript {
             dates: Vec::new(),
             born: HashMap::new(),
             texts: HashMap::new(),
+            folder: None,
             writings: Writings::default(),
             pieces: HashMap::new(),
             changes: HashMap::new(),
@@ -516,6 +521,9 @@ impl Transcript {
 
     /// Finds out what changed in the conversation and only touches that.
     fn arrange(&mut self, is_live: bool, cx: &mut Context<Self>) {
+        let computer = self.conversation().and_then(|conversation| conversation.computer.as_ref());
+        let folder = computer.filter(|computer| hands::is_here(computer, cx)).map(|computer| computer.folder.clone());
+        self.folder = folder.map(|folder| Arc::new(folder.into()));
         let (rows, dates) = self.talk.ready().map(Talk::dated_rows).unwrap_or_default();
         let same = |(a, b): &(&Row, &Row)| a == b;
         let start = rows.iter().zip(&self.rows).take_while(same).count();
@@ -531,7 +539,8 @@ impl Transcript {
             match row {
                 Row::Answer { number, text, .. } => {
                     if let Some(state) = self.texts.get(number) {
-                        state.update(cx, |state, cx| state.set_text(&ready(text), cx));
+                        let text = self.in_markdown(text);
+                        state.update(cx, |state, cx| state.set_text(&text, cx));
                     }
                 }
                 Row::Changed { number, changed } => {
@@ -817,6 +826,15 @@ impl Transcript {
             .into_any_element()
     }
 
+    /// What an answer says, with links to the files that it names.
+    fn in_markdown(&self, text: &str) -> String {
+        let text = ready(text);
+        match &self.folder {
+            Some(folder) => places::with_links(&text, folder).into_owned(),
+            None => text.into_owned(),
+        }
+    }
+
     fn answer_text(
         &mut self,
         number: usize,
@@ -826,9 +844,21 @@ impl Transcript {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let style = cx.style();
-        let state =
-            self.texts.entry(number).or_insert_with(|| cx.new(|cx| TextViewState::markdown(&ready(&text), cx))).clone();
-        let words = with_figures(TextView::new(&state))
+        let state = match self.texts.get(&number) {
+            Some(state) => state.clone(),
+            None => {
+                let markdown = self.in_markdown(&text);
+                let state = cx.new(|cx| TextViewState::markdown(&markdown, cx));
+                self.texts.insert(number, state.clone());
+                state
+            }
+        };
+        let view = with_figures(TextView::new(&state));
+        let view = match self.folder.clone() {
+            Some(folder) => with_places(view, folder),
+            None => view,
+        };
+        let words = view
             .selectable(true)
             .stream_fade(is_writing)
             .style(look::markdown(&style, cx))

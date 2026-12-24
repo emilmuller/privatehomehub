@@ -15,13 +15,15 @@ use cpal::{
 };
 use hub_sound::{Clean, Cleaner, Frame, SILENCE, Wanted};
 
-use crate::{AudioError, Result, device, pieces::Pieces};
+use crate::{AudioError, Pair, Result, device, pieces::Pieces};
 
 /// Records for as long as it exists. The system shows people that a microphone is on.
 pub struct Microphone {
     _streams: Vec<Stream>,
     broken: Arc<AtomicBool>,
     wishes: mpsc::Sender<Wanted>,
+    /// It records from one and takes out the echo of the other.
+    pub of: Pair,
 }
 
 /// More pieces than this never wait. If the computer is that busy, old sound is worth nothing.
@@ -37,7 +39,7 @@ impl Microphone {
     ///
     /// Never call this before the person has asked for something that needs a microphone.
     pub fn open(id: Option<&str>, speakers: Option<&str>, hear: impl FnMut(Clean) + Send + 'static) -> Result<Self> {
-        let broken = Arc::new(AtomicBool::new(false));
+        let (broken, of) = (Arc::new(AtomicBool::new(false)), Pair::now(id, speakers));
         let (said, to_clean) = mpsc::sync_channel(MOST);
         let (played, to_remove) = mpsc::sync_channel(MOST);
         let mut streams = vec![record(&device(id, true)?, said, &broken, true)?];
@@ -57,7 +59,7 @@ impl Microphone {
         for stream in &streams {
             stream.play()?;
         }
-        Ok(Self { _streams: streams, broken, wishes })
+        Ok(Self { _streams: streams, broken, wishes, of })
     }
 
     /// Whether to let only voices through or everything, such as an instrument.

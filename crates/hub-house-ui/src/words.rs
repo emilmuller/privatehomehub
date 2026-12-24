@@ -132,7 +132,7 @@ pub fn question(device: &Device, command: &Command) -> (String, &'static str) {
         "unlock" => (format!("Unlock {name}?"), "Unlock"),
         "open" => (format!("Open {name}?"), "Open"),
         "level" => (format!("Move {name}?"), "Move"),
-        "disarm" => (format!("Turn off {name}?"), "Turn off"),
+        "disarm" => (format!("Disarm {name}?"), "Disarm"),
         "on" => (format!("Turn on {name}?"), "Turn on"),
         "off" => (format!("Turn off {name}?"), "Turn off"),
         _ => (format!("Use {name}?"), "Continue"),

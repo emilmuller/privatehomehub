@@ -312,7 +312,6 @@ impl Elsewhere {
                 .py(px(8.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(style.colors.subtle_hover))
-                .cursor_pointer()
                 .child(service_tile(&account.service, px(30.), cx))
                 .child(
                     div()
@@ -475,17 +474,15 @@ impl Elsewhere {
                 .px(px(10.))
                 .rounded(style.metrics.control_radius)
                 .when(!is_here, |this| {
-                    this.cursor_pointer().hover(|this| this.bg(c.subtle_hover)).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Step::Pick { picked, .. } = &mut this.step {
-                                match picked.iter().position(|one| *one == address) {
-                                    Some(index) => _ = picked.remove(index),
-                                    None => picked.push(address.clone()),
-                                }
+                    this.hover(|this| this.bg(c.subtle_hover)).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Step::Pick { picked, .. } = &mut this.step {
+                            match picked.iter().position(|one| *one == address) {
+                                Some(index) => _ = picked.remove(index),
+                                None => picked.push(address.clone()),
                             }
-                            cx.notify();
-                        },
-                    ))
+                        }
+                        cx.notify();
+                    }))
                 })
                 .when(is_here, |this| this.opacity(0.6))
                 .child(

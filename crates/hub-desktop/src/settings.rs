@@ -3,9 +3,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Pixels, Window, div, px};
 use hub_app::{Section, now_showing};
-use hub_ui::{ActiveStyle, Icon, Platform, StyledText, motion::Rise, page_bounds, side_item, window_menu_button};
+use hub_ui::{
+    ActiveStyle, Icon, Platform, StyledText, motion::Rise, page_bounds, side_heading, side_item, window_menu_button,
+};
 
-use crate::sections::{SECTIONS, SETTINGS};
+use crate::sections::{SETTINGS, SETTINGS_FOR};
 
 pub const LIST: Pixels = px(212.);
 
@@ -17,7 +19,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let first = || SECTIONS.iter().find(|section| section.setting && section.is_for_me(cx));
+        let first = || SETTINGS_FOR.iter().flat_map(|(_, all)| *all).find(|section| section.is_for_me(cx));
         let section = section.or_else(first).expect("everybody has something to set");
         Self { section, page: (section.open)(window, cx), visit: 0 }
     }
@@ -42,8 +44,13 @@ impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let known: Vec<_> = SECTIONS.iter().filter(|section| section.setting && section.is_for_me(cx)).collect();
-        let lines: Vec<_> = known.into_iter().map(|section| self.line(section, cx)).collect();
+        let groups = SETTINGS_FOR.iter().filter_map(|(name, all)| {
+            let known: Vec<_> = all.iter().filter(|section| section.is_for_me(cx)).collect();
+            let lines: Vec<_> = known.into_iter().map(|section| self.line(section, cx)).collect();
+            let heading = (!lines.is_empty()).then(|| side_heading(*name, cx))?;
+            Some(div().flex().flex_col().gap(px(1.)).child(heading).children(lines))
+        });
+        let groups: Vec<_> = groups.collect();
         let menu = window_menu_button(window, cx).filter(|_| page_bounds(window, cx).top() == px(0.));
         let mac = style.platform == Platform::MacOs;
         div()
@@ -73,7 +80,18 @@ impl Render for Settings {
                             .children(menu)
                             .when(!mac, |this| this.child(div().relative().text_subtitle(&style).child("Settings"))),
                     )
-                    .child(div().flex().flex_col().gap(px(2.)).px(px(8.)).pt(px(4.)).children(lines)),
+                    .child(
+                        div()
+                            .id("settings-list")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(8.))
+                            .pb(px(12.))
+                            .children(groups),
+                    ),
             )
             .child(
                 div()

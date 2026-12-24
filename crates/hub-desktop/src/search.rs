@@ -20,7 +20,7 @@ use hub_ui::{
 use crate::{
     commands::keys,
     desk,
-    sections::{SECTIONS, places},
+    sections::{places, sections},
     window_menu,
 };
 
@@ -177,7 +177,7 @@ impl Finder {
         if words.is_empty() {
             return;
         }
-        for section in SECTIONS.iter().filter(|section| section.is_for_me(cx)) {
+        for section in sections().filter(|section| section.is_for_me(cx)) {
             let Some(find) = section.find else { continue };
             // Until the answer is there, the last one stays, so that nothing flickers.
             let hits = before.iter().find(|group| group.name == section.name).map(|group| group.hits.clone());
@@ -311,7 +311,7 @@ fn known(cx: &mut App) -> Vec<Hit> {
         note,
         open,
     };
-    let mine = || SECTIONS.iter().filter(|section| section.is_for_me(cx));
+    let mine = || sections().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
     known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
     let mut places = places(cx);

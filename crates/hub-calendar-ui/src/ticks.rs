@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fs, path::PathBuf};
 
 use gpui_kit::{App, Context, Entity};
-use hub_app::{Account, keep};
+use hub_app::{keep, own_folder};
 use hub_client::protocol::calendar::{Calendar, CalendarContent};
 use uuid::Uuid;
 
@@ -39,6 +39,5 @@ fn usually_on(calendar: &Calendar) -> bool {
 }
 
 fn file(cx: &App) -> Option<PathBuf> {
-    let user = cx.global::<Account>().me.user_id;
-    Some(hub_app::folder()?.join(format!("calendars-{user}.json")))
+    Some(own_folder(cx)?.join("calendars.json"))
 }

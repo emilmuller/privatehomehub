@@ -6,12 +6,12 @@ use futures::{StreamExt, TryStreamExt};
 use hub_blobs::{BlobId, Key};
 use hub_media::{MAX_PICTURE, Previews};
 use hub_protocol::PreviewSize;
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, sync::Semaphore};
 use uuid::Uuid;
 
 use crate::{
     Files, Result,
-    items::{blob_id, preview_name},
+    items::{Item, blob_id, preview_name},
 };
 
 const TRIES: i32 = 3;
@@ -59,6 +59,27 @@ impl Files {
                 }
             };
             self.keep_previews(&key, &blob, made).await?;
+        }
+    }
+
+    /// The photo as sharp as a large screen can show it. There is none if the large preview shows all of it already.
+    pub(crate) async fn sharp_preview(&self, item: &Item) -> Result<Option<Vec<u8>>> {
+        /// Each one takes a moment and some memory, and a small computer has little of both.
+        static AT_ONCE: Semaphore = Semaphore::const_new(2);
+        let (Some(blob), Some(len)) = (&item.blob, item.len) else { return Ok(None) };
+        let side = item.width.max(item.height).unwrap_or_default();
+        if item.kind != "photo" || side <= hub_media::LARGE as i32 || len as u64 > MAX_PICTURE {
+            return Ok(None);
+        }
+        let reader = BlobReader::new(self.clone(), blob_id(blob)?, self.key(item.audience).await?, len as u64);
+        let _turn = AT_ONCE.acquire().await.expect("it is never closed");
+        let work = move || reader.all().map_err(Into::into).and_then(hub_media::sharp);
+        match tokio::task::spawn_blocking(work).await? {
+            Ok(jpeg) => Ok(Some(jpeg)),
+            Err(error) => {
+                tracing::debug!("No sharp preview: {error}");
+                Ok(None)
+            }
         }
     }
 
