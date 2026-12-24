@@ -13,7 +13,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId, div, px,
 };
-use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, run_with, show};
+use hub_app::{
+    Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, run_with, show,
+};
 use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
     ConversationState, Freedom, Notification, Placed,
@@ -46,8 +48,10 @@ use crate::{
 /// How many topics are loaded at a time.
 const DEPTH: usize = 12;
 
-/// What a chat needs before the topics stand beside it.
+/// What a conversation in the workshop needs before a preview stands beside it.
 pub(crate) const LEAST: f32 = 528.;
+/// What the chat needs before its topics stand beside it. There is room for both in a window that nobody has made smaller.
+const LEAST_CHAT: f32 = 400.;
 /// About what the list of chats takes.
 const LIST: f32 = 292.;
 
@@ -994,9 +998,9 @@ impl Render for Assistant {
             return with_list(self.projects(window, cx), pane, AfterClick::Goes, window, cx);
         }
         let shows_about = self.shows_about && self.is_chat() && !self.shows_jobs;
-        let beside = Beside::new("about", shows_about, ABOUT_WIDTH, LEAST, room, window, cx);
+        let beside = Beside::new("about", shows_about, ABOUT_WIDTH, LEAST_CHAT, room, window, cx);
         self.is_about_over = beside.is_alone();
-        let about = beside.is_there().then(|| self.about(window, cx).into_any_element());
+        let about = beside.is_there().then(|| self.about(beside.is_alone(), window, cx));
         let body = beside.lay(main, about, cx);
         pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(body))
     }

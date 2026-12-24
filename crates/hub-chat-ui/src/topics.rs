@@ -18,7 +18,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side_heading, side_item, to_go_to,
+    ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, name_and_time, open_menu, side_heading,
+    side_item, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -32,6 +33,8 @@ use crate::{
 };
 
 pub const ABOUT_WIDTH: f32 = 272.;
+/// The same where there is no chat next to them.
+const ALONE_WIDTH: f32 = 560.;
 
 /// How long nobody types before the hub is asked. Titles are searched here and at once.
 const PAUSE: Duration = Duration::from_millis(140);
@@ -59,7 +62,8 @@ impl Finder {
 }
 
 impl Assistant {
-    pub(crate) fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// `is_alone` if it has the page to itself.
+    pub(crate) fn about(&mut self, is_alone: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = self.find_field(window, cx);
         let words = self.finder.words(cx);
         let lines = if words.is_empty() { self.all_lines(cx) } else { self.found_lines(&words, cx) };
@@ -73,14 +77,10 @@ impl Assistant {
         let jobs = side_item("jobs", Icon::Clock, jobs::NAME, count, false, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_jobs(cx)));
         let knows = side_item("knows", Icon::Book, "Memory", None, false, cx).on_click(|_, _, cx| go_to(MIND.id, cx));
-        div()
-            .w(px(ABOUT_WIDTH))
-            .h_full()
+        let all = div()
+            .size_full()
             .flex()
             .flex_col()
-            .bg(c.side)
-            .border_l_1()
-            .border_color(c.divider)
             .child(div().flex_none().flex().flex_col().gap(px(2.)).px(px(8.)).pt(px(10.)).child(jobs).child(knows))
             .child(side_heading("Topics", cx).px(px(18.)))
             .when(has_topics, |this| {
@@ -91,8 +91,12 @@ impl Assistant {
                 this.child(words.flex_none().px(px(18.)).pb(px(6.)))
             })
             .children(is_long.then(|| div().flex_none().px(px(10.)).pb(px(6.)).child(field)))
-            .child(div().id("topics").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(10.)).child(lines))
-            .into_any_element()
+            .child(div().id("topics").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(10.)).child(lines));
+        match is_alone {
+            true => div().size_full().flex().justify_center().bg(c.pane).child(all.max_w(px(ALONE_WIDTH))),
+            false => div().w(px(ABOUT_WIDTH)).h_full().bg(c.side).border_l_1().border_color(c.divider).child(all),
+        }
+        .into_any_element()
     }
 
     fn find_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Field {
@@ -270,12 +274,16 @@ impl Assistant {
             ConversationState::Failed => {
                 Some(Icon::Warning.size(px(12.)).text_color(c.waiting_text).into_any_element())
             }
-            ConversationState::Idle => {
-                let at = short_time(conversation.updated_at, &ZonedDateTime::now());
-                let at = div().text_caption(&style).text_size(px(11.)).text_color(c.text_tertiary).child(at);
-                Some(at.into_any_element())
-            }
+            ConversationState::Idle => None,
         };
+        let time = mark.is_none().then(|| {
+            let at = short_time(conversation.updated_at, &ZonedDateTime::now());
+            div().text_size(px(11.)).text_color(c.text_tertiary).child(at)
+        });
+        let name = div()
+            .text_body(&style)
+            .text_color(if is_selected { c.text } else { c.text_secondary })
+            .child(title(&conversation.title));
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", id.as_u128() as u64), Icon::More, "More").on_click(cx.listener(
             move |this, event: &gpui_kit::ClickEvent, window, cx| {
@@ -308,15 +316,7 @@ impl Assistant {
                     this.open_menu(id, event.position, window, cx);
                 }),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_body(&style)
-                    .text_color(if is_selected { c.text } else { c.text_secondary })
-                    .child(title(&conversation.title)),
-            )
+            .child(name_and_time(name, time).flex_1())
             .children(mark)
             .child(
                 div()
