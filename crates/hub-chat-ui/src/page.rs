@@ -661,7 +661,7 @@ impl Assistant {
 
     fn ideas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         const IDEAS: [(Icon, &str, &str); 4] = [
-            (Icon::Table, "Make a packing list", "Make a packing list for the cabin"),
+            (Icon::Table, "Make a shopping list", "Make a shopping list that everybody at home can add to"),
             (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
             (Icon::Bell, "Remind me of something", "I want you to remind me of something"),
             (Icon::Idea, "What can you do?", "What can you do for us?"),

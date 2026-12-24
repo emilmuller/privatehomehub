@@ -449,10 +449,12 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - If somebody at home is not in the chat, writing to `home` needs a yes from the chat, which a model recognises and code enforces.
 - With a guest from another home in the chat, “home” leads to the chat's own database. There is no connection to the family's data that anything could talk the AI into using.
 
-**Screens it builds** (`hub-screens`). Asked for a packing list, the AI makes a table and writes a small program, and everybody has a new place in their app. The program runs on the hub, in QuickJS, with SQL and nothing else. It returns what is to be seen as `Part`s, such as a list, a board or a chart, and every app draws those with its own controls (`hub-elements-ui`). So nothing has to be updated, it looks like the rest of the app, and it works on every platform there will ever be.
+**Screens it builds** (`hub-screens`). Asked for a shopping list, the AI makes a table and writes a small program, and everybody has a new place in their app. The program runs on the hub, in QuickJS, with SQL and nothing else. It returns what is to be seen as `Part`s, such as a list, a board or a chart, and every app draws those with its own controls (`hub-elements-ui`). So nothing has to be updated, it looks like the rest of the app, and it works on every platform there will ever be.
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
+- A shared and a private screen with the same name are one place in the app, with a switch between “Everybody” and “Only you”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
+- Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and after that the family and the AI change them like any other. A packing list takes its dates and its place from the trip in the calendar, if it is there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.

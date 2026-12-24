@@ -149,15 +149,21 @@ fn made(before: &HashMap<String, Vec<Value>>, after: &HashMap<String, Vec<Value>
     after.keys().filter(|name| !before.contains_key(*name)).cloned().collect()
 }
 
-/// Screens the AI made, without the one every home begins with.
+/// Screens the AI made, without the ones every home begins with.
 async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
-    Ok(session.screens().await?.into_iter().filter(|screen| screen.name != "Chores").collect())
+    Ok(session
+        .screens()
+        .await?
+        .into_iter()
+        .filter(|screen| !["Chores", "Packing"].contains(&screen.name.as_str()))
+        .collect())
 }
 
 async fn packing_list(world: &mut World) -> anyhow::Result<()> {
     let before = world.home_tables().await?;
-    let answer =
-        world.ask("Can you make us a packing list for the cabin? Put sleeping bags and head torches on it.").await?;
+    let answer = world
+        .ask("Can you make us a packing list for our week in Lofoten? Put sleeping bags and head torches on it.")
+        .await?;
     let first = world.home_tables().await?;
     world.check("both things are on it", has(&first, "sleeping bags") && has(&first, "head torches"));
     world.check_plain(&answer, 700);
@@ -166,8 +172,8 @@ async fn packing_list(world: &mut World) -> anyhow::Result<()> {
     world.check("matches are on it", has(&second, "matches"));
     let tables = made(&before, &second);
     world.check_saw(
-        "uses the same list again",
-        !tables.is_empty() && made(&first, &second).is_empty(),
+        "uses the packing lists that every home has",
+        tables.is_empty() && second.get("public.packing_lists").is_some_and(|lists| lists.len() == 1),
         tables.join(", "),
     );
     let answer = world.ask("What do we have to take along?").await?;

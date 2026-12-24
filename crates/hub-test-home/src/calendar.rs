@@ -31,6 +31,7 @@ const FAMILY: Plans = &[
     (3, "Book the summer house on Monday"),
     (4, "Winter break in the mountains from Saturday to next Friday"),
     (6, "The Larsens for dinner on Friday 18:30-22:00"),
+    (9, "Lisbon from Thursday to Tuesday"),
 ];
 const KIDS: Plans = &[
     (-20, "Swimming with Emma every Tuesday 17:00-18:00 at Riverside Pool"),
@@ -68,6 +69,7 @@ const ICONS: &[(&str, &str)] = &[
     ("Dinner", "🍽️"),
     ("Ice skating", "⛸️"),
     ("mountains", "🏔️"),
+    ("Lisbon", "✈️"),
     ("Swimming", "🏊"),
     ("Football", "⚽"),
     ("Piano", "🎹"),
