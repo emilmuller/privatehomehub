@@ -68,7 +68,7 @@ fn set_open(open: bool, window: &mut Window, cx: &mut App) {
 
 /// Brings the list in front of the page.
 pub(crate) fn button() -> AnyElement {
-    let button = Button::icon_only("list-of-page", Icon::Panel, "Show the list");
+    let button = Button::icon_only("list-of-page", Icon::Panel, "Show list");
     div().flex_none().occlude().child(button.on_click(|_, window, cx| set_open(true, window, cx))).into_any_element()
 }
 

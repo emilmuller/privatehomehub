@@ -37,7 +37,7 @@ pub fn draw(paper: Uuid, sheets: &[Sheet], cx: &App) -> AnyElement {
             .text_center()
             .text_body(&style)
             .text_color(c.text_secondary)
-            .child("The original cannot be shown. It may have been deleted.")
+            .child("Can't show the original. It may have been deleted.")
             .into_any_element();
     }
     let sheets = sheets.iter().enumerate().map(|(index, sheet)| {

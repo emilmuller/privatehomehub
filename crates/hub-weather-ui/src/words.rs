@@ -59,8 +59,8 @@ pub fn coming(forecast: &Forecast, now: Timestamp, zone: &TimeZone) -> Option<St
     };
     if is_wet(first) {
         return Some(match ahead.iter().find(|hour| !is_wet(hour)) {
-            Some(dry) => format!("It stops around {}.", at(dry.from)),
-            None => "It goes on for the next 24 hours.".into(),
+            Some(dry) => format!("Stops around {}.", at(dry.from)),
+            None => "Continues for the next 24 hours.".into(),
         });
     }
     Some(match ahead.iter().find(|hour| is_wet(hour)) {

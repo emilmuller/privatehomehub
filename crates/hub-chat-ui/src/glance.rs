@@ -28,10 +28,10 @@ impl Render for AtHand {
         let at_hand = self.assistant.read(cx).at_hand().map(|conversation| {
             let title = conversation.title.trim();
             let words = match (conversation.state, title) {
-                (ConversationState::Waiting, "") => "Your assistant has a question for you".to_owned(),
-                (ConversationState::Waiting, title) => format!("Your assistant needs you: {title}"),
-                (_, "") => "Your assistant is working on something".to_owned(),
-                (_, title) => format!("Your assistant is working on: {title}"),
+                (ConversationState::Waiting, "") => "Your assistant has a question".to_owned(),
+                (ConversationState::Waiting, title) => format!("Waiting for your reply: {title}"),
+                (_, "") => "Your assistant is working".to_owned(),
+                (_, title) => format!("Working on: {title}"),
             };
             (words, conversation.state == ConversationState::Working)
         });

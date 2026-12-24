@@ -60,8 +60,8 @@ impl Render for WhereIs {
         let Some(somebody) = self.somebody.clone() else { return div() };
         let style = cx.style();
         let title = match somebody.is_me {
-            true => "Where you are".to_owned(),
-            false => format!("Where {} is", first_name(&somebody.name)),
+            true => "Your location".to_owned(),
+            false => format!("{}'s location", first_name(&somebody.name)),
         };
         let words = somebody.words(cx);
         div()
@@ -120,13 +120,13 @@ impl Render for ShareWith {
         let shared: Vec<Sharing> =
             chats.shared_by_me().into_iter().filter(|sharing| Some(sharing.chat) == chat).collect();
         if !shared.is_empty() {
-            let stop = Button::new("stop-sharing", "Stop sharing where you are").icon(Icon::Close);
+            let stop = Button::new("stop-sharing", "Stop sharing location").icon(Icon::Close);
             return div().child(stop.on_click(cx.listener(move |this, _, _, cx| {
                 shared.iter().for_each(|sharing| this.chats.read(cx).stop_sharing_location(sharing));
             })));
         }
         let asks = self.asks.clone();
-        let button = Button::new("share-where", "Share where you are").icon(Icon::Named("place"));
+        let button = Button::new("share-where", "Share location").icon(Icon::Named("place"));
         div().child(
             flyout("share-where-flyout", button, Anchor::TopLeft, move |_, _| div().children(asks.clone()), cx)
                 .open(self.asks.is_some())

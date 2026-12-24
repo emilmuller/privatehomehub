@@ -499,7 +499,7 @@ impl Timeline {
             .child(under(
                 div().flex().gap(px(8.)).child(time).children(work.map(|topic| {
                     let show = cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| cx.emit(Wish::Topic(topic)));
-                    Link::new(("how", id.as_u64_pair().1), "How it found this", show)
+                    Link::new(("how", id.as_u64_pair().1), "Show steps", show)
                 })),
                 cx,
             ))
@@ -581,7 +581,7 @@ impl Render for Timeline {
                         this.update(cx, |this, cx| this.item(place, window, cx))
                     })
                     .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-                    .with_jump_button_label("Go to the newest")
+                    .with_jump_button_label("Jump to latest")
                     .with_jump_button_style(look::jump(&style))
                     .size_full(),
                 ),
@@ -592,7 +592,7 @@ impl Render for Timeline {
                         .w_full()
                         .max_w(px(WIDTH))
                         .text_color(style.colors.critical)
-                        .child(Notice::new(Tone::Critical, "That did not work").text(words)),
+                        .child(Notice::new(Tone::Critical, "Something went wrong").text(words)),
                 )
             }))
     }

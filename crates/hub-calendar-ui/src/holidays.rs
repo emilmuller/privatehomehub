@@ -39,7 +39,7 @@ impl EventEmitter<HolidaysPicked> for HolidayPicker {}
 
 impl HolidayPicker {
     pub fn new(picked: Picked, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a country or a state"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search for a country or region"));
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         let session = Account::session(cx);
         Loaded::fetch(cx, |this: &mut Self| &mut this.countries, async move { session.holiday_countries().await });
@@ -85,8 +85,8 @@ impl HolidayPicker {
         let wanted = search_key(&wanted);
         let lives_in = home_country(cx).and_then(|code| countries.iter().find(|known| known.code == code));
         let home = match lives_in {
-            Some(country) => format!("Where we live ({})", country.name),
-            None => "Where we live".into(),
+            Some(country) => format!("Your home's country ({})", country.name),
+            None => "Your home's country".into(),
         };
         let pick = |country: Option<&Country>, region: Option<&str>| Picked {
             country: country.map(|country| country.code.clone()),
@@ -97,7 +97,7 @@ impl HolidayPicker {
         for place in self.places.ready().into_iter().flatten() {
             if let Some((country, region)) = around(countries, &place.location) {
                 let name = region.map_or(country.name.clone(), |region| format!("{}, {}", region.1, country.name));
-                rows.push((pick(Some(country), region.map(|region| region.0)), name, format!("Around {}", place.name)));
+                rows.push((pick(Some(country), region.map(|region| region.0)), name, format!("Near {}", place.name)));
             }
         }
         let near = rows.len();
@@ -169,7 +169,7 @@ impl HolidayPicker {
         let public = ReadyMade {
             id: String::new(),
             name: "Public holidays".into(),
-            about: "When most people have the day off".into(),
+            about: "Days off for most people".into(),
             icon: "🎉".into(),
         };
         let cards = std::iter::once(public).chain(more).map(|kind| {
@@ -214,7 +214,7 @@ impl Render for HolidayPicker {
         let country = self.country(&countries, cx);
         let regions = country.filter(|_| self.picked.country.is_some()).map(|country| country.regions.clone());
         let regions = regions.filter(|regions| !regions.is_empty()).map(|regions| {
-            let mut names: Vec<hub_ui::Picked> = vec!["The whole country".into()];
+            let mut names: Vec<hub_ui::Picked> = vec!["All regions".into()];
             names.extend(regions.iter().map(|region| region.name.clone().into()));
             let now = self.picked.region.as_ref();
             let selected =
@@ -231,7 +231,7 @@ impl Render for HolidayPicker {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.search, "Of which country").icon(Icon::Search))
+            .child(Field::new(&self.search, "Country").icon(Icon::Search))
             .child(self.places(&countries, cx))
             .children(regions)
             .children(kinds)

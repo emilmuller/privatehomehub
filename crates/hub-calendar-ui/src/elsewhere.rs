@@ -32,13 +32,13 @@ impl Purpose for ForCalendars {
     type Opened = AccountCalendars;
 
     const WHAT: SignInFor = SignInFor::Calendars;
-    const NAME: &str = "Email address or name there";
-    const WITH_PASSWORD: &str = "Changes go both ways. Your hub keeps the password in its safe.";
-    const ON_PAGE: &str = "Changes go both ways.";
+    const NAME: &str = "Email address or username";
+    const WITH_PASSWORD: &str = "Syncs both ways. Your password is stored encrypted on your hub.";
+    const ON_PAGE: &str = "Syncs both ways.";
     const PLACES: &[PlaceField] = &[PlaceField {
-        label: "Where it is",
+        label: "Server address",
         example: "caldav.example.com",
-        hint: "Its help pages call this the CalDAV address. Leave it empty if your email address is from there.",
+        hint: "The CalDAV address of the service. Leave empty if it matches your email address.",
     }];
 
     async fn services(session: Session) -> Result<Vec<Service>, Error> {
@@ -201,7 +201,7 @@ impl Elsewhere {
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.typed.read(cx).value().trim().to_owned();
         if text.is_empty() {
-            self.trouble = Some("Paste a link or type your email address first.".into());
+            self.trouble = Some("Paste a link or enter your email address.".into());
             cx.notify();
             return;
         }
@@ -297,10 +297,10 @@ impl Elsewhere {
         let rows = accounts.into_iter().map(|found| {
             let count = found.calendars.iter().filter(|calendar| calendar.calendar.is_some()).count();
             let about = match (&found.problem, count) {
-                (Some(_), _) => "Needs you to sign in again".to_owned(),
-                (None, 0) => "No calendars here yet".into(),
-                (None, 1) => "1 calendar here".into(),
-                (None, count) => format!("{count} calendars here"),
+                (Some(_), _) => "Sign in again".to_owned(),
+                (None, 0) => "No calendars added".into(),
+                (None, 1) => "1 calendar".into(),
+                (None, count) => format!("{count} calendars"),
             };
             let account = found.account.clone();
             div()
@@ -338,13 +338,11 @@ impl Elsewhere {
             .flex_col()
             .gap(px(18.))
             .child(
-                Field::new(&self.typed, "Paste a link, or type your email address")
+                Field::new(&self.typed, "Paste a link or enter your email address")
                     .icon(Icon::Link)
-                    .hint("Links come from schools, clubs, and anybody who shares a calendar."),
+                    .hint("You can get links from schools, clubs and other shared calendars."),
             )
-            .child(
-                div().flex().flex_col().gap(px(6.)).child(heading("Or choose where your calendar is", cx)).child(tiles),
-            )
+            .child(div().flex().flex_col().gap(px(6.)).child(heading("Or choose a service", cx)).child(tiles))
             .children(accounts)
             .into_any_element()
     }
@@ -353,7 +351,7 @@ impl Elsewhere {
         let style = cx.style();
         let tint = Tint::of(&self.color, &style);
         let count = match events {
-            0 => "Nothing in it yet".to_owned(),
+            0 => "No upcoming events".to_owned(),
             1 => "1 event".into(),
             count => format!("{count} events"),
         };
@@ -389,7 +387,7 @@ impl Elsewhere {
                             .pb(px(4.))
                             .text_caption(&style)
                             .child(count)
-                            .when(!rows.is_empty(), |this| this.child("·").child("Next up")),
+                            .when(!rows.is_empty(), |this| this.child("·").child("Upcoming")),
                     )
                     .children(rows),
             )
@@ -401,11 +399,7 @@ impl Elsewhere {
                     .child(self.who(cx)),
             )
             .child(self.colors(cx))
-            .child(
-                div()
-                    .text_caption(&style)
-                    .child("The hub looks for changes every hour. Only whoever publishes this calendar can change it."),
-            )
+            .child(div().text_caption(&style).child("Checked for updates every hour. This calendar is read-only."))
             .into_any_element()
     }
 
@@ -424,10 +418,10 @@ impl Elsewhere {
         });
         Choice::new(
             "audience",
-            vec!["Only you".into(), "The whole family".into()],
+            vec!["Only me".into(), "Family".into()],
             Some(usize::from(self.audience == Audience::Family)),
         )
-        .label("Who sees it here")
+        .label("Visible to")
         .width(px(190.))
         .on_pick(move |index, window, cx| pick(&index, window, cx))
         .into_any_element()
@@ -436,12 +430,12 @@ impl Elsewhere {
     fn get_link(&self, service: &Service, cx: &mut Context<Self>) -> AnyElement {
         let SignIn::OnlyLink { about, link } = &service.sign_in else { return div().into_any_element() };
         let name = &service.name;
-        let caption = "You see everything here. To change something, open it there.";
+        let caption = "This calendar is read-only here.";
         // Only the owner can make the hub known to a service.
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let set_up = service.setup.clone().filter(|_| is_owner).map(|_| {
             let service = service.clone();
-            Button::new("set-up", format!("Let everyone here sign in to {name}"))
+            Button::new("set-up", format!("Let everyone at home sign in to {name}"))
                 .kind(Kind::Subtle)
                 .icon(Icon::Key)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -455,7 +449,7 @@ impl Elsewhere {
             .gap(px(16.))
             .child(service_head(service, format!("Get a link from {name}"), caption, cx))
             .child(help(about.clone(), vec![], link.clone(), cx))
-            .child(Field::new(&self.typed, "Paste the link here").icon(Icon::Link))
+            .child(Field::new(&self.typed, "Paste link").icon(Icon::Link))
             .children(set_up.map(|button| div().flex().child(button)))
             .into_any_element()
     }
@@ -468,8 +462,8 @@ impl Elsewhere {
             let is_picked = is_here || picked.contains(&address);
             let tint = Tint::of(&calendar.color, &style);
             let about = match (is_here, calendar.can_write) {
-                (true, _) => Some("Here already"),
-                (false, false) => Some("Only to look at"),
+                (true, _) => Some("Already added"),
+                (false, false) => Some("Read-only"),
                 _ => None,
             };
             div()
@@ -523,7 +517,7 @@ impl Elsewhere {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_strong(&style).text_as_large_as(px(16.)).child("Which calendars?"))
+                        .child(div().text_strong(&style).text_as_large_as(px(16.)).child("Choose calendars"))
                         .child(div().text_caption(&style).truncate().child(account.username.clone())),
                 ),
             )
@@ -558,7 +552,7 @@ impl Elsewhere {
                         .kind(Kind::Danger)
                         .busy(self.busy)
                         .on_click(cx.listener(move |this, _, window, cx| this.leave(id, window, cx)));
-                    let no = Button::new("stay", "Keep it").on_click(cx.listener(|this, _, _, cx| {
+                    let no = Button::new("stay", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                         this.leaving = None;
                         cx.notify();
                     }));
@@ -597,7 +591,7 @@ impl Render for Elsewhere {
         };
         let content = div().child(content).rise(("step", self.turn), 0);
         let leaving = self.leaving.is_some().then(|| {
-            Notice::new(Tone::Caution, "Its calendars disappear here. Nothing changes in the account itself.")
+            Notice::new(Tone::Caution, "Its calendars are removed from the hub. Nothing changes in the account.")
         });
         div()
             .flex()

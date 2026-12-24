@@ -224,7 +224,7 @@ impl Card {
         };
         let (added, removed) = self.changed.lines();
         let undo = self.is_undone.map(|_| {
-            let (words, icon) = if is_undone { ("Do it again", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
+            let (words, icon) = if is_undone { ("Redo", Icon::Named("redo")) } else { ("Undo", Icon::Undo) };
             Button::new("undo", words)
                 .icon(icon)
                 .kind(Kind::Subtle)
@@ -284,7 +284,7 @@ impl Card {
         let more = is_open.then(|| {
             let lines = self.lines[place].iter().flatten().map(|lines| lines.draw(window, cx)).collect::<Vec<_>>();
             let nothing = lines.is_empty().then(|| {
-                let words = "There are no lines to show, because this is not a text or it is very long.";
+                let words = "No preview: this file is very long or isn't text.";
                 div().px(px(8.)).text_caption(&style).text_color(c.text_tertiary).child(words)
             });
             div().flex().flex_col().gap(px(6.)).px(px(8.)).pt(px(2.)).pb(px(8.)).children(lines).children(nothing)
@@ -314,13 +314,13 @@ impl Card {
             0..=3 => format!("{} were", names.join(", ")),
             many => format!("{} and {} more were", names.join(", "), many - 3),
         };
-        let text = format!("{names} changed again since then. This would take those changes away as well.");
+        let text = format!("{names} changed again since then. Undoing also removes those changes.");
         let buttons = div()
             .flex()
             .gap(px(8.))
             .pl(px(40.))
-            .child(Button::new("anyway", "Do it anyway").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))))
-            .child(Button::new("leave", "Leave it").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+            .child(Button::new("anyway", "Undo anyway").on_click(cx.listener(|this, _, _, cx| this.undo(true, cx))))
+            .child(Button::new("leave", "Cancel").kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
                 this.in_the_way = None;
                 this.resizes(cx);
             })));

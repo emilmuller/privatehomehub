@@ -104,7 +104,7 @@ impl Explorer {
         let files = match &self.shown {
             Loaded::Ready(files) => files.clone(),
             Loaded::Failed(words) => {
-                let notice = Notice::new(Tone::Critical, "Your files could not be loaded").text(words.clone());
+                let notice = Notice::new(Tone::Critical, "Couldn't load your files").text(words.clone());
                 return div().p(px(16.)).child(notice).into_any_element();
             }
             Loaded::Loading => {
@@ -457,7 +457,7 @@ impl Explorer {
                 Column::Folder => "Folder",
                 Column::Added if self.here == Where::Trash => "Deleted",
                 Column::Added => "Added",
-                Column::Kind => "Kind",
+                Column::Kind => "Type",
                 Column::Size => "Size",
             };
             let arrow = (look.by == Some(column)).then(|| {
@@ -533,13 +533,13 @@ impl Explorer {
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let (icon, title, text) = match &self.here {
-            Where::Found(_) => (Icon::Search, "Nothing found", "Try another word, or a part of the name."),
-            Where::Trash => (Icon::Delete, "The trash is empty", "What you delete waits here for 30 days."),
-            Where::Recent => (Icon::Clock, "Nothing here yet", "The files that came last will be here."),
+            Where::Found(_) => (Icon::Search, "No results", "Try a different name."),
+            Where::Trash => (Icon::Delete, "The trash is empty", "Deleted items stay here for 30 days."),
+            Where::Recent => (Icon::Clock, "No recent files", "Your latest files show up here."),
             Where::Top(Space::Private) => {
-                (Icon::Lock, "Only yours", "Nobody else at home can see what you put here, not even who runs the hub.")
+                (Icon::Lock, "Private files", "Only you can see files here. Not even the hub's owner can.")
             }
-            _ => (Icon::Folder, "This folder is empty", "Drop files or whole folders here, or paste them."),
+            _ => (Icon::Folder, "This folder is empty", "Drag files or folders here, or paste them."),
         };
         div()
             .size_full()
@@ -630,13 +630,13 @@ impl Explorer {
                 ));
             }
             all.push((
-                Picked::from("Add files").icon(Icon::File).divided(),
+                Picked::from("Upload files").icon(Icon::File).divided(),
                 Box::new(move |this, window, cx| {
                     pick::ask_for(this.uploads.clone(), target, Wanted::Files, window, cx)
                 }),
             ));
             all.push((
-                Picked::from("Add a folder").icon(Icon::Upload),
+                Picked::from("Upload folder").icon(Icon::Upload),
                 Box::new(move |this, window, cx| {
                     pick::ask_for(this.uploads.clone(), target, Wanted::Folder, window, cx)
                 }),
@@ -649,7 +649,7 @@ impl Explorer {
             ));
         }
         all.push((
-            Picked::from("Choose all").icon(Icon::Check).keys(keys("Ctrl+A")).divided(),
+            Picked::from("Select all").icon(Icon::Check).keys(keys("Ctrl+A")).divided(),
             Box::new(|this, _, cx| {
                 this.chosen.choose_all(this.ids());
                 cx.notify();

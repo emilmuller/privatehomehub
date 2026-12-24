@@ -48,8 +48,8 @@ impl Half {
     /// What the AI calls it, also inside of a sentence.
     fn for_the_ai(&self) -> String {
         match (self.has_other, self.private) {
-            (true, true) => format!("screen “{}” that only I see", self.name),
-            (true, false) => format!("screen “{}” that everybody at home sees", self.name),
+            (true, true) => format!("screen “{}”, which only I can see", self.name),
+            (true, false) => format!("screen “{}”, which everyone at home can see", self.name),
             (false, _) => format!("screen “{}”", self.name),
         }
     }
@@ -121,8 +121,8 @@ impl ScreenPage {
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
         let options = vec![
-            Picked::from("Change it with the AI").icon(Icon::Sparkle).note("Say what should be different"),
-            Picked::from("Remove this screen").icon(Icon::Delete).note("What it shows stays").divided(),
+            Picked::from("Edit with AI").icon(Icon::Sparkle).note("Describe what to change"),
+            Picked::from("Delete screen").icon(Icon::Delete).note("The data isn't deleted").divided(),
         ];
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -131,16 +131,16 @@ impl ScreenPage {
                 _ => ask_to_remove(page.half(page.is_mine), window, cx),
             });
         };
-        let more = Button::icon_only("more", Icon::More, "What can be done with this screen");
+        let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
         if self.screen.private {
-            toolbar = toolbar.detail("Only you");
+            toolbar = toolbar.detail("Only me");
         }
         if self.screen.mine.is_some() {
             let look = cx.listener(|this, mine: &bool, _, cx| this.look_at(*mine, cx));
             let whose =
-                Segmented::new("whose", &["Everybody", "Only you"], self.is_mine.into(), move |index, window, cx| {
+                Segmented::new("whose", &["Everyone", "Only me"], self.is_mine.into(), move |index, window, cx| {
                     look(&(index == 1), window, cx)
                 });
             toolbar = toolbar.right(div().pr(px(4.)).child(whose));
@@ -157,8 +157,9 @@ impl Render for ScreenPage {
 
 fn ask_to_remove(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>) {
     let id = half.id;
-    let who = if half.private { "your app" } else { "everybody's app" };
-    let question = format!("It goes away from {who}. What it shows stays, and the AI can bring the screen back.");
+    let who = if half.private { "you" } else { "everyone" };
+    let question =
+        format!("This removes the screen for {who}. The data isn't deleted, and the assistant can restore the screen.");
     let page = cx.weak_entity();
     let then = move |_: &mut Window, cx: &mut App| {
         let session = Account::session(cx);
@@ -174,7 +175,7 @@ fn ask_to_remove(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>) 
         })
         .detach();
     };
-    make_sure(format!("Remove {}?", half.name), question, "Remove", then, window, cx);
+    make_sure(format!("Delete {}?", half.name), question, "Delete", then, window, cx);
 }
 
 /// Where people say what should be different. The AI does it in a conversation.
@@ -197,7 +198,7 @@ impl Wish {
 impl Render for Wish {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let send = cx.listener(|this, _, window, cx| this.send(window, cx));
-        div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What should be different?")).child(
+        div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What do you want to change?")).child(
             dialog_buttons(
                 Button::new("ask", "Ask the AI").icon(Icon::Sparkle).primary().on_click(send),
                 Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
@@ -213,7 +214,7 @@ fn ask_for_change(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>)
 
     let title = format!("Change {}", half.name);
     let make = move |window: &mut Window, cx: &mut Context<Wish>| {
-        let hint = "Such as: sort it by shop, or add a column for who buys it";
+        let hint = "For example: sort it by shop, or add a column for who buys it";
         let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {

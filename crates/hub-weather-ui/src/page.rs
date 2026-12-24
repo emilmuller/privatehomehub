@@ -140,7 +140,7 @@ impl WeatherPage {
         on_change(cx, &["weather"], |this, cx| this.fetch_visited(cx));
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
-        let finder = cx.new(|cx| PlaceSearch::new("Find a place", "Find a place", None, window, cx).bare());
+        let finder = cx.new(|cx| PlaceSearch::new("Search for a city", "Search for a city", None, window, cx).bare());
         cx.subscribe(&finder, |this, _, PlacePicked(place), cx| {
             if let Some(place) = place {
                 this.visit(place.clone(), cx);
@@ -279,8 +279,8 @@ impl WeatherPage {
             .map(|calendar| NewCalendar { audience: calendar.audience, details: calendar.details.clone() })
             .collect();
         let words = match &spot.place {
-            Some(_) => format!("The weather in {} is gone", spot.name),
-            None => "The weather at home is out of the calendar".into(),
+            Some(_) => format!("Removed {}", spot.name),
+            None => "Removed the weather from the calendar".into(),
         };
         let call = online(cx, async move {
             for id in calendars {
@@ -389,12 +389,12 @@ impl WeatherPage {
             options.push(Picked::from("Open the calendar").icon(Icon::Calendar));
         }
         if has_calendar || spot.place.is_some() {
-            let words = if spot.place.is_some() { "Remove" } else { "Take out of the calendar" };
+            let words = if spot.place.is_some() { "Remove" } else { "Remove from calendar" };
             let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Family);
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
-                (true, _) => remove.note("From everyone's calendar too"),
-                (false, true) => remove.note("From your calendar too"),
+                (true, _) => remove.note("Remove from everyone's calendar"),
+                (false, true) => remove.note("Remove from my calendar"),
                 (false, false) => remove,
             });
         }
@@ -424,7 +424,7 @@ impl WeatherPage {
                 .child(div().pb(px(8.)).child(self.finder.clone()))
                 .children(items)
                 .when(all.len() == 1, |this| {
-                    this.child(side_heading("Find where you go on holiday, or where somebody you love is.", cx))
+                    this.child(side_heading("Add places you want to follow, such as a holiday destination.", cx))
                 }),
         );
         side("weather-places-list", Edge::Left, 220., content, cx).into_any_element()
@@ -457,8 +457,8 @@ impl WeatherPage {
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
         let button = Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds();
         let who = vec![
-            Picked::from("For the family").icon(Icon::People).note("Everyone sees it"),
-            Picked::from("Only for me").icon(Icon::Lock).note("Nobody else sees it"),
+            Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
+            Picked::from("Only me").icon(Icon::Lock).note("Private"),
         ];
         bar.right(menu("keep", button, Anchor::TopRight, who, move |at, _, cx| {
             let audience = if at == 0 { Audience::Family } else { Audience::OnlyMe };
@@ -472,38 +472,36 @@ impl WeatherPage {
         if spot.place.is_none() && HomeLocation::get(cx).is_none() {
             let (words, button) = match is_owner {
                 true => (
-                    "Then the weather, the sun and the calendar fit where you live.",
+                    "Used for weather, sunrise and sunset, and the calendar.",
                     Some(
-                        Button::new("say-where", "Say where home is")
-                            .primary()
-                            .on_click(|_, _, cx| go_to("your-home", cx)),
+                        Button::new("say-where", "Set location").primary().on_click(|_, _, cx| go_to("your-home", cx)),
                     ),
                 ),
-                false => ("The owner of your home can do that in the settings, under Your home.", None),
+                false => ("Ask the hub's owner to set it under Settings, Your home.", None),
             };
-            return empty("Nobody has said yet where home is", words, button, cx);
+            return empty("No home location set", words, button, cx);
         }
         if !cx.global::<HomeWeather>().get().allowed {
             let (words, button) = match is_owner {
                 true => (
-                    "Your hub asks Yr, the Norwegian weather service, for places within about a kilometre. \
-                     It never says who is asking.",
+                    "Forecasts from Yr, the Norwegian weather service. Your hub sends an approximate location (about \
+                     1 km) and nothing about you.",
                     Some(
-                        Button::new("allow", "Get the forecast")
+                        Button::new("allow", "Turn on")
                             .primary()
                             .on_click(cx.listener(|this, _, _, cx| this.allow(cx))),
                     ),
                 ),
-                false => ("The owner of your home can turn it on in the settings, under Your home.", None),
+                false => ("The hub's owner can turn it on under Settings, Your home.", None),
             };
-            return empty("The forecast is turned off", words, button, cx);
+            return empty("Weather is turned off", words, button, cx);
         }
         let is_visit = is_same(self.visited.as_ref(), spot.place.as_ref());
         if self.visited.is_some() && is_visit && matches!(self.visit, Loaded::Loading) {
             return waiting(cx);
         }
-        let words = "Your hub keeps trying, and the forecast shows up here by itself.";
-        empty("Yr doesn't answer right now", words, None, cx)
+        let words = "Your hub will keep trying.";
+        empty("Can't reach Yr right now", words, None, cx)
     }
 
     fn body(&self, spot: &Spot, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -522,7 +520,7 @@ impl WeatherPage {
         let clock = region().time(zone.to_datetime(moment).time());
         // There is always such a line, so that everything below stays where it is from one place to the next.
         let clock = if is_elsewhere {
-            format!("It is {clock} there, and all times here are theirs")
+            format!("Local time is {clock}. Times below are in local time")
         } else {
             format!("Now, at {clock}")
         };
@@ -548,10 +546,10 @@ impl WeatherPage {
             .items_center()
             .gap(px(6.))
             .text_caption(&style)
-            .child("Forecast from")
+            .child("Forecast by")
             .child(made)
             .child(format!(
-                "by the Norwegian Meteorological Institute and NRK, made at {}",
+                "(Norwegian Meteorological Institute and NRK), updated {}",
                 words::clock(forecast.made_at, &zone)
             ));
         div()
@@ -602,7 +600,7 @@ impl Render for WeatherPage {
         let body = match (&here, &self.spots) {
             (Some(spot), _) => self.body(spot, width - 56., cx),
             (None, Loaded::Failed(words)) => {
-                Notice::new(Tone::Critical, "This could not be loaded").text(words.clone()).into_any_element()
+                Notice::new(Tone::Critical, "Couldn't load the forecast").text(words.clone()).into_any_element()
             }
             _ => waiting(cx),
         };

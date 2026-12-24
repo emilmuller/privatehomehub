@@ -190,8 +190,8 @@ impl Render for Glance {
         let [to_answer, new] = self.lines.ready().cloned().unwrap_or_default();
         let (title, lines) = match to_answer.is_empty() {
             true if new.is_empty() => ("Mail", new),
-            true => ("New mail for you", new),
-            false => ("Waiting for your answer", to_answer),
+            true => ("New mail", new),
+            false => ("Needs reply", to_answer),
         };
         let note = |title: &'static str, note: SharedString| {
             Tile::new("no-mail", title, |_, _, cx| go_to(MAIL.id, cx))
@@ -201,10 +201,10 @@ impl Render for Glance {
         };
         let nothing = match &self.post.read(cx).mailboxes {
             Loaded::Ready(mailboxes) if mailboxes.is_empty() => {
-                Some(note("Bring your mail home", "Your assistant sorts it for you".into()))
+                Some(note("Add your email", "Your assistant sorts it for you".into()))
             }
-            Loaded::Ready(_) if lines.is_empty() => Some(note("All done", "No mail waits for you".into())),
-            Loaded::Failed(words) => Some(note("Your mail is not there", words.clone())),
+            Loaded::Ready(_) if lines.is_empty() => Some(note("All caught up", "No emails need a reply".into())),
+            Loaded::Failed(words) => Some(note("Can't load mail", words.clone())),
             _ => None,
         };
         let tiles = lines.iter().take(SHOWN).map(|line| {

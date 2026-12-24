@@ -171,10 +171,10 @@ impl Uploads {
 
     fn result(&self) -> String {
         match (self.failed().count(), self.items.len()) {
-            (0, 1) => "Safe at home".into(),
-            (0, all) => format!("All {all} are safe at home"),
-            (1, _) => "One file did not make it".into(),
-            (failed, _) => format!("{failed} files did not make it"),
+            (0, 1) => "Uploaded".into(),
+            (0, all) => format!("Uploaded {all} files"),
+            (1, _) => "1 file couldn't be uploaded".into(),
+            (failed, _) => format!("{failed} files couldn't be uploaded"),
         }
     }
 
@@ -191,7 +191,7 @@ impl Uploads {
         let (place, all) = (self.place, self.items.len());
         let doing = Doing {
             id: DOING,
-            name: "Bringing files home".into(),
+            name: "Uploading files".into(),
             words: format!("{} of {all}", (self.done() + 1).min(all)).into(),
             share: Some(self.share()),
             place,
@@ -354,7 +354,7 @@ impl Render for Uploads {
         let all = self.items.len();
         let title = match busy {
             true if all == 0 => "Looking for files".to_owned(),
-            true => format!("Bringing home {} of {all}", (self.done() + 1).min(all)),
+            true => format!("Uploading {} of {all}", (self.done() + 1).min(all)),
             false => self.result(),
         };
         let text = match &failed {
@@ -456,19 +456,19 @@ pub fn drop_zone(
         )
     };
     let halves = match folder {
-        Some(target) => vec![half(target, Icon::Upload, "Drop it here".into(), "It goes into the folder you are in.")],
+        Some(target) => vec![half(target, Icon::Upload, "Drop to upload".into(), "Files are added to this folder.")],
         None => vec![
             half(
                 Target { space: Space::Household, folder: None },
                 Icon::People,
                 "For everyone at home".into(),
-                "All who live here can see it.",
+                "Everyone at home can see them.",
             ),
             half(
                 Target { space: Space::Private, folder: None },
                 Icon::Lock,
-                "Only for me".into(),
-                "Nobody else can, not even whoever runs the hub.",
+                "Only me".into(),
+                "Nobody else can see them, not even the hub's owner.",
             ),
         ],
     };

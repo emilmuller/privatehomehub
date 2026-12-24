@@ -80,9 +80,7 @@ impl Explorer {
                 let find = cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.search.update(cx, |search, cx| search.focus(window, cx));
                 });
-                toolbar
-                    .lead(lead)
-                    .right(Button::icon_only("search", Icon::Search, "Search in all files").on_click(find))
+                toolbar.lead(lead).right(Button::icon_only("search", Icon::Search, "Search all files").on_click(find))
             }
             (true, true) => toolbar.lead(div().flex_grow(1000.).flex_basis(px(0.)).min_w_0().occlude().child(search)),
             (false, _) => toolbar.lead(lead).right(div().w(px(search_width(room))).child(search)),
@@ -117,7 +115,7 @@ impl Explorer {
             let hidden = way[..hidden].to_vec();
             let options = hidden.iter().rev().map(|(_, name)| Picked::from(name.clone()).icon(Icon::Folder)).collect();
             let page = cx.weak_entity();
-            let trigger = Button::icon_only("more-steps", Icon::More, "More of the path");
+            let trigger = Button::icon_only("more-steps", Icon::More, "More folders");
             menu("more-steps-menu", trigger, Anchor::TopLeft, options, move |index, window, cx| {
                 let place = hidden[hidden.len() - 1 - index].0.clone();
                 let _ = page.update(cx, |page, cx| page.go(place, window, cx));
@@ -224,7 +222,7 @@ impl Explorer {
             Where::Found(_) => String::new(),
             here => self.folders.read(cx).written(here),
         };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type where to go, such as Trips/Italy"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Enter a path, such as Trips/Italy"));
         input.update(cx, |input, cx| {
             let all = path.len();
             input.set_value(path, window, cx);
@@ -262,7 +260,7 @@ impl Explorer {
         match place {
             Some(place) => self.go(place, window, cx),
             None => {
-                self.trouble = Some(format!("There is no folder “{}”.", text.trim()).into());
+                self.trouble = Some(format!("Folder “{}” not found.", text.trim()).into());
                 cx.notify();
             }
         }
@@ -358,7 +356,7 @@ impl Explorer {
                 cx.stop_propagation();
                 this.complete(window, cx);
             }))
-            .child(Field::new(&typing.input, "Where to go").bare().icon(Icon::Folder))
+            .child(Field::new(&typing.input, "Path").bare().icon(Icon::Folder))
             .children(list)
             .into_any_element()
     }
@@ -386,16 +384,23 @@ impl Explorer {
             let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
             // Nobody knows how large folders are.
             match files.iter().any(|file| file.kind == FileKind::Folder && self.chosen.contains(&file.id)) {
-                true => format!("{} chosen", self.chosen.len()),
-                false => format!("{} chosen, {bytes}", self.chosen.len()),
+                true => format!("{} selected", self.chosen.len()),
+                false => format!("{} selected, {bytes}", self.chosen.len()),
             }
         });
         let said = self.said.clone().map(|words| div().min_w_0().truncate().child(words));
         let more = match self.here {
-            Where::Trash => Some(div().child("Things stay here for 30 days.").into_any_element()),
+            Where::Trash => Some(div().child("Items are deleted after 30 days.").into_any_element()),
             Where::Top(_) => {
                 let link = word("to-photos", "Photos", |_, _, cx| go_to("photos", cx), cx);
-                Some(div().flex().gap(px(4.)).child("Photos in no folder are in").child(link).into_any_element())
+                Some(
+                    div()
+                        .flex()
+                        .gap(px(4.))
+                        .child("Photos that aren't in a folder are in")
+                        .child(link)
+                        .into_any_element(),
+                )
             }
             _ => None,
         };

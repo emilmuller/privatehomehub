@@ -27,17 +27,17 @@ impl Source {
         match self {
             Self::Claude => "Claude",
             Self::OpenAi => "OpenAI",
-            Self::Home => "One at home",
-            Self::Other => "Another service",
+            Self::Home => "Local AI",
+            Self::Other => "Other provider",
         }
     }
 
     pub fn about(self) -> &'static str {
         match self {
-            Self::Claude => "From Anthropic. Very good at getting things done. You pay for what you use.",
-            Self::OpenAi => "The makers of ChatGPT. You pay for what you use.",
-            Self::Home => "Runs on a computer of your own. It's free, and nothing you say leaves your home.",
-            Self::Other => "Gemini, OpenRouter, Mistral, DeepSeek, or anything else that has an address.",
+            Self::Claude => "Made by Anthropic. Great at complex tasks. Pay as you go.",
+            Self::OpenAi => "Made by OpenAI, the company behind ChatGPT. Pay as you go.",
+            Self::Home => "Runs on your own computer. Free, and nothing is sent to the cloud.",
+            Self::Other => "Gemini, OpenRouter, Mistral, DeepSeek or any compatible API.",
         }
     }
 
@@ -97,7 +97,7 @@ pub(super) const SERVICES: [Service; 4] = [
 
 /// What services speak, with the words that their manuals use for it.
 pub(super) const LANGUAGES: [(AiProtocol, &str, &str); 3] = [
-    (AiProtocol::OpenAiChat, "Chat Completions", "Almost every service and program knows this one"),
-    (AiProtocol::OpenAi, "Responses", "The newer one of OpenAI"),
-    (AiProtocol::Claude, "Messages", "The one of Claude"),
+    (AiProtocol::OpenAiChat, "Chat Completions", "Supported by most providers"),
+    (AiProtocol::OpenAi, "Responses", "OpenAI's newer API"),
+    (AiProtocol::Claude, "Messages", "Anthropic's API"),
 ];

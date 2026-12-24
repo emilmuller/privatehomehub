@@ -53,10 +53,10 @@ impl Render for Share {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let words = match self.choose {
-            Some(_) => "Choose a code that lets you in on this computer.",
+            Some(_) => "Choose a PIN for this computer.",
             None => {
-                "Everybody who uses this computer gets their own place in the app. You can switch any time from your \
-                 name in the corner."
+                "Everyone who uses this computer gets their own account in the app. To switch, click your name in the \
+                 corner."
             }
         };
         let pick = cx.listener(|this, index: &usize, _, cx| {
@@ -69,7 +69,7 @@ impl Render for Share {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_label(&style).child("When I come back I get in with"))
+                .child(div().text_label(&style).child("Sign in with"))
                 .child(div().flex().child(Segmented::new(
                     "way-in",
                     WayIn::NAMES,

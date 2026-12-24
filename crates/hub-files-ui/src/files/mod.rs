@@ -625,7 +625,7 @@ fn things(count: usize) -> String {
     match count {
         0 => "Empty".into(),
         1 => "1 thing".into(),
-        count => format!("{} things", words::count(count as u64)),
+        count => format!("{} items", words::count(count as u64)),
     }
 }
 
@@ -700,7 +700,7 @@ impl Render for Explorer {
                     this.trouble = None;
                     cx.notify();
                 });
-                let notice = Notice::new(Tone::Critical, "That did not work").text(words);
+                let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
             })))
             .child(div().flex().flex_1().min_h_0().child(files).children(aside));

@@ -10,10 +10,10 @@ use super::{Setup, adding::short, heading, services::runs_at_home};
 use crate::offers;
 
 const EFFORTS: [(AiEffort, &str, &str); 4] = [
-    (AiEffort::Low, "Little", "Fast and cheap"),
-    (AiEffort::Medium, "Normal", "Good for almost everything"),
-    (AiEffort::High, "A lot", "For difficult work, and slower"),
-    (AiEffort::Highest, "As much as it can", "The slowest and most expensive"),
+    (AiEffort::Low, "Low", "Fastest and cheapest"),
+    (AiEffort::Medium, "Medium", "Good for most things"),
+    (AiEffort::High, "High", "Better at hard tasks, but slower"),
+    (AiEffort::Highest, "Max", "Slowest and most expensive"),
 ];
 
 /// How many tokens a model may get to read at once.
@@ -38,10 +38,10 @@ fn trouble<'a>(model: &AiModel, troubles: &'a [AiTrouble]) -> Option<&'a AiTroub
 
 pub(super) fn in_words(why: Absence) -> &'static str {
     match why {
-        Absence::Unreachable | Absence::Failed => "does not answer right now",
-        Absence::NoCredit => "has no credit left",
-        Absence::KeyRefused => "does not accept the key",
-        Absence::LimitReached => "rests until next month, because the limit is reached",
+        Absence::Unreachable | Absence::Failed => "isn't responding",
+        Absence::NoCredit => "is out of credit",
+        Absence::KeyRefused => "rejected the API key",
+        Absence::LimitReached => "is paused until next month because you've reached the limit",
     }
 }
 
@@ -52,19 +52,19 @@ impl Setup {
         let rows = settings.models.iter().enumerate().map(|(index, model)| {
             let mut jobs = Vec::new();
             if index == 0 {
-                jobs.push("Answers unless somebody picks another.");
+                jobs.push("Default model.");
             }
             if small == Some(&model.name) || (small.is_none() && index == 0) {
-                jobs.push("Does small jobs such as titles.");
+                jobs.push("Used for small tasks, such as titles.");
             }
-            let mut about = format!("From {}. {}", model.provider, jobs.join(" "));
+            let mut about = format!("{}. {}", model.provider, jobs.join(" "));
             if let Some(trouble) = trouble(model, &self.troubles) {
                 about =
                     format!("{} {}. {about}", trouble.provider.as_ref().unwrap_or(&model.name), in_words(trouble.why));
             }
             let actions = [
-                (index > 0).then_some((Icon::Sparkle, "Let it answer first", 0)),
-                (small != Some(&model.name) && !is_only).then_some((Icon::Clock, "Use for small jobs", 1)),
+                (index > 0).then_some((Icon::Sparkle, "Make default", 0)),
+                (small != Some(&model.name) && !is_only).then_some((Icon::Clock, "Use for small tasks", 1)),
                 Some((Icon::Delete, "Remove", 2)),
             ];
             let actions: Vec<_> = actions.into_iter().flatten().collect();
@@ -73,7 +73,7 @@ impl Setup {
             let name = model.name.clone();
             let more = menu(
                 ("more", index),
-                Button::icon_only(("more", index), Icon::More, format!("What to do with {name}")),
+                Button::icon_only(("more", index), Icon::More, format!("More options for {name}")),
                 Anchor::TopRight,
                 options,
                 move |picked, _, cx| {
@@ -93,7 +93,7 @@ impl Setup {
             let look = Button::icon_only(
                 ("details", index),
                 if is_open { Icon::ChevronUp } else { Icon::ChevronDown },
-                format!("More about {name}"),
+                format!("Details for {name}"),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.look_at(&name, window, cx)));
             let front = Light::new(("model", index), px(26.));
@@ -121,7 +121,7 @@ impl Setup {
         let price = model.and_then(|model| model.price);
         let mut field = |dollars: Option<f64>| {
             let value = dollars.map(short).unwrap_or_default();
-            cx.new(|cx| InputState::new(window, cx).placeholder("As the hub knows it").default_value(value))
+            cx.new(|cx| InputState::new(window, cx).placeholder("Default").default_value(value))
         };
         let (input, output) = (field(price.map(|price| price.input)), field(price.map(|price| price.output)));
         let typed = [&input, &output].map(|field| {
@@ -195,18 +195,16 @@ impl Setup {
                     .child(
                         half().child(
                             Choice::new("effort", efforts, effort)
-                                .label("How much it thinks before it answers")
+                                .label("Thinking")
                                 .on_pick(set(|model, index| model.effort = EFFORTS[index].0)),
                         ),
                     )
-                    .child(half().child(
-                        Choice::new("reads", rooms.collect(), room).label("How much it reads at once").on_pick(set(
-                            |model, index| {
-                                model.context_window = ROOMS[index];
-                                model.max_output = model.max_output.min(ROOMS[index] / 4);
-                            },
-                        )),
-                    )),
+                    .child(half().child(Choice::new("reads", rooms.collect(), room).label("Context window").on_pick(
+                        set(|model, index| {
+                            model.context_window = ROOMS[index];
+                            model.max_output = model.max_output.min(ROOMS[index] / 4);
+                        }),
+                    ))),
             )
             .when(costs_something, |all| {
                 all.child(
@@ -214,11 +212,11 @@ impl Setup {
                         .flex()
                         .flex_wrap()
                         .gap(px(16.))
-                        .child(half().child(Field::new(&details.input, "Dollars for a million tokens it reads")))
-                        .child(half().child(Field::new(&details.output, "Dollars for a million tokens it writes"))),
+                        .child(half().child(Field::new(&details.input, "Input price ($ per million tokens)")))
+                        .child(half().child(Field::new(&details.output, "Output price ($ per million tokens)"))),
                 )
             })
-            .child(text(format!("{} calls it {}.", model.provider, model.model).into()))
+            .child(text(format!("Model ID at {}: {}", model.provider, model.model).into()))
             .into_any_element()
     }
 
@@ -229,7 +227,7 @@ impl Setup {
         let count = settings.standins.len();
         let rows = settings.standins.iter().enumerate().map(|(place, name)| {
             let from = settings.models.iter().find(|model| model.name == *name);
-            let from = from.map_or_else(String::new, |model| format!("From {}", model.provider));
+            let from = from.map_or_else(String::new, |model| model.provider.clone());
             let number = div()
                 .flex()
                 .items_center()
@@ -249,16 +247,16 @@ impl Setup {
                 .flex()
                 .gap(px(4.))
                 .child(
-                    act("earlier", Icon::Up, format!("Ask {name} earlier"), |all, place| all.swap(place, place - 1))
+                    act("earlier", Icon::Up, format!("Move {name} up"), |all, place| all.swap(place, place - 1))
                         .disabled(place == 0),
                 )
                 .child(
-                    act("later", Icon::ChevronDown, format!("Ask {name} later"), |all, place| {
+                    act("later", Icon::ChevronDown, format!("Move {name} down"), |all, place| {
                         all.swap(place, place + 1);
                     })
                     .disabled(place + 1 == count),
                 )
-                .child(act("never", Icon::Close, format!("{name} no longer steps in"), |all, place| {
+                .child(act("never", Icon::Close, format!("Remove {name}"), |all, place| {
                     all.remove(place);
                 }));
             row(number, name.clone(), from, vec![actions.into_any_element()], place == 0, cx)
@@ -278,38 +276,35 @@ impl Setup {
                 let _ = this.update(cx, |this, cx| this.change(|settings| settings.standins.push(name), cx));
             })
         });
-        let nobody = (count == 0).then(|| {
-            div().px(px(16.)).pt(px(14.)).text_body(&style).text_color(c.text_secondary).child(
-                "Nobody steps in. The assistant waits, tries again a few times, and then says that it could not go on.",
-            )
-        });
-        let at_home =
-            "What is said to a model at home only goes to others at home, unless you say otherwise in the chat.";
+        let nobody =
+            (count == 0).then(|| {
+                div().px(px(16.)).pt(px(14.)).text_body(&style).text_color(c.text_secondary).child(
+                    "No fallback. If the model isn't available, the assistant retries a few times and then stops.",
+                )
+            });
+        let at_home = "Chats with a local model only fall back to other local models, unless you allow it in the chat.";
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
             .child(heading(
-                "When one doesn't answer",
-                "If a model can't be reached or its account has no credit left, the first of these goes on at once. The \
-                 answer says who wrote it.",
+                "Fallback models",
+                "Used in this order when a model isn't available or is out of credit. The reply shows which model \
+                 wrote it.",
                 cx,
             ))
             .child(
-                Card::new()
-                    .flush()
-                    .child(smooth("standins").children(nobody).children(rows))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(14.))
-                            .px(px(16.))
-                            .py(px(12.))
-                            .children(add)
-                            .child(div().flex_1().min_w(px(260.)).text_caption(&style).child(at_home)),
-                    ),
+                Card::new().flush().child(smooth("standins").children(nobody).children(rows)).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(14.))
+                        .px(px(16.))
+                        .py(px(12.))
+                        .children(add)
+                        .child(div().flex_1().min_w(px(260.)).text_caption(&style).child(at_home)),
+                ),
             )
     }
 }

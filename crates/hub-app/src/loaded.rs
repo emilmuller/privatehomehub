@@ -137,7 +137,7 @@ impl<T: Send + 'static> Loaded<T> {
                 .child(progress_ring("loading", px(28.), cx))
                 .into_any_element(),
             Self::Failed(words) => {
-                Notice::new(Tone::Critical, "This could not be loaded").text(words.clone()).into_any_element()
+                Notice::new(Tone::Critical, "Couldn't load this").text(words.clone()).into_any_element()
             }
         }
     }

@@ -120,7 +120,8 @@ impl PlaceSearch {
                     Ok(found) => this.found = Some(found),
                     Err(error) => {
                         failure(&error, cx);
-                        let words = "The map doesn't answer right now. Coordinates such as 59.91, 10.75 always work.";
+                        let words = "Map search isn't available right now. You can still enter coordinates, such as \
+                                     59.91, 10.75.";
                         (this.found, this.trouble) = (None, Some(words.into()));
                     }
                 }
@@ -144,11 +145,11 @@ impl PlaceSearch {
         let c = style.colors.clone();
         if found.is_empty() && self.towns.is_some() {
             let nothing = !self.words.read(cx).value().trim().is_empty();
-            let words = if nothing { "No town has this name. Try a larger one close by." } else { "" };
+            let words = if nothing { "No city found. Try a larger one nearby." } else { "" };
             return div().text_body(&style).text_color(c.text_secondary).child(words).into_any_element();
         }
         if found.is_empty() {
-            let words = "Nothing found. Try the street and the town, or coordinates such as 59.91, 10.75.";
+            let words = "No results. Try a street and city, or coordinates such as 59.91, 10.75.";
             return div().text_body(&style).text_color(c.text_secondary).child(words).into_any_element();
         }
         let rows = found.iter().enumerate().map(|(index, location)| {
@@ -185,7 +186,7 @@ impl PlaceSearch {
         let is_guess = self.towns.is_some() && self.words.read(cx).value().trim().is_empty();
         let from = is_guess.then(|| {
             let words = div().text_caption(&style).text_color(c.text_secondary);
-            words.px(px(14.)).pb(px(4.)).child("Other photos from around then")
+            words.px(px(14.)).pb(px(4.)).child("Other photos from that time")
         });
         div().flex().flex_col().children(from).children(rows.collect::<Vec<_>>()).into_any_element()
     }

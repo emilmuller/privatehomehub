@@ -77,7 +77,7 @@ fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
             let kelvin = warmest + (coolest - warmest) * f64::from(share);
             Command::to("warmth", ((kelvin / 50.).round() * 50.).clamp(warmest, coolest))
         };
-        let warmth = Slider::new("warmth", "Warmth", share, sends(device, to)).between(colors);
+        let warmth = Slider::new("warmth", "Color temperature", share, sends(device, to)).between(colors);
         let warmth = match details.warmth {
             Some(kelvin) => warmth.words(format!("{} K", hub_app::words::count(kelvin.round() as u64))),
             None => warmth,
@@ -187,8 +187,8 @@ fn modes(device: &Device) -> Option<AnyElement> {
     }
     let options = names.into_iter().map(Picked::from).collect();
     let label = match device.kind {
-        DeviceKind::Media => "Plays from",
-        DeviceKind::Setting => "Set to",
+        DeviceKind::Media => "Source",
+        DeviceKind::Setting => "Position",
         _ => "Mode",
     };
     let choice = Choice::new("mode", options, now).label(label).placeholder("Choose").width(px(296.)).on_pick(pick);
@@ -207,10 +207,10 @@ fn deeds(device: &Device) -> Vec<Button> {
         button(device, "pause", "Pause", "pause").filter(|_| is_playing || device.kind != DeviceKind::Media),
         button(device, "next", "Next", "skip-next"),
         button(device, "start", "Start", "play"),
-        button(device, "dock", "Send home", "home"),
+        button(device, "dock", "Return to dock", "home"),
         button(device, "lock", "Lock", "lock").filter(|_| device.is_on != Some(false)),
         button(device, "unlock", "Unlock", "unlock").filter(|_| device.is_on != Some(true)),
-        button(device, "disarm", "Switch off", "unlock").filter(|_| device.is_on != Some(false)),
+        button(device, "disarm", "Turn off", "unlock").filter(|_| device.is_on != Some(false)),
         button(device, "run", "Run", "play"),
     ];
     known.into_iter().flatten().collect()
@@ -221,7 +221,8 @@ impl Render for Controls {
         let style = cx.style();
         let c = style.colors.clone();
         let Some(device) = self.house.read(cx).device(self.id) else {
-            let words = if self.house.read(cx).loaded().ready().is_some() { "It is not there any more" } else { "" };
+            let words =
+                if self.house.read(cx).loaded().ready().is_some() { "This device no longer exists" } else { "" };
             return div().text_body(&style).text_color(c.text_secondary).child(words);
         };
         let is_on = device.is_on == Some(true);
@@ -251,7 +252,7 @@ impl Render for Controls {
             Some(state) => words::plain(state),
             None => words::how(&device),
         };
-        let place = device.room.clone().unwrap_or_else(|| "In no room".into());
+        let place = device.room.clone().unwrap_or_else(|| "No room".into());
         let heading = div()
             .flex()
             .items_center()
@@ -279,7 +280,7 @@ impl Render for Controls {
         let deeds = (!deeds.is_empty()).then(|| div().flex().flex_wrap().justify_center().gap(px(8.)).children(deeds));
         let trouble = self.house.read(cx).trouble(self.id);
         let of = device.clone();
-        let more = Button::icon_only("more", Icon::More, "More").kind(Kind::Subtle);
+        let more = Button::icon_only("more", Icon::More, "More options").kind(Kind::Subtle);
         let more = div()
             .id("more-of-it")
             .capture_any_mouse_down(move |event: &MouseDownEvent, window, cx| menu(&of, event.position, window, cx))
@@ -292,7 +293,7 @@ impl Render for Controls {
             .child(
                 smooth("trouble")
                     .in_gap(px(18.))
-                    .children(trouble.map(|words| Notice::new(Tone::Critical, "That did not work").text(words))),
+                    .children(trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words))),
             )
             .children(level)
             .children(lamp)
@@ -304,7 +305,7 @@ impl Render for Controls {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_caption(&style).child(format!("Changed {}", ago(device.changed_at))))
+                    .child(div().text_caption(&style).child(format!("Last changed {}", ago(device.changed_at))))
                     .child(more),
             )
     }

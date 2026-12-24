@@ -56,7 +56,7 @@ impl Render for Glance {
             .into_iter()
             .take(2)
             .map(|chat| {
-                let words = last_words(chat).unwrap_or_else(|| "Nothing said yet".into());
+                let words = last_words(chat).unwrap_or_else(|| "No messages yet".into());
                 let id = chat.id;
                 Tile::new(("chat", id.as_u64_pair().1), format!("{}. {words}", chat.title), move |_, _, cx| {
                     open_apart(id, cx);
@@ -86,11 +86,11 @@ impl Render for Glance {
             })
             .collect();
         let is_empty = lines.is_empty();
-        glance(if is_new { "New for you" } else { "Conversations" }, cx).children(lines).when(is_empty, |this| {
+        glance(if is_new { "New messages" } else { "Chats" }, cx).children(lines).when(is_empty, |this| {
             this.child(
-                Tile::new("say-hello", "Say hello", |_, _, cx| go_to(MESSAGES.id, cx))
-                    .child(div().text_body(&style).child("Say hello"))
-                    .child(div().text_body(&style).text_color(c.text_secondary).child("Write to somebody at home")),
+                Tile::new("say-hello", "Start a chat", |_, _, cx| go_to(MESSAGES.id, cx))
+                    .child(div().text_body(&style).child("Start a chat"))
+                    .child(div().text_body(&style).text_color(c.text_secondary).child("Message someone at home")),
             )
         })
     }

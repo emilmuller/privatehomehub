@@ -222,7 +222,7 @@ impl People {
             let write = move |_: &ClickEvent, _: &mut Window, cx: &mut App| write_to(id, cx);
             Card::new().flush().child(
                 div().id(ElementId::Uuid(id)).p(px(6.)).child(
-                    Tile::new("write", format!("Write to {name}"), write).child(
+                    Tile::new("write", format!("Message {name}"), write).child(
                         div()
                             .flex()
                             .items_center()
@@ -259,7 +259,7 @@ impl People {
                     .busy(*adding)
                     .disabled(written.trim().is_empty())
                     .on_click(move |_, _, cx| add.update(cx, |this, cx| this.add(cx)));
-                let born = Field::new(born, "Their birthday, if you know it").disabled(*adding);
+                let born = Field::new(born, "Birthday (optional)").disabled(*adding);
                 // Whoever is here already should not end up here twice.
                 let known = HomePeople::called(&written, cx).map(|known| {
                     let name = HomePeople::name(known, cx).unwrap_or_default();
@@ -276,7 +276,7 @@ impl People {
                         .items_center()
                         .gap(px(8.))
                         .text_caption(&style)
-                        .child(format!("{name} is here already."))
+                        .child(format!("{name} is already here."))
                         .child(open)
                 });
                 div()
@@ -284,14 +284,14 @@ impl People {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(Field::new(name, "Their name").icon(Icon::Person).disabled(*adding))
+                    .child(Field::new(name, "Name").icon(Icon::Person).disabled(*adding))
                     .child(smooth("known").in_gap(px(10.)).children(known))
                     .child(div().flex().items_end().gap(px(8.)).child(div().flex_1().child(born)).child(button))
                     .child(
                         div()
                             .text_caption(&style)
                             .text_color(style.colors.text_secondary)
-                            .child("Children and grandparents can be here without an account."),
+                            .child("You can also add people without an account, such as children and grandparents."),
                     )
                     .child(
                         smooth("trouble")
@@ -300,7 +300,7 @@ impl People {
                     )
             }
         };
-        let trigger = Button::new("new", "Add somebody").primary().icon(Icon::Add).folds();
+        let trigger = Button::new("new", "Add person").primary().icon(Icon::Add).folds();
         flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {
@@ -319,7 +319,7 @@ impl People {
 }
 
 fn write_button(id: uuid::Uuid, name: &str) -> impl IntoElement + use<> {
-    Button::icon_only("write", Icon::Comment, format!("Write to {}", first_name(name)))
+    Button::icon_only("write", Icon::Comment, format!("Message {}", first_name(name)))
         .on_click(move |_, _, cx| write_to(id, cx))
 }
 

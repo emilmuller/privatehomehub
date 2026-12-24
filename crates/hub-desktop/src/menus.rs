@@ -31,7 +31,7 @@ pub fn fill(cx: &App) {
     if cfg!(target_os = "macos") {
         let mut menu: Vec<_> = new.iter().map(|(section, name)| MenuItem::action(*name, MakeNew(section.id))).collect();
         menu.push(MenuItem::separator());
-        menu.push(MenuItem::action("Search everything", commands::Search));
+        menu.push(MenuItem::action("Search", commands::Search));
         return cx.set_dock_menu(menu);
     }
     let make = |(section, name): &(&hub_app::Section, &str)| Quick {
@@ -40,7 +40,7 @@ pub fn fill(cx: &App) {
         ask: format!("{NEW} {}", section.id),
     };
     let mut all: Vec<Quick> = new.iter().map(make).collect();
-    all.push(Quick { name: "Search everything".into(), icon: Icon::Named("search-place"), ask: SEARCH.into() });
+    all.push(Quick { name: "Search".into(), icon: Icon::Named("search-place"), ask: SEARCH.into() });
     all.push(Quick { name: "Settings".into(), icon: Icon::Settings, ask: format!("{} {SETTINGS}", hub_app::OPEN) });
     let mut menus = vec![(None, all)];
     menus.extend(new.iter().map(|new| (Some(new.0.id), vec![make(new)])));

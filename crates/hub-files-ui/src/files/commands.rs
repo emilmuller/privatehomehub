@@ -16,13 +16,13 @@ const ROOM_FOR_WORDS: f32 = 720.;
 const ROOM_FOR_ALL: f32 = 480.;
 
 const VIEWS: [(&str, &str, Icon); 4] = [
-    ("Huge pictures", "Ctrl+Shift+1", Icon::Named("large-icons")),
-    ("Large pictures", "Ctrl+Shift+2", Icon::Named("large-icons")),
-    ("Small pictures", "Ctrl+Shift+3", Icon::Named("small-icons")),
+    ("Extra large icons", "Ctrl+Shift+1", Icon::Named("large-icons")),
+    ("Large icons", "Ctrl+Shift+2", Icon::Named("large-icons")),
+    ("Small icons", "Ctrl+Shift+3", Icon::Named("small-icons")),
     ("Details", "Ctrl+Shift+4", Icon::Named("details")),
 ];
 const SORTS: [(&str, Column); 4] =
-    [("Name", Column::Name), ("Added", Column::Added), ("Kind", Column::Kind), ("Size", Column::Size)];
+    [("Name", Column::Name), ("Added", Column::Added), ("Type", Column::Kind), ("Size", Column::Size)];
 
 impl Explorer {
     pub fn commands(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -33,7 +33,7 @@ impl Explorer {
         let is_trash = self.here == Where::Trash;
         // It has no room in a narrow window.
         let aside = self.can_have_aside(window, cx).then(|| {
-            let name = format!("Details at the side ({})", keys("Alt+P"));
+            let name = format!("Details pane ({})", keys("Alt+P"));
             let icon = Icon::Named("preview-pane");
             let aside = match has_words {
                 true => Button::new("aside-button", "Details").icon(icon).kind(Kind::Subtle),
@@ -116,8 +116,8 @@ impl Explorer {
         let (uploads, page) = (self.uploads.clone(), cx.weak_entity());
         let options = vec![
             Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
-            Picked::from("Files from this computer").icon(Icon::File).divided(),
-            Picked::from("A folder with everything in it").icon(Icon::Upload),
+            Picked::from("Upload files").icon(Icon::File).divided(),
+            Picked::from("Upload folder").icon(Icon::Upload),
         ];
         let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
             0 => drop(page.update(cx, |page, cx| page.make_folder(cx))),
