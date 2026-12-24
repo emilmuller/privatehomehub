@@ -1,0 +1,21 @@
+[package]
+name = "hub-sky"
+description = "Draws the sky over a place with its weather, moving"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+hub-dates.workspace = true
+hub-earth.workspace = true
+hub-gpu.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+
+[lints]
+workspace = true

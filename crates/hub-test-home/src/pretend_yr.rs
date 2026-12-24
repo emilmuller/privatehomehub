@@ -86,6 +86,10 @@ fn entry(time: Timestamp, hours: i64, ahead: f64, latitude: f64, longitude: f64)
         "instant": { "details": {
             "air_temperature": tenths(temperature),
             "cloud_area_fraction": tenths(clouds),
+            "cloud_area_fraction_low": tenths(clouds * (0.75 + 0.25 * wave(29.0, 0.6))),
+            "cloud_area_fraction_medium": tenths((clouds * 0.7 * wave(19.0, 0.1)).max(0.0)),
+            "cloud_area_fraction_high": tenths((45.0 + 50.0 * wave(23.0, 0.3)).max(0.0)),
+            "fog_area_fraction": if falls == 0.0 && (5.0..8.0).contains(&sun) { 35.0 } else { 0.0 },
             "relative_humidity": 78.0,
             "ultraviolet_index_clear_sky": tenths((day * 5.0).max(0.0)),
             "wind_from_direction": (200.0 + 90.0 * wave(120.0, 0.0)).rem_euclid(360.0),

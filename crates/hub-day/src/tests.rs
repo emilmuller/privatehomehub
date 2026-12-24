@@ -155,6 +155,7 @@ impl Known {
                 gusts: None,
                 wind_from: None,
                 clouds: 1.,
+                layers: None,
                 humidity: None,
                 uv: None,
                 range: None,
