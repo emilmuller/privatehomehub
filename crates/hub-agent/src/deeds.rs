@@ -302,6 +302,32 @@ pub static DEEDS: &[Deed] = &[
         "Other systems the hub brings photos over from, such as Immich, and how far it is.",
     ),
     deed("photo_sources.look", "POST", "/sources/{id}/look", Mine, "{ id }", "Asks one of them now what is new."),
+    // The house. use_devices switches things, and look_at_plugins knows the plugins
+    deed(
+        "devices.change",
+        "PATCH",
+        "/house/{id}",
+        Shared,
+        "{ id, name?: string, room?: string, hidden?: boolean }",
+        "Calls a device something else for everybody, puts it in another room, or hides it. An empty name brings back the \
+         one it came with.",
+    ),
+    deed(
+        "plugins.pause",
+        "POST",
+        "/plugins/{id}",
+        Shared,
+        "{ id, paused: boolean }",
+        "Stops a plugin for a while, or lets it go on. Only for the owner.",
+    ),
+    deed(
+        "plugins.remove",
+        "DELETE",
+        "/plugins/{id}",
+        Final,
+        "{ id }",
+        "Takes a plugin out, with its devices and everything it wrote. Only for the owner.",
+    ),
     // Safety
     deed(
         "backups.list",

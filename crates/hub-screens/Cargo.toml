@@ -12,6 +12,7 @@ hub-calendar.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
 hub-home.workspace = true
 hub-icons.workspace = true
+hub-plugins.workspace = true
 hub-protocol.workspace = true
 hub-web.workspace = true
 jiff.workspace = true

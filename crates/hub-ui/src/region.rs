@@ -29,11 +29,15 @@ pub fn region() -> &'static Region {
 }
 
 impl Region {
-    /// Such as `−3°`. Some countries count in Fahrenheit.
+    /// Some countries do.
+    pub fn counts_in_fahrenheit(&self) -> bool {
+        const THERE: [&str; 11] = ["AS", "BS", "BZ", "FM", "GU", "KY", "LR", "MH", "PR", "PW", "US"];
+        self.country.as_deref().is_some_and(|country| THERE.contains(&country))
+    }
+
+    /// Such as `−3°`.
     pub fn temperature(&self, celsius: f64) -> String {
-        const FAHRENHEIT: [&str; 11] = ["AS", "BS", "BZ", "FM", "GU", "KY", "LR", "MH", "PR", "PW", "US"];
-        let in_fahrenheit = self.country.as_deref().is_some_and(|country| FAHRENHEIT.contains(&country));
-        let degrees = if in_fahrenheit { celsius * 1.8 + 32.0 } else { celsius }.round() as i32;
+        let degrees = if self.counts_in_fahrenheit() { celsius * 1.8 + 32.0 } else { celsius }.round() as i32;
         format!("{}{}°", if degrees < 0 { "−" } else { "" }, degrees.abs())
     }
 
