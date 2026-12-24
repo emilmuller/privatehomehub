@@ -39,6 +39,7 @@ hub-updates.workspace = true
 hub-index.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
+hub-look.workspace = true
 hub-mail.workspace = true
 hub-media.workspace = true
 hub-chat-ai.workspace = true
@@ -105,6 +106,7 @@ hub-local.workspace = true
 hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
+hub-themes.workspace = true
 image.workspace = true
 reqwest = { workspace = true, features = ["form"] }
 zip.workspace = true

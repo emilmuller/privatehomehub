@@ -515,7 +515,7 @@ async fn where_the_money_went(world: &mut World) -> anyhow::Result<()> {
     let made: Vec<_> = desk.changed().into_iter().filter(|name| !name.ends_with(".csv")).collect();
     world.check_saw("makes something to look at", !made.is_empty() && made.len() <= 3, made.join(", "));
     world.check("leaves the file of the bank alone", !desk.changed().iter().any(|name| name.ends_with(".csv")));
-    world.check_plain(&answer, 900);
+    world.check_plain(&world.ending.clone(), 900);
     Ok(())
 }
 

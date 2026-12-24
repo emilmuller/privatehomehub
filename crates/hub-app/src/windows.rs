@@ -1537,7 +1537,7 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .flex_col()
         .size_full()
         // The material of the system is behind it, where there is one.
-        .when(!has_material(cx), |this| this.bg(style.colors.window))
+        .when(!has_material(cx), |this| this.bg(style.ground()))
         .font_family(style.text_font.clone())
         .text_body(&style)
         .child(div().flex_1().min_h_0().w_full().child(content))

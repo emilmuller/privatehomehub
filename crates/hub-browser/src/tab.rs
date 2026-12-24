@@ -20,7 +20,8 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
     gate::{Gate, Internet, Reach, is_this_computer},
-    view::{Shown, Sight, Size, View},
+    keys::Key,
+    view::{Press, Shown, Sight, Size, View},
 };
 
 const SCRIPT: &str = include_str!("page.js");
@@ -380,38 +381,13 @@ impl Tab {
     }
 
     async fn key(&self, page: &Page, name: &str) -> Result<()> {
-        let code = match name {
-            "Enter" => 13,
-            "Escape" => 27,
-            "Tab" => 9,
-            "Backspace" => 8,
-            "Delete" => 46,
-            "ArrowLeft" => 37,
-            "ArrowUp" => 38,
-            "ArrowRight" => 39,
-            "ArrowDown" => 40,
-            "PageUp" => 33,
-            "PageDown" => 34,
-            "Home" => 36,
-            "End" => 35,
-            " " | "Space" => 32,
-            _ => {
-                let known = "Enter, Escape, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown and the arrows";
-                return Err(BrowserError::Page(format!("There is no key called {name}. There are {known}")));
-            }
-        };
-        let text = match name {
-            "Enter" => "\r",
-            " " | "Space" => " ",
-            _ => "",
-        };
-        let key = if name == "Space" { " " } else { name };
-        for kind in [if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "keyUp"] {
-            let mut event = json!({ "type": kind, "key": key, "code": name, "windowsVirtualKeyCode": code });
-            if kind == "keyDown" {
-                event["text"] = text.into();
-            }
-            self.connection.call(Some(&page.session), "Input.dispatchKeyEvent", event).await?;
+        let key = Key::read(name).ok_or_else(|| {
+            let known = "Enter, Escape, Tab, Space, Backspace, Delete, Home, End, PageUp, PageDown, the arrows such as \
+                         ArrowUp, single letters and digits, and all of them with Control+, Shift+ or Alt+ before them";
+            BrowserError::Page(format!("There is no key called {name}. There are {known}"))
+        })?;
+        for press in [Press::Down, Press::Up] {
+            self.connection.call(Some(&page.session), "Input.dispatchKeyEvent", key.event(press)).await?;
         }
         Ok(())
     }

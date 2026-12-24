@@ -9,6 +9,7 @@ mod commands;
 mod desk;
 mod diff;
 mod edit;
+mod editors;
 mod files;
 mod folder;
 mod history;
@@ -46,6 +47,7 @@ use self::{
     files::Place,
 };
 pub use self::{
+    editors::{CodeEditor, code_editor},
     history::{History, Step, Undone},
     pages::{Pages, size},
 };

@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online};
 use hub_client::protocol::{Role, StartByItself};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Segmented, Tone, page, row, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Segmented, Tone, on_off, page, row, smooth};
 
 use crate::{
     code::ChooseCode,
@@ -82,7 +82,8 @@ impl StartAndLock {
 
     fn starting(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
-        let pick = switch("starts", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
+        let pick =
+            on_off("starts", format!("Start with {SYSTEM}"), on, cx, move |on, window, cx| turn(&on, window, cx));
         let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
         let line = row(
             Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
