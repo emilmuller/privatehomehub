@@ -13,7 +13,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Copyable, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog,
-    dialog_buttons, open_dialog, smooth, switch,
+    dialog_buttons, on_off, open_dialog, smooth,
 };
 
 use crate::{
@@ -173,9 +173,10 @@ impl Decide {
                 .into_any_element()
         } else {
             let turn = cx.listener(move |this, on: &bool, _, cx| this.allow(&id, on.then_some(Access::Read), cx));
-            let words = if allowed.is_some() { "On" } else { "Off" };
-            switch(("area", index), words, allowed.is_some(), cx, move |on, window, cx| turn(&on, window, cx))
-                .into_any_element()
+            on_off(("area", index), area.name.clone(), allowed.is_some(), cx, move |on, window, cx| {
+                turn(&on, window, cx)
+            })
+            .into_any_element()
         };
         choice(icon_of(&area.id), &area.name, &area.about, control, index == 0, cx).into_any_element()
     }
@@ -188,9 +189,7 @@ impl Decide {
             this.allowed.private = *on;
             cx.notify();
         });
-        let private = switch("private", if private { "On" } else { "Off" }, private, cx, move |on, window, cx| {
-            turn(&on, window, cx)
-        });
+        let private = on_off("private", "Private items", private, cx, move |on, window, cx| turn(&on, window, cx));
         let private = choice(
             Icon::Lock,
             "Private items",

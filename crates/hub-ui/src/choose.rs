@@ -835,12 +835,26 @@ pub fn switch(
     _: &App,
     on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    Switch { id: id.into(), label: label.into(), on, on_change: Rc::new(on_change) }
+    let label = label.into();
+    Switch { id: id.into(), name: label.clone(), label, on, on_change: Rc::new(on_change) }
+}
+
+/// The same for a row that says already what it turns on. `name` is that, for those who do not see the row.
+pub fn on_off(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on: bool,
+    _: &App,
+    on_change: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let label = if on { "On" } else { "Off" }.into();
+    Switch { id: id.into(), name: name.into(), label, on, on_change: Rc::new(on_change) }
 }
 
 #[derive(IntoElement)]
 struct Switch {
     id: ElementId,
+    name: SharedString,
     label: SharedString,
     on: bool,
     on_change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
@@ -850,6 +864,8 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         const TRACK: f32 = 38.;
         const THUMB: f32 = 14.;
+        /// "On" takes as much room as "Off", so that nothing moves.
+        const WORD: f32 = 24.;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
@@ -878,7 +894,7 @@ impl RenderOnce for Switch {
         div()
             .id(self.id)
             .role(Role::Switch)
-            .aria_label(self.label.clone())
+            .aria_label(self.name)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .flex_none()
@@ -889,7 +905,7 @@ impl RenderOnce for Switch {
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| on_change(!on, window, cx))
             .child(div().relative().child(track).children(focus.ring(px(THUMB / 2. + 3.), &style)))
-            .child(div().min_w_0().child(self.label))
+            .child(div().min_w(px(if self.label.is_empty() { 0. } else { WORD })).child(self.label))
     }
 }
 
