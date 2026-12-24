@@ -165,7 +165,6 @@ impl PlaceSearch {
                 .px(px(14.))
                 .py(px(8.))
                 .rounded(style.metrics.control_radius)
-                .cursor_pointer()
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(choice.clone(), window, cx)))

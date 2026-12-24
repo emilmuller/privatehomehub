@@ -34,7 +34,7 @@ impl Job for HandOver {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Asking a stronger model: {}", input.why)
+        format!("Switching to a stronger model: {}", input.why)
     }
 
     async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -56,7 +56,7 @@ impl Job for Delegate {
     type Input = DelegateInput;
     const NAME: &'static str = "delegate";
     const ABOUT: &'static str = "Gives a part of the work to a helper with the same tools. Several helpers work at \
-        the same time. You go on right away, and each answer arrives here by itself when the helper is done. Good for \
+        the same time. You go on right away, and each answer arrives here automatically when the helper is done. Good for \
         independent parts of a big task and for reading a lot to find a little. Do small things yourself.";
     const CHANGES: bool = true;
 
@@ -90,7 +90,7 @@ impl Job for AskHome {
     const NAME: &'static str = "ask_home";
     const ABOUT: &'static str = "Gives a task to a helper who has the rest of the hub: the calendar, the photos, files \
         and documents of the family, their lists and data, their chats, earlier conversations, plans for later, and \
-        screens in the app. You go on right away, and the answer arrives here by itself.";
+        screens in the app. You go on right away, and the answer arrives here automatically.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

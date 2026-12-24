@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{App, Context, ElementId, Entity, Focusable, SharedString, Window, div, px};
 
 use crate::{
     ActiveStyle, Icon, Style, StyledText,
@@ -195,6 +195,18 @@ impl RenderOnce for Field {
 pub fn is_searching(search: &Entity<InputState>, window: &Window, cx: &App) -> bool {
     let search = search.read(cx);
     search.focus_handle(cx).is_focused(window) || !search.value().is_empty()
+}
+
+/// Fills a field with words that somebody goes on writing, so they are behind the last one.
+pub fn go_on_with(
+    words: impl Into<SharedString>,
+    field: &mut TextareaState,
+    window: &mut Window,
+    cx: &mut Context<TextareaState>,
+) {
+    field.set_value(words.into(), window, cx);
+    let end = field.value().len();
+    field.set_selected_range(end..end, cx);
 }
 
 /// A field for more than a line, with its label.

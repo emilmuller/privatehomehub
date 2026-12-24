@@ -50,11 +50,11 @@ impl Wiki {
     /// Works a change into the page as it is by now.
     pub async fn save(&self, who: &Person, change: &SaveWikiPage) -> Result<SavedWikiPage> {
         if change.text.len() > LONGEST {
-            return Err(refused("The page is too long. Make several pages of it that link to each other"));
+            return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         let after = text::read(&change.text);
         if after.len() > MOST_LINES {
-            return Err(refused("The page is too long. Make several pages of it that link to each other"));
+            return Err(refused("The page is too long. Split it into several pages that link to each other"));
         }
         let about = change.about.split_whitespace().collect::<Vec<_>>().join(" ");
         let (base, draft) = match change.id {
@@ -95,8 +95,8 @@ impl Wiki {
         }
         if work.draft.lines.is_empty() {
             return Err(refused(match change.id {
-                Some(_) => "Nothing would be left on the page. Remove it instead",
-                None => "There is nothing on the page yet",
+                Some(_) => "The page would be empty. Delete it instead",
+                None => "The page is empty",
             }));
         }
         let Work { mut draft, both, needs_hand, hand, .. } = work;
@@ -134,7 +134,7 @@ impl Wiki {
         self.page(page, None, Sight::All).await?;
         let mut draft = Draft::of(&self.pool, page).await?;
         draft.end_all().await?;
-        draft.finish(self, Some(who), Why { says: "Removed", ..Why::default() }).await?;
+        draft.finish(self, Some(who), Why { says: "Deleted", ..Why::default() }).await?;
         Ok(())
     }
 
@@ -151,7 +151,7 @@ impl Wiki {
         let (folder, name, always) = then.ok_or(WikiError::NotFound)?;
         let wanted = self.seen(self.lines_of(page, Some(version)).await?, Sight::All, false).await?;
         if wanted.lines.is_empty() {
-            return Err(refused("Nothing of that version is left"));
+            return Err(refused("This version is no longer available"));
         }
         let mut draft = Draft::of_former(&self.pool, page).await?;
         let kept: HashSet<Uuid> = wanted.lines.iter().map(|line| line.id).collect();
@@ -171,7 +171,7 @@ impl Wiki {
         }
         draft.move_to(Some(&folder), Some(&name), Some(always)).await?;
         let private = wanted.lines.iter().any(|line| line.private);
-        let says = format!("Went back to version {version}");
+        let says = format!("Restored version {version}");
         draft.finish(self, Some(who), Why { says: &says, private, sources: &[] }).await?;
         self.page(page, None, Sight::All).await
     }
@@ -192,7 +192,7 @@ impl Wiki {
         line.against = line.against.filter(|against| *against != wrong.id);
         draft.add(right.place.clone(), line).await?;
         let private = right.private || wrong.private;
-        draft.finish(self, Some(who), Why { says: "Said what is right", private, sources: &[] }).await?;
+        draft.finish(self, Some(who), Why { says: "Corrected", private, sources: &[] }).await?;
         self.page(page, None, Sight::All).await
     }
 }

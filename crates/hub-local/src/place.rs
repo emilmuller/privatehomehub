@@ -11,8 +11,8 @@ use ignore::WalkBuilder;
 /// Where a path inside the folder really leads. Links that point out of the folder are not followed.
 pub fn inside(folder: &Path, path: &str) -> Result<PathBuf, String> {
     let wrong = |error: std::io::Error| format!("{path}: {error}");
-    let outside = || format!("{path} is outside of the folder the person has chosen");
-    let root = folder.canonicalize().map_err(|error| format!("The folder cannot be opened: {error}"))?;
+    let outside = || format!("{path} is outside the folder that the person selected");
+    let root = folder.canonicalize().map_err(|error| format!("The folder can't be opened: {error}"))?;
     let given = Path::new(path);
     // Models like to write down complete paths.
     let given = given.strip_prefix(folder).or_else(|_| given.strip_prefix(&root)).unwrap_or(given);
@@ -32,7 +32,7 @@ pub fn inside(folder: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(outside());
     }
     if place.ancestors().any(is_of_a_hub) {
-        return Err(format!("{path} belongs to the hub itself. Nobody can look in there this way"));
+        return Err(format!("{path} belongs to the hub itself and can't be accessed this way"));
     }
     place.extend(missing.into_iter().rev());
     Ok(place)
@@ -49,7 +49,7 @@ pub fn is_of_a_hub(folder: &Path) -> bool {
 pub fn to_change(folder: &Path, path: &str) -> Result<PathBuf, String> {
     let place = inside(folder, path)?;
     if place.components().any(|part| is_gits(&part.as_os_str().to_string_lossy())) {
-        return Err("Only git itself changes things in .git. Use its commands".into());
+        return Err("Files in .git can only be changed with git commands".into());
     }
     if place.is_dir() {
         return Err(format!("{path} is a folder"));

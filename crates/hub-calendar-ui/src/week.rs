@@ -188,7 +188,6 @@ fn clocks(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
             .pl(px(6.))
             .pr(px(4.))
             .pb(px(7.))
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(|this, _, window, cx| WorldPlaces::open(this.weather_places(), window, cx)))
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
@@ -300,7 +299,6 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
     heading
         .flex_col()
         .gap(px(2.))
-        .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| this.open_day(day, cx)))
         .child(div().flex().items_center().gap(px(5.)).child(name).child(moon))
         .child(div().flex().items_center().gap(px(9.)).child(number).children(marks(

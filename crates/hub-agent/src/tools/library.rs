@@ -49,10 +49,6 @@ fn lines(files: &[File], zone: &TimeZone) -> String {
     files.iter().map(|file| format!("- {}\n", about(file, zone))).collect()
 }
 
-fn were(count: usize) -> &'static str {
-    if count == 1 { "was" } else { "were" }
-}
-
 /// "1 photo" or "3 photos".
 fn many(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })
@@ -109,8 +105,8 @@ impl Job for FindFiles {
 
     fn title(input: &Self::Input) -> String {
         match input.text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
-            Some(text) => format!("Looking for {}", first_words(text, 60)),
-            None => "Looking through photos and files".into(),
+            Some(text) => format!("Searching for {}", first_words(text, 60)),
+            None => "Browsing photos and files".into(),
         }
     }
 
@@ -141,7 +137,7 @@ impl Job for FindFiles {
         let all = found.files.len();
         found.files.truncate(input.most.unwrap_or(USUALLY).clamp(1, MOST));
         let mut said = match all {
-            0 => "Nothing fits.\n".into(),
+            0 => "No results.\n".into(),
             _ => lines(&found.files, &zone),
         };
         if all > found.files.len() {
@@ -190,14 +186,14 @@ impl Job for BrowseFiles {
     type Input = BrowseFilesInput;
     const NAME: &'static str = "browse_files";
     const ABOUT: &'static str = "Shows how photos and files are arranged in the home hub, with the ids to change them: \
-        albums, folders, what is in a folder, the trash, and what the hub did by itself to keep photos in order.";
+        albums, folders, what is in a folder, the trash, and how the hub organized photos automatically.";
 
     fn title(input: &Self::Input) -> String {
         match input.show {
-            Part::Albums => "Looking at the albums",
-            Part::Folders | Part::Folder => "Looking at the files",
-            Part::Trash => "Looking into the trash",
-            Part::Order => "Looking at what was put in order",
+            Part::Albums => "Checking the albums",
+            Part::Folders | Part::Folder => "Checking the files",
+            Part::Trash => "Checking the trash",
+            Part::Order => "Checking what was organized",
         }
         .into()
     }
@@ -251,12 +247,12 @@ impl Job for BrowseFiles {
                 for deed in files.deeds(&viewer).await? {
                     let photos = many(deed.count as usize, "photo");
                     let what = match (deed.what, &deed.name) {
-                        (DeedKind::Album, Some(name)) => format!("made the album “{name}” with {photos}"),
-                        (DeedKind::Album, None) => format!("made an album with {photos}"),
-                        (DeedKind::Screenshots, _) => format!("put {photos} with the screenshots"),
-                        (DeedKind::Papers, _) => format!("put {photos} with the papers"),
-                        (DeedKind::Copies, _) => format!("put {photos} behind the original, of which they are copies"),
-                        (DeedKind::Alike, _) => format!("put {photos} behind nearly equal better ones"),
+                        (DeedKind::Album, Some(name)) => format!("created the album “{name}” with {photos}"),
+                        (DeedKind::Album, None) => format!("created an album with {photos}"),
+                        (DeedKind::Screenshots, _) => format!("moved {photos} to Screenshots"),
+                        (DeedKind::Papers, _) => format!("moved {photos} to Documents"),
+                        (DeedKind::Copies, _) => format!("stacked {photos} under the original, as copies"),
+                        (DeedKind::Alike, _) => format!("stacked {photos} under similar, better ones"),
                     };
                     let day = zone.to_datetime(deed.at).date();
                     let undone = if deed.undone { ", undone" } else { "" };
@@ -271,7 +267,7 @@ impl Job for BrowseFiles {
             rows.drain(..rows.len().min(input.skip as usize));
         }
         if rows.is_empty() {
-            return Ok("There is nothing.".into());
+            return Ok("It's empty.".into());
         }
         let all = rows.len();
         rows.truncate(MOST);
@@ -308,7 +304,7 @@ fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: Stri
     if reaches_home && !private.is_empty() {
         return Some(Request {
             keys: vec!["files:share".into()],
-            question: format!("Let everybody at home see {} of yours?", many(private.len(), "file")),
+            question: format!("Share {} with everyone at home?", many(private.len(), "file")),
             details: names(&private),
             can_always: false,
             always: None,
@@ -319,7 +315,7 @@ fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: Stri
         return None;
     }
     let all: Vec<&File> = touched.iter().collect();
-    sharing(work, "Change photos or files that everybody at home sees?", format!("{what}\n{}", names(&all)))
+    sharing(work, "Change photos or files that everyone at home can see?", format!("{what}\n{}", names(&all)))
 }
 
 /// Those that exist. The others are told about when the job runs.
@@ -409,10 +405,9 @@ impl Job for ChangeFiles {
     type Input = ChangeFilesInput;
     const NAME: &'static str = "change_files";
     const CHANGES: bool = true;
-    const ABOUT: &'static str = "Renames, moves, copies and trashes photos, files and folders of the home hub, brings \
-        them back from the trash, and creates folders. Moving to home shares something with everybody at home, moving to \
-        private takes it away from the others. Only people can delete for good. If somebody asked for it, do it and \
-        say how to take it back. If you think of it yourself and it is about many files, ask first.";
+    const ABOUT: &'static str = "Renames, moves, copies and trashes photos, files and folders of the home hub, restores them from the trash, and creates folders. Moving to home shares something with everyone at home, moving to \
+        private takes it away from the others. Only people can delete for good. If someone asked for it, do it and \
+        say how to undo it. If you think of it yourself and it is about many files, ask first.";
 
     fn title(input: &Self::Input) -> String {
         let files = many(input.ids.len(), "file");
@@ -421,7 +416,7 @@ impl Job for ChangeFiles {
             FileChange::Move => format!("Moving {files}"),
             FileChange::Copy => format!("Copying {files}"),
             FileChange::Trash => format!("Moving {files} to the trash"),
-            FileChange::BringBack => format!("Bringing back {files}"),
+            FileChange::BringBack => format!("Restoring {files}"),
             FileChange::CreateFolder => {
                 format!("Creating the folder {}", first_words(input.name.as_deref().unwrap_or_default(), 60))
             }
@@ -462,7 +457,7 @@ impl Job for ChangeFiles {
                 }
                 let change = || ChangeFile { move_to: Some(to), whole: true, ..Default::default() };
                 let (moved, failed) = each(ids, |id| files.change(viewer, id, change())).await?;
-                (moved, failed, format!("To take it back, move them to where they were:{before}"))
+                (moved, failed, format!("To undo it, move them back to where they were:{before}"))
             }
             FileChange::Copy => {
                 let to = input.destination(work, viewer).await?;
@@ -475,11 +470,11 @@ impl Job for ChangeFiles {
                     files.file(viewer, id).await
                 };
                 let (gone, failed) = each(ids, gone).await?;
-                (gone, failed, "They are in the trash. bring_back takes them out again.".into())
+                (gone, failed, "They are in the trash. bring_back restores them.".into())
             }
             FileChange::BringBack => {
                 let (back, failed) = each(ids, |id| files.bring_back(viewer, id)).await?;
-                (back, failed, "They are back.".into())
+                (back, failed, "They are restored.".into())
             }
             FileChange::CreateFolder => {
                 let Destination { space, parent } = input.destination(work, viewer).await?;
@@ -566,29 +561,28 @@ impl Job for ArrangePhotos {
     type Input = ArrangePhotosInput;
     const NAME: &'static str = "arrange_photos";
     const CHANGES: bool = true;
-    const ABOUT: &'static str = "Puts photos in order: makes and changes albums, says who is in photos and when and where they were taken, sorts \
-        screenshots and pictures of papers out, chooses the best of nearly equal photos, and takes back what the hub \
-        did by itself. The hub learns from it. Look at the photos you found with find_photos_and_files before you put \
+    const ABOUT: &'static str = "Organizes photos: makes and changes albums, says who is in photos and when and where they were taken, sorts \
+        screenshots and pictures of papers out, chooses the best of nearly equal photos, and undoes what the hub did automatically. The hub learns from it. Look at the photos you found with find_photos_and_files before you put \
         them into an album, and leave out what does not belong there. Nothing is deleted, so do it and say \
-        what you did instead of asking first. Only tag people if somebody told you who it is.";
+        what you did instead of asking first. Only tag people if someone told you who it is.";
 
     fn title(input: &Self::Input) -> String {
         let photos = many(input.photos.len(), "photo");
         let name = first_words(input.name.as_deref().unwrap_or("an album"), 60);
         match input.change {
-            Arrangement::CreateAlbum => format!("Making the album {name}"),
+            Arrangement::CreateAlbum => format!("Creating the album {name}"),
             Arrangement::AddToAlbum => format!("Adding {photos} to an album"),
-            Arrangement::RemoveFromAlbum => format!("Taking {photos} out of an album"),
+            Arrangement::RemoveFromAlbum => format!("Removing {photos} from an album"),
             Arrangement::RenameAlbum => format!("Renaming an album to {name}"),
-            Arrangement::DeleteAlbum => "Removing an album, but not its photos".into(),
-            Arrangement::TagPerson | Arrangement::UntagPerson => format!("Saying who is in {photos}"),
-            Arrangement::TakenAt => format!("Saying when {photos} {} taken", were(input.photos.len())),
+            Arrangement::DeleteAlbum => "Deleting an album, but not its photos".into(),
+            Arrangement::TagPerson | Arrangement::UntagPerson => format!("Tagging people in {photos}"),
+            Arrangement::TakenAt => format!("Setting the date of {photos}"),
             Arrangement::TakenIn => {
                 let town = first_words(input.town.as_deref().unwrap_or("a town"), 60);
-                format!("Saying that {photos} {} taken in {town}", were(input.photos.len()))
+                format!("Setting the location of {photos} to {town}")
             }
-            Arrangement::Undo | Arrangement::Redo => "Changing what was put in order".into(),
-            _ => format!("Putting {photos} in order"),
+            Arrangement::Undo | Arrangement::Redo => "Changing how photos are organized".into(),
+            _ => format!("Organizing {photos}"),
         }
     }
 
@@ -649,13 +643,13 @@ impl Job for ArrangePhotos {
             Arrangement::DeleteAlbum => {
                 let album = needed(input.album, "an album")?;
                 files.delete_album(viewer, album).await?;
-                "The album is gone. All of its photos are still there.".into()
+                "The album is deleted. All of its photos are still there.".into()
             }
             Arrangement::TagPerson => {
                 let person = needed(input.person, "a person")?;
                 let tag = || NewTag { person, home: None, name: String::new(), face: None };
                 let (tags, failed) = each(photos, |id| files.add_tag(viewer, id, tag())).await?;
-                done(tags.len(), failed, "untag_person takes it back.")
+                done(tags.len(), failed, "untag_person undoes it.")
             }
             Arrangement::UntagPerson => {
                 let person = needed(input.person, "a person")?;
@@ -668,7 +662,7 @@ impl Job for ArrangePhotos {
                     Ok(())
                 };
                 let (tags, failed) = each(photos, untag).await?;
-                done(tags.len(), failed, "tag_person takes it back.")
+                done(tags.len(), failed, "tag_person undoes it.")
             }
             Arrangement::IsScreenshot | Arrangement::IsPaper | Arrangement::IsPhoto => {
                 let sort = match input.change {
@@ -690,7 +684,7 @@ impl Job for ArrangePhotos {
                 };
                 files.set_facts(viewer, PhotoFacts::moved(&times, first)).await?;
                 let before = zone.to_datetime(before).strftime("%Y-%m-%dT%H:%M:%S");
-                done(times.len(), String::new(), &format!("To take it back, give the same photos taken_at {before}."))
+                done(times.len(), String::new(), &format!("To undo it, give the same photos taken_at {before}."))
             }
             Arrangement::TakenIn => {
                 let town = needed(input.town, "a town")?;
@@ -720,7 +714,7 @@ impl Job for ArrangePhotos {
             Arrangement::Undo | Arrangement::Redo => {
                 let undo = input.change == Arrangement::Undo;
                 files.undo_deed(viewer, needed(input.done, "the id of what the hub did, as done")?, undo).await?;
-                if undo { "It is taken back. redo does it again.".into() } else { "It is done again.".into() }
+                if undo { "Undone. redo does it again.".into() } else { "Done again.".into() }
             }
         };
         Ok(text.into())

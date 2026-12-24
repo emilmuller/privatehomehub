@@ -45,6 +45,7 @@ pub use error::Error;
 pub use files::{Progress, fingerprint};
 pub use hub::{Hub, KnownHub, SignUp};
 pub use hub_away::Flow;
+pub use hub_crypto::locker::Locker;
 pub use hub_messenger as messenger;
 pub use hub_protocol as protocol;
 pub use nearby::nearby;

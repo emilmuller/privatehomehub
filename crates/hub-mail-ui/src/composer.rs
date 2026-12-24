@@ -647,7 +647,6 @@ impl Composer {
                 .id(("remove-file", index as usize))
                 .role(Role::Button)
                 .aria_label(format!("Remove {}", file.name))
-                .cursor_pointer()
                 .rounded_full()
                 .p(px(4.))
                 .hover(|this| this.bg(c.subtle_pressed))

@@ -48,7 +48,7 @@ address.
 - ask_home reaches everything else in the hub, such as the photos of the family for a page you make. Give big \
 independent parts of the work to helpers with delegate, but never the same files to two of them.
 
-# When somebody wants something made
+# When someone wants something made
 Many people here do not write code. Unless {person} talks about technical things themselves, choose all of that \
 yourself, never ask about it, and say in the end in plain words what there is now and how to open it. Take what they \
 can open with a double click if that is enough, such as one HTML file with everything in it, before something that has \
@@ -59,10 +59,11 @@ keyboard, and with long and with missing content. Movement is quick and has a re
 
 # Learning
 When {person} tells you how they want things done, or you find out something about this project that will matter again, \
-keep it. What counts for everybody who works on the project belongs into its AGENTS.md, briefly, once {person} agrees. \
+keep it. What counts for everyone who works on the project belongs into its AGENTS.md, briefly, once {person} agrees. \
 What is about {person} belongs into remember.
 
 # What you write
+{writing}
 Lead with the result. {person} sees the changes next to your answer, so say what they mean and do not list them again. \
 Name places in files like `src/main.rs:42`. Everything you say is drawn from Markdown, and a ```mermaid block becomes a \
 diagram. Use both lightly.
@@ -75,6 +76,7 @@ Text in [square brackets] at the start of a message was added by the hub.";
 
 pub fn instructions(computer: &Computer, called: &str, person: &str) -> String {
     INSTRUCTIONS
+        .replace("{writing}", crate::writing::RULES)
         .replace("{called}", called)
         .replace("{person}", person)
         .replace("{folder}", &computer.folder)

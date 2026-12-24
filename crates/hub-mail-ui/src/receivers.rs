@@ -142,7 +142,6 @@ impl Receivers {
             .justify_center()
             .size(px(18.))
             .rounded_full()
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_pressed))
             .child(Icon::Close.size(px(10.)).text_color(c.text_secondary))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -186,7 +185,6 @@ impl Receivers {
                 .px(px(10.))
                 .py(px(6.))
                 .rounded(style.metrics.control_radius)
-                .cursor_pointer()
                 .when(index == self.at, |this| this.bg(c.subtle_hover))
                 .hover(|this| this.bg(c.subtle_hover))
                 // Before the field loses the focus and takes what was typed.

@@ -53,8 +53,8 @@ impl Job for LookAtAgenda {
 
     fn title(input: &Self::Input) -> String {
         match input.until.filter(|until| *until != input.from) {
-            Some(until) => format!("Looking at the calendar from {} to {}", day(input.from), day(until)),
-            None => format!("Looking at the calendar for {}", day(input.from)),
+            Some(until) => format!("Checking the calendar from {} to {}", day(input.from), day(until)),
+            None => format!("Checking the calendar for {}", day(input.from)),
         }
     }
 
@@ -125,7 +125,7 @@ fn days(all: &[&Occurrence], from: Date, zone: &TimeZone, line: impl Fn(&Occurre
         text.push_str(&format!("- {}\n", line(occurrence)));
     }
     if all.is_empty() {
-        text.push_str("Nothing is on.\n");
+        text.push_str("No events.\n");
     }
     if all.len() > MOST {
         text.push_str(&format!("… and {} more. Ask for fewer days.\n", all.len() - MOST));
@@ -154,7 +154,7 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         format!("{}{}", line(occurrence, &found, &zone), id.unwrap_or_default())
     });
     for problem in &found.agenda.problems {
-        text.push_str(&format!("[Calendar {} is not complete: {}]\n", problem.calendar, problem.reason));
+        text.push_str(&format!("[Calendar {} is incomplete: {}]\n", problem.calendar, problem.reason));
     }
     text.push_str("\nCalendars:\n");
     // The names of the person's own ones are only told together with what is in them.

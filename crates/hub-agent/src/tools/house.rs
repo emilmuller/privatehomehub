@@ -117,8 +117,7 @@ impl Job for UseDevices {
     const NAME: &'static str = USE_DEVICES;
     const ABOUT: &'static str = "Does something with devices in the house, as many as you like in one call: lamps, \
         heating, blinds, locks, speakers, scenes. What there is and how it is now is in house_devices in home, together \
-        with entities, and its column can has the commands each one understands. Just do it when somebody asks. The hub \
-        asks them by itself for what needs care, such as opening a lock. It answers with how the devices are \
+        with entities, and its column can has the commands each one understands. Just do it when someone asks. The hub asks them automatically for what needs care, such as opening a lock. It answers with how the devices are \
         afterwards. To do something later or when something happens, such as when a door stays open, plan it with \
         create_schedule.";
     const CHANGES: bool = true;
@@ -166,7 +165,7 @@ impl Job for UseDevices {
         tokio::time::sleep(A_MOMENT).await;
         let now = plugins.devices().await?;
         let lines = done.iter().map(|(device, done)| match done {
-            Err(why) => format!("{}: did not work: {why}", device.name),
+            Err(why) => format!("{}: failed: {why}", device.name),
             Ok(()) => describe(now.iter().find(|known| known.id == device.id).unwrap_or(device)),
         });
         Ok(lines.collect::<Vec<_>>().join("\n").into())
@@ -177,7 +176,7 @@ impl Job for UseDevices {
 fn describe(device: &Device) -> String {
     let unit = device.unit.as_deref().unwrap_or_default();
     let known = [
-        (!device.reachable).then(|| "does not answer".to_owned()),
+        (!device.reachable).then(|| "offline".to_owned()),
         device.state.clone(),
         device.level.map(|level| format!("level {level}")),
         device.value.map(|value| format!("is at {value} {unit}")),

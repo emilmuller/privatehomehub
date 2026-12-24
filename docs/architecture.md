@@ -246,6 +246,7 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
+| `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
 ### Adding a feature
 
@@ -285,19 +286,32 @@ If the standard can tell an app that something changed, use `live.listen(user_id
 
 ### Adding a screen
 
-A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`: an id, a name, an icon, and a function that makes the page, which is any GPUI view. `SECTIONS` in `hub-desktop/src/shell.rs` lists it. That line is all the app itself has to know.
+A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`: an id, a name, an icon, and a function that makes the page, which is any GPUI view. `PLACES` in `hub-desktop/src/sections.rs` lists it, or `SETTINGS_FOR` if it is a page of the settings. That line is all the app itself has to know.
 
 - `Account::session(cx)` gives the page its `Session`.
 - `online(cx, call)` runs a call to the hub on tokio and returns a GPUI task with the answer. `Loaded::fetch` does the same and puts the answer in the page, and `Loaded::show` draws it, the wait for it, or what went wrong.
 - `keep(cx, make)` holds on to something for as long as the person is signed in. `keep_in(window, cx, make)` does that for one window. Pages are kept that way, because two windows can show the same section, and an input of gpui works only in the window it was made in.
-- `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` makes a list for beside the page, `with_list` puts the two together, and `status_bar` is a line under it. In a window narrower than 700 the list folds away: the toolbar, if it is `inner()`, gets a button that brings it in front of the page. How much the list takes is `list_room`, never a width that was measured the last time. `to_go_to` makes the row of any list look the same where somebody is.
+- `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` makes a list for beside the page, `with_list` puts the two together, and `status_bar` is a line under it. In a window narrower than 700 there is no room for the list: the title of the toolbar, if it is `inner()`, becomes a button, and the list opens under it like a menu. `places()` says what is on that button where the page has no title. How much the list takes is `list_room`, never a width that was measured the last time. `to_go_to` makes the row of any list look the same where somebody is.
 - `open_menu` shows what a right click offers, `open_dialog` asks something, and `open_beside` shows something while people go on using the app.
+- `Toolbar::on_title` makes the title of a page a button too, for what there is to know about the thing that the page shows, such as who is in a chat.
 - `Section::finds` makes a section part of the search for everything, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
 `HUB_STYLE=windows HUB_THEME=light cargo desktop` shows the app as it looks elsewhere.
+
+### What makes a page clear
+
+The app is a program for a computer and not a website in a window. Somebody who has never seen a page knows what it is for and what each button does before they click.
+
+- **A button says what comes.** It has words, or an icon that every program uses for the same thing, such as a magnifying glass. There is no button with an "i". What there is to know about something opens from its name, and what can be done with it opens from "More", the three dots, as a list of words.
+- **Everything has the same menu in every place.** The three dots over a chat and a right click on it in the list offer the same, and both come from one function. `right_click_menu` brings it to a row or a card, and one without it is not finished.
+- **Nothing slides over a page or dims it.** A choice opens a menu (`menu`, `flyout`). Anything bigger opens a small window next to the click (`open_beside`, `open_one_beside`), which people can move away, or a dialog that waits for an answer (`open_dialog`).
+- **A list is beside the page and says where somebody is.** It never appears and disappears by itself.
+- **One click selects or goes there, two open a window of its own.** The pointer stays an arrow. Only a link, which looks like one, turns it into a hand.
+- **A name means one thing.** Before a page gets a name, look at the names that are there already. "Home", "House", "Homes" and "Your home" were four things.
+- **An empty page says what belongs there and has the button that brings the first one.**
 
 ## Databases
 
@@ -380,13 +394,15 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 ## The desktop app
 
-**Windows.** Any number of main windows can be open, and everything in the strip on the left can have a window of its own: people pull it out, or right-click it. So can one chat, one photo or one screen. `hub-app/src/windows.rs` opens those, remembers where they were and what was open, by person. `hub-desktop/src/desk.rs` knows all of them and decides which one shows what somebody asked for. Pages never do that themselves, they call `go_to`. Dialogs are real windows as well.
+**Windows.** Any number of main windows can be open, and everything in the strip on the left can have a window of its own: people pull it out, or right-click it. So can one chat, one photo or one screen. `hub-app/src/windows.rs` opens those, remembers where they were and what was open, by person. `hub-desktop/src/desk.rs` knows all of them and decides which one shows what somebody asked for. Pages never do that themselves, they call `go_to`. Dialogs are real windows as well. A page that shows one of many things, such as Messages, says which one with `now_showing`. If its section `comes_back`, it opens there again, for each person, also after its window was closed.
+
+**What stays on the computer** for a person is in one folder for each account (`own_folder`, `hub-app/src/own.rs`). Every feature puts its files there, so `forget_account` removes everything when an account is removed from the computer. Chats and drafts (`keep_half_written`, for every field in the app where people write to others or to the AI) are encrypted with keys that follow from the key of the account (`Session::locker`), so others who use the same computer cannot read them. The windows somebody had open are in `windows.json`, by account. The records of a synced folder are in `folders`, because `drives.rs` removes them only once the folder itself is gone.
 
 **Without a window** the app goes on, so that reminders and messages still come. On Windows there is an icon by the clock (`tray.rs`), on a Mac the Dock. On Linux the app ends with its last window. Opening the app again shows the one that runs (`single.rs`). Whoever wants that can let it start with the computer (`start_by_itself.rs`, off until somebody switches it on): with `--quiet` it opens no window, lets the only person in who stays signed in on this computer, keeps trying until the hub answers, and brings their windows back when they open it. What came in while the computer was off is one notification then.
 
 **On the taskbar** of Windows, each part of the app is like a program of its own (`taskbar.rs` in `hub-app` decides, the one in `hub-ui` talks to Windows): it can be pinned there, has its own icon, and starts again from there. A number on the icon says how many new things there are, from `set_badge`, and a line under it how far something is, from `now_doing`. Home speaks for everything that has no window, so nothing is said twice. A click with the right button offers what each section `creates`, and `menus.rs` in `hub-desktop` fills these menus and the one in the Dock of a Mac. The program takes `--open <key>`, `--new <section>` and `--search` for that, and hands them to the app that runs. An app with `HOMEHUB_APP_DATA` or `HOMEHUB_SIGN_IN` is another app to the system, so trying things out changes nothing that somebody pinned.
 
-**The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the earth from space instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
+**The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the earth from space instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. The picture fills the upper part of the window and melts into soft and dark colours of its own (`melt`, which `frost.rs` paints from the picture itself). They are never too light for white words, whatever the photo shows. So Home looks the same in a light and in a dark app, and is drawn as a whole with the colours for that (`over_photo`). Where the photo begins to melt goes by the line of the day and not by how much there is to say, so the photo never moves. If there are people in it, they stay in view in a window of any shape (`Scene::people`). A click with the right button on the photo offers what there is to do with it, like on a desktop. Home behaves like a program and not like a web page: it does not scroll at its usual size, buttons are buttons, and the arrow keys go through what there is to open. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
 
 **The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own (`hub-gpu`) on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations and in a window that is not in use, which also gives back what it needs on the graphics card after a moment. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
 
@@ -494,7 +510,7 @@ What is written in documents, scans and photos is read once in the background (`
 
 ## The files as a folder of the computer
 
-With **Settings**, then **Files on this computer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
+With **Settings**, then **Files in Explorer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
 
 - `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
 - `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.
@@ -582,7 +598,7 @@ A part of the hub can have trouble for a moment, or take too long, such as on a 
 
 **The day in a sentence** is put together from the same facts (`brief.rs`), and is there at once. With an AI, the small model says it better, a few times a day at most, only when the facts have changed, and only for people who have looked at their day lately. What it wrote is only used if every number in it is in the facts. An app keeps the words that it shows for as long as the facts stay the same.
 
-**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and the upper edge of the sheet is the light of the day, with what is on and where it is now. Pulled up, the sheet shows everybody's day hour by hour (`board`, and `hours` for where things go) and everything there is to look at (`matters`). The same has a window of its own. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
+**Home** shows it without a place of its own (`hub-day-ui`): the sentence is under the greeting, the one thing that matters most stands where the house and the screens have their lines otherwise, and between them is the day as a line (`day_line`): bright while the sun is up, with what is on and where it is now. A click on something opens it, and a click beside it pulls up everybody's day hour by hour (`board`, and `hours` for where things go) and everything there is to look at (`matters`). The same has a window of its own. Nothing moves away under the pointer: what somebody is about to press keeps its place, better words wait until nobody is reading, and a card keeps its column.
 
 ## Paperwork
 
@@ -686,7 +702,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
-- A shared and a private screen with the same name are one place in the app, with a switch between “Everybody” and “Only you”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
+- A shared and a private screen with the same name are one place in the app, with a switch between “Everyone” and “Only me”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
 - Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and the family and the AI change them like any other. As long as nobody did, a newer hub brings its newer version. A packing list takes its dates and its place from the trip in the calendar, if it is there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
@@ -829,13 +845,13 @@ A connection carries files and calls, and they need opposite things. QUIC holds 
 
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
-## Away from home
+## Remote access
 
 An app looks for its hub in three ways, and takes the first where it answers: at the addresses it knows, around it on the network a moment later, and after 400 ms through the internet (`hub-client/src/road.rs`). When it went the long way it keeps looking for the short one, and it looks at once whenever the device comes to another network or wakes up. Everything else in the app does not notice.
 
 **The way** is that of other homes: both ends go out, meet at a relay, and look for a direct way through their routers. `hub-away` turns it into an address on the device itself, `127.0.0.1` with some port. What the app sends there is exactly what it sends at home, with the same TLS, the same proof of who the hub is and the same signed requests inside. So nothing about security depends on this part, and a relay sees which addresses talk to each other, when, and how much.
 
-**The door** is only there while the owner wants it (`Away from home` under **Your home**, off until then), and few get to it:
+**The door** is only there while the owner wants it (**Remote access** under **Your home**, off until then), and few get to it:
 
 - Devices that somebody signed in on. The network layer knows a device by an Ed25519 key, which follows from the key it signs requests with, so the device has nothing more to keep. The hub learns the public half when somebody signs in. A device that is signed out from another one is turned away, and so are all devices of somebody who chose a new password with a link. Whoever signed out on the device itself can sign in there again from anywhere.
 - People with an invitation, for as long as that is good. Their key follows from the secret in the link.

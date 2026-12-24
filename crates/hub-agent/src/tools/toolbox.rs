@@ -25,13 +25,13 @@ const GROUPS: &[Group] = &[
     Group {
         name: "app",
         about: "what people do in the app themselves, for them: posts, comments and reactions, albums, calendars and who \
-            sees them, letters and papers, calls, settings, and who lives here. Never add a child or anybody else with SQL, \
-            because then nobody can look after them in the app",
+            sees them, documents, calls, settings, people and accounts. Never add a child or anyone else with SQL, \
+            because then nobody can manage them in the app",
         tools: &[<hub::UseHub as Job>::NAME],
     },
     Group {
         name: "files",
-        about: "photos, videos and files: find them by what they show, put them in order, share, rename and move them",
+        about: "photos, videos and files: find them by what they show, organize, share, rename and move them",
         tools: &[
             <library::FindFiles as Job>::NAME,
             <library::BrowseFiles as Job>::NAME,
@@ -41,7 +41,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail",
-        about: "their e-mail: find, read, sort, answer, write and send it, and keep what came with it",
+        about: "their email: find, read, organize, reply, write and send it, and save attachments",
         tools: super::OF_THE_MAIL,
     },
     Group {
@@ -55,7 +55,8 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "browser",
-        about: "a real browser, for web pages that web_fetch cannot read and for everything that takes clicks or typing",
+        about: "a real browser, for web pages that web_fetch cannot read and for everything that takes clicks or \
+                typing",
         tools: &[
             <browser::BrowserOpen as Job>::NAME,
             <browser::BrowserUse as Job>::NAME,
@@ -64,12 +65,12 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "plugins",
-        about: "connect the hub with a smart home, a device or a service, and look after what is connected",
+        about: "connect the hub with a smart home, a device or a service, and manage what is connected",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
     },
     Group {
         name: "wiki",
-        about: "write or correct a page of the wiki yourself, take back something that was remembered, remove a skill",
+        about: "write or correct a page of the wiki yourself, remove something from memory, delete a skill",
         tools: &[<page::WritePage as Job>::NAME, <memory::Forget as Job>::NAME, <skill::RemoveSkill as Job>::NAME],
     },
 ];
@@ -121,11 +122,11 @@ impl Job for OpenTools {
     type Input = OpenToolsInput;
     const NAME: &'static str = "open_tools";
     const ABOUT: &'static str = "You have more tools than you see here. Open the groups that a task needs, all at once, and \
-        use them right after. They stay for this conversation. Never tell somebody that you cannot do something before you \
+        use them right after. They stay for this conversation. Never tell someone that you cannot do something before you \
         have looked here:";
 
     fn title(_: &Self::Input) -> String {
-        "Getting its tools".into()
+        "Loading tools".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

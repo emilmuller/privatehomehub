@@ -5,20 +5,20 @@ function view() {
         where c.done_at is null or c.done_at > now() - interval '7 days' order by c.due nulls last, t.name limit 200`;
     const people = sql`select e.id, e.name from people join entities e using (id) order by e.name`;
     const fields = c => [
-        field("name", "What", { value: c.name }),
-        field("who", "Who", { kind: "choice", options: people.map(p => ({ value: p.id, label: p.name })), value: c.who, optional: true }),
-        field("due", "When", { kind: "date", value: c.due, optional: true }),
+        field("name", "Name", { value: c.name }),
+        field("who", "Assigned to", { kind: "choice", options: people.map(p => ({ value: p.id, label: p.name })), value: c.who, optional: true }),
+        field("due", "Due", { kind: "date", value: c.due, optional: true }),
     ];
     const row = c => ({
         title: c.name, person: c.person, checked: c.done, check: act("tick", { id: c.id, done: !c.done }),
         tags: c.due && !c.done ? [{ text: day(c.due), color: days_until(c.due) <= 0 ? "orange" : "gray" }] : [],
-        press: dialog(fields(c), act("change", { id: c.id }), { title: "Change", button: "Save" }),
+        press: dialog(fields(c), act("change", { id: c.id }), { title: "Edit chore", button: "Save" }),
         buttons: [button("Delete", act("remove", { id: c.id }), { icon: "delete" })],
     });
     const open = all.filter(c => !c.done), done = all.filter(c => c.done);
     return [
-        form([field("name", "", { placeholder: "Add something to do" })], "add", { button: "Add" }),
-        open.length ? list(open.map(row)) : empty("Nothing to do", { icon: "chores", text: "Enjoy it." }),
+        form([field("name", "", { placeholder: "Add a chore" })], "add", { button: "Add" }),
+        open.length ? list(open.map(row)) : empty("No chores", { icon: "chores" }),
         done.length && list(done.map(row), { title: "Done" }),
     ];
 }
@@ -46,13 +46,13 @@ function notices() {
         order by c.due, t.name limit 50`;
     const done = c => button("Done", act("tick", { id: c.id, done: true }), { undo: act("tick", { id: c.id, done: false }) });
     const mine = c => button("I'll do it", act("take", { id: c.id, who: me.id }), { undo: act("take", { id: c.id, who: null }) });
-    const since = c => days_until(c.due) === -1 ? "It was for yesterday" : `It was for ${day(c.due)}`;
+    const since = c => days_until(c.due) === -1 ? "Was due yesterday" : `Was due ${day(c.due)}`;
     const late = open.filter(c => days_until(c.due) < 0), soon = open.filter(c => !c.who && days_until(c.due) >= 0);
     const all = late.length > 2
-        ? [{ id: `late-${late.map(c => c.id).join("-")}`, kind: "late", title: `${late.length} chores are late`, text: late.map(c => c.name).join(", ") }]
+        ? [{ id: `late-${late.map(c => c.id).join("-")}`, kind: "late", title: `${late.length} chores are overdue`, text: late.map(c => c.name).join(", ") }]
         : late.map(c => ({ id: `late-${c.id}-${c.due}`, kind: "late", title: c.name, text: since(c), day: c.due, buttons: [done(c), !c.who && mine(c)] }));
     return [...all, soon.map(c => ({
-        id: `nobody-${c.id}`, kind: "nobody", title: c.name, text: `${day(c.due)}, and nobody does it yet`, day: c.due, buttons: [mine(c)],
+        id: `nobody-${c.id}`, kind: "nobody", title: c.name, text: `Due ${day(c.due).toLowerCase()}. Not assigned to anyone.`, day: c.due, buttons: [mine(c)],
     }))];
 }
 

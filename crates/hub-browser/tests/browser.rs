@@ -147,7 +147,7 @@ async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
     assert!(
         console.contains("missing is not defined") && console.contains("404") && console.contains("warning: No time")
     );
-    assert_eq!(seen.notes, ["The page wanted something from example.com, which nobody has allowed."]);
+    assert_eq!(seen.notes, ["The page tried to load something from example.com, which isn't allowed."]);
 
     let come_and_go = async || {
         let mut sights = tab.view().sights();

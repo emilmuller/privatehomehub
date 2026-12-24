@@ -61,8 +61,9 @@ struct Row {
     unrest: Option<f32>,
     light: Option<f32>,
     hearts: i64,
-    /// Somebody's face is where the words are.
-    covered: bool,
+    /// How far down the first and the last face are.
+    face_top: Option<f32>,
+    face_bottom: Option<f32>,
 }
 
 struct Candidate {
@@ -98,7 +99,7 @@ impl Files {
             }
             HomeShows::Photo(item) => {
                 if self.item(viewer, item).await?.kind != "photo" {
-                    return Err(FilesError::BadRequest("Home shows photos only".into()));
+                    return Err(FilesError::BadRequest("Home only shows photos".into()));
                 }
                 (None, Some(item))
             }
@@ -238,9 +239,11 @@ impl Files {
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.name, i.blob, i.width, i.height, i.taken_at, p.glimpse,
                     l.sharp, l.unrest, l.light, (select count(*) from hearts h where h.item = i.id) as hearts,
-                    exists (select from tags t where t.item = i.id and t.face_x < 0.5 and t.face_y < 0.45) as covered
+                    f.face_top, f.face_bottom
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
+             left join lateral (select min(t.face_y) as face_top, max(t.face_y + t.face_h) as face_bottom
+                                from tags t where t.item = i.id) f on true
              where i.audience = any($1) and i.kind = 'photo' and i.trashed_at is null
                and ($2::uuid is not null or $3::uuid is not null
                     or (i.parent = any(array(select id from out_of_photos))) is not true and i.sort is null
@@ -376,14 +379,20 @@ impl Row {
         width >= 1000 && (1.25..2.6).contains(&shape)
     }
 
+    /// A window is wider than a photo, and its lower part is for other things, so not all of a photo is in view.
+    fn fits_faces(&self) -> bool {
+        const IN_VIEW: f32 = 0.5;
+        self.face_top.zip(self.face_bottom).is_none_or(|(top, bottom)| bottom - top < IN_VIEW)
+    }
+
     fn beauty(&self) -> f32 {
         // One that was not measured yet is worth as much as most.
         let (sharp, unrest, light) =
             (self.sharp.unwrap_or(0.3), self.unrest.unwrap_or(0.25), self.light.unwrap_or(0.5));
-        // The words are white.
-        let calm = 1. - 2. * unrest - 0.5 * (light - 0.5).max(0.);
+        // Words and buttons go well with a photo in which not too much goes on. The words are white.
+        let calm = 1. - 1.5 * unrest - 0.3 * (light - 0.5).max(0.);
         let loved = 0.15 * self.hearts.min(3) as f32;
-        calm.max(0.) + 0.3 * sharp.min(0.5) + loved - if self.covered { 0.4 } else { 0. }
+        calm.max(0.) + 0.3 * sharp.min(0.5) + loved - if self.fits_faces() { 0. } else { 0.4 }
     }
 }
 
@@ -404,7 +413,8 @@ impl Candidate {
             away: false,
             within: None,
         };
-        HomePhoto { photo, reason: self.reason }
+        let faces = row.face_top.zip(row.face_bottom).map(|(top, bottom)| (top + bottom) / 2.);
+        HomePhoto { photo, reason: self.reason, faces }
     }
 }
 

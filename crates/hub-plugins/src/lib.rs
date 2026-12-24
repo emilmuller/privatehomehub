@@ -212,7 +212,7 @@ impl Plugins {
         let (code, manifest) = match (&row.built_in, &row.code) {
             (Some(key), _) => match self.0.built_in.get(key.as_str()) {
                 Some((code, manifest)) => (code.clone(), Ok(manifest.clone())),
-                None => ("".into(), Err("This version of the hub does not have this plugin".into())),
+                None => ("".into(), Err("This version of the hub doesn't have this plugin".into())),
             },
             (None, code) => {
                 let code = code.clone().unwrap_or_default();
@@ -288,7 +288,7 @@ impl Plugins {
             };
             kept.map_err(|error| {
                 tracing::error!("A plugin cannot keep {name}: {error}");
-                "The hub could not keep that".to_owned()
+                "The hub couldn't save that".to_owned()
             })
         };
         World {
@@ -310,7 +310,7 @@ impl Plugins {
             return Err(PluginsError::Refused(format!("{} is paused", manifest.about.name)));
         }
         if !added.row.ready {
-            return Err(PluginsError::Refused(format!("{} is not set up yet", manifest.about.name)));
+            return Err(PluginsError::Refused(format!("{} isn't set up yet", manifest.about.name)));
         }
         let world = self.world(added, &manifest).await;
         let log = world.log.clone();
@@ -320,9 +320,9 @@ impl Plugins {
             Outcome::Refused(why) | Outcome::Asks { why, .. } => Err(PluginsError::Refused(why)),
             Outcome::Stopped => Err(PluginsError::Refused(format!("{} was just changed", manifest.about.name))),
             Outcome::Broken(why) => {
-                log.note(&format!("Mistake in the program: {why}"));
+                log.note(&format!("Error in the program: {why}"));
                 let name = &manifest.about.name;
-                Err(PluginsError::Refused(format!("{name} has a mistake in its program: {why}")))
+                Err(PluginsError::Refused(format!("{name} has an error in its program: {why}")))
             }
         }
     }
@@ -409,7 +409,7 @@ impl Plugins {
             None => None,
         };
         if known.as_ref().is_some_and(|known| known.row.built_in.is_some()) {
-            return Err(PluginsError::Refused("This plugin comes with the hub and cannot be changed".into()));
+            return Err(PluginsError::Refused("This plugin comes with the hub and can't be changed".into()));
         }
         let mut row = known.as_ref().map(|known| known.row.clone()).unwrap_or_else(|| Row {
             id: Uuid::now_v7(),
@@ -535,10 +535,10 @@ impl Plugins {
                 Outcome::Done(account) => row.account = account.as_str().map(str::to_owned),
                 Outcome::Asks { setting, why } => return Ok(Err(Step::Asks { setting, why })),
                 Outcome::Refused(why) => return Err(PluginsError::Refused(why)),
-                Outcome::Stopped => return Err(PluginsError::Refused("The hub is about to stop".into())),
+                Outcome::Stopped => return Err(PluginsError::Refused("The hub is shutting down".into())),
                 Outcome::Broken(why) => {
                     let name = &manifest.about.name;
-                    return Err(PluginsError::Refused(format!("{name} has a mistake in its program: {why}")));
+                    return Err(PluginsError::Refused(format!("{name} has an error in its program: {why}")));
                 }
             }
         }
@@ -580,7 +580,7 @@ impl Plugins {
         let command = command.check(&device).map_err(PluginsError::Refused)?;
         if device.needs_care(&command.name) && !confirmed {
             let (does, name) = (&command.name, &device.name);
-            return Err(PluginsError::Refused(format!("Somebody has to confirm “{does}” for {name}")));
+            return Err(PluginsError::Refused(format!("Someone has to confirm “{does}” for {name}")));
         }
         let added = self.one(device.plugin)?;
         self.run(&added, Task::Control { device: seen, command: command.name, to: command.to }).await?;

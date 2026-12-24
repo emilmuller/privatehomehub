@@ -189,7 +189,6 @@ impl RenderOnce for DeviceTile {
             .h(px(HIGH))
             .min_w_0()
             .rounded(radius)
-            .cursor_pointer()
             .when(is_on && device.kind == DeviceKind::Light, |this| {
                 // It shines on what is around it.
                 let reach = if style.dark { 0.2 } else { 0.28 };

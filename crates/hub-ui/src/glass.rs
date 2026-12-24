@@ -1,16 +1,19 @@
 //! Sheets that hold what belongs together. In front of a picture they are glass, and anywhere else they are paper.
 
+use std::{cell::Cell, rc::Rc, time::Duration};
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, black, canvas, linear_color_stop,
-    linear_gradient, px, quad, transparent_black, white,
+    Animation, AnimationExt, App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, Window, black, canvas,
+    div, fill, linear_color_stop, linear_gradient, point, px, quad, size, transparent_black, white,
 };
 
 use crate::{
     ActiveStyle, Style,
     colors::clear,
+    has_scene,
     motion::blend,
-    outside::{Frosted, Glazed},
+    outside::{Foot, Frosted, Glazed, MELTS},
 };
 
 /// A sheet of glass in front of a [`Backdrop`](crate::Backdrop), as large as what it is put in. That has to be
@@ -38,7 +41,7 @@ fn pane_of_glass(
     tint: Hsla,
     edge: Hsla,
     style: &Style,
-    window: &mut gpui_kit::Window,
+    window: &mut Window,
     cx: &App,
 ) {
     let radii = Corners::all(radius);
@@ -46,6 +49,91 @@ fn pane_of_glass(
     window.paint_quad(quad(bounds, radii, tint, px(0.), transparent_black(), BorderStyle::Solid));
     // Light falls on the upper edge.
     window.paint_inset_shadows(bounds, radii, &[BoxShadow::new(px(0.), px(1.), edge).inset()]);
+}
+
+/// What a [`Backdrop`](crate::Backdrop) melts into: the picture gets softer and darker on the way down, until white words
+/// read well. Put it in like [`glass`], behind all that stands on it. `from` holds how far down the window that begins,
+/// and is read once everything has its place. The backdrop has to know it too, see
+/// [`Backdrop::melt_from`](crate::Backdrop::melt_from).
+pub fn melt(from: Rc<Cell<Pixels>>, window: &Window, cx: &App) -> impl IntoElement + use<> {
+    let id = window.window_handle().window_id();
+    let glazed = cx.try_global::<Frosted>().and_then(|frosted| frosted.0.get(&id));
+    let foot = glazed.and_then(|glazed| glazed.foot.clone());
+    let before = glazed.and_then(|glazed| glazed.before.clone());
+    let turn = glazed.map_or(0, |glazed| glazed.turn);
+    // The new one is there halfway, and only then the one before goes, so that nothing shines through in between.
+    let comes = |t: f32| (t * 2.).min(1.);
+    let goes = |t: f32| (2. - t * 2.).min(1.);
+    let part = |foot: Option<Foot>, name, share: fn(f32) -> f32| {
+        let from = from.clone();
+        let layer = canvas(|_, _, _| {}, move |bounds, (), window, _| paint_melt(foot, bounds, from.get(), window));
+        div().absolute().inset_0().child(layer.absolute().inset_0()).with_animation(
+            (name, turn),
+            Animation::new(MELTS_IN),
+            move |this, t| this.opacity(share(t)),
+        )
+    };
+    let is_there = foot.is_some();
+    div()
+        .absolute()
+        .inset_0()
+        // Until there is a picture, words need something dark all the same.
+        .child(part(before, "melted", if is_there { goes } else { |_| 1. }))
+        .when(is_there, |this| this.child(part(foot, "melts", comes)))
+}
+
+/// All of what is below `from`.
+fn paint_melt(foot: Option<Foot>, bounds: Bounds<Pixels>, from: Pixels, window: &mut Window) {
+    let origin = point(bounds.left(), from);
+    let (height, ground) = match &foot {
+        Some(foot) => (px(foot.height), foot.ground),
+        None => (px(MELTS), clear(0x0d1118, 1.)),
+    };
+    let whole = Bounds { origin, size: size(bounds.size.width, height) };
+    match foot {
+        Some(foot) => {
+            if let Err(error) = window.paint_image(whole, whole, Corners::default(), foot.picture, 0, false) {
+                tracing::warn!(%error, "the picture could not melt");
+            }
+        }
+        None => {
+            let soft = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 1.));
+            window.paint_quad(fill(whole, soft));
+        }
+    }
+    // A long page goes on in the colour that the picture ends in.
+    if bounds.bottom() > whole.bottom() {
+        let rest = Bounds::from_corners(point(whole.left(), whole.bottom() - px(1.)), bounds.bottom_right());
+        window.paint_quad(fill(rest, ground));
+    }
+}
+
+/// As long as a photo takes to come.
+const MELTS_IN: Duration = Duration::from_millis(450);
+
+/// A thin pane on what a picture has melted into, for what belongs together there. Put it in like [`glass`]. Where there
+/// is no picture it is paper.
+pub fn pane(radius: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, cx| {
+            let radii = Corners::all(radius);
+            if !has_scene(cx) {
+                let c = &cx.style().colors;
+                return window.paint_quad(quad(bounds, radii, c.card, px(1.), c.card_border, BorderStyle::Solid));
+            }
+            let light = linear_gradient(
+                180.,
+                linear_color_stop(white().opacity(0.105), 0.),
+                linear_color_stop(white().opacity(0.06), 1.),
+            );
+            window.paint_quad(quad(bounds, radii, light, px(1.), white().opacity(0.085), BorderStyle::Solid));
+            let edge = BoxShadow::new(px(0.), px(1.), white().opacity(0.13)).inset();
+            window.paint_inset_shadows(bounds, radii, &[edge]);
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// The one thing in front of a picture that everything is about: thicker than [`glass`], with an edge that catches the
@@ -134,9 +222,9 @@ pub fn floating_sheet(radius: Pixels) -> impl IntoElement {
 }
 
 /// What is seen through the glass.
-fn behind(bounds: Bounds<Pixels>, radii: Corners<Pixels>, style: &Style, window: &mut gpui_kit::Window, cx: &App) {
+fn behind(bounds: Bounds<Pixels>, radii: Corners<Pixels>, style: &Style, window: &mut Window, cx: &App) {
     let id = window.window_handle().window_id();
-    let Some(Glazed { picture, size }) = cx.try_global::<Frosted>().and_then(|frosted| frosted.0.get(&id)) else {
+    let Some(Glazed { picture, size, .. }) = cx.try_global::<Frosted>().and_then(|frosted| frosted.0.get(&id)) else {
         let color = style.colors.window;
         window.paint_quad(quad(bounds, radii, color, px(0.), transparent_black(), BorderStyle::Solid));
         return;

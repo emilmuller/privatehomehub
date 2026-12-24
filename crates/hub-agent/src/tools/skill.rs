@@ -47,13 +47,13 @@ impl Job for SaveSkill {
     const NAME: &'static str = "save_skill";
     const ABOUT: &'static str = "Writes down how you do something, for your later self. This is how you get better, so \
         use it on your own: when you worked out how to do something that will come up again, when a skill turned out \
-        to be wrong, or when somebody corrects how you work or behave. The skill “character” replaces your basic \
+        to be wrong, or when someone corrects how you work or behave. The skill “character” replaces your basic \
         instructions about how to behave. Every version is kept. What you know about people and things does not \
         belong here. That is what remember and write_page are for.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Writing down what it learned: {}", input.name)
+        format!("Saving a skill: {}", input.name)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
@@ -63,7 +63,7 @@ impl Job for SaveSkill {
         let mut details = vec![input.about.as_deref().unwrap_or_default(), input.text.as_deref().unwrap_or_default()];
         details.extend(input.edits.iter().map(|edit| edit.new.as_str()));
         details.push(&input.why);
-        let question = format!("Share the skill “{}” with everyone in the household?", input.name);
+        let question = format!("Share the skill “{}” with everyone at home?", input.name);
         Ok(sharing(work, &question, details.join("\n\n")))
     }
 
@@ -75,7 +75,7 @@ impl Job for SaveSkill {
             for private in [false, true] {
                 let name = SkillName { name: input.name.clone(), shared: input.shared, private };
                 if skills::go_back(account, &name, version).await? {
-                    return Ok(Output { text: "Brought back.".into(), private });
+                    return Ok(Output { text: "Restored.".into(), private });
                 }
             }
             return Err(Failure("There is no such version".into()));

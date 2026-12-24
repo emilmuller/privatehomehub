@@ -337,7 +337,6 @@ impl Film {
             .flex()
             .items_center()
             .h(px(32.))
-            .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {

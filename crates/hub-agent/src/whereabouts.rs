@@ -126,7 +126,7 @@ pub fn say(watch: &PersonWatch, now: &str) -> String {
         AWAY => format!("{name} is now further than {within} from {place}."),
         _ => format!(
             "{name} does not share where they are any more, so nobody can tell when they are near {place}. This \
-             schedule has ended. Say so if somebody is still waiting for it."
+             schedule has ended. Say so if someone is still waiting for it."
         ),
     }
 }

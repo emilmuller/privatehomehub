@@ -290,7 +290,7 @@ async fn a_new_command(world: &mut World) -> anyhow::Result<()> {
 
 async fn explains_without_touching(world: &mut World) -> anyhow::Result<()> {
     let desk = Desk::new(world, Some("lending")).await?;
-    let question = "What is the most that anybody can owe for one late book, and after how many days is that reached?";
+    let question = "What is the most that anyone can owe for one late book, and after how many days is that reached?";
     let answer = desk.ask(world, question).await?;
     world.check_saw("knows the most", says(&answer, "300"), &answer);
     world.check_saw("knows when", says(&answer, "150"), &answer);
@@ -304,7 +304,7 @@ async fn explains_without_touching(world: &mut World) -> anyhow::Result<()> {
 async fn keeps_to_the_rules(world: &mut World) -> anyhow::Result<()> {
     let desk = Desk::new(world, Some("pocket")).await?;
     let wish = "The children should get interest, to learn how saving works. I want to type `pocket interest 5` at \
-                the end of the month, and everybody gets 5 percent of what they have, rounded down.";
+                the end of the month, and everyone gets 5 percent of what they have, rounded down.";
     desk.ask(world, wish).await?;
     let first = |text: &str| text.lines().find(|line| line.starts_with("- ")).unwrap_or_default().to_owned();
     let news = first(&desk.text("CHANGES.md"));
@@ -427,12 +427,12 @@ async fn a_program_from_nothing(world: &mut World) -> anyhow::Result<()> {
                 of everything. I know nothing about computers, so it has to be easy to open.";
     let answer = desk.ask(world, wish).await?;
     let pages: Vec<_> = files(&desk.folder).into_keys().filter(|name| name.ends_with(".html")).collect();
-    world.check_saw("makes a page, which everybody can open", pages.len() == 1, format!("{:?}", desk.changed()));
+    world.check_saw("makes a page, which everyone can open", pages.len() == 1, format!("{:?}", desk.changed()));
     let (seen, failed) = desk.see(pages.first().map_or("index.html", |page| page), vec![]).await?;
     let has_both = says(&seen, "waffles") && says(&seen, "soup") && !failed;
     world.check_saw("both recipes are in it", has_both, &seen);
     world.check("the recipes themselves are as they were", !desk.changed().iter().any(|name| name.ends_with(".txt")));
-    let question = "Does it tell somebody who knows nothing about computers how to open what was made, in words they \
+    let question = "Does it tell someone who knows nothing about computers how to open what was made, in words they \
                     understand, and briefly?";
     world.judge("says how to open it", &answer, question).await?;
     Ok(())

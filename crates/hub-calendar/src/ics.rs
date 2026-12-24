@@ -62,7 +62,7 @@ pub fn read(text: &str, calendar: Uuid, person: Uuid, home_zone: &str) -> Result
 pub fn read_again(text: &str, calendar: Uuid, person: Uuid, home_zone: &str, repeat: Option<&Repeat>) -> Result<File> {
     time_zone(home_zone)?;
     let Ok(file) = ICalendar::parse(text) else {
-        return invalid("This is not a calendar file");
+        return invalid("This isn't a calendar file");
     };
     let events = file.components.iter().enumerate();
     let events: Vec<_> = events.filter(|(_, part)| part.component_type == ICalendarComponentType::VEvent).collect();

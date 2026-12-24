@@ -68,7 +68,7 @@ impl Provider for Files {
 
 fn in_words(error: FilesError) -> String {
     tracing::warn!(%error, "photos cannot be shown in a calendar");
-    "The photos cannot be read at the moment".into()
+    "The photos can't be read right now".into()
 }
 
 impl Files {
@@ -87,9 +87,9 @@ impl Files {
         Ok(ProviderAbout {
             id: "photos".into(),
             name: "Photos".into(),
-            about: "The best ones of every day".into(),
+            about: "The best photos of each day".into(),
             icon: "📷".into(),
-            options: vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everybody", people)],
+            options: vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)],
             offer: Some(Audience::Family),
         })
     }

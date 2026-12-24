@@ -446,7 +446,7 @@ impl Device {
             return Err(Error::Forged("a device that did not come through the door"));
         }
         if comes_in && before != after {
-            return Err(Error::Forged("a change by somebody at the door"));
+            return Err(Error::Forged("a change by someone at the door"));
         }
         before.may_become(&after, author.address, leaving)?;
         if let Some(leaf) = staged.update_path_leaf_node() {
@@ -533,7 +533,7 @@ fn certificate(credential: &[u8]) -> Result<Certificate, Error> {
 fn check_device(state: &ChatState, credential: &[u8], device_key: &[u8]) -> Result<(), Error> {
     let certificate = certificate(credential)?;
     let member =
-        state.member(certificate.address).ok_or(Error::Forged("a device of somebody who is not in the chat"))?;
+        state.member(certificate.address).ok_or(Error::Forged("a device of someone who is not in the chat"))?;
     if certificate.is_valid(&member.identity, device_key) {
         Ok(())
     } else {
@@ -565,7 +565,7 @@ mod tests {
         fn member(&self, role: MemberRole) -> Member {
             Member {
                 address: self.address,
-                name: "Somebody".into(),
+                name: "Someone".into(),
                 home: "Home".into(),
                 identity: self.device().identity.public(),
                 role,

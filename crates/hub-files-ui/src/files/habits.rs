@@ -3,7 +3,7 @@
 use std::{collections::HashMap, fs, path::PathBuf, time::Duration};
 
 use gpui_kit::{App, Context, Entity, Task};
-use hub_app::{Account, keep};
+use hub_app::{keep, own_folder};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -162,6 +162,5 @@ impl Habits {
 
 /// Everybody who uses this computer has their own.
 fn file(cx: &App) -> Option<PathBuf> {
-    let user = cx.global::<Account>().me.user_id;
-    Some(hub_app::folder()?.join(format!("files-{user}.json")))
+    Some(own_folder(cx)?.join("files.json"))
 }

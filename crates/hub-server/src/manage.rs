@@ -198,7 +198,7 @@ async fn choose_picture(
     let picture = tokio::task::spawn_blocking(move || hub_media::face(&picture))
         .await
         .map_err(ApiError::internal)?
-        .map_err(|_| ApiError::refused("The hub cannot read this picture"))?;
+        .map_err(|_| ApiError::refused("The hub can't read this picture"))?;
     app.vault.set_picture(person, &picture).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -223,8 +223,8 @@ async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), Ap
         return Ok(());
     }
     let words = match app.vault.account_of(person.id).await? {
-        Some(_) => format!("Only {} can decide this", person.name),
-        None => format!("Only those who look after {} can do this", person.name),
+        Some(_) => format!("Only {} can change this", person.name),
+        None => format!("Only people who manage {} can change this", person.name),
     };
     Err(ApiError::new(ProblemCode::NotAllowed, words))
 }
@@ -232,7 +232,7 @@ async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), Ap
 /// For what makes no sense for somebody who has an account.
 async fn may_look_after(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
     if app.vault.account_of(person).await?.is_some() {
-        return Err(ApiError::new(ProblemCode::NotAllowed, "Whoever has an account looks after themselves"));
+        return Err(ApiError::new(ProblemCode::NotAllowed, "People with an account manage themselves"));
     }
     may_decide_for(app, me, person).await
 }

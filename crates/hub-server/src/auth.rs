@@ -115,7 +115,7 @@ impl CheckedDevice {
 }
 
 fn slow_down() -> ApiError {
-    ApiError::new(ProblemCode::SlowDown, "Too many attempts. Please wait a little and try again")
+    ApiError::new(ProblemCode::SlowDown, "Too many attempts. Please wait a moment and try again")
 }
 
 fn wrong_password() -> ApiError {

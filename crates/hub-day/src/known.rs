@@ -149,7 +149,7 @@ impl Known {
     }
 
     pub fn first_name(&self, id: Uuid) -> &str {
-        self.person(id).map_or("Somebody", Somebody::first_name)
+        self.person(id).map_or("Someone", Somebody::first_name)
     }
 
     pub fn is_grown_up(&self, person: &Somebody) -> bool {

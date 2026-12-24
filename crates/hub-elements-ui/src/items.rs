@@ -167,8 +167,7 @@ impl Draw<'_, '_, '_> {
     fn pressable(&mut self, this: Stateful<Div>, press: Option<&Act>) -> Stateful<Div> {
         let Some(press) = press.cloned() else { return this };
         let lit = self.style.colors.subtle_hover;
-        this.cursor_pointer()
-            .hover(move |this| this.bg(lit))
+        this.hover(move |this| this.bg(lit))
             .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx)))
     }
 

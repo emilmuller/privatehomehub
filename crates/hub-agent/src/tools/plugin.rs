@@ -32,8 +32,8 @@ async fn ask<T: DeserializeOwned>(
     let (status, answer) = hands.ask(*user, HubRequest { method, path, body }).await?;
     match status {
         200..300 => Ok(serde_json::from_value(answer)?),
-        403 => Err(Failure("Only the owner of the hub can look at its plugins and add some".into())),
-        _ => Err(Failure(answer["title"].as_str().unwrap_or("That did not work").into())),
+        403 => Err(Failure("Only the hub's owner can view and add plugins".into())),
+        _ => Err(Failure(answer["title"].as_str().unwrap_or("That failed").into())),
     }
 }
 
@@ -53,12 +53,12 @@ fn state(plugin: &hub_protocol::plugins::Plugin) -> String {
         PluginState::Unfinished => {
             let labels = plugin.about.settings.iter().map(|setting| setting.label.as_str());
             let labels = labels.collect::<Vec<_>>().join(", ");
-            format!("waits until somebody sets it up in the app under Settings, Plugins ({labels})")
+            format!("waits until someone sets it up in the app under Settings, Plugins ({labels})")
         }
         PluginState::Starting => "starting".into(),
         PluginState::Working => "works".into(),
-        PluginState::Trouble { why, broken: false } => format!("does not work, and is tried again: {why}"),
-        PluginState::Trouble { why, broken: true } => format!("has a mistake in its program: {why}"),
+        PluginState::Trouble { why, broken: false } => format!("isn't working and will be tried again: {why}"),
+        PluginState::Trouble { why, broken: true } => format!("has an error in its program: {why}"),
     }
 }
 
@@ -70,7 +70,7 @@ fn report(program: &PluginProgram) -> String {
     });
     let lines = |lines: Vec<String>| if lines.is_empty() { "None".to_owned() } else { lines.join("\n") };
     format!(
-        "Id: {}\nState: {}\n\n## Its tables\n{}\n\n## What it noted lately\n{}",
+        "Id: {}\nState: {}\n\n## Its tables\n{}\n\n## Recent log\n{}",
         program.plugin.id,
         state(&program.plugin),
         lines(tables.collect()),
@@ -97,8 +97,8 @@ impl Job for LookAtPlugins {
 
     fn title(input: &Self::Input) -> String {
         match &input.name {
-            Some(name) => format!("Looking at the plugin “{name}”"),
-            None => "Looking at the plugins".into(),
+            Some(name) => format!("Checking the plugin “{name}”"),
+            None => "Checking the plugins".into(),
         }
     }
 
@@ -188,7 +188,7 @@ impl Job for SavePlugin {
 
     fn title(input: &Self::Input) -> String {
         match &input.plugin {
-            Some(name) => format!("Improving the plugin “{name}”"),
+            Some(name) => format!("Updating the plugin “{name}”"),
             None => "Building a plugin".into(),
         }
     }
@@ -213,7 +213,7 @@ impl Job for SavePlugin {
         Ok(Some(Request {
             keys: vec!["plugin:build".into()],
             question,
-            details: format!("{about}\nIt connects with: {reaches}\n{why}\n\n{code}"),
+            details: format!("{about}\nConnects to: {reaches}\n{why}\n\n{code}"),
             can_always: false,
             always: None,
         }))
@@ -229,7 +229,7 @@ impl Job for SavePlugin {
             let change = serde_json::to_value(ChangePlugin { given: Some(given), paused: None })?;
             if let Step::Asks { why, .. } = ask(work, "POST", format!("/plugins/{}", plugin.id), Some(change)).await? {
                 return Ok(format!(
-                    "Saved, but it does not run yet: {why}. The person enters all of its settings in the app under \
+                    "Saved, but it isn't running yet: {why}. The person enters all of its settings in the app under \
                      Settings, Plugins."
                 )
                 .into());

@@ -215,7 +215,7 @@ impl Tab {
     }
 
     pub async fn go_to(&mut self, address: &str) -> Result<()> {
-        let url = Url::parse(address).map_err(|_| BrowserError::Page(format!("{address} is not a web address")))?;
+        let url = Url::parse(address).map_err(|_| BrowserError::Page(format!("{address} isn't a web address")))?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(BrowserError::Page("Only web pages can be opened".into()));
         }
@@ -224,16 +224,16 @@ impl Tab {
         let went = self.connection.call(Some(&session), "Page.navigate", json!({ "url": url.as_str() })).await?;
         match went["errorText"].as_str() {
             Some("net::ERR_ABORTED") => {
-                Err(BrowserError::Page("This is a file to download and not a page. Try web_fetch".into()))
+                Err(BrowserError::Page("This is a file to download, not a page. Try web_fetch".into()))
             }
             Some("net::ERR_TUNNEL_CONNECTION_FAILED" | "net::ERR_PROXY_CONNECTION_FAILED") => {
                 let reason = match self.reach().internet {
                     Internet::Everywhere => "Only the public internet can be opened",
-                    Internet::Only(_) => "Nobody has allowed it, or it does not answer",
+                    Internet::Only(_) => "It isn't allowed, or it isn't responding",
                 };
-                Err(BrowserError::Page(format!("This website cannot be reached. {reason}")))
+                Err(BrowserError::Page(format!("This website can't be reached. {reason}")))
             }
-            Some(problem) => Err(BrowserError::Page(format!("The page cannot be opened: {problem}"))),
+            Some(problem) => Err(BrowserError::Page(format!("The page can't be opened: {problem}"))),
             None => Ok(()),
         }
     }
@@ -264,7 +264,7 @@ impl Tab {
             self.read().await?;
             let is_other = |number: u32| name_of(&before, number) != name_of(&self.text, number);
             if steps.iter().filter_map(number_in).any(is_other) {
-                let problem = "The page is not the same any more, so the numbers mean something else now";
+                let problem = "The page has changed, so the numbers have changed too";
                 return Err(BrowserError::Page(problem.into()));
             }
         }
@@ -356,7 +356,7 @@ impl Tab {
                 }
                 self.shown.front.send_replace(self.front()?.session.clone());
             }
-            None => return Err(BrowserError::Page("There is no page before this one".into())),
+            None => return Err(BrowserError::Page("There is no previous page".into())),
         }
         Ok(())
     }
@@ -404,7 +404,7 @@ impl Tab {
             0 => self.pages.last(),
             frame => self.frames.get(frame as usize - 1),
         };
-        let page = page.ok_or_else(|| BrowserError::Page(format!("There is no number {number}")))?;
+        let page = page.ok_or_else(|| BrowserError::Page(format!("There is no element with the number {number}")))?;
         Ok((page.clone(), number % FRAME))
     }
 
@@ -493,7 +493,7 @@ impl Tab {
                     .lock()
                     .await
                     .notes
-                    .push("This opened as a new page. Going back leads to the one before.".into());
+                    .push("This opened in a new page. Go back to return to the previous one.".into());
                 self.rest().await?;
             }
         }
@@ -509,7 +509,7 @@ impl Tab {
         let refused = self.gate.take_refused();
         if !refused.is_empty() && self.reach().this_computer {
             seen.notes
-                .push(format!("The page wanted something from {}, which nobody has allowed.", refused.join(", ")));
+                .push(format!("The page tried to load something from {}, which isn't allowed.", refused.join(", ")));
         }
         let lines = std::mem::take(&mut news.console).into_iter();
         seen.console =

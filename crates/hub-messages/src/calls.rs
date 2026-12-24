@@ -54,9 +54,9 @@ impl From<RelayError> for MessagesError {
     fn from(error: RelayError) -> Self {
         Self::bad(match error {
             RelayError::Full => "There are too many devices in this call",
-            RelayError::Terms(_) => "The hub cannot reach this device",
-            RelayError::Closed => "Calls do not work at the moment",
-            RelayError::Empty => "There is no call",
+            RelayError::Terms(_) => "The hub can't reach this device",
+            RelayError::Closed => "Calls aren't available right now",
+            RelayError::Empty => "There is no active call",
         })
     }
 }

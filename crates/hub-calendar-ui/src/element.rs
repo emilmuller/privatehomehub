@@ -263,7 +263,6 @@ fn pressable(id: impl Into<gpui_kit::ElementId>, title: &str, style: &Style) -> 
         .aria_label(title.to_owned())
         .w_full()
         .rounded(style.metrics.control_radius)
-        .cursor_pointer()
         .hover(move |this| this.bg(hover))
 }
 

@@ -146,7 +146,7 @@ pub struct Revised {
 /// Makes a file say what `rows` do. `events` are the ones that were read from it, in that order. The ones without a
 /// row are gone. At least one has to be left.
 pub fn revise(text: &str, events: &[Uuid], rows: &[Row], home_zone: &str, viewer: &TimeZone) -> Result<Revised> {
-    let Ok(file) = ICalendar::parse(text) else { return invalid("This is not a calendar file") };
+    let Ok(file) = ICalendar::parse(text) else { return invalid("This isn't a calendar file") };
     let said = read(text, Uuid::nil(), Uuid::nil(), home_zone)?;
     let row = |id: &Uuid| rows.iter().find(|row| row.id == *id);
     let fresh = build("", rows, viewer)?;

@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla,
@@ -353,7 +354,6 @@ impl Viewer {
                 .rounded(px(18.).min(width * 0.3))
                 .border_2()
                 .border_color(faint(if unknown { 0.6 } else { 0.92 }))
-                .cursor_pointer()
                 .hover(|this| this.border_color(white()).bg(faint(0.08)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
@@ -917,7 +917,6 @@ impl Viewer {
             .items_center()
             .justify_center()
             .rounded_full()
-            .cursor_pointer()
             .bg(faint(0.9))
             .shadow(vec![gpui_kit::BoxShadow {
                 color: Hsla { a: 0.45, ..black() },
@@ -1071,14 +1070,6 @@ impl Viewer {
         cx.notify();
     }
 
-    fn about(&self) -> &'static str {
-        match &self.photos[self.index] {
-            photo if photo.video => "Info",
-            photo if photo.within.is_some() => "Info",
-            _ => "Info",
-        }
-    }
-
     /// Does something with the video, if one is open.
     fn with_film(&mut self, cx: &mut Context<Self>, does: impl FnOnce(&mut Film, &mut Context<Film>)) {
         if let Some(film) = &self.film {
@@ -1182,6 +1173,7 @@ impl Viewer {
                 cx.stop_propagation();
                 on_click(this, window, cx);
             }))
+            .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
             .child(icon.size(px(16.)).plain().text_color(white()))
             .into_any_element()
     }
@@ -1210,6 +1202,7 @@ impl Viewer {
             .rounded(px(7.))
             .hover(|this| this.bg(faint(0.14)))
             .on_click(cx.listener(|this, _, _, cx| this.love(cx)))
+            .tooltip(|window, cx| Tooltip::new("Like").build(window, cx))
             .child(if loved {
                 Icon::Loved.size(px(16.)).painted()
             } else {
@@ -1306,13 +1299,19 @@ impl Viewer {
                     ))
                     .when(!window.is_fullscreen(), |this| {
                         let open = self.sheet.target() == 1.;
-                        let info = Self::glass_button("info", Icon::Info, self.about(), cx, |this, _, cx| {
-                            this.toggle_sheet(cx);
+                        let pane = Icon::Named("preview-pane");
+                        let info = Self::glass_button("info", pane, "Details", cx, |this, _, cx| this.toggle_sheet(cx));
+                        // They are below the details, so whoever wants to read them needs the same.
+                        let said = (said > 0).then(|| {
+                            let button =
+                                Self::glass_button("comments", Icon::Comment, "Comments", cx, |this, _, cx| {
+                                    this.toggle_sheet(cx);
+                                });
+                            let count = div().pr(px(9.)).text_body(&style).text_color(white()).child(said.to_string());
+                            div().flex().items_center().child(button).child(count)
                         });
-                        let said = (said > 0 && !open)
-                            .then(|| div().pr(px(9.)).text_body(&style).text_color(white()).child(said.to_string()));
-                        let info = div().flex().items_center().rounded(px(7.)).child(info).children(said);
-                        this.child(info.when(open, |this| this.bg(faint(0.16))))
+                        let info = div().rounded(px(7.)).child(info);
+                        this.children(said).child(info.when(open, |this| this.bg(faint(0.16))))
                     })
                     .when(!self.alone, |this| {
                         this.child(Self::glass_button("apart", Icon::Apart, "Open in new window", cx, |this, _, cx| {
@@ -1345,7 +1344,6 @@ impl Viewer {
                 .left(px(left - grow / 2.))
                 .top(px((STRIP - SMALL - grow) / 2. - 4.))
                 .size(px(SMALL + grow))
-                .cursor_pointer()
                 .opacity(mix(0.55, 1., near) * edge)
                 .hover(|this| this.opacity(1.))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1537,7 +1535,7 @@ impl Viewer {
                         .flex()
                         .flex_col()
                         .gap(px(8.))
-                        .child(part("Details").pb(px(2.)))
+                        .child(part("File").pb(px(2.)))
                         .children(
                             facts
                                 .into_iter()
@@ -1545,7 +1543,7 @@ impl Viewer {
                                 .map(|(name, value)| details_row(name, value, false, &style)),
                         )
                         .child(
-                            div().ml(px(-10.)).child(
+                            div().ml(px(-10.)).flex().child(
                                 Button::new("when-and-where", "Edit date and location")
                                     .icon(Icon::Calendar)
                                     .kind(Kind::Subtle)
@@ -1574,7 +1572,7 @@ impl Viewer {
                     .mt(px(-10.))
                     .mr(px(-10.))
                     .pb(px(12.))
-                    .child(div().flex_1().text_subtitle(&style).child(self.about()))
+                    .child(div().flex_1().text_subtitle(&style).child("Details"))
                     .child(
                         Button::icon_only("hide-sheet", Icon::Close, "Close")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sheet(cx))),
@@ -1626,7 +1624,6 @@ impl Viewer {
                         .rounded_full()
                         .p(px(5.))
                         .bg(c.accent)
-                        .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let right = right.clone();
                             this.call(cx, async move |session: Session, file| {

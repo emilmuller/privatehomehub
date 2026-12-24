@@ -11,14 +11,10 @@ use hub_client::{
         apps::{AreaInfo, ConnectedApp, ConnectedApps},
     },
 };
-use hub_ui::{
-    ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar, paper,
-    screen, smooth,
-};
+use hub_ui::{ActiveStyle, Button, Card, Copyable, Field, Icon, Kind, Notice, StyledText, Tone, page, paper, smooth};
 use uuid::Uuid;
 
 use crate::{
-    constellation::{HEIGHT, constellation},
     decide::{About, Decide},
     look::{permissions, tile},
 };
@@ -177,7 +173,13 @@ impl Page {
     fn connect(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let ready = self.connected.ready().is_some();
         let has_code = self.has_code(cx);
-        let code = way(Icon::Sparkle, "Connect with a code", "For newer apps and AI assistants.", cx).child(
+        let code = way(
+            Icon::Sparkle,
+            "Connect with a code",
+            "Enter the code the app shows. For newer apps and AI assistants.",
+            cx,
+        )
+        .child(
             div()
                 .flex()
                 .items_start()
@@ -200,17 +202,22 @@ impl Page {
                     ),
                 ),
         );
-        let password = way(Icon::Key, "Connect with a password", "For calendar apps and most others.", cx)
-            .child(div().flex_1())
-            .child(
-                div().flex().child(
-                    Button::new("new", "Create app password")
-                        .icon(Icon::Add)
-                        .large()
-                        .disabled(!ready)
-                        .on_click(cx.listener(|this, _, window, cx| this.decide(About::New, window, cx))),
-                ),
-            );
+        let password = way(
+            Icon::Key,
+            "Connect with a password",
+            "Create a password and enter it in the app. For calendar apps and most others.",
+            cx,
+        )
+        .child(div().flex_1())
+        .child(
+            div().flex().child(
+                Button::new("new", "Create app password")
+                    .icon(Icon::Add)
+                    .large()
+                    .disabled(!ready)
+                    .on_click(cx.listener(|this, _, window, cx| this.decide(About::New, window, cx))),
+            ),
+        );
         div().flex().flex_wrap().gap(px(16.)).child(code).child(password)
     }
 
@@ -250,15 +257,12 @@ impl Page {
                 Button::new(SharedString::from(format!("change-{id}")), "Edit").on_click(
                     cx.listener(move |this, _, window, cx| this.decide(About::Known(known.clone()), window, cx)),
                 ),
-                Button::icon_only(
-                    SharedString::from(format!("disconnect-{id}")),
-                    Icon::Close,
-                    format!("Disconnect {}", app.name),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.asking = Some(id);
-                    cx.notify();
-                })),
+                Button::new(SharedString::from(format!("disconnect-{id}")), "Disconnect").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.asking = Some(id);
+                        cx.notify();
+                    },
+                )),
             ]
         };
         div()
@@ -366,41 +370,19 @@ impl Render for Page {
             Loaded::Ready(connected) => self.list(connected, cx),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let text = "Apps only get the access you allow, and only to your account.";
-        let style = cx.style();
-        let known = self.connected.ready().map(|connected| connected.apps.as_slice());
-        let header = div()
+        let body = div()
             .flex()
-            .items_center()
-            .justify_between()
-            .h(px(HEIGHT))
+            .flex_col()
+            .gap(px(22.))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(px(400.))
-                    .child(div().text_title(&style).child("Use other apps with your hub"))
-                    .child(div().pt(px(6.)).text_body(&style).text_color(style.colors.text_secondary).child(text)),
+                smooth("trouble")
+                    .in_gap(px(22.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
             )
-            .child(constellation(known, cx));
-        let body = div().id("apps").size_full().overflow_y_scroll().px(px(28.)).pb(px(36.)).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(18.))
-                .max_w(PAGE_WIDTH)
-                .child(header)
-                .child(
-                    smooth("trouble")
-                        .in_gap(px(18.))
-                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
-                )
-                .child(self.connect(cx))
-                .child(list)
-                .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx))),
-        );
-        screen(Toolbar::new("Connected apps"), body, cx)
+            .child(self.connect(cx))
+            .child(list)
+            .children(self.connected.ready().and_then(|connected| self.addresses(connected, cx)));
+        let words = "Use other apps with your hub. They only get the access you allow, and only to your account.";
+        page("apps", "Connected apps", words, body, cx)
     }
 }

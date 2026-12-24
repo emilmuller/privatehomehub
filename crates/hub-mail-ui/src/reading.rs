@@ -468,7 +468,6 @@ impl Reading {
             .px(px(12.))
             .mx(px(-12.))
             .rounded(style.metrics.card_radius)
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.folded.insert(id, false);
@@ -557,7 +556,7 @@ impl Reading {
             .items_center()
             .gap(px(12.))
             .when(can_fold, |this| {
-                this.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                this.on_click(cx.listener(move |this, _, _, cx| {
                     this.folded.insert(id, true);
                     cx.notify();
                 }))
@@ -682,7 +681,6 @@ impl Reading {
                     .pl(px(12.))
                     .pr(px(6.))
                     .py(px(9.))
-                    .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| this.open_file(mail, &opens, window, cx)))
                     .child(FileIcon::of(&file.name).size(px(26.)))
                     .child(

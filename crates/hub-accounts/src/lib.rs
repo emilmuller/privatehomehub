@@ -158,7 +158,7 @@ impl Accounts {
             Login::Tokens(tokens) => format!("Bearer {}", *self.access(account, tokens).await?),
         };
         let mut key = HeaderValue::from_str(&Zeroizing::new(text))
-            .map_err(|_| Error::SignIn("The hub has to sign in there again".into()))?;
+            .map_err(|_| Error::SignIn("The hub needs to sign in to this account again".into()))?;
         key.set_sensitive(true);
         Ok(key)
     }

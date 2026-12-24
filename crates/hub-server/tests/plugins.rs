@@ -165,7 +165,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
         let given = Given::from([("address".into(), address.to_string()), ("key".into(), key.into())]);
         emil.change_plugin(plugin.id, &ChangePlugin { given: Some(given), paused: None }).await
     };
-    assert_eq!(words(set("wrong").await.unwrap_err()), "The sign-in is not accepted");
+    assert_eq!(words(set("wrong").await.unwrap_err()), "The sign-in was rejected");
     let plugin = done(set(KEY).await.unwrap());
     assert_eq!((plugin.account.as_deref(), &*plugin.secrets), (Some("Emil"), &["key".to_owned()][..]));
     assert!(!json!(plugin).to_string().contains(KEY), "nobody sees the key again");
@@ -249,7 +249,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
         PluginState::Trouble { why, broken } => Some((why, broken)),
         _ => None,
     };
-    assert_eq!(eventually("trouble", trouble).await, ("It answered with an error (502)".into(), false));
+    assert_eq!(eventually("trouble", trouble).await, ("The service returned an error (502)".into(), false));
     assert!(!named(&emil, "Ceiling").await.unwrap().reachable);
     there.lock().unwrap().is_away = false;
     eventually("reaching it again", async || named(&emil, "Ceiling").await.filter(|lamp| lamp.reachable)).await;
@@ -321,7 +321,7 @@ async fn it_works_with_a_real_home_assistant() {
     };
     assert!(matches!(add(&[]).await.unwrap(), Step::Asks { setting, .. } if setting == "username"));
     let wrong = add(&[("username", "bob"), ("password", "wrong")]).await.unwrap_err();
-    assert_eq!(words(wrong), "The username or the password is wrong");
+    assert_eq!(words(wrong), "Wrong username or password");
     let plugin = done(add(&[("username", "bob"), ("password", "home-123")]).await.unwrap());
     assert_eq!(plugin.secrets, ["token"], "the password is forgotten");
     println!("Signed in to {:?}", plugin.account);
