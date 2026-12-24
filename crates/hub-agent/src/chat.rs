@@ -21,7 +21,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use uuid::Uuid;
 
 use crate::{
-    Agents,
+    Agents, AskError,
     account::{Account, WorksFor, lock},
     answer::{self, Composer},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk},
@@ -457,12 +457,15 @@ pub fn calls(text: &str, name: &str) -> bool {
 
 /// Whether asking again would only be refused again.
 fn is_refused(error: &anyhow::Error) -> bool {
-    matches!(error.downcast_ref(), Some(hub_ai::Error::LimitReached | hub_ai::Error::NotAllowed(_)))
+    let refused = |error: &hub_ai::Error| {
+        matches!(error, hub_ai::Error::LimitReached | hub_ai::Error::NotAllowed(_) | hub_ai::Error::NoCredit(_))
+    };
+    matches!(error.downcast_ref(), Some(AskError::Ai(error)) if refused(error))
 }
 
 /// One word from the model for small jobs.
 pub(crate) async fn ask_small(account: &Account, instructions: &str, question: String) -> anyhow::Result<String> {
-    let model = account.hub.settings.small_model().context("the owner of the hub has not chosen an AI model yet")?;
+    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
     let messages = [Message::user(question)];
     let request = Request {
         system: instructions,
@@ -472,9 +475,9 @@ pub(crate) async fn ask_small(account: &Account, instructions: &str, question: S
         conversation: None,
         titles: false,
         // Some models think before they say that one word.
-        max_output: Some(model.max_output.min(2000)),
+        max_output: Some(2000),
     };
-    let reply = account.hub.reply(&model, &request, |_| {}).await?;
+    let (_, reply) = account.hub.reply_in_turn(&line, &request).await?;
     Ok(reply.text().trim().to_lowercase())
 }
 

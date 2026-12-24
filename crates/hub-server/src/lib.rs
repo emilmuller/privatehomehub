@@ -30,7 +30,7 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_blobs::PlaceConfig;
-use hub_calendar::Calendars;
+use hub_calendar::{Calendars, Viewer};
 use hub_chat_ai::ChatAi;
 use hub_day::Days;
 use hub_files::Files;
@@ -43,10 +43,12 @@ use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
-use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, calendar::Audience, normalize_username};
+use hub_protocol::{
+    HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, calendar::Audience, normalize_username,
+};
 use hub_screens::Screens;
 use hub_sources::Sources;
-use hub_vault::VaultError;
+use hub_vault::{Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::Gate;
 use jiff::SignedDuration;
@@ -91,6 +93,7 @@ pub struct Hub {
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
+    ai_care: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
@@ -278,9 +281,9 @@ impl Hub {
             }),
             ask: Box::new({
                 let agents = agents.clone();
-                move |_, system, facts| {
+                move |who: Viewer, system, facts| {
                     let agents = agents.clone();
-                    Box::pin(async move { agents.ask_briefly(system, facts).await })
+                    Box::pin(async move { agents.ask_briefly_for(who.user, who.person, system, facts).await })
                 }
             }),
         });
@@ -377,6 +380,7 @@ impl Hub {
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
+            ai_care: tokio::spawn(tell_about_models(agents.clone(), databases.vault.clone())),
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
@@ -417,6 +421,7 @@ impl Hub {
         self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
+        self.ai_care.abort();
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;
@@ -504,6 +509,26 @@ fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     io::Write::write_all(&mut options.open(path)?, text.as_bytes())
+}
+
+/// Whoever runs the hub hears when a model needs money or a new key, also when another one has stepped in for it.
+async fn tell_about_models(agents: Agents, vault: Vault) {
+    let mut troubles = agents.troubles();
+    while troubles.changed().await.is_ok() {
+        let Some(trouble) = troubles.borrow_and_update().clone() else { continue };
+        let provider = trouble.provider.unwrap_or(trouble.model);
+        let title = match trouble.why {
+            Absence::NoCredit => format!("The account with {provider} has no credit left"),
+            _ => format!("{provider} does not accept the hub's key any more"),
+        };
+        let text = "Other models step in if you allow it in the settings under “AI models”. There you can also enter \
+                    a new key, or let the hub try again.";
+        for (user, person) in vault.in_charge().await.unwrap_or_default() {
+            if let Err(error) = agents.tell(user, person, &title, text).await {
+                tracing::error!("Nobody could be told that a model needs something: {error:#}");
+            }
+        }
+    }
 }
 
 /// Checks every hour, because a computer at home is not always on when the day is over.

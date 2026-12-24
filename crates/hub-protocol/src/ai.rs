@@ -22,6 +22,9 @@ pub struct AiStatus {
     pub models: Vec<AiChoice>,
     /// The name of the one that this person uses.
     pub model: Option<String>,
+    /// Names of the models that step in when another one does not answer, in this order.
+    #[serde(default)]
+    pub standins: Vec<String>,
 }
 
 /// A model that somebody can use, without what only the owner should know.
@@ -54,10 +57,48 @@ pub struct Made {
     pub remembered: u64,
     pub written: u64,
     pub milliseconds: u64,
+    /// Set when it stepped in for the model that was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead: Option<Instead>,
+}
+
+/// For whom a model stepped in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instead {
+    /// The name of the model that was chosen.
+    pub of: String,
+    pub why: Absence,
+}
+
+/// Why a model does not answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Absence {
+    Unreachable,
+    /// The account with the provider is empty, or has reached a limit there.
+    NoCredit,
+    KeyRefused,
+    /// The monthly limit that the owner has set for the hub is used up.
+    LimitReached,
+    /// It could not do something with this conversation.
+    Failed,
+}
+
+/// Something that is wrong with a model right now, for the owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiTrouble {
+    /// Set when it goes for everything this provider has.
+    pub provider: Option<String>,
+    /// The name of the model that was asked.
+    pub model: String,
+    pub why: Absence,
+    /// What the provider said.
+    pub message: String,
+    pub since: Timestamp,
 }
 
 /// The owner's choice of AI for the whole hub.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiSettings {
     pub providers: Vec<AiProvider>,
@@ -65,6 +106,9 @@ pub struct AiSettings {
     pub models: Vec<AiModel>,
     /// Name of the model for small jobs such as titles. The default model when empty.
     pub small_model: Option<String>,
+    /// Names of the models that step in when another one does not answer, in this order. What was meant for a model at
+    /// home only goes to others at home.
+    pub standins: Vec<String>,
     /// Turns texts into numbers for searching by meaning.
     pub embeddings: Option<AiEmbeddings>,
     /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
@@ -128,7 +172,16 @@ pub enum AiEffort {
     Highest,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What a provider charges, in dollars for a million tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AiPrice {
+    pub input: f64,
+    /// For what it remembers from the last request.
+    pub cached: f64,
+    pub output: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiModel {
     /// What people see. Unique.
     pub name: String,
@@ -145,6 +198,9 @@ pub struct AiModel {
     /// Lets the provider search the web for the model.
     #[serde(default)]
     pub web_search: bool,
+    /// Only needed for models whose price the hub does not know. Without it they count as expensive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<AiPrice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +210,7 @@ pub struct AiEmbeddings {
 }
 
 /// A model a provider offers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiOffer {
     pub model: String,
     /// How the provider writes the name for people.
@@ -162,6 +218,8 @@ pub struct AiOffer {
     pub title: Option<String>,
     pub context_window: Option<u32>,
     pub max_output: Option<u32>,
+    #[serde(default)]
+    pub price: Option<AiPrice>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

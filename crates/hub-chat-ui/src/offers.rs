@@ -81,9 +81,27 @@ pub fn title(offer: &AiOffer) -> String {
     hub_app::words::capital(name)
 }
 
-/// Adds a model to the settings and makes it the one that is used. `room` is for when the provider does not say how
-/// much the model can read.
-pub fn add(settings: &mut AiSettings, provider: &AiProvider, offers: &[AiOffer], chosen: &AiOffer, room: Option<u32>) {
+/// What a new model is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// It answers unless somebody picks another one. The one that did so far steps in for it.
+    First,
+    /// It steps in when others do not answer.
+    Standin,
+    /// People can pick it.
+    Choice,
+}
+
+/// Adds a model to the settings. `room` is for when the provider does not say how much the model can read.
+pub fn add(
+    settings: &mut AiSettings,
+    provider: &AiProvider,
+    offers: &[AiOffer],
+    chosen: &AiOffer,
+    room: Option<u32>,
+    purpose: Purpose,
+) {
+    let purpose = if settings.models.is_empty() { Purpose::First } else { purpose };
     let mut provider = provider.clone();
     // Two programs may have the same name, such as Ollama on two computers.
     let taken = |name: &str| {
@@ -108,21 +126,39 @@ pub fn add(settings: &mut AiSettings, provider: &AiProvider, offers: &[AiOffer],
             context_window,
             max_output: offer.max_output.map_or(most, |max| max.min(most)),
             effort: Default::default(),
-            web_search: provider.protocol != AiProtocol::OpenAiChat,
+            // Only the providers' own services have one.
+            web_search: provider.protocol != AiProtocol::OpenAiChat && provider.address.is_none(),
+            price: offer.price,
         }
     };
     let mut new = model(chosen);
     if settings.models.iter().any(|other| other.name == new.name && other.provider != new.provider) {
         new.name = format!("{} ({})", new.name, new.provider);
     }
-    settings.models.retain(|other| other.name != new.name);
-    settings.models.insert(0, new);
+    let name = new.name.clone();
+    let known = settings.models.iter().position(|other| other.name == name);
+    let first = settings.models.first().map(|model| model.name.clone()).filter(|first| *first != name);
+    settings.models.retain(|other| other.name != name);
+    match purpose {
+        Purpose::First => settings.models.insert(0, new),
+        // One that is set up again stays where it was.
+        _ => settings.models.insert(known.unwrap_or(settings.models.len()).min(settings.models.len()), new),
+    }
+    match purpose {
+        Purpose::First => {
+            settings.standins.retain(|standin| *standin != name);
+            settings.standins.splice(0..0, first.filter(|first| !settings.standins.contains(first)));
+        }
+        Purpose::Standin => step_in(settings, name),
+        Purpose::Choice => {}
+    }
     if settings.small_model.is_none()
         && let Some(small) = small(provider.protocol, &models).and_then(|index| models.get(index))
     {
         let small = model(small);
         settings.small_model = Some(small.name.clone());
         if !settings.models.iter().any(|other| other.name == small.name) {
+            step_in(settings, small.name.clone());
             settings.models.push(small);
         }
     }
@@ -139,9 +175,20 @@ pub fn add(settings: &mut AiSettings, provider: &AiProvider, offers: &[AiOffer],
     }
 }
 
+/// Lets a model step in for others, after those that already do. The one for small jobs is not as good as the others, so
+/// it stays the last one.
+pub fn step_in(settings: &mut AiSettings, name: String) {
+    if settings.standins.contains(&name) {
+        return;
+    }
+    let small = settings.standins.iter().position(|standin| Some(standin) == settings.small_model.as_ref());
+    settings.standins.insert(small.unwrap_or(settings.standins.len()), name);
+}
+
 /// Takes a model out, and everything that only it needed.
 pub fn remove(settings: &mut AiSettings, name: &str) {
     settings.models.retain(|model| model.name != name);
+    settings.standins.retain(|standin| standin != name);
     if settings.small_model.as_deref() == Some(name) {
         settings.small_model = None;
     }

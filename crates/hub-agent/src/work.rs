@@ -4,13 +4,15 @@
 //! in memory, so after a restart the loop simply starts again and continues.
 
 use std::{
+    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
 use hub_protocol::ai::{
-    AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Made, WaitsFor,
+    Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead, Made,
+    WaitsFor,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -23,6 +25,7 @@ use crate::{
     context::{self, Seen},
     finds::CONVERSATIONS,
     show,
+    standins::{self, Candidate, Turn},
     tools::{self, Failure, Work},
 };
 
@@ -50,7 +53,7 @@ enum Next {
 
 /// Works on a conversation until there is nothing left to do.
 pub async fn work(account: &Arc<Account>, id: Uuid, news: &mut watch::Receiver<()>) {
-    let mut thread = Thread { account: account.clone(), path: None };
+    let mut thread = Thread { account: account.clone(), path: None, shift: Shift::default() };
     loop {
         if account.hub.is_stopping() {
             return;
@@ -77,6 +80,17 @@ struct Thread {
     account: Arc<Account>,
     /// The conversation as it is in the books. Only this task adds to it.
     path: Option<Vec<Entry>>,
+    shift: Shift,
+}
+
+/// Who works on a run.
+#[derive(Default)]
+struct Shift {
+    run: Option<Uuid>,
+    /// Whoever steps in goes on until the run is over, because the next one would have to read everything again.
+    standin: Option<(String, Instead)>,
+    /// Those who cannot do something with this conversation, such as a model that knows no pictures.
+    failed: HashSet<String>,
 }
 
 impl Thread {
@@ -132,6 +146,28 @@ impl Thread {
             return self.finish(&talk, &run).await;
         }
         self.think(&talk, &run, news).await
+    }
+
+    /// Whose turn it is. None when nobody of the line is there.
+    fn turn<'a>(&mut self, run: &Run, line: &'a [Candidate]) -> Option<Turn<'a>> {
+        if self.shift.run != Some(run.id) {
+            self.shift = Shift { run: Some(run.id), ..Shift::default() };
+        }
+        let absence = |candidate: &Candidate| match self.shift.failed.contains(&candidate.1.name) {
+            true => Some(Absence::Failed),
+            false => self.account.hub.absence(candidate),
+        };
+        let size = Seen::of(self.path()).size();
+        let fits = |model: &Model| context::most(model, false) >= size;
+        if let Some((name, instead)) = &self.shift.standin
+            && let Some(who) = line.iter().find(|(_, choice)| choice.name == *name)
+            && absence(who).is_none()
+        {
+            return Some(Turn { who, instead: Some(instead.clone()) });
+        }
+        let turn = standins::next(line, absence, fits)?;
+        self.shift.standin = turn.instead.clone().map(|instead| (turn.who.1.name.clone(), instead));
+        Some(turn)
     }
 
     fn path(&self) -> &[Entry] {
@@ -234,7 +270,8 @@ impl Thread {
     async fn think(&mut self, talk: &Talk, run: &Run, news: &mut watch::Receiver<()>) -> Result<Next> {
         let account = self.account.clone();
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
-        let Some((model, choice)) = account.model(&talk.shown).await? else {
+        let line = account.line(&talk.shown).await?;
+        let Some(chosen) = line.first() else {
             return self.fail(talk, run, "The owner of the hub has not chosen an AI model yet").await;
         };
         if run.steps >= MOST_STEPS {
@@ -243,7 +280,10 @@ impl Thread {
         if self.is_going_in_circles() {
             return self.fail(talk, run, "I kept trying the same thing without getting further, so I stopped").await;
         }
-        if !hub.spending.has_room(&model, hub.settings.monthly_limit()) {
+        // When nobody is there, the chosen one says what is wrong.
+        let Turn { who, instead } = self.turn(run, &line).unwrap_or(Turn { who: chosen, instead: None });
+        let (model, choice) = who;
+        if hub.absence(who) == Some(Absence::LimitReached) {
             return match run.origin() {
                 Origin::Person => self.fail(talk, run, MONTH_IS_USED_UP).await,
                 Origin::Schedule => self.wait_for_room(talk, run, &MONTH).await,
@@ -267,15 +307,12 @@ impl Thread {
 
         let seen = Seen::of(self.path());
         let just_shortened = context::is_just_shortened(self.path());
-        if seen.size() > context::most(&model, after_a_pause)
-            && !just_shortened
-            && self.shorten(talk, run, &model).await?
-        {
+        if seen.size() > context::most(model, after_a_pause) && !just_shortened && self.shorten(talk, run, who).await? {
             return Ok(Next::Again);
         }
 
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
-        let model = Model { web_search: false, ..model };
+        let who = (Model { web_search: false, ..model.clone() }, choice.clone());
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
             ConversationKind::Chat => "answer",
@@ -310,14 +347,15 @@ impl Thread {
         let began = Instant::now();
         let made = |usage: Usage| Made {
             by: choice.clone(),
-            dollars: hub_ai::cost(&model, usage),
+            dollars: hub_ai::cost(&who.0, usage),
             read: usage.input,
             remembered: usage.cached,
             written: usage.output,
             milliseconds: began.elapsed().as_millis() as u64,
+            instead: instead.clone(),
         };
         let answer = {
-            let answer = hub.reply(&model, &request, on_piece);
+            let answer = hub.reply(&who, &request, on_piece);
             tokio::pin!(answer);
             loop {
                 tokio::select! {
@@ -345,7 +383,7 @@ impl Thread {
             }
             Some(Err(error)) => {
                 account.drop_draft(id);
-                return self.handle_error(talk, run, &model, error).await;
+                return self.handle_error(talk, run, &line, &who, error).await;
             }
             None => {
                 let usage = Usage { output: context::tokens(&written) as u64, ..Default::default() };
@@ -410,34 +448,60 @@ impl Thread {
         Ok(())
     }
 
-    async fn handle_error(&mut self, talk: &Talk, run: &Run, model: &Model, error: Error) -> Result<Next> {
-        tracing::warn!("The model did not answer: {error}");
-        let (message, retry_after) = match &error {
-            Error::TooLong => {
-                let just_shortened = context::is_just_shortened(self.path());
-                if !just_shortened && self.shorten(talk, run, model).await? {
-                    return Ok(Next::Again);
-                }
-                return self.fail(talk, run, "The last message is too long for this AI model").await;
+    /// Finds out what to do when `who` did not answer: somebody else goes on at once, or everybody waits a moment.
+    async fn handle_error(
+        &mut self,
+        talk: &Talk,
+        run: &Run,
+        line: &[Candidate],
+        who: &Candidate,
+        error: Error,
+    ) -> Result<Next> {
+        tracing::warn!(model = who.1.name, "The model did not answer: {error}");
+        if matches!(error, Error::TooLong)
+            && !context::is_just_shortened(self.path())
+            && self.shorten(talk, run, who).await?
+        {
+            return Ok(Next::Again);
+        }
+        if matches!(error, Error::TooLong | Error::Rejected(_)) {
+            self.shift.failed.insert(who.1.name.clone());
+        }
+        if self.turn(run, line).is_some_and(|turn| turn.who.1.name != who.1.name) {
+            self.account.books.try_again_at(run.id, Timestamp::now(), false).await?;
+            return Ok(Next::Again);
+        }
+        let provider = &who.1.provider;
+        let (problem, pause) = match error {
+            Error::TooLong => return self.fail(talk, run, "The last message is too long for this AI model").await,
+            Error::Rejected(_) | Error::LimitReached => return self.fail(talk, run, &error.to_string()).await,
+            Error::NoCredit(_) => (format!("The account with {provider} has no credit left"), None),
+            Error::NotAllowed(_) => (format!("{provider} does not accept the key any more"), None),
+            Error::Unreachable(_) => (format!("{provider} cannot be reached"), Some(None)),
+            Error::Unavailable { message, retry_after } => {
+                (format!("{} does not answer: {message}", who.1.name), Some(retry_after))
             }
-            Error::Unavailable { message, retry_after } => (message, *retry_after),
-            _ => return self.fail(talk, run, &error.to_string()).await,
         };
-        let pause = retry_after.unwrap_or(Duration::from_secs(2 << run.failures.clamp(0, 9)));
-        let pause = pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60));
-        // Somebody who waits wants to know after a few minutes. Work in the background can wait for a day.
-        let patience = match run.origin() {
-            Origin::Person => 7,
-            Origin::Schedule => 60,
+        let is_awaited = run.origin() == Origin::Person;
+        // Somebody who waits wants to know after a few minutes, or at once if waiting is no use. Work in the background
+        // can wait for a day.
+        let patience = match pause {
+            None if is_awaited => 0,
+            _ if is_awaited => 7,
+            _ => 60,
         };
         if run.failures >= patience {
-            return self.fail(talk, run, &format!("The AI cannot be reached: {message}")).await;
+            return self.fail(talk, run, &problem).await;
         }
-        let at = Timestamp::now() + SignedDuration::try_from(pause)?;
-        self.account.books.try_again_at(run.id, at, true).await?;
-        if run.failures >= 1 {
-            let problem = "The AI does not answer right now. Trying again.";
-            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(problem)).await?;
+        let pause = match pause {
+            None => Duration::from_secs(30 * 60),
+            Some(wish) => wish.unwrap_or(Duration::from_secs(2 << run.failures.clamp(0, 9))),
+        };
+        let pause = pause.clamp(Duration::from_secs(1), Duration::from_secs(60 * 60));
+        self.account.books.try_again_at(run.id, Timestamp::now() + SignedDuration::try_from(pause)?, true).await?;
+        if run.failures >= 1 || !is_awaited {
+            let problem = format!("{problem}. Trying again.");
+            let talk = self.account.books.set_state(talk.shown.id, ConversationState::Working, Some(&problem)).await?;
             self.account.show(talk.shown);
         }
         Ok(Next::Again)
@@ -460,8 +524,8 @@ impl Thread {
     }
 
     /// Makes room in a long conversation. Returns whether that was possible.
-    async fn shorten(&mut self, talk: &Talk, run: &Run, model: &Model) -> Result<bool> {
-        let summary = context::summarise(&self.account.hub, model, self.path()).await;
+    async fn shorten(&mut self, talk: &Talk, run: &Run, who: &Candidate) -> Result<bool> {
+        let summary = context::summarise(&self.account.hub, who, self.path()).await;
         let (body, reply) = match summary {
             Ok(Some(summary)) => summary,
             Ok(None) => return Ok(false),
@@ -765,10 +829,10 @@ impl Thread {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
         };
-        let longest = match self.account.model(&work.talk.shown).await? {
-            Some((model, _)) => LONGEST_RESULT.min(context::room(&model) * 3 / 4),
-            None => LONGEST_RESULT,
-        };
+        // Whoever steps in has to be able to read it as well.
+        let line = self.account.line(&work.talk.shown).await?;
+        let room = line.iter().map(|(model, _)| context::room(model) * 3 / 4).min();
+        let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
         books.call_done(call.id, &tools::cut(&output, longest), failed).await?;
         let (conversation, call) = (work.talk.shown.id, call.call.id.clone());
         self.account.emit(AiEvent::CallDone { conversation, call });
@@ -950,7 +1014,8 @@ fn provisional_title(text: &str) -> String {
 }
 
 async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
-    let Some(model) = account.hub.settings.small_model() else { return };
+    let Ok(Some(talk)) = account.books.talk(id).await else { return };
+    let Ok(line) = account.small_line(&talk.shown).await else { return };
     let messages = [hub_ai::Message::user(format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title."))];
     let request = hub_ai::Request {
         system: "You name conversations. Answer with a title of two to six words in the language of the person, \
@@ -962,8 +1027,8 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
         titles: false,
         max_output: Some(2000),
     };
-    let title = match account.hub.reply(&model, &request, |_| {}).await {
-        Ok(reply) => reply.text(),
+    let title = match account.hub.reply_in_turn(&line, &request).await {
+        Ok((_, reply)) => reply.text(),
         Err(error) => return tracing::debug!("No title for a conversation: {error}"),
     };
     let title = title.lines().last().unwrap_or_default().trim_matches(['"', '“', '”', '*', '#', ' ', '.']).to_owned();

@@ -3,7 +3,10 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -16,9 +19,9 @@ use hub_client::{
     protocol::{
         KeepsOrder, Location, ProblemCode, Space,
         ai::{
-            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
-            ConversationDetails, ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage,
-            PageGoBack, PageName, WaitsFor,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, Instead,
+            NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent},
@@ -116,6 +119,7 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
             max_output: 2000,
             effort: Default::default(),
             web_search: false,
+            price: None,
         }],
         ..AiSettings::default()
     };
@@ -123,6 +127,28 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
     assert!(shown.providers[0].key.is_none() && shown.providers[0].has_key);
     // Sending the settings back without the key keeps it.
     owner.ai().change_settings(&shown).await.unwrap();
+    model
+}
+
+/// Two models from two providers. The one called Away is outside for the hub, because its address, which leads to this
+/// computer as well, is none that a home would have.
+async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
+    let model = model(owner, 100_000, script).await;
+    let mut settings = owner.ai().settings().await.unwrap();
+    let provider = settings.providers[0].clone();
+    let outside = provider.address.clone().unwrap().replace("127.0.0.1", "0.0.0.0");
+    settings.providers.push(AiProvider {
+        name: "Outside".into(),
+        address: Some(outside),
+        key: Some("other key".into()),
+        ..provider
+    });
+    settings.models[0].name = "Home".into();
+    settings.models[0].model = "home".into();
+    let away =
+        AiModel { name: "Away".into(), model: "away".into(), provider: "Outside".into(), ..settings.models[0].clone() };
+    settings.models.push(away);
+    owner.ai().change_settings(&settings).await.unwrap();
     model
 }
 
@@ -315,6 +341,98 @@ async fn somebody_else_searches_the_web_for_it() {
     let search = search.unwrap();
     assert_eq!(search.messages().len(), 2);
     assert!(!search.all().contains("And now?"));
+}
+
+/// Who answered, and for whom.
+fn who(details: &ConversationDetails) -> Vec<(String, Option<Instead>)> {
+    let made = details.entries.iter().filter_map(|entry| match &entry.body {
+        EntryBody::Ai { made, .. } => made.clone(),
+        _ => None,
+    });
+    made.map(|made| (made.by.name, made.instead)).collect()
+}
+
+#[tokio::test]
+async fn another_model_steps_in_when_one_has_no_credit() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let is_empty = Arc::new(AtomicBool::new(true));
+    let empty = is_empty.clone();
+    let model = at_home_and_away(&emil, move |seen| match seen.0["model"] == "away" && empty.load(Ordering::SeqCst) {
+        true => Say { error: Some((402, "Insufficient Balance")), ..Say::default() },
+        false => say(&format!("Hello from {}", seen.0["model"].as_str().unwrap())),
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    settings.models.reverse();
+    settings.standins = vec!["Home".into()];
+    ai.change_settings(&settings).await.unwrap();
+    assert_eq!(ai.status().await.unwrap().model.as_deref(), Some("Away"));
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "Hello").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["Hello from home"]);
+    let instead = Some(Instead { of: "Away".into(), why: Absence::NoCredit });
+    assert_eq!(who(&details), [("Home".to_owned(), instead.clone())]);
+    // The next question does not even try, and whoever runs the hub knows why.
+    let asked = |name: &str| model.seen.lock().unwrap().iter().filter(|seen| seen["model"] == name).count();
+    let times = asked("away");
+    ai.say(id, "Hello again").await.unwrap();
+    let details = until(&ai, id, "a second answer", |details| who(details).len() == 2).await;
+    assert_eq!(who(&details)[1], ("Home".to_owned(), instead));
+    assert_eq!(asked("away"), times);
+    let troubles = ai.troubles().await.unwrap();
+    assert_eq!(
+        (troubles.len(), troubles[0].provider.as_deref(), troubles[0].why),
+        (1, Some("Outside"), Absence::NoCredit)
+    );
+    let told = async {
+        while ai.notifications().await.unwrap().iter().all(|told| !told.title.contains("Outside has no credit left")) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), told).await.expect("the owner hears of it");
+
+    // Somebody has paid.
+    is_empty.store(false, Ordering::SeqCst);
+    ai.forget_troubles().await.unwrap();
+    ai.say(id, "Hello once more").await.unwrap();
+    let details = until(&ai, id, "a third answer", |details| who(details).len() == 3).await;
+    assert_eq!(who(&details)[2], ("Away".to_owned(), None));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_was_said_to_a_model_at_home_only_leaves_when_somebody_says_so() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = at_home_and_away(&emil, |seen| match seen.0["model"] == "home" {
+        true => Say { error: Some((400, "This model cannot do that")), ..Say::default() },
+        false => say("Hello from away"),
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    settings.standins = vec!["Away".into()];
+    settings.small_model = Some("Away".into());
+    ai.change_settings(&settings).await.unwrap();
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "This stays between us").await.unwrap();
+    until(&ai, id, "a problem", |details| details.conversation.state == ConversationState::Failed).await;
+    let left = || model.seen.lock().unwrap().iter().any(|seen| seen["model"] == "away");
+    assert!(!left());
+
+    let change = ConversationChange { model: Some("Away".into()), ..Default::default() };
+    ai.change(id, &change).await.unwrap();
+    ai.go_on(id).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["Hello from away"]);
+    assert_eq!(who(&details), [("Away".to_owned(), None)]);
+    assert!(left());
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]

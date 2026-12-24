@@ -18,6 +18,7 @@ use crate::{
     books::{self, Body, Entry, Talk, text_of},
     clock,
     pages::{self, CHARACTER, Row},
+    standins::Candidate,
     tools,
 };
 
@@ -623,7 +624,8 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
 }
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
-pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+    let (model, _) = who;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));
@@ -677,9 +679,9 @@ pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::R
             job: "notes",
             conversation: None,
             titles: false,
-            max_output: Some(model.max_output.min(8000)),
+            max_output: Some(8000),
         };
-        let reply = hub.reply(model, &request, |_| {}).await?;
+        let reply = hub.reply(who, &request, |_| {}).await?;
         spent.usage += reply.usage;
         if reply.text().trim().is_empty() {
             return Err(hub_ai::Error::Rejected("the model wrote no summary".into()));
