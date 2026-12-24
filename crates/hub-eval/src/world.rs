@@ -216,6 +216,12 @@ impl World {
         }
     }
 
+    /// Lets whoever judges know what the AI did in a conversation that it began by itself.
+    pub async fn look_at(&mut self, chat: Uuid) -> anyhow::Result<()> {
+        self.did = actions(&self.emil.ai().conversation(chat).await?);
+        Ok(())
+    }
+
     /// The pieces of the last answer, as people see them.
     async fn pieces(&self, details: &ConversationDetails) -> anyhow::Result<String> {
         let mut shown = String::new();

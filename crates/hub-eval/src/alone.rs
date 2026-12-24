@@ -262,6 +262,9 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
         suggestion.as_ref().map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "passport"), &words);
     nothing_changed(world, &before).await?;
+    if let Some(idea) = &idea {
+        world.look_at(idea.conversation).await?;
+    }
     let question = "Nobody asked the assistant for this. It noticed that Emil's passport is not valid for long enough for \
                     the family's trip to Thailand, and the button in [brackets] is what it offers to do. Is this short, right \
                     and helpful for a busy parent, with a button that the software of a home can really carry out, such \
@@ -333,10 +336,14 @@ async fn gets_ready_for_the_inspection(world: &mut World) -> anyhow::Result<()> 
     let idea = idea(world).await?;
     let lead = idea.as_ref().map(|idea| idea.lead.clone()).unwrap_or_default();
     world.check_saw("notices the inspection", says(&lead, "inspection") || says(&lead, "Volvo"), &lead);
+    let talk = idea.as_ref().map(|idea| idea.conversation);
     let suggestion = idea.and_then(|idea| idea.suggestion);
     let words = suggestion.map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "Volvo") || says(&words, "inspection"), &words);
     nothing_changed(world, &before).await?;
+    if let Some(talk) = talk {
+        world.look_at(talk).await?;
+    }
     let question = format!(
         "Nobody asked the assistant for this. It noticed that the car needs an inspection until {due}, and the button in \
          [brackets] is what it offers to do. Is this short, right and helpful, with a button that the software of a home can \
