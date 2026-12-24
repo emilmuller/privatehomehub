@@ -241,6 +241,9 @@ impl Welcome {
                 let hub = hub.clone();
                 let go_in = cx.listener(move |this, _, window, cx| this.show_sign_in(hub.clone(), window, cx));
                 Door::new(("door", index), info.name.clone(), "Here on your network").on_click(go_in)
+            } else if self.left_new_hub().is_some_and(|new| new.key() == hub.key()) {
+                let go_back = cx.listener(|this, _, window, cx| this.go_back(window, cx));
+                Door::new(("door", index), "A new hub", "Here on this computer").on_click(go_back)
             } else {
                 Door::new(("door", index), "A new hub", "Paste the link that it shows, and it is yours")
             };
@@ -289,6 +292,11 @@ impl Welcome {
             )
             .child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             .child(self.go_on("Next", cx))
+            .child(Link::new(
+                "another",
+                "We have a hub already",
+                cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
+            ))
     }
 
     fn account(&self, purpose: LinkPurpose, title: String, text: String, cx: &mut Context<Self>) -> Div {

@@ -399,7 +399,8 @@ impl Welcome {
                     // Going on replaces this very task, so that must not happen from inside it.
                     cx.defer_in(window, |this, window, cx| {
                         // Whoever is typing an address wants to go somewhere else.
-                        if this.has_no_hub() && !this.busy && this.form.is_empty(Ask::Place, cx) {
+                        let is_elsewhere = !this.form.is_empty(Ask::Place, cx) || this.left_new_hub().is_some();
+                        if this.has_no_hub() && !this.busy && !is_elsewhere {
                             // It is as if the app had found it right away.
                             this.step = Step::Looking;
                             this.begin(new, window, cx);
@@ -780,6 +781,14 @@ impl Welcome {
         self.form.set(Ask::Place, "", window, cx);
         self.go_to(Step::Find, window, cx);
         self.has_link = true;
+    }
+
+    /// The new hub on this computer, if somebody saw it and went on to look for another one. They can go back to it.
+    fn left_new_hub(&self) -> Option<&Hub> {
+        match self.before.last() {
+            Some(Step::SetUp { hub, .. }) if matches!(self.step, Step::Find) => Some(hub),
+            _ => None,
+        }
     }
 
     fn hub(&self) -> Option<&Hub> {
