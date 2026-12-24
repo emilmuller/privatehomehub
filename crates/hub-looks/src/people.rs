@@ -18,6 +18,8 @@ pub(crate) struct Model {
 }
 
 pub(crate) const SMALL: Model = Model { file: include_bytes!("../models/small.bin"), size: (384, 224) };
+/// Sees ears and fingers more clearly, for about four times the work.
+pub(crate) const MEDIUM: Model = Model { file: include_bytes!("../models/medium.bin"), size: (512, 320) };
 
 pub(crate) struct People {
     /// Where the picture goes, as red, green and blue between 0 and 1.

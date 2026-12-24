@@ -78,6 +78,7 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+webauthn-rs.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 auto-launch.workspace = true
@@ -102,6 +103,7 @@ hub-client.workspace = true
 hub-import.workspace = true
 hub-line.workspace = true
 hub-local.workspace = true
+hub-passkey = { workspace = true, features = ["pretend"] }
 hub-pretend-mail.workspace = true
 hub-sync = { workspace = true, features = ["pretend"] }
 hub-themes.workspace = true

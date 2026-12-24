@@ -12,7 +12,7 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, follow, keep, nudge, nudge_all, online, own_folder, set_badge, shown_in, take_back,
+    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, set_badge, shown_in, take_back,
 };
 use hub_calls_ui::Calls;
 use hub_chat_ui::Assistant;
@@ -354,8 +354,7 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
     Nudge {
         id: format!("chat-{id}").into(),
         about: About::Messages,
-        title: title.into(),
-        words: in_short(last).into(),
+        says: Says::from(title, in_short(last), "New message"),
         open: Rc::new(move |cx| page::show_chat(id, cx)),
         or: None,
     }

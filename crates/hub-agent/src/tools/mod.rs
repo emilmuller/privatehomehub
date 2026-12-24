@@ -217,6 +217,11 @@ pub trait Tool: Send + Sync {
 struct Hidden<J>(PhantomData<fn() -> J>);
 
 fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
+    if let Some(text) = input.as_str()
+        && let Err(error) = serde_json::from_str::<Value>(text)
+    {
+        return Err(Failure(format!("The input isn't valid JSON, so nothing was done: {error}")));
+    }
     T::deserialize(input).map_err(|error| Failure(format!("The input is invalid: {error}")))
 }
 

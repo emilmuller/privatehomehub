@@ -55,6 +55,8 @@ pub struct World {
     pub questions: Vec<String>,
     /// What the last answer shows besides its words.
     pub shown: String,
+    /// How the last answer ends, without the updates that people got while the AI worked.
+    pub ending: String,
     /// What the AI did before its last answer, for whoever judges it.
     did: Vec<String>,
     /// Where the pages of [`World::page`] are.
@@ -128,6 +130,7 @@ impl World {
             asked: Vec::new(),
             questions: Vec::new(),
             shown: String::new(),
+            ending: String::new(),
             did: Vec::new(),
             site,
             web,
@@ -190,7 +193,9 @@ impl World {
                 ConversationState::Idle if details.queued.is_empty() => {
                     self.did = actions(&details);
                     self.shown = self.pieces(&details).await?;
-                    return Ok(last_answer(&details));
+                    let texts = last_texts(&details);
+                    self.ending = texts.last().cloned().unwrap_or_default();
+                    return Ok(texts.join("\n\n"));
                 }
                 ConversationState::Failed => {
                     bail!("the AI gave up: {}", details.conversation.problem.unwrap_or_default())
@@ -475,17 +480,21 @@ async fn serve(State(web): State<Arc<Mutex<Web>>>, uri: Uri) -> Result<Html<Stri
 }
 
 /// What the AI wrote since the person's last message.
-fn last_answer(details: &ConversationDetails) -> String {
+/// What the AI has written since the person last said something, one text for each of its steps.
+fn last_texts(details: &ConversationDetails) -> Vec<String> {
     let since = details.entries.iter().rposition(|entry| matches!(entry.body, EntryBody::Person { .. })).unwrap_or(0);
-    let texts = details.entries[since..].iter().filter_map(|entry| match &entry.body {
+    let steps = details.entries[since..].iter().filter_map(|entry| match &entry.body {
         EntryBody::Ai { parts, .. } => Some(parts),
         _ => None,
     });
-    let texts = texts.flatten().filter_map(|part| match part {
-        AiPart::Text { text } => Some(text.as_str()),
-        _ => None,
+    let texts = steps.map(|parts| {
+        let texts = parts.iter().filter_map(|part| match part {
+            AiPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        });
+        texts.collect::<Vec<_>>().join("\n\n")
     });
-    texts.collect::<Vec<_>>().join("\n\n")
+    texts.filter(|text| !text.is_empty()).collect()
 }
 
 fn actions(details: &ConversationDetails) -> Vec<String> {

@@ -93,6 +93,9 @@ pub enum Input {
     Broken(Uuid, u16, Kind),
 }
 
+/// All that can be wrong with the own camera.
+const CAMERA_TROUBLES: [Trouble; 4] =
+    [Trouble::NoCamera, Trouble::CameraBusy, Trouble::CameraNotAllowed, Trouble::NoEffects];
 /// Sound is looked after this often, and all the rest at least so often too.
 const OFTEN: Duration = Duration::from_millis(5);
 /// While nobody has answered, only the tone and the time matter.
@@ -819,7 +822,7 @@ impl Engine {
         let start = |kind, source| Sending::start(call, kind, source, joined, &self.inputs, &self.views);
         let source = |real, made_up| if self.setup.pretend { made_up } else { real };
         if going.camera.is_none() && going.wants_camera {
-            going.note(&[Trouble::NoCamera, Trouble::CameraNotAllowed], None);
+            going.note(&CAMERA_TROUBLES, None);
             let camera = source(Source::Camera(self.setup.devices.camera.clone()), pretend_camera);
             going.camera = Some(start(Kind::Camera, camera));
         }

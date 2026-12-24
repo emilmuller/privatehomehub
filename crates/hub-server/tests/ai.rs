@@ -44,6 +44,8 @@ struct Say {
     slowly: Option<Duration>,
     /// Answers with this error instead.
     error: Option<(u16, &'static str)>,
+    /// The answer becomes too long when this many signs of the last call are still missing.
+    missing: Option<usize>,
 }
 
 fn say(text: &str) -> Say {
@@ -171,11 +173,16 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         let id = format!("call_{}", Uuid::now_v7().simple());
         let mut add = |call: Value| chunks.push(json!({ "choices": [{ "delta": { "tool_calls": [call] } }] }));
         add(json!({ "index": index, "id": id, "function": { "name": name, "arguments": "" } }));
-        for bit in input.to_string().chars().collect::<Vec<_>>().chunks(20) {
+        let mut input: Vec<_> = input.to_string().chars().collect();
+        if index + 1 == say.calls.len() {
+            input.truncate(input.len() - say.missing.unwrap_or_default());
+        }
+        for bit in input.chunks(20) {
             add(json!({ "index": index, "function": { "arguments": bit.iter().collect::<String>() } }));
         }
     }
-    chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }));
+    let reason = if say.missing.is_some() { "length" } else { "stop" };
+    chunks.push(json!({ "choices": [{ "delta": {}, "finish_reason": reason }] }));
     chunks.push(json!({ "choices": [], "usage": { "prompt_tokens": 100, "completion_tokens": 10 } }));
     let pause = say.slowly;
     let events = futures::stream::iter(chunks.into_iter().enumerate()).then(move |(number, chunk)| async move {
@@ -2266,6 +2273,37 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     // That is no reason to begin to work again.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(answers(&ai.conversation(id).await.unwrap()).last().unwrap(), "Still waiting.");
+    app.abort();
+}
+
+#[tokio::test]
+async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let write = |path: &str, text: &str| ("write_file", json!({ "path": path, "text": text }));
+    model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Write both") => Say {
+            calls: vec![write("whole.txt", "all\n"), write("long.txt", "one\ntwo\nthree\n")],
+            missing: Some(8),
+            ..Say::default()
+        },
+        last if last.contains("only up to line 2") && last.contains("2\ttwo\n") => {
+            Say { missing: Some(3), ..call("run_command", json!({ "command": "echo x > wrong.txt" })) }
+        }
+        last if last.contains("did not run") => say("I'll go on."),
+        last => say(last),
+    })
+    .await;
+    let ai = owner.ai();
+    let shop = Workshop::new(&owner).await;
+    let app = tokio::spawn(shop.hands.clone().work());
+    let id = shop.start(&ai, Freedom::Everything).await;
+    ai.say(id, "Write both").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details).last().unwrap(), "I'll go on.", "{details:?}");
+    let text = |name: &str| std::fs::read_to_string(shop.folder.join(name)).ok();
+    assert_eq!((text("whole.txt"), text("long.txt")), (Some("all\n".into()), Some("one\ntwo\n".into())));
+    assert_eq!(text("wrong.txt"), None);
     app.abort();
 }
 
