@@ -1,15 +1,18 @@
 //! The screens of the weather.
 //!
-//! [`page`] holds the places and fetches their forecasts. What is next to it only draws: [`now`], [`hours`], [`days`]
-//! and [`sun`].
+//! [`page`] holds the places and fetches their forecasts. [`stage`] shows one of them: [`living`] is the sky behind
+//! everything, [`front`] what the weather is like at the moment that [`time`] says, and [`week`] and [`strip`] are the
+//! days and the hours to go to another one. [`table`] has all of it in numbers.
 
-mod days;
-mod hours;
-mod now;
+mod front;
+mod living;
 mod page;
-mod sky;
-mod sun;
-mod vista;
+mod stage;
+mod strip;
+mod table;
+mod time;
+mod track;
+mod week;
 mod words;
 
 use hub_app::Section;
