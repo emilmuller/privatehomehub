@@ -30,6 +30,9 @@ impl Encoder {
         check(error)?;
         let mut this = Self(NonNull::new(encoder).ok_or(CallError::Opus(error))?);
         this.set(sys::OPUS_SET_COMPLEXITY_REQUEST, 10)?;
+        // Every packet is equally large. If they were smaller for some sounds than for others, whoever sees them pass could
+        // guess what is said, although they are sealed.
+        this.set(sys::OPUS_SET_VBR_REQUEST, 0)?;
         Ok(this)
     }
 
@@ -53,7 +56,7 @@ impl Encoder {
         self.set(sys::OPUS_SET_DRED_DURATION_REQUEST, i32::from(pieces.min(100)))
     }
 
-    /// Takes 480 or 960 samples.
+    /// Takes 10, 20, 40 or 60 ms.
     pub fn encode(&mut self, sound: &[f32]) -> Result<Vec<u8>> {
         let mut packet = vec![0; LARGEST];
         // SAFETY: both buffers are as long as libopus is told.

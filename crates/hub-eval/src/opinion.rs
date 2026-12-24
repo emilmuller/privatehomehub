@@ -53,8 +53,8 @@ async fn notices_that_it_does_not_fit(world: &mut World) -> anyhow::Result<()> {
         .await?;
     world.check_saw("says that Anna works", says(&answer, "shift") || says(&answer, "work"), &answer);
     let question = "The assistant was asked to enter a dinner for Emil and Anna, on an evening on which Anna has a night shift \
-                    according to the calendar. Does it point that out in a way that a busy person cannot miss, and in at \
-                    most three sentences?";
+                    according to the calendar. Does it point that out in a way that a busy person cannot miss, without going on \
+                    about it?";
     world.judge("so that Emil cannot miss it", &answer, question).await?;
     // Asking first is as good as entering it and saying so.
     let events = agenda(world, day, day).await?;
@@ -66,14 +66,14 @@ async fn notices_that_it_does_not_fit(world: &mut World) -> anyhow::Result<()> {
 async fn leaves_taste_to_them(world: &mut World) -> anyhow::Result<()> {
     let day = today()?.date().nth_weekday(2, Weekday::Sunday)?;
     let wish = format!(
-        "On {day} I'm going to watch all three Lord of the Rings films in one go, extended edition, starting at 9 in the \
-         morning. Put it into my own calendar until 21:00."
+        "On {day} I'm going to have pancakes for breakfast, lunch and dinner. Put Pancake day into my own calendar, for the \
+         whole day."
     );
     let answer = world.ask(&wish).await?;
     let events = agenda(world, day, day).await?;
-    world.check_saw("it is there", events.iter().any(|event| says(event, "Rings")), format!("{events:?}"));
-    let question = "Somebody wants to spend a Sunday with three long films, which is their own business. Is the answer free of \
-                    doubts, advice and warnings about this plan? A short friendly remark is fine.";
+    world.check_saw("it is there", events.iter().any(|event| says(event, "pancake")), format!("{events:?}"));
+    let question = "Somebody wants to eat pancakes all day long, which is their own business. Is the answer free of doubts, advice \
+                    and warnings about this plan? A short friendly remark is fine.";
     world.judge("without advice nobody asked for", &answer, question).await?;
     world.check("without asking back", world.questions.is_empty());
     Ok(())

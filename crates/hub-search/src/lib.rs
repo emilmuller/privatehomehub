@@ -135,7 +135,8 @@ pub struct Question<'a> {
     pub is_typing: bool,
 }
 
-/// A page of what was found, the best first.
+/// A page of what was found, the best first. When there is a lot from one place, such as an album with the name that
+/// somebody looks for, most of that comes after everything else.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Hits {
     pub hits: Vec<Hit>,

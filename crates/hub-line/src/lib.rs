@@ -2,16 +2,22 @@
 //! people say or look like.
 //!
 //! - [`line`] is the way between two devices, or between a device and the hub.
+//! - [`again`] brings lost sound back on a short way.
+//! - [`jam`] notices within a moment that a line became too narrow.
 //! - [`pieces`] cuts pictures into packets and puts them together again.
+//! - [`spare`] sends a little more on lines that lose things all the time, so that nothing is missing.
 //! - [`relay`] is the hub in the middle of a group: it passes on what each device needs, as far as it fits through.
 //! - [`pretend`] is a bad network that behaves the same every time, for tests and measurements.
 //!
 //! Nothing in here opens a socket, looks at a clock or waits.
 
+pub mod again;
+pub mod jam;
 pub mod line;
 pub mod pieces;
 pub mod pretend;
 pub mod relay;
+pub mod spare;
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +44,10 @@ impl Kind {
 
     pub const fn is_picture(self) -> bool {
         matches!(self, Self::Camera | Self::Screen | Self::Small)
+    }
+
+    pub const fn is_sound(self) -> bool {
+        matches!(self, Self::Voice | Self::ScreenSound)
     }
 }
 

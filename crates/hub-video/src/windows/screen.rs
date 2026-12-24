@@ -68,7 +68,7 @@ pub struct Screen {
 impl Screen {
     /// Never call this before the person has chosen to share this screen.
     pub fn open(gpu: &Gpu, id: &str) -> Result<Self> {
-        gpu::begin();
+        gpu::begin()?;
         let monitor = monitors().into_iter().find(|monitor| name(*monitor).as_deref() == Some(id));
         let monitor = monitor.ok_or(VideoError::None)?;
         // SAFETY: the monitor was reported by Windows just now, and an error is returned if it is gone already.

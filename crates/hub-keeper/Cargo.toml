@@ -23,7 +23,7 @@ tracing-subscriber.workspace = true
 rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_System_Diagnostics_Debug"] }
 
 [build-dependencies]
 hub-stamp.workspace = true

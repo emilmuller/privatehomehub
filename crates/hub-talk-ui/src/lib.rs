@@ -283,7 +283,7 @@ impl Conversation {
         let is_loved = self.is_loved(cx);
         let icon = match hearts.is_empty() {
             true => Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary).into_any_element(),
-            false => Icon::Loved.size(px(16.)).into_any_element(),
+            false => Icon::Loved.size(px(16.)).painted().into_any_element(),
         };
         let icon = div().flex().flex_none().items_center().justify_center().size(px(20.)).child(icon);
         let icon = match self.beats {
