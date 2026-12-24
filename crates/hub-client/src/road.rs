@@ -221,7 +221,8 @@ impl Road {
             tokio::time::sleep(AWAY).await;
             self.go_away().await
         };
-        let (found, info) = first(self.look_here(), from_afar).await?;
+        // Boxed, because most of what an app does goes through here, and would carry the room for both along.
+        let (found, info) = first(self.look_here().boxed(), from_afar.boxed()).await?;
         self.take(found);
         Ok(info)
     }
