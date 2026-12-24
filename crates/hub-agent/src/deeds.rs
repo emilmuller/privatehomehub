@@ -53,6 +53,8 @@ pub struct Deed {
     pub private: bool,
     /// Leaves out what the AI does not need.
     pub shorten: Option<fn(Value) -> Value>,
+    /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
+    pub is_harmless: bool,
 }
 
 const fn deed(
@@ -63,7 +65,8 @@ const fn deed(
     input: &'static str,
     about: &'static str,
 ) -> Deed {
-    Deed { name, method, path, about, input, effect, private: true, shorten: None }
+    let is_harmless = matches!(effect, Effect::Looks);
+    Deed { name, method, path, about, input, effect, private: true, shorten: None, is_harmless }
 }
 
 impl Deed {
@@ -74,6 +77,10 @@ impl Deed {
 
     const fn shortened(self, by: fn(Value) -> Value) -> Self {
         Self { shorten: Some(by), ..self }
+    }
+
+    const fn harmless(self) -> Self {
+        Self { is_harmless: true, ..self }
     }
 }
 
@@ -260,7 +267,8 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Has the hub read a conversation like a letter, and propose events, reminders and bills because of it. The \
          person finds them above the conversation, under Mail.",
-    ),
+    )
+    .harmless(),
     deed(
         "mail.unsubscribe",
         "POST",
@@ -426,7 +434,8 @@ pub static DEEDS: &[Deed] = &[
         "",
         "Where copies of the hub are, when the last one was made and whether something is wrong. Only for the owner.",
     ),
-    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for the owner."),
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for the owner.")
+        .harmless(),
     deed(
         "restore_points.list",
         "GET",

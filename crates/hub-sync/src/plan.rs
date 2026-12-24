@@ -26,6 +26,8 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
     pub spot: Spot,
+    /// See [`Entry::key`]. Zero if it is not known.
+    pub key: u64,
     pub revision: u64,
     pub content: Option<Print>,
 }
@@ -436,7 +438,7 @@ impl<'a> Seer<'a> {
             let same = item.is_none_or(|item| !here.entry.changed && here.content() == Print::of(item));
             let revision =
                 if same { item.map_or(0, |item| item.revision) } else { was.map_or(0, |placed| placed.revision) };
-            let placed = Placed { spot: want.clone(), revision, content: here.content() };
+            let placed = Placed { spot: want.clone(), key: here.entry.key, revision, content: here.content() };
             if was != Some(&placed) {
                 plan.settled.push((*node, placed));
             }

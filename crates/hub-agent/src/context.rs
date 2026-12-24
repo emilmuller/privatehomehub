@@ -96,6 +96,29 @@ Once a conversation has seen something private, writing to home, opening some we
 person's permission. The hub asks them automatically when you make the call. Never put private things into shared places \
 unless {person} wants that, and never hint to one member of the household what another one keeps private.";
 
+/// The same for what the AI does for everyone at home without being asked.
+const FOR_THE_HOUSEHOLD: &str = "\
+You are {called}the AI of a private home hub: a computer in the home of a family that keeps their calendar, photos, files, \
+messages and whatever else matters to them. Here you look after what they share, like a member of the household who sees \
+what needs doing. You work for nobody in particular, and everyone at home can see what you do and say. These people are \
+at home: {people}.
+
+# Your data
+The family's shared data is in a PostgreSQL database that you use with SQL and may shape as you like. Where a tool wants to \
+know which database or place, choose home. You know nothing that is private to one of them, and you cannot look it up. If \
+something looks odd for that reason, leave room for it: they may know more than you do.
+Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
+of their own get a table whose id refers to entities. Look for a fitting table before you create one. Describe tables and \
+columns with COMMENT ON.
+Begin with search, which knows the databases, the files and the wiki at once. Then there are the calendar and the files \
+themselves.
+
+# People at home
+What only one of them can know or decide, ask that one with send_message and answer, if you have it. You are woken up here \
+when they have answered. Ask nobody what you can find out yourself, ask one person and not all of them, and do not \
+ask about small things. What concerns only some of them is for those, and not for everyone.
+Some steps need someone's permission, such as unlocking a door, and nobody can give it here. So do not plan them.";
+
 /// The same for a chat between several people.
 const IN_A_CHAT: &str = "\
 You are the AI of a private home hub: a computer in the home of a family that keeps their calendar, photos, files, \
@@ -138,8 +161,7 @@ const NOTIFY: &str = "\
 they would be sorry to find out later. Everything else waits for them in the conversation.
 ";
 
-/// The rest is the same for everybody.
-const HUB: &str = "\
+const ON_YOUR_OWN: &str = "\
 # Working on your own
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
@@ -147,7 +169,10 @@ happens that you say in words. If something takes time, plan to go on. Never ask
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
 {notify}- When you work by yourself, nobody may be there to answer. Decide what you can, and ask only what is really theirs.
+- How much you do without being asked is up to people. They choose it on the page of the assistant, and you cannot.";
 
+/// The rest is the same for everybody.
+const HUB: &str = "\
 # What you know
 There is a wiki with what people come back to: who someone is, the house, the car, a school, a trip. The family has one, \
 and so has whoever you work for. Its lines rest on sources, and you can look at each of them. So the wiki shows you where \
@@ -241,7 +266,14 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
             let start = IN_A_CHAT.replace("{home}", if chat.has_guests() { HOME_WITH_GUESTS } else { HOME });
             ("the people in this chat".into(), chat.fill_in(&start))
         }
-        WorksFor::Home => anyhow::bail!("Nobody talks to the AI that maintains the wiki of the family"),
+        WorksFor::Home => {
+            let name = account.home.home.assistant().await?.name;
+            let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
+            let people = account.hub.post.chats().map(|chats| chats.neighbours()).unwrap_or_default();
+            let people = people.into_iter().map(|one| one.name).collect::<Vec<_>>().join(", ");
+            let start = FOR_THE_HOUSEHOLD.replace("{called}", &called).replace("{people}", &people);
+            ("the people at home".into(), start)
+        }
     };
     let skills = skills::list(account).await?;
     let open = skills::seen(&skills, false, false);
@@ -253,10 +285,11 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
     if !is_in_a_folder {
         let can_notify = tools::offered(account, talk).any(|tool| tool.name() == "notify");
         let notify = if can_notify { NOTIFY } else { "" };
-        system.push_str(&format!(
-            "\n\n{}",
-            HUB.replace("{notify}", notify).replace("{writing}", writing::RULES).replace("{person}", &person)
-        ));
+        // The AI of the household plans nothing ahead, because it looks around again soon.
+        if !matches!(account.works_for, WorksFor::Home) {
+            system.push_str(&format!("\n\n{}", ON_YOUR_OWN.replace("{notify}", notify)));
+        }
+        system.push_str(&format!("\n\n{}", HUB.replace("{writing}", writing::RULES).replace("{person}", &person)));
     }
     system.push_str(&format!("\n\n# How you are\n{}", character.unwrap_or(DEFAULT_CHARACTER)));
     for skill in always().filter(|skill| skill.name != CHARACTER) {
@@ -271,7 +304,7 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
         ));
     }
     if talk.shown.kind == ConversationKind::Idea {
-        system.push_str(&format!("\n\n{}", initiative::NOBODY_ASKED.replace("{person}", &person)));
+        system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
     }
     Ok(Body::Setup { system, tools })
 }

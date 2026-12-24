@@ -12,6 +12,7 @@
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
 mod attached;
+mod autonomy;
 mod background;
 pub mod bubble;
 mod changes;

@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui_kit::{App, Global, Task};
-use hub_app::{About, Account, Nudge, go_to, nudge, online, runtime, take_back};
+use hub_app::{About, Account, Nudge, Says, go_to, nudge, online, runtime, take_back};
 use hub_client::{SavedSession, Session};
 use hub_sync::{
     drive::{Drive, Going, Left, Now, Place},
@@ -230,8 +230,10 @@ fn follow_out(person: Person, gone: Task<Left>, cx: &App) -> Task<()> {
                 Nudge {
                     id: format!("folder-left-{}", person.username).into(),
                     about: About::App,
-                    title: "Some files haven't been uploaded".into(),
-                    words: "These files are only on this computer. They're still in the folder.".into(),
+                    says: Says::openly(
+                        "Some files haven't been uploaded",
+                        "These files are only on this computer. They're still in the folder.",
+                    ),
                     open: Rc::new(move |_| open_folder(&path)),
                     or: None,
                 },
@@ -366,10 +368,10 @@ fn show(person: &Person, now: Now, cx: &mut App) {
             Nudge {
                 id: too_many(person).into(),
                 about: About::App,
-                title: format!("Delete {} for everyone?", how_much(gone)).into(),
-                words:
-                    "You deleted them from the Files folder on this computer. They stay on the hub until you confirm."
-                        .into(),
+                says: Says::openly(
+                    format!("Delete {} for everyone?", how_much(gone)),
+                    "You deleted them from the Files folder on this computer. They stay on the hub until you confirm.",
+                ),
                 open: Rc::new(|cx| go_to(FILES_HERE.id, cx)),
                 or: Some(("Restore".into(), {
                     let person = person.clone();

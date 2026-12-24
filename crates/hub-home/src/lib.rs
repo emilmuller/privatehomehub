@@ -9,6 +9,7 @@ mod place;
 mod private;
 mod restore;
 pub mod sql;
+pub mod undo;
 
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use place::time_zone_at;
