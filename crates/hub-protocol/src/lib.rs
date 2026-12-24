@@ -20,6 +20,7 @@ mod key;
 mod link;
 mod live;
 pub mod mail;
+pub mod meet;
 mod messages;
 mod names;
 pub mod notices;
