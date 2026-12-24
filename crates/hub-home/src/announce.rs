@@ -151,6 +151,7 @@ pub(crate) async fn send_mark(connection: &mut PgConnection, mark: Uuid) -> sqlx
 /// Passes on what the tables say, for as long as somebody uses the database.
 pub(crate) async fn listen(pool: PgPool, live: Live, to: To, in_use: Gate) {
     const PATIENCE: Duration = Duration::from_millis(200);
+    const SOME_TIMES: u32 = 25;
     let mut has_missed = false;
     loop {
         // Whoever makes or brings back a restore point disconnects this first. Nobody is told to look again before that
@@ -161,7 +162,15 @@ pub(crate) async fn listen(pool: PgPool, live: Live, to: To, in_use: Gate) {
                 // The connection was lost and is back. What happened in between nobody knows.
                 if has_missed {
                     // It may be a database from before the tables could speak.
-                    if let Err(error) = speak(&pool).await {
+                    let mut spoke = speak(&pool).await;
+                    for _ in 0..SOME_TIMES {
+                        if spoke.is_ok() {
+                            break;
+                        }
+                        tokio::time::sleep(PATIENCE).await;
+                        spoke = speak(&pool).await;
+                    }
+                    if let Err(error) = spoke {
                         tracing::error!("Some tables cannot say when they change: {error}");
                     }
                     live.tell_everything(to);
