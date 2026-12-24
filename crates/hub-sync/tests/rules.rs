@@ -92,7 +92,14 @@ async fn moving_something_while_somebody_looks_does_not_delete_it() {
             ];
             for (from, to) in moves {
                 let to = format!("Only me/{to}");
-                *computer.disk.meanwhile.lock().unwrap() = Some((folders, format!("Only me/{from}"), to.clone()));
+                let (mut wait, from, there) = (folders, format!("Only me/{from}"), to.clone());
+                *computer.disk.meanwhile.lock().unwrap() = Some(Box::new(move |disk| {
+                    if wait == 0 {
+                        disk.put(&from, &there).unwrap();
+                    }
+                    wait -= 1;
+                    wait >= 0
+                }));
                 computer.sync().await;
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 computer.sync().await;
@@ -103,6 +110,46 @@ async fn moving_something_while_somebody_looks_does_not_delete_it() {
             assert_eq!(shelves.items.len(), before.len(), "{folders}: something is taken for something new");
         }
     }
+}
+
+#[tokio::test]
+async fn what_somebody_moves_and_then_deletes_does_not_come_back() {
+    let mut computer = Computer::new();
+    computer.disk.make_all();
+    computer.sync().await;
+    computer.disk.write("Only me/a.txt", b"a").unwrap();
+    computer.sync().await;
+    // The app has told the hub, but not heard from it yet.
+    computer.disk.make_dir("Only me/Trips").unwrap();
+    computer.disk.put("Only me/a.txt", "Only me/b.txt").unwrap();
+    computer.engine().disk_has_news(None);
+    computer.engine().round().await.unwrap();
+    assert!(computer.hub.shelves().items.values().any(|kept| kept.item.name == "b.txt"));
+    computer.disk.delete("Only me/b.txt").unwrap();
+    computer.disk.delete("Only me/Trips").unwrap();
+    computer.sync().await;
+    assert!(computer.hub.shelves().items.values().all(|kept| kept.trashed));
+    assert_eq!((computer.files(), computer.is_settled()), (0, true));
+}
+
+#[tokio::test]
+async fn a_name_loses_its_number_when_the_other_one_is_gone() {
+    let mut computer = Computer::new();
+    let to = Destination { space: Space::Household, parent: None };
+    for content in ["1", "2", "3"] {
+        computer.hub.upload(to, "a.txt", content.as_bytes(), Timestamp::UNIX_EPOCH).unwrap();
+    }
+    computer.sync().await;
+    let names = |computer: &Computer| -> Vec<String> {
+        let all = computer.disk.everything().into_iter().filter(|(_, content, _)| content.is_some());
+        all.map(|(path, ..)| path.trim_start_matches("For everyone/").to_owned()).collect()
+    };
+    assert_eq!(names(&computer), ["a (2).txt", "a (3).txt", "a.txt"]);
+    computer.disk.delete("For everyone/a.txt").unwrap();
+    computer.sync().await;
+    assert_eq!(names(&computer).len(), 2);
+    assert!(names(&computer).contains(&"a.txt".into()), "{:?}", names(&computer));
+    assert!(computer.is_settled());
 }
 
 #[tokio::test]

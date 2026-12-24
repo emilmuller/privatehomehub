@@ -24,7 +24,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
 use crate::{
-    disk::{Disk, Entry, Facts, Rel, Version, clear, join},
+    disk::{Disk, Entry, Facts, Rel, Version, changed, clear, join, moved},
     drive::{self, Left, News, Place},
     engine::Remote,
     place::{Node, Print, Tag, is_litter},
@@ -123,6 +123,31 @@ impl Things {
         self.all.get_mut(&key).ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
+    /// Only if it is this one.
+    fn this(&mut self, path: &Rel, key: u64) -> io::Result<&mut Thing> {
+        if self.find(path)? != key {
+            return Err(moved());
+        }
+        self.thing(path)
+    }
+
+    fn put(&mut self, from: &Rel, to: &Rel) -> io::Result<()> {
+        let key = self.find(from)?;
+        let (folder, name) = self.room(to)?;
+        if key == 0 || self.below(key).contains(&folder) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if let Some(other) = self.inside(folder, &name).filter(|other| *other != key) {
+            if self.all[&other].content.is_none() || self.all[&key].content.is_none() {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            self.all.remove(&other);
+        }
+        let thing = self.thing(from)?;
+        (thing.folder, thing.name) = (folder, name);
+        Ok(())
+    }
+
     fn below(&self, key: u64) -> Vec<u64> {
         let mut all = vec![key];
         let mut next = 0;
@@ -144,14 +169,17 @@ impl Things {
 
 type Source = Arc<dyn Fn(Uuid, Print) -> Option<Vec<u8>> + Send + Sync>;
 
+/// What somebody does with the disk while the app is at work. Called before everything that the app does with it, for as
+/// long as it says `true`.
+pub type Meanwhile = Box<dyn FnMut(&PretendDisk) -> bool + Send>;
+
 pub struct PretendDisk {
     things: Mutex<Things>,
     source: Source,
     pub power: Power,
     /// How many milliseconds it takes to remove a file. What else happens meanwhile matters.
     pub removal: AtomicU64,
-    /// Somebody moves something while the folders are being read: after how many of them, from where, and where to.
-    pub meanwhile: Mutex<Option<(usize, String, String)>>,
+    pub meanwhile: Mutex<Option<Meanwhile>>,
 }
 
 impl PretendDisk {
@@ -207,37 +235,27 @@ impl PretendDisk {
         Ok((thing.content.clone().ok_or(io::ErrorKind::IsADirectory)?, version))
     }
 
-    fn move_meanwhile(&self) {
+    /// The app is about to do something, and anything may have happened before it does.
+    fn step(&self) {
+        self.power.step();
+        self.others();
+    }
+
+    /// Time for others to do something.
+    pub fn others(&self) {
         let mut meanwhile = lock(&self.meanwhile);
-        match &mut *meanwhile {
-            None => {}
-            Some((folders @ 1.., ..)) => *folders -= 1,
-            Some((_, from, to)) => {
-                if lock(&self.things).find(to).is_err() {
-                    let _ = self.put(from, to);
-                }
-                *meanwhile = None;
-            }
+        if meanwhile.as_mut().is_some_and(|work| !work(self)) {
+            *meanwhile = None;
         }
+    }
+
+    pub fn is_there(&self, path: &Rel) -> bool {
+        lock(&self.things).find(path).is_ok()
     }
 
     /// Moves something, and replaces what is there if it is a file.
     pub fn put(&self, from: &Rel, to: &Rel) -> io::Result<()> {
-        let mut things = lock(&self.things);
-        let key = things.find(from)?;
-        let (folder, name) = things.room(to)?;
-        if key == 0 || things.below(key).contains(&folder) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        if let Some(other) = things.inside(folder, &name).filter(|other| *other != key) {
-            if things.all[&other].content.is_none() || things.all[&key].content.is_none() {
-                return Err(io::ErrorKind::AlreadyExists.into());
-            }
-            things.all.remove(&other);
-        }
-        let thing = things.thing(from)?;
-        (thing.folder, thing.name) = (folder, name);
-        Ok(())
+        lock(&self.things).put(from, to)
     }
 
     pub fn delete(&self, path: &Rel) -> io::Result<()> {
@@ -247,6 +265,13 @@ impl PretendDisk {
             things.all.remove(&key);
         }
         Ok(())
+    }
+
+    /// Somebody frees up space. Only what is on the hub comes back.
+    pub fn free_all(&self) {
+        for thing in lock(&self.things).all.values_mut() {
+            thing.whole &= thing.content.is_none() || thing.tag.is_none() || thing.changed;
+        }
     }
 
     /// Somebody deletes the folder itself, with everything in it.
@@ -279,10 +304,6 @@ impl PretendDisk {
     }
 }
 
-fn changed() -> io::Error {
-    io::Error::other("someone changed it")
-}
-
 impl Disk for PretendDisk {
     fn key(&self) -> io::Result<u64> {
         let things = lock(&self.things);
@@ -290,12 +311,13 @@ impl Disk for PretendDisk {
     }
 
     fn find(&self, key: u64) -> io::Result<Option<String>> {
+        self.others();
         let things = lock(&self.things);
         Ok(things.all.contains_key(&key).then(|| things.path(key)))
     }
 
     fn list(&self, folder: &Rel) -> io::Result<Vec<Entry>> {
-        self.move_meanwhile();
+        self.others();
         let things = lock(&self.things);
         let at = things.find(folder)?;
         let entry = |(key, thing): (&u64, &Thing)| Entry {
@@ -314,22 +336,22 @@ impl Disk for PretendDisk {
     }
 
     fn make_folder(&self, at: &Rel, tag: &Tag) -> io::Result<()> {
-        self.power.step();
+        self.step();
         lock(&self.things).add(at, None, Some(*tag), true).map(drop)
     }
 
     fn make_files(&self, folder: &Rel, files: &[(String, Tag, Facts)]) -> Vec<io::Result<()>> {
         let make = |(name, tag, _): &(String, Tag, Facts)| {
-            self.power.step();
+            self.step();
             lock(&self.things).add(&join(folder, name), Some(vec![]), Some(*tag), false).map(drop)
         };
         files.iter().map(make).collect()
     }
 
-    fn renew(&self, at: &Rel, tag: &Tag, _: Facts) -> io::Result<()> {
-        self.power.step();
+    fn renew(&self, at: &Rel, key: u64, tag: &Tag, _: Facts) -> io::Result<()> {
+        self.step();
         let mut things = lock(&self.things);
-        let thing = things.thing(at)?;
+        let thing = things.this(at, key)?;
         if thing.changed {
             return Err(changed());
         }
@@ -338,11 +360,10 @@ impl Disk for PretendDisk {
         Ok(())
     }
 
-    fn put_tag(&self, at: &Rel, tag: &Tag, same_as: Option<Version>) -> io::Result<()> {
-        self.power.step();
+    fn put_tag(&self, at: &Rel, key: u64, tag: &Tag, same_as: Option<Version>) -> io::Result<()> {
+        self.step();
         let mut things = lock(&self.things);
-        let key = things.find(at)?;
-        let thing = things.thing(at)?;
+        let thing = things.this(at, key)?;
         // What had no tag was never on the hub.
         let was_new = thing.tag.is_none();
         thing.tag = Some(*tag);
@@ -353,42 +374,41 @@ impl Disk for PretendDisk {
         Ok(())
     }
 
-    fn take_tag(&self, at: &Rel) -> io::Result<()> {
-        self.power.step();
-        lock(&self.things).thing(at)?.tag = None;
+    fn take_tag(&self, at: &Rel, key: u64) -> io::Result<()> {
+        self.step();
+        lock(&self.things).this(at, key)?.tag = None;
         Ok(())
     }
 
-    fn rename(&self, from: &Rel, to: &Rel) -> io::Result<()> {
-        self.power.step();
-        {
-            let things = lock(&self.things);
-            if things.find(to).is_ok_and(|other| things.find(from).ok() != Some(other)) {
-                return Err(io::ErrorKind::AlreadyExists.into());
-            }
+    fn rename(&self, from: &Rel, key: u64, to: &Rel) -> io::Result<()> {
+        self.step();
+        let mut things = lock(&self.things);
+        things.this(from, key)?;
+        if things.find(to).is_ok_and(|other| other != key) {
+            return Err(io::ErrorKind::AlreadyExists.into());
         }
-        self.put(from, to)
+        things.put(from, to)
     }
 
-    fn remove_file(&self, at: &Rel) -> io::Result<()> {
-        self.power.step();
+    fn remove_file(&self, at: &Rel, key: u64) -> io::Result<()> {
+        self.step();
         match self.removal.load(Ordering::SeqCst) {
             0 => {}
             pause => std::thread::sleep(Duration::from_millis(pause)),
         }
         let mut things = lock(&self.things);
-        let key = things.find(at)?;
-        if things.all[&key].changed || things.all[&key].content.is_none() {
+        let thing = things.this(at, key)?;
+        if thing.changed || thing.content.is_none() {
             return Err(changed());
         }
         things.all.remove(&key);
         Ok(())
     }
 
-    fn remove_folder(&self, at: &Rel) -> io::Result<()> {
-        self.power.step();
+    fn remove_folder(&self, at: &Rel, key: u64) -> io::Result<()> {
+        self.step();
         let mut things = lock(&self.things);
-        let key = things.find(at)?;
+        things.this(at, key)?;
         let all = things.below(key);
         if all.iter().any(|inside| *inside != key && !is_litter(&things.all[inside].name)) {
             return Err(io::ErrorKind::DirectoryNotEmpty.into());
@@ -400,6 +420,7 @@ impl Disk for PretendDisk {
     }
 
     fn open(&self, at: &Rel) -> io::Result<(std::fs::File, Version)> {
+        self.others();
         let (content, version) = self.read_version(at)?;
         let mut file = tempfile::tempfile()?;
         file.write_all(&content)?;
@@ -408,6 +429,7 @@ impl Disk for PretendDisk {
     }
 
     fn version(&self, at: &Rel) -> io::Result<Version> {
+        self.others();
         let mut things = lock(&self.things);
         let key = things.find(at)?;
         let thing = things.thing(at)?;
