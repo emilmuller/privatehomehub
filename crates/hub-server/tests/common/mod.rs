@@ -1,6 +1,7 @@
 //! A complete hub in a temporary folder.
 #![allow(dead_code, reason = "not every test needs everything")]
 
+pub mod friends;
 pub mod people;
 
 use std::{
@@ -49,9 +50,15 @@ impl TestHub {
     }
 
     /// Starts the hub again on the same port, so that apps find it.
-    pub async fn restart(mut self) -> Self {
+    pub async fn restart(self) -> Self {
+        self.restart_after(|_| {}).await
+    }
+
+    /// The same, with something that happens to its folder meanwhile.
+    pub async fn restart_after(mut self, meanwhile: impl FnOnce(&Path)) -> Self {
         self.config.listen = self.running.address;
         self.running.stop().await.unwrap();
+        meanwhile(self.folder.path());
         let running = Hub::start(&self.config).await.unwrap();
         Self { running, config: self.config, folder: self.folder }
     }

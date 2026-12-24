@@ -1,4 +1,4 @@
-//! OpenAI's Chat Completions, mainly for models that run at home.
+//! OpenAI's Chat Completions, for models that run at home and for the many services that speak the same.
 
 use std::collections::BTreeMap;
 
@@ -6,7 +6,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 
 use crate::{
-    Content, Error, Message, Model, Part, Piece, Reply, Request, Result, Stop, ToolCall, Usage, http,
+    Content, Error, Message, Model, Original, Part, Piece, Protocol, Reply, Request, Result, Stop, ToolCall, Usage,
+    http,
     http::Http,
     types::{parse_input, plain_schema},
 };
@@ -21,13 +22,17 @@ pub async fn reply(
     let mut thinking = String::new();
     let mut text = String::new();
     let mut calls: BTreeMap<u64, (String, String, String)> = BTreeMap::new();
+    // What a provider wants back with the call. Gemini signs its calls there.
+    let mut extras: BTreeMap<u64, Value> = BTreeMap::new();
     let mut finish = None;
     let mut usage = Usage::default();
 
     while let Some(event) = events.next().await {
         let event = event?;
         if event.get("error").is_some_and(|error| !error.is_null()) {
-            return Err(Error::from_reply(0, http::message_in(&event.to_string()), None));
+            // OpenRouter has the status there that it would have answered with.
+            let status = event["error"]["code"].as_u64().and_then(|code| code.try_into().ok()).unwrap_or_default();
+            return Err(Error::from_reply(status, http::message_in(&event.to_string()), None));
         }
         if let Some(numbers) = event.get("usage").filter(|usage| usage.is_object()) {
             usage = Usage {
@@ -53,7 +58,11 @@ pub async fn reply(
             on_piece(Piece::Text(piece.into()));
         }
         for (position, call) in delta["tool_calls"].as_array().into_iter().flatten().enumerate() {
-            let (id, name, input) = calls.entry(call["index"].as_u64().unwrap_or(position as u64)).or_default();
+            let index = call["index"].as_u64().unwrap_or(position as u64);
+            if call["extra_content"].is_object() {
+                extras.insert(index, call["extra_content"].clone());
+            }
+            let (id, name, input) = calls.entry(index).or_default();
             id.push_str(call["id"].as_str().filter(|_| id.is_empty()).unwrap_or_default());
             if let Some(piece) = call["function"]["name"].as_str().filter(|_| name.is_empty()) {
                 name.push_str(piece);
@@ -81,17 +90,25 @@ pub async fn reply(
     if !text.trim().is_empty() {
         parts.push(Part::Text { text: text.trim().into() });
     }
+    let mut signed = Vec::new();
     parts.extend(calls.into_iter().map(|(index, (id, name, input))| {
         let id = if id.is_empty() { format!("call_{index}") } else { id };
+        signed.extend(extras.remove(&index).map(|extra| json!({ "id": id, "extra_content": extra })));
         Part::Call(ToolCall { id, name, input: parse_input(&input) })
     }));
-    Ok(Reply { parts, stop, usage, original: None })
+    let original = (!signed.is_empty()).then(|| Original {
+        protocol: Protocol::OpenAiChat,
+        model: model.name.clone(),
+        content: signed,
+        container: None,
+    });
+    Ok(Reply { parts, stop, usage, original })
 }
 
 fn body(model: &Model, request: &Request<'_>) -> Value {
     let mut messages = vec![json!({ "role": "system", "content": request.system })];
-    messages.extend(request.messages.iter().map(message));
-    let limit = request.max_output.unwrap_or(model.max_output);
+    messages.extend(request.messages.iter().map(|one| message(model, one)));
+    let limit = request.longest(model);
     let mut body = json!({
         "model": model.name,
         "messages": messages,
@@ -110,7 +127,7 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
     body
 }
 
-fn message(message: &Message) -> Value {
+fn message(model: &Model, message: &Message) -> Value {
     match message {
         Message::User { content } => match content.as_slice() {
             // Some servers only accept a list for models that can see.
@@ -127,7 +144,12 @@ fn message(message: &Message) -> Value {
                 .calls()
                 .map(|call| {
                     let function = json!({ "name": call.name, "arguments": call.input.to_string() });
-                    json!({ "id": call.id, "type": "function", "function": function })
+                    let mut written = json!({ "id": call.id, "type": "function", "function": function });
+                    let signed = reply.original_for(model).and_then(|all| all.iter().find(|one| one["id"] == *call.id));
+                    if let Some(signed) = signed {
+                        written["extra_content"] = signed["extra_content"].clone();
+                    }
+                    written
                 })
                 .collect();
             let mut message = json!({ "role": "assistant", "content": reply.text() });
@@ -139,5 +161,38 @@ fn message(message: &Message) -> Value {
         Message::Tool { call_id, name, output, .. } => {
             json!({ "role": "tool", "tool_call_id": call_id, "name": name, "content": output })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Effort, Endpoint};
+
+    #[test]
+    fn a_signature_goes_back_to_the_model_that_gave_it() {
+        let model = |name: &str| Model {
+            endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url: None, api_key: None },
+            name: name.into(),
+            context_window: 100_000,
+            max_output: 8000,
+            effort: Effort::Low,
+            web_search: false,
+            price: None,
+        };
+        let signed = json!({ "google": { "thought_signature": "abc" } });
+        let reply = Message::Assistant(Reply {
+            parts: vec![Part::Call(ToolCall { id: "1".into(), name: "look".into(), input: json!({}) })],
+            stop: Stop::Calls,
+            usage: Usage::default(),
+            original: Some(Original {
+                protocol: Protocol::OpenAiChat,
+                model: "gemini".into(),
+                content: vec![json!({ "id": "1", "extra_content": signed })],
+                container: None,
+            }),
+        });
+        assert_eq!(message(&model("gemini"), &reply)["tool_calls"][0]["extra_content"], signed);
+        assert_eq!(message(&model("other"), &reply)["tool_calls"][0].get("extra_content"), None);
     }
 }

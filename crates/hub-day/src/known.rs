@@ -1,0 +1,187 @@
+//! Everything there is to know about the days ahead of one person, collected once and then only looked at.
+
+use std::collections::HashMap;
+
+use hub_notice::Asked;
+use hub_protocol::{
+    calendar::{Audience, Calendar, EventStatus, Occurrence, When},
+    notices::{Thing, ThingKind},
+    weather::Forecast,
+};
+use jiff::{Timestamp, ToSpan, civil::Date};
+use uuid::Uuid;
+
+use crate::nature::Nature;
+
+/// Younger than this, somebody has to be taken where they are going, unless the family says something else.
+const LITTLE: i32 = 12;
+const GROWN_UP: i32 = 18;
+
+pub struct Known {
+    pub asked: Asked,
+    pub people: Vec<Somebody>,
+    /// What people do, in the order it starts. Only what the one who asks can see.
+    pub plans: Vec<Plan>,
+    /// Feasts and birthdays.
+    pub marks: Vec<Mark>,
+    /// Around home. None when nobody wants to know, or nobody can say.
+    pub weather: Option<Forecast>,
+    /// Who asks whoever looks to an event, by the event.
+    pub invited_by: HashMap<Uuid, Uuid>,
+    pub has_ai: bool,
+}
+
+pub struct Somebody {
+    pub id: Uuid,
+    pub name: String,
+    pub has_account: bool,
+    pub birthday: Option<Date>,
+    /// Who looks after them, where somebody said so.
+    pub carers: Vec<Uuid>,
+}
+
+impl Somebody {
+    pub fn first_name(&self) -> &str {
+        self.name.split_whitespace().next().unwrap_or(&self.name)
+    }
+
+    fn age(&self, today: Date) -> Option<i32> {
+        let birthday = self.birthday?;
+        let had_it = (today.month(), today.day()) >= (birthday.month(), birthday.day());
+        Some(i32::from(today.year()) - i32::from(birthday.year()) - i32::from(!had_it))
+    }
+}
+
+/// A day that is something special.
+pub struct Mark {
+    pub title: String,
+    pub day: Date,
+    /// Whose birthday it is.
+    pub person: Option<Uuid>,
+}
+
+/// Something that somebody does.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub it: Occurrence,
+    /// Whose time it takes. Nobody, if it does not say.
+    pub who: Vec<Uuid>,
+    pub nature: Nature,
+    /// Only the one who looks can see it.
+    pub private: bool,
+}
+
+/// From one moment to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub start: Timestamp,
+    pub end: Timestamp,
+}
+
+impl Span {
+    /// So many minutes before a moment and after it.
+    pub fn around(moment: Timestamp, before: i64, after: i64) -> Self {
+        let add = |minutes: i64| moment.saturating_add(minutes.minutes()).unwrap_or(moment);
+        Self { start: add(-before), end: add(after) }
+    }
+
+    pub fn minutes(self) -> i64 {
+        self.end.duration_since(self.start).as_mins()
+    }
+
+    /// How many minutes both last.
+    pub fn shares(self, other: Self) -> i64 {
+        Self { start: self.start.max(other.start), end: self.end.min(other.end) }.minutes().max(0)
+    }
+
+    pub fn contains(self, other: Self) -> bool {
+        self.start <= other.start && other.end <= self.end
+    }
+}
+
+impl Plan {
+    pub fn new(it: Occurrence, calendar: Option<&Calendar>, me: Uuid, nature: Nature) -> Self {
+        let private = calendar.is_some_and(|calendar| calendar.audience == Audience::OnlyMe);
+        Self { who: it.whose(calendar, me), private, nature, it }
+    }
+
+    pub fn is_timed(&self) -> bool {
+        matches!(self.it.when, When::Times { .. })
+    }
+
+    pub fn span(&self) -> Span {
+        Span { start: self.it.starts_at, end: self.it.ends_at }
+    }
+
+    /// Whether those in it cannot be somewhere else meanwhile. Something for whole days only does that when they are
+    /// away: a deadline takes nobody's time.
+    pub fn takes_time(&self) -> bool {
+        self.it.busy && self.it.status != EventStatus::Cancelled && (self.is_timed() || self.nature.away)
+    }
+
+    pub fn repeats(&self) -> bool {
+        self.it.original.is_some()
+    }
+
+    /// The day it starts on, as its own clocks show it.
+    pub fn day(&self) -> Date {
+        self.it.when.start().date()
+    }
+
+    /// A name for this one time it happens.
+    pub fn name(&self) -> String {
+        let event = self.it.event.map(|event| event.to_string()).unwrap_or_default();
+        format!("{event}@{}", self.day())
+    }
+
+    pub fn thing(&self) -> Option<Thing> {
+        self.it.event.map(|_| Thing::new(ThingKind::Event, self.name()))
+    }
+}
+
+impl Known {
+    pub fn me(&self) -> Uuid {
+        self.asked.person
+    }
+
+    pub fn person(&self, id: Uuid) -> Option<&Somebody> {
+        self.people.iter().find(|person| person.id == id)
+    }
+
+    pub fn first_name(&self, id: Uuid) -> &str {
+        self.person(id).map_or("Somebody", Somebody::first_name)
+    }
+
+    pub fn is_grown_up(&self, person: &Somebody) -> bool {
+        person.has_account && person.age(self.asked.today()).is_none_or(|age| age >= GROWN_UP)
+    }
+
+    /// Whether somebody has to take them where they are going.
+    pub fn is_little(&self, person: &Somebody) -> bool {
+        let is_young = person.age(self.asked.today()).is_some_and(|age| age <= LITTLE);
+        !person.has_account && (is_young || !person.carers.is_empty())
+    }
+
+    /// Who takes a child where it has to go: those who look after it, or every grown-up if nobody said who that is.
+    pub fn takers(&self, child: &Somebody) -> Vec<Uuid> {
+        if !child.carers.is_empty() {
+            return child.carers.clone();
+        }
+        self.people.iter().filter(|person| self.is_grown_up(person)).map(|person| person.id).collect()
+    }
+
+    /// The children that whoever looks takes care of.
+    pub fn my_little_ones(&self) -> impl Iterator<Item = &Somebody> {
+        self.people.iter().filter(|person| self.is_little(person) && self.takers(person).contains(&self.me()))
+    }
+
+    /// What keeps somebody from doing something else then. `but` is what that would be.
+    pub fn keeps(&self, person: Uuid, then: Span, but: &Plan) -> Option<&Plan> {
+        self.plans.iter().find(|plan| {
+            plan.takes_time()
+                && plan.who.contains(&person)
+                && plan.span().shares(then) > 0
+                && (plan.it.event, plan.it.starts_at) != (but.it.event, but.it.starts_at)
+        })
+    }
+}

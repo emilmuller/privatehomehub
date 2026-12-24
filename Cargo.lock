@@ -6178,6 +6178,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "blake3",
  "croner",
  "futures",
  "htmd",
@@ -6188,9 +6189,12 @@ dependencies = [
  "hub-calendar",
  "hub-files",
  "hub-home",
+ "hub-index",
  "hub-internet",
  "hub-live",
  "hub-map",
+ "hub-notice",
+ "hub-plugins",
  "hub-postgres",
  "hub-protocol",
  "hub-safe",
@@ -6240,6 +6244,7 @@ dependencies = [
  "hub-client",
  "hub-ui",
  "jiff 1.1.1",
+ "keepawake",
  "rfd",
  "serde",
  "serde_json",
@@ -6460,6 +6465,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-dates",
  "hub-elements-ui",
  "hub-files-ui",
  "hub-protocol",
@@ -6647,7 +6653,7 @@ dependencies = [
  "jiff 1.1.1",
  "occur",
  "occur-icu",
- "regex-lite",
+ "regex",
  "say-when",
  "serde",
  "serde_json",
@@ -6663,6 +6669,33 @@ dependencies = [
  "percent-encoding",
  "roxmltree",
  "url",
+]
+
+[[package]]
+name = "hub-day"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "hub-calendar",
+ "hub-dates",
+ "hub-home",
+ "hub-live",
+ "hub-notice",
+ "hub-protocol",
+ "hub-vault",
+ "hub-weather",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -6682,9 +6715,11 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-homes-ui",
+ "hub-house-ui",
  "hub-import-ui",
  "hub-messages-ui",
  "hub-papers-ui",
+ "hub-posts-ui",
  "hub-screens-ui",
  "hub-sync",
  "hub-ui",
@@ -6796,6 +6831,7 @@ dependencies = [
  "hub-protocol",
  "hub-reader",
  "hub-search",
+ "hub-talk",
  "hub-vault",
  "hub-vision",
  "hub-web",
@@ -6824,10 +6860,10 @@ dependencies = [
  "hub-media",
  "hub-player",
  "hub-soundtrack",
+ "hub-talk-ui",
  "hub-ui",
  "image",
  "jiff 1.1.1",
- "keepawake",
  "serde",
  "serde_json",
  "thumbhash",
@@ -6896,6 +6932,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-house-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "hub-icons"
 version = "0.1.0"
 dependencies = [
@@ -6936,6 +6987,28 @@ dependencies = [
  "hub-ui",
  "jiff 1.1.1",
  "sys-locale",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-index"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "blake3",
+ "futures",
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "hub-search",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde_json",
+ "sqlx",
+ "tempfile",
  "tokio",
  "tracing",
  "uuid",
@@ -7111,6 +7184,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-notice"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "hub-dates",
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-papers"
 version = "0.1.0"
 dependencies = [
@@ -7127,6 +7221,7 @@ dependencies = [
  "hub-files",
  "hub-home",
  "hub-media",
+ "hub-notice",
  "hub-protocol",
  "hub-web",
  "image",
@@ -7181,6 +7276,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-plugins"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "hub-home",
+ "hub-icons",
+ "hub-internet",
+ "hub-live",
+ "hub-postgres",
+ "hub-protocol",
+ "hub-safe",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "reqwest",
+ "rquickjs",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-position"
 version = "0.1.0"
 dependencies = [
@@ -7208,6 +7338,49 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "hub-posts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "blake3",
+ "futures",
+ "hub-files",
+ "hub-home",
+ "hub-homes",
+ "hub-index",
+ "hub-live",
+ "hub-protocol",
+ "hub-talk",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-posts-ui"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-files-ui",
+ "hub-talk-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "uuid",
 ]
 
 [[package]]
@@ -7292,9 +7465,12 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "hub-calendar",
+ "hub-dates",
  "hub-emoji",
  "hub-home",
  "hub-icons",
+ "hub-notice",
+ "hub-plugins",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",
@@ -7327,6 +7503,7 @@ name = "hub-search"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "data-encoding",
  "jiff 1.1.1",
  "redb",
  "serde",
@@ -7372,18 +7549,23 @@ dependencies = [
  "hub-chat-ai",
  "hub-client",
  "hub-crypto",
+ "hub-day",
  "hub-files",
  "hub-home",
  "hub-homes",
  "hub-import",
+ "hub-index",
  "hub-internet",
  "hub-line",
  "hub-live",
  "hub-local",
  "hub-media",
  "hub-messages",
+ "hub-notice",
  "hub-papers",
+ "hub-plugins",
  "hub-postgres",
+ "hub-posts",
  "hub-protocol",
  "hub-safe",
  "hub-screens",
@@ -7498,6 +7680,41 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "hub-talk"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "blake3",
+ "hub-homes",
+ "hub-live",
+ "hub-protocol",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "hub-talk-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

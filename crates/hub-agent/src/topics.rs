@@ -66,7 +66,7 @@ pub async fn place(account: &Account, content: &[Content]) -> sqlx::Result<Place
         words => words,
     };
     let question = format!("{}\n\n<message>\n{}\n</message>\n\nWhere does it go?", listed(&recent), words);
-    let decision = tokio::time::timeout(PATIENCE, ask_small(account, CHOOSE, question)).await;
+    let decision = tokio::time::timeout(PATIENCE, ask_small(account, "which topic", CHOOSE, question)).await;
     let chosen = match decision {
         Ok(Ok(answer)) => chosen(&answer, recent.len()),
         Ok(Err(error)) => {

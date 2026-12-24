@@ -29,12 +29,31 @@ const actions = {
         sql`update chores set who = ${who || null}::uuid, due = ${due || null}::date where id = ${id}`;
     },
     move({ id, day }) { sql`update chores set due = ${day}::date where id = ${id}`; },
+    take({ id, who }) { sql`update chores set who = ${who || null}::uuid where id = ${id}`; },
     tick({ id, done }) { sql`update chores set done_at = case when ${done} then now() end where id = ${id}`; },
     remove({ id }) { sql`delete from entities where id = ${id}`; },
 };
 function glance() {
     const [{ n }] = sql`select count(*)::int as n from chores where done_at is null`;
     return n ? { big: `${n} to do`, small: "Chores" } : null;
+}
+
+// Only what is late or has nobody. Whoever has something to do today sees it among what is on.
+function notices() {
+    const open = sql`
+        select c.id, t.name, c.due, c.who from chores c join entities t using (id)
+        where c.done_at is null and c.due <= ${add_days(today, 1)}::date and (c.who is null or c.who = ${me.id}::uuid)
+        order by c.due, t.name limit 50`;
+    const done = c => button("Done", act("tick", { id: c.id, done: true }), { undo: act("tick", { id: c.id, done: false }) });
+    const mine = c => button("I'll do it", act("take", { id: c.id, who: me.id }), { undo: act("take", { id: c.id, who: null }) });
+    const since = c => days_until(c.due) === -1 ? "It was for yesterday" : `It was for ${day(c.due)}`;
+    const late = open.filter(c => days_until(c.due) < 0), soon = open.filter(c => !c.who && days_until(c.due) >= 0);
+    const all = late.length > 2
+        ? [{ id: `late-${late.map(c => c.id).join("-")}`, kind: "late", weight: "matters", title: `${late.length} chores are late`, text: late.map(c => c.name).join(", ") }]
+        : late.map(c => ({ id: `late-${c.id}-${c.due}`, kind: "late", weight: "matters", title: c.name, text: since(c), day: c.due, buttons: [done(c), !c.who && mine(c)] }));
+    return [...all, soon.map(c => ({
+        id: `nobody-${c.id}`, kind: "nobody", title: c.name, text: `${day(c.due)}, and nobody does it yet`, day: c.due, buttons: [mine(c)],
+    }))];
 }
 
 function calendar(from, to) {

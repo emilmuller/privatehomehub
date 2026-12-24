@@ -57,7 +57,7 @@ messages: messages-square chat chats
   ^blue shape 2,7~3.4 17,7~3.4 17,18~3.4 10,18 5.5,22~0.7 5.5,18 2,18~3.4
   white w1.4 line 6,11 13,11
   white w1.4 line 6,14.5 10,14.5
-live-photo: moving-photo motion
+live-photo: moving-photo
   lilac w1.7 arc 12,12 9.8 0 180
   lilac w1.7 arc 12,12 9.8 180 360
   indigo w1.9 arc 12,12 6 0 180
@@ -78,6 +78,13 @@ calendar: calendar-days calendar-check calendar-clock event date
   -deep circle 16.5,13 1.2
   -deep circle 7.5,17 1.2
   -deep circle 12,17 1.2
+posts: feed timeline wall
+  orange rect 2,2.5 19.5,21.5 3
+  white circle 6.6,7.4 1.9
+  white w1.5 line 10.4,7.4 15.6,7.4
+  white w1.5 line 5.4,12 15.6,12
+  white w1.5 line 5.4,15.6 9.6,15.6
+  ^pink blob 17,22.5 13.6,20 11,17.8 11,15.1 11,13.2 12.4,12 14,12 15.3,12 16.4,12.6 17,13.7 17.6,12.6 18.7,12 20,12 21.6,12 23,13.2 23,15.1 23,17.8 20.4,20 17,22.5
 photos: images gallery
   leaf rect 6,2 22,18 2.6
   ^teal rect 2,6 18,22 2.6
@@ -469,7 +476,7 @@ food: utensils restaurant dinner meal lunch cutlery utensils-crossed
   slate w1.5 line 7.5,2 7.5,8
   slate w1.76 line 17,14 17,22
   slate blob 17,2 20,4 20.5,8 20.5,14.5 19,14.5 17.5,14.5 16,14.5 16,10 16,6 17,2
-cooking: cooking-pot soup pot recipe chef-hat chef
+cooking: kitchen cooking-pot soup pot recipe chef-hat chef
   slate w1.76 line 9.5,2 9.5,5
   slate w1.76 line 14.5,2 14.5,5
   coal rect 1,11 23,14 1.01
@@ -530,7 +537,7 @@ cookie: biscuit
 
 # ---------------------------------------------------------------- family and home
 
-baby: child kids children
+baby: nursery child kids children
   slate w1.6 line 17,9.5 21.5,4~1 22.8,4
   ^blue shape 2,10 19,10 19,17~7 2,17~7
   sky shape 9,10 2,10 2,3~7 9,3
@@ -575,7 +582,7 @@ fridge: refrigerator freezer
   -slate rect 5,8.5 19,9.5 0.1
   -slate w1.58 line 8.5,4 8.5,6
   -slate w1.58 line 8.5,12.5 8.5,16
-door: door-open door-closed entrance
+door: hall hallway door-open door-closed entrance
   coal rect 4,1.5 20,22.5 1.08
   slate rect 6,3.5 18,22.5 0.36
   -coal circle 15,13 1.3
@@ -934,7 +941,7 @@ wish: gem diamond ring jewelry wedding crown
   sky shape 6,3~0.72 18,3~0.72 23,9~0.72 12,22~0.72 1,9~0.72
   blue shape 8,9 16,9 12,22
   white shape 9,3 15,3 16,9 8,9
-robot: smart-home automation house-wifi home-assistant
+robot: automation
   slate w1.67 line 12,3 12,7
   slate circle 12,2.5 1.8
   slate rect 0.500,11 23.5,17 1.08
@@ -942,6 +949,42 @@ robot: smart-home automation house-wifi home-assistant
   white circle 8.5,12.5 1.9
   white circle 15.5,12.5 1.9
   white w1.58 line 9.5,17.3 14.5,17.3
+smart-home: lit-home house-wifi home-assistant home-automation
+  indigo shape 4,10.5 12,3.5 20,10.5 20,21.5~1.8 4,21.5~1.8
+  ^deep w2.2 line 2.6,11.4 12,3~1 21.4,11.4
+  ^amber circle 12,13.6 3.8
+  -bark w1.5 line 10.6,19.4 13.4,19.4
+blinds: curtains shutters roller-blind shades
+  sky rect 3.5,3.5 20.5,21.5 0.8
+  ^steel rect 3.5,3.5 20.5,14.5 0.6
+  -slate w1.3 line 5.5,8.2 18.5,8.2
+  -slate w1.3 line 5.5,11.4 18.5,11.4
+  ^slate rect 1.5,2 22.5,5.5 1.2
+garage: garage-door carport gate
+  coal shape 1.5,9.5 12,2.5~1 22.5,9.5 22.5,21.5~1.2 1.5,21.5~1.2
+  -steel shape 5,12 19,12 19,21.5 5,21.5
+  slate w1.3 line 6.5,15 17.5,15
+  slate w1.3 line 6.5,18.2 17.5,18.2
+speaker: loudspeaker sound-system stereo
+  coal rect 5,1.5 19,22.5 2.8
+  -violet circle 12,14.8 4.8
+  coal circle 12,14.8 1.9
+  -violet circle 12,6 1.9
+motion: motion-sensor presence occupancy
+  ^slate circle 5.5,12 4
+  blue w2 arc 5.5,12 8 -45 45
+  sky w2 arc 5.5,12 12.6 -42 42
+  sky w2 arc 5.5,12 17 -38 38
+fan: ventilator ventilation
+  sky blob 12,12 7.6,9.4 7.2,1.6 12.4,1.6 17.6,1.6 16.8,8.4 12,12
+  blue blob 12,12 16.5,9.5 23.4,13 20.8,17.5 18.2,22 12.7,18 12,12
+  sky blob 12,12 11.9,17.1 5.4,21.4 2.8,16.9 0.2,12.4 6.5,9.6 12,12
+  ^slate circle 12,12 2.6
+thermostat: climate dial radiator
+  slate circle 12,12 10.5
+  -white circle 12,12 7
+  ^orange w2.2 arc 12,12 8.8 150 300
+  coal w1.8 line 12,12 15,8.4
 security-camera: cctv webcam
   slate w1.94 line 4,20 4,14~1.08 9,14 9,11
   ^steel shape 3,3~1.08 20,7~1.08 17.5,15~1.08 1,10~1.08
@@ -1288,7 +1331,7 @@ skip-next: skip-forward
 skip-back: skip-previous
   !accent shape 19,4~1.2 8.5,12~1.2 19,20~1.2
   ink line 5,5 5,19
-volume: volume-2 speaker sound audio-on
+volume: volume-2 sound audio-on
   *ink shape 3,9~1 7,9 12,4.5~0.8 12,19.5~0.8 7,15 3,15~1
   accent arc 12,12 4.5 -45 45
   accent arc 12,12 8.5 -48 48

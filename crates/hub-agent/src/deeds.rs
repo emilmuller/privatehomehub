@@ -166,6 +166,56 @@ pub static DEEDS: &[Deed] = &[
         "Shows a calendar with all its events to the family, or keeps it to the person again.",
     ),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
+    // What the hub noticed
+    deed(
+        "notices.list",
+        "GET",
+        "/notices?time_zone",
+        Looks,
+        "",
+        "What is the matter for the person in the days ahead, the most important first: clashes, nobody free to fetch a \
+         child, letters that wait, chores that are late. Do not tell others what is private.",
+    ),
+    deed(
+        "notices.press",
+        "POST",
+        "/notices/press?time_zone",
+        Shared,
+        "{ id, with: what is in `touch` of one of its presses }",
+        "Does what a button on a notice does. What it answers under `back` takes it back with notices.take_back.",
+    ),
+    deed(
+        "notices.take_back",
+        "POST",
+        "/notices/take-back?time_zone",
+        Shared,
+        "{ id, with: what notices.press answered under `back` }",
+        "Takes back what a press did.",
+    ),
+    deed(
+        "notices.wave_off",
+        "POST",
+        "/notices/wave-off?time_zone",
+        Mine,
+        "{ id }",
+        "Leaves one notice out from now on. Take it back with notices.bring_back.",
+    ),
+    deed(
+        "notices.bring_back",
+        "POST",
+        "/notices/bring-back?time_zone",
+        Mine,
+        "{ id }",
+        "Shows a notice again that was waved off.",
+    ),
+    deed(
+        "notices.want",
+        "PUT",
+        "/notices/kinds",
+        Mine,
+        "{ kind: string, wanted: boolean }",
+        "Whether the person wants to hear of a sort of notice at all. Only when they say so.",
+    ),
     // Letters
     deed(
         "letters.list",
@@ -237,6 +287,34 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Hearts and comments on a photo, and what is known about it.",
     ),
+    // Posts
+    deed(
+        "posts.list",
+        "GET",
+        "/posts?count",
+        Looks,
+        "{ count?: number }",
+        "The newest posts of the family and of friends in other homes, with what people said about them. Homes are \
+         those that see a post apart from this one.",
+    )
+    .shortened(posts),
+    deed(
+        "posts.write",
+        "POST",
+        "/posts",
+        Final,
+        "{ text: string, photos?: ids of photos, homes?: ids of other homes that see it too, from homes.list }",
+        "Writes a post in the name of the person. Everybody at home sees it at once, also photos that were private.",
+    ),
+    deed(
+        "posts.change",
+        "PATCH",
+        "/posts/{id}",
+        Final,
+        "{ id, text?: string, photos?: ids, homes?: ids }",
+        "Changes a post of the person. What you give takes the place of what was there.",
+    ),
+    deed("posts.remove", "DELETE", "/posts/{id}", Final, "{ id }", "Deletes a post, with all that was said about it."),
     deed(
         "photos.clear_copies",
         "DELETE",
@@ -302,6 +380,32 @@ pub static DEEDS: &[Deed] = &[
         "Other systems the hub brings photos over from, such as Immich, and how far it is.",
     ),
     deed("photo_sources.look", "POST", "/sources/{id}/look", Mine, "{ id }", "Asks one of them now what is new."),
+    // The house. use_devices switches things, and look_at_plugins knows the plugins
+    deed(
+        "devices.change",
+        "PATCH",
+        "/house/{id}",
+        Shared,
+        "{ id, name?: string, room?: string, hidden?: boolean }",
+        "Calls a device something else for everybody, puts it in another room, or hides it. An empty name brings back the \
+         one it came with.",
+    ),
+    deed(
+        "plugins.pause",
+        "POST",
+        "/plugins/{id}",
+        Shared,
+        "{ id, paused: boolean }",
+        "Stops a plugin for a while, or lets it go on. Only for the owner.",
+    ),
+    deed(
+        "plugins.remove",
+        "DELETE",
+        "/plugins/{id}",
+        Final,
+        "{ id }",
+        "Takes a plugin out, with its devices and everything it wrote. Only for the owner.",
+    ),
     // Safety
     deed(
         "backups.list",
@@ -487,6 +591,16 @@ fn weather(mut forecast: Value) -> Value {
         }
     }
     forecast
+}
+
+/// Without what only an app needs to draw the photos.
+fn posts(mut page: Value) -> Value {
+    for post in page["posts"].as_array_mut().into_iter().flatten() {
+        for photo in post["photos"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            photo.retain(|name, _| ["id", "taken_at", "video"].contains(&name.as_str()));
+        }
+    }
+    page
 }
 
 /// Set once the hub has started, and empty again when it stops.

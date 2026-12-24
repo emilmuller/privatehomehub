@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, screen, sharing};
+use super::{AnswerFor, Failure, Job, Output, Place, Request, Work, screen, sharing};
 use crate::{
     account::Account,
     books::{Body, Entry, Talk},
@@ -28,8 +28,9 @@ pub struct ShowInput {
     /// Your answer in words, in Markdown, which stands above the piece: "It is under warranty until 14 March 2028." People
     /// read it as you write it. What you say before a call instead can get lost.
     #[serde(default)]
+    #[expect(dead_code, reason = "The conversation takes it from the call while it is still being written")]
     answer: Option<String>,
-    /// What it shows, in a few words for people, such as "What to pack for the cabin".
+    /// What it shows, in a few words for people, such as "What is left to pack".
     title: String,
     /// The database that sql works with. home also for what needs none. A private one can also read home with
     /// family_sql.
@@ -130,12 +131,14 @@ pub fn words<'a>(name: &str, input: &'a Value) -> Option<&'a str> {
     words.map(str::trim).filter(|words| !words.is_empty())
 }
 
-/// Whether the AI ended its answer with a piece, so that there is nothing to ask it.
+/// Whether the AI ended its answer with a piece, or an answer is on its way to whoever wanted it, so that there is nothing
+/// to ask the model.
 pub fn is_end(path: &[Entry]) -> bool {
     let mut ended = false;
     for entry in path.iter().rev() {
         match &entry.body {
             Body::Result { output, failed: false, .. } if output == COMPLETE => ended = true,
+            Body::Result { name, output, failed: false, .. } if AnswerFor::is_passed_on(name, output) => ended = true,
             // Something else was looked up or went wrong at the same time.
             Body::Result { .. } | Body::Person { .. } | Body::Notice { .. } => return false,
             Body::Ai { .. } => return ended,

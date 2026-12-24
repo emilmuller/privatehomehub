@@ -101,7 +101,11 @@ impl Home {
     /// waits for whoever is using the database. `to` hears about it whenever something in the database changes.
     pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
-        announce::give_voice(&mut *pool.acquire().await?).await?;
+        let mut connection = pool.acquire().await?;
+        announce::give_voice(&mut connection).await?;
+        // The AI has more to say about them, such as which version counts.
+        announce::leave_out(&mut connection, "pages", &["*"]).await?;
+        drop(connection);
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
         let home =
@@ -123,6 +127,23 @@ impl Home {
     /// Lets new tables tell the apps when they change. Call it in the same transaction that made them.
     pub async fn announce_new_tables(&self, connection: &mut PgConnection) -> Result<()> {
         announce::give_voice(connection).await
+    }
+
+    /// Keeps these columns out of the search, or a whole table if the column is `*`. For what nobody would look for, and
+    /// for what changes all the time, because everything that can be found is read again whenever it changes.
+    pub async fn leave_out_of_search(&self, parts: &[(&str, &[&str])]) -> Result<()> {
+        let mut connection = self.connection().await?;
+        for (table, columns) in parts {
+            announce::leave_out(&mut connection, table, columns).await?;
+        }
+        Ok(())
+    }
+
+    /// Sends this id to whoever listens to [`Live::listen_to_rows`], behind everything that was written until now. Once it
+    /// arrives, they have heard of all that.
+    pub async fn send_mark(&self, mark: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        Ok(announce::send_mark(&mut connection, mark).await?)
     }
 
     /// A connection to the database.

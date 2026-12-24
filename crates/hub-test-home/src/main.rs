@@ -7,11 +7,15 @@
 mod apps;
 mod calendar;
 mod chats;
+mod day;
 mod family;
 mod files;
 mod friends;
+mod house;
 mod letters;
+mod packing;
 mod photos;
+mod posts;
 mod pretend_ai;
 mod pretend_yr;
 mod real_ai;
@@ -86,6 +90,9 @@ async fn main() -> anyhow::Result<()> {
         let family = Family::move_in(link).await?;
         fill(&family, config.listen, &data).await?;
         family.leave().await?;
+    } else if let Err(error) = house::build_later(hub.address, &data).await {
+        // Such as when somebody has chosen another password meanwhile.
+        tracing::warn!("The house has no devices to try: {error:#}");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
     chats::stay(hub.address, &data).await?;
@@ -115,7 +122,9 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
+    house::build(&family.bob, data).await?;
     calendar::fill(family).await?;
+    packing::fill(family).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
         Ok(()) => family.choose_pictures(&samples).await?,
@@ -124,6 +133,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     pretend_ai::move_in(&family.bob).await

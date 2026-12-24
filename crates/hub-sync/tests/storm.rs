@@ -45,6 +45,7 @@ struct Computer {
     disk: Arc<PretendDisk>,
     books: Arc<InMemoryBackend>,
     engine: Option<Engine<PretendHub, PretendDisk>>,
+    loses_books: bool,
 }
 
 impl Computer {
@@ -52,7 +53,7 @@ impl Computer {
         let hub = PretendHub::new(shelves.clone(), user);
         let mut disk = PretendDisk::new(hub.source());
         disk.power = hub.power.clone();
-        let mut computer = Self { hub, disk: Arc::new(disk), books: Arc::default(), engine: None };
+        let mut computer = Self { hub, disk: Arc::new(disk), books: Arc::default(), engine: None, loses_books: false };
         computer.start();
         computer
     }
@@ -60,7 +61,7 @@ impl Computer {
     fn start(&mut self) {
         self.engine = None;
         self.hub.power.cut_after(-1);
-        let books = Books::in_memory(self.books.clone()).unwrap();
+        let books = Books::in_memory(self.books.clone(), 0).unwrap();
         self.engine = Some(Engine::new(self.hub.clone(), self.disk.clone(), books, format!("{}", self.hub.user)));
     }
 
@@ -78,6 +79,10 @@ impl Computer {
             }
             Ok(Err(error)) => panic!("{error}"),
             Err(panic) if panic.is::<PowerCut>() => {
+                // Once in a while the books are gone as well.
+                if self.loses_books {
+                    self.books = Arc::default();
+                }
                 self.start();
                 true
             }
@@ -405,6 +410,7 @@ async fn storm(seed: u64, tells: bool) {
                     if storm.dice.roll(6) == 0 {
                         let steps = storm.dice.roll(12) as i64;
                         storm.computers[c].hub.power.cut_after(steps);
+                        storm.computers[c].loses_books = storm.dice.roll(4) == 0;
                     }
                     storm.say(format_args!("{c}: round"));
                     storm.computers[c].round().await;

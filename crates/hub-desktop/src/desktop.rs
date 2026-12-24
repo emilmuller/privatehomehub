@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, Context, Entity, Subscription, Task, Window, div};
+use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
 use hub_app::{Account, HomeLocation, HubIs, follow_window, frame, online, remember_window};
 use hub_ui::{
     Backdrop, Style,
@@ -11,7 +11,7 @@ use crate::{
     desk, drives,
     home::Home,
     look,
-    remember::{self, Person},
+    remember::{self, Person, WayIn},
     welcome::{Arrival, Welcome},
 };
 
@@ -32,7 +32,7 @@ enum Stage {
 /// What the way in and Home tell the window.
 pub enum Going {
     Inside(Account),
-    /// Out of the hub, and next time with the password again.
+    /// Out of the hub, and next time with the code or the password.
     Out,
     /// Somebody who used this computer before takes over.
     To(Person),
@@ -99,7 +99,7 @@ impl Desktop {
                 cx.notify();
             }
             Going::Out => {
-                let ready = Self::sign_out(cx);
+                let ready = sign_out(cx);
                 desk::leave(Arrival::SignedOut(None), ready, cx);
             }
             Going::To(person) => {
@@ -114,25 +114,10 @@ impl Desktop {
         }
     }
 
-    /// Makes room for somebody else. Whoever wants to be asked for their password is signed out.
+    /// Makes room for somebody else. Whoever does not want them to get in is signed out.
     fn step_aside(cx: &mut Context<Self>) -> Task<()> {
-        if remember::stays(&Account::session(cx)) == Some(true) { Task::ready(()) } else { Self::sign_out(cx) }
-    }
-
-    fn sign_out(cx: &mut Context<Self>) -> Task<()> {
-        let session = Account::session(cx);
-        let locked = remember::lock(&session, cx);
-        // The last files still have to get there.
-        let folder = drives::leave(&session, cx);
-        // The hub forgets this device. Without a connection it still may not be used again from here.
-        online(cx, async move {
-            folder.await;
-            if let Err(error) = session.sign_out().await {
-                tracing::warn!(%error, "the hub did not hear that this device signed out");
-            }
-        })
-        .detach();
-        locked
+        let is_open = remember::way_in(&Account::session(cx)) == Some(WayIn::Open);
+        if is_open { Task::ready(()) } else { sign_out(cx) }
     }
 
     /// Back to the door. `ready` is done when whoever leaves has put their things away.
@@ -145,6 +130,27 @@ impl Desktop {
         self.backdrop.update(cx, |backdrop, cx| backdrop.leave(window, cx));
         cx.notify();
     }
+}
+
+/// From now on it takes the code or the password. Done when this computer has put away what is theirs.
+pub fn sign_out(cx: &mut App) -> Task<()> {
+    let session = Account::session(cx);
+    let locked = remember::lock(&session, cx);
+    // The last files still have to get there.
+    let folder = drives::leave(&session, cx);
+    // The hub forgets this device, unless a code still gets in. Without a connection it may not be used again from here
+    // either way.
+    online(cx, async move {
+        folder.await;
+        if session.has_code() && session.lock().await.is_ok() {
+            return;
+        }
+        if let Err(error) = session.sign_out().await {
+            tracing::warn!(%error, "the hub did not hear that this device signed out");
+        }
+    })
+    .detach();
+    locked
 }
 
 impl Render for Desktop {

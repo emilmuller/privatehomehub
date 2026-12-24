@@ -58,7 +58,7 @@ pub const FILES: Section = Section::new("files", "Files", Icon::Folder, |window,
 .size(SIZE.0, SIZE.1)
 .tabbed()
 .things(thing)
-.creates("Folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
+.creates("New folder", |window, cx| keep_in(window, cx, Explorer::new).update(cx, |page, cx| page.make_folder(cx)))
 .finds(find_everywhere);
 
 const SIZE: (f32, f32) = (1100., 740.);
@@ -164,7 +164,7 @@ impl Explorer {
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(window, cx),
             InputEvent::PressEnter { .. } => window.focus(&this.focus, cx),
-            _ => {}
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
         })
         .detach();
         let uploads = Uploads::of(cx);

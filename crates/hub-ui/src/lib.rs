@@ -6,6 +6,7 @@
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
 //! - Things that belong together go in a [`Card`], or on [`glass`] in front of a picture. A [`Tile`] leads somewhere.
+//! - The light of a day, from night to night, is in [`daylight`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
@@ -14,8 +15,10 @@
 mod busy;
 mod button;
 mod choose;
+mod code_field;
 mod colors;
 mod copyable;
+pub mod daylight;
 mod dialog;
 mod drawer;
 mod emoji;
@@ -41,6 +44,7 @@ mod people;
 mod region;
 mod search;
 mod sign;
+mod slider;
 mod smooth;
 mod style;
 mod system;
@@ -54,13 +58,14 @@ pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
 };
+pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
-pub use drawer::{AfterClick, list_folds, list_room, with_list};
+pub use drawer::{AfterClick, Beside, list_folds, list_room, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
-pub use field::{Field, LongField};
+pub use field::{Field, LongField, is_searching};
 pub use file_icon::FileIcon;
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
@@ -85,13 +90,16 @@ pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use search::search_key;
 pub use sign::Sign;
+pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook, set_night,
     set_place, set_weather,
 };
 pub use system::has_material;
-pub use taskbar::{TaskbarGroup, set_taskbar_group};
+pub use taskbar::{
+    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
+};
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,

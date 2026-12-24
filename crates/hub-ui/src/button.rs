@@ -3,12 +3,14 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px, transparent_black,
+    App, ClickEvent, Div, ElementId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
+    transparent_black,
 };
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
     focus::KeyboardFocus,
+    frame::page_width,
     motion::{Late, Warm, blend, hovered},
     parts::progress_ring_on,
 };
@@ -25,6 +27,9 @@ pub enum Kind {
     Danger,
 }
 
+/// A narrower page has none for the words on a button that [`folds`](Button::folds).
+const ROOM_FOR_WORDS: Pixels = px(620.);
+
 pub(crate) type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -35,7 +40,9 @@ pub struct Button {
     icon: Option<Icon>,
     kind: Kind,
     large: bool,
+    small: bool,
     wide: bool,
+    folds: bool,
     busy: bool,
     disabled: bool,
     held: bool,
@@ -62,7 +69,9 @@ impl Button {
             icon: None,
             kind: Kind::default(),
             large: false,
+            small: false,
             wide: false,
+            folds: false,
             busy: false,
             disabled: false,
             held: false,
@@ -92,9 +101,21 @@ impl Button {
         self
     }
 
+    /// For a place between lines of text, where a usual one would push them apart.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
     /// As wide as whatever it is in.
     pub fn wide(mut self) -> Self {
         self.wide = true;
+        self
+    }
+
+    /// Only its icon in a narrow window, so that the title beside it keeps its room.
+    pub fn folds(mut self) -> Self {
+        self.folds = true;
         self
     }
 
@@ -140,10 +161,20 @@ impl Selectable for Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.folds && self.icon.is_some() && page_width(window, cx) < ROOM_FOR_WORDS {
+            (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
+        }
         let style = cx.style();
         let c = &style.colors;
-        let height = style.metrics.control_height + if self.large { px(4.) } else { px(0.) };
+        let height = style.metrics.control_height
+            + px(if self.large {
+                4.
+            } else if self.small {
+                -6.
+            } else {
+                0.
+            });
         let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
@@ -155,7 +186,7 @@ impl RenderOnce for Button {
             Kind::Standard | Kind::Subtle => c.text,
         };
 
-        let front = self.icon.map(|icon| icon.size(px(16.)));
+        let front = self.icon.map(|icon| icon.size(px(if self.small { 14. } else { 16. })));
         let hint = self.hint.map(|hint| {
             div().text_caption(&style).text_color(c.text_tertiary).font_weight(FontWeight::NORMAL).child(hint)
         });
@@ -194,11 +225,20 @@ impl RenderOnce for Button {
             .justify_center()
             .h(height)
             .when(only_icon, |this| this.w(height))
-            .when(!only_icon, |this| this.px(px(if self.large { 20. } else { 12. })))
+            .when(!only_icon, |this| {
+                this.px(px(if self.large {
+                    20.
+                } else if self.small {
+                    10.
+                } else {
+                    12.
+                }))
+            })
             .when(self.wide, |this| this.w_full())
             .rounded(radius)
             .border_1()
             .text_body(&style)
+            .when(self.small, |this| this.text_size(style.metrics.body - px(1.)))
             .text_color(text)
             .font_weight(FontWeight::NORMAL)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))

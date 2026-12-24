@@ -88,6 +88,8 @@ pub struct Thing {
     pub parts: Vec<Part>,
     /// When it happened or will happen.
     pub at: Option<Timestamp>,
+    /// Words that nobody finds it by, for [`Question::without`].
+    pub labels: Vec<Cow<'static, str>>,
 }
 
 /// A page, a comment, or simply the text.
@@ -99,6 +101,9 @@ pub struct Part {
     /// Which page it is, counted from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
+    /// For whoever opens it at this part, such as the id of a comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     pub text: String,
 }
 
@@ -116,9 +121,26 @@ pub struct Question<'a> {
     pub kinds: &'a [&'a str],
     pub from: Option<Timestamp>,
     pub until: Option<Timestamp>,
+    /// Leaves out everything with one of these labels.
+    pub without: &'a [&'a str],
+    /// Leaves these out, because somebody has them in front of them.
+    pub except: &'a [Key],
+    /// Leaves out so many of the best, because somebody has seen them already.
+    pub skip: usize,
     pub most: usize,
+    /// What somebody else found who can look at pictures, for instance: the shelf it stands on, and how well it fits from 0
+    /// to 1.
+    pub suggested: &'a [(usize, Key, f32)],
     /// The last word may not be complete, because somebody is still typing.
     pub is_typing: bool,
+}
+
+/// A page of what was found, the best first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Hits {
+    pub hits: Vec<Hit>,
+    /// How many there are on all pages.
+    pub total: usize,
 }
 
 /// Something that was found.
@@ -131,6 +153,7 @@ pub struct Hit {
     pub title: String,
     pub within: String,
     pub at: Option<Timestamp>,
+    pub labels: Vec<String>,
     /// The part that fits best, with the text cut to what is around the words.
     pub part: Part,
     /// Where the words of the question are in the text of the part.

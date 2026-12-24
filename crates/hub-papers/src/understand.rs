@@ -321,6 +321,7 @@ mod tests {
                 description: String::new(),
                 color: "#000000".into(),
                 icon: None,
+                people: vec![],
                 content: CalendarContent::Events,
             },
         };

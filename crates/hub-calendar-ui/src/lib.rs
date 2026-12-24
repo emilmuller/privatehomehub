@@ -25,12 +25,12 @@ mod pull;
 mod quick;
 mod reminders;
 mod side;
-mod sky;
 mod special;
 mod tasks;
 mod ticks;
 mod tint;
 mod week;
+mod who;
 mod words;
 mod world;
 
@@ -38,9 +38,13 @@ pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
-pub use open::{open_event, open_event_on};
-pub use person::{Birthday, Everybody, With, birthdays, next_for_everybody, next_with, read_birthday, set_birthday};
-pub use tint::Tint;
+pub use open::{open_event, open_event_of, open_event_on};
+pub use page::show_day;
+pub use person::{
+    Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_with, read_birthday, set_birthday,
+};
+pub use tasks::{done, tick};
+pub use tint::{EVENT, Tint, name as event_name};
 pub use words::{day, when};
 
 /// The tables on the hub that decide what a calendar shows. A change in one of them is on the screen right away.

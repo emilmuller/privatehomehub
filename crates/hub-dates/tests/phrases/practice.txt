@@ -86,3 +86,40 @@ Dinner two days before every full moon at 7pm | Dinner | 2026-12-22T19:00 | | 12
 Night swim every full moon until April | Night swim | 2026-12-24 | | 12-24 01-22 02-21 |
 Water the cactus the day after each new moon | Water the cactus | 2027-01-08 | | 01-08 02-07 03-09 |
 Quarterly review on Tuesday at 2pm | Review | 2026-12-29T14:00 | | 12-29 03-29 06-29 |
+# A place, with every kind of time around it.
+Sleepover at Mia's from Monday to Tuesday | Sleepover | 2026-12-28 | 2026-12-29 | | Mia's
+Sleepover at Mia's between Monday and Wednesday | Sleepover | 2026-12-28 | 2026-12-30 | | Mia's
+Sleepover from Monday at Mia's to Tuesday | Sleepover | 2026-12-28 | 2026-12-29 | | Mia's
+Sleepover at Mia's, from Monday to Tuesday | Sleepover | 2026-12-28 | 2026-12-29 | | Mia's
+Sleepover at Mia's (Monday to Tuesday) | Sleepover | 2026-12-28 | 2026-12-29 | | Mia's
+Sleepover at Emma's from Monday to Tuesday | Sleepover | 2026-12-28 | 2026-12-29 | | Emma's
+Football camp at the stadium from 5 to 8 August | Football camp | 2027-08-05 | 2027-08-08 | | the stadium
+Visit at Mia's from Friday 6pm to Sunday 5pm | Visit | 2026-12-25T18:00 | 2026-12-27T17:00 | | Mia's
+Workshop at the library starting Friday at 7 | Workshop | 2026-12-25T19:00 | | | the library
+Handover at the office no later than Friday | Handover | 2026-12-25 | | | the office
+Rehearsal at church before 6pm tomorrow | Rehearsal | 2026-12-23T18:00 | | | church
+Rehearsal at church after 6pm tomorrow | Rehearsal | 2026-12-23T18:00 | | | church
+Skiing at the cabin over Easter | Skiing | 2027-03-28 | | | the cabin
+Skiing at the cabin during the weekend | Skiing | 2026-12-26 | 2026-12-27 | | the cabin
+Skiing at the cabin sometime next week | Skiing | 2026-12-28 | 2027-01-03 | | the cabin
+Skiing at the cabin all of Friday | Skiing | 2026-12-25 | | | the cabin
+Skiing at the cabin on the evening of Friday | Skiing | 2026-12-25T19:00 | | | the cabin
+Swimming at the pool on Mondays | Swimming | 2026-12-28 | | 12-28 01-04 01-11 | the pool
+Swimming at the pool every Friday from 8 January to 1 June | Swimming | 2027-01-08 | | 01-08 01-15 01-22 | the pool
+Picnic at the lake by the sea on Friday | Picnic | 2026-12-25 | | | the lake by the sea
+Lunch at Over the Top on Friday | Lunch | 2026-12-25T12:00 | | | Over the Top
+Quiz at the Friday Club on Monday at 19 | Quiz | 2026-12-28T19:00 | | | the Friday Club
+Picnic at Mia's early on Friday | Picnic early | 2026-12-25 | | | Mia's
+Take a look at the car on Friday | Take a look at the car | 2026-12-25 | | |
+Concert 27.12. at 18 at Eidsvoll | Concert | 2026-12-27T18:00 | | | Eidsvoll
+Ski trip 27.-30.12. | Ski trip | 2026-12-27 | 2026-12-30 | |
+Summer holiday in weeks 28-30 | Summer holiday | 2027-07-12 | 2027-08-01 | |
+Open day 14 January at 18-20 | Open day | 2027-01-14T18:00 | 2027-01-14T20:00 | |
+Open day from 18 to 20 on 14 January | Open day | 2027-01-14T18:00 | 2027-01-14T20:00 | |
+Emma's birthday | Emma's birthday | 2027-05-04 | | |
+Christmas at grandma's | Christmas | 2026-12-25 | | | grandma's
+Handball Tuesday and Thursday at 17:30 | Handball | 2026-12-22T17:30 | | 12-22 12-24 |
+Trip Friday and Saturday | Trip | 2026-12-25 | 2026-12-26 | |
+Trip from Friday evening until Sunday afternoon | Trip | 2026-12-25T19:00 | 2026-12-27T16:00 | |
+Flight Jul 5 at 10 | Flight | 2027-07-05T10:00 | | |
+Run 28.10 km tomorrow | Run 28.10 km | 2026-12-23 | | |

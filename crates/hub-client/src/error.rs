@@ -13,6 +13,12 @@ pub enum Error {
     /// The username or password is wrong, or the hub is not the one it claims to be.
     #[error("wrong username or password")]
     WrongPassword,
+    /// Not the code that was chosen on this device.
+    #[error("wrong code, {left} tries left")]
+    WrongCode { left: u8 },
+    /// No code gets in here, or not any more after too many wrong ones. The password does.
+    #[error("only the password gets in")]
+    NoCode,
     #[error("{0}")]
     Refused(Problem),
     /// A file on this device could not be read or written.
@@ -27,12 +33,18 @@ impl Error {
     pub fn is_signed_out(&self) -> bool {
         matches!(self, Self::Refused(problem) if problem.code == ProblemCode::SignedOut)
     }
+
+    /// It is gone, or this user may not know that it is there.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Refused(problem) if problem.code == ProblemCode::NotFound)
+    }
 }
 
 impl From<Problem> for Error {
     fn from(problem: Problem) -> Self {
         match problem.code {
             ProblemCode::WrongPassword => Self::WrongPassword,
+            ProblemCode::NoCode => Self::NoCode,
             _ => Self::Refused(problem),
         }
     }

@@ -4,8 +4,8 @@ A screen is a small JavaScript program that runs on the hub. All apps draw what 
 
 ```js
 function view(state) {
-    const open = sql`select c.id, c.name, e.name as who from packing c left join entities e on e.id = c.who where not packed order by c.created_at`;
-    const done = sql`select id, name from packing where packed order by packed_at desc limit 20`;
+    const open = sql`select c.id, c.name, e.name as who from shopping c left join entities e on e.id = c.who where not bought order by c.created_at`;
+    const done = sql`select id, name from shopping where bought order by bought_at desc limit 20`;
     return [
         form([field("name", "", { placeholder: "Add something" })], "add", { button: "Add" }),
         open.length
@@ -14,22 +14,22 @@ function view(state) {
                 press: dialog([field("name", "Name", { value: i.name })], act("rename", { id: i.id }), { title: "Change" }),
                 buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
             })))
-            : empty("Nothing to pack", { icon: "backpack", text: "Add what you take along, and everybody sees it." }),
-        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Packed" }),
+            : empty("Nothing to buy", { icon: "basket", text: "Add what is missing, and everybody sees it." }),
+        done.length && list(done.map(i => ({ title: i.name, checked: true, check: act("tick", { id: i.id, done: false }) })), { title: "Bought" }),
     ];
 }
 const actions = {
     add({ name }) {
-        if (sql`select 1 from packing where not packed and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
-        sql`insert into packing (name) values (${name})`;
+        if (sql`select 1 from shopping where not bought and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        sql`insert into shopping (name) values (${name})`;
     },
-    rename({ id, name }) { sql`update packing set name = ${name} where id = ${id}`; },
-    tick({ id, done }) { sql`update packing set packed = ${done}, packed_at = case when ${done} then now() end where id = ${id}`; },
-    remove({ id }) { sql`delete from packing where id = ${id}`; },
+    rename({ id, name }) { sql`update shopping set name = ${name} where id = ${id}`; },
+    tick({ id, done }) { sql`update shopping set bought = ${done}, bought_at = case when ${done} then now() end where id = ${id}`; },
+    remove({ id }) { sql`delete from shopping where id = ${id}`; },
 };
 function glance() {
-    const [{ n }] = sql`select count(*)::int as n from packing where not packed`;
-    return n ? { big: `${n} to pack`, small: "Packing list" } : null;
+    const [{ n }] = sql`select count(*)::int as n from shopping where not bought`;
+    return n ? { big: `${n} to buy`, small: "Shopping" } : null;
 }
 ```
 
@@ -37,6 +37,7 @@ function glance() {
 - `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("That is on the list already")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that somebody was told. Never return one that says it worked.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
 - `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. Return only what is between the two days, both included.
+- `notices()` is optional, for what `me` should do something about: something is late, nobody has taken it on, a warranty ends soon. It appears in the overview of their day among what the rest of the hub noticed, so return only what really needs them and never what is merely new or going well. Usually that is nothing. Return objects with an `id` that stays the same while it is about the same, a `kind` such as "late", `title` and `text` in a few words, `weight` ("note", "matters" when something goes wrong if nobody does anything, "urgent" when that is today), and `day`, `time` and `person` if they apply. Up to two `buttons` take care of it with one press: `button("Done", act("tick", { id, done: true }), { undo: act("tick", { id, done: false }) })`. Say many of the same as one.
 - `state` is an object that stays while somebody looks at the screen, for each person on their own. Keep choices there, not data.
 
 ## What makes a screen good
@@ -47,3 +48,4 @@ function glance() {
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.
 - Connect it to what is there already: people instead of names typed again, the calendar for what has a date.
+- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everybody” and “Only you”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.

@@ -9,6 +9,7 @@
 //! private database and can change only that.
 
 mod check;
+mod noticing;
 mod on_calendar;
 mod outline;
 mod routes;
@@ -20,7 +21,11 @@ pub use routes::router;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_protocol::screens::{Dated, Doing, Glances, Look, Screen, Touch};
+use hub_plugins::Plugins;
+use hub_protocol::{
+    calendar::Audience,
+    screens::{Dated, Doing, Glances, Look, Screen, Touch},
+};
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
 use serde_json::Map;
@@ -60,13 +65,20 @@ pub struct Row {
 
 impl Row {
     fn shown(self, private: bool) -> Screen {
-        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private }
+        Screen { id: self.screen, name: self.name, icon: self.icon, about: self.about, private, mine: None }
     }
 }
 
-/// Whether it defines the function that fills the calendar.
-fn has_calendar(code: &str) -> bool {
-    ["function calendar(", "const calendar ", "calendar ="].iter().any(|start| code.contains(start))
+/// Whether people take these for the same name.
+fn is_same(one: &str, other: &str) -> bool {
+    one.trim().to_lowercase() == other.trim().to_lowercase()
+}
+
+/// Whether it defines a function with this name, such as the one that fills the calendar.
+fn defines(code: &str, name: &str) -> bool {
+    [format!("function {name}("), format!("const {name} "), format!("{name} =")]
+        .iter()
+        .any(|start| code.contains(start))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -92,25 +104,73 @@ pub async fn furnish(home: &Home) -> Result<(), HomeError> {
     // The AI can delete it like any other table. This brings it back, and does nothing when all is well.
     let mut connection = home.connection().await?;
     sqlx::raw_sql(include_str!("screens.sql")).execute(&mut *connection).await?;
-    home.announce_new_tables(&mut connection).await
-}
-
-/// What every home has from the first day: a plain list of what has to be done. From then on it belongs to the family
-/// and the AI, who may change it or throw it out like any other screen, so it is never put back.
-pub async fn move_in(home: &Home) -> Result<(), ScreenError> {
-    const NAME: &str = "Chores";
-    furnish(home).await?;
-    let mut connection = home.connection().await?;
-    let query = "select exists (select 1 from screens where name = $1)";
-    if sqlx::query_scalar(query).bind(NAME).fetch_one(&mut *connection).await? {
-        return Ok(());
-    }
-    sqlx::raw_sql(include_str!("chores.sql")).execute(&mut *connection).await?;
     home.announce_new_tables(&mut connection).await?;
     drop(connection);
-    let (about, code) = ("What has to be done at home", include_str!("chores.js"));
-    let why = "Every home begins with it";
-    save(home, &Change { screen: Uuid::now_v7(), name: NAME, icon: "chores", about, code, why }).await
+    // The apps list them all, and what is shown on them has tables of its own.
+    home.leave_out_of_search(&[("screens", &["*"])]).await
+}
+
+/// A screen that is there from the first day.
+struct First {
+    name: &'static str,
+    icon: &'static str,
+    about: &'static str,
+    tables: &'static str,
+    code: &'static str,
+}
+
+const CHORES: First = First {
+    name: "Chores",
+    icon: "chores",
+    about: "What has to be done at home",
+    tables: include_str!("chores.sql"),
+    code: include_str!("chores.js"),
+};
+
+const PACKING: First = First {
+    name: "Packing",
+    icon: "suitcase",
+    about: "What to take along on each trip",
+    tables: include_str!("packing.sql"),
+    code: include_str!("packing.js"),
+};
+
+/// Why there is a version that came with the hub. Whatever else is written there was done by the family or the AI.
+const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Every home begins with it"];
+const BEGINNING: &str = "It is there from the beginning";
+const BETTER: &str = "A newer hub came with a better one";
+
+/// What every home has from the first day, and every person for themselves. It belongs to them and the AI, who may change
+/// it or throw it out like any other screen. Then it stays the way they want it. As long as nobody did, it gets better
+/// with every version of the hub.
+pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
+    furnish(home).await?;
+    let all: &[First] = match whose {
+        Audience::Family => &[CHORES, PACKING],
+        Audience::OnlyMe => &[PACKING],
+    };
+    for first in all {
+        let mut connection = home.connection().await?;
+        let query = "select exists (select 1 from screens where name = $1)";
+        let is_known: bool = sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await?;
+        let (screen, why) = if is_known {
+            let query = "select screen from (
+                    select distinct on (screen) * from screens where screen is not null order by screen, id desc
+                ) newest where name = $1 and not removed and why = any($2) and (icon, about, code) <> ($3, $4, $5)";
+            let query = sqlx::query_scalar(query).bind(first.name).bind(&FROM_THE_HUB[..]);
+            let query = query.bind(first.icon).bind(first.about).bind(first.code);
+            let Some(older) = query.fetch_optional(&mut *connection).await? else { continue };
+            (older, BETTER)
+        } else {
+            (Uuid::now_v7(), BEGINNING)
+        };
+        sqlx::raw_sql(first.tables).execute(&mut *connection).await?;
+        home.announce_new_tables(&mut connection).await?;
+        drop(connection);
+        let First { name, icon, about, code, .. } = *first;
+        save(home, &Change { screen, name, icon, about, code, why }).await?;
+    }
+    Ok(())
 }
 
 /// The screens in one database, the oldest first, so that they keep their places.
@@ -166,6 +226,7 @@ pub async fn code_of(home: &Home, screen: Uuid, version: Uuid) -> Result<Option<
 pub struct Screens {
     family: Home,
     private: PrivateHomes,
+    plugins: Plugins,
 }
 
 /// The account and the person who looks.
@@ -176,15 +237,21 @@ struct Asking {
 }
 
 impl Screens {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins) -> Self {
+        Self { family, private, plugins }
     }
 
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
-        let shown = |private: bool| move |row: Row| row.shown(private);
-        Ok(shared.into_iter().map(shown(false)).chain(private.into_iter().map(shown(true))).collect())
+        let mut all: Vec<Screen> = shared.into_iter().map(|row| row.shown(false)).collect();
+        for row in private {
+            match all.iter_mut().find(|screen| !screen.private && is_same(&screen.name, &row.name)) {
+                Some(screen) if screen.mine.is_none() => screen.mine = Some(row.screen),
+                _ => all.push(row.shown(true)),
+            }
+        }
+        Ok(all)
     }
 
     async fn touch(&self, asking: Asking, id: Uuid, touch: Touch) -> Result<Look, ScreenError> {
@@ -201,7 +268,7 @@ impl Screens {
         let own = self.private.open(user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
         let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
-        let dated = all.filter(|(row, _)| has_calendar(&row.code));
+        let dated = all.filter(|(row, _)| defines(&row.code, "calendar"));
         Ok(dated.map(|(row, private)| row.shown(private)).collect())
     }
 
@@ -237,8 +304,8 @@ impl Screens {
         let viewer = self.viewer(asking, zone).await?;
         let mut glances = Glances::new();
         for (reach, rows) in [
-            (Reach { own: &self.family, family: None }, list(&self.family).await?),
-            (Reach { own: &own, family: Some(&self.family) }, list(&own).await?),
+            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, list(&self.family).await?),
+            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, list(&own).await?),
         ] {
             for row in rows.into_iter().filter(|row| row.code.contains("glance")) {
                 match run(reach, &row.code, &viewer, Map::new(), Task::Glance).await {
@@ -246,6 +313,12 @@ impl Screens {
                     Ok(_) => {}
                     Err(error) => tracing::debug!("The screen {} has no glance: {error}", row.name),
                 }
+            }
+        }
+        // The two halves of one place have one line together, and what is for everybody comes first.
+        for Screen { id, mine, .. } in self.list(asking).await? {
+            if let Some(glance) = mine.and_then(|mine| glances.remove(&mine)) {
+                glances.entry(id).or_insert(glance);
             }
         }
         Ok(glances)
@@ -259,10 +332,10 @@ impl Screens {
 
     async fn find<'a>(&'a self, own: &'a Home, id: Uuid) -> Result<(Reach<'a>, Row), ScreenError> {
         if let Some(row) = list(&self.family).await?.into_iter().find(|row| row.screen == id) {
-            return Ok((Reach { own: &self.family, family: None }, row));
+            return Ok((Reach { own: &self.family, family: None, house: Some(&self.plugins) }, row));
         }
         let row = list(own).await?.into_iter().find(|row| row.screen == id).ok_or(ScreenError::NotFound)?;
-        Ok((Reach { own, family: Some(&self.family) }, row))
+        Ok((Reach { own, family: Some(&self.family), house: Some(&self.plugins) }, row))
     }
 
     async fn viewer(&self, asking: Asking, zone: Option<&str>) -> Result<Viewer, ScreenError> {

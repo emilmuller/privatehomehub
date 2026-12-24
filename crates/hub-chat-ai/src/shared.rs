@@ -29,11 +29,10 @@ impl Chats for SharedChats {
             .map(|chat| {
                 let others: Vec<_> =
                     people(chat).filter(|member| member.address != you).map(|member| member.name.clone()).collect();
-                let is_group = chat.kind == ChatKind::Group;
                 SharedChat {
                     id: chat.id,
-                    title: if is_group && !chat.title.is_empty() { chat.title.clone() } else { others.join(", ") },
-                    is_group,
+                    title: title_for(chat, you),
+                    is_group: chat.kind == ChatKind::Group,
                     has_guests: people(chat).any(|member| member.address.home != me.home),
                     others,
                     lines: lines(chat, you),
@@ -66,6 +65,15 @@ impl Chats for SharedChats {
         });
         Ok(())
     }
+}
+
+/// What `you` call a chat: its name, or who else is in it.
+pub fn title_for(chat: &ChatView, you: Address) -> String {
+    if chat.kind == ChatKind::Group && !chat.title.is_empty() {
+        return chat.title.clone();
+    }
+    let others = people(chat).filter(|member| member.address != you).map(|member| member.name.clone());
+    others.collect::<Vec<_>>().join(", ")
 }
 
 /// What `you` can read as well: everything since they came in.

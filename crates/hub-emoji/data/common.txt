@@ -93,7 +93,7 @@
 🕎 hanukkah
 🌙 ramadan|eid|moon|moon phases|night shift
 🗳️ election|vote|voting
-🛏️ sleepover|sleep|bedtime
+🛏️ sleepover|sleep|bedtime|overnatting
 📺 tv
 📷 photos|photo shoot|photography
 🚒 fire drill

@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 use crate::{Model, Protocol, Usage};
 
 /// What a provider charges, in dollars for a million tokens.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Price {
     pub input: f64,
     /// What it remembered from an earlier request.
@@ -43,7 +45,7 @@ impl Price {
         if endpoint.base_url.is_some() && endpoint.api_key.is_none() {
             return None;
         }
-        Some(Self::known(&model.name).unwrap_or(UNKNOWN))
+        Some(model.price.or_else(|| Self::known(&model.name)).unwrap_or(UNKNOWN))
     }
 
     pub fn known(model: &str) -> Option<Self> {
@@ -81,6 +83,7 @@ mod tests {
             max_output: 8000,
             effort: Effort::Low,
             web_search: false,
+            price: None,
         }
     }
 

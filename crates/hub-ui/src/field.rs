@@ -20,6 +20,7 @@ pub struct Field {
     password: bool,
     disabled: bool,
     bare: bool,
+    large: bool,
     on_photo: Option<SharedString>,
 }
 
@@ -35,6 +36,7 @@ impl Field {
             password: false,
             disabled: false,
             bare: false,
+            large: false,
             on_photo: None,
         }
     }
@@ -47,6 +49,12 @@ impl Field {
     /// Slim and without its label, which only a screen reader still says. For where a placeholder is enough.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// As high as a large button, for one that stands beside it.
+    pub fn large(mut self) -> Self {
+        self.large = true;
         self
     }
 
@@ -95,7 +103,7 @@ impl RenderOnce for Field {
         let c = &style.colors;
         let focused = self.state.focus_handle(cx).is_focused(window);
         let failed = self.error.is_some();
-        let height = style.metrics.control_height + if self.bare { px(0.) } else { px(4.) };
+        let height = style.metrics.control_height + if self.bare && !self.large { px(0.) } else { px(4.) };
         let radius = style.metrics.control_radius;
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
@@ -180,6 +188,13 @@ impl RenderOnce for Field {
             })
             .child(smooth(("field-words", self.state.entity_id())).in_gap(px(5.)).children(words))
     }
+}
+
+/// Whether somebody searches in this field: they are in it, or have written something. Until then it can be a button
+/// where there is little room.
+pub fn is_searching(search: &Entity<InputState>, window: &Window, cx: &App) -> bool {
+    let search = search.read(cx);
+    search.focus_handle(cx).is_focused(window) || !search.value().is_empty()
 }
 
 /// A field for more than a line, with its label.

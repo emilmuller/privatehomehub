@@ -393,7 +393,7 @@ pub trait StyledText: Styled + Sized {
     }
 
     fn text_subtitle(self, style: &Style) -> Self {
-        self.text_strong(style).text_size(style.metrics.subtitle)
+        self.text_strong(style).text_as_large_as(style.metrics.subtitle)
     }
 
     fn text_title(self, style: &Style) -> Self {
@@ -404,12 +404,16 @@ pub trait StyledText: Styled + Sized {
         self.heading(style, style.metrics.display)
     }
 
+    /// Another size than usual, with a line as high as the fonts of all systems are. In a lower one the end of a g is
+    /// missing where something is cut to fit.
+    fn text_as_large_as(self, size: Pixels) -> Self {
+        self.text_size(size).line_height((size * 1.36).ceil())
+    }
+
     /// Large letters, in any size. The larger, the lighter.
     fn heading(self, style: &Style, size: Pixels) -> Self {
         self.font_family(style.display_font.clone())
-            .text_size(size)
-            // As high as the font is, or the lower part of a g goes missing where something is cut to fit.
-            .line_height(size * 1.3)
+            .text_as_large_as(size)
             .font_weight(if size < px(30.) { FontWeight::SEMIBOLD } else { FontWeight(350.) })
             .text_color(style.colors.text)
     }

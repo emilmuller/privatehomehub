@@ -8,7 +8,7 @@ use gpui_kit::{
     MouseMoveEvent, Pixels, Point, SharedString, Size, SpringAnimation, Subscription, WeakEntity, Window, WindowBounds,
     canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
 };
-use hub_app::{APP_ID, plain_frame};
+use hub_app::{app_id, plain_frame};
 use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, cameras, microphones, screens, speakers};
 use hub_ui::{
     ActiveStyle, Avatar, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
@@ -48,7 +48,7 @@ pub fn open(calls: WeakEntity<Calls>, video: bool, cx: &mut App) {
             screen.center(),
             size(wanted.width.min(screen.size.width), wanted.height.min(screen.size.height)),
         ));
-        let options = app_window_options("Call".into(), APP_ID, place, LEAST);
+        let options = app_window_options("Call".into(), app_id(), place, LEAST);
         let opening = gpui_kit::open_window(options, cx, {
             let calls = calls.clone();
             move |window, cx| cx.new(|cx| CallWindow::new(calls, window, cx))

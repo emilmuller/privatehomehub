@@ -2,27 +2,22 @@
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
-use gpui_kit::base::motion::transition;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Role,
-    SharedString, Stateful, Subscription, Task, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show,
+    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show, show_and,
 };
-use hub_chat_ui::{
-    Assistant, Back, ComeForward,
-    days::short_time,
-    motion::{quick, smooth},
-};
+use hub_chat_ui::{Assistant, Back, ComeForward, days::short_time};
 use hub_client::{
     messenger::{Address, Body, ChatKind, ChatView, MemberRole, Message},
     protocol::{HubKey, ai::ConversationState},
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
+    ActiveStyle, Beside, Button, Edge, Field, Icon, Kind, Notice, Picked, Portrait, StyledText, Tone, Toolbar, badge,
     motion::Rise, open_menu, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -41,8 +36,14 @@ use crate::{
 };
 
 const LIST_WIDTH: f32 = 292.;
+/// What a conversation needs before something stands beside it.
+const LEAST: f32 = 360.;
+/// With less over a chat, its tools say less, so that its name keeps its room.
+const ROOM_FOR_WORDS: f32 = 640.;
+/// With even less, what the list can do as well is left to it.
+const ROOM_FOR_TOOLS: f32 = 540.;
 /// With less room than this there is only the list.
-const NARROW: gpui_kit::Pixels = px(700.);
+const NARROW: Pixels = px(700.);
 
 pub struct Messages {
     chats: Entity<Chats>,
@@ -398,7 +399,7 @@ impl Messages {
         Some(line.into_any_element())
     }
 
-    fn header(&self, chat: &ChatView, cx: &mut Context<Self>) -> Toolbar {
+    fn header(&self, chat: &ChatView, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
         let style = cx.style();
         let c = &style.colors;
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
@@ -413,7 +414,7 @@ impl Messages {
         let has_ai = chat.has_ai();
         let going = hub_calls_ui::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
-        let has_words = going.is_none();
+        let has_words = going.is_none() && room >= px(ROOM_FOR_WORDS);
         let ai = has_ai.then(|| {
             div()
                 .id("ai-is-here")
@@ -476,8 +477,12 @@ impl Messages {
         }
         if let Some(going) = going {
             let people = if going.people == 1 { "1 person".to_owned() } else { format!("{} people", going.people) };
-            let words =
-                if going.is_here { "You are in the call".to_owned() } else { format!("Join the call · {people}") };
+            let words = match room >= px(ROOM_FOR_WORDS) {
+                true if going.is_here => "You are in the call".to_owned(),
+                true => format!("Join the call · {people}"),
+                false if going.is_here => "In the call".to_owned(),
+                false => "Join".to_owned(),
+            };
             let green = hub_calls_ui::GREEN;
             toolbar = toolbar.right(
                 div()
@@ -517,10 +522,12 @@ impl Messages {
                 );
         }
         if self.only.is_none() {
-            toolbar = toolbar.inner().right(
-                Button::icon_only("apart", Icon::Apart, "Open in its own window")
-                    .on_click(move |_, _, cx| open_apart(id, cx)),
-            );
+            let apart = Button::icon_only("apart", Icon::Apart, "Open in its own window")
+                .on_click(move |_, _, cx| open_apart(id, cx));
+            toolbar = toolbar.inner();
+            if room >= px(ROOM_FOR_TOOLS) {
+                toolbar = toolbar.right(apart);
+            }
         }
         toolbar.right(Button::icon_only("details-button", Icon::Named("properties"), about).on_click(cx.listener(
             |this, _, _, cx| {
@@ -592,6 +599,8 @@ impl Messages {
                 div()
                     .relative()
                     .mt(px(8.))
+                    .px(px(24.))
+                    .text_center()
                     .text_body(&style)
                     .text_size(px(15.))
                     .text_color(style.colors.text_secondary)
@@ -760,6 +769,24 @@ pub fn write_to(person: Uuid, cx: &mut App) {
     }
 }
 
+/// Begins a message to somebody, who is at home here or a friend. Whoever writes reads it over and sends it.
+pub fn begin_message(to: Uuid, text: String, cx: &mut App) {
+    let Some(address) = address_of(to, cx) else { return };
+    let chats = Chats::of(cx);
+    let chats = chats.read(cx);
+    let lives_here = chats.me().is_some_and(|me| me.home == address.home);
+    let Some(chat) = direct(chats, address).or_else(|| chats.start(&[address], "", "", lives_here)) else { return };
+    let begin = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| {
+            page.show(chat, window, cx);
+            let Some(open) = &page.open else { return };
+            open.read(cx).composer.clone().update(cx, |composer, cx| composer.begin(&text, window, cx));
+        });
+    };
+    let thing = thing_of(chat, cx);
+    show_and(thing, Some(Box::new(begin)), cx);
+}
+
 /// The chat with nobody but this person.
 pub fn direct(chats: &Chats, who: Address) -> Option<Uuid> {
     chats.view().chats.iter().find_map(|chat| {
@@ -839,10 +866,11 @@ impl Render for Messages {
             self.open = None;
         }
         let shows = self.shows_details && chat.is_some();
-        let width = transition("details", if shows { details::WIDTH } else { 0. }, smooth(), window, cx);
-        let strength = transition("details-strength", if shows { 1.0_f32 } else { 0. }, quick(), window, cx);
         let shows_list = self.only.is_none();
         self.is_narrow = page_width(window, cx) < NARROW;
+        let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
+        let room = page_width(window, cx) - px(list);
+        let beside = Beside::new("details", shows, details::WIDTH, LEAST, room, window, cx);
         if let Some(assistant) = &self.assistant {
             let this = cx.weak_entity();
             let back: Back = Rc::new(move |_, cx| {
@@ -868,7 +896,6 @@ impl Render for Messages {
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
         drop(old);
         if let Some(old) = &self.old {
-            let room = page_width(window, cx) - px(side_width("chats-list", LIST_WIDTH, cx));
             old.update(cx, |old, _| old.room = room);
             let old = div().size_full().child(old.clone());
             return div()
@@ -878,25 +905,29 @@ impl Render for Messages {
                 .child(div().flex_1().min_w_0().h_full().child(old));
         }
         if let Some(open) = &self.open {
-            let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
-            let room = page_width(window, cx) - px(list + width);
+            let room = room - px(beside.takes());
             open.update(cx, |open, _| open.room = room);
         }
-        let about = chat.as_ref().filter(|_| width > 0.).map(|chat| details(chat, cx));
+        let about = chat.as_ref().filter(|_| beside.is_there()).map(|chat| details(chat, cx));
 
         let (toolbar, middle) = match (&chat, &self.open) {
             (Some(chat), Some(open)) => {
                 let middle = div().size_full().child(open.clone()).into_any_element();
-                (self.header(chat, cx), middle)
+                (self.header(chat, room, cx), middle)
             }
             _ => {
                 let toolbar = Toolbar::new(if shows_list { "" } else { MESSAGES.name }).bare();
                 (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
             }
         };
-        let body = div().size_full().flex().child(div().flex_1().min_w_0().h_full().child(middle)).children(
-            about.map(|about| div().flex_none().w(px(width)).h_full().overflow_hidden().opacity(strength).child(about)),
-        );
+        let this = cx.weak_entity();
+        let away = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.shows_details = false;
+                cx.notify();
+            });
+        };
+        let body = beside.lay(middle, about, away, cx);
         div()
             .size_full()
             .flex()

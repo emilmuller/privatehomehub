@@ -30,19 +30,26 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_blobs::PlaceConfig;
-use hub_calendar::Calendars;
+use hub_calendar::{Calendars, Viewer};
 use hub_chat_ai::ChatAi;
+use hub_day::Days;
 use hub_files::Files;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
+use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
+use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
-use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
+use hub_plugins::Plugins;
+use hub_posts::Posts;
+use hub_protocol::{
+    HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, calendar::Audience, normalize_username,
+};
 use hub_screens::Screens;
 use hub_sources::Sources;
-use hub_vault::VaultError;
+use hub_vault::{Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::Gate;
 use jiff::SignedDuration;
@@ -87,10 +94,16 @@ pub struct Hub {
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
+    ai_care: JoinHandle<()>,
+    ai_ears: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    post_work: JoinHandle<()>,
+    day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
+    plugins: Plugins,
+    index_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
     away: Away,
@@ -167,15 +180,26 @@ impl Hub {
             databases.vault.clone(),
             live.clone(),
         )?;
-        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
+        // Only one, because each writes all of it.
+        let safe = secrets.safe()?;
+        let plugins = Plugins::open(
+            databases.plugins.clone(),
+            safe.clone(),
+            databases.home.clone(),
+            live.clone(),
+            !config.allow_local_web,
+        )
+        .await?;
+        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone(), plugins.clone());
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
-        // Only one, because each writes all of it.
-        let safe = secrets.safe()?;
+        let index = Index::new(data.join("index"));
+        // The parts that notice something are added below, once they are there.
+        let notices = Notices::new(databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: safe.clone(),
@@ -189,6 +213,9 @@ impl Hub {
             calendar_providers: calendar_providers.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
+            plugins: plugins.clone(),
+            index: index.clone(),
+            notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
@@ -244,7 +271,41 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let posts = Posts::open(
+            databases.posts.clone(),
+            databases.home.clone(),
+            homes.clone(),
+            files.clone(),
+            index.clone(),
+            live.clone(),
+        )
+        .await?;
+        index.add(Arc::new(posts.clone()));
+        let days = Days::new(hub_day::Setup {
+            home: databases.home.clone(),
+            private_homes: databases.private_homes.clone(),
+            vault: databases.vault.clone(),
+            calendars: calendars.clone(),
+            weather: weather.clone(),
+            notices: notices.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let agents = agents.clone();
+                move |who: Viewer, system, facts| {
+                    let agents = agents.clone();
+                    Box::pin(async move { agents.ask_briefly_for(who.user, who.person, system, facts).await })
+                }
+            }),
+        });
+        notices.add(days.clone());
+        notices.add(screens.clone());
+        notices.add(papers.clone());
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
+        // Last, because it leaves out what the others tell about.
+        index.add_homes(databases.home.clone(), databases.private_homes.clone());
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
             secrets.away()?,
@@ -254,8 +315,9 @@ impl Hub {
             live.clone(),
         );
         let readers = readers(&databases).await?;
-        if let Err(error) = hub_screens::move_in(&databases.home).await {
-            tracing::warn!(%error, "the home begins without its list of chores");
+        let audiences = audiences(&databases, &chat_ai).await?;
+        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
+            tracing::warn!(%error, "the home begins without the screens every home has");
         }
 
         let app = App {
@@ -272,13 +334,18 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            posts: posts.clone(),
+            notices,
+            days: days.clone(),
             sources: sources.clone(),
+            plugins: plugins.clone(),
             homes: homes.clone(),
             away: away.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
             live: live.clone(),
             map: place::Map::new()?,
             atlas,
+            index: index.clone(),
             weather: weather.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
@@ -299,6 +366,7 @@ impl Hub {
         server.http_builder().http2().initial_connection_window_size(8 << 20);
         let server = server.serve(service);
 
+        plugins.start();
         let sign = if config.unlisted || address.ip().is_loopback() {
             None
         } else {
@@ -326,13 +394,19 @@ impl Hub {
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
+            ai_care: tokio::spawn(tell_about_models(agents.clone(), databases.vault.clone())),
+            ai_ears: tokio::spawn(agents.clone().listen_to_what_happens()),
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
+            day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
             paper_work: tokio::spawn(papers.work(readers)),
+            post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
+            index_work: tokio::spawn(index.work(audiences, live.clone())),
             homes,
+            plugins,
             away,
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
@@ -363,6 +437,8 @@ impl Hub {
         self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
+        self.ai_care.abort();
+        self.ai_ears.abort();
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;
@@ -372,9 +448,13 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.post_work.abort();
+        self.day_work.abort();
         self.source_work.abort();
+        self.index_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
+        self.plugins.stop().await;
         self.away.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
@@ -401,11 +481,19 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
 async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
     let mut readers = Vec::new();
     for (user, person) in databases.vault.owners().await? {
-        if databases.accounts.exists("private", user).await? {
+        if databases.private_homes.is_there(user).await? {
             readers.push(Reader { user, person });
         }
     }
     Ok(readers)
+}
+
+/// Everybody who can find something: the family, each account, and each chat that the AI is in.
+async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Vec<hub_index::Audience>> {
+    use hub_index::Audience::{Home, Own};
+    let accounts = databases.vault.owners().await?.into_iter().map(|(user, _)| user);
+    let own = accounts.chain(chat_ai.memories().await).map(Own);
+    Ok(std::iter::once(Home).chain(own).collect())
 }
 
 fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {
@@ -439,6 +527,26 @@ fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     io::Write::write_all(&mut options.open(path)?, text.as_bytes())
+}
+
+/// Whoever runs the hub hears when a model needs money or a new key, also when another one has stepped in for it.
+async fn tell_about_models(agents: Agents, vault: Vault) {
+    let mut troubles = agents.troubles();
+    while troubles.changed().await.is_ok() {
+        let Some(trouble) = troubles.borrow_and_update().clone() else { continue };
+        let provider = trouble.provider.unwrap_or(trouble.model);
+        let title = match trouble.why {
+            Absence::NoCredit => format!("The account with {provider} has no credit left"),
+            _ => format!("{provider} does not accept the hub's key any more"),
+        };
+        let text = "Other models step in if you allow it in the settings under “AI models”. There you can also enter \
+                    a new key, or let the hub try again.";
+        for (user, person) in vault.in_charge().await.unwrap_or_default() {
+            if let Err(error) = agents.tell(user, person, &title, text).await {
+                tracing::error!("Nobody could be told that a model needs something: {error:#}");
+            }
+        }
+    }
 }
 
 /// Checks every hour, because a computer at home is not always on when the day is over.

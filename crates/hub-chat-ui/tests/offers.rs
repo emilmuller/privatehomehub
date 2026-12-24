@@ -1,10 +1,16 @@
 //! Which models the app suggests, with what providers really offer.
 
-use hub_chat_ui::offers::{add, best, remove, small, title, to_talk};
+use hub_chat_ui::offers::{Purpose, add, best, remove, small, title, to_talk};
 use hub_client::protocol::ai::{AiOffer, AiProtocol, AiProvider, AiSettings};
 
 fn offers(names: &[&str]) -> Vec<AiOffer> {
-    let offer = |name: &&str| AiOffer { model: (*name).into(), title: None, context_window: None, max_output: None };
+    let offer = |name: &&str| AiOffer {
+        model: (*name).into(),
+        title: None,
+        context_window: None,
+        max_output: None,
+        price: None,
+    };
     names.iter().map(offer).collect()
 }
 
@@ -31,10 +37,11 @@ fn openai_suggests_its_everyday_model() {
     assert_eq!(chosen.model, "gpt-6.2-sol");
 
     let mut settings = AiSettings::default();
-    add(&mut settings, &provider("OpenAI", AiProtocol::OpenAi, None), &all, chosen, None);
+    add(&mut settings, &provider("OpenAI", AiProtocol::OpenAi, None), &all, chosen, None, Purpose::First);
     let names: Vec<_> = settings.models.iter().map(|model| model.name.as_str()).collect();
     assert_eq!(names, ["GPT-6.2 Sol", "GPT-6 Luna"]);
     assert_eq!(settings.small_model.as_deref(), Some("GPT-6 Luna"));
+    assert_eq!(settings.standins, ["GPT-6 Luna"]);
     assert_eq!(settings.embeddings.as_ref().map(|used| used.model.as_str()), Some("text-embedding-3-small"));
 
     remove(&mut settings, "GPT-6.2 Sol");
@@ -58,9 +65,32 @@ fn two_computers_at_home_stay_apart() {
     let mut settings = AiSettings::default();
     let first = provider("Ollama", AiProtocol::OpenAiChat, Some("http://127.0.0.1:11434/v1"));
     let second = provider("Ollama", AiProtocol::OpenAiChat, Some("http://192.168.1.4:11434/v1"));
-    add(&mut settings, &first, &all, &models[0], Some(32_000));
-    add(&mut settings, &second, &all, &models[0], Some(32_000));
+    add(&mut settings, &first, &all, &models[0], Some(32_000), Purpose::First);
+    add(&mut settings, &second, &all, &models[0], Some(32_000), Purpose::First);
     let names: Vec<_> = settings.providers.iter().map(|provider| provider.name.as_str()).collect();
     assert_eq!(names, ["Ollama", "Ollama 2"]);
     assert_eq!(settings.models[0].max_output, 8000);
+}
+
+#[test]
+fn another_service_steps_in_before_the_small_model() {
+    let claude = offers(&["claude-opus-5-6", "claude-haiku-5-5"]);
+    let mut settings = AiSettings::default();
+    add(&mut settings, &provider("Claude", AiProtocol::Claude, None), &claude, &claude[0], None, Purpose::First);
+    assert_eq!(settings.standins, [title(&claude[1])]);
+    let other =
+        provider("Gemini", AiProtocol::OpenAiChat, Some("https://generativelanguage.googleapis.com/v1beta/openai"));
+    let gemini = offers(&["gemini-pro", "gemini-flash"]);
+    add(&mut settings, &other, &gemini, &gemini[0], Some(256_000), Purpose::Standin);
+    assert_eq!(settings.standins, ["Gemini-pro".to_owned(), title(&claude[1])]);
+    assert_eq!(settings.models[0].name, title(&claude[0]));
+    // Nobody but the providers themselves searches the web.
+    assert!(settings.models[0].web_search && !settings.models.last().unwrap().web_search);
+
+    // Whoever was first steps in from now on.
+    add(&mut settings, &other, &gemini, &gemini[0], Some(256_000), Purpose::First);
+    assert_eq!(settings.models[0].name, "Gemini-pro");
+    assert_eq!(settings.standins, [title(&claude[0]), title(&claude[1])]);
+    remove(&mut settings, &title(&claude[1]));
+    assert_eq!(settings.standins, [title(&claude[0])]);
 }

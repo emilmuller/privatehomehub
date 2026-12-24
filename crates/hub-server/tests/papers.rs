@@ -50,6 +50,7 @@ async fn reader(owner: &Session, form: Value) -> Seen {
             max_output: 4000,
             effort: Default::default(),
             web_search: false,
+            price: None,
         }],
         ..AiSettings::default()
     };

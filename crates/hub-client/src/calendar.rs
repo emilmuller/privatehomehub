@@ -179,7 +179,7 @@ impl Session {
     }
 }
 
-fn here(path: &str) -> String {
+pub(crate) fn here(path: &str) -> String {
     // Names of time zones only have letters, digits and `/_+-`. Of those, a `+` would become a space.
     format!("{path}?time_zone={}", time_zone().replace('+', "%2B"))
 }

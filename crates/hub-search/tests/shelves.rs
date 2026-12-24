@@ -15,11 +15,12 @@ fn thing(id: u128, title: &str, text: &str) -> Thing {
         within: "Our house".into(),
         parts: vec![text.to_owned().into()],
         at: None,
+        labels: Vec::new(),
     }
 }
 
 fn find(shelves: &[&Shelf], text: &str) -> Vec<Hit> {
-    search(shelves, &Question { text, most: 10, ..Question::default() }, None).unwrap()
+    search(shelves, &Question { text, most: 10, ..Question::default() }, &[]).unwrap().hits
 }
 
 fn titles(hits: &[Hit]) -> Vec<&str> {
@@ -56,7 +57,7 @@ fn finds_words_in_all_their_forms() {
     assert!(find(&[&shelf], "").is_empty());
 
     let typing = Question { text: "hand", most: 10, is_typing: true, ..Question::default() };
-    assert_eq!(titles(&search(&[&shelf], &typing, None).unwrap()), ["Handleliste"]);
+    assert_eq!(titles(&search(&[&shelf], &typing, &[]).unwrap().hits), ["Handleliste"]);
 
     let hit = &find(&[&shelf], "garanti")[0];
     assert_eq!(&hit.part.text[hit.marks[0].clone()], "garanti");
@@ -162,23 +163,35 @@ fn meanings_find_what_words_do_not() {
     shelf.change(&some(), &[]).unwrap();
     let model = Pretend("first");
     let question = |text| Question { text, most: 10, ..Question::default() };
-    assert!(search(&[&shelf], &question("dentist"), Some(&model)).unwrap().is_empty());
+    assert!(search(&[&shelf], &question("dentist"), &[&model]).unwrap().hits.is_empty());
     assert_eq!(shelf.read_some(&model).unwrap(), 0);
-    let hits = search(&[&shelf], &question("dentist"), Some(&model)).unwrap();
+    let hits = search(&[&shelf], &question("dentist"), &[&model]).unwrap().hits;
     assert_eq!(titles(&hits), ["Tannlege Leo"]);
     assert!(hits[0].words < 0.1 && hits[0].meaning > 0.9);
 
-    // Another model reads everything again.
-    let model = Pretend("second");
+    // Another model reads everything again. Until it is done, the first one answers, and somebody can go back to it.
+    let many: Vec<_> = (100..140).map(|n| thing(n, "Notat", &format!("Nummer {n}"))).collect();
+    shelf.change(&many, &[]).unwrap();
+    while shelf.read_some(&model).unwrap() > 0 {}
+    let second = Pretend("second");
+    assert!(shelf.read_some(&second).unwrap() > 0);
+    assert_eq!(shelf.model().unwrap().as_deref(), Some("first"));
+    assert_eq!(
+        titles(&search(&[&shelf], &question("warranty"), &[&second, &model]).unwrap().hits),
+        ["Oppvaskmaskinen"]
+    );
     assert_eq!(shelf.read_some(&model).unwrap(), 0);
-    assert_eq!(titles(&search(&[&shelf], &question("warranty"), Some(&model)).unwrap()), ["Oppvaskmaskinen"]);
+    while shelf.read_some(&second).unwrap() > 0 {}
+    let model = second;
+    assert_eq!(shelf.model().unwrap().as_deref(), Some("second"));
+    assert_eq!(titles(&search(&[&shelf], &question("warranty"), &[&model]).unwrap().hits), ["Oppvaskmaskinen"]);
 
     // What did not change is not read again, and what is gone is forgotten.
     shelf.change(&some(), &[]).unwrap();
     assert_eq!(shelf.waiting().unwrap(), 0);
     shelf.change(&[], &[Key::new("notes", Uuid::from_u128(1))]).unwrap();
     shelf.tidy().unwrap();
-    assert!(search(&[&shelf], &question("warranty"), Some(&model)).unwrap().is_empty());
+    assert!(search(&[&shelf], &question("warranty"), &[&model]).unwrap().hits.is_empty());
 }
 
 #[test]
@@ -189,6 +202,7 @@ fn kinds_and_times_limit_what_is_found() {
     let things: Vec<_> = (0..20)
         .map(|n| Thing {
             at: Some(day(n)),
+            labels: if n == 0 { vec!["first".into()] } else { Vec::new() },
             kind: if n % 2 == 0 { "mail" } else { "event" }.into(),
             ..thing(n as u128, &format!("Number {n}"), "About the school trip")
         })
@@ -203,9 +217,46 @@ fn kinds_and_times_limit_what_is_found() {
         ..Question::default()
     };
     let mut found =
-        titles(&search(&[&shelf], &question, None).unwrap()).into_iter().map(str::to_owned).collect::<Vec<_>>();
+        titles(&search(&[&shelf], &question, &[]).unwrap().hits).into_iter().map(str::to_owned).collect::<Vec<_>>();
     found.sort();
     assert_eq!(found, ["Number 10", "Number 12", "Number 14"]);
     let newest = Question { text: "", ..question };
-    assert_eq!(titles(&search(&[&shelf], &newest, None).unwrap()), ["Number 14", "Number 12", "Number 10"]);
+    assert_eq!(titles(&search(&[&shelf], &newest, &[]).unwrap().hits), ["Number 14", "Number 12", "Number 10"]);
+
+    // Without some that have a label, and without some that somebody knows.
+    let all = |question: Question| {
+        let question = Question { text: "school trip", kinds: &["mail"], most: 20, ..question };
+        search(&[&shelf], &question, &[]).unwrap().hits
+    };
+    assert_eq!(all(Question::default()).iter().find(|hit| hit.title == "Number 0").unwrap().labels, ["first"]);
+    let except = [things[2].key.clone()];
+    let some = all(Question { without: &["first"], except: &except, ..Question::default() });
+    assert_eq!(some.len(), 8);
+    assert!(!titles(&some).iter().any(|title| ["Number 0", "Number 2"].contains(title)));
+}
+
+#[test]
+fn hits_come_in_pages() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let things: Vec<_> = (0..25).map(|n| thing(n, "Epler", &format!("Kurv nummer {n}"))).collect();
+    shelf.change(&things, &[]).unwrap();
+    let page =
+        |skip| search(&[&shelf], &Question { text: "epler", skip, most: 10, ..Question::default() }, &[]).unwrap();
+    let pages = [page(0), page(10), page(20)];
+    assert_eq!(pages.each_ref().map(|page| (page.hits.len(), page.total)), [(10, 25), (10, 25), (5, 25)]);
+    let all: std::collections::BTreeSet<_> = pages.iter().flat_map(|page| &page.hits).map(|hit| hit.key.id).collect();
+    assert_eq!(all.len(), 25);
+}
+
+#[test]
+fn others_can_suggest_something() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    shelf.change(&some(), &[]).unwrap();
+    let suggested = [(0, Key::new("notes", Uuid::from_u128(5)), 0.8), (0, Key::new("notes", Uuid::from_u128(77)), 0.9)];
+    let question = Question { text: "a red cabin in the snow", suggested: &suggested, most: 5, ..Question::default() };
+    assert_eq!(titles(&search(&[&shelf], &question, &[]).unwrap().hits), ["Hytta"]);
+    let question = Question { kinds: &["photo"], ..question };
+    assert!(search(&[&shelf], &question, &[]).unwrap().hits.is_empty());
 }

@@ -13,19 +13,42 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{commands, desk};
 
-const SHOW: u8 = b'o';
 const QUIT: u8 = b'q';
 
 /// The way for others to reach this one.
 pub struct Only(Option<LocalSocketListener>);
 
-/// What an app wants that somebody opens.
-pub enum Ask<'a> {
+/// What somebody wants who opens the app.
+pub enum Ask {
     Home,
     /// The thing with this key.
-    Thing(&'a str),
-    /// Only to be there, without a window.
-    Nothing,
+    Thing(String),
+    /// Something new in the section with this id.
+    New(String),
+    Search,
+}
+
+impl Ask {
+    /// For the way to an app that runs already.
+    fn pack(&self) -> (u8, &str) {
+        match self {
+            Self::Home => (b'h', ""),
+            Self::Thing(key) => (b'o', key),
+            Self::New(section) => (b'n', section),
+            Self::Search => (b's', ""),
+        }
+    }
+
+    fn unpack(kind: u8, words: String) -> Option<Self> {
+        Some(match kind {
+            b'h' => Self::Home,
+            b'o' if words.is_empty() => Self::Home,
+            b'o' => Self::Thing(words),
+            b'n' => Self::New(words),
+            b's' => Self::Search,
+            _ => return None,
+        })
+    }
 }
 
 /// An app that is about to end still listens for a moment. So whoever asks waits this long for an answer, and tries this
@@ -33,11 +56,12 @@ pub enum Ask<'a> {
 const PATIENCE: Duration = Duration::from_secs(5);
 const TRIES: u32 = 20;
 
-/// `None` if the app runs already. It has done what was asked for then.
-pub fn only(ask: &Ask) -> Option<Only> {
+/// `None` if the app runs already. It has done what was asked for then, if it was anything.
+pub fn only(ask: Option<&Ask>) -> Option<Only> {
     let listen = || -> io::Result<Option<LocalSocketListener>> {
         for _ in 0..TRIES {
             let Ok(other) = Stream::connect(name()?) else { break };
+            let Some(ask) = ask else { return Ok(None) };
             if does(other, ask)? {
                 return Ok(None);
             }
@@ -61,15 +85,11 @@ pub fn only(ask: &Ask) -> Option<Only> {
 
 /// Asks the app that runs already. False if it ended before it did anything.
 fn does(mut other: Stream, ask: &Ask) -> io::Result<bool> {
-    let key = match ask {
-        Ask::Home => "",
-        Ask::Thing(key) => key,
-        Ask::Nothing => return Ok(true),
-    };
     // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
     hub_ui::let_others_come_to_front();
-    let mut asked = vec![SHOW, u8::try_from(key.len()).map_err(io::Error::other)?];
-    asked.extend(key.as_bytes());
+    let (kind, words) = ask.pack();
+    let mut asked = vec![kind, u8::try_from(words.len()).map_err(io::Error::other)?];
+    asked.extend(words.as_bytes());
     if other.write_all(&asked).is_err() {
         return Ok(false);
     }
@@ -112,23 +132,23 @@ impl Only {
                 if stream.read_exact(&mut asked).is_err() {
                     continue;
                 }
-                let key = if asked[0] == SHOW { read_key(&mut stream).unwrap_or_default() } else { String::new() };
-                if say.send((asked[0], key, stream)).is_err() {
+                let words = if asked[0] == QUIT { String::new() } else { read_words(&mut stream).unwrap_or_default() };
+                if say.send((asked[0], words, stream)).is_err() {
                     return;
                 }
             }
         });
         cx.spawn(async move |cx| {
-            while let Some((asked, key, mut other)) = said.recv().await {
-                match asked {
-                    SHOW if key.is_empty() => cx.update(desk::show_home),
-                    SHOW => cx.update(|cx| desk::open(key, cx)),
-                    QUIT => {
-                        // Stays open until this program ends, which is what the other one waits for.
-                        std::mem::forget(other);
-                        return cx.update(commands::quit);
-                    }
-                    _ => {}
+            while let Some((asked, words, mut other)) = said.recv().await {
+                if asked == QUIT {
+                    // Stays open until this program ends, which is what the other one waits for.
+                    std::mem::forget(other);
+                    return cx.update(commands::quit);
+                }
+                match Ask::unpack(asked, words) {
+                    Some(Ask::Home) => cx.update(desk::show_home),
+                    Some(ask) => cx.update(|cx| desk::does(ask, cx)),
+                    None => {}
                 }
                 // Whoever asked may be gone.
                 let _ = other.write_all(&[asked]);
@@ -138,13 +158,13 @@ impl Only {
     }
 }
 
-/// What the other one wants to see, after how long that is.
-fn read_key(stream: &mut Stream) -> io::Result<String> {
+/// What the other one says, after how long that is.
+fn read_words(stream: &mut Stream) -> io::Result<String> {
     let mut length = [0];
     stream.read_exact(&mut length)?;
-    let mut key = vec![0; length[0].into()];
-    stream.read_exact(&mut key)?;
-    String::from_utf8(key).map_err(io::Error::other)
+    let mut words = vec![0; length[0].into()];
+    stream.read_exact(&mut words)?;
+    String::from_utf8(words).map_err(io::Error::other)
 }
 
 /// Apps with other files are other apps, such as the one for testing.

@@ -47,6 +47,12 @@ pub struct AskInput {
 
 pub struct AskPerson;
 
+impl AskPerson {
+    fn question(input: &AskInput) -> Option<WaitsFor> {
+        Some(WaitsFor::Question { question: input.question.clone(), choices: input.choices.clone() })
+    }
+}
+
 impl Job for AskPerson {
     type Input = AskInput;
     const NAME: &'static str = "ask_person";
@@ -63,10 +69,51 @@ impl Job for AskPerson {
     }
 
     fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
-        Some(WaitsFor::Question { question: input.question.clone(), choices: input.choices.clone() })
+        Self::question(input)
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
         Err(Failure("This question has to be asked directly, not from a script".into()))
+    }
+}
+
+/// Asks somebody for another person at home. Only the hub makes this call, in [`Post::pass_on`](crate::post::Post::pass_on).
+pub struct AnswerFor;
+
+impl AnswerFor {
+    /// How the result begins once the answer is on its way, so that nobody has to say anything about it.
+    const PASSED_ON: &str = "Passed on to ";
+
+    pub async fn take(work: &Work, answer: &str) -> Result<String, Failure> {
+        let (name, still_waits) = work.account.hub.post.answer(&work.account, work.talk.shown.id, answer).await?;
+        let late = if still_waits { "" } else { ", who does not need it any more" };
+        Ok(format!("{}{name}{late}: {answer}", Self::PASSED_ON))
+    }
+
+    pub fn is_passed_on(name: &str, output: &str) -> bool {
+        name == Self::NAME && output.starts_with(Self::PASSED_ON)
+    }
+}
+
+impl Job for AnswerFor {
+    type Input = AskInput;
+    const NAME: &'static str = "answer_for";
+    const ABOUT: &'static str = "Asks the person something for somebody else at home.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        input.question.clone()
+    }
+
+    fn is_offered(_: &Talk) -> bool {
+        false
+    }
+
+    fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
+        AskPerson::question(input)
+    }
+
+    async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
+        Err(Failure("Only the hub can ask this".into()))
     }
 }

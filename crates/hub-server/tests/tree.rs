@@ -6,7 +6,7 @@ mod common;
 use common::{TestHub, family, refusal};
 use futures::TryStreamExt;
 use hub_client::{
-    Error, Session, fingerprint,
+    Error, Session, Topic, fingerprint,
     protocol::{
         ChangeFile, Destination, File, NewFolder, NewUpload, ProblemCode, Replaces, Seen, Space, Tree, TreeItem,
     },
@@ -67,8 +67,8 @@ async fn only_what_changed() {
     assert_eq!((seen.size, seen.parent, seen.content.clone()), (4, Some(taxes.id), Some(print(b"Dear"))));
 
     // Nothing is new, and hearts and comments don't change the tree. What is somebody's own is nobody else's news.
-    anna.set_heart(letter.id, true).await.unwrap();
-    anna.add_comment(letter.id, "Nice").await.unwrap();
+    anna.set_heart(Topic::File(letter.id), true).await.unwrap();
+    anna.add_comment(Topic::File(letter.id), "Nice").await.unwrap();
     assert_eq!(names(&anna, &annas).await, (vec![], 0));
     let rename = ChangeFile { name: Some("Secrets".into()), ..Default::default() };
     emil.change_file(diary.id, &rename).await.unwrap();

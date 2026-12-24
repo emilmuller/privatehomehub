@@ -47,7 +47,47 @@ BM25 on the title and the text, without stemming, the first five hits:
 
 Letters find the compounds and the typos. What is left is nearly all `language`, `synonym` and `meaning`.
 
+## Where the hub's search is
+
+`cargo run --release -p hub-search --example lookups with bge-m3` asks the hub's own search, with what the model said
+about the texts taken from `vectors/`. Without `with …` only the words count, `show` says what went wrong, and `tune`
+looks for better weights.
+
+| | practice: first | first five | held out: first | first five |
+|---|---|---|---|---|
+| words only | 41 % | 46 % | 37 % | 40 % |
+| bekko-embedding-v1-a25m, on any device | 80 % | 98 % | 69 % | 88 % |
+| bge-m3, on a stronger one | 85 % | 98 % | 82 % | 94 % |
+
+A question without an answer gets two to six weak hits. Leaving out more would also leave out one in ten right ones, and
+the AI can tell a weak hit from a good one.
+
 ## Which model
 
 `models.py` compares models that read texts for the search, and ones that put the hits in a better order, on a computer
-with a graphics card. It needs [uv](https://docs.astral.sh/uv/) and nothing else.
+with a graphics card. It needs [uv](https://docs.astral.sh/uv/) and nothing else. On 24 December 2026, by meaning alone:
+
+| | first, practice | first, held out | texts a second on 4 threads | memory |
+|---|---|---|---|---|
+| bekko-embedding-v1-a8m | 67 % | 65 % | 106 | 360 MB |
+| bekko-embedding-v1-a25m | 75 % | 71 % | 32 | 420 MB |
+| multilingual-e5-small | 61 % | 55 % | 54 | 820 MB |
+| granite-embedding-97m-multilingual-r2 | 54 % | 58 % | 37 | 340 MB |
+| granite-embedding-311m-multilingual-r2 | 77 % | 75 % | 8 | 880 MB |
+| embeddinggemma-2 | 84 % | 74 % | 6 | 1070 MB |
+| bge-m3 | 84 % | 83 % | 4 | 1320 MB |
+| Qwen3-Embedding-4B | 79 % | 83 % | needs a graphics card | |
+
+A model that reranks only helps if it is a good one. On top of bge-m3, the first hit is right this often, and putting 20
+hits in order takes this long:
+
+| | practice | held out | graphics card | 4 threads |
+|---|---|---|---|---|
+| none | 84 % | 83 % | | |
+| bge-reranker-v2-m3 | 89 % | 89 % | 9 ms | 1.9 s |
+| Qwen3-Reranker-4B | 89 % | 91 % | 124 ms | |
+| lupe-multilingual-reranker-small | 85 % | 78 % | 12 ms | 0.4 s |
+| Horizon multilingual-reranker-small | 84 % | 77 % | 11 ms | 0.4 s |
+| Qwen3-Reranker-0.6B | 77 % | 75 % | 28 ms | 8.9 s |
+
+One question is 1.6 points, so small differences say little.

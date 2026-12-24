@@ -9,13 +9,14 @@ use axum::{
     Json, Router,
     extract::{ConnectInfo, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use hub_crypto::{device::DevicePublicKey, password::PendingLogin, secret::hash_secret};
 use hub_live::To;
 use hub_protocol::{
-    InspectLink, LinkDetails, LinkPurpose, LoginFinish, LoginStart, LoginStarted, Me, NewDevice, ProblemCode,
-    RegisterFinish, RegisterStart, RegisterStarted, SignedIn as SignedInReply, clean_name, normalize_username,
+    CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, InspectLink, LinkDetails, LinkPurpose, LoginFinish,
+    LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted,
+    SignedIn as SignedInReply, clean_name, normalize_username,
 };
 use hub_vault::NewAccount;
 use hub_web::{ApiError, SignedIn};
@@ -34,7 +35,12 @@ pub fn router() -> Router<App> {
         .route("/auth/register/start", post(register_start))
         .route("/auth/register/finish", post(register_finish))
         .route("/auth/login/start", post(login_start))
+        .route("/auth/login/code", post(login_with_code))
         .route("/auth/login/finish", post(login_finish))
+        .route("/auth/code", delete(forget_code))
+        .route("/auth/code/start", post(choose_code))
+        .route("/auth/code/finish", post(code_chosen))
+        .route("/auth/lock", post(lock))
         .route("/auth/sign-out", post(sign_out))
         .route("/me", get(me))
 }
@@ -201,6 +207,58 @@ async fn login_start(
     Ok(Json(LoginStarted { login_id, response: response.into() }))
 }
 
+/// The same as with a password, only that the device has to be the one the code was chosen on. It is limited to a few
+/// tries, however long somebody waits between them.
+async fn login_with_code(
+    State(app): State<App>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    Json(body): Json<LoginStart>,
+) -> Result<Json<CodeLoginStarted>, ApiError> {
+    let no_code = || ApiError::new(ProblemCode::NoCode, "Please sign in with your password");
+    let username = normalize_username(&body.username).map_err(|_| no_code())?;
+    let device = CheckedDevice::new(body.device)?;
+    let key = device.key.thumbprint();
+    let code = app.vault.try_code(&username, &key).await?.ok_or_else(no_code)?;
+    let (login, response) = app
+        .passwords
+        .login(&body.request.0, &place_of_code(code.user_id, &key), Some(&code.record), &device.key)
+        .map_err(|_| malformed())?;
+    let user_id = Some(code.user_id);
+    let waiting = Waiting { login, user_id, device, username, place: from.ip(), since: Instant::now() };
+    let login = LoginStarted { login_id: app.logins.add(waiting)?, response: response.into() };
+    Ok(Json(CodeLoginStarted { login, left: code.left }))
+}
+
+/// What the record of a code belongs to. It stays the same when somebody signs in again on this device.
+fn place_of_code(user: Uuid, key_thumbprint: &[u8; 32]) -> Vec<u8> {
+    [b"code".as_slice(), user.as_bytes(), key_thumbprint].concat()
+}
+
+async fn choose_code(
+    State(app): State<App>,
+    device: SignedIn,
+    Json(body): Json<CodeStart>,
+) -> Result<Json<CodeStarted>, ApiError> {
+    let place = place_of_code(device.user_id, &device.key_thumbprint);
+    let response = app.passwords.register(&body.request.0, &place).map_err(|_| malformed())?;
+    Ok(Json(CodeStarted { response: response.into() }))
+}
+
+async fn code_chosen(
+    State(app): State<App>,
+    device: SignedIn,
+    Json(body): Json<CodeFinish>,
+) -> Result<StatusCode, ApiError> {
+    let record = app.passwords.record(&body.upload.0).map_err(|_| malformed())?;
+    app.vault.choose_code(&device, &record).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn forget_code(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
+    app.vault.forget_code(&device).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn login_finish(State(app): State<App>, Json(body): Json<LoginFinish>) -> Result<Json<SignedInReply>, ApiError> {
     let waiting = app.logins.take(body.login_id).ok_or_else(wrong_password)?;
     waiting.login.finish(&body.finalization.0).map_err(|_| wrong_password())?;
@@ -221,12 +279,19 @@ async fn signed_in(app: &App, token: String) -> Result<Json<SignedInReply>, ApiE
     Ok(Json(SignedInReply {
         token,
         wrapped_account_key: app.vault.wrapped_account_key(device.user_id).await?.into(),
+        has_code: app.vault.has_code(&device).await?,
         me: app.me(&device).await?,
     }))
 }
 
 async fn me(State(app): State<App>, device: SignedIn) -> Result<Json<Me>, ApiError> {
     app.me(&device).await.map(Json)
+}
+
+/// Somebody else uses this device now, until the code comes.
+async fn lock(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
+    app.vault.lock(&device).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn sign_out(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
