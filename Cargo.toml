@@ -59,6 +59,7 @@ hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
 hub-live = { path = "crates/hub-live" }
+hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
 hub-files = { path = "crates/hub-files" }
@@ -143,6 +144,7 @@ gethostname = "1.1.0"
 glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
 gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11"] }
+half = "2.7.1"
 hound = "3.5.1"
 http = "1.4"
 calamine = "0.40.0"

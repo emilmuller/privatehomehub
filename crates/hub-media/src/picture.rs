@@ -57,7 +57,7 @@ const FACE: u32 = 512;
 
 /// A picture of a person as every app shows it: square, and with nothing in the file about where it was taken.
 pub fn face(picture: &[u8]) -> Result<Vec<u8>> {
-    let mut picture = on_white(open(picture)?);
+    let mut picture = open(picture)?;
     let (width, height) = picture.dimensions();
     if width != height {
         let side = width.min(height);
@@ -66,8 +66,13 @@ pub fn face(picture: &[u8]) -> Result<Vec<u8>> {
     if picture.width() > FACE {
         picture = picture.resize_exact(FACE, FACE, FilterType::Lanczos3);
     }
+    jpeg(picture)
+}
+
+/// The file for a picture. What is transparent gets white.
+pub fn jpeg(picture: DynamicImage) -> Result<Vec<u8>> {
     let mut jpeg = Vec::new();
-    picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 90))?;
+    on_white(picture).write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 90))?;
     Ok(jpeg)
 }
 

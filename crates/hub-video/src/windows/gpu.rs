@@ -128,7 +128,24 @@ impl Gpu {
         unsafe { Ok(self.device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()?.AdapterLuid) }
     }
 
+    /// The number that Windows gave to the card. It is the same in all programs until the computer starts again.
+    pub fn card_number(&self) -> Result<u64> {
+        let card = self.card()?;
+        Ok(u64::from(card.HighPart as u32) << 32 | u64::from(card.LowPart))
+    }
+
     pub(super) fn texture(&self, width: u32, height: u32, format: DXGI_FORMAT, reading: bool) -> Result<Texture> {
+        self.texture_for(width, height, format, reading, D3D11_RESOURCE_MISC_FLAG(0))
+    }
+
+    pub(super) fn texture_for(
+        &self,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
+        reading: bool,
+        others: D3D11_RESOURCE_MISC_FLAG,
+    ) -> Result<Texture> {
         let bind = D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0;
         let about = D3D11_TEXTURE2D_DESC {
             Width: width,
@@ -140,7 +157,7 @@ impl Gpu {
             Usage: if reading { D3D11_USAGE_STAGING } else { D3D11_USAGE_DEFAULT },
             BindFlags: if reading { 0 } else { bind as u32 },
             CPUAccessFlags: if reading { D3D11_CPU_ACCESS_READ.0 as u32 } else { 0 },
-            MiscFlags: 0,
+            MiscFlags: others.0 as u32,
         };
         let mut texture = None;
         // SAFETY: the description is complete and the place for the result outlives the call.
@@ -165,6 +182,12 @@ impl Gpu {
     /// The part of a picture that fills `width` by `height`, in the form that compressing needs or that apps draw.
     pub(super) fn convert(&self, from: &Texture, width: u32, height: u32, format: DXGI_FORMAT) -> Result<Texture> {
         let to = self.texture(width, height, format, false)?;
+        self.convert_onto(from, &to)?;
+        Ok(to)
+    }
+
+    pub(super) fn convert_onto(&self, from: &Texture, to: &Texture) -> Result<()> {
+        let (width, height, format) = (to.width, to.height, to.format());
         let color = |format| match format {
             DXGI_FORMAT_NV12 | DXGI_FORMAT_P010 | DXGI_FORMAT_YUY2 => DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709,
             _ => DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
@@ -211,9 +234,8 @@ impl Gpu {
             };
             let done = context.VideoProcessorBlt(&processor, &output, 0, std::slice::from_ref(&stream));
             ManuallyDrop::drop(&mut stream.pInputSurface);
-            done?;
+            Ok(done?)
         }
-        Ok(to)
     }
 
     pub fn copy(&self, picture: &Texture) -> Result<Texture> {

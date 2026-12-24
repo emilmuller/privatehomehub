@@ -49,6 +49,8 @@ pub enum Input {
     Film(bool),
     ShareScreen(Option<String>),
     Use(Devices),
+    /// The person wants to see themselves, or does not any more, or looks different now.
+    Preview,
     Close,
     // From the chats
     Heard(From, Signal),
@@ -174,6 +176,8 @@ pub struct Engine {
     /// The calls that may be heard while they ring here.
     loud: Vec<Uuid>,
     going: Option<Going>,
+    /// The camera while the person only looks at themselves.
+    preview: Option<Sending>,
     playing: Playing,
     no_speakers: bool,
     next_tell: Instant,
@@ -193,6 +197,7 @@ impl Engine {
             rings,
             loud: Vec::new(),
             going: None,
+            preview: None,
             playing,
             no_speakers: false,
             next_tell,
@@ -268,6 +273,15 @@ impl Engine {
                     going.note(&[Trouble::NoMicrophone, Trouble::MicrophoneNotAllowed], trouble);
                     self.show(now);
                 }
+            }
+            Input::Preview => {
+                // Worth another try, because something about it has changed.
+                if self.views.preview_trouble.send_replace(None).is_some() {
+                    self.preview = None;
+                }
+            }
+            Input::NoPictures(call, _, trouble) if call.is_nil() => {
+                self.views.preview_trouble.send_replace(self.preview.is_some().then_some(trouble));
             }
             Input::Close => {}
             input => {
@@ -618,11 +632,25 @@ impl Engine {
                 going.camera = None;
             }
         }
+        if before.camera != now.camera {
+            self.preview = None;
+            self.views.preview_trouble.send_replace(None);
+        }
         self.start_pictures();
     }
 
     /// Turns on what the person wants the other side to see.
     fn start_pictures(&mut self) {
+        // One camera is enough for a call and for the person themselves.
+        let films = self.going.as_ref().is_some_and(|going| going.wants_camera);
+        if films || !self.views.previews() {
+            self.preview = None;
+        } else if self.preview.is_none() {
+            let real = Source::Camera(self.setup.devices.camera.clone());
+            let source = if self.setup.pretend { Source::Pretend } else { real };
+            let (none, now) = (Uuid::nil(), Instant::now());
+            self.preview = Some(Sending::start(none, Kind::Camera, source, now, &self.inputs, &self.views));
+        }
         let Some(going) = &mut self.going else { return };
         // Before somebody has answered, the camera is on for the person themselves, and nothing leaves this device.
         let (call, joined) = (going.token, going.talk.joined());

@@ -14,7 +14,7 @@ use hub_call::{keys::Kind, relay::SMALL, talk::Picture};
 use hub_video::{Camera, Coding, Compressed, Compressor, Gpu, Opener, Screen, Shape, Texture, VideoError, pretend};
 use uuid::Uuid;
 
-use crate::{Place, Trouble, Views, engine::Input, sizing::Sizing};
+use crate::{Place, Trouble, Views, dressing::Dressing, engine::Input, sizing::Sizing};
 
 pub use hub_video::{cameras, screens};
 
@@ -136,6 +136,7 @@ impl Sending {
             wishes: wishes.clone(),
             inputs: inputs.clone(),
             views: views.clone(),
+            dressing: Dressing::default(),
             large: Making::new(kind),
             small: Making::new(Kind::Small),
         };
@@ -144,13 +145,14 @@ impl Sending {
                 tracing::warn!("{:?} ended: {error}", film.kind);
                 let trouble = match (film.kind, &error) {
                     (Kind::Screen, _) => Trouble::NoScreen,
+                    _ if film.dressing.is_given_up() => Trouble::NoEffects,
                     (_, VideoError::NotAllowed) => Trouble::CameraNotAllowed,
                     _ => Trouble::NoCamera,
                 };
                 _ = film.inputs.send(Input::NoPictures(film.call, film.kind, trouble));
             }
             if film.kind == Kind::Camera {
-                film.views.show(Place::Mine, None);
+                [Place::Mine, Place::Preview].into_iter().for_each(|place| film.views.show(place, None));
             }
         });
         Self { wishes }
@@ -243,6 +245,7 @@ struct Film {
     wishes: Arc<Wishes>,
     inputs: mpsc::Sender<Input>,
     views: Views,
+    dressing: Dressing,
     large: Making,
     small: Making,
 }
@@ -291,14 +294,18 @@ impl Film {
         // The last picture of a screen, which may have to be sent again although nothing on it moves.
         let mut still: Option<Texture> = None;
         while !self.wishes.stop.load(Relaxed) {
-            let picture = filming.wait()?;
+            let mut picture = filming.wait()?;
             let at = self.joined.elapsed();
-            if let Some(picture) = &picture
-                && self.kind == Kind::Camera
+            if self.kind == Kind::Camera
+                && let Some(real) = picture.take()
             {
-                let (width, height) = self.views.fitting(Place::Mine, picture.width, picture.height);
-                let mine = gpu.show(picture, width, height)?;
-                self.views.show(Place::Mine, Some(mine.mirrored()));
+                if self.views.previews() {
+                    self.dressing.prepare(gpu);
+                }
+                // From here on there is only the picture as others should see it.
+                let Some(dressed) = self.dressing.dress(gpu, real, &self.views.look(), at)? else { continue };
+                self.mirror(gpu, &dressed)?;
+                picture = Some(dressed);
             }
             let is_screen = self.kind == Kind::Screen;
             let wants_again = is_screen && self.wishes.large.whole.load(Relaxed);
@@ -328,6 +335,20 @@ impl Film {
                     _ = self.inputs.send(Input::Shown(self.call, kind, picture));
                 })?;
             }
+        }
+        Ok(())
+    }
+}
+
+impl Film {
+    /// Shows people themselves, wherever that is drawn.
+    fn mirror(&self, gpu: &Gpu, picture: &Texture) -> Result<(), VideoError> {
+        for place in [Place::Mine, Place::Preview] {
+            if place == Place::Preview && !self.views.previews() {
+                continue;
+            }
+            let (width, height) = self.views.fitting(place, picture.width, picture.height);
+            self.views.show(place, Some(gpu.show(picture, width, height)?.mirrored()));
         }
         Ok(())
     }

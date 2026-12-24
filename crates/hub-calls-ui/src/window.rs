@@ -17,6 +17,7 @@ use hub_ui::{
 
 use crate::{
     Calls, Other,
+    effects::open_effects,
     grid::{beside_screen, grid},
     picture::{Fit, Moving},
     ringing::{GREEN, RED, round},
@@ -423,6 +424,8 @@ impl CallWindow {
         let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
         );
+        let effects = round("effects", Icon::Named("effects"), "Backgrounds and effects", glass, width)
+            .on_click(|_, window, cx| open_effects(window, cx));
         let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", RED, width).on_click(cx.listener(
             |this, _, window, _| {
                 this.hang_up();
@@ -441,7 +444,7 @@ impl CallWindow {
                 .border_color(hsla(0., 0., 1., 0.1))
                 .child(mic)
                 .child(camera)
-                .when(!self.is_small, |this| this.child(share).child(devices))
+                .when(!self.is_small, |this| this.child(effects).child(share).child(devices))
                 .child(hang_up),
         )
     }
@@ -585,7 +588,7 @@ fn round_with(
         .child(inside)
 }
 
-fn trouble_in_words(trouble: Trouble) -> &'static str {
+pub fn trouble_in_words(trouble: Trouble) -> &'static str {
     match trouble {
         Trouble::NoMicrophone => "No microphone found",
         Trouble::MicrophoneNotAllowed => "Windows is blocking the microphone. Allow access in Windows settings",
@@ -593,6 +596,7 @@ fn trouble_in_words(trouble: Trouble) -> &'static str {
         Trouble::NoCamera => "Can't use the camera. Another app may be using it",
         Trouble::CameraNotAllowed => "Windows is blocking the camera. Allow access in Windows settings",
         Trouble::NoScreen => "This screen can't be shared",
+        Trouble::NoEffects => "Can't blur or replace your background on this computer. Turn the effect off to use the camera",
     }
 }
 
