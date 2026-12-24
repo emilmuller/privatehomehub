@@ -6,6 +6,7 @@ pub mod people;
 
 use std::{
     path::{Path, PathBuf},
+    thread,
     time::Duration,
 };
 
@@ -14,14 +15,45 @@ use hub_client::{
     Error, Hub as FoundHub, Session, SignUp,
     protocol::{Changed, HubLink, ProblemCode},
 };
+use hub_postgres::Engine;
 use hub_server::{Config, Hub};
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use tempfile::TempDir;
+use tokio::runtime::Builder;
 
 pub struct TestHub {
     pub config: Config,
     pub running: Hub,
-    pub folder: TempDir,
+    pub folder: Folder,
+}
+
+/// Where the test hub keeps everything. Its database ends with it, also when a test fails.
+pub struct Folder {
+    folder: TempDir,
+    postgres_programs: Option<PathBuf>,
+}
+
+impl Folder {
+    pub fn path(&self) -> &Path {
+        self.folder.path()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // Otherwise it goes on without its files, and on Windows some of them stay because it has them open.
+        let postgres = self.folder.path().join("postgres");
+        let halt = Engine::halt(&postgres, self.postgres_programs.as_deref());
+        // The test may have a runtime on this thread, and nobody can wait for another one there.
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let runtime = Builder::new_current_thread().enable_all().build();
+                if let Err(error) = runtime.map_err(Into::into).and_then(|runtime| runtime.block_on(halt)) {
+                    eprintln!("the database of a test goes on: {error:#}");
+                }
+            });
+        });
+    }
 }
 
 impl TestHub {
@@ -41,6 +73,7 @@ impl TestHub {
         let folder = tempfile::tempdir().unwrap();
         let mut config = config(folder.path(), "127.0.0.1:0");
         change(&mut config);
+        let folder = Folder { folder, postgres_programs: config.postgres_programs.clone() };
         let running = Hub::start(&config).await.unwrap();
         Self { config, running, folder }
     }
