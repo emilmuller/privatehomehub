@@ -2,17 +2,24 @@ use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, AnyElement, Context, Div, Pixels, SharedString, Window, div, px, relative};
+use gpui_kit::{
+    Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
+};
 use hub_client::{Hub, protocol::LinkPurpose};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText, TitleBar, Tone,
-    by_night, logo,
+    ActiveStyle, Avatar, Button, CodeField, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, Segmented,
+    StyledText, TitleBar, Tone, by_night, logo,
     motion::{ARRIVE, Rise},
-    on_photo, progress_ring, sheet, smooth, switch,
+    on_photo, progress_ring, sheet, smooth,
 };
 
 use super::{Ask, Step, Strength, Welcome};
-use crate::{NAME, hub_details::hub_details, remember::Known};
+use crate::{
+    NAME,
+    code::ChooseCode,
+    hub_details::hub_details,
+    remember::{Known, Person, WayIn},
+};
 
 impl Render for Welcome {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -28,7 +35,8 @@ impl Welcome {
         if self.is_looking() {
             return view.child(looking(cx));
         }
-        let back = (!self.before.is_empty() && !self.busy).then(|| {
+        let can_go_back = !self.before.is_empty();
+        let back = (can_go_back && !self.busy).then(|| {
             div().absolute().top(px(14.)).left(px(14.)).child(
                 Button::icon_only("back", Icon::Back, "Back")
                     .kind(Kind::Subtle)
@@ -38,7 +46,7 @@ impl Welcome {
         let page = self
             .page(cx)
             .px(px(36.))
-            .pt(if back.is_some() { px(60.) } else { px(36.) })
+            .pt(if can_go_back { px(60.) } else { px(36.) })
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
@@ -98,6 +106,8 @@ impl Welcome {
             Step::SetUp { .. } => "set-up",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
+            Step::Code { .. } => "code",
+            Step::NewCode { .. } => "new-code",
             Step::Assistant(_) => "assistant",
         }
     }
@@ -131,6 +141,8 @@ impl Welcome {
                 self.account(details.purpose, title, text, cx)
             }
             Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
+            Step::Code { hub, who } => self.ask_code(&hub.info().name, &who.person, cx),
+            Step::NewCode { choose, .. } => self.new_code(choose, cx),
             Step::Assistant(_) => self.assistant(cx),
         }
     }
@@ -309,7 +321,7 @@ impl Welcome {
                         self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
                     )),
             )
-            .children(self.stay(cx))
+            .children(self.next_time(cx))
             .child(self.go_on(action, cx))
             .child(
                 div()
@@ -336,27 +348,12 @@ impl Welcome {
 
     fn sign_in(&self, home: String, who: Option<&Known>, cx: &mut Context<Self>) -> Div {
         let top = match who {
-            Some(Known { person, .. }) => div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(Avatar::new(person.name.clone()).of(person.id).size(px(72.)))
-                .child(heading(
-                    format!("Welcome back, {}", person.first_name()),
-                    format!("Your password opens {home}."),
-                    cx,
-                )),
+            Some(Known { person, .. }) => welcome_back(person, format!("Your password opens {home}."), cx),
             None if self.people.is_empty() => heading("Welcome back", format!("Sign in to {home}."), cx),
             None => heading("Hello there", format!("Sign in to {home}."), cx),
         };
-        // Whoever shares this computer finds both on the page before this one.
         let other = match who {
-            Some(_) if self.is_shared() => None,
-            Some(_) => Some(Link::new(
-                "somebody",
-                "Somebody else",
-                cx.listener(|this, _, window, cx| this.let_somebody_in(window, cx)),
-            )),
+            Some(_) => self.somebody_else(cx),
             None => Some(Link::new(
                 "another",
                 "I have an invitation",
@@ -377,7 +374,7 @@ impl Welcome {
                     .password()
                     .content_type(InputContentType::Password),
             )
-            .children(self.stay(cx))
+            .children(self.next_time(cx))
             .child(self.go_on("Sign in", cx))
             .child(
                 div()
@@ -407,16 +404,61 @@ impl Welcome {
             })))
     }
 
+    /// The page for somebody with a code. The last digit is enough to go on.
+    fn ask_code(&self, home: &str, person: &Person, cx: &mut Context<Self>) -> Div {
+        let password = cx.listener(|this, _, window, cx| this.use_password(window, cx));
+        column()
+            .child(welcome_back(person, format!("Your code opens {home}."), cx))
+            .child(
+                CodeField::new(&self.code, "Your code")
+                    .error(self.trouble.as_ref().map(|trouble| trouble.words.clone()), self.wrong)
+                    .busy(self.busy),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Link::new("password", "Use your password", password))
+                    .children(self.somebody_else(cx)),
+            )
+    }
+
+    fn new_code(&self, choose: &Entity<ChooseCode>, cx: &mut Context<Self>) -> Div {
+        let text = "Four digits get you in on this computer from now on. Your password stays as it is.";
+        let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
+        column().child(heading("Choose a code", text, cx)).child(choose.clone()).child(div().flex().child(Link::new(
+            "not-now",
+            "Keep using my password",
+            not_now,
+        )))
+    }
+
+    /// Whoever shares this computer finds this on the page before.
+    fn somebody_else(&self, cx: &mut Context<Self>) -> Option<Link> {
+        let go = cx.listener(|this, _, window, cx| this.let_somebody_in(window, cx));
+        (!self.is_shared()).then(|| Link::new("somebody", "Somebody else", go))
+    }
+
     /// A question that only comes up when somebody else uses this computer too.
-    fn stay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let toggle = cx.listener(|this, stays: &bool, _, cx| {
-            this.stays = *stays;
+    fn next_time(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let pick = cx.listener(|this, index: &usize, _, cx| {
+            this.way_in = WayIn::ALL[*index];
             cx.notify();
         });
+        let style = cx.style();
         self.is_shared().then(|| {
-            switch("stay", "Let me in without it next time", self.stays, cx, move |stays, window, cx| {
-                toggle(&stays, window, cx);
-            })
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_label(&style).child("Next time I get in with"))
+                .child(div().flex().child(Segmented::new(
+                    "way-in",
+                    WayIn::NAMES,
+                    self.way_in.position(),
+                    move |index, window, cx| pick(&index, window, cx),
+                )))
+                .child(div().text_caption(&style).child(self.way_in.words()))
         })
     }
 
@@ -516,6 +558,15 @@ const GAP: Pixels = px(18.);
 
 fn column() -> Div {
     div().flex().flex_col().gap(GAP)
+}
+
+fn welcome_back(person: &Person, text: String, cx: &Context<Welcome>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(Avatar::new(person.name.clone()).of(person.id).size(px(72.)))
+        .child(heading(format!("Welcome back, {}", person.first_name()), text, cx))
 }
 
 fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &Context<Welcome>) -> Div {

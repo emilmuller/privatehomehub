@@ -19,7 +19,7 @@ use hub_sync::drive::{Drive, Going, Left, Now, Place};
 
 use crate::{
     pages::FILES_HERE,
-    remember::{self, Folder, FolderIs, Known, Person},
+    remember::{self, Folder, FolderIs, Known, Person, WayIn},
     start_by_itself,
 };
 
@@ -57,7 +57,7 @@ pub fn init(cx: &mut App) {
                         follow_out(person, gone, cx).detach();
                     }
                     // Somebody else may have signed in meanwhile, and started theirs.
-                    (Some(_), Some(saved)) if person.stays && place_of(&person, cx).is_none() => {
+                    (Some(_), Some(saved)) if person.way_in == WayIn::Open && place_of(&person, cx).is_none() => {
                         start(person, None, saved, None, cx);
                     }
                     _ => {}
@@ -100,7 +100,7 @@ pub fn turn_on(cx: &mut App) {
     let old = person.folder.as_ref().map(|folder| folder.path.clone());
     let Some(path) = old.or_else(|| free_path(&person)) else { return };
     remember::set_folder(&person, Some(Folder { path, is: FolderIs::Wanted }));
-    remember::set_stays(&session, true, cx).detach();
+    remember::set_way_in(&session, WayIn::Open, cx).detach();
     // Files can only be opened while the app runs.
     if start_by_itself::is_possible()
         && !start_by_itself::is_on()
@@ -123,7 +123,7 @@ pub fn settle(session: &Session, cx: &mut App) {
     let Some(person) = remember::known(session).filter(|_| Drive::IS_POSSIBLE) else { return };
     let Some(folder) = person.folder.clone().filter(|folder| folder.is != FolderIs::Leaving) else { return };
     let running = at(&person, cx);
-    if !person.stays {
+    if person.way_in != WayIn::Open {
         if running.is_some() {
             end(person, FolderIs::Pausing, cx).detach();
         }

@@ -279,6 +279,7 @@ async fn signed_in(app: &App, token: String) -> Result<Json<SignedInReply>, ApiE
     Ok(Json(SignedInReply {
         token,
         wrapped_account_key: app.vault.wrapped_account_key(device.user_id).await?.into(),
+        has_code: app.vault.has_code(&device).await?,
         me: app.me(&device).await?,
     }))
 }

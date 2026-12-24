@@ -16,6 +16,7 @@
 //!   there.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
+//! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
@@ -25,6 +26,7 @@ mod doing;
 mod dragged;
 mod faces;
 mod facts;
+mod in_use;
 mod kept;
 mod loaded;
 mod news;
@@ -44,6 +46,7 @@ pub use dragged::DraggedFiles;
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather};
 pub use hub_ui::Sign;
+pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
@@ -111,6 +114,7 @@ pub fn init(cx: &mut App) {
     nudge::init(cx);
     windows::init(cx);
     taskbar::init(cx);
+    in_use::init(cx);
     dragged::clean();
     faces::init(cx);
 }

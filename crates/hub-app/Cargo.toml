@@ -13,6 +13,7 @@ gpui-kit.workspace = true
 hub-client.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
+keepawake = "0.6.1"
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
