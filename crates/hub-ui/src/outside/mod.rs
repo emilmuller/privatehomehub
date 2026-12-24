@@ -383,14 +383,11 @@ impl Render for Backdrop {
         });
         let veil = self.veil();
         // So that the words in the title bar read well.
-        let shade = || {
-            div().absolute().top_0().left_0().right_0().h(px(130.)).bg(linear_gradient(
-                180.,
-                linear_color_stop(black().opacity(veil * 0.85), 0.),
-                linear_color_stop(black().opacity(0.), 1.),
-            ))
-        };
-        let has_words = has_photo || self.melts.is_some();
+        let shade = div().absolute().top_0().left_0().right_0().h(px(130.)).bg(linear_gradient(
+            180.,
+            linear_color_stop(black().opacity(veil * 0.85), 0.),
+            linear_color_stop(black().opacity(0.), 1.),
+        ));
         div()
             .absolute()
             .top_0()
@@ -405,6 +402,6 @@ impl Render for Backdrop {
             .children(scenes)
             .children(before)
             .children(photo)
-            .when(has_words, |this| this.child(shade()))
+            .child(shade)
     }
 }

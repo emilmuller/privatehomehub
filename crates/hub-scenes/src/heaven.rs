@@ -20,7 +20,8 @@ pub fn sun_over_moon(moment: Timestamp) -> Spot {
     let [d, sun, moon] = [elongation, 357.529 + 35_999.0503 * centuries, 134.963 + 477_198.8676 * centuries]
         .map(|degrees| degrees.to_radians());
     // The largest three of many reasons why the moon is early or late.
-    let phase = elongation + 6.289 * moon.sin() + 1.274 * (2. * d - moon).sin() + 0.658 * (2. * d).sin() - 2.10 * sun.sin();
+    let phase =
+        elongation + 6.289 * moon.sin() + 1.274 * (2. * d - moon).sin() + 0.658 * (2. * d).sin() - 2.10 * sun.sin();
     Spot { latitude: 0., longitude: east(180. - phase) }
 }
 

@@ -51,11 +51,7 @@ struct Named {
     about: &'static str,
 }
 
-async fn themes(
-    State(looks): State<Looks>,
-    me: SignedIn,
-    Query(here): Query<Where>,
-) -> Result<Json<Themes>, ApiError> {
+async fn themes(State(looks): State<Looks>, me: SignedIn, Query(here): Query<Where>) -> Result<Json<Themes>, ApiError> {
     let zone = hub_dates::time_zone(&here.time_zone).map_err(|error| ApiError::bad_request(error.to_string()))?;
     let today = zone.to_datetime(Timestamp::now()).date();
     let year = looks.of(me.user_id, today, &zone).await?;
@@ -63,11 +59,7 @@ async fn themes(
     Ok(Json(Themes { year, themes: hub_themes::themes().iter().map(named).collect() }))
 }
 
-async fn choose(
-    State(looks): State<Looks>,
-    me: SignedIn,
-    Body(choice): Body<Choice>,
-) -> Result<StatusCode, ApiError> {
+async fn choose(State(looks): State<Looks>, me: SignedIn, Body(choice): Body<Choice>) -> Result<StatusCode, ApiError> {
     looks.choose(me.user_id, &choice).await?;
     Ok(StatusCode::NO_CONTENT)
 }

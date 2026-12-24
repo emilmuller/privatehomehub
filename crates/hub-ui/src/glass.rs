@@ -158,7 +158,7 @@ pub fn sheet(radius: Pixels) -> impl IntoElement {
             window.paint_drop_shadows(bounds, radii, &shadows);
             behind(bounds, radii, &style, window, cx);
             // As dark as the frame of a window, with a little light in it.
-            let tint = blend(style.colors.window, white(), 0.06).opacity(0.66);
+            let tint = blend(style.colors.window, white(), 0.06).opacity(0.74);
             window.paint_quad(quad(bounds, radii, tint, px(1.), white().opacity(0.13), BorderStyle::Solid));
             // The light comes from above, and the higher the more of it.
             let light = linear_gradient(

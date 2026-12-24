@@ -325,9 +325,8 @@ mod tests {
     fn everything_reads_well_with_any_theme() {
         let accent = Accent::from_one(rgb(0x0078d4));
         let odd = [[0xffffff, 0x000000, 0xffff00], [0x804020, 0x804020, 0x804020], [0xff0000, 0x00ff00, 0x0000ff]];
-        let odd = odd.map(|[night, day, accent]| {
-            ("odd", Tones { night: Color(night), day: Color(day), accent: Color(accent) })
-        });
+        let odd = odd
+            .map(|[night, day, accent]| ("odd", Tones { night: Color(night), day: Color(day), accent: Color(accent) }));
         let own = themes().iter().filter_map(|theme| Some((theme.id, theme.tones?)));
         for (id, tones) in own.chain(odd) {
             for dark in [false, true] {

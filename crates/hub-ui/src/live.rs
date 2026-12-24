@@ -261,13 +261,10 @@ impl<S: Scene> Live<S> {
     }
 
     fn touch(&mut self, at: Point<Pixels>, bounds: Bounds<Pixels>) {
-        let part = |at: Pixels, from: Pixels, length: Pixels| {
-            ((at - from) / length.max(px(1.)) * 2. - 1.).clamp(-1., 1.)
-        };
-        self.pull = point(
-            part(at.x, bounds.origin.x, bounds.size.width),
-            part(at.y, bounds.origin.y, bounds.size.height),
-        );
+        let part =
+            |at: Pixels, from: Pixels, length: Pixels| ((at - from) / length.max(px(1.)) * 2. - 1.).clamp(-1., 1.);
+        self.pull =
+            point(part(at.x, bounds.origin.x, bounds.size.width), part(at.y, bounds.origin.y, bounds.size.height));
         self.touched = Instant::now();
         // The next picture may be far away.
         if self.pace < 0.9 && self.last.elapsed() > FLYING {

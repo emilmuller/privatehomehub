@@ -34,7 +34,8 @@ impl Render for Welcome {
 impl Welcome {
     fn view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let title_bar = TitleBar::new().child(logo(px(16.))).child(NAME);
-        let title_bar = if has_scene(cx) { on_photo(title_bar).into_any_element() } else { title_bar.into_any_element() };
+        let title_bar =
+            if has_scene(cx) { on_photo(title_bar).into_any_element() } else { title_bar.into_any_element() };
         let view = div().flex().flex_col().size_full().child(title_bar);
         if self.is_looking() {
             return view.child(looking(cx));

@@ -2,9 +2,7 @@
 
 use std::sync::LazyLock;
 
-use crate::{
-    Color, Falling, Falls, Holiday, Land, Light, Scene, Season, Stands, Theme, Tones, Tree, Trees, When,
-};
+use crate::{Color, Falling, Falls, Holiday, Land, Light, Scene, Season, Stands, Theme, Tones, Tree, Trees, When};
 
 /// All of them, in the order in which people see them. The first one is there until somebody chooses.
 pub fn themes() -> &'static [Theme] {

@@ -150,7 +150,13 @@ fn small_window(style: &Style, is_alone: bool) -> impl IntoElement + use<> {
     div()
         .absolute()
         .bottom_0()
-        .map(|this| if is_alone { this.left(px(22.)).right(px(22.)).top(px(20.)) } else { this.left(px(14.)).w(px(128.)).h(px(74.)) })
+        .map(|this| {
+            if is_alone {
+                this.left(px(22.)).right(px(22.)).top(px(20.))
+            } else {
+                this.left(px(14.)).w(px(128.)).h(px(74.))
+            }
+        })
         .flex()
         .overflow_hidden()
         .rounded_t(radius)

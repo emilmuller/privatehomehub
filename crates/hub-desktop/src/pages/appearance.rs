@@ -4,8 +4,8 @@ use hub_app::{HomeLocation, HomeThemes, Section};
 use hub_files_ui::PhotoOfTheDay;
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    ActiveStyle, Appearance, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
-    Tone, home_place, page, page_width, row, smooth, switch, worn,
+    ActiveStyle, Appearance, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick, Tone,
+    home_place, page, page_width, row, smooth, switch, worn,
 };
 use jiff::ZonedDateTime;
 
@@ -24,7 +24,7 @@ struct AppearancePage {
 }
 
 /// Space between two themes.
-const GAP: f32 = 14.;
+const GAP: f32 = 12.;
 
 impl AppearancePage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -76,7 +76,7 @@ impl AppearancePage {
         let picture = div()
             .relative()
             .w_full()
-            .h(px(148.))
+            .h(px(124.))
             .rounded(radius)
             .overflow_hidden()
             .border_1()
@@ -115,17 +115,13 @@ impl AppearancePage {
             .cursor_pointer()
             .on_click(choose)
             .child(frame)
-            .child(
-                div()
-                    .px(px(6.))
-                    .child(name)
-                    .child(div().text_caption(&style).truncate().child(theme.about)),
-            )
+            .child(div().px(px(6.)).child(name).child(div().text_caption(&style).truncate().child(theme.about)))
     }
 
     fn themes(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let room = (page_width(window, cx).as_f32() - 280.).min(PAGE_WIDTH.as_f32());
-        let columns = ((room / 250.) as u16).clamp(1, 4);
+        // Next to the edges of the page there is some space.
+        let room = (page_width(window, cx).as_f32() - 56.).min(PAGE_WIDTH.as_f32());
+        let columns = ((room / 220.) as u16).clamp(1, 3);
         let tiles: Vec<_> = self.previews.iter().map(|(theme, preview)| self.tile(theme, preview, cx)).collect();
         div().grid().grid_cols(columns).gap(px(GAP)).children(tiles)
     }
@@ -145,36 +141,26 @@ impl AppearancePage {
             Segmented::new("mode", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(MODES[index], cx);
             });
-        Card::new()
-            .flush()
-            .child(row(
-                Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-                "Mode",
-                words,
-                vec![pick.into_any_element()],
-                true,
-                cx,
-            ))
-            .children(self.photo_on_home(cx))
+        Card::new().flush().child(row(
+            Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
+            "Mode",
+            words,
+            vec![pick.into_any_element()],
+            true,
+            cx,
+        ))
     }
 
-    fn photo_on_home(&self, cx: &App) -> Vec<AnyElement> {
+    fn photo_on_home(&self, cx: &App) -> Card {
         const ROWS: [(Icon, &str, &str); 2] = [
-            (
-                Icon::Photos,
-                "Photo on Home",
-                "Private photos aren't used unless you select them.",
-            ),
+            (Icon::Photos, "Photo on Home", "Private photos aren't used unless you select them."),
             (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
         ];
         let color = cx.style().colors.text_secondary;
-        PhotoOfTheDay::choices(&self.photo, cx)
-            .into_iter()
-            .zip(ROWS)
-            .map(|(choice, (icon, title, words))| {
-                row(icon.size(px(24.)).text_color(color), title, words, vec![choice], false, cx).into_any_element()
-            })
-            .collect()
+        let choices = PhotoOfTheDay::choices(&self.photo, cx).into_iter().zip(ROWS).enumerate();
+        choices.fold(Card::new().flush(), |card, (index, (choice, (icon, title, words)))| {
+            card.child(row(icon.size(px(24.)).text_color(color), title, words, vec![choice], index == 0, cx))
+        })
     }
 
     /// Themes that come and go with the year. Nobody gets them without asking for it.
@@ -261,7 +247,6 @@ impl AppearancePage {
             .child(div().text_caption(&style).child(next(theme, cx)))
             .into_any_element()
     }
-
 }
 
 /// When a theme is on the next time.
@@ -290,7 +275,8 @@ impl Render for AppearancePage {
                 )
                 .child(self.mode(cx))
                 .child(self.themes(window, cx))
-                .child(self.year(cx)),
+                .child(self.year(cx))
+                .child(self.photo_on_home(cx)),
             cx,
         )
     }
