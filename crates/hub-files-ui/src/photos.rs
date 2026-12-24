@@ -810,6 +810,8 @@ impl Photos {
             let share = share.on_click(move |_, window, cx| lend::ask(id, name.clone(), window, cx));
             toolbar = toolbar.right(share);
         }
+        // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
+        let searches = matches!(self.showing, Showing::Timeline | Showing::Found(_)) || room > px(1080.);
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
@@ -819,18 +821,29 @@ impl Photos {
                 .disabled(self.shown.as_ref().is_some_and(|shown| !can_show(shown)))
                 .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
             toolbar = toolbar.right(slides);
-            toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
-                "larger",
-                Icon::Named("zoom-in"),
-                "Larger",
-                1,
-            ));
+            if searches {
+                toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
+                    "larger",
+                    Icon::Named("zoom-in"),
+                    "Larger",
+                    1,
+                ));
+            }
         }
         let width = (room - px(560.)).clamp(px(120.), px(260.));
-        let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-        toolbar
-            .right(div().w(width).px(px(4.)).child(search))
-            .right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone())))
+        let search = if searches {
+            let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
+            div().w(width).px(px(4.)).child(search)
+        } else {
+            let search = Button::icon_only("search", Icon::Search, "Search in all photos").on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.go(Showing::Timeline, window, cx);
+                    this.search.update(cx, |search, cx| search.focus(window, cx));
+                },
+            ));
+            div().child(search)
+        };
+        toolbar.right(search).right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone())))
     }
 
     /// Our own first, and then those of each home that shares some.

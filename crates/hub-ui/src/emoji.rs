@@ -14,17 +14,23 @@ use jiff::tz::TimeZone;
 
 use crate::{ActiveStyle, Button, Field, Icon, Kind, StyledText, icon::painted};
 
-/// One emoji as a picture. Anything else shows nothing.
+/// One emoji as a picture. Anything else shows nothing. The weather looks as it does everywhere else in the app.
 #[derive(IntoElement)]
 pub struct Picture {
     emoji: Option<&'static Emoji>,
+    ours: Option<Icon>,
     size: Pixels,
     style: StyleRefinement,
 }
 
 impl Picture {
     pub fn new(emoji: &str) -> Self {
-        Self { emoji: hub_emoji::find(emoji), size: px(16.), style: StyleRefinement::default() }
+        Self { ours: our_own(emoji), ..Self::as_sent(emoji) }
+    }
+
+    /// Exactly as others see it, for where people choose what to send.
+    pub fn as_sent(emoji: &str) -> Self {
+        Self { emoji: hub_emoji::find(emoji), ours: None, size: px(16.), style: StyleRefinement::default() }
     }
 
     /// It is drawn for exactly this size. Below 12, nobody can tell what it is.
@@ -42,10 +48,13 @@ impl Styled for Picture {
 
 impl RenderOnce for Picture {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { emoji, size, style } = self;
+        let Self { emoji, ours, size, style } = self;
         let scale = window.scale_factor();
         let pixels = (f32::from(size) * scale).round() as u32;
         let content = emoji.filter(|_| pixels > 0).map(|emoji| {
+            if let Some(ours) = ours {
+                return ours.size(size).into_any_element();
+            }
             match painted(emoji.as_str(), pixels, || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).into_any_element(),
                 // Newer than our pictures, so the system draws it.
@@ -56,6 +65,21 @@ impl RenderOnce for Picture {
         place.style().refine(&style);
         place.size(size).children(content)
     }
+}
+
+/// The icon that we have drawn for the same weather.
+fn our_own(emoji: &str) -> Option<Icon> {
+    Some(Icon::Named(match emoji.trim_end_matches('\u{fe0f}') {
+        "☀" => "sun",
+        "🌤" | "⛅" => "weather",
+        "☁" => "cloud",
+        "🌦" => "showers",
+        "🌧" => "rain",
+        "🌨" => "snowfall",
+        "⛈" => "storm",
+        "🌫" => "fog",
+        _ => return None,
+    }))
 }
 
 /// The languages this person writes in.
@@ -247,7 +271,7 @@ impl EmojiPicker {
                             .hover(|this| this.bg(c.subtle_hover))
                             .active(|this| this.bg(c.subtle_pressed))
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(PickedEmoji(emoji.as_str()))))
-                            .child(Picture::new(emoji.as_str()).size(px(24.)))
+                            .child(Picture::as_sent(emoji.as_str()).size(px(24.)))
                     });
                     div().h(px(CELL)).flex().children(cells.collect::<Vec<_>>()).into_any_element()
                 }
@@ -303,7 +327,7 @@ impl Render for EmojiPicker {
                     this.scroll.scroll_to_item(line, ScrollStrategy::Top);
                     cx.notify();
                 }))
-                .child(Picture::new(emoji).size(px(18.)))
+                .child(Picture::as_sent(emoji).size(px(18.)))
         });
         let groups: Vec<_> = groups.collect();
         div()

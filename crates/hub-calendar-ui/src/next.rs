@@ -113,7 +113,7 @@ pub(crate) struct Found {
     pub occurrence: Occurrence,
     color: String,
     icon: Option<String>,
-    people: Vec<Person>,
+    pub people: Vec<Person>,
 }
 
 /// What is on now or comes next, and what comes after that.
@@ -170,6 +170,45 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
                     .child(div().text_body(&style).text_color(c.text_secondary).truncate().child(when)),
             )
             .child(div().flex().flex_none().gap(px(3.)).children(faces)),
+    )
+}
+
+/// The same day in a word or two, for where there is little room, such as `16:30` or `Tomorrow 14:00`.
+fn soon(occurrence: &Occurrence, now: &ZonedDateTime) -> String {
+    let starts = now.time_zone().to_datetime(occurrence.starts_at);
+    let days = (starts.date() - now.date()).get_days();
+    let is_long = layout::is_bar(occurrence);
+    let day = match days {
+        ..=0 if is_long => return "Today".into(),
+        ..=0 if occurrence.starts_at <= now.timestamp() => return "Now".into(),
+        ..=0 => return region().time(starts.time()),
+        1 => "Tomorrow".into(),
+        2..7 => starts.strftime("%A").to_string(),
+        _ => return starts.strftime("%-d %B").to_string(),
+    };
+    if is_long { day } else { format!("{day} {}", region().time(starts.time())) }
+}
+
+/// One thing that is on, in a single line.
+pub(crate) fn short_line(index: usize, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
+    let style = cx.style();
+    let c = &style.colors;
+    let Found { occurrence, color, icon, .. } = found;
+    let it = occurrence.clone();
+    let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
+    let when = soon(&occurrence, now);
+    let front = match icon {
+        Some(icon) => Picture::new(&icon).size(px(16.)).into_any_element(),
+        None => div().size(px(8.)).rounded_full().bg(Tint::of(&color, &style).solid).into_any_element(),
+    };
+    Tile::new(("soon", index), format!("{}. {when}", occurrence.title), go).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().flex().flex_none().items_center().justify_center().size(px(16.)).child(front))
+            .child(div().flex_1().min_w_0().truncate().text_body(&style).child(occurrence.title.clone()))
+            .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(when)),
     )
 }
 

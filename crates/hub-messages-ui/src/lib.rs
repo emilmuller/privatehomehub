@@ -28,7 +28,7 @@ mod sent;
 mod start;
 mod whereabouts;
 
-pub use page::{can_write_to, write_to};
+pub use page::{Friend, can_write_to, friends, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use whereabouts::SharingPill;
