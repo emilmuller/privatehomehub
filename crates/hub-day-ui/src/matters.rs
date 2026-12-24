@@ -80,7 +80,8 @@ pub fn card(today: &Entity<Today>, all: impl Fn(&mut Window, &mut App) + 'static
     )
 }
 
-/// The first one of those that are only good to know, on two lines like everything beside it.
+/// The first one of those that are only good to know, on two lines like everything beside it. It has no buttons: it can
+/// come where the cross of a [`card`] was a moment ago, and a click too many must not settle anything.
 pub fn tile(today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
     let style = cx.style();
     let notice = today.read(cx).in_front().into_iter().find(|notice| notice.weight == Weight::Note)?;
@@ -96,15 +97,8 @@ pub fn tile(today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
         .text_body(&style)
         .child(div().truncate().child(notice.title.clone()))
         .child(div().truncate().text_color(style.colors.text_secondary).child(notice.text.clone()));
-    let line = Tile::new("notice", format!("{}. {}", notice.title, notice.text), go).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(Picture::new(&notice.icon).size(px(32.)))
-            .child(words)
-            .child(presses(today, &notice, 1)),
-    );
+    let line = Tile::new("notice", format!("{}. {}", notice.title, notice.text), go)
+        .child(div().flex().items_center().gap(px(12.)).child(Picture::new(&notice.icon).size(px(32.))).child(words));
     Some(with_menu(div().w_full().child(line), today, &notice).into_any_element())
 }
 
