@@ -2,9 +2,10 @@
 //! the screen: edges and lines lie on whole pixels, and details that do not fit are left out. An icon that is only scaled
 //! is blurred at most sizes.
 //!
-//! There are two kinds. Things, such as a calendar, are painted in full color. Actions, such as going back, are lines in
-//! the color of the text, with a detail in the accent color. Each can also be drawn in one color, for example on a button
-//! that has a color itself.
+//! Every icon is drawn in lines that take the color of the text, with a detail in the accent color. That is for places next
+//! to words: menus, buttons and lists. Things, such as a calendar, are also painted, for places where they are large and
+//! stand for a part of the app or a window. All of them have the same few colors: blue in three depths, grey and white. Any
+//! other color says something, so an icon has at most one of those.
 //!
 //! The hub knows them too, because the AI chooses icons for the screens that it makes.
 
@@ -16,18 +17,18 @@ use std::{
     sync::LazyLock,
 };
 
-use read::{Icon, Icons, Paint};
+use read::{Icon, Icons};
 
 /// What to draw of an icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layer {
-    /// Everything, in its own colors. Only for things.
+    /// Painted in its own colors. An action has none, and is drawn in lines.
     Colors,
-    /// Everything as one shape, for one color of your choice.
+    /// All lines, for one color of your choice.
     Shape,
-    /// The lines of an action that take the color of the text.
+    /// The lines that take the color of the text.
     Ink,
-    /// The lines of an action that take the accent color. They belong on top of [`Self::Ink`].
+    /// The lines that take the accent color. They belong on top of [`Self::Ink`].
     Accent,
 }
 
@@ -47,9 +48,9 @@ fn icon(name: &str) -> Option<&'static Icon> {
     ICONS.icons.get(find(name)?)
 }
 
-/// Whether it has colors of its own.
+/// Whether it can be painted in colors of its own.
 pub fn is_thing(name: &str) -> bool {
-    icon(name).is_some_and(|icon| icon.shapes.iter().any(|shape| matches!(shape.paint, Paint::Color(_))))
+    icon(name).is_some_and(Icon::has_colors)
 }
 
 /// Names of icons that share a word with this one, the closest first.
@@ -94,6 +95,7 @@ pub fn windows_bitmap(size: u32, rgba: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read::Paint;
 
     #[test]
     fn draws_every_icon_at_every_size() {
@@ -105,6 +107,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn has_lines_and_few_colors() {
+        for (name, icon) in &ICONS.icons {
+            assert!(icon.shapes.iter().any(|shape| !matches!(shape.paint, Paint::Color(_))), "{name} has no lines");
+            let telling: BTreeSet<_> = icon
+                .shapes
+                .iter()
+                .filter_map(|shape| match shape.paint {
+                    Paint::Color(color @ ("amber" | "red" | "green")) => Some(color),
+                    _ => None,
+                })
+                .collect();
+            assert!(telling.len() < 2, "{name} has {telling:?}, and only one color may say something");
+        }
+        assert!(ICONS.colors.len() <= 12, "a new color makes the whole set louder");
     }
 
     #[test]
