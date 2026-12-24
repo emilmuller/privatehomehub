@@ -10,6 +10,7 @@
 
 mod check;
 mod dock;
+mod for_home;
 mod noticing;
 mod on_calendar;
 mod outline;

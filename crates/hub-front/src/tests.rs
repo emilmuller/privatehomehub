@@ -1,0 +1,215 @@
+use std::collections::HashMap;
+
+use hub_notice::Asked;
+use hub_protocol::front::{ChosenBy, HomeKind, HomePlaced, HomeSize, HomeThing, Wish};
+use jiff::tz::TimeZone;
+use uuid::Uuid;
+
+use crate::{
+    Fronts, Offer, Worth, ask,
+    choose::{Last, MOST, Pick, Table},
+};
+
+use HomeSize::{Background, Large, Medium, Small};
+
+fn offer(kind: HomeKind, worth: Worth, sizes: &'static [HomeSize]) -> Offer {
+    let name = format!("{kind:?}");
+    Offer::new(kind, name.clone(), sizes).worth(worth, format!("{name} is there"))
+}
+
+fn table(offers: Vec<Offer>) -> Table {
+    Table { offers, wishes: HashMap::new(), last: Last::default() }
+}
+
+/// What a home has on a usual day.
+fn usual() -> Table {
+    table(vec![
+        offer(HomeKind::Day, Worth::Usual, &[Large, Medium]),
+        offer(HomeKind::Upcoming, Worth::Usual, &[Medium, Small, Large]),
+        offer(HomeKind::Weather, Worth::Useful, &[Small, Medium, Large]),
+        offer(HomeKind::House, Worth::Little, &[Small]),
+        offer(HomeKind::Photo, Worth::Usual, &[Background, Medium]),
+        offer(HomeKind::Theme, Worth::Little, &[Background]),
+    ])
+}
+
+fn notice(id: &str, worth: Worth) -> Offer {
+    let thing = HomeThing::new(HomeKind::Notice, id);
+    Offer::new(thing, id, &[Medium, Small]).worth(worth, "Something is late").sort(format!("notice:late:{worth:?}"))
+}
+
+fn pick(key: &str, size: HomeSize) -> Pick {
+    Pick { key: key.into(), size, why: "Because".into(), by: ChosenBy::Assistant }
+}
+
+fn seen(placed: &[HomePlaced]) -> Vec<(String, HomeSize)> {
+    placed.iter().map(|placed| (placed.name.clone(), placed.size)).collect()
+}
+
+fn names(placed: &[HomePlaced]) -> Vec<&str> {
+    placed.iter().map(|placed| placed.name.as_str()).collect()
+}
+
+fn asked(now: &str) -> Asked {
+    let now = now.parse().unwrap();
+    Asked { user: Uuid::nil(), person: Uuid::nil(), now, zone: TimeZone::UTC, clock_24: true }
+}
+
+#[test]
+fn rules_show_what_is_worth_a_look() {
+    let table = usual();
+    let (things, others) = table.settle(&table.by_rules());
+    // The house has nothing to say, and there is enough without it.
+    let right = [("Day", Large), ("Weather", Small), ("Upcoming", Medium), ("Photo", Background)];
+    assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
+    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["House", "Theme"]);
+}
+
+#[test]
+fn rules_leave_things_where_they_were() {
+    let mut table = usual();
+    table.offers[2].worth = Worth::Usual;
+    table.last.picks = vec![pick("day", Large), pick("weather", Small), pick("upcoming", Medium)];
+    assert_eq!(table.by_rules().iter().map(|pick| pick.key.as_str()).collect::<Vec<_>>(), [
+        "day", "weather", "upcoming", "photo"
+    ]);
+}
+
+#[test]
+fn only_news_changes_a_page_until_there_is_a_new_choice() {
+    let mut table = usual();
+    table.last = Last {
+        picks: vec![pick("upcoming", Large), pick("weather", Medium), pick("house", Small)],
+        worth: table.offers.iter().map(|offer| (offer.key(), offer.worth)).collect(),
+        is_now: true,
+        ..Last::default()
+    };
+    // The assistant left out the day, and that is no news.
+    assert_eq!(names(&table.settle(&table.until_chosen()).0), ["Upcoming", "Weather", "House"]);
+    table.offers.push(notice("Bins", Worth::Matters));
+    table.offers.push(offer(HomeKind::SetUp, Worth::Useful, &[Small]));
+    table.offers[2].worth = Worth::Usual;
+    table.offers.remove(3);
+    let (things, _) = table.settle(&table.until_chosen());
+    assert_eq!(names(&things), ["Bins", "Upcoming", "Weather", "SetUp"]);
+    let why = |index: usize| (things[index].why.as_str(), things[index].by);
+    assert_eq!(why(1), ("Because", ChosenBy::Assistant));
+    assert_eq!(why(2), ("Weather is there", ChosenBy::Assistant));
+    // The next morning is another page.
+    table.last.is_now = false;
+    assert_eq!(names(&table.settle(&table.until_chosen()).0)[..2], ["Day", "Bins"]);
+}
+
+#[test]
+fn what_is_urgent_is_there_whatever_was_chosen() {
+    let mut table = usual();
+    table.offers.push(notice("a", Worth::Urgent));
+    let (things, _) = table.settle(&[pick("day", Large), pick("weather", Small)]);
+    assert_eq!(names(&things), ["a", "Day", "Weather"]);
+    assert!(things[0].urgent);
+}
+
+#[test]
+fn what_somebody_decided_by_hand_counts_more() {
+    let mut table = usual();
+    let wish = |show, size, place| Wish { show, size, place };
+    table.wishes = HashMap::from([
+        ("house".into(), wish(Some(true), None, Some(0))),
+        ("weather".into(), wish(Some(false), None, None)),
+        ("upcoming".into(), wish(None, Some(Small), None)),
+        // It has no such size.
+        ("day".into(), wish(None, Some(Small), None)),
+        ("theme".into(), wish(Some(true), None, None)),
+    ]);
+    let chosen = [pick("day", Large), pick("weather", Small), pick("upcoming", Large), pick("photo", Background)];
+    let (things, others) = table.settle(&chosen);
+    let right = [("House", Small), ("Day", Large), ("Upcoming", Small), ("Theme", Background)];
+    assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
+    assert_eq!(things[0].by, ChosenBy::Person);
+    assert_eq!(things[1].by, ChosenBy::Assistant);
+    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["Weather"]);
+}
+
+#[test]
+fn a_page_stays_small() {
+    let mut table = table((0..12).map(|index| notice(&index.to_string(), Worth::Matters)).collect());
+    let many = vec![pick("notice:late:Matters", Medium); 12];
+    assert_eq!(table.settle(&many).0.len(), MOST);
+    // Everything urgent is more important than that.
+    table.offers = (0..12).map(|index| notice(&index.to_string(), Worth::Urgent)).collect();
+    assert_eq!(table.settle(&[]).0.len(), 12);
+}
+
+#[test]
+fn only_one_thing_is_in_the_background() {
+    let table = usual();
+    let chosen = [pick("theme", Background), pick("photo", Background), pick("day", Large)];
+    let (things, _) = table.settle(&chosen);
+    assert_eq!(names(&things), ["Day", "Theme"]);
+}
+
+#[test]
+fn reads_what_the_assistant_chose() {
+    let mut table = usual();
+    table.offers.push(notice("a", Worth::Matters));
+    table.offers.push(notice("b", Worth::Matters));
+    let answer = "Here is the page:\n2, medium: Football is at 16:30.\n[3], Small: Snow from 14:00 — take care!\n\
+                  9, small: There is no such thing\n1, huge: No such size\n7, small\n7, small\n7, small\n5, background: x";
+    let picks = ask::read(&table, answer).unwrap();
+    let read: Vec<_> = picks.iter().map(|pick| (pick.key.as_str(), pick.size, pick.why.as_str())).collect();
+    assert_eq!(read, [
+        ("upcoming", Medium, "Football is at 16:30"),
+        // Nobody talks like that.
+        ("weather", Small, ""),
+        // There are two of this sort.
+        ("notice:late:Matters", Small, ""),
+        ("notice:late:Matters", Small, ""),
+        ("photo", Background, "x"),
+    ]);
+    assert_eq!(ask::read(&table, "I cannot do that."), None);
+    assert_eq!(ask::read(&table, "5, background: Only a photo"), None);
+}
+
+#[test]
+fn the_assistant_is_told_what_there_is() {
+    let mut table = usual();
+    table.offers[2] = table.offers[2].clone().facts("4 degrees.\nSnow from 14:00");
+    table.wishes = HashMap::from([
+        ("photo".into(), Wish { show: Some(false), ..Default::default() }),
+        ("day".into(), Wish { show: Some(true), size: Some(Medium), place: None }),
+    ]);
+    table.last.picks = vec![pick("weather", Small), pick("photo", Background)];
+    let habits = ask::habits(&table, &["house".into(), "screen:gone".into()]);
+    let facts = ask::facts(&table, &asked("2026-12-24T07:05:00Z"), &habits);
+    assert_eq!(
+        facts,
+        "It is Thursday, 24 December, 07:05 (morning).\n\nWhat could be there:\n\
+         1. Day (large or medium; as usual).\n\
+         2. Upcoming (medium or small or large; as usual).\n\
+         3. Weather (small or medium or large; useful today). Says: 4 degrees. Snow from 14:00\n\
+         4. House (small; little to see).\n\
+         5. Theme (background; little to see).\n\n\
+         Decided by hand: 1 is always there and always medium.\n\n\
+         What they often open at this time of the day: House.\n\n\
+         Last time, in this order:\n3, small\n"
+    );
+}
+
+#[test]
+fn nothing_moves_while_nothing_is_different() {
+    let situation = |now: &str, table: &Table| Fronts::situation(&asked(now), table);
+    let (table, mut other) = (usual(), usual());
+    let morning = situation("2026-12-24T07:05:00Z", &table);
+    // Other words about the same are no reason.
+    other.offers[2] = other.offers[2].clone().facts("5 degrees");
+    other.offers.reverse();
+    assert_eq!(situation("2026-12-23T08:00:00Z", &other), morning);
+    // These are.
+    assert_ne!(situation("2026-12-24T18:00:00Z", &table), morning);
+    assert_ne!(situation("2026-12-26T07:05:00Z", &table), morning);
+    other.offers[2].worth = Worth::Matters;
+    assert_ne!(situation("2026-12-24T07:05:00Z", &other), morning);
+    other = usual();
+    other.wishes.insert("photo".into(), Wish { show: Some(false), ..Default::default() });
+    assert_ne!(situation("2026-12-24T07:05:00Z", &other), morning);
+}

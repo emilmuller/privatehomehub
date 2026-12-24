@@ -149,6 +149,7 @@ pub struct Toolbar {
     title: SharedString,
     detail: Option<SharedString>,
     left: Vec<AnyElement>,
+    middle: Option<AnyElement>,
     right: Vec<AnyElement>,
     bare: bool,
     inner: bool,
@@ -193,6 +194,12 @@ impl Toolbar {
     /// A tool next to the title.
     pub fn left(mut self, tool: impl IntoElement) -> Self {
         self.left.push(tool.into_any_element());
+        self
+    }
+
+    /// In the middle of the window, whatever is at both ends, so it has to leave room for them.
+    pub fn middle(mut self, tool: impl IntoElement) -> Self {
+        self.middle = Some(tool.into_any_element());
         self
     }
 
@@ -330,6 +337,10 @@ impl RenderOnce for Toolbar {
                     .children(tools(self.right)),
             )
             .when(at_top && style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
+            .children(self.middle.map(|tool| {
+                let tool = div().flex_none().occlude().child(tool);
+                div().absolute().inset_0().flex().items_center().justify_center().child(tool)
+            }))
     }
 }
 

@@ -14,6 +14,7 @@
 //! What it brings are rows in the home. Everything that works with those works with every plugin: the page with the
 //! house, the AI, the screens it builds and the schedules that watch something.
 
+mod for_home;
 mod house;
 mod manifest;
 mod outside;

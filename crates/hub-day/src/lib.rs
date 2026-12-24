@@ -6,6 +6,7 @@
 //! background, so nobody ever waits for a model.
 
 mod brief;
+mod for_home;
 mod known;
 mod nature;
 mod noticing;

@@ -14,6 +14,7 @@ pub mod day;
 mod edit;
 mod facts;
 mod files;
+pub mod front;
 mod home_photos;
 pub mod homes;
 pub mod house;

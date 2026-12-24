@@ -1,0 +1,186 @@
+//! Which things are on Home, in which order and how large: by plain rules, or as the assistant or somebody said.
+
+use std::collections::HashMap;
+
+use hub_protocol::front::{ChosenBy, HomeOther, HomePlaced, HomeSize, Wish};
+use serde::{Deserialize, Serialize};
+
+use crate::offer::{Offer, Worth, key};
+
+/// More than this is no longer a page that somebody takes in at a glance.
+pub const MOST: usize = 6;
+/// So many with more to read than two lines. The others have their place under them.
+const MOST_MEDIUM: usize = 2;
+
+/// One thing that was chosen for Home.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pick {
+    /// [`Offer::key`]
+    pub key: String,
+    pub size: HomeSize,
+    /// Empty when there is no better reason than the one of the thing itself.
+    #[serde(default)]
+    pub why: String,
+    pub by: ChosenBy,
+}
+
+/// What was on Home the last time, and what everything there was to show was worth then.
+#[derive(Debug, Default)]
+pub struct Last {
+    /// Which one it was chosen for.
+    pub situation: String,
+    pub picks: Vec<Pick>,
+    pub worth: HashMap<String, Worth>,
+    /// From the same part of the same day, so it still fits.
+    pub is_now: bool,
+}
+
+impl Pick {
+    fn by_rules(offer: &Offer, size: HomeSize) -> Self {
+        Self { key: offer.key(), size, why: String::new(), by: ChosenBy::Rules }
+    }
+}
+
+/// Everything that a choice depends on.
+pub struct Table {
+    pub offers: Vec<Offer>,
+    /// What somebody decided by hand, by the name of the thing.
+    pub wishes: HashMap<String, Wish>,
+    /// So that nothing moves without a reason.
+    pub last: Last,
+}
+
+impl Table {
+    pub fn wish(&self, offer: &Offer) -> Wish {
+        self.wishes.get(&key(&offer.thing)).copied().unwrap_or_default()
+    }
+
+    /// The choice without a model. What matters most comes first, and what is there already stays where it is.
+    pub fn by_rules(&self) -> Vec<Pick> {
+        let before = |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
+        let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).collect();
+        // The day itself is what people begin with, unless something cannot wait.
+        let worth = |offer: &Offer| match offer.worth {
+            Worth::Urgent => 0,
+            _ if offer.thing.kind == hub_protocol::front::HomeKind::Day => 1,
+            Worth::Matters => 2,
+            Worth::Useful => 3,
+            Worth::Usual => 4,
+            Worth::Little => 5,
+        };
+        offers.sort_by_key(|offer| (worth(offer), before(offer)));
+        let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
+        let mut medium = 0;
+        let mut picks: Vec<Pick> = Vec::new();
+        for offer in offers.into_iter().filter(|offer| !enough || offer.worth > Worth::Little).take(MOST) {
+            let mut size = offer.sizes[0];
+            if size == HomeSize::Medium {
+                medium += 1;
+                if medium > MOST_MEDIUM && offer.sizes.contains(&HomeSize::Small) {
+                    size = HomeSize::Small;
+                }
+            }
+            picks.push(Pick::by_rules(offer, size));
+        }
+        let mut behind: Vec<&Offer> = self.offers.iter().filter(|offer| may_be_behind(offer)).collect();
+        behind.sort_by_key(|offer| (std::cmp::Reverse(offer.worth), before(offer)));
+        let behind = behind.first().filter(|offer| picks.iter().all(|pick| pick.key != offer.key()));
+        picks.extend(behind.map(|offer| Pick::by_rules(offer, HomeSize::Background)));
+        picks
+    }
+
+    /// Stands in for a choice that is not there yet. Whatever was there stays, and only what is news comes to it.
+    pub fn until_chosen(&self) -> Vec<Pick> {
+        if !self.last.is_now {
+            return self.by_rules();
+        }
+        let is_news = |offer: &&Offer| self.last.worth.get(&offer.key()).is_none_or(|worth| offer.worth > *worth);
+        let is_there = |offer: &&Offer| self.last.picks.iter().any(|pick| pick.key == offer.key());
+        let news = self.offers.iter().filter(|offer| offer.worth > Worth::Usual && !offer.is_behind());
+        let news = news.filter(is_news).filter(|offer| !is_there(offer));
+        let (first, last): (Vec<&Offer>, Vec<&Offer>) = news.partition(|offer| offer.worth > Worth::Useful);
+        let kept = self.last.picks.iter().map(|pick| {
+            let offer = self.offers.iter().find(|offer| offer.key() == pick.key);
+            // It was there for a reason that may not be true any more.
+            let is_same = offer.is_some_and(|offer| self.last.worth.get(&pick.key) == Some(&offer.worth));
+            let why = if is_same { pick.why.clone() } else { String::new() };
+            Pick { why, ..pick.clone() }
+        });
+        let news = |offer: &Offer| Pick::by_rules(offer, offer.sizes[0]);
+        first.into_iter().map(news).chain(kept).chain(last.into_iter().map(news)).collect()
+    }
+
+    /// Puts together what is on Home. Whoever chose it can only choose what there is, in a size that it has. What
+    /// somebody decided by hand counts more, and what is urgent is always there.
+    pub fn settle(&self, picks: &[Pick]) -> (Vec<HomePlaced>, Vec<HomeOther>) {
+        let mut left: Vec<&Offer> = self.offers.iter().collect();
+        let mut placed: Vec<HomePlaced> = Vec::new();
+        let place = |offer: &Offer, size: Option<HomeSize>, why: &str, by: ChosenBy| {
+            let wish = self.wish(offer);
+            let size = [wish.size, size].into_iter().flatten().find(|size| offer.sizes.contains(size));
+            HomePlaced {
+                thing: offer.thing.clone(),
+                name: offer.name.clone(),
+                size: size.unwrap_or(offer.sizes[0]),
+                sizes: offer.sizes.to_vec(),
+                why: if why.is_empty() { offer.why.clone() } else { why.into() },
+                by,
+                urgent: offer.worth == Worth::Urgent,
+                wish,
+            }
+        };
+        for pick in picks {
+            let Some(at) = left.iter().position(|offer| offer.key() == pick.key) else { continue };
+            if self.wish(left[at]).show == Some(false) {
+                continue;
+            }
+            let offer = left.remove(at);
+            let by = if self.wish(offer).show == Some(true) { ChosenBy::Person } else { pick.by };
+            placed.push(place(offer, Some(pick.size), &pick.why, by));
+        }
+        // Whatever is urgent goes first. Nobody can say of it that they never want to see it.
+        let is_missing = |offer: &&Offer| offer.worth == Worth::Urgent || self.wish(offer).show == Some(true);
+        let (missing, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(is_missing);
+        let mut first = 0;
+        for offer in missing {
+            if offer.worth == Worth::Urgent {
+                placed.insert(first, place(offer, None, "", ChosenBy::Rules));
+                first += 1;
+            } else {
+                placed.push(place(offer, None, "", ChosenBy::Person));
+            }
+        }
+
+        let (behind, mut front): (Vec<_>, Vec<_>) =
+            placed.into_iter().partition(|placed| placed.size == HomeSize::Background);
+        let mut many = front.len();
+        while many > MOST {
+            // The last one that nobody asked for.
+            let spare = front.iter().rposition(|placed| !placed.urgent && placed.wish.show != Some(true));
+            let Some(spare) = spare else { break };
+            front.remove(spare);
+            many -= 1;
+        }
+        let mut by_hand: Vec<HomePlaced> = front.extract_if(.., |placed| placed.wish.place.is_some()).collect();
+        by_hand.sort_by_key(|placed| placed.wish.place);
+        for placed in by_hand {
+            let at = placed.wish.place.map_or(front.len(), |place| place as usize).min(front.len());
+            front.insert(at, placed);
+        }
+        // Only one can be behind the others. What somebody chose by hand wins.
+        let by_hand = behind.iter().position(|placed| placed.wish.show == Some(true)).unwrap_or(0);
+        front.extend(behind.into_iter().nth(by_hand));
+
+        let others = rest.into_iter().map(|offer| HomeOther {
+            thing: offer.thing.clone(),
+            name: offer.name.clone(),
+            passing: offer.sort.is_some(),
+            wish: self.wish(offer),
+        });
+        (front, others.collect())
+    }
+}
+
+pub fn may_be_behind(offer: &Offer) -> bool {
+    offer.sizes.contains(&HomeSize::Background)
+}

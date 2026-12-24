@@ -15,10 +15,12 @@ dav-server = { version = "0.12.1", default-features = false, features = ["proppa
 futures.workspace = true
 hub-blobs.workspace = true
 hub-calendar.workspace = true
+hub-front.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-index.workspace = true
 hub-live.workspace = true
+hub-notice.workspace = true
 hub-places.workspace = true
 hub-media.workspace = true
 hub-protocol.workspace = true

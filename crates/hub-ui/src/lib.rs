@@ -28,6 +28,7 @@ mod emoji;
 mod faces;
 mod field;
 mod file_icon;
+mod flow;
 mod focus;
 mod frame;
 mod glass;
@@ -77,6 +78,7 @@ pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
+pub use flow::{Flow, flow};
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,

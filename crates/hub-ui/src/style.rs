@@ -184,6 +184,8 @@ impl Metrics {
 pub struct Style {
     pub platform: Platform,
     pub dark: bool,
+    /// Whether a picture is behind all of it, see [`over_photo`](crate::over_photo).
+    pub on_photo: bool,
     pub theme: &'static Look,
     pub colors: Colors,
     /// The color that leads in painted icons.

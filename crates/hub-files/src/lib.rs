@@ -14,6 +14,7 @@ mod error;
 mod faces;
 mod facts;
 mod findable;
+mod for_home;
 mod history;
 mod home_photos;
 mod homes;

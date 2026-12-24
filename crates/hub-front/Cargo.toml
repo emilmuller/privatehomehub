@@ -1,0 +1,26 @@
+[package]
+name = "hub-front"
+description = "What is on Home for one person at one moment, chosen by the assistant or by plain rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+futures.workspace = true
+hub-home.workspace = true
+hub-notice.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
