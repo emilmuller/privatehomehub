@@ -21,13 +21,11 @@ mod live;
 pub mod look;
 mod own;
 mod paint;
-mod sure;
 pub mod written;
 
 pub use figures::{ready, with_figures};
 pub use live::{Live, Program, Room};
 pub use own::draws;
-pub use sure::make_sure;
 
 use hub_ui::Icon;
 

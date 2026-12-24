@@ -7,13 +7,13 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, ScrollHandle, SharedString, Task, Window, div,
     point, px,
 };
-use hub_app::{Account, Hit, Loaded, go_to, keep_in};
+use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::{
     Role,
     house::{Device, DeviceKind},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, StyledText, Tone, Toolbar, list_room, motion::Rise,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, StyledText, Toolbar, list_room, motion::Rise,
     page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth, with_list,
 };
 
@@ -398,9 +398,7 @@ impl Render for HousePage {
         let house = self.house.read(cx);
         let Some(all) = house.devices().map(Rc::new) else {
             let shown = match house.loaded() {
-                Loaded::Failed(words) => {
-                    Notice::new(Tone::Critical, "Couldn't load your devices").text(words.clone()).into_any_element()
-                }
+                Loaded::Failed(words) => could_not_load("Couldn't load your devices", words.clone()),
                 _ => progress_ring("loading", px(28.), cx).into_any_element(),
             };
             let shown = div().size_full().flex().justify_center().p(px(28.)).child(shown);

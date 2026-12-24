@@ -26,7 +26,7 @@ pub fn passing(id: impl Into<ElementId>, words: SharedString, action: Option<But
             .border_color(c.flyout_border)
             .shadow_lg()
             .text_body(&style)
-            .child(div().min_w_0().truncate().child(words))
+            .child(div().min_w_0().line_clamp(3).child(words))
             .children(action.map(|action| div().flex_none().child(action)))
             .rise(id, 0),
     );

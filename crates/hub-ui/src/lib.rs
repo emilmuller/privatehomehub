@@ -35,6 +35,7 @@ mod lasso;
 mod light;
 pub mod motion;
 mod name;
+mod nearby;
 mod on_photo;
 mod outside;
 mod page;
@@ -72,17 +73,19 @@ pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
+pub use focus::{Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, window_menu_button,
+    side_widths, status_bar, to_go_to, up_and_down, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
-pub use name::{NameForm, ask_name};
+pub use name::AskName;
+pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather, expect_earth};
 pub use page::{PAGE_WIDTH, page, row};

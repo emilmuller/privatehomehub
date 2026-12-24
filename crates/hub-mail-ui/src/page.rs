@@ -1206,8 +1206,8 @@ struct Welcome {
 
 impl Welcome {
     fn new(cx: &mut Context<Self>) -> Self {
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.mail_services().await });
+        let services = |session: Session| async move { session.mail_services().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.services, services);
         Self { services: Loaded::Loading }
     }
 }

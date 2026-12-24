@@ -17,7 +17,7 @@ use hub_homes::{FromHome, Homes};
 use hub_protocol::{
     Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
     HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    PhotosApart, PreviewSize, Rename, Role, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -64,6 +64,7 @@ where
         .route("/photos/wall", get(wall))
         .route("/photos/facts", put(set_facts))
         .route("/photos/towns", get(find_towns))
+        .route("/photos/apart", get(count_apart))
         .route("/photos/apart/{sort}", get(set_apart))
         .route("/photos/order", get(deeds))
         .route("/photos/order/spaces", get(orders).put(set_orders))
@@ -515,6 +516,10 @@ async fn rename_album(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Rename
 
 async fn set_apart(As(files, me): As, Path(sort): Path<PhotoSort>) -> Reply<Vec<WallPhoto>> {
     Ok(Json(files.set_apart(&me, sort).await?))
+}
+
+async fn count_apart(As(files, me): As) -> Reply<PhotosApart> {
+    Ok(Json(files.count_apart(&me).await?))
 }
 
 async fn alike(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<WallPhoto>> {

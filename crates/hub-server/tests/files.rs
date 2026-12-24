@@ -10,8 +10,8 @@ use hub_client::{
     Session, Topic,
     protocol::{
         ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, HomeChanges, HomeChoice,
-        HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize,
-        ProblemCode, Space, Talk, Who,
+        HomeShows, InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart,
+        PreviewSize, ProblemCode, Space, Talk, Who,
         calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -855,6 +855,7 @@ async fn albums_that_make_themselves() {
     emil.sort_photo(late, Some(PhotoSort::Paper)).await.unwrap();
     assert!(!emil.wall().await.unwrap().iter().any(|photo| photo.id == late));
     assert_eq!(emil.photos_apart(PhotoSort::Paper).await.unwrap()[0].id, late);
+    assert_eq!(emil.count_photos_apart().await.unwrap(), PhotosApart { screenshots: 0, papers: 1 });
     emil.sort_photo(late, None).await.unwrap();
     assert!(emil.wall().await.unwrap().iter().any(|photo| photo.id == late));
 }

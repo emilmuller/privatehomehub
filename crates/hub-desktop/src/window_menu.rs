@@ -1,11 +1,11 @@
 //! The menu in the corner of every window: what somebody can do with the window, and with all of them together.
 
-use gpui_kit::{App, Context, Pixels, Point, SharedString, Window};
+use gpui_kit::{App, Pixels, Point, SharedString, Task, Window};
 use hub_app::{
     bring_back, can_bring_back, forget_window_set, gather, is_on_top, new_tab, open_window_set, save_window_set,
     show_twice, shown_in, stay_on_top, tab_count, tab_to_window, window_count, window_sets,
 };
-use hub_ui::{CAN_STAY_ON_TOP, Icon, NameForm, Picked, WindowMenu, ask_name, close_dialog, open_menu};
+use hub_ui::{AskName, CAN_STAY_ON_TOP, Icon, Picked, WindowMenu, open_menu};
 
 use crate::{
     commands::{self, keys},
@@ -82,13 +82,11 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
 
 /// Asks for a name for the windows that are open now.
 pub fn remember(window: &mut Window, cx: &mut App) {
-    let form = |window: &mut Window, cx: &mut Context<NameForm>| {
-        NameForm::new("Name, such as “Morning”", "Save", window, cx, |name, window, cx| {
-            save_window_set(&name, cx);
-            close_dialog(window, cx);
-        })
+    let save = |name: String, cx: &mut App| {
+        save_window_set(&name, cx);
+        Task::ready(Ok(()))
     };
-    ask_name("Save window layout", form, window, cx);
+    AskName::new("Save window layout", "Name, such as “Morning”", "Save").ask(save, |(), _, _| {}, window, cx);
 }
 
 fn forget(at: Point<Pixels>, window: &mut Window, cx: &mut App) {

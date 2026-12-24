@@ -1,5 +1,6 @@
 //! Taking things back, the same way everywhere: Ctrl+Z works for as long as somebody is signed in, one step after the
-//! other. When something is gone, a line at the bottom of the window offers the same.
+//! other. When something is gone, a line at the bottom of the window offers the same. The line also says when something
+//! that takes a single click did not work.
 
 use std::time::Duration;
 
@@ -71,13 +72,39 @@ pub fn undo(cx: &mut App) {
     cx.refresh_windows();
     cx.spawn(async move |cx| {
         if let Err(error) = answer.await {
-            cx.update(|cx| {
-                let why = failure(&error, cx);
-                say(format!("Couldn't undo. {why}").into(), false, cx);
-            });
+            cx.update(|cx| did_not_work("Couldn't undo", &error, cx));
         }
     })
     .detach();
+}
+
+/// Has the hub do what somebody clicked on, and goes on with `then`, for example to let them undo it. If it does not
+/// work, a line at the bottom of the window says so, because by then they may be on another page. `couldnt` begins it,
+/// such as “Couldn't delete album”.
+pub fn attempt<T, F>(
+    couldnt: &'static str,
+    call: impl FnOnce(Session) -> F,
+    then: impl FnOnce(T, &mut App) + 'static,
+    cx: &mut App,
+) where
+    T: Send + 'static,
+    F: Future<Output = Result<T, Error>> + Send + 'static,
+{
+    let answer = online(cx, call(Account::session(cx)));
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(answer) => then(answer, cx),
+            Err(error) => did_not_work(couldnt, &error, cx),
+        });
+    })
+    .detach();
+}
+
+/// Says that at the bottom of the window.
+pub fn did_not_work(couldnt: &str, error: &Error, cx: &mut App) {
+    let why = failure(error, cx);
+    say(format!("{couldnt}. {why}").into(), false, cx);
 }
 
 /// Whether there is anything to take back.

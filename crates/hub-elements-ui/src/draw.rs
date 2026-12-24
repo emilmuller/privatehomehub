@@ -167,6 +167,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 div().w_full().child(view).into_any_element()
             }
             Part::Tabs { name, options, value } => {
+                // What was picked a moment ago shows before the hub has answered.
+                let value = self.page.remembered(name).unwrap_or(value);
                 let selected = options.iter().position(|option| option.value == *value).unwrap_or(0);
                 let names = options.iter().map(|option| option.label.clone().into()).collect();
                 let (name, values) = (name.clone(), options.iter().map(|o| o.value.clone()).collect::<Vec<_>>());
@@ -270,10 +272,10 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     }
 
     pub fn button(&mut self, button: &ButtonPart, path: &str) -> Button {
-        let press = button.press.clone();
+        let pressed = button.clone();
         let answer = self.page.answer();
         // Once the conversation went on, one of them is what somebody chose, and none asks for attention any more.
-        let is_chosen = matches!((answer, &press), (Some(said), Act::Ask(words)) if said.trim() == words.trim());
+        let is_chosen = matches!((answer, &button.press), (Some(said), Act::Ask(words)) if said.trim() == words.trim());
         let is_past = answer.is_some();
         let kind = match (button.primary, button.danger) {
             (_, true) => Kind::Danger,
@@ -286,7 +288,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         }
         let drawn = drawn.kind(kind).on_click(self.cx.listener(move |page, _, window, cx| {
             cx.stop_propagation();
-            page.press(&press, Map::new(), window, cx);
+            page.press_button(&pressed, window, cx);
         }));
         match &button.icon {
             Some(name) => drawn.icon(icon(name)),
@@ -340,13 +342,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 .border_color(c.divider)
                 .text_body(&style)
                 .children(cells.collect::<Vec<_>>());
-            let line = match row.press.clone() {
-                Some(press) => line
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx))),
-                None => line,
-            };
-            lines.push(line.into_any_element());
+            let name = row.cells.first().map_or("", |cell| &cell.0);
+            lines.push(self.pressable(line, name, row.press.as_ref()).into_any_element());
         }
         self.sheet(div().flex().flex_col().w_full().pb(px(4.)).child(head).children(lines), path)
     }

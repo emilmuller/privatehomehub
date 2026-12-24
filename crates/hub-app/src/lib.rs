@@ -3,13 +3,14 @@
 //!
 //! - [`online`] runs a call to the hub and brings the answer back to the user interface.
 //! - [`Loaded`] is something that comes from the hub and may still be on its way. [`Loaded::follow`] keeps it up to date
-//!   when somebody else changes it.
+//!   when somebody else changes it, and [`could_not_load`] says that it did not come, with a way to try again.
 //! - A [`Thing`] is what a window or a tab shows, such as a section, a chat or a photo. [`show`] opens it, or finds the
 //!   window that has it already. [`now_showing`] says that a page shows something else now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
 //! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
-//! - [`can_undo`] lets people take back what they did, and [`gone`] also says so.
+//! - [`attempt`] does what somebody clicked on, and says so if it does not work. [`can_undo`] lets people take back what
+//!   they did, and [`gone`] also says so.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
@@ -53,10 +54,10 @@ pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
 pub use kept::{keep, keep_in, let_go};
-pub use loaded::Loaded;
-pub use news::{HubIs, on_any_change, on_change};
+pub use loaded::{Loaded, TryAgain, could_not_load};
+pub use news::{HubIs, fetch_again, on_any_change, on_change, on_fetch_again};
 pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
-pub use online::{Online, follow, online, runtime};
+pub use online::{Online, ask_hub, follow, online, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
@@ -64,7 +65,7 @@ pub use section::{
     set_badge, when_badges,
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
-pub use undo::{can_undo, gone, is_anything_done, undo};
+pub use undo::{attempt, can_undo, did_not_work, gone, is_anything_done, undo};
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,

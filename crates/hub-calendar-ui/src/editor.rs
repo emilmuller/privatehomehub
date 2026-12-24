@@ -3,7 +3,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::protocol::calendar::*;
+use hub_client::{Session, protocol::calendar::*};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
     close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, smooth, switch,
@@ -213,8 +213,8 @@ impl Editor {
             // One that came from a sentence was already chosen there.
             if is_new && details.title.is_empty() { choice.takes_guess() } else { choice }
         });
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.special, async move { session.special_days().await });
+        let special = |session: Session| async move { session.special_days().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.special, special);
 
         let pattern = details.repeat.clone().map_or(Pattern::Once, Pattern::Kept);
         let mut editor = Self {

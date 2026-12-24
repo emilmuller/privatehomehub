@@ -112,10 +112,10 @@ impl Elsewhere {
         };
         let typed = field("https://school.example/calendar.ics or you@icloud.com", window, cx);
         let name = field("Name", window, cx);
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.calendar_services().await });
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.accounts, async move { session.calendar_accounts().await });
+        let services = |session: Session| async move { session.calendar_services().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.services, services);
+        let accounts = |session: Session| async move { session.calendar_accounts().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.accounts, accounts);
         let used: Vec<&String> = known.calendars.iter().map(|calendar| &calendar.details.color).collect();
         let free = COLORS.iter().find(|color| !used.iter().any(|used| used.eq_ignore_ascii_case(color)));
         Self {

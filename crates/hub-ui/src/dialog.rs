@@ -316,8 +316,8 @@ impl Sure {
     pub fn ask(
         title: impl Into<SharedString>,
         words: impl Into<SharedString>,
-        yes: &'static str,
-        no: &'static str,
+        yes: impl Into<SharedString>,
+        no: impl Into<SharedString>,
         act: impl Fn(&mut App) + 'static,
         window: &mut Window,
         cx: &mut App,

@@ -8,10 +8,10 @@ use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, ElementId, Empty, ExternalPaths,
     MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
-use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
+use hub_app::{DraggedFiles, Loaded, could_not_load, is_anything_done, undo, words};
 use hub_client::protocol::{File, FileKind, Space};
 use hub_ui::{
-    ActiveStyle, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, lasso,
+    ActiveStyle, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, lasso,
     open_menu, progress_ring,
 };
 use uuid::Uuid;
@@ -104,7 +104,7 @@ impl Explorer {
         let files = match &self.shown {
             Loaded::Ready(files) => files.clone(),
             Loaded::Failed(words) => {
-                let notice = Notice::new(Tone::Critical, "Couldn't load your files").text(words.clone());
+                let notice = could_not_load("Couldn't load your files", words.clone());
                 return div().p(px(16.)).child(notice).into_any_element();
             }
             Loaded::Loading => {

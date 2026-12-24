@@ -9,7 +9,7 @@ use gpui_kit::{
     StyleRefinement, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, go_to, gone, keep_in,
+    Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure, go_to, gone, keep_in,
     on_change, online,
 };
 use hub_client::{
@@ -578,9 +578,7 @@ impl Render for WeatherPage {
             }
             (None, _) => {
                 let content = match &self.spots {
-                    Loaded::Failed(words) => {
-                        Notice::new(Tone::Critical, "Couldn't load the forecast").text(words.clone()).into_any_element()
-                    }
+                    Loaded::Failed(words) => could_not_load("Couldn't load the forecast", words.clone()),
                     _ => waiting(cx),
                 };
                 screen(Toolbar::new("").inner().places("Weather"), middle(content), cx).into_any_element()

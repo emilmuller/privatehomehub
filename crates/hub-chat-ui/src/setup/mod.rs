@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, online, words};
+use hub_app::{Account, Loaded, Section, could_not_load, failure, online, words};
 use hub_client::{
-    Error,
+    Error, Session,
     protocol::{
         ProblemCode, Role,
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
@@ -73,10 +73,11 @@ impl Setup {
     pub fn new(is_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
         if cx.global::<Account>().me.role == Role::Owner {
             let ai = Account::session(cx).ai();
-            let (look, costs) = (ai.clone(), ai.clone());
-            Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
-            Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
-            let found = online(cx, async move { look.at_home().await });
+            let spending = |session: Session| async move { session.ai().spending().await };
+            Loaded::follow(cx, &[], |this: &mut Self| &mut this.spending, spending);
+            let settings = |session: Session| async move { session.ai().settings().await };
+            Loaded::follow(cx, &[], |this: &mut Self| &mut this.settings, settings);
+            let found = online(cx, async move { ai.at_home().await });
             cx.spawn(async move |this, cx| {
                 if let Ok(found) = found.await {
                     let _ = this.update(cx, |this, cx| {
@@ -214,7 +215,7 @@ impl Setup {
 
     fn waiting(&self, cx: &Context<Self>) -> AnyElement {
         match &self.settings {
-            Loaded::Failed(problem) => Notice::new(Tone::Critical, problem.clone()).into_any_element(),
+            Loaded::Failed(why) => could_not_load("Couldn't load AI settings", why.clone()),
             _ => progress_ring("waiting", px(22.), cx).into_any_element(),
         }
     }

@@ -5,11 +5,14 @@ use std::{
 };
 
 use futures::{Stream, StreamExt};
-use gpui_kit::{App, Global, Task};
+use gpui_kit::{App, Global, SharedString, Task};
+use hub_client::{Error, Session};
 use tokio::{
     runtime::{Builder, Handle, Runtime},
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
 };
+
+use crate::{Account, failure};
 
 /// How long the app waits at its end for what is being written or looked up. Windows can take many seconds to find out
 /// that a computer is not there, and nobody wants to wait for that any more.
@@ -65,6 +68,19 @@ pub fn online<T: Send + 'static>(cx: &App, call: impl Future<Output = T> + Send 
             // A bug inside of the call.
             Err(error) => std::panic::resume_unwind(error.into_panic()),
         }
+    })
+}
+
+/// Asks the hub for something, and has words for it if that does not work.
+pub fn ask_hub<T, F>(call: impl FnOnce(Session) -> F, cx: &mut App) -> Task<Result<T, SharedString>>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, Error>> + Send + 'static,
+{
+    let answer = online(cx, call(Account::session(cx)));
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        answer.map_err(|error| cx.update(|cx| failure(&error, cx)))
     })
 }
 

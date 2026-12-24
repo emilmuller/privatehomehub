@@ -7,9 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, Window, div, px};
 use hub_app::{Account, failure, online};
 use hub_client::protocol::screens::Screen;
-use hub_elements_ui::{Live, Program, Room, icon, make_sure};
+use hub_elements_ui::{Live, Program, Room, icon};
 use hub_ui::{
-    ActiveStyle, Asked, Button, Icon, Picked, Segmented, Tone, Toolbar, close_dialog, dialog_buttons, menu,
+    ActiveStyle, Asked, Button, Icon, Picked, Segmented, Sure, Tone, Toolbar, close_dialog, dialog_buttons, menu,
     open_dialog, screen,
 };
 
@@ -161,7 +161,7 @@ fn ask_to_remove(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>) 
     let question =
         format!("This removes the screen for {who}. The data isn't deleted, and the assistant can restore the screen.");
     let page = cx.weak_entity();
-    let then = move |_: &mut Window, cx: &mut App| {
+    let then = move |cx: &mut App| {
         let session = Account::session(cx);
         let answer = online(cx, async move { session.remove_screen(id).await });
         let page = page.clone();
@@ -175,7 +175,7 @@ fn ask_to_remove(half: Half, window: &mut Window, cx: &mut Context<ScreenPage>) 
         })
         .detach();
     };
-    make_sure(format!("Delete {}?", half.name), question, "Delete", then, window, cx);
+    Sure::ask(format!("Delete {}?", half.name), question, "Delete", "Cancel", then, window, cx);
 }
 
 /// Where people say what should be different. The AI does it in a conversation.

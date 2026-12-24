@@ -11,12 +11,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight,
-    Global, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point,
-    px, relative, size,
+    Global, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea,
+    WindowId, div, point, px, relative, size,
 };
 
 use crate::{
-    ActiveStyle, Icon, Platform, Sign, StyledText,
+    ActiveStyle, Icon, Platform, Reachable, Sign, StyledText,
     button::OnClick,
     drawer::{self, WhereButton, list_folds},
     logo,
@@ -292,6 +292,7 @@ impl RenderOnce for Toolbar {
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
+                .reachable(cx)
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                 .on_click(move |event, window, cx| on_click(event, window, cx))
                 .children(sign)
@@ -333,16 +334,34 @@ impl RenderOnce for Toolbar {
     }
 }
 
-/// Makes a row of a list into one that leads somewhere. Where somebody is looks the same in every list.
+/// Makes a row of a list into one that leads somewhere, also with the keyboard. Where somebody is looks the same in
+/// every list.
 pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let side = relative(0.27);
     let mark = || div().absolute().left_0().top(side).bottom(side).w(px(3.)).rounded_full().bg(c.accent);
-    row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
-        true => this.bg(c.subtle_pressed).child(mark()),
-        false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-    })
+    row.relative()
+        .rounded(style.metrics.control_radius)
+        .map(|this| match is_here {
+            true => this.bg(c.subtle_pressed).child(mark()),
+            false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+        })
+        .reachable(cx)
+        .on_key_down(up_and_down)
+}
+
+/// Goes from one row of a list to the next with the arrow keys, when every row is [`Reachable`].
+pub fn up_and_down(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.modifiers.modified() {
+        return;
+    }
+    match event.keystroke.key.as_str() {
+        "up" => window.focus_prev(cx),
+        "down" => window.focus_next(cx),
+        _ => return,
+    }
+    cx.stop_propagation();
 }
 
 /// A place to go in the list beside a page. `count` says how much is there.

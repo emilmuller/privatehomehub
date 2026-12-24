@@ -84,7 +84,7 @@ function in_the_calendar(known) {
 
 function one(trip, trips, state) {
     const all = sql`
-        select i.id, i.name, i.who, i.packed_at is not null as packed, p.name as person
+        select i.id, i.name, i.who, i.packed_at, i.created_at, i.packed_at is not null as packed, p.name as person
         from packing_items i left join entities p on p.id = i.who
         where i.list = ${trip.id} order by p.name nulls first, i.created_at, i.id limit 1000`;
     const people = shared ? sql`select e.id, e.name from people join entities e using (id) order by e.name` : [];
@@ -98,7 +98,11 @@ function one(trip, trips, state) {
             field("name", "Item", { value: i.name }),
             whose && field("who", "For", { kind: "choice", options: whose, value: i.who || "" }),
         ], act("change", { id: i.id }), { title: "Edit item", button: "Save" }),
-        buttons: [button("Delete", act("remove", { id: i.id }), { icon: "delete" })],
+        buttons: [button("Delete", act("remove", { id: i.id }), {
+            icon: "delete", undo: act("restore", {
+                list: trip.id, id: i.id, name: i.name, who: i.who, packed_at: i.packed_at, created_at: i.created_at,
+            }),
+        })],
     });
     const left = seen.filter(i => !i.packed), packed = seen.filter(i => i.packed);
     const like = earlier(trips);
@@ -183,7 +187,14 @@ const actions = {
     change({ id, name, who }) { sql`update packing_items set name = ${name}, who = ${who || null}::uuid where id = ${id}`; },
     tick({ id, packed }) { sql`update packing_items set packed_at = case when ${packed} then now() end where id = ${id}`; },
     tick_all({ ids, packed }) { sql`update packing_items set packed_at = case when ${packed} then now() end where id = any(${ids})`; },
-    remove({ id }) { sql`delete from packing_items where id = ${id}`; },
+    remove({ id }) {
+        sql`delete from packing_items where id = ${id}`;
+        return "Item deleted";
+    },
+    restore({ list, id, name, who, packed_at, created_at }) {
+        sql`insert into packing_items (id, list, name, who, packed_at, created_at) values
+            (${id}::uuid, ${list}::uuid, ${name}, ${who}::uuid, ${packed_at}::timestamptz, ${created_at}::timestamptz)`;
+    },
 };
 
 // From the day before they leave until the day they do, once for each trip.

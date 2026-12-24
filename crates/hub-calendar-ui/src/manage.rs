@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Offer, ask_file, failure, online};
-use hub_client::protocol::calendar::*;
+use hub_client::{Session, protocol::calendar::*};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, open_dialog, region, smooth,
@@ -113,11 +113,11 @@ impl CalendarEditor {
             _ => {}
         })
         .detach();
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.special, async move { session.special_days().await });
+        let special = |session: Session| async move { session.special_days().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.special, special);
 
-        let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.providers, async move { session.calendar_providers().await });
+        let providers = |session: Session| async move { session.calendar_providers().await };
+        Loaded::follow(cx, &[], |this: &mut Self| &mut this.providers, providers);
         let icon = cx.new(|cx| {
             let icon = details.as_ref().and_then(|details| details.icon.as_deref());
             let mut choice = IconChoice::new(icon, window, cx);

@@ -1,6 +1,6 @@
 function view() {
     const all = sql`
-        select c.id, t.name, c.due, c.who, c.done_at is not null as done, p.name as person from chores c
+        select c.id, t.name, c.due, c.who, c.done_at, c.done_at is not null as done, p.name as person from chores c
         join entities t using (id) left join entities p on p.id = c.who
         where c.done_at is null or c.done_at > now() - interval '7 days' order by c.due nulls last, t.name limit 200`;
     const people = sql`select e.id, e.name from people join entities e using (id) order by e.name`;
@@ -13,7 +13,9 @@ function view() {
         title: c.name, person: c.person, checked: c.done, check: act("tick", { id: c.id, done: !c.done }),
         tags: c.due && !c.done ? [{ text: day(c.due), color: days_until(c.due) <= 0 ? "orange" : "gray" }] : [],
         press: dialog(fields(c), act("change", { id: c.id }), { title: "Edit chore", button: "Save" }),
-        buttons: [button("Delete", act("remove", { id: c.id }), { icon: "delete" })],
+        buttons: [button("Delete", act("remove", { id: c.id }), {
+            icon: "delete", undo: act("restore", { id: c.id, name: c.name, who: c.who, due: c.due, done_at: c.done_at }),
+        })],
     });
     const open = all.filter(c => !c.done), done = all.filter(c => c.done);
     return [
@@ -31,7 +33,15 @@ const actions = {
     move({ id, day }) { sql`update chores set due = ${day}::date where id = ${id}`; },
     take({ id, who }) { sql`update chores set who = ${who || null}::uuid where id = ${id}`; },
     tick({ id, done }) { sql`update chores set done_at = case when ${done} then now() end where id = ${id}`; },
-    remove({ id }) { sql`delete from entities where id = ${id}`; },
+    remove({ id }) {
+        sql`delete from entities where id = ${id}`;
+        return "Chore deleted";
+    },
+    restore({ id, name, who, due, done_at }) {
+        sql`with chore as (insert into entities (id, kind, name) values (${id}::uuid, 'chore', ${name}) returning id)
+            insert into chores (id, who, due, done_at)
+            select id, ${who}::uuid, ${due}::date, ${done_at}::timestamptz from chore`;
+    },
 };
 function glance() {
     const [{ n }] = sql`select count(*)::int as n from chores where done_at is null`;

@@ -13,7 +13,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId, div, px,
 };
-use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
+use hub_app::{
+    Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, on_fetch_again, online, show,
+};
 use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
     ConversationState, Freedom, Notification, Placed,
@@ -143,6 +145,10 @@ impl Assistant {
                 }
             })
             .detach();
+            on_fetch_again(cx, |this: &mut Self, cx| {
+                this.apply(AiEvent::Reload, cx);
+                cx.emit(AiEvent::Reload);
+            });
             Self::new(true, Place::Chat, cx)
         })
     }

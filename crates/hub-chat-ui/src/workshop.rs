@@ -8,11 +8,11 @@ use std::{
 
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Pixels, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Pixels, SharedString, Task, Window, div, px};
 use hub_app::{Loaded, ask_folder, go_to_and, keep_in};
 use hub_client::protocol::ai::{Computer, Content, Conversation, ConversationChange, ConversationState};
 use hub_ui::{
-    ActiveStyle, Beside, Button, Edge, FileIcon, Icon, NameForm, Picked, StyledText, ask_name, close_dialog, open_menu,
+    ActiveStyle, AskName, Beside, Button, Edge, FileIcon, Icon, Picked, StyledText, open_menu,
     side, side_title,
 };
 use tokio::sync::broadcast::error::RecvError;
@@ -306,25 +306,14 @@ impl Assistant {
 
     fn make_project(&self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        // The question has a window of its own, and afterwards the person goes on writing in this one.
-        let here = window.window_handle();
-        let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            NameForm::new("Project name", "Create", window, cx, move |name, window, cx| {
-                close_dialog(window, cx);
-                let folder = match new_folder(&name) {
-                    Ok(folder) => folder,
-                    Err(error) => {
-                        hub_app::failure(&hub_client::Error::Disk(Arc::new(error)), cx);
-                        return;
-                    }
-                };
-                let _ = here.update(cx, |_, window, cx| {
-                    window.activate_window();
-                    this.update(cx, |this, cx| this.enter(&folder, window, cx))
-                });
-            })
+        let make = |name: String, cx: &mut App| {
+            let made = new_folder(&name).map_err(|error| hub_client::Error::Disk(Arc::new(error)));
+            Task::ready(made.map_err(|error| hub_app::failure(&error, cx)))
         };
-        ask_name("New project", make, window, cx);
+        let enter = move |folder: PathBuf, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.enter(&folder, window, cx));
+        };
+        AskName::new("New project", "Project name", "Create").ask(make, enter, window, cx);
     }
 
     /// Shows the pages that the AI opens, as soon as it does.

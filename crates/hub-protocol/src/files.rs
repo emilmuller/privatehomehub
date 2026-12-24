@@ -310,6 +310,13 @@ pub enum PhotoSort {
     Paper,
 }
 
+/// How many photos are kept apart from the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PhotosApart {
+    pub screenshots: u32,
+    pub papers: u32,
+}
+
 /// Something the hub did on its own to keep photos in order. Anybody who sees it can take it back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Deed {
