@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, types::Json};
 use uuid::Uuid;
 
-use crate::{PluginsError, Result, tables::furnish_house};
+use crate::{PluginsError, Result, tables::mend_house};
 
 /// All of them, as [`Device`] reads them. The key is only for the plugin.
 const DEVICES: &str = "select jsonb_build_object(
@@ -28,7 +28,7 @@ async fn rows(home: &Home, one: Option<Uuid>) -> Result<Vec<Value>> {
         // The AI may have changed the table.
         Err(PluginsError::Database(sqlx::Error::Database(error))) => {
             tracing::warn!("The table with the devices is not as it should be, so it is furnished again: {error}");
-            furnish_house(home, &mut *home.connection().await?).await?;
+            mend_house(home, &mut *home.connection().await?).await?;
             ask().await
         }
         other => other,

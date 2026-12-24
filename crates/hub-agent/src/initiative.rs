@@ -106,8 +106,9 @@ const GO_ON: &str = "\
 They want it. You can do everything now that you can do in other conversations. Do exactly what you suggested, \
 completely, then tell them with notify what there is now.";
 
-/// So many times it may look something up on the web for one idea. A page costs as much as a long answer.
-const MOST_LOOKUPS: usize = 6;
+/// How much it may look up on the web for one idea. A page counts once and a search twice. Reading a page costs as much
+/// as writing a long answer.
+const MOST_LOOKUPS: usize = 8;
 
 pub const ENOUGH: &str = "\
 Nobody has asked for this, so that was enough looking up. Finish with what you know. What is still uncertain, say so or \
@@ -450,11 +451,16 @@ pub fn plan(path: &[Entry], input: &Value) -> String {
     )
 }
 
-/// Whether it has looked up enough on the web for something that nobody has asked for.
-pub fn has_seen_enough(path: &[Entry], tool: &str) -> bool {
-    let is_web = |name: &str| name.contains("web") || name.starts_with("browser_");
-    let lookups = path.iter().filter(|entry| matches!(&entry.body, Body::Result { name, .. } if is_web(name)));
-    is_web(tool) && lookups.count() >= MOST_LOOKUPS
+/// Whether one more call would be too much looking up on the web for something nobody asked for. `earlier` are the tools
+/// used so far, including those of the same step.
+pub fn has_seen_enough<'a>(earlier: impl Iterator<Item = &'a str>, tool: &str) -> bool {
+    let cost = |tool: &str| match tool {
+        // A search reads several pages.
+        tools::SEARCH_WEB => 2,
+        _ if tool.contains("web") || tool.starts_with("browser_") => 1,
+        _ => 0,
+    };
+    cost(tool) > 0 && earlier.map(cost).sum::<usize>() + cost(tool) > MOST_LOOKUPS
 }
 
 /// The AI has stopped working on it. Without a suggestion, there was nothing worth telling.
@@ -712,6 +718,15 @@ mod tests {
         assert!(now.is_right());
         now.earlier = (20..23).map(|day| earlier(&format!("2026-12-{day}T08:00Z"), None)).collect();
         assert!(!now.is_right(), "three are open");
+    }
+
+    #[test]
+    fn it_does_not_look_up_too_much_for_an_idea() {
+        let used = |tools: &[&'static str], next: &str| has_seen_enough(tools.iter().copied(), next);
+        assert!(!used(&["search_web", "search_web", "query", "web_fetch", "web_fetch", "web_fetch"], "web_fetch"));
+        assert!(used(&["search_web", "search_web", "web_fetch", "web_fetch", "web_fetch", "web_fetch"], "web_fetch"));
+        assert!(used(&["search_web", "search_web", "search_web", "web_fetch"], "search_web"));
+        assert!(!used(&["search_web"; 9], "query"), "the home costs nothing");
     }
 
     #[test]

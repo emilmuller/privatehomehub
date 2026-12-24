@@ -380,6 +380,8 @@ pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
+pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
+
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
