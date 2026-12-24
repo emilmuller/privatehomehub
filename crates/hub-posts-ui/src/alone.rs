@@ -64,7 +64,7 @@ impl Render for Alone {
                     .text_center()
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
-                    .child("This post is gone. Somebody has deleted it, or shows it to fewer people.")
+                    .child("This post was deleted or is no longer shared with you.")
                     .into_any_element(),
             }
         });

@@ -9,7 +9,7 @@ pub fn hub_details(hub: &Hub, cx: &App) -> impl IntoElement {
     let row = |label: &'static str, value: String, mono| details_row(label, value, mono, &style);
     let (address, is_exact) = match hub.address() {
         Some(address) => (address, true),
-        None => ("Through the internet, because this device is not at home".into(), false),
+        None => ("Remote connection over the internet".into(), false),
     };
     div()
         .flex()
@@ -19,6 +19,6 @@ pub fn hub_details(hub: &Hub, cx: &App) -> impl IntoElement {
         .child(row("Identity", hub.key().short(), true))
         .child(row("Version", hub.info().version.clone(), true))
         .child(row("Connection", "TLS 1.3, X25519 with ML-KEM-768".into(), false))
-        .child(row("Password", "OPAQUE. The hub never sees it.".into(), false))
+        .child(row("Password", "OPAQUE. The hub never sees your password.".into(), false))
         .child(row("This device", "Signs every request with its own P-256 key.".into(), false))
 }

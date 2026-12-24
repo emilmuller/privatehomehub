@@ -18,7 +18,10 @@ use hub_protocol::{
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use sqlx::FromRow;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::{
+    Notify,
+    broadcast::{self, error::RecvError},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -97,6 +100,8 @@ pub struct Chat {
     spoken: broadcast::Sender<Spoken>,
     /// Only one answer at a time.
     turn: tokio::sync::Mutex<()>,
+    /// Somebody has said something.
+    news: Notify,
 }
 
 /// How the AI says that it says nothing.
@@ -142,7 +147,7 @@ nobody answered the question.";
 impl Chat {
     fn new(room: Room, spoken: broadcast::Sender<Spoken>) -> Arc<Self> {
         let has_guests = room.people.iter().any(|member| member.is_guest);
-        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default() })
+        Arc::new(Self { room: RwLock::new(room), has_guests, spoken, turn: Default::default(), news: Notify::new() })
     }
 
     pub fn room(&self) -> Room {
@@ -184,6 +189,11 @@ impl Chat {
             .replace("{members}", &members.collect::<Vec<_>>().join(", "))
     }
 
+    /// Waits until there is something new to look at.
+    pub async fn somebody_spoke(&self) {
+        self.news.notified().await;
+    }
+
     /// Says something when nobody waits for an answer.
     pub fn say(&self, answer: ChatAnswer) {
         let _ = self.spoken.send(Spoken { memory: self.room().memory, answer });
@@ -208,6 +218,7 @@ impl Agents {
         for said in &said {
             write_down(&account, said).await?;
         }
+        chat.news.notify_one();
         let talk = talk(&account, &chat).await?;
         let mut composer = Composer::new(account.clone(), talk.shown.id).await?;
         let mut answered = false;
@@ -318,7 +329,7 @@ impl Agents {
         Ok(Some((account, talk)))
     }
 
-    async fn chat_account(&self, room: Room) -> anyhow::Result<Arc<Account>> {
+    pub(crate) async fn chat_account(&self, room: Room) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let memory = room.memory;
         let has_guests = room.people.iter().any(|member| member.is_guest);

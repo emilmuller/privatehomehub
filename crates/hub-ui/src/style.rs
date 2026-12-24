@@ -9,7 +9,7 @@ use gpui_kit::component::Theme;
 use gpui_kit::{
     App, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window, WindowAppearance, px,
 };
-
+use hub_icons::Lead;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -146,6 +146,8 @@ pub struct Style {
     pub platform: Platform,
     pub dark: bool,
     pub colors: Colors,
+    /// The color that leads in painted icons.
+    pub lead: Lead,
     pub metrics: Metrics,
     pub text_font: SharedString,
     pub display_font: SharedString,
@@ -274,6 +276,7 @@ impl Style {
             platform,
             dark,
             colors: Colors::new(platform, dark, accent),
+            lead: Lead::default(),
             metrics: Metrics::of(platform),
             text_font: installed(text).unwrap_or("Onest").into(),
             display_font: installed(display).unwrap_or("Onest").into(),

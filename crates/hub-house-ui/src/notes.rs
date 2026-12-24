@@ -116,7 +116,7 @@ pub fn notes(all: &[Device]) -> Vec<Note> {
     if !playing.is_empty() {
         let words = match playing.as_slice() {
             [one] => words::how(one),
-            all => format!("Music in {} places", all.len()),
+            all => format!("Playing in {} rooms", all.len()),
         };
         let act = playing.iter().all(|device| device.can("pause")).then(|| ("Pause", Command::new("pause")));
         notes.push(Note { act, ..note(Weight::Fine, "music", words, &playing) });
@@ -197,7 +197,7 @@ fn in_two_lines(all: &[Device]) -> AtHome {
     said.extend(warm);
     said.extend(notes.next().map(|note| note.words));
     let mut said = said.into_iter();
-    let big = said.next().unwrap_or_else(|| "All is quiet".into());
+    let big = said.next().unwrap_or_else(|| "All good".into());
     let rest: Vec<String> = said.collect();
     let small = if rest.is_empty() { "Everything is off and closed".into() } else { rest.join(" · ") };
     AtHome { icon, big: big.into(), small: small.into() }
@@ -234,6 +234,6 @@ mod tests {
     #[test]
     fn a_quiet_house_says_so() {
         let AtHome { big, small, .. } = in_two_lines(&[device(json!({ "is_on": false }))]);
-        assert_eq!((big.as_ref(), small.as_ref()), ("All is quiet", "Everything is off and closed"));
+        assert_eq!((big.as_ref(), small.as_ref()), ("All good", "Everything is off and closed"));
     }
 }

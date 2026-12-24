@@ -146,9 +146,9 @@ impl PostCard {
                 .detach();
             });
         };
-        let photos = if self.shots.is_empty() { "" } else { " The photos stay among your photos." };
-        let words = format!("It goes away for everybody, with all that people said about it.{photos}");
-        Sure::ask("Delete this post?", words, "Delete", "Keep it", act, window, cx);
+        let photos = if self.shots.is_empty() { "" } else { " The photos stay in your library." };
+        let words = format!("This deletes the post and its comments for everyone.{photos}");
+        Sure::ask("Delete this post?", words, "Delete", "Cancel", act, window, cx);
     }
 
     // Drawing
@@ -159,8 +159,8 @@ impl PostCard {
         let post = &self.post;
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let when = match (&self.leaves, post.edited) {
-            (Some(Leaves::Failed(_) | Leaves::Waits), _) => "not sent yet".to_owned(),
-            (_, true) => format!("{}, changed later", ago(post.at)),
+            (Some(Leaves::Failed(_) | Leaves::Waits), _) => "not posted yet".to_owned(),
+            (_, true) => format!("{} · edited", ago(post.at)),
             _ => ago(post.at),
         };
         let (icon, whom) = match &post.author.home {
@@ -173,7 +173,7 @@ impl PostCard {
         let more = (self.leaves.is_none() && can_delete).then(|| {
             let mut options = Vec::new();
             if post.is_mine {
-                options.push(Picked::from("Change").icon(Icon::Edit));
+                options.push(Picked::from("Edit").icon(Icon::Edit));
             }
             options.push(Picked::from("Delete").icon(Icon::Delete));
             let deletes = options.len() - 1;
@@ -244,7 +244,7 @@ impl PostCard {
             this.is_unfolded = true;
             cx.notify();
         });
-        let rest = is_cut.then(|| div().flex().pt(px(6.)).child(Link::new("rest", "Read all of it", unfold)));
+        let rest = is_cut.then(|| div().flex().pt(px(6.)).child(Link::new("rest", "Read more", unfold)));
         Some(smooth("words").child(words).children(rest).into_any_element())
     }
 
@@ -266,8 +266,7 @@ impl PostCard {
     fn leaving(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
-        let differently =
-            Button::new("change", "Write it differently").on_click(cx.listener(|_, _, _, cx| cx.emit(WriteAgain)));
+        let differently = Button::new("change", "Edit post").on_click(cx.listener(|_, _, _, cx| cx.emit(WriteAgain)));
         Some(match self.leaves.as_ref()? {
             Leaves::On(load) => {
                 let share = load.share();
@@ -275,9 +274,9 @@ impl PostCard {
                     window.request_animation_frame();
                 }
                 let words = match (share, load.count()) {
-                    (Some(share), 1) if share < 1. => "The photo is on its way".to_owned(),
-                    (Some(share), count) if share < 1. => format!("{count} photos are on their way"),
-                    _ => "On its way".into(),
+                    (Some(share), 1) if share < 1. => "Uploading photo".to_owned(),
+                    (Some(share), count) if share < 1. => format!("Uploading {count} photos"),
+                    _ => "Posting".into(),
                 };
                 div()
                     .flex()
@@ -299,7 +298,7 @@ impl PostCard {
                     div()
                         .text_body(&style)
                         .text_color(c.text_secondary)
-                        .child("Nobody sees this yet. It goes out by itself as soon as your hub answers."),
+                        .child("Not posted yet. It will be posted when your hub is back online."),
                 )
                 .child(div().flex().child(differently))
                 .into_any_element(),
@@ -312,9 +311,7 @@ impl PostCard {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(
-                        div().text_body(&style).text_color(c.critical).child(format!("Nobody sees this yet. {words}")),
-                    )
+                    .child(div().text_body(&style).text_color(c.critical).child(format!("Not posted. {words}")))
                     .child(
                         div()
                             .flex()

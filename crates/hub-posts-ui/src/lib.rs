@@ -34,6 +34,6 @@ pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| fee
         outbox::Outbox::of(cx);
     })
     .things(alone::thing)
-    .creates("Write a post", |window, cx| {
+    .creates("New post", |window, cx| {
         feed::Feed::of(window, cx).update(cx, |feed, cx| feed.write(window, cx));
     });

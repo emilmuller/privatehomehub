@@ -26,11 +26,11 @@ use crate::{
 };
 
 const KINDS: [(&str, &str, Icon); 5] = [
-    ("Events", "For things you and the family add", Icon::Calendar),
-    ("Elsewhere", "iCloud, Google, a school", Icon::Link),
-    ("Combined", "Several calendars seen as one", Icon::Eye),
-    ("Holidays", "And flag days, of any country", Icon::Globe),
-    ("Special days", "The moon, feasts and seasons", Icon::Moon),
+    ("Calendar", "For your own events", Icon::Calendar),
+    ("From another service", "iCloud, Google or a school", Icon::Link),
+    ("Combined", "Several calendars in one", Icon::Eye),
+    ("Holidays", "For any country", Icon::Globe),
+    ("Special days", "Moon phases, religious holidays and seasons", Icon::Moon),
 ];
 
 /// The form for a calendar, new or not.
@@ -68,7 +68,7 @@ pub struct CalendarEditor {
 
 impl CalendarEditor {
     pub fn open(existing: Option<Calendar>, known: Known, window: &mut Window, cx: &mut App) {
-        let heading = if existing.is_some() { "Change calendar" } else { "New calendar" };
+        let heading = if existing.is_some() { "Edit calendar" } else { "New calendar" };
         let make = |window: &mut Window, cx: &mut App| {
             let view = cx.new(|cx| Self::new(existing, known, window, cx));
             let focus = view.read(cx).name.focus_handle(cx);
@@ -191,12 +191,12 @@ impl CalendarEditor {
         }
         let name = self.name.read(cx).value().trim().to_owned();
         let missing = match &self.content {
-            CalendarContent::Followed { address } if address.is_empty() => Some("Paste the address of the calendar."),
+            CalendarContent::Followed { address } if address.is_empty() => Some("Enter the calendar's address."),
             // It has a name there.
             CalendarContent::Followed { .. } => None,
-            _ if name.is_empty() => Some("Give it a name first."),
-            CalendarContent::Combined { calendars } if calendars.is_empty() => Some("Pick the calendars to combine."),
-            CalendarContent::SpecialDays { days } if days.is_empty() => Some("Pick at least one day."),
+            _ if name.is_empty() => Some("Enter a name."),
+            CalendarContent::Combined { calendars } if calendars.is_empty() => Some("Choose the calendars to combine."),
+            CalendarContent::SpecialDays { days } if days.is_empty() => Some("Choose at least one day."),
             _ => None,
         };
         if let Some(missing) = missing {
@@ -258,7 +258,7 @@ impl CalendarEditor {
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.existing.as_ref().map(|calendar| calendar.id) else { return };
-        let picked = ask_file("Bring in events", Some(Offer("Calendar files", &["ics", "ical", "ifb"])), window);
+        let picked = ask_file("Import events", Some(Offer("Calendar files", &["ics", "ical", "ifb"])), window);
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = picked.await else { return };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -270,10 +270,10 @@ impl CalendarEditor {
                 let done = |this: &mut Self, imported: Imported, _: &mut Window, _: &mut Context<Self>| {
                     let left_out = match imported.skipped.len() {
                         0 => String::new(),
-                        1 => " One entry could not be read.".into(),
-                        count => format!(" {count} entries could not be read."),
+                        1 => " 1 event couldn't be imported.".into(),
+                        count => format!(" {count} events couldn't be imported."),
                     };
-                    this.good = Some(format!("{} events are in this calendar now.{left_out}", imported.events).into());
+                    this.good = Some(format!("Imported {} events.{left_out}", imported.events).into());
                 };
                 this.run(call, done, window, cx);
             });
@@ -304,14 +304,14 @@ impl CalendarEditor {
         let person = self.person.and_then(|index| self.known.people.get(index)).cloned();
         let text = self.birthday.read(cx).value().trim().to_owned();
         let Some(person) = person.filter(|_| !text.is_empty()) else {
-            self.trouble = Some("Pick who, and write the day they were born.".into());
+            self.trouble = Some("Choose a person and enter their birthday.".into());
             cx.notify();
             return;
         };
         let call = set_birthday(Account::session(cx), person.id, text);
         let done = |this: &mut Self, day: Option<Date>, window: &mut Window, cx: &mut Context<Self>| {
             if day.is_none() {
-                this.trouble = Some("Write the whole date, with the year, such as 3 May 2014.".into());
+                this.trouble = Some("Enter the full date, such as 3 May 2014.".into());
                 return;
             }
             this.person = None;
@@ -366,7 +366,7 @@ impl CalendarEditor {
                         },
                         _ => CalendarContent::SpecialDays { days: vec![] },
                     };
-                    let names = ["", "", "Everything", "Holidays", "Special days"];
+                    let names = ["", "", "Combined", "Holidays", "Special days"];
                     this.suggest_name(names[index].into(), window, cx);
                     this.suggest_icon(["", "", "", "🎉", "🌙"][index], cx);
                     this.holidays = None;
@@ -484,8 +484,8 @@ impl CalendarEditor {
                 });
                 let label = match picked.len() {
                     0 => "Which days?".to_owned(),
-                    1 => "1 day picked".to_owned(),
-                    count => format!("{count} days picked"),
+                    1 => "1 day selected".to_owned(),
+                    count => format!("{count} days selected"),
                 };
                 Some(
                     div()
@@ -505,7 +505,7 @@ impl CalendarEditor {
         let style = cx.style();
         let stop = self.existing.is_some().then(|| {
             div().flex().child(
-                Button::new("stop-following", "Stop following, keep the events").icon(Icon::Calendar).on_click(
+                Button::new("stop-following", "Unsubscribe and keep events").icon(Icon::Calendar).on_click(
                     cx.listener(|this, _, window, cx| {
                         this.content = CalendarContent::Events;
                         this.save(window, cx);
@@ -513,14 +513,14 @@ impl CalendarEditor {
                 ),
             )
         });
-        let about = "Schools, sports clubs, Google, Outlook and Apple give out addresses like this, often called iCal or \
-            ICS. The hub looks for changes every hour. Some of these addresses are secret: everyone who sees this \
-            calendar here can see its address too.";
+        let about = "The iCal or ICS link from a school, sports club, Google, Outlook or Apple. Checked for updates \
+                     every hour. Everyone who can see this calendar can also see the link, so be careful with secret \
+                     links.";
         div()
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(Field::new(&self.address, "Address").icon(Icon::Globe))
+            .child(Field::new(&self.address, "iCal link").icon(Icon::Globe))
             .child(div().text_caption(&style).child(about))
             .children(stop)
             .into_any_element()
@@ -530,11 +530,11 @@ impl CalendarEditor {
         let style = cx.style();
         let about = match can_write {
             true => {
-                format!("This calendar lives at {service}. What changes here changes there, and the other way around.")
+                format!("Synced with {service}. Changes sync both ways.")
             }
-            false => format!("This calendar lives at {service}, which only lets your hub look at it."),
+            false => format!("Synced from {service}. Read-only."),
         };
-        let stop = Button::new("disconnect", "Disconnect, keep the events").icon(Icon::Calendar).on_click(cx.listener(
+        let stop = Button::new("disconnect", "Disconnect and keep events").icon(Icon::Calendar).on_click(cx.listener(
             |this, _, window, cx| {
                 this.content = CalendarContent::Events;
                 this.save(window, cx);
@@ -564,7 +564,7 @@ impl CalendarEditor {
                 div()
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
-                    .child("Everybody in People whose birthday is known shows up here by themselves."),
+                    .child("Shows the birthdays of everyone in People."),
             )
             .child(
                 div()
@@ -574,12 +574,12 @@ impl CalendarEditor {
                     .child(
                         div().flex_1().min_w_0().child(
                             Choice::new("person", names, self.person)
-                                .label("Whose birthday?")
-                                .placeholder("Pick somebody")
+                                .label("Person")
+                                .placeholder("Choose a person")
                                 .on_pick(move |index, window, cx| pick(&index, window, cx)),
                         ),
                     )
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.birthday, "Born on")))
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.birthday, "Birthday")))
                     .child(
                         Button::new("save-birthday", "Add")
                             .large()
@@ -643,17 +643,17 @@ impl CalendarEditor {
         let style = cx.style();
         if self.deleting {
             let words = match self.content {
-                CalendarContent::Events => "This deletes the calendar and every event in it, for everyone who sees it.",
+                CalendarContent::Events => "This deletes the calendar and all its events for everyone.",
                 CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
-                    "This only removes it here. It stays where it comes from."
+                    "This removes the calendar from the hub. The original isn't affected."
                 }
-                _ => "This only removes the calendar. The things it shows stay where they are.",
+                _ => "This removes the calendar. The events in it aren't deleted.",
             };
-            let yes = Button::new("really", "Delete it")
+            let yes = Button::new("really", "Delete")
                 .kind(Kind::Danger)
                 .busy(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
-            let no = Button::new("keep", "Keep it").on_click(cx.listener(|this, _, _, cx| {
+            let no = Button::new("keep", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                 this.deleting = false;
                 cx.notify();
             }));
@@ -721,10 +721,10 @@ impl Render for CalendarEditor {
                         this.child(
                             Choice::new(
                                 "audience",
-                                vec!["The whole family".into(), "Only you".into()],
+                                vec!["Family".into(), "Only me".into()],
                                 Some(usize::from(self.audience == Audience::OnlyMe)),
                             )
-                            .label("Who sees it")
+                            .label("Visible to")
                             .width(px(190.))
                             .on_pick(move |index, window, cx| pick(&index, window, cx)),
                         )
@@ -739,7 +739,7 @@ impl Render for CalendarEditor {
                     }
                     cx.notify();
                 });
-                let label = "Whose time do its events take, unless they say something else?";
+                let label = "People in new events";
                 this.child(who(label, &self.known.people, &self.people, pick, cx))
             })
             .children(content)
@@ -749,12 +749,12 @@ impl Render for CalendarEditor {
                         .flex()
                         .gap(px(8.))
                         .child(
-                            Button::new("import", "Import a file")
+                            Button::new("import", "Import")
                                 .icon(Icon::Download)
                                 .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
                         )
                         .child(
-                            Button::new("export", "Save as a file")
+                            Button::new("export", "Export")
                                 .icon(Icon::Upload)
                                 .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                         ),

@@ -7118,11 +7118,10 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "glam",
+ "hub-gpu",
  "image",
  "jiff 1.1.1",
  "jpeg-encoder",
- "pollster 1.0.3",
- "wgpu",
 ]
 
 [[package]]
@@ -7249,6 +7248,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-gpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
+ "pollster 1.0.3",
+ "wgpu",
 ]
 
 [[package]]

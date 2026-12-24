@@ -83,8 +83,8 @@ impl Updates {
         };
         let (title, words) = say(hub);
         let news = match &hub.next {
-            Some(next) => Some((format!("New in version {}", next.version), &next.news)),
-            None => Some((format!("New in version {}", hub.version), &hub.news)),
+            Some(next) => Some((format!("What's new in version {}", next.version), &next.news)),
+            None => Some((format!("What's new in version {}", hub.version), &hub.news)),
         };
         Card::new()
             .flush()
@@ -120,7 +120,7 @@ impl Updates {
                     this.ask(async |session: Session| session.update_hub().await, cx);
                 };
                 Some(
-                    Button::new("again", "Try it again")
+                    Button::new("again", "Try again")
                         .busy(self.asking)
                         .on_click(cx.listener(move |this, _, _, cx| again(this, cx)))
                         .into_any_element(),
@@ -129,7 +129,7 @@ impl Updates {
             (Doing::Nothing | Doing::Ready { .. }, Some(_)) => Some(install("Update now")),
             (Doing::Ready { .. }, None) => None,
             (Doing::Nothing | Doing::Looking, _) => Some(
-                Button::new("look", "Look now")
+                Button::new("look", "Check for updates")
                     .busy(self.asking || hub.doing == Doing::Looking)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.ask(async |session: Session| session.look_for_hub_update().await.map(drop), cx);
@@ -148,8 +148,8 @@ impl Updates {
             switch("automatic", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Moon.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "By itself, at night",
-            "New versions come while everybody sleeps, and never in the middle of a call.",
+            "Install automatically",
+            "Updates are installed at night, and never during a call.",
             vec![pick.into_any_element()],
             false,
             cx,
@@ -164,31 +164,30 @@ impl Updates {
         let (front, title, words, action) = match cx.global::<NewVersion>() {
             NewVersion::None => (
                 quiet(Icon::Laptop),
-                "The app on this computer".into(),
-                format!("Version {version}. It gets new versions from your hub, by itself."),
+                "App on this computer".into(),
+                format!("Version {version}. Updates come from your hub automatically."),
                 None,
             ),
             NewVersion::Refused { version: other } => (
                 quiet(Icon::Laptop),
-                "The app on this computer".into(),
+                "App on this computer".into(),
                 format!(
-                    "Version {version}. Version {other} did not start here, so this one came back. The next one comes \
-                     by itself."
+                    "Version {version}. The update to version {other} didn't start on this computer, so it was undone."
                 ),
                 None,
             ),
             NewVersion::Coming { version, done } => (
                 share_ring(*done, px(24.), style.colors.accent_text).into_any_element(),
-                "The app on this computer".into(),
-                format!("Version {version} is on its way here from your hub."),
+                "App on this computer".into(),
+                format!("Downloading version {version}…"),
                 None,
             ),
             NewVersion::Here { version, .. } => (
                 Icon::Sparkle.size(px(24.)).text_color(style.colors.accent_text).into_any_element(),
-                format!("Version {version} of the app is ready"),
-                "Everything opens again just the way it is now. Or it comes the next time you open the app.".into(),
+                format!("App update available: version {version}"),
+                "The app restarts and reopens your windows. Otherwise it updates the next time you open it.".into(),
                 Some(
-                    Button::new("use-it", "Open it now")
+                    Button::new("use-it", "Restart now")
                         .primary()
                         .on_click(|_, _, cx| updates::use_it(cx))
                         .into_any_element(),
@@ -206,41 +205,39 @@ fn is_owner(cx: &gpui_kit::App) -> bool {
 /// How it stands with the hub: a title, and a few words about it.
 fn say(hub: &Hub) -> (String, String) {
     if let Some(obstacle) = &hub.obstacle {
-        return (format!("Your hub has version {}", hub.version), obstacle.clone());
+        return (format!("Your hub is on version {}", hub.version), obstacle.clone());
     }
     let looked = || match hub.looked_at {
-        Some(at) => format!("Version {}. It last looked for a new one {}.", hub.version, ago(at)),
+        Some(at) => format!("Version {}. Last checked {}.", hub.version, ago(at)),
         None => format!("Version {}.", hub.version),
     };
     let Some(NewHub { version, bytes, failed, .. }) = &hub.next else {
         return match hub.doing {
-            Doing::Looking => ("Looking for a new version".into(), looked()),
+            Doing::Looking => ("Checking for updates…".into(), looked()),
             _ => ("Your hub is up to date".into(), looked()),
         };
     };
     match hub.doing {
         Doing::Getting { done } => {
-            (format!("Version {version} is on its way"), format!("{:.0} % of {}.", done * 100., size(*bytes as i64)))
+            (format!("Downloading version {version}"), format!("{:.0} % of {}.", done * 100., size(*bytes as i64)))
         }
         Doing::Installing => (
-            format!("Your hub is changing to version {version}"),
-            "It is gone for a minute or two and comes back by itself. If anything goes wrong, it comes back as it was."
+            format!("Installing version {version}"),
+            "Your hub will be offline for a minute or two. If the update fails, the current version is restored."
                 .into(),
         ),
         _ if *failed => (
-            format!("Version {version} did not work here"),
-            format!(
-                "So your hub went back to version {}, and nothing was lost. The next one comes by itself.",
-                hub.version
-            ),
+            format!("Couldn't update to version {version}"),
+            format!("Your hub is back on version {}. No data was lost.", hub.version),
         ),
         Doing::Ready { at: Some(at) } => (
-            format!("Version {version} comes {}", when(at)),
-            "Your hub is gone for a minute or two then. If anything goes wrong, it comes back as it was.".into(),
+            format!("Version {version} will be installed {}", when(at)),
+            "Your hub will be offline for a minute or two. If the update fails, the current version is restored."
+                .into(),
         ),
         Doing::Nothing | Doing::Looking | Doing::Ready { at: None } => (
-            format!("Version {version} is here"),
-            "Your hub is gone for a minute or two while it changes. If anything goes wrong, it comes back as it was."
+            format!("Version {version} is available"),
+            "Your hub will be offline for a minute or two. If the update fails, the current version is restored."
                 .into(),
         ),
     }
@@ -262,8 +259,8 @@ fn say_last(last: &LastUpdate) -> (Icon, String, String) {
         None => (Icon::History, format!("Updated to version {to}"), format!("{when}, from version {from}.")),
         Some(reason) => (
             Icon::Undo,
-            format!("Went back from version {to} to {from}"),
-            format!("{when}. {}.", capital(reason.trim_end_matches('.'))),
+            format!("Couldn't update to version {to}"),
+            format!("{when}, restored version {from}. {}.", capital(reason.trim_end_matches('.'))),
         ),
     }
 }
@@ -299,8 +296,7 @@ impl Render for Updates {
         page(
             "updates",
             "Updates",
-            "Your hub keeps itself and all apps up to date. It checks who made a new version, tries it before anybody uses \
-             it, and goes back if it does not work.",
+            "Updates for your hub and all apps. Each one is verified and tested before it's installed.",
             div()
                 .flex()
                 .flex_col()

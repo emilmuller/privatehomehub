@@ -30,7 +30,7 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
     .starts(|cx| drop(post::Post::of(cx)))
     .finds(find)
     .glance_in_room(|_, cx| cx.new(post::Glance::new).into())
-    .creates("Write a mail", |window, cx| {
+    .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
     });
 

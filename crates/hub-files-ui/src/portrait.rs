@@ -46,7 +46,7 @@ const OFFERED: usize = 60;
 pub fn choose_picture(person: Person, photo: Option<WallPhoto>, window: &mut Window, cx: &mut App) {
     let title = match called(&person, cx) {
         Some(name) => format!("Picture of {name}"),
-        None => "Your picture".into(),
+        None => "Your profile picture".into(),
     };
     let make = move |window: &mut Window, cx: &mut App| {
         cx.new(|cx| {
@@ -290,7 +290,7 @@ impl Choosing {
                     }
                     Err(Some(error)) => this.trouble = Some(failure(&error, cx)),
                     Err(None) => {
-                        let words = "This is not a picture that can be used here. Try a JPEG, PNG, WebP or HEIC file.";
+                        let words = "This image can't be used. Try a JPEG, PNG, WebP or HEIC file.";
                         this.trouble = Some(words.into());
                     }
                 }
@@ -439,7 +439,7 @@ impl Choosing {
             )
         });
         let Some(chosen) = &self.chosen else {
-            let words = "Pick a photo, or drop one here";
+            let words = "Choose a photo, or drop one here";
             return stage
                 .flex()
                 .flex_col()
@@ -494,7 +494,7 @@ impl Choosing {
         );
         stage
             .role(Role::Image)
-            .aria_label("Move the picture with the arrow keys, and come closer with plus and minus")
+            .aria_label("Move with the arrow keys. Zoom with plus and minus.")
             .tab_index(0)
             .bg(black().opacity(0.85))
             .cursor(if self.held.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
@@ -530,7 +530,7 @@ impl Choosing {
         let from_here = div()
             .id("computer")
             .role(Role::Button)
-            .aria_label("Choose a file on this computer")
+            .aria_label("Choose file")
             .flex()
             .flex_col()
             .flex_none()
@@ -573,9 +573,8 @@ impl Choosing {
                     .into_any_element()
             })
             .collect();
-        let nothing = (self.photos.ready().is_some() && photos.is_empty()).then(|| {
-            div().w_full().pt(px(8.)).text_caption(&style).child("The photos you bring home will be here too.")
-        });
+        let nothing = (self.photos.ready().is_some() && photos.is_empty())
+            .then(|| div().w_full().pt(px(8.)).text_caption(&style).child("Photos you upload will show up here."));
         div()
             .id("photos")
             .flex()
@@ -603,9 +602,9 @@ impl Render for Choosing {
                 .bg(cx.style().colors.accent)
                 .text_color(white())
                 .disabled(self.saving)
-                .accessibility_label("How close the picture is")
+                .accessibility_label("Zoom")
         });
-        let save = Button::new("save", "Use this picture")
+        let save = Button::new("save", "Save")
             .primary()
             .busy(self.saving)
             .disabled(self.chosen.is_none() || self.opening.is_some())

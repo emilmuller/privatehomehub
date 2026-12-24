@@ -124,7 +124,7 @@ impl Listener {
             let author = &said.comment.author.name;
             let title = match said.is_mine {
                 true => format!("{author} commented on your {}", self.name),
-                false => format!("{author} commented on a {} too", self.name),
+                false => format!("{author} also commented on a {}", self.name),
             };
             news.push(Nudge {
                 id,

@@ -63,6 +63,8 @@ pub struct ChatView {
     /// The person who looks at this comes last.
     pub members: Vec<MemberView>,
     pub messages: Arc<Vec<Message>>,
+    /// The memos that somebody here took back.
+    pub forgotten: Vec<Uuid>,
     /// What the AI is writing right now. Its message gets the same id.
     pub growing: Vec<Message>,
     /// How many messages this person has not seen.
@@ -146,6 +148,8 @@ pub enum Body {
         answer: Option<Arc<ChatAnswer>>,
         /// Every emoji with those who chose it.
         reactions: Vec<(String, Vec<Address>)>,
+        /// What the AI keeps of it.
+        kept: Vec<Kept>,
         delivery: Delivery,
     },
     /// Somebody shares, or shared, where they are.
@@ -163,6 +167,13 @@ pub enum Body {
     Event(Event),
     /// Sealed with keys this device never had.
     Unreadable,
+}
+
+/// Something that the AI has made a memo of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub memo: Uuid,
+    pub text: String,
 }
 
 /// The beginning of the message that another one answers.
@@ -267,7 +278,7 @@ pub(crate) fn chat<'a>(
         .min()
         .unwrap_or(i64::MAX);
     let read = members.iter().find(|member| member.is_me).map_or(0, |member| member.read).max(row.read);
-    let messages = messages(names, items, jobs, shares, read_by_all);
+    let (messages, forgotten) = messages(names, items, jobs, shares, read_by_all);
     let is_new = |message: &&Message| {
         !message.is_mine
             && message.number.is_some_and(|number| number > read)
@@ -294,6 +305,7 @@ pub(crate) fn chat<'a>(
             .filter(|_| !row.gone),
         at: messages.last().map_or(row.since, |message| message.at),
         messages: messages.into(),
+        forgotten,
         growing: Vec::new(),
     }
 }
@@ -304,8 +316,9 @@ fn messages<'a>(
     jobs: impl Iterator<Item = &'a Job>,
     shares: &Shares,
     read_by_all: i64,
-) -> Vec<Message> {
-    let mut all = Folding { names, shares, read_by_all, messages: Vec::new(), places: HashMap::new() };
+) -> (Vec<Message>, Vec<Uuid>) {
+    let mut all =
+        Folding { names, shares, read_by_all, messages: Vec::new(), places: HashMap::new(), forgotten: Vec::new() };
     for item in items.values() {
         match &item.what {
             What::Said(content) => {
@@ -326,7 +339,7 @@ fn messages<'a>(
             all.add(job.id, None, job.at, names.me, content, job.failed);
         }
     }
-    all.messages
+    (all.messages, all.forgotten)
 }
 
 struct Folding<'a> {
@@ -336,12 +349,17 @@ struct Folding<'a> {
     messages: Vec<Message>,
     /// Where each message is, for those that come later and are about it.
     places: HashMap<Uuid, usize>,
+    forgotten: Vec<Uuid>,
 }
 
 impl Folding<'_> {
+    fn is_ai(&self, who: Address) -> bool {
+        self.names.row.state.ai().is_some_and(|ai| ai.address == who)
+            || self.names.contact(who).is_some_and(Contact::is_ai)
+    }
+
     fn push(&mut self, id: Uuid, number: Option<i64>, at: Timestamp, from: Address, body: Body) {
-        let is_ai = self.names.row.state.ai().is_some_and(|ai| ai.address == from)
-            || self.names.contact(from).is_some_and(Contact::is_ai);
+        let is_ai = self.is_ai(from);
         let person = self.names.contact(from).and_then(|contact| contact.person);
         let (name, is_mine) = (self.names.of(from), from == self.names.me);
         self.places.insert(id, self.messages.len());
@@ -365,6 +383,7 @@ impl Folding<'_> {
                     files: said.files.clone(),
                     answer: None,
                     reactions: Vec::new(),
+                    kept: Vec::new(),
                     delivery,
                 };
                 self.push(id, number, at, from, body);
@@ -401,6 +420,26 @@ impl Folding<'_> {
             Content::Location(_) => self.location(id, id, number, at, from, delivery),
             Content::LocationAgain { share, .. } => self.location(*share, id, number, at, from, delivery),
             Content::Call { video, end } => self.push(id, number, at, from, Body::Call { video: *video, end: *end }),
+            Content::Kept { message, memo, text } => {
+                // Nobody else can make it look as if the AI had noted something down.
+                if self.is_ai(from)
+                    && !self.forgotten.contains(memo)
+                    && let Some(Body::Text { kept, .. }) = self.body_of(*message, None)
+                    && kept.iter().all(|known| known.memo != *memo)
+                {
+                    kept.push(Kept { memo: *memo, text: text.clone() });
+                }
+            }
+            Content::Forget { memo } => {
+                for message in &mut self.messages {
+                    if let Body::Text { kept, .. } = &mut message.body {
+                        kept.retain(|known| known.memo != *memo);
+                    }
+                }
+                if !self.forgotten.contains(memo) {
+                    self.forgotten.push(*memo);
+                }
+            }
             Content::LocationUntil { .. }
             | Content::LocationForAi { .. }
             | Content::LocationEnds { .. }
@@ -452,6 +491,7 @@ fn replied(answers: Option<Quote>, reply: &ChatAnswer, delivery: Delivery) -> Bo
         files: Vec::new(),
         answer: Some(Arc::new(reply.clone())),
         reactions: Vec::new(),
+        kept: Vec::new(),
         delivery,
     }
 }

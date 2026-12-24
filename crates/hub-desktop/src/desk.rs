@@ -62,7 +62,7 @@ pub fn init(cx: &mut App) {
             cx.global_mut::<SignedOut>().0 = false;
             if Account::is_in(cx) {
                 let ready = remember::lock(&Account::session(cx), cx);
-                leave(Arrival::SignedOut(Some("You were signed out on this device.".into())), ready, cx);
+                leave(Arrival::SignedOut(Some("You've been signed out on this device.".into())), ready, cx);
             }
         }
     })

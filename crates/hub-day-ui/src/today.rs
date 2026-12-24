@@ -249,7 +249,7 @@ impl Today {
             let id = id.clone();
             move |session: hub_client::Session| async move { session.bring_back_notice(&id).await }
         };
-        self.put_away(id, "That is off your list", back, call, cx);
+        self.put_away(id, "Dismissed", back, call, cx);
     }
 
     /// The same for everything of its kind, from now on.
@@ -263,7 +263,7 @@ impl Today {
         let session = Account::session(cx);
         let call = online(cx, async move { session.want_notices(&no).await });
         let back = move |session: hub_client::Session| async move { session.want_notices(&yes).await };
-        self.put_away(notice.id.clone(), "You won't hear of such things any more", back, call, cx);
+        self.put_away(notice.id.clone(), "You won't be notified about this again", back, call, cx);
     }
 
     fn put_away<F>(

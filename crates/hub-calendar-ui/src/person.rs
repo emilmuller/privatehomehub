@@ -100,7 +100,7 @@ impl Render for With {
                     .px(px(12.))
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
-                    .child("Nothing planned in the next weeks")
+                    .child("No events in the next few weeks")
             });
             div().flex().flex_col().children(lines).children(nothing).into_any_element()
         })
@@ -142,12 +142,7 @@ impl Everybody {
             .map(|(index, (known, it))| next::short_line(index, next::details(known, it.clone()), &now, cx))
             .collect();
         let nothing = (known.is_some() && lines.is_empty()).then(|| {
-            div()
-                .px(px(12.))
-                .py(px(8.))
-                .text_body(&style)
-                .text_color(style.colors.text_tertiary)
-                .child("Nothing planned")
+            div().px(px(12.)).py(px(8.)).text_body(&style).text_color(style.colors.text_tertiary).child("No events")
         });
         div().flex().flex_col().h(px(LINE * IN_SHORT as f32)).children(lines).children(nothing)
     }

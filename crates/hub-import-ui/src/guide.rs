@@ -18,7 +18,7 @@ impl Render for Steps {
         let guide = self.0;
         let style = cx.style();
         let site = guide.link.map(|link| {
-            Button::new("site", "Go there")
+            Button::new("site", "Open website")
                 .icon(Icon::Globe)
                 .on_click(move |_, _, cx| cx.open_url(link))
                 .into_any_element()
@@ -30,11 +30,11 @@ impl Render for Steps {
             .child(steps(guide.steps, cx))
             .child(div().text_caption(&style).child(guide.note));
         div().flex().flex_col().gap(px(10.)).child(dialog_content(words, window, cx)).child(dialog_buttons(
-            Button::new("choose", "Choose the files").primary().on_click(|_, window, cx| {
+            Button::new("choose", "Choose files").primary().on_click(|_, window, cx| {
                 close_dialog(window, cx);
                 ask(false, window, cx);
             }),
-            Button::new("later", "Later").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::new("later", "Not now").on_click(|_, window, cx| close_dialog(window, cx)),
             site,
             cx,
         ))

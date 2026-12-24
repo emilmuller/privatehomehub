@@ -209,6 +209,8 @@ impl RenderOnce for Toolbar {
         let edge = if inner { px(16.) } else { edge(window, cx) };
         let at_top = is_at_top(window, cx);
         let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
+        // Something else can be in its place, such as a path.
+        let has_title = !self.title.is_empty() || self.detail.is_some();
         let is_stacked = self.detail.is_some() && room < px(ROOM_FOR_ONE_LINE);
         let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= px(0.));
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
@@ -237,7 +239,7 @@ impl RenderOnce for Toolbar {
                     .children(sign)
                     .children(folds.then(drawer::button))
                     .children(self.lead)
-                    .child(
+                    .children(has_title.then(|| {
                         div()
                             .flex()
                             .min_w_0()
@@ -265,8 +267,8 @@ impl RenderOnce for Toolbar {
                                     .text_caption(&style)
                                     .text_color(c.text_tertiary)
                                     .child(detail)
-                            })),
-                    )
+                            }))
+                    }))
                     .children(tools(self.left))
                     .child(div().flex_1())
                     .children(tools(self.right)),

@@ -152,7 +152,7 @@ impl Update {
             && let Err(error) = Aside::new(&state.data, left_out).make()
         {
             tracing::error!(%error, "there is no copy of the data, so everything stays as it is");
-            let reason = Some(format!("The hub could not make a copy of its data first: {error}"));
+            let reason = Some(format!("Couldn't back up the data: {error}"));
             self.set(&State { step: Step::Over, at: Timestamp::now(), reason, interrupted: true, ..state })?;
             return Ok(false);
         }
@@ -169,7 +169,7 @@ impl Update {
     /// After a computer went off in the middle of an update, whatever was tried is taken back.
     pub fn sort_out(&self) -> io::Result<()> {
         if self.is_at(Step::Trying).is_some() {
-            self.go_back("The computer went off in the middle of it", true)?;
+            self.go_back("The computer shut down during the update", true)?;
         }
         Ok(())
     }
@@ -205,11 +205,11 @@ impl Update {
             match new.try_wait() {
                 // It may have proven itself right before it was stopped.
                 Ok(Some(_)) if self.is_at(Step::Proven).is_some() => return Ok(()),
-                Ok(Some(status)) => return Err(format!("The new version ended: {status}")),
+                Ok(Some(status)) => return Err(format!("The new version crashed: {status}")),
                 Ok(None) if since.elapsed() > patience => {
                     let _ = new.kill();
                     let _ = new.wait();
-                    return Err("The new version did not get ready".into());
+                    return Err("The new version took too long to start".into());
                 }
                 Ok(None) => thread::sleep(Duration::from_millis(100)),
                 Err(error) => return Err(error.to_string()),

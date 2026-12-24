@@ -5,7 +5,7 @@ use hub_ui::Icon;
 pub const KINDS: [Kind; 3] = [Kind::ForYou, Kind::Updates, Kind::News];
 
 pub fn subject(subject: &str) -> SharedString {
-    if subject.trim().is_empty() { "Without a subject".into() } else { subject.trim().to_owned().into() }
+    if subject.trim().is_empty() { "(No subject)".into() } else { subject.trim().to_owned().into() }
 }
 
 /// Only the first name, where there is little room and it is clear who is meant.
@@ -95,39 +95,39 @@ fn is_address(text: &str) -> bool {
 pub fn place(place: Place) -> (&'static str, Icon) {
     match place {
         Place::Inbox(_) => ("Inbox", Icon::Named("mail")),
-        Place::ToAnswer => ("To answer", Icon::Reply),
+        Place::ToAnswer => ("Needs reply", Icon::Reply),
         Place::Flagged => ("Flagged", Icon::Named("flag")),
         Place::Sent => ("Sent", Icon::Send),
         Place::Archive => ("Archive", Icon::Archive),
         Place::Spam => ("Spam", Icon::Named("not-allowed")),
         Place::Trash => ("Trash", Icon::Delete),
         Place::Folder(_) => ("Folder", Icon::Folder),
-        Place::Everywhere => ("Everything", Icon::Search),
+        Place::Everywhere => ("All mail", Icon::Search),
     }
 }
 
 pub fn kind(kind: Kind) -> &'static str {
     match kind {
-        Kind::ForYou => "For you",
+        Kind::ForYou => "Personal",
         Kind::Updates => "Updates",
-        Kind::News => "News",
+        Kind::News => "Newsletters",
     }
 }
 
 /// Says that there is nothing, in a way that fits where that is.
 pub fn nothing(place: Place) -> (&'static str, &'static str) {
     match place {
-        Place::Inbox(Some(Kind::Updates)) => ("No updates", "Receipts, parcels and notices come here."),
-        Place::Inbox(Some(Kind::News)) => ("No news", "Newsletters and advertising come here, out of your way."),
-        Place::Inbox(_) => ("All done", "Nothing here waits for you."),
-        Place::ToAnswer => ("Nobody waits for you", "What needs an answer shows up here by itself."),
-        Place::Flagged => ("Nothing flagged", "Flag what you want to find again."),
-        Place::Sent => ("Nothing sent yet", ""),
-        Place::Archive => ("The archive is empty", "What you are done with goes here."),
+        Place::Inbox(Some(Kind::Updates)) => ("No updates", "Receipts, deliveries and notifications."),
+        Place::Inbox(Some(Kind::News)) => ("No newsletters", "Newsletters and promotions."),
+        Place::Inbox(_) => ("All caught up", "No new mail."),
+        Place::ToAnswer => ("No emails need a reply", "Emails that need a reply show up here."),
+        Place::Flagged => ("No flagged emails", "Flag emails to find them here."),
+        Place::Sent => ("No sent emails", ""),
+        Place::Archive => ("The archive is empty", "Archived emails show up here."),
         Place::Spam => ("No spam", ""),
         Place::Trash => ("The trash is empty", ""),
         Place::Folder(_) => ("This folder is empty", ""),
-        Place::Everywhere => ("Nothing found", "Try fewer words, or other ones."),
+        Place::Everywhere => ("No results", "Try fewer or different words."),
     }
 }
 
@@ -136,11 +136,11 @@ pub fn done(change: Change, count: usize) -> Option<String> {
     let what = |one: &str| if count == 1 { one.to_owned() } else { format!("{one}: {count} conversations") };
     match change {
         Change::Move(FolderRole::Archive) => Some(what("Archived")),
-        Change::Move(FolderRole::Trash) => Some(what("In the trash")),
-        Change::Move(FolderRole::Spam) => Some(what("Moved to spam")),
-        Change::Move(FolderRole::Inbox) => Some(what("Back in the inbox")),
+        Change::Move(FolderRole::Trash) => Some(what("Moved to trash")),
+        Change::Move(FolderRole::Spam) => Some(what("Marked as spam")),
+        Change::Move(FolderRole::Inbox) => Some(what("Moved to inbox")),
         Change::Move(_) | Change::MoveTo(_) => Some(what("Moved")),
-        Change::Sort(to) => Some(format!("Mail from there goes to “{}” from now on", kind(to))),
+        Change::Sort(to) => Some(format!("New mail from this sender will show up in “{}”", kind(to))),
         Change::Read(_) | Change::Flag(_) | Change::ToAnswer(_) => None,
     }
 }

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use image::ImageFormat;
 use jiff::{Timestamp, tz::TimeZone};
 
-use crate::gpu::Gpu;
+use hub_gpu::{Gpu, wgpu};
 
 const NIGHT: &[u8] = include_bytes!("../pictures/night.jpg");
 const CLOUDS: &[u8] = include_bytes!("../pictures/clouds.jpg");
@@ -31,7 +31,7 @@ impl Pictures {
                 reading.join().ok().context("a picture of the earth could not be read")?
             };
             Ok(Self {
-                sampler: gpu.sampler(),
+                sampler: gpu.sampler(false),
                 day: [read(light)?, read(colour)?],
                 night: read(night)?,
                 clouds: read(clouds)?,

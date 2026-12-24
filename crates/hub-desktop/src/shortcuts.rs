@@ -15,36 +15,36 @@ struct Shortcuts {
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut groups = Vec::new();
     if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
-        groups.push(("Here", vec![(create.name, "Ctrl+N".to_owned())]));
+        groups.push(("This page", vec![(create.name, "Ctrl+N".to_owned())]));
     }
     let line = |what, keys: &str| (what, keys.to_owned());
     let mut open = vec![line("Home", "Ctrl+1")];
     open.extend(places(cx).iter().zip(2..=9).map(|(section, number)| (section.name, format!("Ctrl+{number}"))));
-    groups.push(("Open", open));
+    groups.push(("Go to", open));
     let mut windows = vec![
         line("New tab", "Ctrl+T"),
         line("Next tab", "Ctrl+Tab"),
-        line("Close the tab", "Ctrl+W"),
-        line("Close the window", "Ctrl+Shift+W"),
-        line("Show this twice, side by side", "Ctrl+Shift+N"),
-        line("Give the tab its own window", "Ctrl+Shift+D"),
-        line("Fill the screen", "F11"),
+        line("Close tab", "Ctrl+W"),
+        line("Close window", "Ctrl+Shift+W"),
+        line("Duplicate window", "Ctrl+Shift+N"),
+        line("Move tab to new window", "Ctrl+Shift+D"),
+        line("Full screen", "F11"),
     ];
     if hub_ui::CAN_STAY_ON_TOP {
-        windows.push(line("Keep the window on top", "Ctrl+Shift+P"));
+        windows.push(line("Always on top", "Ctrl+Shift+P"));
     }
     groups.push(("Tabs and windows", windows));
     groups.push((
-        "Everywhere",
+        "General",
         vec![
-            line("Search everything, or ask", "Ctrl+K"),
-            line("Take back what you did last", "Ctrl+Z"),
+            line("Search or ask anything", "Ctrl+K"),
+            line("Undo", "Ctrl+Z"),
             line("Settings", "Ctrl+,"),
-            line("These shortcuts", "Ctrl+/"),
-            line("Bring back what was closed", "Ctrl+Shift+T"),
+            line("Keyboard shortcuts", "Ctrl+/"),
+            line("Reopen closed tab", "Ctrl+Shift+T"),
         ],
     ));
-    open_dialog("Shortcuts", px(720.), |_, cx| cx.new(|_| Shortcuts { groups }), window, cx);
+    open_dialog("Keyboard shortcuts", px(720.), |_, cx| cx.new(|_| Shortcuts { groups }), window, cx);
 }
 
 impl Render for Shortcuts {

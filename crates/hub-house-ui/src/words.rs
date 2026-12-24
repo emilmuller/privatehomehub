@@ -89,7 +89,7 @@ pub fn is_busy(device: &Device) -> bool {
 /// What it is doing or measures, in as few words as possible.
 pub fn how(device: &Device) -> String {
     if !device.reachable {
-        return "Does not answer".into();
+        return "Offline".into();
     }
     let unit = device.unit.as_deref();
     let state = || device.state.as_deref().map(plain).unwrap_or_default();
@@ -132,10 +132,10 @@ pub fn question(device: &Device, command: &Command) -> (String, &'static str) {
         "unlock" => (format!("Unlock {name}?"), "Unlock"),
         "open" => (format!("Open {name}?"), "Open"),
         "level" => (format!("Move {name}?"), "Move"),
-        "disarm" => (format!("Switch {name} off?"), "Switch off"),
-        "on" => (format!("Switch {name} on?"), "Switch on"),
-        "off" => (format!("Switch {name} off?"), "Switch off"),
-        _ => (format!("Use {name}?"), "Go ahead"),
+        "disarm" => (format!("Turn off {name}?"), "Turn off"),
+        "on" => (format!("Turn on {name}?"), "Turn on"),
+        "off" => (format!("Turn off {name}?"), "Turn off"),
+        _ => (format!("Use {name}?"), "Continue"),
     }
 }
 
@@ -164,7 +164,7 @@ pub fn by_click(device: &Device) -> Option<Command> {
 pub fn level(kind: DeviceKind) -> &'static str {
     match kind {
         DeviceKind::Light => "Brightness",
-        DeviceKind::Cover | DeviceKind::Valve => "How far open",
+        DeviceKind::Cover | DeviceKind::Valve => "Position",
         DeviceKind::Media => "Volume",
         DeviceKind::Fan => "Speed",
         _ => "Level",
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(of(json!({ "kind": "alarm", "state": "armed_away" })), "Armed away");
         assert_eq!(of(json!({ "kind": "setting", "mode": "LAVA Lamp" })), "LAVA Lamp");
         assert_eq!(of(json!({ "kind": "sensor", "state": "clear" })), "Clear");
-        assert_eq!(of(json!({ "reachable": false, "state": "on" })), "Does not answer");
+        assert_eq!(of(json!({ "reachable": false, "state": "on" })), "Offline");
     }
 
     #[test]

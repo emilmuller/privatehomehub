@@ -30,7 +30,7 @@ pub struct Slides {
 
 impl Slides {
     pub fn new(back: bool, cx: &mut Context<Viewer>) -> Self {
-        Self { back, leaving: None, clock: Some(Self::wait(cx)), _awake: stay_on("Showing photos", true, cx) }
+        Self { back, leaving: None, clock: Some(Self::wait(cx)), _awake: stay_on("Slideshow", true, cx) }
     }
 
     fn wait(cx: &mut Context<Viewer>) -> Task<()> {

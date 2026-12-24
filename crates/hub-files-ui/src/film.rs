@@ -381,7 +381,7 @@ impl Film {
         let share = |at: f64| if status.seconds > 0. { (at / status.seconds).clamp(0., 1.) as f32 } else { 0. };
         let (icon, name) = match status {
             Status { playing: true, .. } => ("pause", "Pause"),
-            Status { ended: true, .. } => ("play", "Play again"),
+            Status { ended: true, .. } => ("play", "Replay"),
             _ => ("play", "Play"),
         };
         // It keeps its place while somebody holds the line.
@@ -400,10 +400,9 @@ impl Film {
                 .child(clock(at, seconds))
         };
         let place = |this: &Self| Held::Place(this.status.playing);
-        let speaker = if loudness > 0. { ("volume", "Mute") } else { ("mute", "Sound on") };
-        let line =
-            self.line(("line", "Place in the video"), (share(status.at), share(status.loaded)), &self.line, place, cx);
-        let loud = self.line(("loudness", "Loudness"), (loudness, 0.), &self.loudness, |_| Held::Loudness, cx);
+        let speaker = if loudness > 0. { ("volume", "Mute") } else { ("mute", "Unmute") };
+        let line = self.line(("line", "Seek"), (share(status.at), share(status.loaded)), &self.line, place, cx);
+        let loud = self.line(("loudness", "Volume"), (loudness, 0.), &self.loudness, |_| Held::Loudness, cx);
         let bar = div()
             .occlude()
             .flex()
@@ -422,7 +421,7 @@ impl Film {
             .child(time(status.seconds, status.seconds))
             .child(Self::button("mute", speaker.0, speaker.1, cx, Self::mute))
             .when(width > px(420.), |this| this.child(loud.flex_none().w(px(LOUDNESS)).mr(px(4.))))
-            .child(Self::button("elsewhere", "apart", "Open in another player", cx, |this, cx| {
+            .child(Self::button("elsewhere", "apart", "Open in another app", cx, |this, cx| {
                 this.stop(cx);
                 cx.emit(FilmEvent::Elsewhere);
             }));
@@ -466,7 +465,7 @@ impl Film {
     /// What it is waiting for, if that takes a moment.
     pub fn waits(&self) -> Option<AnyElement> {
         let status = &self.status;
-        let words = status.trouble.is_some().then(|| SharedString::from("The hub does not answer. Trying again."));
+        let words = status.trouble.is_some().then(|| SharedString::from("Can't connect to the hub. Retrying…"));
         (status.waiting && self.held.is_none()).then(|| {
             div()
                 .flex()

@@ -1,13 +1,13 @@
 use hub_client::protocol::Who;
 use uuid::Uuid;
 
-/// Everybody who loves something, in a sentence. `me` is whoever reads it.
+/// Everybody who likes something, in a sentence. `me` is whoever reads it.
 pub fn lovers(hearts: &[Who], me: Uuid) -> String {
     /// More than this are only counted.
     const NAMED: usize = 3;
     let mut names: Vec<&str> = hearts.iter().map(|who| if who.id == me { "You" } else { who.name.as_str() }).collect();
     names.sort_by_key(|name| *name != "You");
-    let love = if names.len() == 1 && names[0] != "You" { "loves it" } else { "love it" };
+    let love = if names.len() == 1 && names[0] != "You" { "likes this" } else { "like this" };
     let more = format!("{} others", (names.len() + 1).saturating_sub(NAMED));
     if names.len() > NAMED {
         names.truncate(NAMED - 1);

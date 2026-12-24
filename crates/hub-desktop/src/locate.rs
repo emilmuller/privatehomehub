@@ -18,7 +18,7 @@ pub fn ask(window: &mut Window, cx: &mut App) {
         let focus = locate.read(cx).place.focus_handle(cx);
         Asked::focused(locate, focus)
     };
-    open_dialog("Where is home?", px(520.), make, window, cx);
+    open_dialog("Set your home's location", px(520.), make, window, cx);
 }
 
 impl Locate {
@@ -60,8 +60,7 @@ impl Locate {
 impl Render for Locate {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let words = "The light in the picture of your house, the calendar and the assistant then fit where you live. \
-                     It stays on your hub.";
+        let words = "Used for sunrise and sunset, weather, holidays and the assistant. Stored on your hub.";
         div()
             .flex()
             .flex_col()
@@ -73,6 +72,6 @@ impl Render for Locate {
                     .children(self.trouble.clone().map(|words| Notice::new(Tone::Caution, words))),
             )
             .child(div().min_h(px(140.)).child(self.place.clone()))
-            .child(div().text_caption(&style).child("Your hub looks it up with Photon, on the map of OpenStreetMap."))
+            .child(div().text_caption(&style).child("Search by Photon, using OpenStreetMap data."))
     }
 }

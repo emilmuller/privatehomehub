@@ -100,10 +100,10 @@ impl Strength {
 
     pub fn words(self) -> &'static str {
         match self {
-            Self::Weak => "Easy to guess. A few random words work well.",
-            Self::Fair => "Fine. Longer is better.",
-            Self::Good => "Good password.",
-            Self::Strong => "Strong password.",
+            Self::Weak => "Weak. Try a few random words.",
+            Self::Fair => "Good. Longer is better.",
+            Self::Good => "Strong password.",
+            Self::Strong => "Very strong password.",
         }
     }
 }

@@ -61,7 +61,7 @@ impl News {
             Nudge {
                 id: nudge_of(id).into(),
                 about: About::Posts,
-                title: format!("New from {}", post.author.name).into(),
+                title: format!("New post from {}", post.author.name).into(),
                 words: in_short(post).into(),
                 open: Rc::new(show_newest),
                 or: None,
