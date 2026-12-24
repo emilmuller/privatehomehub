@@ -8,8 +8,8 @@ create table meetings (
     chat   uuid not null references chats on delete cascade,
     -- The account whose private calendar this is from, or a zero for the calendars of the family.
     whose  uuid not null,
-    opens  timestamptz not null,
-    closes timestamptz not null check (closes > opens),
-    primary key (chat, whose, opens)
+    starts timestamptz not null,
+    ends   timestamptz not null,
+    primary key (chat, whose, starts)
 );
 create index on meetings (whose);

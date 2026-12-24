@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use hub_dates::expand;
 use hub_protocol::{
     calendar::{Audience, EventStatus},
-    meet::OpenTime,
+    meet::MeetingTime,
 };
 use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::TimeZone};
 use uuid::Uuid;
@@ -15,9 +15,8 @@ use crate::{
     store::{Row, Store},
 };
 
-/// Guests can come a little early, and a meeting can last longer than planned.
-const BEFORE: SignedDuration = SignedDuration::from_mins(15);
-const AFTER: SignedDuration = SignedDuration::from_hours(2);
+/// A meeting can last longer than planned, so it still counts for a while after its end.
+const AFTER: SignedDuration = SignedDuration::from_hours(24);
 /// How far ahead to look at events that repeat. Whoever asks does so again long before that.
 const AHEAD: SignedDuration = SignedDuration::from_hours(400 * 24);
 const MOST: usize = 500;
@@ -25,7 +24,7 @@ const MOST: usize = 500;
 impl Calendars {
     /// The chats with meetings, and when those are: in the calendars of the family, or in the private ones of somebody.
     /// `None` if nobody has used those since the hub started, because then nothing can have changed there.
-    pub async fn meetings(&self, whose: Option<Uuid>) -> Result<Option<Vec<(Uuid, Vec<OpenTime>)>>> {
+    pub async fn meetings(&self, whose: Option<Uuid>) -> Result<Option<Vec<(Uuid, Vec<MeetingTime>)>>> {
         let store = match whose {
             None => Store::open(self.family.clone(), Audience::Family).await?,
             Some(user) => match self.private.if_open(user) {
@@ -39,9 +38,9 @@ impl Calendars {
     }
 }
 
-fn times(rows: &[Row], now: Timestamp) -> HashMap<Uuid, Vec<OpenTime>> {
+fn times(rows: &[Row], now: Timestamp) -> HashMap<Uuid, Vec<MeetingTime>> {
     let replaced: HashSet<(Uuid, DateTime)> = rows.iter().filter_map(|row| row.series_id.zip(row.original)).collect();
-    let mut meetings: HashMap<Uuid, Vec<OpenTime>> = HashMap::new();
+    let mut meetings: HashMap<Uuid, Vec<MeetingTime>> = HashMap::new();
     for row in rows {
         let Some(chat) = row.meeting.filter(|_| row.status != EventStatus::Cancelled) else { continue };
         let times = meetings.entry(chat).or_default();
@@ -53,10 +52,10 @@ fn times(rows: &[Row], now: Timestamp) -> HashMap<Uuid, Vec<OpenTime>> {
         let found = found.into_iter().filter(|it| {
             row.repeat.is_none() || !(row.skipped.contains(&it.original) || replaced.contains(&(row.id, it.original)))
         });
-        times.extend(found.map(|it| OpenTime { opens: it.starts_at - BEFORE, closes: it.ends_at + AFTER }));
+        times.extend(found.map(|it| MeetingTime { starts: it.starts_at, ends: it.ends_at }));
     }
     for times in meetings.values_mut() {
-        times.sort_unstable_by_key(|time| time.opens);
+        times.sort_unstable_by_key(|time| time.starts);
         times.truncate(MOST);
     }
     meetings
@@ -81,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn links_work_around_every_meeting() {
+    fn every_meeting_of_a_series_counts() {
         let (weekly, once) = (Uuid::now_v7(), Uuid::now_v7());
         let mut series = row(3, Some("FREQ=WEEKLY;COUNT=4"), weekly);
         series.skipped = vec![date(2027, 5, 10).at(15, 0, 0, 0)];
@@ -91,9 +90,9 @@ mod tests {
         cancelled.status = EventStatus::Cancelled;
         let now = "2027-05-01T00:00:00Z".parse().unwrap();
         let found = times(&[series, moved, cancelled], now);
-        let opens: Vec<String> = found[&weekly].iter().map(|time| time.opens.to_string()).collect();
-        assert_eq!(opens, ["2027-05-03T14:45:00Z", "2027-05-18T14:45:00Z", "2027-05-24T14:45:00Z"]);
-        assert_eq!(found[&weekly][0].closes.to_string(), "2027-05-03T18:00:00Z");
+        let starts: Vec<String> = found[&weekly].iter().map(|time| time.starts.to_string()).collect();
+        assert_eq!(starts, ["2027-05-03T15:00:00Z", "2027-05-18T15:00:00Z", "2027-05-24T15:00:00Z"]);
+        assert_eq!(found[&weekly][0].ends.to_string(), "2027-05-03T16:00:00Z");
         assert!(!found.contains_key(&once));
         // One that is over by now is not worth keeping, but one that is still going on is.
         let later = "2027-05-03T17:30:00Z".parse().unwrap();

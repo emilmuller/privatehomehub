@@ -22,11 +22,11 @@ pub struct GuestDoor {
     pub relay: String,
 }
 
-/// When the link of a meeting in the calendar works.
+/// When there is a meeting, as somebody planned it in the calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OpenTime {
-    pub opens: Timestamp,
-    pub closes: Timestamp,
+pub struct MeetingTime {
+    pub starts: Timestamp,
+    pub ends: Timestamp,
 }
 
 /// What the hub gets to know about a link, which is not enough to join with it.

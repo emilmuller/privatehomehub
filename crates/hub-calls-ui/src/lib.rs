@@ -336,7 +336,7 @@ impl Calls {
     /// Every chat in which people talk, to notice when that changes.
     pub fn everywhere(&self, cx: &App) -> Vec<(Uuid, usize)> {
         let active = self.active().map(|call| (call.chat, call.others.len()));
-        let going = self.known(cx).into_iter().flatten().map(|call| (call.chat, call.people.len()));
+        let going = self.known(cx).into_iter().flatten().map(|call| (call.chat, call.people.len() + call.guests));
         active.into_iter().chain(going).collect()
     }
 
@@ -357,7 +357,7 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
     let mut people = going.people.clone();
     people.sort_unstable();
     people.dedup();
-    Some(Going { people: people.len(), video: going.video, is_here: false })
+    Some(Going { people: people.len() + going.guests, video: going.video, is_here: false })
 }
 
 /// Calls everybody in a chat, or shows the call that is going on there.

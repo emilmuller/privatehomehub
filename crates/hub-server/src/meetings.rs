@@ -7,7 +7,7 @@ use std::{collections::HashMap, time::Duration};
 use hub_calendar::Calendars;
 use hub_live::{Changed, Live};
 use hub_messages::Messages;
-use hub_protocol::meet::OpenTime;
+use hub_protocol::meet::MeetingTime;
 use hub_vault::Vault;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ const TOPIC: &str = "events";
 
 pub async fn follow(calendars: Calendars, messages: Messages, vault: Vault, live: Live) {
     let mut news = live.listen_for_all();
-    let mut known: HashMap<Option<Uuid>, Vec<(Uuid, Vec<OpenTime>)>> = HashMap::new();
+    let mut known: HashMap<Option<Uuid>, Vec<(Uuid, Vec<MeetingTime>)>> = HashMap::new();
     loop {
         if let Err(error) = look(&calendars, &messages, &vault, &mut known).await {
             tracing::warn!("The links to meetings do not follow the calendar: {error:#}");
@@ -42,7 +42,7 @@ async fn look(
     calendars: &Calendars,
     messages: &Messages,
     vault: &Vault,
-    known: &mut HashMap<Option<Uuid>, Vec<(Uuid, Vec<OpenTime>)>>,
+    known: &mut HashMap<Option<Uuid>, Vec<(Uuid, Vec<MeetingTime>)>>,
 ) -> anyhow::Result<()> {
     let people = vault.owners().await?.into_iter().map(|(user, _)| Some(user));
     for whose in [None].into_iter().chain(people) {

@@ -25,6 +25,9 @@ const AGAIN: Duration = Duration::from_millis(900);
 const ALIVE: Duration = Duration::from_secs(5);
 /// Somebody who says nothing for so long has closed the page.
 const SILENCE: Duration = Duration::from_secs(30);
+/// Guests can come to a meeting this many seconds before it starts, and it can last this much longer than planned.
+const EARLY: i64 = 15 * 60;
+const LATE: i64 = 2 * 60 * 60;
 /// How many guests one link lets ask at the same time.
 const MOST: usize = 50;
 
@@ -45,20 +48,22 @@ pub struct Link {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Works {
     Until(i64),
-    /// During these times, in order, and whenever somebody of the family is in the call, such as earlier than planned.
+    /// Around the meetings that start and end at these times, in order, and whenever somebody of the family is in the
+    /// call, such as earlier than planned.
     AtMeetings(Vec<(i64, i64)>),
 }
 
 impl Link {
+    /// The second is when the next meeting starts, as long as it is too early for it.
     fn stage(&self, now: i64, is_running: bool) -> (Stage, Option<i64>) {
         let times = match &self.works {
             Works::Until(until) if now < *until => return (Stage::Open, None),
             Works::Until(_) => return (Stage::Expired, None),
             Works::AtMeetings(times) => times,
         };
-        match times.iter().find(|(_, closes)| now < *closes) {
+        match times.iter().find(|(_, ends)| now < ends + LATE) {
             _ if is_running => (Stage::Open, None),
-            Some((opens, _)) if now < *opens => (Stage::Early, Some(*opens)),
+            Some((starts, _)) if now < starts - EARLY => (Stage::Early, Some(*starts)),
             Some(_) => (Stage::Open, None),
             None => (Stage::Expired, None),
         }
@@ -199,12 +204,13 @@ impl Sessions {
                 return acts;
             }
             let is_running = self.running.contains(&chat);
-            let (stage, opens) = link.stage(now.clock, is_running);
+            let (stage, starts) = link.stage(now.clock, is_running);
             let says = ToGuest {
                 // The guest may know more than a hub that has just started again.
                 number: says.heard.saturating_add(1),
                 stage,
-                opens,
+                opens: starts.map(|starts| starts - EARLY),
+                starts,
                 is_running,
                 card: Some(link.card.clone()),
                 servers: self.servers.clone(),
@@ -259,7 +265,7 @@ impl Sessions {
         let Some(session) = self.guests.get_mut(&guest) else { return };
         let Some(link) = self.links.get(&session.link) else { return };
         let is_running = self.running.contains(&link.chat);
-        let (by_link, opens) = link.stage(now.clock, is_running);
+        let (by_link, starts) = link.stage(now.clock, is_running);
         let stage = match session.says.stage {
             // Nobody who was let in is sent out because it is late.
             Stage::Admitted | Stage::Full if session.says.is_running && !is_running => Stage::Ended,
@@ -271,12 +277,14 @@ impl Sessions {
         };
         session.is_in_call &= is_running;
         let said = &mut session.says;
-        if (said.stage, said.is_running, said.opens, said.card.as_ref()) != (stage, is_running, opens, Some(&link.card))
+        if (said.stage, said.is_running, said.starts, said.card.as_ref())
+            != (stage, is_running, starts, Some(&link.card))
         {
             if said.stage != stage {
                 acts.push(Act::Changed { chat: link.chat });
             }
-            (said.stage, said.is_running, said.opens, said.card) = (stage, is_running, opens, Some(link.card.clone()));
+            (said.stage, said.is_running, said.card) = (stage, is_running, Some(link.card.clone()));
+            (said.opens, said.starts) = (starts.map(|starts| starts - EARLY), starts);
             said.number += 1;
             self.say(now, guest, acts);
         }
@@ -566,10 +574,12 @@ mod tests {
 
     #[test]
     fn links_only_work_when_they_should() {
-        let mut door = Door::new(Works::AtMeetings(vec![(1100, 1200), (5000, 5100)]));
+        let first = 1000 + EARLY + 100;
+        let second = first + 60 + LATE + EARLY + 1000;
+        let mut door = Door::new(Works::AtMeetings(vec![(first, first + 60), (second, second + 60)]));
         let acts = door.ask();
         door.hear(acts);
-        assert_eq!((door.knows.stage, door.knows.opens), (Stage::Early, Some(1100)));
+        assert_eq!((door.knows.stage, door.knows.opens, door.knows.starts), (Stage::Early, Some(1100), Some(first)));
         assert_eq!(door.sessions.of(door.chat), []);
         let wait = |door: &mut Door, seconds| {
             for _ in 0..seconds / 10 {
@@ -580,8 +590,9 @@ mod tests {
             door.knows.stage
         };
         assert_eq!(wait(&mut door, 100), Stage::Waiting);
+        assert_eq!(wait(&mut door, EARLY + LATE), Stage::Waiting);
         assert_eq!(wait(&mut door, 100), Stage::Early);
-        assert_eq!(door.knows.opens, Some(5000));
+        assert_eq!(door.knows.starts, Some(second));
         // Somebody from the chat is there earlier than planned.
         let acts = door.sessions.look_at_calls(door.now, &[door.call(vec![])]);
         door.hear(acts);

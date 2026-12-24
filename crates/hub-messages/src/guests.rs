@@ -13,7 +13,7 @@ use hub_homes::FromHome;
 use hub_meet::sealed::Key;
 use hub_protocol::{
     Bytes, HubKey,
-    meet::{Decision, GUESTS, Guest, GuestDoor, NewGuestLink, OpenTime},
+    meet::{Decision, GUESTS, Guest, GuestDoor, MeetingTime, NewGuestLink},
 };
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
@@ -172,23 +172,23 @@ impl Messages {
 
     /// Notes when the meetings are that somebody planned in the calendars of the family, or in the private ones of
     /// `whose`. Those are all there are: what is not among them was cancelled.
-    pub async fn plan_meetings(&self, whose: Option<Uuid>, meetings: &[(Uuid, Vec<OpenTime>)]) -> Result<()> {
+    pub async fn plan_meetings(&self, whose: Option<Uuid>, meetings: &[(Uuid, Vec<MeetingTime>)]) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
         let whose = whose.unwrap_or_default();
         sqlx::query("delete from meetings where whose = $1").bind(whose).execute(&mut *tx).await?;
         for (chat, times) in meetings {
-            let (opens, closes): (Vec<SqlTimestamp>, Vec<SqlTimestamp>) =
-                times.iter().map(|time| (time.opens.to_sqlx(), time.closes.to_sqlx())).unzip();
+            let (starts, ends): (Vec<SqlTimestamp>, Vec<SqlTimestamp>) =
+                times.iter().map(|time| (time.starts.to_sqlx(), time.ends.to_sqlx())).unzip();
             // The chat can be gone, or in another home.
             sqlx::query(
-                "insert into meetings (chat, whose, opens, closes)
-                 select c.id, $2, t.opens, t.closes from chats c, unnest($3::timestamptz[], $4::timestamptz[]) t(opens, closes)
-                 where c.id = $1 and t.closes > t.opens on conflict do nothing",
+                "insert into meetings (chat, whose, starts, ends)
+                 select c.id, $2, t.starts, t.ends from chats c, unnest($3::timestamptz[], $4::timestamptz[]) t(starts, ends)
+                 where c.id = $1 on conflict do nothing",
             )
             .bind(chat)
             .bind(whose)
-            .bind(opens)
-            .bind(closes)
+            .bind(starts)
+            .bind(ends)
             .execute(&mut *tx)
             .await?;
         }
@@ -213,12 +213,10 @@ impl Messages {
             .execute(&self.0.pool)
             .await?;
         let times: Vec<(Uuid, SqlTimestamp, SqlTimestamp)> =
-            sqlx::query_as("select chat, opens, closes from meetings where closes > now() order by opens")
-                .fetch_all(&self.0.pool)
-                .await?;
+            sqlx::query_as("select chat, starts, ends from meetings order by starts").fetch_all(&self.0.pool).await?;
         let mut meetings: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
-        for (chat, opens, closes) in times {
-            meetings.entry(chat).or_default().push((opens.to_jiff().as_second(), closes.to_jiff().as_second()));
+        for (chat, starts, ends) in times {
+            meetings.entry(chat).or_default().push((starts.to_jiff().as_second(), ends.to_jiff().as_second()));
         }
         let links: Vec<LinkRow> =
             sqlx::query_as("select id, chat, key, card, relay, until from guest_links").fetch_all(&self.0.pool).await?;
