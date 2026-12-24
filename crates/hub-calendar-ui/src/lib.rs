@@ -38,7 +38,8 @@ pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
-pub use open::{open_event, open_event_on};
+pub use open::{open_event, open_event_of, open_event_on};
+pub use page::show_day;
 pub use person::{
     Birthday, Everybody, Plan, With, birthdays, next_for_everybody, next_with, read_birthday, set_birthday,
 };

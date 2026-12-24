@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::notices::Weight;
+use crate::{house::DeviceKind, notices::Weight};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +262,17 @@ pub enum Part {
         ids: Vec<Uuid>,
         #[serde(default)]
         search: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
+    },
+    /// Devices in the house, with everything to use them: these, or all in a room, of a kind or both.
+    Devices {
+        #[serde(default)]
+        ids: Vec<Uuid>,
+        #[serde(default)]
+        room: Option<String>,
+        #[serde(default)]
+        kind: Option<DeviceKind>,
         #[serde(default)]
         title: Option<String>,
     },

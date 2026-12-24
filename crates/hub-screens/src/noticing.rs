@@ -32,8 +32,8 @@ impl Screens {
         let person = |name: &str| people.iter().find(|person| person.name == name).map(|person| person.id);
         let mut found = Vec::new();
         for (reach, private) in [
-            (Reach { own: &self.family, family: None }, false),
-            (Reach { own: &own, family: Some(&self.family) }, true),
+            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, false),
+            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, true),
         ] {
             let rows = list(reach.own).await?;
             for row in rows.into_iter().filter(|row| defines(&row.code, "notices")) {

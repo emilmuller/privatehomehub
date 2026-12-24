@@ -42,6 +42,7 @@ use hub_live::Live;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
+use hub_plugins::Plugins;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, calendar::Audience, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
@@ -95,6 +96,7 @@ pub struct Hub {
     paper_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
+    plugins: Plugins,
     index_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
@@ -172,7 +174,17 @@ impl Hub {
             databases.vault.clone(),
             live.clone(),
         )?;
-        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
+        // Only one, because each writes all of it.
+        let safe = secrets.safe()?;
+        let plugins = Plugins::open(
+            databases.plugins.clone(),
+            safe.clone(),
+            databases.home.clone(),
+            live.clone(),
+            !config.allow_local_web,
+        )
+        .await?;
+        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone(), plugins.clone());
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),
@@ -182,8 +194,6 @@ impl Hub {
         let index = Index::new(data.join("index"));
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
-        // Only one, because each writes all of it.
-        let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: safe.clone(),
@@ -197,6 +207,7 @@ impl Hub {
             calendar_providers: calendar_providers.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
+            plugins: plugins.clone(),
             index: index.clone(),
             notices: notices.clone(),
         })?;
@@ -310,6 +321,7 @@ impl Hub {
             notices,
             days: days.clone(),
             sources: sources.clone(),
+            plugins: plugins.clone(),
             homes: homes.clone(),
             away: away.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
@@ -337,6 +349,7 @@ impl Hub {
         server.http_builder().http2().initial_connection_window_size(8 << 20);
         let server = server.serve(service);
 
+        plugins.start();
         let sign = if config.unlisted || address.ip().is_loopback() {
             None
         } else {
@@ -373,6 +386,7 @@ impl Hub {
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.work(audiences, live.clone())),
             homes,
+            plugins,
             away,
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
@@ -417,6 +431,7 @@ impl Hub {
         self.index_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
+        self.plugins.stop().await;
         self.away.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);

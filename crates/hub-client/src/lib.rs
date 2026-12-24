@@ -24,6 +24,7 @@ mod nearby;
 mod notices;
 mod old_chats;
 mod papers;
+mod plugins;
 mod road;
 mod screens;
 mod session;

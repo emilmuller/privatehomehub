@@ -22,6 +22,7 @@ use hub_live::Live;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
+use hub_plugins::Plugins;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
 use hub_sources::Sources;
@@ -56,6 +57,7 @@ pub struct App {
     pub notices: Notices,
     pub days: Days,
     pub sources: Sources,
+    pub plugins: Plugins,
     pub homes: Homes,
     pub away: Away,
     pub apps: Apps,
@@ -145,6 +147,7 @@ pub fn router(app: App) -> Router {
                 .merge(hub_calendar::router())
                 .merge(hub_agent::router())
                 .merge(hub_screens::router())
+                .merge(hub_plugins::router())
                 .merge(hub_messages::router())
                 .merge(hub_chat_ai::router()),
         )

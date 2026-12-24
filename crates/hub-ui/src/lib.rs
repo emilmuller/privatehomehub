@@ -43,6 +43,7 @@ mod people;
 mod region;
 mod search;
 mod sign;
+mod slider;
 mod smooth;
 mod style;
 mod system;
@@ -87,6 +88,7 @@ pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
 pub use region::{Region, region};
 pub use search::search_key;
 pub use sign::Sign;
+pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
     ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook, set_night,

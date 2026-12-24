@@ -75,6 +75,11 @@ flowchart LR
     files --> blobs[hub-blobs]
     server --> calendar[hub-calendar]
     server --> weather[hub-weather]
+    server --> plugins[hub-plugins]
+    agent --> plugins
+    plugins --> internet
+    plugins --> safe
+    plugins --> home
     server --> sources[hub-sources]
     sources --> files
     weather --> calendar
@@ -140,6 +145,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
@@ -178,10 +184,11 @@ flowchart LR
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
+| `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
-| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. Also puts diagrams and formulas into any text. |
+| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
@@ -523,6 +530,28 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works.
 
+## Plugins
+
+A plugin connects the hub with something else (`hub-plugins`). It is one program in JavaScript, and it runs on the hub, in QuickJS, like the screens that the AI builds. Home Assistant comes with the hub (`home_assistant.js`). Everything else the AI writes when somebody wants it, with `guide.md` in its hands. Both are the same thing: a plugin that comes with the hub can do nothing that a written one cannot.
+
+**What it brings are rows in the home**, and that is all. So nothing else in the hub has to know about plugins: the AI queries those rows, screens show them, schedules watch them, and apps hear of every change. A plugin can have tables of its own, which it declares and the hub makes. Devices go into `house_devices`, whatever plugin they come from.
+
+**A plugin says what it is** before it does anything: its settings, the services it talks to, its tables and its actions. Apps make the form out of the settings (`form.rs` in `hub-house-ui`), and the plugin may ask for one more on the way, such as a code from somebody's phone. Nobody ever has to open a browser.
+
+**What it may do** is little, because nobody has read most of these programs:
+
+- It has no files, no database and no other access to the hub. It writes to its own tables and reads what it wrote.
+- It reaches the addresses that the owner entered, and what it named in `reaches`, which has to be on the public internet. The owner sees that before agreeing (`outside.rs`).
+- It never sees a password or a key. What it gets is a mark that becomes the real one on its way out, and only on the way to where the plugin may go. Secrets are in the safe, not in the home.
+- Time and memory are limited. If it breaks, the hub says so, tries again more and more rarely, and the AI can repair it with its log.
+- Only the owner adds, changes and removes plugins. Everybody at home sees what they bring.
+
+**Devices** (`hub_protocol::house`) have a kind, a state and a list of commands that they understand, and the apps make their controls out of that list. Commands that open the house, such as `unlock`, are marked as careful: a person says yes every time, in the app and to the AI. A schedule of the AI and a screen it built cannot give them at all.
+
+**In the app** (`hub-house-ui`), a lamp is on the moment somebody clicks it (`state.rs`), and what the lamp says afterwards counts. While somebody drags, only the newest of what they want is sent. The rows are the truth: when a switch on the wall is pressed, every app shows it.
+
+`cargo test-home` has a pretend house (`house.js`), and is an example of a plugin without anything outside. To test with a real Home Assistant, set `HUB_TEST_HOME_ASSISTANT` to its address and run `cargo test -p hub-server --test plugins -- --ignored`.
+
 ## Chats
 
 `hub-messenger` on every device seals and opens, `hub-messages` on the hub passes on. The hub sees who is in a chat, when somebody writes and how far everybody has read, and nothing else.
@@ -763,4 +792,5 @@ What this does not protect against yet: somebody with full access to the hub's c
 - **Passkeys**, once the hub has a public name.
 - **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.
 - **A browser that is signed in.** People sign in themselves, in a live view of the browser in the app, and the AI never sees the password. Each person has a browser of their own, everything read in it is private, and every website needs permission before the AI does anything there in their name.
-- **Plugins** can bring screens the same way the AI builds them, so they appear in every app without an update.
+- **Sharing plugins.** One that the AI wrote for this home may be just what another home needs.
+- **Finding things at home by itself**, so that nobody has to type the address of their Home Assistant.
