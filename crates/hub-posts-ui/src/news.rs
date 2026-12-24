@@ -83,12 +83,10 @@ fn is_in_view(cx: &App) -> bool {
 }
 
 pub fn in_short(post: &Post) -> String {
-    const LONGEST: usize = 160;
-    let words = post.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = hub_written::in_short(&post.text);
     match post.photos.as_slice() {
         [one] if words.is_empty() => if one.video { "A video" } else { "A photo" }.into(),
         many if words.is_empty() => format!("{} photos", many.len()),
-        _ if words.chars().count() > LONGEST => words.chars().take(LONGEST).chain(['…']).collect(),
         _ => words,
     }
 }

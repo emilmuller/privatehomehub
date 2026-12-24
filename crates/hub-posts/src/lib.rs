@@ -29,6 +29,7 @@ use hub_live::{Live, To};
 use hub_protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who};
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
+use hub_written::in_words;
 use jiff_sqlx::{Timestamp, ToSqlx};
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -126,9 +127,9 @@ pub(crate) use posts;
 /// What a post is called where there is only room for a line.
 pub(crate) fn title(text: &str) -> String {
     const LONGEST: usize = 60;
-    let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("Photos");
+    let line = text.lines().map(in_words).find(|line| !line.is_empty()).unwrap_or_else(|| "Photos".into());
     if line.chars().count() <= LONGEST {
-        return line.into();
+        return line;
     }
     let cut: String = line.chars().take(LONGEST).collect();
     let whole_words = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
@@ -397,6 +398,7 @@ mod tests {
     #[test]
     fn titles() {
         assert_eq!(title("\n  First snow!  \nEverybody was out."), "First snow!");
+        assert_eq!(title("So this is *the plan*\n- skiing"), "So this is the plan");
         assert_eq!(title(""), "Photos");
         let long = "We walked all the way around the lake, and then the dog, of course, jumped in";
         assert_eq!(title(long), "We walked all the way around the lake, and then the dog, of…");
