@@ -38,7 +38,7 @@ mod windows {
     use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
-    use hub_app::{About, Account, Badges, Nudge, nudge, take_back, when_badges};
+    use hub_app::{About, Account, Badges, Nudge, Says, nudge, take_back, when_badges};
     use hub_ui::clock_icon;
     use tokio::sync::mpsc;
     use tray_icon::{
@@ -122,8 +122,10 @@ mod windows {
                     Nudge {
                         id: "still-here".into(),
                         about: About::App,
-                        title: "Still running in the system tray".into(),
-                        words: "You'll keep getting messages and reminders.".into(),
+                        says: Says::openly(
+                            "Still running in the system tray",
+                            "You'll keep getting messages and reminders.",
+                        ),
                         open: Rc::new(desk::show_home),
                         or: Some(("Quit".into(), Rc::new(commands::quit))),
                     },

@@ -20,17 +20,30 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # At the same time as the builds, which take as long. scripts/release.ps1 signs nothing before all of it has passed.
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: how versions are installed and replaced
+            tests: -p hub-keeper -p hub-release -p hub-publish -p hub-updates
+          - name: what a new version checks before anybody uses it
+            tests: -p hub-server --lib --test updates
+            # The calls, which the tests of the hub also make, need sound.
+            packages: libasound2-dev libwayland-dev
+    name: test ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - name: Test how versions are installed and replaced
-        run: cargo test --locked -p hub-keeper -p hub-release -p hub-publish -p hub-updates
-      - name: Test what a new version checks before anybody uses it
-        run: cargo test --locked -p hub-server --lib --test updates
+      - name: Get the libraries for sound
+        if: matrix.packages
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ${{ matrix.packages }}
+      - name: Test
+        run: cargo test --locked ${{ matrix.tests }}
 
   draft:
-    needs: test
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
@@ -43,9 +56,9 @@ jobs:
               --title "Private Home Hub ${GITHUB_REF_NAME#v}" --notes "Not signed yet."
 
   build:
-    needs: [test, draft]
+    needs: draft
     # There is no draft when somebody started this by hand.
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.draft.result != 'failure' }}
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,6 +68,7 @@ jobs:
           - { on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.on }}
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash

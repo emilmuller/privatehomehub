@@ -9,6 +9,7 @@ use gpui_kit::{
     WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px,
     size,
 };
+use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
 use hub_ui::{
     ActiveStyle, Avatar, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, keep_on_top, remove_system_shadow,
@@ -120,6 +121,12 @@ pub fn in_corner(face: impl IntoElement, name: String, words: impl IntoElement, 
     div().size_full().p(FLOATING_SHADOW).font_family(style.text_font.clone()).child(sheet)
 }
 
+/// Instead of a face, while the screen may not say who it is.
+pub fn nobody(icon: Icon, width: Pixels) -> Div {
+    let icon = icon.size(width * 0.46).plain().text_color(gpui_kit::white());
+    div().flex().flex_none().items_center().justify_center().size(width).rounded_full().bg(GREEN).child(icon)
+}
+
 struct Ringing {
     calls: WeakEntity<Calls>,
     call: CallView,
@@ -134,7 +141,12 @@ impl Render for Ringing {
         let other = self.other.clone();
         let kind = if self.call.video { "Video call" } else { "Voice call" };
         // In a group, the name matters more. What kind of call it is, the picture in front says.
-        let words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let mut words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let mut name = other.name.clone();
+        let hides = reveals(cx) == Reveals::Nothing;
+        if hides {
+            (name, words) = ("Incoming call".into(), kind.to_owned());
+        }
         let sign = Icon::Named(if self.call.video { "video-call" } else { "call" }).size(px(14.)).plain();
         let id = self.call.id;
         let answer = |video: bool| {
@@ -145,12 +157,16 @@ impl Render for Ringing {
         let decline = cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| {
             let _ = this.calls.update(cx, |calls, _| calls.caller.hang_up(id));
         });
+        let picture = match hides {
+            true => nobody(Icon::Named("call"), px(56.)).into_any_element(),
+            false => Avatar::new(other.name).of(other.person).size(px(56.)).into_any_element(),
+        };
         let face = div()
             .relative()
             .flex_none()
             .size(px(56.))
             .child(waves("who-calls", px(56.), GREEN, Duration::from_millis(2600)))
-            .child(div().relative().child(Avatar::new(other.name.clone()).of(other.person).size(px(56.))));
+            .child(div().relative().child(picture));
         let words = div()
             .flex()
             .gap(px(5.))
@@ -168,7 +184,7 @@ impl Render for Ringing {
             .child(round("no", Icon::Named("hang-up"), "Decline", RED, px(42.)).on_click(decline))
             .children(with_video)
             .child(round("yes", Icon::Named("call"), "Answer", GREEN, px(42.)).on_click(answer(false)));
-        in_corner(face, other.name, words, buttons.into_any_element(), cx)
+        in_corner(face, name, words, buttons.into_any_element(), cx)
     }
 }
 

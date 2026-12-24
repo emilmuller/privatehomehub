@@ -7,10 +7,12 @@ mod apps;
 mod away;
 mod carers;
 mod codes;
+mod passkeys;
 mod pictures;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 pub use codes::Code;
+pub use passkeys::{FoundPasskey, NewPasskey};
 
 use hub_crypto::{
     away::AwayKey,
@@ -239,6 +241,8 @@ impl Vault {
             sqlx::query("delete from devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from known_devices where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from codes where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
+            // They lock an account key that is no more.
+            sqlx::query("delete from passkeys where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
             sqlx::query("delete from apps where user_id = $1").bind(link.user_id).execute(&mut *tx).await?;
         } else {
             sqlx::query(

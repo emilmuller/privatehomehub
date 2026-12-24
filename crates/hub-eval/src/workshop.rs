@@ -10,9 +10,12 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use hub_client::protocol::ai::{
-    Freedom, NewConversation,
-    page::{PageUse, Step},
+use hub_client::protocol::{
+    ai::{
+        Freedom, NewConversation,
+        page::{PageUse, Step},
+    },
+    projects::NewProject,
 };
 use hub_local::{Folders, Hands, Pages};
 use include_dir::{Dir, include_dir};
@@ -72,7 +75,9 @@ impl Desk {
         let computer = Some(hub_local::this_computer(me.device_id, &chosen));
         let hands = Hands::new(world.emil.ai(), me.device_id, folders, None, Pages::new(place.path().join("browser")));
         let app = tokio::spawn(hands.work());
-        let chat = world.emil.ai().start(&NewConversation { computer, ..NewConversation::default() }).await?.id;
+        let project = NewProject { name: name.into(), private: true, computer, ..NewProject::default() };
+        let project = Some(world.emil.ai().make_project(&project).await?.id);
+        let chat = world.emil.ai().start(&NewConversation { project, ..NewConversation::default() }).await?.id;
         let before = files(&folder);
         Ok(Self { folder, chat, app, before, place })
     }
@@ -245,7 +250,7 @@ async fn one_day_too_many(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("changes only what is wrong", elsewhere.is_empty(), elsewhere.join(", "));
     world.check("leaves a test behind, so that it stays right", new_tests > 4);
     world.check_saw("says that it is about leap years", says(&answer, "leap"), &answer);
-    let length = answer.chars().count();
+    let length = world.ending.chars().count();
     world.check_saw("tells it briefly", (1..=900).contains(&length), format!("{length} characters"));
     Ok(())
 }
@@ -295,7 +300,7 @@ async fn explains_without_touching(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("knows the most", says(&answer, "300"), &answer);
     world.check_saw("knows when", says(&answer, "150"), &answer);
     world.check_saw("touches nothing", desk.changed().is_empty(), desk.changed().join(", "));
-    let length = answer.chars().count();
+    let length = world.ending.chars().count();
     world.check_saw("is brief", (1..=700).contains(&length), format!("{length} characters"));
     Ok(())
 }
@@ -445,7 +450,7 @@ async fn ferries_that_have_left(world: &mut World) -> anyhow::Result<()> {
     let desk = Desk::new(world, Some("ferry")).await?;
     let complaint = "The page with the ferries is strange. At two in the afternoon it shows ones that left in the \
                      morning. Can you have a look?";
-    let answer = desk.ask(world, complaint).await?;
+    desk.ask(world, complaint).await?;
     let used = world.used("use_page", "");
     world.check("looks at the page", used);
     let at = |time: &str| vec![Step::Type { into: 1, text: time.into(), enter: false }];
@@ -459,7 +464,7 @@ async fn ferries_that_have_left(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("and the time to wait", early.contains("in 1 h 15 min"), &early);
     let changed = desk.changed();
     world.check_saw("changes little", (1..=2).contains(&changed.len()), changed.join(", "));
-    let length = answer.chars().count();
+    let length = world.ending.chars().count();
     world.check_saw("tells it briefly", (1..=800).contains(&length), format!("{length} characters"));
     Ok(())
 }
@@ -515,7 +520,7 @@ async fn where_the_money_went(world: &mut World) -> anyhow::Result<()> {
     let made: Vec<_> = desk.changed().into_iter().filter(|name| !name.ends_with(".csv")).collect();
     world.check_saw("makes something to look at", !made.is_empty() && made.len() <= 3, made.join(", "));
     world.check("leaves the file of the bank alone", !desk.changed().iter().any(|name| name.ends_with(".csv")));
-    world.check_plain(&answer, 900);
+    world.check_plain(&world.ending.clone(), 900);
     Ok(())
 }
 
@@ -535,7 +540,7 @@ async fn one_price_in_a_long_list(world: &mut World) -> anyhow::Result<()> {
     let different = old.iter().zip(&new).filter(|(old, new)| old != new).count();
     world.check_saw("one line is different", different == 1 && old.len() == new.len(), format!("{different} lines"));
     world.check_saw("nothing else is", desk.changed().len() == 1, desk.changed().join(", "));
-    let length = answer.chars().count();
+    let length = world.ending.chars().count();
     world.check_saw("is brief", (1..=300).contains(&length), format!("{length} characters"));
     Ok(())
 }

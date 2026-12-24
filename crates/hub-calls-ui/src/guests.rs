@@ -7,7 +7,7 @@ use gpui_kit::{
     AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, ElementId, SharedString, Subscription, Task, WeakEntity,
     Window, div, px,
 };
-use hub_app::{failure, online, words::until};
+use hub_app::{Reveals, failure, online, reveals, words::until};
 use hub_call_in::{Waiting, link_of};
 use hub_calls::Stage;
 use hub_client::{
@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::{
     Calls, going,
     quiet::is_quiet,
-    ringing::{in_corner, open_in_corner},
+    ringing::{in_corner, nobody, open_in_corner},
 };
 
 /// How long a button says that it copied something.
@@ -177,6 +177,13 @@ impl Render for AtDoor {
             let join = Button::new("join", "Join").primary().on_click(move |_, _, cx| meet(chat, true, cx));
             buttons.child(Button::new("dismiss", "Dismiss").on_click(dismiss)).child(join)
         };
+        // Everybody in the call hears who it is, so there is nothing to hide from them.
+        if !talks && reveals(cx) == Reveals::Nothing {
+            let words =
+                div().text_caption(&style).text_color(style.colors.text_secondary).child("Someone wants to join");
+            let face = nobody(Icon::Named("video-call"), px(48.));
+            return in_corner(face, "Meeting".into(), words, buttons.into_any_element(), cx);
+        }
         let words = match waiting.as_slice() {
             [_] => "Wants to join".to_owned(),
             [_, more @ ..] => format!("And {} more want to join", more.len()),

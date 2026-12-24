@@ -3,6 +3,9 @@
 //!
 //! There are few of them. They are only for what somebody would be sorry to miss, and never for what is in front of
 //! them or what they just did themselves.
+//!
+//! Other people may be looking at the screen, or find the list later. So each of them [`Says`] what it is about in three
+//! ways, and the person chooses how much of it there is to read.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,7 +19,7 @@ use gpui_kit::{App, Global, SharedString, SystemNotification, SystemNotification
 use hub_ui::icon_png;
 use serde::{Deserialize, Serialize};
 
-use crate::windows::app_id;
+use crate::{own_folder, windows::app_id};
 
 type Then = Rc<dyn Fn(&mut App)>;
 
@@ -37,15 +40,68 @@ pub enum About {
     App,
 }
 
+/// How much of what comes in can be read on the screen, by anybody who is near it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reveals {
+    /// That there is something.
+    Nothing,
+    /// Also who it is from.
+    #[default]
+    Name,
+    Everything,
+}
+
+/// What a nudge says, for each way to choose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Says {
+    pub everything: Line,
+    /// Without anything that somebody wrote, and without what is only for this person.
+    pub name: Line,
+    /// Also without who it is from.
+    pub nothing: Line,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub title: SharedString,
+    /// They may be read much later, so they say when something is and not how long that takes.
+    pub words: SharedString,
+}
+
+pub fn line(title: impl Into<SharedString>, words: impl Into<SharedString>) -> Line {
+    Line { title: title.into(), words: words.into() }
+}
+
+impl Says {
+    /// Something that somebody wrote. `what` is the kind of thing it is, such as "New message".
+    pub fn from(name: impl Into<SharedString>, words: impl Into<SharedString>, what: &'static str) -> Self {
+        let name = name.into();
+        Self { everything: line(name.clone(), words), name: line(name, what), nothing: line(what, "") }
+    }
+
+    /// Nothing that other people should not read, such as what the app says about itself.
+    pub fn openly(title: impl Into<SharedString>, words: impl Into<SharedString>) -> Self {
+        let line = line(title, words);
+        Self { everything: line.clone(), name: line.clone(), nothing: line }
+    }
+
+    pub fn line(&self, reveals: Reveals) -> &Line {
+        match reveals {
+            Reveals::Everything => &self.everything,
+            Reveals::Name => &self.name,
+            Reveals::Nothing => &self.nothing,
+        }
+    }
+}
+
 /// Something worth looking up for.
 #[derive(Clone)]
 pub struct Nudge {
     /// Another one with the same id takes its place, and [`take_back`] finds it.
     pub id: SharedString,
     pub about: About,
-    pub title: SharedString,
-    /// They may be read much later, so they say when something is and not how long that takes.
-    pub words: SharedString,
+    pub says: Says,
     /// What a click on it does. Going somewhere brings a window to the front, or opens one.
     pub open: Then,
     /// A second thing to do without opening the app, such as being told again later.
@@ -71,14 +127,28 @@ struct Nudges {
     together: BTreeMap<About, Instant>,
     /// Kinds of which something came while there was to be rest.
     late: BTreeSet<About>,
+    chosen: Chosen,
+    /// Somebody else has one of these for as long as others see the screen.
+    watched: Rc<()>,
+}
+
+/// What a person wants on this computer.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Chosen {
     off: BTreeSet<About>,
+    reveals: Reveals,
+}
+
+/// Others see the screen, for as long as this is there.
+pub struct Watched {
+    _watched: Rc<()>,
 }
 
 impl Global for Nudges {}
 
 pub(crate) fn init(cx: &mut App) {
-    let read = || serde_json::from_slice(&fs::read(file()?).ok()?).ok();
-    cx.set_global(Nudges { off: read().unwrap_or_default(), ..Default::default() });
+    cx.set_global(Nudges::default());
     cx.set_app_identity(app_id(), "Private Home Hub");
     if cfg!(windows)
         && let Err(error) = show_our_icon(cx)
@@ -101,6 +171,13 @@ pub(crate) fn init(cx: &mut App) {
     });
 }
 
+/// From now on, it goes by what the person who has come in wants.
+pub(crate) fn enter(cx: &mut App) {
+    let read = || serde_json::from_slice(&fs::read(file(cx)?).ok()?).ok();
+    let chosen = read().unwrap_or_default();
+    cx.global_mut::<Nudges>().chosen = chosen;
+}
+
 /// Windows only knows the name of the app so far.
 fn show_our_icon(cx: &App) -> io::Result<()> {
     let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?.join("icons");
@@ -118,8 +195,9 @@ fn show_our_icon(cx: &App) -> io::Result<()> {
 
 pub fn nudge(nudge: Nudge, cx: &mut App) {
     let (about, id) = (nudge.about, nudge.id.clone());
+    let Line { title, words } = nudge.says.line(reveals(cx)).clone();
     let nudges = cx.global_mut::<Nudges>();
-    if nudges.off.contains(&about) {
+    if nudges.chosen.off.contains(&about) {
         return;
     }
     let before = nudges.up.extract_if(.., |(other, _)| other.id == id).last().map(|(_, since)| since);
@@ -128,11 +206,8 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     let kind = || nudges.up.iter().filter(|(other, _)| other.about == about);
     // Reminders are for different moments, so each of them counts.
     let merges = MERGE.contains(&about);
-    if let Some(since) = nudges.together.get(&about) {
-        return match BREATH.checked_sub(since.elapsed()) {
-            Some(left) => catch_up(about, left, cx),
-            None => show_together(about, cx),
-        };
+    if nudges.together.contains_key(&about) {
+        return show_together_when_calm(about, cx);
     }
     if merges && kind().filter(|(_, since)| since.elapsed() < WHILE).count() >= MANY {
         let alone: Vec<_> = kind().map(|(other, _)| other.id.clone()).collect();
@@ -145,12 +220,7 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
         return;
     }
     let actions = nudge.or.iter().map(|(label, _)| SystemNotificationAction { id: OR.into(), label: label.clone() });
-    cx.show_system_notification(SystemNotification {
-        tag: id,
-        title: nudge.title,
-        body: nudge.words,
-        actions: actions.collect(),
-    });
+    cx.show_system_notification(SystemNotification { tag: id, title, body: words, actions: actions.collect() });
 }
 
 /// Several of one kind that come up at the same moment, as one.
@@ -159,12 +229,20 @@ pub fn nudge_all(all: Vec<Nudge>, cx: &mut App) {
         return all.into_iter().for_each(|one| nudge(one, cx));
     };
     let nudges = cx.global_mut::<Nudges>();
-    if nudges.off.contains(&about) {
+    if nudges.chosen.off.contains(&about) {
         return;
     }
     nudges.up.retain(|(other, _)| all.iter().all(|one| one.id != other.id));
     nudges.up.extend(all.into_iter().map(|one| (one, Instant::now())));
-    show_together(about, cx);
+    show_together_when_calm(about, cx);
+}
+
+fn show_together_when_calm(about: About, cx: &mut App) {
+    let since = cx.global::<Nudges>().together.get(&about);
+    match since.and_then(|since| BREATH.checked_sub(since.elapsed())) {
+        Some(left) => catch_up(about, left, cx),
+        None => show_together(about, cx),
+    }
 }
 
 /// Shows what came in the meantime once there was some rest, unless somebody has seen it by then.
@@ -186,15 +264,33 @@ fn catch_up(about: About, rest: Duration, cx: &mut App) {
     .detach();
 }
 
-/// One for all of a kind, the newest first: who they are from, or what they say if all are from the same.
 fn show_together(about: About, cx: &mut App) {
+    let reveals = reveals(cx);
     let nudges = cx.global_mut::<Nudges>();
     nudges.together.insert(about, Instant::now());
-    let all = || nudges.up.iter().rev().map(|(nudge, _)| nudge).filter(|nudge| nudge.about == about);
-    let mut from: Vec<&str> = Vec::new();
-    for nudge in all() {
-        if !from.contains(&nudge.title.as_ref()) {
-            from.push(&nudge.title);
+    let all = nudges.up.iter().rev().map(|(nudge, _)| nudge).filter(|nudge| nudge.about == about);
+    let Line { title, words } = together(about, all.map(|nudge| &nudge.says), reveals);
+    cx.show_system_notification(SystemNotification { tag: tag_of(about), title, body: words, actions: Vec::new() });
+}
+
+/// One for all of a kind, the newest first: who they are from, or what they say if all are from the same.
+fn together<'a>(about: About, all: impl Iterator<Item = &'a Says>, reveals: Reveals) -> Line {
+    if reveals == Reveals::Nothing {
+        let title = match about {
+            About::Mail => "New mail",
+            About::Posts => "New posts and comments",
+            _ => "New messages",
+        };
+        return line(title, "");
+    }
+    let (mut from, mut words): (Vec<&str>, Vec<&str>) = Default::default();
+    for says in all {
+        let line = says.line(reveals);
+        if !from.contains(&line.title.as_ref()) {
+            from.push(&line.title);
+        }
+        if !words.contains(&line.words.as_ref()) {
+            words.push(&line.words);
         }
     }
     let title = match (about, from.as_slice()) {
@@ -205,17 +301,12 @@ fn show_together(about: About, cx: &mut App) {
         (_, from) => format!("{} updates from your assistant", from.len()),
     };
     let body = match from.as_slice() {
-        [_] => all().map(|nudge| nudge.words.as_ref()).collect::<Vec<_>>().join("\n"),
+        [_] => words.join("\n"),
         // Those say what happened, and do not only name a chat.
         from if about == About::Posts => from.join("\n"),
         from => from.join(", "),
     };
-    cx.show_system_notification(SystemNotification {
-        tag: tag_of(about),
-        title: title.into(),
-        body: body.into(),
-        actions: Vec::new(),
-    });
+    line(title, body)
 }
 
 fn tag_of(about: About) -> SharedString {
@@ -273,30 +364,106 @@ pub(crate) fn hush(cx: &mut App) {
     }
 }
 
+/// How much of what comes in may be on the screen right now. Anything that comes up by itself has to ask.
+pub fn reveals(cx: &App) -> Reveals {
+    let nudges = cx.global::<Nudges>();
+    match nudges.chosen.reveals {
+        _ if Rc::strong_count(&nudges.watched) > 1 => Reveals::Nothing,
+        chosen if is_locked() => chosen.min(Reveals::Name),
+        chosen => chosen,
+    }
+}
+
+/// What the person has chosen, for when nobody else is known to look.
+pub fn chosen_to_reveal(cx: &App) -> Reveals {
+    cx.global::<Nudges>().chosen.reveals
+}
+
+pub fn choose_to_reveal(reveals: Reveals, cx: &mut App) {
+    let before = std::mem::replace(&mut cx.global_mut::<Nudges>().chosen.reveals, reveals);
+    // The list of the system still has those that say more.
+    if reveals < before {
+        hush(cx);
+    }
+    save(cx);
+}
+
+/// Somebody lets others see the screen, such as in a call.
+pub fn others_watch(cx: &App) -> Watched {
+    Watched { _watched: cx.global::<Nudges>().watched.clone() }
+}
+
+/// Windows shows notifications on the lock screen, with everything in them unless somebody changes that for each app.
+/// Other systems hide the words there themselves.
+fn is_locked() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{QUNS_NOT_PRESENT, SHQueryUserNotificationState};
+        // SAFETY: only asks.
+        #[allow(unsafe_code)]
+        let state = unsafe { SHQueryUserNotificationState() };
+        state.is_ok_and(|state| state == QUNS_NOT_PRESENT)
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Whether this computer tells about these.
 pub fn tells_about(about: About, cx: &App) -> bool {
-    !cx.global::<Nudges>().off.contains(&about)
+    !cx.global::<Nudges>().chosen.off.contains(&about)
 }
 
 pub fn tell_about(about: About, tells: bool, cx: &mut App) {
     let nudges = cx.global_mut::<Nudges>();
     if tells {
-        nudges.off.remove(&about);
+        nudges.chosen.off.remove(&about);
     } else {
-        nudges.off.insert(about);
+        nudges.chosen.off.insert(about);
         forget_kind(about, cx);
     }
-    let off = &cx.global::<Nudges>().off;
+    save(cx);
+}
+
+fn save(cx: &App) {
     let write = || {
-        let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-        fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        fs::write(file, serde_json::to_vec(off)?)
+        let file = file(cx).ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
+        fs::write(file, serde_json::to_vec_pretty(&cx.global::<Nudges>().chosen)?)
     };
     if let Err(error) = write() {
         tracing::warn!(%error, "what to tell about could not be saved");
     }
 }
 
-fn file() -> Option<PathBuf> {
-    Some(crate::folder()?.join("quiet.json"))
+fn file(cx: &App) -> Option<PathBuf> {
+    Some(own_folder(cx)?.join("notifications.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_near_the_screen_reads_more_than_was_chosen() {
+        let kari = Says::from("Kari", "Do not tell Bob", "New message");
+        let emma = Says::from("Emma", "The surprise is on Friday", "New message");
+        assert_eq!(*kari.line(Reveals::default()), line("Kari", "New message"));
+        assert_eq!(*kari.line(Reveals::Nothing), line("New message", ""));
+
+        let both = |reveals| together(About::Messages, [&emma, &kari].into_iter(), reveals);
+        assert_eq!(both(Reveals::Everything), line("New messages in 2 chats", "Emma, Kari"));
+        assert_eq!(both(Reveals::Name), line("New messages in 2 chats", "Emma, Kari"));
+        assert_eq!(both(Reveals::Nothing), line("New messages", ""));
+
+        let mails = [Says::from("Emma", "One", "New mail"), Says::from("Emma", "Two", "New mail")];
+        let mails = |reveals| together(About::Mail, mails.iter(), reveals);
+        assert_eq!(mails(Reveals::Everything), line("Emma", "One\nTwo"));
+        assert_eq!(mails(Reveals::Name), line("Emma", "New mail"));
+    }
+
+    #[test]
+    fn what_was_not_chosen_yet_hides_the_words() {
+        let chosen: Chosen = serde_json::from_str(r#"{"off":["mail"]}"#).unwrap();
+        assert_eq!(chosen.reveals, Reveals::Name);
+        assert!(chosen.off.contains(&About::Mail));
+    }
 }

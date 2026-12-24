@@ -181,7 +181,8 @@ fn ask(known: &Known, person: &Somebody, child: &Somebody, plan: &Plan, what: &s
     Press { label: format!("Ask {}", person.first_name()), does: Does::Write { to: person.id, text } }
 }
 
-/// Such as `You have Guitar with Sam, and Alice has Quarterly review`.
+/// Such as `You have Football, and Alice has Quarterly review`. The notice is about something that everybody at home knows
+/// of, so it is also there where others can read along, and does not say what a private one is.
 fn reasons<'a>(known: &Known, takers: &[Uuid], keeps: impl Fn(Uuid) -> Option<&'a Plan>) -> String {
     let me = known.me();
     let mut takers = takers.to_vec();
@@ -189,7 +190,7 @@ fn reasons<'a>(known: &Known, takers: &[Uuid], keeps: impl Fn(Uuid) -> Option<&'
     let reason = |taker: &Uuid| {
         let plan = keeps(*taker)?;
         let who = if *taker == me { "You have".into() } else { format!("{} has", known.first_name(*taker)) };
-        Some(format!("{who} {}", plan.it.title))
+        Some(format!("{who} {}", if plan.private { "a private event" } else { &plan.it.title }))
     };
     and(takers.iter().filter_map(reason).collect())
 }

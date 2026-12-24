@@ -247,7 +247,7 @@ async fn devices_come_and_go() {
     let session = anna.close().await;
     emil.chats.say(chat, "While you were away").unwrap();
     laptop.reads(chat, "While you were away").await;
-    let chats = session.chats(folder.path()).await.unwrap();
+    let chats = Person::chats(&session, folder.path()).await;
     assert!(texts(chats.view().borrow().chat(chat).unwrap()).contains(&"From the laptop".into()));
     chats.say(chat, "Written offline").unwrap();
     drop(chats);

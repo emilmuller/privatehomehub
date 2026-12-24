@@ -49,6 +49,10 @@ const NOBODY_IS_THERE: [(&str, &str); 26] = [
 
 #[cfg(windows)]
 const COMMAND: &str = "HOMEHUB_COMMAND";
+/// Programs of Windows itself, and `cmd` and PowerShell, write in the letters of the console they are started in. Without
+/// this, those are from the time of DOS, and `æ` comes out as something else.
+#[cfg(windows)]
+const IN_UTF_8: &str = "chcp.com 65001 > /dev/null 2>&1";
 
 impl Shell {
     #[cfg(unix)]
@@ -94,7 +98,8 @@ impl Shell {
             #[cfg(windows)]
             Self::Bash(place) => {
                 let mut command = Command::new(place);
-                command.args(["-c", &format!("eval -- \"unset {COMMAND}; ${COMMAND}\"")]).env(COMMAND, text);
+                let script = format!("{IN_UTF_8}; eval -- \"unset {COMMAND}; ${COMMAND}\"");
+                command.args(["-c", &script]).env(COMMAND, text);
                 command
             }
             Self::PowerShell(place) => power_shell(place.clone(), text),

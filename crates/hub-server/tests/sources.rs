@@ -3,7 +3,8 @@
 mod common;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, hash_map::DefaultHasher},
+    hash::{BuildHasher, BuildHasherDefault},
     io::Cursor,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -158,7 +159,11 @@ async fn immich() -> (SocketAddr, Shared) {
 }
 
 fn photo(seed: u8) -> Vec<u8> {
-    let picture = image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, seed]));
+    // Each looks completely different. Several of nearly the same would count as one in an album.
+    let picture = image::RgbImage::from_fn(300, 200, |x, y| {
+        let square = BuildHasherDefault::<DefaultHasher>::default().hash_one((x / 50, y / 50, seed));
+        image::Rgb([square as u8, (square >> 8) as u8, (square >> 16) as u8])
+    });
     let mut jpeg = Cursor::new(Vec::new());
     picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
     jpeg.into_inner()

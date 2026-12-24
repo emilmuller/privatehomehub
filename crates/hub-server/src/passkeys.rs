@@ -1,0 +1,220 @@
+//! Signing in with a passkey. See [`hub_protocol::passkeys`] for how a hub without a name on the internet does that.
+
+use std::{
+    collections::HashMap,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, patch, post},
+};
+use hub_live::To;
+use hub_protocol::{
+    HubKey, ProblemCode, SignedIn as SignedInReply, clean_name,
+    passkeys::{
+        NewPasskeyFinish, NewPasskeyStarted, Passkey, PasskeyLoginFinish, PasskeyLoginStarted, RP_ID, RP_NAME,
+        RenamePasskey, origin,
+    },
+};
+use hub_vault::{FoundPasskey, NewPasskey};
+use hub_web::{ApiError, SignedIn};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::json;
+use uuid::Uuid;
+use webauthn_rs::{
+    Webauthn, WebauthnBuilder,
+    prelude::{DiscoverableAuthentication, PasskeyRegistration, Url},
+};
+
+use crate::{
+    app::App,
+    auth::{CheckedDevice, signed_in, slow_down},
+    live::PASSKEYS,
+};
+
+/// How long somebody may look for their phone.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// More than anybody needs, but not so many that they fill the disk.
+const MOST: usize = 30;
+
+pub fn router() -> Router<App> {
+    Router::new()
+        .route("/passkeys", get(list).post(start_new))
+        .route("/passkeys/finish", post(finish_new))
+        .route("/passkeys/{id}", patch(rename).delete(remove))
+        .route("/auth/passkey/start", post(login_start))
+        .route("/auth/passkey/finish", post(login_finish))
+}
+
+/// Checks passkeys, and remembers what they were asked until they answer.
+pub struct Passkeys {
+    checks: Webauthn,
+    new: Waiting<(Uuid, PasskeyRegistration)>,
+    logins: Waiting<DiscoverableAuthentication>,
+}
+
+impl Passkeys {
+    pub fn new(hub: &HubKey) -> anyhow::Result<Self> {
+        let origin = Url::parse(&origin(hub))?;
+        let checks = WebauthnBuilder::new(RP_ID, &origin)?.rp_name(RP_NAME).timeout(PATIENCE).build()?;
+        Ok(Self { checks, new: Waiting::default(), logins: Waiting::default() })
+    }
+}
+
+/// What waits for its second half, for a while.
+struct Waiting<T>(Mutex<HashMap<Uuid, (Instant, T)>>);
+
+impl<T> Default for Waiting<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T> Waiting<T> {
+    fn add(&self, one: T) -> Result<Uuid, ApiError> {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|_, (since, _)| since.elapsed() < PATIENCE);
+        if all.len() >= 1_000 {
+            return Err(slow_down());
+        }
+        let id = Uuid::new_v4();
+        all.insert(id, (Instant::now(), one));
+        Ok(id)
+    }
+
+    fn take(&self, id: Uuid) -> Option<T> {
+        let one = self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        one.filter(|(since, _)| since.elapsed() < PATIENCE).map(|(_, one)| one)
+    }
+}
+
+fn no_passkey() -> ApiError {
+    ApiError::new(ProblemCode::NoPasskey, "Your hub doesn't recognize this passkey. Sign in with your password")
+}
+
+/// What the library reads is in the words of browsers.
+fn in_its_words<T: DeserializeOwned>(answer: impl Serialize) -> Result<T, ApiError> {
+    let read = serde_json::to_value(answer).and_then(serde_json::from_value);
+    read.map_err(|_| ApiError::bad_request("The passkey is not valid"))
+}
+
+async fn list(State(app): State<App>, me: SignedIn) -> Result<Json<Vec<Passkey>>, ApiError> {
+    Ok(Json(app.vault.passkeys(me.user_id).await?))
+}
+
+async fn start_new(State(app): State<App>, me: SignedIn) -> Result<Json<NewPasskeyStarted>, ApiError> {
+    let known = app.vault.passkeys(me.user_id).await?;
+    if known.len() >= MOST {
+        return Err(ApiError::refused("You have too many passkeys. Remove one that you don't use any more"));
+    }
+    let name = app.home.person(me.person_id).await?.map_or_else(|| me.username.clone(), |person| person.name);
+    let username = format!("{} ({})", me.username, app.vault.hub().await?.name);
+    let (asked, state) = app
+        .passkeys
+        .checks
+        .start_passkey_registration(me.person_id, &username, &name, None)
+        .map_err(ApiError::internal)?;
+    Ok(Json(NewPasskeyStarted {
+        id: app.passkeys.new.add((me.user_id, state))?,
+        challenge: asked.public_key.challenge.into(),
+        person: me.person_id,
+        username,
+        name,
+        known: known.into_iter().map(|known| known.credential_id).collect(),
+    }))
+}
+
+async fn finish_new(
+    State(app): State<App>,
+    me: SignedIn,
+    Json(body): Json<NewPasskeyFinish>,
+) -> Result<Json<Passkey>, ApiError> {
+    let (_, state) = app
+        .passkeys
+        .new
+        .take(body.id)
+        .filter(|(user, _)| *user == me.user_id)
+        .ok_or_else(|| ApiError::refused("That took too long. Try again"))?;
+    let answer = in_its_words(json!({
+        "id": body.credential_id,
+        "rawId": body.credential_id,
+        "type": "public-key",
+        "response": { "attestationObject": body.attestation, "clientDataJSON": body.client_data },
+    }))?;
+    let checked = app.passkeys.checks.finish_passkey_registration(&answer, &state).map_err(|error| {
+        tracing::warn!("A new passkey is not valid: {error}");
+        ApiError::bad_request("The passkey is not valid")
+    })?;
+    let new = NewPasskey {
+        credential_id: checked.cred_id(),
+        credential: &serde_json::to_value(&checked).map_err(ApiError::internal)?,
+        name: &clean_name(&body.name)?,
+        wrapped_account_key: &body.wrapped_account_key.0,
+    };
+    let passkey = app.vault.add_passkey(&me, new).await?;
+    app.live.tell(To::User(me.user_id), PASSKEYS);
+    Ok(Json(passkey))
+}
+
+async fn rename(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Json(body): Json<RenamePasskey>,
+) -> Result<StatusCode, ApiError> {
+    app.vault.rename_passkey(me.user_id, id, &clean_name(&body.name)?).await?;
+    app.live.tell(To::User(me.user_id), PASSKEYS);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove(State(app): State<App>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    app.vault.remove_passkey(me.user_id, id).await?;
+    app.live.tell(To::User(me.user_id), PASSKEYS);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn login_start(State(app): State<App>) -> Result<Json<PasskeyLoginStarted>, ApiError> {
+    let (asked, state) = app.passkeys.checks.start_discoverable_authentication().map_err(ApiError::internal)?;
+    Ok(Json(PasskeyLoginStarted {
+        login_id: app.passkeys.logins.add(state)?,
+        challenge: asked.public_key.challenge.into(),
+    }))
+}
+
+async fn login_finish(
+    State(app): State<App>,
+    Json(body): Json<PasskeyLoginFinish>,
+) -> Result<Json<SignedInReply>, ApiError> {
+    let state = app.passkeys.logins.take(body.login_id).ok_or_else(no_passkey)?;
+    let device = CheckedDevice::new(body.device)?;
+    let FoundPasskey { id, user_id, credential, wrapped_account_key } =
+        app.vault.passkey(body.person, &body.credential_id.0).await?.ok_or_else(no_passkey)?;
+    let mut credential: webauthn_rs::prelude::Passkey =
+        serde_json::from_value(credential).map_err(ApiError::internal)?;
+    let answer = in_its_words(json!({
+        "id": body.credential_id,
+        "rawId": body.credential_id,
+        "type": "public-key",
+        "response": {
+            "authenticatorData": body.authenticator_data,
+            "clientDataJSON": body.client_data,
+            "signature": body.signature,
+        },
+    }))?;
+    let result =
+        app.passkeys.checks.finish_discoverable_authentication_v2(&answer, state, &credential).map_err(|error| {
+            tracing::warn!("Somebody holds up a passkey that is not right: {error}");
+            no_passkey()
+        })?;
+    credential.update_credential(&result);
+    app.vault.passkey_used(id, &serde_json::to_value(&credential).map_err(ApiError::internal)?).await?;
+    let token = app.vault.sign_in(user_id, device.as_new()).await?;
+    app.live.tell(To::User(user_id), PASSKEYS);
+    let Json(reply) = signed_in(&app, token).await?;
+    // Locked with the secret of this passkey, and not with the password.
+    Ok(Json(SignedInReply { wrapped_account_key: wrapped_account_key.into(), ..reply }))
+}

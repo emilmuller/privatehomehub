@@ -1,39 +1,134 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Window, div, px};
-use hub_app::Section;
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
+use hub_app::{HomeLocation, HomeThemes, Section};
 use hub_files_ui::PhotoOfTheDay;
-use hub_ui::{ActiveStyle, Appearance, Card, Icon, Segmented, page, row};
+use hub_themes::{Choice, Season, Theme, When, themes};
+use hub_ui::{
+    ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
+    Tone, home_place, page, page_width, row, smooth, switch, worn,
+};
+use jiff::ZonedDateTime;
 
 use crate::look;
 
-pub const APPEARANCE: Section =
-    Section::new("appearance", "Appearance", Icon::Moon, |_, cx| cx.new(Looks::new).into()).setting();
+pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::Named("art"), |window, cx| {
+    cx.new(|cx| AppearancePage::new(window, cx)).into()
+})
+.setting();
 
-const LOOKS: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
-const NAMES: [&str; 4] = ["System", "Sunset to sunrise", "Light", "Dark"];
-
-/// Light or dark, and the photo on Home. Everybody chooses that for themselves.
-struct Looks {
+/// How the app looks: a theme, light or dark, and the photo on Home.
+struct AppearancePage {
+    previews: Vec<(&'static Theme, Entity<ThemePreview>)>,
+    trouble: Option<SharedString>,
     photo: Entity<PhotoOfTheDay>,
 }
 
-impl Looks {
-    fn new(cx: &mut Context<Self>) -> Self {
+/// Space between two themes.
+const GAP: f32 = 12.;
+
+impl AppearancePage {
+    fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let photo = cx.new(PhotoOfTheDay::new);
         cx.observe(&photo, |_, _, cx| cx.notify()).detach();
-        cx.observe_global::<Appearance>(|_, cx| cx.notify()).detach();
-        Self { photo }
+        cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
+        cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
+        let previews = themes().iter().map(|theme| (theme, cx.new(|cx| ThemePreview::new(theme, cx)))).collect();
+        Self { previews, trouble: None, photo }
     }
-}
 
-impl Render for Looks {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        const PHOTO: [(Icon, &str, &str); 2] = [
-            (Icon::Photos, "Photo on Home", "Private photos aren't used unless you select them."),
-            (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
-        ];
-        let secondary = cx.style().colors.text_secondary;
-        let front = |icon: Icon| icon.size(px(24.)).text_color(secondary);
+    fn choose(&mut self, change: impl FnOnce(&mut Choice), cx: &mut Context<Self>) {
+        self.trouble = None;
+        let mut choice = HomeThemes::get(cx).choice.clone();
+        change(&mut choice);
+        let this = cx.entity().downgrade();
+        let trouble = move |words: String, cx: &mut App| {
+            this.update(cx, |this, cx| {
+                this.trouble = Some(words.into());
+                cx.notify();
+            })
+            .ok();
+        };
+        HomeThemes::choose(choice, trouble, cx);
+        cx.notify();
+    }
+
+    fn tile(
+        &self,
+        theme: &'static Theme,
+        preview: &Entity<ThemePreview>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_chosen = HomeThemes::get(cx).choice.theme == theme.id;
+        let is_worn = worn(cx).id == theme.id;
+        let radius = style.metrics.card_radius + px(2.);
+        let choose = cx.listener(|this, _, _, cx| this.choose(|choice| choice.theme = theme.id.to_owned(), cx));
+        let name = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().min_w_0().truncate().text_strong(&style).child(theme.name))
+            // Another one is on for a while, because of the time of the year.
+            .when(is_worn && !is_chosen, |this| {
+                this.child(div().flex_none().text_caption(&style).text_color(c.accent_text).child("Now"))
+            });
+        let picture = div()
+            .relative()
+            .w_full()
+            .h(px(124.))
+            .rounded(radius)
+            .overflow_hidden()
+            .border_1()
+            .border_color(c.card_border)
+            .child(preview.clone());
+        let frame = div()
+            .relative()
+            .p(px(3.))
+            .rounded(radius + px(3.))
+            .border_2()
+            .border_color(if is_chosen { c.accent } else { c.accent.opacity(0.) })
+            .child(picture)
+            .when(is_chosen, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .right(px(10.))
+                        .size(px(22.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(c.accent)
+                        .child(Icon::Check.size(px(13.)).text_color(c.on_accent)),
+                )
+            });
+        div()
+            .id(SharedString::from(format!("theme-{}", theme.id)))
+            .role(Role::RadioButton)
+            .aria_label(theme.name)
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(px(4.))
+            .cursor_pointer()
+            .on_click(choose)
+            .child(frame)
+            .child(div().px(px(6.)).child(name).child(div().text_caption(&style).truncate().child(theme.about)))
+    }
+
+    fn themes(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // Next to the edges of the page there is some space.
+        let room = (page_width(window, cx).as_f32() - 56.).min(PAGE_WIDTH.as_f32());
+        let columns = ((room / 220.) as u16).clamp(1, 3);
+        let tiles: Vec<_> = self.previews.iter().map(|(theme, preview)| self.tile(theme, preview, cx)).collect();
+        div().grid().grid_cols(columns).gap(px(GAP)).children(tiles)
+    }
+
+    fn mode(&self, cx: &mut Context<Self>) -> Card {
+        const MODES: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
+        let style = cx.style();
         let current = *cx.global::<Appearance>();
         let words = match current {
             Appearance::System => "Follows your system setting.",
@@ -41,15 +136,184 @@ impl Render for Looks {
             Appearance::Light => "Always light.",
             Appearance::Dark => "Always dark.",
         };
-        let selected = LOOKS.iter().position(|look| *look == current).unwrap_or(0);
-        let pick = Segmented::new("look", &NAMES, selected, |index, _, cx| look::set_appearance(LOOKS[index], cx));
-        let theme = row(front(Icon::Moon), "Theme", words, vec![pick.into_any_element()], true, cx);
-        let choices = PhotoOfTheDay::choices(&self.photo, cx).into_iter().zip(PHOTO).enumerate();
-        let mut photo = Card::new().flush();
-        for (index, (choice, (icon, title, words))) in choices {
-            photo = photo.child(row(front(icon), title, words, vec![choice], index == 0, cx));
+        let selected = MODES.iter().position(|mode| *mode == current).unwrap_or(0);
+        let pick =
+            Segmented::new("mode", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
+                look::set_appearance(MODES[index], cx);
+            });
+        Card::new()
+            .flush()
+            .child(row(
+                Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
+                "Mode",
+                words,
+                vec![pick.into_any_element()],
+                true,
+                cx,
+            ))
+            .children(self.takes_over(cx))
+    }
+
+    /// Whoever chooses a theme wants to know why they see another one.
+    fn takes_over(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let on = worn(cx);
+        let year = HomeThemes::get(cx);
+        if on.id == year.choice.theme {
+            return None;
         }
-        let body = div().flex().flex_col().gap(px(16.)).child(Card::new().flush().child(theme)).child(photo);
-        page("appearance", "Appearance", "Theme and the photo on Home. Only you see these changes.", body, cx)
+        let (icon, words) = match on.when? {
+            When::Holiday(_) => {
+                let last = year.days.iter().find(|days| days.theme == on.id)?.to.strftime("%-d %B");
+                (Icon::Calendar, format!("Holiday themes are turned on. It changes back after {last}."))
+            }
+            When::Season(_) => (Icon::Named("weather"), "Seasonal themes are turned on.".to_owned()),
+        };
+        let turn_off = cx.listener(move |this, _, _, cx| {
+            this.choose(
+                |choice| match on.when {
+                    Some(When::Holiday(_)) => choice.holidays = false,
+                    _ => choice.seasons = false,
+                },
+                cx,
+            );
+        });
+        Some(row(
+            icon.size(px(24.)).text_color(cx.style().colors.text_secondary),
+            format!("Current theme: {}", on.name),
+            words,
+            vec![Button::new("turn-off", "Turn off").on_click(turn_off).into_any_element()],
+            false,
+            cx,
+        ))
+    }
+
+    fn photo_on_home(&self, cx: &App) -> Card {
+        const ROWS: [(Icon, &str, &str); 2] = [
+            (Icon::Photos, "Photo on Home", "Private photos aren't used unless you select them."),
+            (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
+        ];
+        let color = cx.style().colors.text_secondary;
+        let choices = PhotoOfTheDay::choices(&self.photo, cx).into_iter().zip(ROWS).enumerate();
+        choices.fold(Card::new().flush(), |card, (index, (choice, (icon, title, words)))| {
+            card.child(row(icon.size(px(24.)).text_color(color), title, words, vec![choice], index == 0, cx))
+        })
+    }
+
+    /// Themes that come and go with the year. Nobody gets them without asking for it.
+    fn year(&self, cx: &mut Context<Self>) -> Card {
+        let style = cx.style();
+        let choice = HomeThemes::get(cx).choice.clone();
+        let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
+        let latitude = home_place(cx).unwrap_or_else(Place::of_this_computer).latitude;
+        let words = if Season::at(ZonedDateTime::now().date(), latitude).is_some() {
+            "Winter, Spring, Summer and Autumn, based on your home's location."
+        } else {
+            "There are no four seasons at your home's location, so your theme stays the same."
+        };
+        let seasons = cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            this.choose(|choice| choice.seasons = on, cx);
+        });
+        let holidays = cx.listener(|this, on: &bool, _, cx| {
+            let on = *on;
+            this.choose(|choice| choice.holidays = on, cx);
+        });
+        let on_or_off = |on: bool| if on { "On" } else { "Off" };
+        let mut card = Card::new()
+            .flush()
+            .child(row(
+                front(Icon::Named("weather")),
+                "Seasonal themes",
+                words,
+                vec![
+                    switch("seasons", on_or_off(choice.seasons), choice.seasons, cx, move |on, window, cx| {
+                        seasons(&on, window, cx)
+                    })
+                    .into_any_element(),
+                ],
+                true,
+                cx,
+            ))
+            .child(row(
+                front(Icon::Calendar),
+                "Holiday themes",
+                "Your theme changes around the holidays you select.",
+                vec![
+                    switch("holidays", on_or_off(choice.holidays), choice.holidays, cx, move |on, window, cx| {
+                        holidays(&on, window, cx)
+                    })
+                    .into_any_element(),
+                ],
+                false,
+                cx,
+            ));
+        if choice.holidays {
+            let themes = themes().iter().filter(|theme| matches!(theme.when, Some(When::Holiday(_))));
+            let rows: Vec<_> = themes.map(|theme| self.holiday(theme, &choice, cx)).collect();
+            card = card.child(div().flex().flex_col().pb(px(8.)).children(rows));
+        }
+        card
+    }
+
+    fn holiday(&self, theme: &'static Theme, choice: &Choice, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let is_on = !choice.without.iter().any(|without| without == theme.id);
+        let turn = cx.listener(|this, on: &bool, _, cx| {
+            this.choose(
+                |choice| {
+                    choice.without.retain(|without| without != theme.id);
+                    if !on {
+                        choice.without.push(theme.id.to_owned());
+                    }
+                },
+                cx,
+            );
+        });
+        let tick = Tick::new(SharedString::from(format!("holiday-{}", theme.id)), theme.name, is_on)
+            .on_change(move |on, window, cx| turn(&on, window, cx));
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .h(style.metrics.row_height)
+            .pl(px(56.))
+            .pr(px(16.))
+            .child(tick)
+            .child(div().flex_1().min_w_0().truncate().child(theme.name))
+            .child(div().text_caption(&style).child(next(theme, cx)))
+            .into_any_element()
+    }
+}
+
+/// When a theme is on the next time.
+fn next(theme: &Theme, cx: &App) -> SharedString {
+    let Some(days) = HomeThemes::get(cx).days.iter().find(|days| days.theme == theme.id) else { return "".into() };
+    let from = if days.from.month() == days.to.month() { "%-d" } else { "%-d %B" };
+    format!("{}\u{2013}{}", days.from.strftime(from), days.to.strftime("%-d %B")).into()
+}
+
+impl Render for AppearancePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        page(
+            "appearance",
+            "Appearance",
+            "Your theme is used on all your devices. Only you see it.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(22.))
+                .text_body(&style)
+                .child(
+                    smooth("trouble")
+                        .in_gap(px(22.))
+                        .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+                )
+                .child(self.mode(cx))
+                .child(self.themes(window, cx))
+                .child(self.year(cx))
+                .child(self.photo_on_home(cx)),
+            cx,
+        )
     }
 }

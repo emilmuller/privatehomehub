@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, RwLock},
     time::Duration,
 };
 
@@ -10,7 +10,7 @@ use hub_home::{Home, PrivateHome, RestorePoints};
 use hub_index::Audience;
 use hub_live::Listening;
 use hub_protocol::ai::{
-    AiEvent, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
+    AiEvent, AutonomySettings, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
     computer::{CommandState, LOOK_AROUND, RunningCommand, Surroundings},
 };
 use tokio::{
@@ -70,6 +70,8 @@ pub struct Account {
     pub something_happened: Notify,
     /// Held while it looks for something to do that nobody has asked for.
     pub looking_around: tokio::sync::Mutex<()>,
+    /// What this person has chosen, as it is in the books.
+    pub autonomy: RwLock<AutonomySettings>,
     events: broadcast::Sender<Event>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     drafts: Mutex<HashMap<Uuid, Draft>>,
@@ -80,8 +82,6 @@ pub struct Account {
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
-    /// Held while something finds its topic, so that the next thing somebody says can follow it there.
-    pub placing: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -112,6 +112,7 @@ impl Account {
             schedules_changed: Notify::new(),
             something_happened: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
+            autonomy: RwLock::default(),
             events: broadcast::channel(1024).0,
             workers: Mutex::default(),
             drafts: Mutex::default(),
@@ -119,7 +120,6 @@ impl Account {
             asked: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
-            placing: tokio::sync::Mutex::default(),
         });
         lock(&account.background).extend([
             tokio::spawn(timer::run(account.clone(), news)),
@@ -262,6 +262,9 @@ impl Account {
             chat.say(format!("**{title}**\n\n{text}").into());
             return Ok(());
         }
+        if matches!(self.works_for, WorksFor::Home) {
+            return self.tell_the_household(conversation, title, text, urgent).await;
+        }
         // People never see the conversation of a helper by itself.
         let conversation = match conversation {
             Some(id) => self.books.talk(id).await?.map(|talk| match talk.shown.kind {
@@ -272,6 +275,29 @@ impl Account {
         };
         let notification = self.books.notify(conversation, title, text, urgent, repeats).await?;
         self.emit(AiEvent::Notification { notification });
+        Ok(())
+    }
+
+    /// Tells those at home whom an idea is for. Its conversation is not in their books.
+    async fn tell_the_household(
+        &self,
+        conversation: Option<Uuid>,
+        title: &str,
+        text: &str,
+        urgent: bool,
+    ) -> sqlx::Result<()> {
+        let who: Option<Vec<Uuid>> = sqlx::query_scalar("select who from ideas where conversation_id = $1")
+            .bind(conversation)
+            .fetch_optional(&self.books.pool)
+            .await?;
+        let accounts = self.hub.post.accounts_of(&who.unwrap_or_default()).await.unwrap_or_else(|error| {
+            tracing::warn!("Nobody at home hears that “{title}”: {error:#}");
+            Vec::new()
+        });
+        for account in accounts {
+            let notification = account.books.notify(None, title, text, urgent, false).await?;
+            account.emit(AiEvent::Notification { notification });
+        }
         Ok(())
     }
 

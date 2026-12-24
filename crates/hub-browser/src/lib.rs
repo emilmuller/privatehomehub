@@ -11,6 +11,7 @@
 
 mod cdp;
 mod gate;
+mod keys;
 mod program;
 mod tab;
 mod view;
@@ -28,9 +29,10 @@ use uuid::Uuid;
 
 pub use gate::{Internet, Reach, is_this_computer};
 pub use hub_protocol::ai::page::{Step, Way};
+pub use keys::Held;
 use program::Program;
 pub use tab::{Seen, Tab};
-pub use view::{Held, Press, Sight, Size, View};
+pub use view::{Press, Sight, Size, View};
 
 /// Nobody comes back to a page after this, and a browser takes up a lot of memory.
 const IDLE: Duration = Duration::from_secs(10 * 60);

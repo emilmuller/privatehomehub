@@ -11,6 +11,7 @@ dirs.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
 hub-client.workspace = true
+hub-themes.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
 keepawake = "0.6.1"
@@ -22,6 +23,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_Shell"] }
 windows-registry.workspace = true
 
 [lints]

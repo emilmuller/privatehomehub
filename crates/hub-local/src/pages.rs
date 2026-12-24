@@ -161,7 +161,7 @@ impl Pages {
         let mut tab = tab.lock().await;
         tab.set_reach(self.reach(conversation, freedom));
         if let Some(device) = input.device {
-            tab.view().set_size(size(device));
+            tab.resize(size(device)).await.map_err(wrong)?;
         }
         if let Some(address) = &address {
             // What is shown should not have to wait for what is still loading.

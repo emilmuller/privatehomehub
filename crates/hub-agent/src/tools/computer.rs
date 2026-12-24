@@ -212,7 +212,7 @@ on_the_computer!(
     true,
     "Replaces lines of a file that you have read. Name them by their numbers, and repeat what the first and the last of \
      them say, so that nothing else can be hit by mistake. Put all changes to one file into one call. You get the \
-     changed places back with their new numbers.",
+     changed lines back with their new numbers. If one of the changes does not fit, the others are still made.",
     |input| format!("Editing {}", input.path),
     |work, input| {
         let changes = input.changes.iter().map(|change| match (change.from == change.to, change.text.is_empty()) {

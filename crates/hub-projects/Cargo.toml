@@ -1,0 +1,19 @@
+[package]
+name = "hub-projects"
+description = "What people work on for longer, with everything that belongs to it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hub-home.workspace = true
+hub-protocol.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

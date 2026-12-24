@@ -75,13 +75,14 @@ struct Candidate {
 
 impl Files {
     pub async fn home_choice(&self, viewer: &Viewer) -> Result<HomeChoice> {
-        let kept: Option<(Option<Uuid>, Option<Uuid>, String)> =
-            sqlx::query_as("select album, item, changes from home_photos where user_id = $1")
+        let kept: Option<(Option<Uuid>, Option<Uuid>, bool, String)> =
+            sqlx::query_as("select album, item, theme, changes from home_photos where user_id = $1")
                 .bind(viewer.user)
                 .fetch_optional(&self.0.pool)
                 .await?;
-        let Some((album, item, changes)) = kept else { return Ok(HomeChoice::default()) };
-        let shows = album.map(HomeShows::Album).or(item.map(HomeShows::Photo)).unwrap_or_default();
+        let Some((album, item, theme, changes)) = kept else { return Ok(HomeChoice::default()) };
+        let shows = album.map(HomeShows::Album).or(item.map(HomeShows::Photo)).or(theme.then_some(HomeShows::Theme));
+        let shows = shows.unwrap_or_default();
         let changes = match changes.as_str() {
             "every_time" => HomeChanges::EveryTime,
             "hourly" => HomeChanges::Hourly,
@@ -92,7 +93,7 @@ impl Files {
 
     pub async fn choose_for_home(&self, viewer: &Viewer, choice: HomeChoice) -> Result<()> {
         let (album, item) = match choice.shows {
-            HomeShows::Mix => (None, None),
+            HomeShows::Mix | HomeShows::Theme => (None, None),
             HomeShows::Album(album) => {
                 self.album_audience(viewer, album).await?;
                 (Some(album), None)
@@ -110,12 +111,14 @@ impl Files {
             HomeChanges::Daily => "daily",
         };
         sqlx::query(
-            "insert into home_photos (user_id, album, item, changes) values ($1, $2, $3, $4)
-             on conflict (user_id) do update set album = excluded.album, item = excluded.item, changes = excluded.changes",
+            "insert into home_photos (user_id, album, item, theme, changes) values ($1, $2, $3, $4, $5)
+             on conflict (user_id) do update set album = excluded.album, item = excluded.item, theme = excluded.theme,
+                 changes = excluded.changes",
         )
         .bind(viewer.user)
         .bind(album)
         .bind(item)
+        .bind(choice.shows == HomeShows::Theme)
         .bind(changes)
         .execute(&self.0.pool)
         .await?;
@@ -158,6 +161,7 @@ impl Files {
     pub async fn home_photos(&self, viewer: &Viewer, today: Date) -> Result<HomePhotos> {
         let choice = self.home_choice(viewer).await?;
         let mut photos = match choice.shows {
+            HomeShows::Theme => return Ok(HomePhotos { choice, photos: Vec::new() }),
             HomeShows::Mix => Vec::new(),
             shows => self.chosen_for_home(viewer, shows, today).await?,
         };
@@ -232,7 +236,7 @@ impl Files {
         today: Date,
     ) -> Result<Vec<Candidate>> {
         let (album, item) = match shows {
-            HomeShows::Mix => (None, None),
+            HomeShows::Mix | HomeShows::Theme => (None, None),
             HomeShows::Album(album) => (Some(album), None),
             HomeShows::Photo(item) => (None, Some(item)),
         };

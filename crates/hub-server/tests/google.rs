@@ -224,7 +224,7 @@ async fn signs_in_on_the_page_of_the_service() {
 
     // Who does not let the hub see the calendar is told so.
     google.lock().unwrap().unticked = true;
-    assert!(words(sign_in(&anna).await.unwrap_err()).contains("tick"));
+    assert!(words(sign_in(&anna).await.unwrap_err()).contains("keep the calendar permission selected"));
     google.lock().unwrap().unticked = false;
 
     let found = sign_in(&anna).await.unwrap();

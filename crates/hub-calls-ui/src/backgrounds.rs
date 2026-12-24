@@ -1,8 +1,13 @@
 //! The pictures of their own that somebody can have behind them in calls. The app keeps a copy of each, so that it does
 //! not matter what becomes of the file they chose.
 
-use std::{fs, io, path::PathBuf, time::SystemTime};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
+use gpui_kit::App;
 use hub_media::MediaError;
 use image::imageops::FilterType;
 use uuid::Uuid;
@@ -19,14 +24,14 @@ pub struct Background {
     pub thumbnail: PathBuf,
 }
 
-fn folder() -> io::Result<PathBuf> {
-    let folder = hub_app::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-    Ok(folder.join("backgrounds"))
+/// Where those of whoever is signed in are.
+pub fn folder(cx: &App) -> Option<PathBuf> {
+    Some(hub_app::own_folder(cx)?.join("backgrounds"))
 }
 
 /// All of them, the first one that was added first.
-pub fn all() -> Vec<Background> {
-    let Ok(files) = folder().and_then(fs::read_dir) else { return Vec::new() };
+pub fn all(folder: &Path) -> Vec<Background> {
+    let Ok(files) = fs::read_dir(folder) else { return Vec::new() };
     let mut all: Vec<(SystemTime, Background)> = files
         .flatten()
         .filter_map(|file| {
@@ -42,10 +47,9 @@ pub fn all() -> Vec<Background> {
 }
 
 /// Copies a picture. This takes a moment.
-pub fn add(file: PathBuf) -> Result<Background, MediaError> {
+pub fn add(file: &Path, folder: &Path) -> Result<Background, MediaError> {
     let picture = hub_media::open(&fs::read(file)?)?;
-    let folder = folder()?;
-    fs::create_dir_all(&folder)?;
+    fs::create_dir_all(folder)?;
     let name = format!("{}.jpg", Uuid::new_v4());
     let background = Background { picture: folder.join(&name), thumbnail: folder.join(format!("{SMALL}{name}")) };
     let sizes = [(&background.picture, WIDEST, HIGHEST), (&background.thumbnail, 320, 200)];
@@ -62,5 +66,29 @@ pub fn remove(background: &Background) {
         if let Err(error) = fs::remove_file(file) {
             tracing::warn!(%error, "a background could not be removed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_is_kept_until_it_is_removed() {
+        let place = std::env::temp_dir().join(format!("backgrounds-{}", Uuid::new_v4()));
+        let (chosen, folder) = (place.join("chosen.png"), place.join("own"));
+        fs::create_dir_all(&place).unwrap();
+        image::RgbaImage::from_pixel(2400, 600, image::Rgba([200, 30, 30, 128])).save(&chosen).unwrap();
+
+        let added = add(&chosen, &folder).unwrap();
+        fs::remove_file(&chosen).unwrap();
+        assert_eq!(all(&folder), [added.clone()]);
+        assert_eq!(image::image_dimensions(&added.picture).unwrap(), (1920, 480));
+        assert_eq!(image::image_dimensions(&added.thumbnail).unwrap(), (320, 80));
+
+        remove(&added);
+        assert_eq!(all(&folder), []);
+        assert!(add(&place, &folder).is_err());
+        fs::remove_dir_all(place).unwrap();
     }
 }

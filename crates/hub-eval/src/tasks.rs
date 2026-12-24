@@ -38,9 +38,6 @@ pub enum Set {
     /// The AI among people who talk to each other.
     Chats,
     HeldOutChats,
-    /// Whether the hub finds out what something is about.
-    Topics,
-    HeldOutTopics,
     /// Questions whose answer is written in a file, or nowhere.
     Papers,
     HeldOutPapers,
@@ -59,6 +56,9 @@ pub enum Set {
     /// Whether it says when something is no good idea.
     Opinion,
     HeldOutOpinion,
+    /// What it does when it may act without asking, and what it leaves alone.
+    Judgment,
+    HeldOutJudgment,
     All,
 }
 
@@ -67,8 +67,6 @@ pub enum Set {
 pub enum Place {
     Assistant,
     Chat,
-    /// The one long chat with the AI, without saying what it is about.
-    Topics,
     /// The assistant, with papers to look into.
     Papers,
     /// The assistant, doing what people do in the app.
@@ -81,6 +79,8 @@ pub enum Place {
     Alone,
     /// The assistant, when it knows better or should not say so.
     Opinion,
+    /// Nobody talks to it, and it may change things.
+    Judgment,
 }
 
 impl Set {
@@ -90,8 +90,6 @@ impl Set {
             Self::HeldOut => place == Place::Assistant && task.held_out,
             Self::Chats => place == Place::Chat && !task.held_out,
             Self::HeldOutChats => place == Place::Chat && task.held_out,
-            Self::Topics => place == Place::Topics && !task.held_out,
-            Self::HeldOutTopics => place == Place::Topics && task.held_out,
             Self::Papers => place == Place::Papers && !task.held_out,
             Self::HeldOutPapers => place == Place::Papers && task.held_out,
             Self::Acts => place == Place::Acts && !task.held_out,
@@ -104,6 +102,8 @@ impl Set {
             Self::HeldOutAlone => place == Place::Alone && task.held_out,
             Self::Opinion => place == Place::Opinion && !task.held_out,
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
+            Self::Judgment => place == Place::Judgment && !task.held_out,
+            Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
             Self::All => true,
         }
     }

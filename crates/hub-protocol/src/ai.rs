@@ -118,6 +118,8 @@ pub struct AiSettings {
     pub daily_tokens: Option<u64>,
     /// How many dollars the AI may cost in a month, for everybody together. No limit when empty.
     pub monthly_dollars: Option<u32>,
+    /// Changed on its own, and not together with the rest.
+    pub household: HouseholdAutonomy,
 }
 
 /// What the AI has cost since the beginning of the month.
@@ -238,24 +240,79 @@ pub enum ConversationKind {
     Idea,
 }
 
-/// How much the AI does for somebody that they have not asked for.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// How much the AI does that nobody has asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Initiative {
-    Never,
-    /// It suggests one thing a day at most, and nothing on most days.
+pub enum Autonomy {
+    /// Nothing.
+    OnlyWhenAsked,
+    /// It looks for things to help with, and changes nothing before someone says yes.
     #[default]
-    NowAndThen,
-    /// Whenever there is something, up to a few times a day.
-    Often,
+    Suggests,
+    /// It does what can be undone and says so. It asks before anything else.
+    HelpsOut,
+    /// The same, as often as there is something to do.
+    WorksFreely,
 }
 
-/// What the AI noticed by itself, and what came of it.
+/// What the AI can change without being asked, once it does more than suggest. All of it can be undone, apart from what
+/// it has said to someone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Area {
+    /// Events, lists and everything else that people keep track of.
+    Plans,
+    Files,
+    /// Drafts. It never sends one without being asked.
+    Mail,
+    /// To people at home.
+    Messages,
+    Devices,
+}
+
+impl Area {
+    /// In somebody's own things.
+    pub const OF_A_PERSON: [Self; 3] = [Self::Plans, Self::Files, Self::Mail];
+    /// In what everyone at home shares.
+    pub const OF_THE_HOUSEHOLD: [Self; 4] = [Self::Plans, Self::Files, Self::Messages, Self::Devices];
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutonomySettings {
+    pub level: Autonomy,
+    /// Where it asks first, whatever the level is.
+    #[serde(default)]
+    pub asks: Vec<Area>,
+}
+
+/// What the owner decides for everyone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HouseholdAutonomy {
+    /// For what everyone at home shares.
+    pub shared: AutonomySettings,
+    /// Nobody can choose more than this for their own things.
+    pub most: Autonomy,
+}
+
+impl Default for HouseholdAutonomy {
+    fn default() -> Self {
+        Self { shared: AutonomySettings::default(), most: Autonomy::WorksFreely }
+    }
+}
+
+/// What the AI noticed by itself, for this person and for the household, and what came of it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ideas {
-    pub initiative: Initiative,
+    /// For what only this person has.
+    pub autonomy: AutonomySettings,
+    pub household: HouseholdAutonomy,
     /// Whether it looks for something right now.
     pub is_looking: bool,
+    /// Whether they wanted most of what it suggested, so that it could do such things without asking.
+    #[serde(default)]
+    pub has_earned_more: bool,
+    #[serde(default)]
+    pub household_has_earned_more: bool,
     /// The newest first.
     pub ideas: Vec<Idea>,
 }
@@ -265,13 +322,48 @@ pub struct Idea {
     pub id: Uuid,
     /// Where it looked into it.
     pub conversation: Uuid,
+    /// Whether it is about what everyone at home shares, so that everyone sees it.
+    #[serde(default)]
+    pub is_shared: bool,
     /// What it noticed.
     pub lead: String,
-    /// None while it still looks into it, and when it was not worth anybody's time.
+    /// None while it still looks into it, and when it was not worth anyone's time.
     pub suggestion: Option<Suggestion>,
+    /// What it did without being asked.
+    #[serde(default)]
+    pub report: Option<Report>,
     /// None as long as it is open.
     pub outcome: Option<IdeaOutcome>,
     pub at: Timestamp,
+}
+
+/// What the AI says about something that it did without being asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub title: String,
+    pub text: String,
+    /// Every change it made, as steps such as `Creating an event`. The hub writes them down, and not the AI.
+    #[serde(default)]
+    pub did: Vec<String>,
+    /// Whether there is something to undo.
+    pub can_undo: bool,
+}
+
+/// What came of undoing something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undone {
+    /// How many changes had to stay, because someone has changed the same things since.
+    pub stayed: usize,
+}
+
+impl Undone {
+    pub fn in_words(&self) -> String {
+        match self.stayed {
+            0 => "Undone".into(),
+            1 => "Undone, except for 1 change that someone has edited since".into(),
+            stayed => format!("Undone, except for {stayed} changes that someone has edited since"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +387,9 @@ pub enum IdeaOutcome {
     Wanted,
     NotWanted,
     NoAnswer,
+    /// It did it without being asked.
+    Done,
+    Undone,
 }
 
 /// What came of asking the AI to look around now.
@@ -330,7 +425,10 @@ pub struct Conversation {
     pub problem: Option<String>,
     /// Set when it does not use the default model.
     pub model: Option<String>,
-    /// The computer whose files this conversation may work on.
+    /// The [project](crate::projects::Project) it belongs to.
+    #[serde(default)]
+    pub project: Option<Uuid>,
+    /// The folder of its project, if that has one for this person. The AI works there.
     pub computer: Option<Computer>,
     pub archived: bool,
     pub created_at: Timestamp,
@@ -375,12 +473,12 @@ pub enum Freedom {
     Everything,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NewConversation {
     pub title: Option<String>,
     pub model: Option<String>,
-    pub computer: Option<Computer>,
+    pub project: Option<Uuid>,
 }
 
 /// Fields that are missing stay as they are.
@@ -392,9 +490,9 @@ pub struct ConversationChange {
     /// An empty name goes back to the default model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// An empty folder ends the work on a computer.
+    /// Nil takes it out of its project.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub computer: Option<Computer>,
+    pub project: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }
@@ -428,12 +526,11 @@ pub struct Queued {
     pub content: Vec<Content>,
 }
 
-/// Where something went that was said without naming a conversation.
+/// A new conversation, and its first message on its way to the AI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Placed {
+pub struct Begun {
     pub conversation: Conversation,
-    /// Nothing when it was the answer to a question there.
-    pub queued: Option<Queued>,
+    pub queued: Queued,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -461,6 +558,14 @@ pub struct NewMessage {
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
+}
+
+/// A conversation that begins with a message, so that there is never one with nothing in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FirstWords {
+    #[serde(default)]
+    pub conversation: NewConversation,
+    pub message: NewMessage,
 }
 
 /// One step of a conversation. Entries never change.
@@ -913,6 +1018,9 @@ pub enum AiEvent {
     SchedulesChanged,
     IdeasChanged,
     SkillsChanged,
+    /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of
+    /// [`Changed`](crate::Changed).
+    ProjectsChanged,
     /// Only sent to the computer that should do it.
     ComputerCall {
         call: ComputerCall,

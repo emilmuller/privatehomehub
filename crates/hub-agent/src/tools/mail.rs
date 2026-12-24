@@ -5,6 +5,7 @@
 
 use hub_protocol::{
     Destination, File, Space,
+    ai::Area,
     mail::{
         Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Last, Mail,
         Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
@@ -22,6 +23,7 @@ use crate::{
     books::Talk,
     clock,
     deeds::{HubRequest, in_an_address},
+    unasked::Back,
 };
 
 /// How much of one mail the AI reads if it does not ask for all of it, and of a conversation, in characters.
@@ -484,6 +486,11 @@ impl Job for WriteMail {
                                  want something written to someone outside, then show them the text or, if they want \
                                  it sent, use send_mail.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Mail);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        input.draft.map(|_| "What was in a draft before cannot be undone".into())
+    }
 
     fn title(input: &Self::Input) -> String {
         match (&input.draft, input.to.first()) {
@@ -508,7 +515,11 @@ impl Job for WriteMail {
         };
         let draft: Draft = match input.draft {
             Some(id) => get(work, format!("/mail/drafts/{id}")).await?,
-            None => post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?,
+            None => {
+                let draft: Draft = post(work, "/mail/drafts", &NewDraft { mailbox, begins }).await?;
+                work.can_go_back(Back::Draft { id: draft.id }).await?;
+                draft
+            }
         };
         let known = draft.content;
         let content = DraftContent {
