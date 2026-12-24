@@ -5,10 +5,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use hub_ai::Model;
 use hub_home::{Home, PrivateHome, RestorePoints};
 use hub_live::Listening;
-use hub_protocol::ai::{AiChoice, AiEvent, Conversation, ConversationKind, Draft, Queued};
+use hub_protocol::ai::{AiEvent, Conversation, ConversationKind, Draft, Queued};
 use tokio::{
     sync::{Notify, broadcast, watch},
     task::JoinHandle,
@@ -19,7 +18,9 @@ use crate::{
     Shared,
     books::{Books, Letter},
     chat::Chat,
-    clock, search, tidy, timer, work,
+    clock, search,
+    standins::Candidate,
+    tidy, timer, work,
 };
 
 /// A database the AI may work in, and the way back when something goes wrong in it.
@@ -249,24 +250,32 @@ impl Account {
         Ok(())
     }
 
-    /// Takes the time zone a device says it is in. Windows only knows one for each group of countries, so somebody in Oslo
-    /// is in Berlin for it. The name matters, because the AI concludes from it where people are.
-    /// The model that works on this conversation, and what people may know about it.
-    pub async fn model(&self, talk: &Conversation) -> sqlx::Result<Option<(Model, AiChoice)>> {
-        let name = match &talk.model {
-            Some(name) => Some(name.clone()),
-            None => self.books.model().await?,
-        };
+    /// Who works on this conversation, the chosen model first.
+    pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
+        let name = self.chosen(talk).await?;
         let settings = &self.hub.settings;
-        // Nobody waits for it, and it reads a lot for a few sentences, so the small model does it.
-        if talk.kind == ConversationKind::Tidying
-            && let Some(tidier) = settings.tidier()
-        {
-            return Ok(Some(tidier));
-        }
-        Ok(settings.model(name.as_deref()).zip(settings.choice(name.as_deref())))
+        Ok(match talk.kind {
+            // Nobody waits for it, and it reads a lot for a few sentences.
+            ConversationKind::Tidying => settings.tidying_line(name.as_deref()),
+            _ => settings.line(name.as_deref()),
+        })
     }
 
+    /// Who does small jobs around this conversation, such as finding a title for it.
+    pub async fn small_line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
+        Ok(self.hub.settings.small_line(self.chosen(talk).await?.as_deref()))
+    }
+
+    /// The name of the model that somebody chose for this conversation, or for all of theirs.
+    async fn chosen(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+        match &talk.model {
+            Some(name) => Ok(Some(name.clone())),
+            None => self.books.model().await,
+        }
+    }
+
+    /// Takes the time zone a device says it is in. Windows only knows one for each group of countries, so somebody in Oslo
+    /// is in Berlin for it. The name matters, because the AI concludes from it where people are.
     pub async fn set_time_zone(&self, reported: &str) -> anyhow::Result<()> {
         let home = self.home.home.time_zone().await?;
         let zone = home.filter(|home| clock::shows_the_same(home, reported)).unwrap_or_else(|| reported.into());

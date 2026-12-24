@@ -28,7 +28,7 @@ use crate::{
     model::ModelInUse,
     motion::{quick, smooth},
     news::beginning,
-    setup::{Chosen, Setup},
+    setup::Setup,
     timeline::{Timeline, Wish},
     topics::{ABOUT_WIDTH, Finder},
     transcript::{Transcript, message},
@@ -514,13 +514,10 @@ impl Assistant {
         self.fresh.iter().chain(known).find(|one| one.read(cx).is_working()).cloned()
     }
 
-    pub(crate) fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let setup = cx.new(|cx| Setup::new(window, cx));
-        cx.subscribe(&setup, |this, _, chosen, cx| {
-            let was_ready = this.status.ready().is_some_and(|status| status.ready);
-            if matches!(chosen, Chosen::Done) || !was_ready {
-                this.setup = None;
-            }
+    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setup = cx.new(|cx| Setup::new(false, window, cx));
+        cx.subscribe(&setup, |this, _, _, cx| {
+            this.setup = None;
             this.load(cx);
             cx.notify();
         })

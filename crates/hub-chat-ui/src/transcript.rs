@@ -25,8 +25,8 @@ use hub_client::{
     Session,
     protocol::{
         ai::{
-            AiEvent, Answer, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationKind,
-            ConversationState, Made, NewConversation, NewMessage, Queued, WaitsFor,
+            Absence, AiEvent, Answer, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
+            ConversationKind, ConversationState, Instead, Made, NewConversation, NewMessage, Queued, WaitsFor,
         },
         screens::{Look, Touch},
     },
@@ -431,6 +431,37 @@ impl Transcript {
         let Some(id) = self.id else { return };
         let ai = Account::session(cx).ai();
         self.ask(async move { ai.go_on(id).await }, cx);
+    }
+
+    /// Lets another model go on, also with everything that is said here later.
+    fn go_on_with(&mut self, model: String, cx: &mut Context<Self>) {
+        let Some(id) = self.id else { return };
+        let ai = Account::session(cx).ai();
+        let change = ConversationChange { model: Some(model), ..ConversationChange::default() };
+        self.ask(
+            async move {
+                ai.change(id, &change).await?;
+                ai.go_on(id).await
+            },
+            cx,
+        );
+    }
+
+    /// Those who could go on instead, the ones that the owner lets step in first, and whether that would let something
+    /// leave the home that has stayed there so far.
+    fn others(&self, cx: &mut Context<Self>) -> (Vec<String>, bool) {
+        const MOST: usize = 2;
+        let listening = Assistant::listening(cx);
+        let Some(status) = listening.read(cx).status() else { return (Vec::new(), false) };
+        let chosen = self.conversation().and_then(|open| open.model.as_ref()).or(status.model.as_ref());
+        let named = |name: &String| status.models.iter().find(|one| one.name == *name);
+        let is_at_home = chosen.and_then(named).is_some_and(|one| one.at_home);
+        let mut others: Vec<_> = status.standins.iter().filter_map(named).collect();
+        others.extend(status.models.iter().filter(|one| !status.standins.contains(&one.name)));
+        others.retain(|one| Some(&one.name) != chosen);
+        others.truncate(MOST);
+        let leaves = is_at_home && others.iter().any(|one| !one.at_home);
+        (others.into_iter().map(|one| one.name.clone()).collect(), leaves)
     }
 
     fn take_back(&mut self, queued: Uuid, cx: &mut Context<Self>) {
@@ -1191,13 +1222,25 @@ impl Transcript {
         if !has_stopped {
             return aside(Icon::Clock, problem, cx).into_any_element();
         }
+        let (others, leaves) = self.others(cx);
+        let words = match leaves {
+            true => format!("{problem}. Whoever goes on gets to read what was said here, and it leaves your home."),
+            false => problem.to_string(),
+        };
+        let others = others.into_iter().enumerate().map(|(place, name)| {
+            Button::new(("other", place), format!("Let {name} answer"))
+                .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
+        });
         Notice::new(Tone::Caution, "The AI could not go on")
-            .text(problem)
+            .text(words)
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
                     .pt(px(8.))
-                    .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx)))),
+                    .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
+                    .children(others),
             )
             .into_any_element()
     }
@@ -1393,9 +1436,13 @@ fn in_short(made: &[Made]) -> Option<SharedString> {
         return None;
     }
     let place = if made.iter().all(|one| one.by.at_home) { " at home" } else { "" };
+    let who = match made.iter().rev().find_map(|one| Some((&one.by.name, one.instead.as_ref()?))) {
+        Some((standin, instead)) => format!("{standin}{place} stepped in for {}", instead.of),
+        None => format!("{}{place}", names.join(" and ")),
+    };
     let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
     let time = if seconds < 90 { format!("{seconds} s") } else { format!("{} min", (seconds + 30) / 60) };
-    let mut words = format!("{}{place} · {time}", names.join(" and "));
+    let mut words = format!("{who} · {time}");
     let dollars = made.iter().map(|one| one.dollars).sum::<f64>();
     if dollars > 0. {
         words.push_str(&format!(" · {}", price(dollars)));
@@ -1439,7 +1486,25 @@ fn in_full(made: &[Made]) -> Vec<SharedString> {
         )
         .into()
     };
-    all.into_iter().map(words).collect()
+    let why = made.iter().filter_map(|one| one.instead.as_ref()).map(why_absent);
+    let mut whys: Vec<SharedString> = Vec::new();
+    for why in why {
+        if !whys.contains(&why) {
+            whys.push(why);
+        }
+    }
+    whys.into_iter().chain(all.into_iter().map(words)).collect()
+}
+
+fn why_absent(Instead { of, why }: &Instead) -> SharedString {
+    match why {
+        Absence::Unreachable => format!("{of} did not answer."),
+        Absence::NoCredit => format!("The account that {of} belongs to had no credit left."),
+        Absence::KeyRefused => format!("The provider of {of} did not accept the hub's key."),
+        Absence::LimitReached => format!("This month's limit was used up, so {of} had to rest."),
+        Absence::Failed => format!("{of} could not go on with this conversation."),
+    }
+    .into()
 }
 
 /// A conversation to look at in a window of its own.

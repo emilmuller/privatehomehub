@@ -119,6 +119,7 @@ impl ModelArgs {
                     max_output: self.max_output,
                     effort,
                     web_search: self.web_search,
+                    price: None,
                 })
                 .collect(),
             small_model: self.small.is_some().then(|| "Small".into()),
@@ -138,6 +139,7 @@ impl ModelArgs {
                 max_output: 4000,
                 effort: Effort::Low,
                 web_search: false,
+                price: None,
             },
         })
     }

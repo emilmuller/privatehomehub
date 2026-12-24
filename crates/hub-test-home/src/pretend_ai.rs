@@ -11,6 +11,7 @@ use std::{
 use anyhow::Context;
 use axum::{
     Json, Router,
+    http::StatusCode,
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
@@ -32,6 +33,14 @@ fn address(hub: SocketAddr) -> SocketAddr {
 /// Of the model and of its provider.
 pub const NAME: &str = "Pretend";
 
+/// The provider that counts as one outside of the home.
+const ELSEWHERE: &str = "Pretend elsewhere";
+
+/// A model whose account is always empty, to see how others step in for it.
+const BROKE: &str = "pretend-broke";
+
+type Refusal = (StatusCode, Json<Value>);
+
 /// One answer of the model.
 #[derive(Default)]
 struct Say {
@@ -45,11 +54,15 @@ struct Say {
 /// Runs for as long as the test home does.
 pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(address(hub)).await.context("another test home runs already")?;
-    let app = Router::new()
-        .route("/v1/chat/completions", post(answer))
-        .route("/v1/models", get(async || Json(json!({ "data": [{ "id": "pretend" }, { "id": "pretend-quick" }] }))));
+    let app = Router::new().route("/v1/chat/completions", post(answer)).route("/v1/models", get(models));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
+}
+
+async fn models() -> Json<Value> {
+    let model = |id: &str| json!({ "id": id });
+    let models = ["pretend", "pretend-quick", BROKE].map(model);
+    Json(json!({ "data": models }))
 }
 
 /// Makes the hub use it.
@@ -70,17 +83,35 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
         max_output: 8_000,
         effort: Default::default(),
         web_search: false,
+        price: None,
     };
     // A real one from last time stays, because only the hub still knows its key.
     let mut settings = ai.settings().await?;
-    settings.providers.retain(|other| other.name != NAME);
-    settings.models.retain(|other| other.provider != NAME);
-    settings.providers.push(provider);
+    take_out(&mut settings);
+    // This address leads here as well, but no home would have it. So it counts as one outside.
+    let outside = AiProvider {
+        name: ELSEWHERE.into(),
+        address: provider.address.as_ref().map(|address| address.replace("127.0.0.1", "0.0.0.0")),
+        ..provider.clone()
+    };
+    settings.providers.extend([provider, outside]);
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
-    settings.models.splice(0..0, [model, quick]);
+    let broke =
+        AiModel { name: format!("{NAME}, broke"), provider: ELSEWHERE.into(), model: BROKE.into(), ..model.clone() };
+    settings.models.splice(0..0, [model, quick, broke]);
+    settings.standins = vec![format!("{NAME}, quick")];
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
+}
+
+/// Leaves only what is not pretended.
+pub fn take_out(settings: &mut AiSettings) {
+    settings.providers.retain(|provider| ![NAME, ELSEWHERE].contains(&provider.name.as_str()));
+    settings.models.retain(|model| ![NAME, ELSEWHERE].contains(&model.provider.as_str()));
+    let is_there = |name: &String| settings.models.iter().any(|model| model.name == *name);
+    settings.small_model = settings.small_model.take().filter(is_there);
+    settings.standins.retain(is_there);
 }
 
 /// Has a few conversations, so that there is something to look at.
@@ -153,7 +184,11 @@ impl Drop for Answer {
     }
 }
 
-async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn answer(Json(request): Json<Value>) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Refusal> {
+    if request["model"] == BROKE {
+        let error = json!({ "error": { "message": "Insufficient Balance", "code": "insufficient_quota" } });
+        return Err((StatusCode::PAYMENT_REQUIRED, Json(error)));
+    }
     let under_way = Answer::begin();
     let messages = request["messages"].as_array().map_or(&[][..], Vec::as_slice);
     let mut say = decide(messages);
@@ -189,7 +224,7 @@ async fn answer(Json(request): Json<Value>) -> Sse<impl Stream<Item = Result<Eve
         });
         yield Ok(Event::default().data(end.to_string()));
     };
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
 fn few_words(text: &str) -> Vec<String> {

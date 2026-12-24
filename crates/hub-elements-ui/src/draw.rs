@@ -209,7 +209,11 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 };
                 self.surface(drawing, path)
             }
-            Part::Event { .. } | Part::Agenda { .. } | Part::Photos { .. } | Part::Files { .. } | Part::Devices { .. } => {
+            Part::Event { .. }
+            | Part::Agenda { .. }
+            | Part::Photos { .. }
+            | Part::Files { .. }
+            | Part::Devices { .. } => {
                 match self.page.own(path, part, self.window, self.cx) {
                     // Photos are enough by themselves, and devices bring their own paper. Everything else needs some.
                     Some(view) if self.on_card || matches!(part, Part::Photos { .. } | Part::Devices { .. }) => {
