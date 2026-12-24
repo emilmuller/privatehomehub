@@ -171,7 +171,7 @@ fn clouds(in: Corner) -> @location(0) vec4f {
     }
     // A closed cover reaches down to the horizon.
     let reaches = lost * smoothstep(18.0, 32.0, near);
-    color += through * reaches * (shine * 0.75 + mix(ground, zenith, 0.35) * 0.45);
+    color += through * reaches * (shine * 0.42 + mix(ground, zenith, 0.35) * 0.40);
     through *= 1.0 - reaches;
     // Far away everything takes the colour of the air.
     let away = deep / max(weight, 1e-4);

@@ -160,7 +160,8 @@ fn much(millimetres: f32) -> f32 {
 /// How far the eye opens. The light of the evening is a thousand times weaker than that of noon, and still nobody needs
 /// a lamp.
 fn eye(height: f32) -> f32 {
-    const OPEN: [(f32, f32); 7] = [(-18., 40.), (-12., 34.), (-6., 8.), (-2., 3.0), (2., 1.25), (10., 0.88), (30., 0.72)];
+    const OPEN: [(f32, f32); 7] =
+        [(-18., 40.), (-12., 34.), (-6., 8.), (-2., 3.0), (2., 1.25), (10., 0.88), (30., 0.72)];
     let at = OPEN.partition_point(|&(h, _)| h < height);
     match (at.checked_sub(1).map(|before| OPEN[before]), OPEN.get(at)) {
         (Some((from, a)), Some(&(to, b))) => a * (b / a).powf((height - from) / (to - from)),

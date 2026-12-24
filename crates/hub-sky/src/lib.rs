@@ -85,8 +85,8 @@ impl Sky {
             });
             let clouds = scope.spawn(|| painter(&shader!("clouds.wgsl"), "clouds"));
             let behind = scope.spawn(|| painter(&shader!("behind.wgsl"), "behind"));
-            let stars = scope
-                .spawn(|| gpu.painter(&shader!("stars.wgsl"), ["star", "speck"], LIGHT, Some(hub_earth::STARS)));
+            let stars =
+                scope.spawn(|| gpu.painter(&shader!("stars.wgsl"), ["star", "speck"], LIGHT, Some(hub_earth::STARS)));
             let finish = scope.spawn(|| gpu.painter(&shader!("finish.wgsl"), ["corner", "finish"], COLOUR, None));
             (air.join(), clouds.join(), behind.join(), stars.join(), finish.join())
         });
@@ -172,10 +172,7 @@ impl Sky {
                     ],
                 ),
             ],
-            &[(
-                &self.finish,
-                &[view.clone(), seen(&canvas.behind), seen(now), edge, seen(&self.block), around],
-            )],
+            &[(&self.finish, &[view.clone(), seen(&canvas.behind), seen(now), edge, seen(&self.block), around])],
         );
         canvas.clouds.swap(0, 1);
         canvas.last = Some(*shot);
