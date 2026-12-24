@@ -56,12 +56,12 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                     .gap(px(8.))
                     .pt(px(96.))
                     .child(Icon::Calendar.size(px(40.)).text_color(style.colors.text_tertiary))
-                    .child(div().text_subtitle(&style).child("Nothing planned"))
+                    .child(div().text_subtitle(&style).child("No events"))
                     .child(
                         div()
                             .text_body(&style)
                             .text_color(style.colors.text_secondary)
-                            .child("Six quiet weeks. Enjoy it, or type something at the top."),
+                            .child("No events in the next six weeks. Type at the top to add one."),
                     ),
             )
         })
@@ -144,7 +144,7 @@ fn row(
         if last > day {
             format!("until {}", last.strftime("%-d %b"))
         } else if done(occurrence).is_some() {
-            "To do".into()
+            "Task".into()
         } else {
             "All day".into()
         }

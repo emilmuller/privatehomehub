@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+use hub_index::Ahead;
 use hub_notice::{Answer as Noticed, Asked, Lookout, Reaction};
 use hub_protocol::{
     ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, Initiative, NOT_NOW, Suggestion},
@@ -28,8 +29,8 @@ use uuid::Uuid;
 use crate::{
     Agents, Inner,
     account::{Account, WorksFor},
-    books::{Books, NewLetter, Origin, from_word, word},
-    chat, clock, pages, timer,
+    books::{Body, Books, Entry, NewLetter, Origin, from_word, word},
+    chat, clock, knowledge, timer,
     tools::{self, SUGGEST, SuggestInput},
 };
 
@@ -42,7 +43,9 @@ const DAY: std::ops::Range<i8> = 7..21;
 /// Suggestions that wait for an answer. Another one would only push them away.
 const MOST_OPEN: usize = 3;
 
-const DAYS_AHEAD: i32 = 28;
+/// How many days ahead it sees everything, and how many the few things that need a long time to get ready.
+const SOON: i32 = 28;
+const LATER: i32 = 200;
 
 /// How long a suggestion stays when nothing says until when it makes sense.
 const STAYS: SignedDuration = SignedDuration::from_hours(3 * 24);
@@ -54,8 +57,12 @@ const PAUSES: [i64; 6] = [0, 0, 2, 4, 7, 14];
 const MOST_NEWS: i64 = 80;
 const LONGEST_NEWS: usize = 300;
 
+/// What this may cost a person's hub, as a part of the limit of the owner. The rest is for what people ask for.
+const SHARE: f64 = 0.2;
+
 const LONGEST_KNOWN: usize = 6000;
 const LONGEST_AGENDA: usize = 8000;
+const LONGEST_LATER: usize = 4000;
 
 const IS_THERE_SOMETHING: &str = "\
 You work for a person whose home runs a hub with an assistant. The assistant can look things up on the web and in \
@@ -81,17 +88,30 @@ holidays and what she needs to bring.";
 /// Belongs to the instructions of a conversation that began with something it noticed.
 pub const NOBODY_ASKED: &str = "\
 # Nobody has asked for this
-You noticed what stands in the first message by yourself. Look into it now. First check that it is true and that nobody \
-has taken care of it: in the data, the calendar, the chats and your memory. Then find out what is needed and prepare as \
-much as you can. You can read everything, but change nothing and write to nobody.
+You noticed what stands in the first message at a glance, so take it as a hint and not as a plan. Look into it now. First \
+check that it is true and that nobody has taken care of it: in the data, the calendar, the chats and your memory. Then \
+find out what is needed and prepare as much as you can. You can read everything, but change nothing and write to nobody. A few pages on the web are enough.
+
+Decide what you would do in {person}'s place, knowing all of that: the soonest and simplest way, unless something you \
+found speaks for waiting. Look at your advice once more before you give it. A price that goes up, a day on which something \
+is closed or a deadline that is nearer than it seems changes what is best.
 
 If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. If it is \
 not, because it is settled, uncertain or trivial, finish with one short sentence about why. Nobody hears of it then, and \
 that is fine.";
 
-const THEY_WANT_IT: &str = "\
+const THEY_WANT_IT: &str = "They want it.";
+
+const GO_ON: &str = "\
 They want it. You can do everything now that you can do in other conversations. Do exactly what you suggested, \
 completely, then tell them with notify what there is now.";
+
+/// So many times it may look something up on the web for one idea. A page costs as much as a long answer.
+const MOST_LOOKUPS: usize = 6;
+
+pub const ENOUGH: &str = "\
+Nobody has asked for this, so that was enough looking up. Finish with what you know. What is still uncertain, say so or \
+leave it out.";
 
 const THEY_WROTE: &str = "\
 They did not press the button but wrote something. You can do everything now that you can do in other conversations.";
@@ -123,6 +143,8 @@ struct Moment {
     zone: TimeZone,
     looked_at: Option<Timestamp>,
     has_news: bool,
+    /// Whether it has used up its share of what the AI may cost.
+    is_spent: bool,
     /// The newest first.
     earlier: Vec<Earlier>,
 }
@@ -136,8 +158,8 @@ struct Earlier {
 impl Moment {
     async fn now(account: &Account) -> anyhow::Result<Self> {
         let pool = &account.books.pool;
-        let (initiative, looked_at, zone, has_news): (String, Option<SqlTimestamp>, String, bool) = sqlx::query_as(
-            "select initiative, looked_at, time_zone,
+        let (initiative, looked_at, has_news): (String, Option<SqlTimestamp>, bool) = sqlx::query_as(
+            "select initiative, looked_at,
                  exists (select from happenings where looked_at is null or at > looked_at)
              from settings",
         )
@@ -147,6 +169,14 @@ impl Moment {
             sqlx::query_as("select created_at, title <> '', outcome from ideas order by created_at desc limit 40")
                 .fetch_all(pool)
                 .await?;
+        let spent: f64 = sqlx::query_scalar(
+            "select coalesce(sum((e.body->'made'->>'dollars')::float8), 0)
+             from ideas i join entries e on e.conversation_id = i.conversation_id and e.kind = 'ai'
+             where e.created_at > now() - interval '30 days' and e.created_at <= coalesce(i.ended_at, now())",
+        )
+        .fetch_one(pool)
+        .await?;
+        let limit = account.hub.settings.monthly_limit();
         let earlier = earlier.into_iter().map(|(at, was_suggested, outcome)| Earlier {
             at: at.to_jiff(),
             was_suggested,
@@ -155,9 +185,10 @@ impl Moment {
         Ok(Self {
             initiative: from_word(&initiative).unwrap_or_default(),
             now: Timestamp::now(),
-            zone: clock::zone(&zone),
+            zone: clock::zone(&account.time_zone().await?),
             looked_at: looked_at.map(|at| at.to_jiff()),
             has_news,
+            is_spent: limit.is_some_and(|limit| spent > SHARE * f64::from(limit)),
             earlier: earlier.collect(),
         })
     }
@@ -174,7 +205,8 @@ impl Moment {
         let is_today = |earlier: &&Earlier| day(earlier.at) == today;
         let suggested = || self.earlier.iter().filter(|earlier| earlier.was_suggested);
         let is_busy = self.earlier.iter().any(|earlier| earlier.outcome.is_none() && !earlier.was_suggested);
-        let is_enough = self.earlier.iter().filter(is_today).count() >= looks_into
+        let is_enough = self.is_spent
+            || self.earlier.iter().filter(is_today).count() >= looks_into
             || suggested().filter(is_today).count() >= suggests
             || suggested().filter(|earlier| earlier.outcome.is_none()).count() >= MOST_OPEN;
         if !DAY.contains(&self.zone.to_datetime(self.now).hour()) || is_busy || is_enough {
@@ -230,7 +262,7 @@ fn lead(answer: &str) -> Option<&str> {
 async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let WorksFor::Person { user, person } = account.works_for else { anyhow::bail!("Only for people") };
     let pool = &account.books.pool;
-    let zone = clock::zone(&account.books.time_zone().await?);
+    let zone = clock::zone(&account.time_zone().await?);
     let today = zone.to_datetime(now).date();
     let name = account.home.home.person(person).await?.map(|person| person.name).unwrap_or_default();
 
@@ -246,8 +278,19 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
         format!("- {}: {}\n", clock::written(at.to_jiff(), &zone), tools::cut(text, LONGEST_NEWS).replace('\n', "\n  "))
     });
 
-    let until = today.checked_add(DAYS_AHEAD.days())?;
-    let agenda = tools::coming_up(account, today, until).await.unwrap_or_else(|problem| problem.0);
+    let (soon, later) = (today.checked_add(SOON.days())?, today.checked_add(LATER.days())?);
+    let agenda = tools::coming_up(account, today, soon, later).await;
+    let [agenda, after] = agenda.unwrap_or_else(|problem| [problem.0, String::new()]);
+    let mut dates = Vec::new();
+    for home in [&account.home.home, &account.private.home] {
+        // What is in the calendar is known already.
+        dates.extend(hub_index::ahead(home, (today, later), &zone, &["events"]).await?);
+    }
+    dates.sort_by_key(|date| date.on);
+    let dates = dates.iter().map(|Ahead { on, what, thing }| {
+        let more = tools::first_words(&thing.parts.iter().map(|part| part.text.as_str()).collect::<String>(), 200);
+        format!("- {on} {what}: “{}” ({}). {more}\n", thing.title, thing.kind)
+    });
 
     let asked = Asked { user, person, now, zone: zone.clone(), clock_24: true };
     let noticed = account.hub.notices.of(&asked).await.unwrap_or_else(|error| {
@@ -261,16 +304,7 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let planned =
         planned.map(|schedule| format!("- {}: {}\n", schedule.title, tools::first_words(&schedule.instructions, 160)));
 
-    let pages = pages::list(account).await?;
-    let known = pages::seen(&pages, true, false);
-    let mut known: Vec<_> = known
-        .iter()
-        .filter(|page| page.always && page.name != pages::CHARACTER)
-        .map(|page| page.text.clone())
-        .collect();
-    let memories: Vec<String> =
-        sqlx::query_scalar("select text from memories order by created_at desc limit 100").fetch_all(pool).await?;
-    known.extend(memories.iter().map(|text| format!("- {text}")));
+    let known = knowledge::always_known(account).await?;
 
     let earlier: Vec<(SqlTimestamp, String, String, Option<String>)> =
         sqlx::query_as("select created_at, lead, title, outcome from ideas order by created_at desc limit 25")
@@ -298,6 +332,8 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     };
     section("What is new", news.collect());
     section("What is on in the next four weeks", tools::cut(&agenda, LONGEST_AGENDA));
+    section("What is on in the months after that", tools::cut(&after, LONGEST_LATER));
+    section("Dates in what they keep track of", tools::cut(&dates.collect::<String>(), LONGEST_LATER));
     section("What the hub tells them already", noticed.collect());
     section("What is planned already", planned.collect());
     section("What you know about them", tools::cut(&known.join("\n"), LONGEST_KNOWN));
@@ -331,7 +367,7 @@ async fn begin(account: &Arc<Account>, lead: &str) -> anyhow::Result<()> {
 /// The AI has prepared something and waits for a yes.
 pub async fn suggested(account: &Account, talk: Uuid, input: &Value) -> anyhow::Result<()> {
     let suggestion: SuggestInput = serde_json::from_value(input.clone())?;
-    let zone = clock::zone(&account.books.time_zone().await?);
+    let zone = clock::zone(&account.time_zone().await?);
     let now = Timestamp::now();
     let end_of_day =
         |day: jiff::civil::Date| day.at(23, 59, 0, 0).to_zoned_datetime(zone.clone()).ok().map(|end| end.timestamp());
@@ -389,6 +425,36 @@ pub async fn answered(account: &Account, talk: Uuid, answer: Option<&Answer>) ->
     let letter = NewLetter { notice: false, ..NewLetter::notice(Origin::Person, said.to_owned(), true) };
     Books::post(&mut *account.books.pool.acquire().await?, talk, &letter).await?;
     Ok(if wants_it { THEY_WANT_IT } else { THEY_WROTE })
+}
+
+/// Whether this is what came back when somebody pressed the button.
+pub fn is_wanted(output: &str) -> bool {
+    output == THEY_WANT_IT
+}
+
+/// What the AI has to know when somebody wants what it suggested.
+pub fn plan(path: &[Entry], input: &Value) -> String {
+    let lead = path.iter().find_map(|entry| match &entry.body {
+        Body::Notice { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    let part = |name: &str| input[name].as_str().unwrap_or_default();
+    format!(
+        "You looked into something by yourself: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
+         when they say yes:\n{}\n\n{GO_ON}",
+        lead.unwrap_or_default(),
+        part("title"),
+        part("text"),
+        part("button"),
+        part("plan")
+    )
+}
+
+/// Whether it has looked up enough on the web for something that nobody has asked for.
+pub fn has_seen_enough(path: &[Entry], tool: &str) -> bool {
+    let is_web = |name: &str| name.contains("web") || name.starts_with("browser_");
+    let lookups = path.iter().filter(|entry| matches!(&entry.body, Body::Result { name, .. } if is_web(name)));
+    is_web(tool) && lookups.count() >= MOST_LOOKUPS
 }
 
 /// The AI has stopped working on it. Without a suggestion, there was nothing worth telling.
@@ -598,6 +664,7 @@ mod tests {
             zone: TimeZone::UTC,
             looked_at: Some(at("2026-12-23T18:00Z")),
             has_news: true,
+            is_spent: false,
             earlier: vec![],
         }
     }
@@ -620,6 +687,9 @@ mod tests {
         assert!(!later.is_right(), "it has just looked");
         later.initiative = Initiative::Often;
         assert!(later.is_right());
+        later.is_spent = true;
+        assert!(!later.is_right(), "the rest is for what people ask for");
+        later.is_spent = false;
         later.initiative = Initiative::Never;
         assert!(!later.is_right());
     }

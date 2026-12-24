@@ -57,17 +57,18 @@ impl Job for UseHub {
             Effect::Final => true,
         };
         Ok(asks.then(|| Request {
-            key: format!("hub:{}", deed.name),
+            keys: vec![format!("hub:{}", deed.name)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: details(deed, &input.input),
             can_always: deed.effect != Effect::Final,
+            always: None,
         }))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let deed = deed(&input)?;
         let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
-        let zone = work.account.books.time_zone().await?;
+        let zone = work.account.time_zone().await?;
         let request = deed.request(input.input, &zone).map_err(Failure)?;
         let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
         let (status, answer) = hands.ask(*user, request).await?;

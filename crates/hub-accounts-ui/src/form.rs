@@ -107,7 +107,7 @@ impl<P: Purpose> SignInForm<P> {
         };
         let name = field("you@example.com", window, cx);
         name.update(cx, |state, cx| state.set_value(username.to_owned(), window, cx));
-        let password = field("Paste or type it", window, cx);
+        let password = field("Paste it here", window, cx);
         let places = P::PLACES.iter().map(|place| field(place.example, window, cx)).collect();
         let (code, secret) = (field("Client ID", window, cx), field("Client secret", window, cx));
         for hidden in [&password, &secret] {
@@ -211,7 +211,7 @@ impl<P: Purpose> SignInForm<P> {
             password: self.password.read(cx).value().to_string(),
         };
         if account.username.is_empty() || account.password.is_empty() {
-            self.trouble = Some("It needs your name there and a password.".into());
+            self.trouble = Some("Enter your username and password.".into());
             cx.notify();
             return;
         }
@@ -244,7 +244,7 @@ impl<P: Purpose> SignInForm<P> {
             let done = |this: &mut Self, opened: Option<P::Opened>, window: &mut Window, cx: &mut Context<Self>| {
                 match opened {
                     Some(opened) => cx.emit(Went::Opened(opened)),
-                    None => this.trouble = Some("Nobody signed in. Please try again.".into()),
+                    None => this.trouble = Some("The sign-in wasn't completed. Try again.".into()),
                 }
                 // They are still in the browser.
                 window.activate_window();
@@ -291,36 +291,33 @@ impl<P: Purpose> SignInForm<P> {
                     .children(places.collect::<Vec<_>>())
                     .child(Field::new(&self.username, P::NAME).icon(Icon::Person))
                     .child(Field::new(&self.password, "Password").icon(Icon::Key).password())
-                    .children(self.setup_button(format!("Let everyone here sign in on the page of {}", service.name), cx))
+                    .children(self.setup_button(format!("Let everyone at home sign in to {}", service.name), cx))
             }
             SignIn::Page { .. } if self.is_unknown() => {
                 let name = &service.name;
                 let words = format!(
-                    "{name} only lets programs in that it knows, and it does not know your hub yet. Whoever runs your \
-                     hub can change that here, once for everybody."
+                    "{name} requires your hub to be registered first. The hub's owner can do this here, once for \
+                     everyone."
                 );
                 form.child(service_head(service, title, P::ON_PAGE, cx)).child(help(words, vec![], None, cx))
             }
             SignIn::Page { about } => {
                 let name = &service.name;
-                let words = format!(
-                    "{name} only lets people sign in on its own page, so that one opens in your browser. Your hub never \
-                     sees the password."
-                );
+                let words = format!("You'll sign in to {name} in your browser. Your hub never sees your password.");
                 let steps = about.iter().cloned().collect();
                 let is_waiting = self.busy.is_some();
                 form.child(service_head(service, title, P::ON_PAGE, cx))
                     .child(help(words, steps, None, cx))
-                    .children(self.setup_button("Change the codes of your hub".into(), cx).filter(|_| !is_waiting))
+                    .children(self.setup_button("Edit client ID and secret".into(), cx).filter(|_| !is_waiting))
                     .when(is_waiting, |this| {
-                        let words = format!("Sign in on the page of {name}. This goes on by itself when you are done.");
+                        let words = format!("Finish signing in on the {name} page. The app continues automatically.");
                         this.child(div().text_body(&cx.style()).child(words))
                     })
             }
             SignIn::OnlyLink { about, link } => {
                 form.child(service_head(service, title, "", cx)).child(help(about.clone(), vec![], link.clone(), cx))
             }
-            SignIn::Unknown => form.child(help("Update this app to use this service.".into(), vec![], None, cx)),
+            SignIn::Unknown => form.child(help("Update the app to use this service.".into(), vec![], None, cx)),
         }
         .into_any_element()
     }
@@ -339,13 +336,13 @@ impl<P: Purpose> SignInForm<P> {
 
     fn setup_form(&self, cx: &App) -> AnyElement {
         let service = &self.service;
-        let title = format!("Make your hub known to {}", service.name);
+        let title = format!("Register your hub with {}", service.name);
         let help = service.setup.clone().map(|setup| help(setup.about, setup.steps, Some(setup.link), cx));
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(service_head(service, title, "Once, for everybody at home.", cx))
+            .child(service_head(service, title, "You only need to do this once for your home.", cx))
             .children(help)
             .child(Field::new(&self.code, "Client ID").icon(Icon::Person))
             .child(Field::new(&self.secret, "Client secret").icon(Icon::Key).password())
@@ -358,7 +355,7 @@ impl<P: Purpose> SignInForm<P> {
             _ if self.sets_up => Some("Save".to_owned()),
             SignIn::Password { .. } => Some("Sign in".into()),
             SignIn::Page { .. } if self.is_unknown() => None,
-            SignIn::Page { .. } if is_waiting => Some("Waiting for you".into()),
+            SignIn::Page { .. } if is_waiting => Some("Waiting for sign-in…".into()),
             SignIn::Page { .. } => Some(format!("Open {}", self.service.name)),
             _ => None,
         };

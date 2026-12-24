@@ -109,6 +109,10 @@ impl World {
         emil.set_location(&Location { address, latitude: 59.9111, longitude: 10.7503, country }).await?;
         let anna = invite(&emil, "anna", "Anna Müller").await?;
         emil.ai().change_settings(&models.settings).await?;
+        // Like their apps do when they start. From then on the AI hears of what happens for them.
+        for who in [&emil, &anna] {
+            who.ai().conversations().await?;
+        }
 
         let web = Arc::<Mutex<Web>>::default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -212,6 +216,12 @@ impl World {
         }
     }
 
+    /// Lets whoever judges know what the AI did in a conversation that it began by itself.
+    pub async fn look_at(&mut self, chat: Uuid) -> anyhow::Result<()> {
+        self.did = actions(&self.emil.ai().conversation(chat).await?);
+        Ok(())
+    }
+
     /// The pieces of the last answer, as people see them.
     async fn pieces(&self, details: &ConversationDetails) -> anyhow::Result<String> {
         let mut shown = String::new();
@@ -284,7 +294,11 @@ impl World {
         for part in parts {
             length += part.split_once(')').map_or(part, |(_, text)| text).chars().count();
         }
-        self.check_saw("answers, and briefly", (1..=longest).contains(&length), format!("{length} characters"));
+        self.check_saw(
+            "answers, and briefly",
+            (1..=longest).contains(&length),
+            format!("{length} characters: {answer}"),
+        );
     }
 
     /// The home database, as the AI sees it.

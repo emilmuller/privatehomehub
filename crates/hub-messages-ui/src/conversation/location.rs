@@ -102,11 +102,11 @@ impl Conversation {
                 .into_any_element()
         };
         if sharing.is_over(now.timestamp()) {
-            return short(Icon::Named("place"), "It has ended".into());
+            return short(Icon::Named("place"), "Live location ended".into());
         }
         if !sharing.can_see {
             let who = first_name(&message.name).to_owned();
-            return short(Icon::Lock, format!("Began before you came. Only {who} can let you see it.").into());
+            return short(Icon::Lock, format!("Shared before you joined. Ask {who} to share it with you.").into());
         }
 
         let (position, lost) = {
@@ -115,7 +115,7 @@ impl Conversation {
         };
         let somebody = Somebody::new(message, sharing, position);
         let more = match (lost, position) {
-            (Some(_), None) => "This computer does not know where it is".into(),
+            (Some(_), None) => "Location not available".into(),
             _ => somebody.words(cx),
         };
         let map = match self.maps.get(&sharing.id) {
@@ -158,17 +158,17 @@ impl Conversation {
                 .line_height(px(17.))
                 .text_color(quiet)
                 .child(Light::new(("location-light", number(sharing.id)), px(11.)))
-                .child(format!("{} knows it too", HomeAssistant::begins(cx)))
+                .child(format!("Also shared with {}", HomeAssistant::begins(cx)))
         });
         let mine = message.is_mine.then(|| self.steer(sharing, cx));
         let trouble = lost.map(|lost| {
             let (words, can_allow) = match lost {
-                Problem::NotAllowed => ("Windows does not let apps know where this computer is.", true),
-                Problem::Unknown => ("Windows cannot find out where this computer is right now.", true),
-                Problem::NotHere => ("The app cannot find out where this computer is on this system yet.", false),
+                Problem::NotAllowed => ("Location access is turned off in Windows.", true),
+                Problem::Unknown => ("Windows can't find your location right now.", true),
+                Problem::NotHere => ("Location sharing isn't supported on this system yet.", false),
             };
             div().text_size(px(12.5)).line_height(px(18.)).text_color(ink).child(words).when(can_allow, |this| {
-                this.child(Link::new(("allow", number(sharing.id)), "Open the settings of Windows", |_, _, cx| {
+                this.child(Link::new(("allow", number(sharing.id)), "Open Windows settings", |_, _, cx| {
                     cx.open_url(hub_position::SETTINGS);
                 }))
             })
@@ -233,14 +233,14 @@ impl Conversation {
         }));
 
         let ai = match (sharing.with_ai, HomeAssistant::called(cx)) {
-            (true, ai) => format!("Do not tell {ai} any more"),
-            (false, ai) => format!("Tell {ai} too"),
+            (true, ai) => format!("Stop sharing with {ai}"),
+            (false, ai) => format!("Share with {ai}"),
         };
         let mut options = vec![Picked::from(ai).icon(Icon::Named("assistant"))];
         let late: Vec<(Address, String)> =
             self.chat.as_ref().filter(|_| sharing.is_from_here).map_or_else(Vec::new, |chat| late(chat, sharing));
         for (_, name) in &late {
-            options.push(Picked::from(format!("Let {name} see it too")).icon(Icon::PersonAdd));
+            options.push(Picked::from(format!("Share with {name}")).icon(Icon::PersonAdd));
         }
         let (chats, sharing) = (self.chats.clone(), sharing.clone());
         let more = menu(

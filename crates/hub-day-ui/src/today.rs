@@ -41,7 +41,6 @@ pub struct Today {
     trouble: Option<(String, SharedString)>,
     asked: u64,
     answered: u64,
-    soon: Option<Task<()>>,
     _clock: Task<()>,
 }
 
@@ -61,16 +60,13 @@ impl Today {
             |session| async move { session.forecast(None).await },
         );
         // Every part of the hub can notice something, so nobody can say what it depends on.
-        on_any_change(cx, |this, cx| {
-            if this.soon.is_none() {
-                this.soon = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(SOON).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.soon = None;
-                        this.load(cx);
-                    });
-                }));
-            }
+        on_any_change(cx, |_, cx| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SOON).await;
+                if let Ok(load) = this.update(cx, |this, cx| this.load(cx)) {
+                    load.await;
+                }
+            })
         });
         let clock = cx.spawn(async move |this, cx| {
             let mut ticks = 0;
@@ -79,7 +75,7 @@ impl Today {
                 ticks += 1;
                 let there = this.update(cx, |this, cx| {
                     if ticks % LOOK_AGAIN == 0 {
-                        this.load(cx);
+                        this.load(cx).detach();
                     }
                     cx.notify();
                 });
@@ -100,14 +96,13 @@ impl Today {
             trouble: None,
             asked: 0,
             answered: 0,
-            soon: None,
             _clock: clock,
         };
-        today.load(cx);
+        today.load(cx).detach();
         today
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut Context<Self>) -> Task<()> {
         self.asked += 1;
         let number = self.asked;
         let session = Account::session(cx);
@@ -118,7 +113,6 @@ impl Today {
             let Ok(day) = answer.await else { return };
             let _ = this.update(cx, |this, cx| this.take(number, day, cx));
         })
-        .detach();
     }
 
     fn take(&mut self, number: u64, day: Day, cx: &mut Context<Self>) {
@@ -255,7 +249,7 @@ impl Today {
             let id = id.clone();
             move |session: hub_client::Session| async move { session.bring_back_notice(&id).await }
         };
-        self.put_away(id, "That is off your list", back, call, cx);
+        self.put_away(id, "Dismissed", back, call, cx);
     }
 
     /// The same for everything of its kind, from now on.
@@ -269,7 +263,7 @@ impl Today {
         let session = Account::session(cx);
         let call = online(cx, async move { session.want_notices(&no).await });
         let back = move |session: hub_client::Session| async move { session.want_notices(&yes).await };
-        self.put_away(notice.id.clone(), "You won't hear of such things any more", back, call, cx);
+        self.put_away(notice.id.clone(), "You won't be notified about this again", back, call, cx);
     }
 
     fn put_away<F>(
@@ -304,7 +298,7 @@ impl Today {
     }
 
     fn is_known(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.load(cx);
+        self.load(cx).detach();
         if let Some(known_from) = self.settled.get_mut(id) {
             *known_from = Some(self.asked);
         }

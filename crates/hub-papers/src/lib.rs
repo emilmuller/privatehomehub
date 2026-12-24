@@ -169,6 +169,8 @@ impl Papers {
         if size > LARGEST {
             return Err(PapersError::Invalid("These files are too large to be read".into()));
         }
+        // What is in a letter is what somebody else says.
+        self.0.files.come_from_outside(&me, files).await?;
         let id = self.store(reader).await?.add(&title, files).await?;
         self.do_later(Job::Read(reader, id));
         self.paper(reader, id).await

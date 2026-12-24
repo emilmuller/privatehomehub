@@ -131,9 +131,9 @@ impl HomesPage {
         }
         for (home, (x, _)) in homes.iter().zip(SPOTS).take(room) {
             let state = match home.state {
-                HomeState::Here => "Here now",
-                HomeState::Away { .. } => "Away",
-                HomeState::Ended { .. } => "Ended",
+                HomeState::Here => "Online",
+                HomeState::Away { .. } => "Offline",
+                HomeState::Ended { .. } => "Disconnected",
             };
             let id = home.id;
             let look = cx.listener(move |this, _, _, cx| this.turn(id, cx));
@@ -149,7 +149,7 @@ impl HomesPage {
         }
         let more = homes.len().saturating_sub(room);
         let more = (more > 0 && width > 0.).then(|| {
-            let words = if more == 1 { "and one more home".to_owned() } else { format!("and {more} more homes") };
+            let words = if more == 1 { "and 1 more home".to_owned() } else { format!("and {more} more homes") };
             div()
                 .absolute()
                 .right(px(18.))
@@ -184,34 +184,32 @@ impl HomesPage {
             .items_center()
             .gap(px(6.))
             .pt(px(10.))
-            .child(div().text_title(&style).text_center().child("Bring your friends' homes next to yours"))
+            .child(div().text_title(&style).text_center().child("Connect with friends' homes"))
             .child(
-                div()
-                    .max_w(px(560.))
-                    .text_body(&style)
-                    .text_center()
-                    .text_color(style.colors.text_secondary)
-                    .child("Your families can find each other then. They see only what somebody here shares with them, and you can end it at any time."),
+                div().max_w(px(560.)).text_body(&style).text_center().text_color(style.colors.text_secondary).child(
+                    "Message, call and share albums with friends who have their own hub. They only see what \
+                            you share with them.",
+                ),
             );
         let ways = if is_owner {
-            let invite = way(
-                Icon::Send,
-                "Invite a home",
-                "You get a message to send to your friends. It works for one home, for a week.",
-                cx,
-            )
-            .child(Button::new("invite", "Invite a home").primary().large().wide().on_click(cx.listener(Self::invite)));
-            let accept = way(
-                Icon::Named("mail-open"),
-                "You got an invitation",
-                "Copy the message that your friends sent you, and paste it here.",
-                cx,
-            )
-            .child(Button::new("accept", "Use an invitation").large().wide().on_click(cx.listener(Self::accept)));
+            let invite =
+                way(Icon::Send, "Invite a home", "Create an invitation for one home. It's valid for a week.", cx)
+                    .child(
+                        Button::new("invite", "Invite a home")
+                            .primary()
+                            .large()
+                            .wide()
+                            .on_click(cx.listener(Self::invite)),
+                    );
+            let accept =
+                way(Icon::Named("mail-open"), "Got an invitation?", "Paste the message your friends sent you.", cx)
+                    .child(
+                        Button::new("accept", "Use an invitation").large().wide().on_click(cx.listener(Self::accept)),
+                    );
             div().flex().flex_wrap().gap(px(16.)).child(invite).child(accept).into_any_element()
         } else {
-            Notice::new(Tone::Info, "Whoever runs your hub connects it with other homes")
-                .text("You decide yourself whether people there can find you, as soon as there is one.")
+            Notice::new(Tone::Info, "Only the hub's owner can connect homes")
+                .text("You decide whether people in other homes can find you.")
                 .into_any_element()
         };
         div().flex().flex_col().gap(px(22.)).child(words).child(ways).into_any_element()
@@ -239,13 +237,13 @@ impl HomesPage {
         for (index, open) in homes.invitations.iter().enumerate() {
             let id = open.id;
             let take_back =
-                Button::new(("take-back", index), "Take back").on_click(cx.listener(move |this, _, _, cx| {
+                Button::new(("take-back", index), "Cancel invitation").on_click(cx.listener(move |this, _, _, cx| {
                     this.run(cx, |session| async move { session.take_back_home_invitation(id).await });
                 }));
             card = card.child(row(
                 Icon::Send.size(px(20.)).text_color(style.colors.text_secondary),
-                "An invitation is on its way",
-                format!("Works for one home, until {}", until(open.expires_at)),
+                "Invitation pending",
+                format!("For one home, expires {}", until(open.expires_at)),
                 vec![take_back.into_any_element()],
                 index == 0,
                 cx,

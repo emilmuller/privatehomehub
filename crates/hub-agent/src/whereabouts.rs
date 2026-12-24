@@ -72,6 +72,7 @@ impl Whereabouts {
                 Some(people) => people,
                 None => return Vec::new(),
             },
+            WorksFor::Home => return Vec::new(),
         };
         if people.is_empty() {
             return Vec::new();

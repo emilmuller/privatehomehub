@@ -140,7 +140,8 @@ pub struct CreateInput {
     /// A few words for the person's list of schedules.
     title: String,
     /// What to do when the time has come, written for somebody who does not know this conversation: the goal, where
-    /// the data is, and when the person should be notified.
+    /// the data is, and when the person should be notified. Say what matters about the words and leave them open, because an
+    /// example is copied every time.
     instructions: String,
     time: Time,
     /// Only wakes you when this has changed. Costs nothing while nothing happens, so prefer it for anything the
@@ -186,7 +187,7 @@ impl Job for CreateSchedule {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let zone = clock::zone(&account.books.time_zone().await?);
+        let zone = clock::zone(&account.time_zone().await?);
         let when = input.time.read(&zone)?.ok_or_else(|| Failure("Say when".into()))?;
         let watches = match input.only_when_changed {
             Some(watched) => watched.read(work).await?,
@@ -221,7 +222,7 @@ impl Job for ListSchedules {
     }
 
     async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
-        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let schedules = timer::list(&work.account).await?;
         let lines: Vec<_> = schedules
             .iter()
@@ -288,7 +289,7 @@ impl Job for ChangeSchedule {
             let removed = timer::remove(account, input.id).await?;
             return Ok(if removed { "Removed." } else { "There is no such schedule." }.into());
         }
-        let zone = clock::zone(&account.books.time_zone().await?);
+        let zone = clock::zone(&account.time_zone().await?);
         let when = input.time.as_ref().map(|time| time.read(&zone)).transpose()?.flatten();
         let change =
             ScheduleChange { title: input.title, instructions: input.instructions, when, enabled: input.enabled };

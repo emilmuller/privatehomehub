@@ -236,9 +236,9 @@ impl Home {
         }
         let mut lines: Vec<AnyElement> = Vec::new();
         if let NewVersion::Here { news, .. } = cx.global::<NewVersion>() {
-            let small = news.first().cloned().unwrap_or_else(|| "Opens again just like this".into());
+            let small = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
             let use_it = |_: &ClickEvent, _: &mut Window, cx: &mut App| updates::use_it(cx);
-            lines.push(line("new-version", Icon::Sparkle, "Open the new version", small, use_it, cx));
+            lines.push(line("new-version", Icon::Sparkle, "Update the app", small, use_it, cx));
         }
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
@@ -247,15 +247,15 @@ impl Home {
             lines.push(line(
                 "locate",
                 Icon::Named("map-pin"),
-                "Where is home?",
-                "For the sun and the holidays",
+                "Set your home's location",
+                "For weather, sunrise and holidays",
                 ask,
                 cx,
             ));
         }
         if self.people.ready().is_some_and(|people| people.len() == 1) {
             let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
-            lines.push(line("invite", Icon::People, "Invite the others", "Only you so far", invite, cx));
+            lines.push(line("invite", Icon::People, "Invite your family", "You're the only one here", invite, cx));
         }
         lines.extend(tile(&self.today, cx));
         if let Some(AtHome { icon, big, small }) = hub_house_ui::at_home(cx) {
@@ -270,7 +270,7 @@ impl Home {
         }
         // As many as the other parts have.
         lines.truncate(2);
-        (!lines.is_empty()).then(|| glance("At home", cx).children(lines).into_any_element())
+        (!lines.is_empty()).then(|| glance("Home", cx).children(lines).into_any_element())
     }
 
     /// The way to everybody's day, on the photo.
@@ -280,7 +280,7 @@ impl Home {
         let words = div()
             .id("everybodys-day")
             .role(gpui_kit::Role::Button)
-            .aria_label("Everybody's day")
+            .aria_label("Family schedule")
             .flex()
             .items_center()
             .gap(px(8.))
@@ -294,7 +294,7 @@ impl Home {
             .hover(|this| this.bg(gpui_kit::white().opacity(0.16)))
             .on_click(cx.listener(|this, _, window, cx| this.pull(true, window, cx)))
             .child(div().flex().children(faces(&people)))
-            .child("Everybody's day")
+            .child("Family schedule")
             .child(Icon::ChevronUp.size(px(14.)));
         // The same as around the words about the photo.
         let ground = gpui_kit::black().opacity(0.36);
@@ -332,7 +332,7 @@ impl Home {
                 ))
                 .when(more, |this| {
                     this.child(on_photo(
-                        Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Another photo")
+                        Button::icon_only("another-photo", Icon::Named("refresh-cw"), "Next photo")
                             .on_click(move |_, _, cx| other.update(cx, |photo, cx| photo.another(cx))),
                     ))
                 })
@@ -349,7 +349,7 @@ fn ask_field(cx: &App) -> impl IntoElement {
     div()
         .id("ask-anything")
         .role(gpui_kit::Role::Button)
-        .aria_label("Search everything, or ask")
+        .aria_label("Search or ask anything")
         .relative()
         .flex()
         .items_center()
@@ -369,7 +369,7 @@ fn ask_field(cx: &App) -> impl IntoElement {
                 .text_body(&style)
                 .text_size(px(15.))
                 .text_color(c.text_secondary)
-                .child("Ask, search, or say what to do"),
+                .child("Search or ask anything"),
         )
         .child(div().text_caption(&style).text_color(c.text_tertiary).child(keys("Ctrl+K")))
 }
@@ -432,14 +432,14 @@ impl Home {
         let Account { session, me } = cx.global::<Account>().clone();
         let others: Vec<Person> =
             self.known.iter().filter(|person| !person.is(session.hub(), &me.username)).cloned().collect();
-        let mut options = vec![Picked::from("Your picture").icon(Icon::Smile)];
+        let mut options = vec![Picked::from("Change picture").icon(Icon::Smile)];
         for (index, person) in others.iter().enumerate() {
             let elsewhere = person.hub.key != session.hub().key();
             let option = Picked::from(person.name.clone()).person(person.id);
             let option = if elsewhere { option.note(person.hub.name.clone()) } else { option };
             options.push(if index == 0 { option.divided() } else { option });
         }
-        let somebody = Picked::from("Somebody else").icon(Icon::PersonAdd);
+        let somebody = Picked::from("Switch user").icon(Icon::PersonAdd);
         options.push(if others.is_empty() { somebody.divided() } else { somebody });
         options.push(Picked::from("Sign out").icon(Icon::SignOut).divided());
         let home = cx.entity().downgrade();
@@ -494,8 +494,7 @@ fn launcher(thing: Thing, create: Option<(&'static str, Create)>, cx: &App) -> L
     .open(own_section(&key, cx))
     .waiting(create.map_or(0, |(section, _)| Badges::of(section, cx)))
     .on_menu(move |at, window, cx| {
-        let mut options =
-            vec![Picked::from("Open").icon(icon), Picked::from("Open in a new window").icon(Icon::Window)];
+        let mut options = vec![Picked::from("Open").icon(icon), Picked::from("Open in new window").icon(Icon::Window)];
         options.extend(create.map(|(_, create)| Picked::from(create.name).icon(Icon::Add).divided()));
         let thing = again.clone();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| match (index, create) {

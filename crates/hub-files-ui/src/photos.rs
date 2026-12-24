@@ -58,7 +58,7 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 })
 .size(1180., 780.)
 .starts(|cx| drop(keep(cx, Talk::new)))
-.creates("Add photos", |window, cx| {
+.creates("Upload photos", |window, cx| {
     let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
     pick::ask_for_photos(uploads, window, cx);
 })
@@ -405,7 +405,7 @@ impl Photos {
                 let photos = around(wall, today, year);
                 let title = years_ago(ago);
                 let cover = photos.get(photos.len() / 2)?.id;
-                Some(Card { title, text: "Around this day".into(), cover, front: None, opens: Showing::Memory(year) })
+                Some(Card { title, text: "On this day".into(), cover, front: None, opens: Showing::Memory(year) })
             })
             .take(2)
             .collect();
@@ -599,16 +599,16 @@ impl Photos {
         let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Space::Private);
         let (to, words, icon) = match is_private {
             true => (Space::Household, "Share with everyone at home", Icon::People),
-            false => (Space::Private, "Only for me", Icon::Lock),
+            false => (Space::Private, "Make private", Icon::Lock),
         };
         let mut all: Vec<(Picked, Does)> = vec![
             (Picked::from("Open").icon(Icon::Eye), Box::new(move |this, window, cx| this.open(index, window, cx))),
             (
-                Picked::from("Open in its own window").icon(Icon::Apart),
+                Picked::from("Open in new window").icon(Icon::Apart),
                 Box::new(move |this, _, cx| this.open_apart(index, cx)),
             ),
             (
-                Picked::from("Choose").icon(Icon::Check).divided(),
+                Picked::from("Select").icon(Icon::Check).divided(),
                 Box::new(move |this, _, cx| this.choose(index, false, cx)),
             ),
         ];
@@ -631,8 +631,8 @@ impl Photos {
                 });
                 all.push((Picked::from(words).icon(icon), does as Does));
             };
-            keep("Keep a copy for everyone at home", Icon::People, Space::Household);
-            keep("Keep a copy only for me", Icon::Lock, Space::Private);
+            keep("Save a copy for everyone at home", Icon::People, Space::Household);
+            keep("Save a private copy", Icon::Lock, Space::Private);
             return self.offer(all, at, window, cx);
         }
         // A video would not hold still behind words, and there is only one place for a photo.
@@ -641,7 +641,7 @@ impl Photos {
             let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
                 show_on_home(HomeShows::Photo(photo), cx);
             };
-            all.push((Picked::from("Show on Home").icon(Icon::Home), Box::new(show)));
+            all.push((Picked::from("Use on Home").icon(Icon::Home), Box::new(show)));
         }
         if let Showing::Album(album) = self.showing {
             let leave: Does = Box::new(move |this, _, cx| {
@@ -650,19 +650,19 @@ impl Photos {
                 }
                 this.leave_album(album, cx);
             });
-            all.push((Picked::from("Take out of this album").icon(Icon::Album), leave));
+            all.push((Picked::from("Remove from album").icon(Icon::Album), leave));
         }
         all.push((Picked::from(words).icon(icon), with_all(|this, to, cx| this.move_chosen(to, cx))));
         if matches!(self.showing, Showing::Apart(_)) {
-            let back = Picked::from("Put back among the photos").icon(Icon::Photos).divided();
+            let back = Picked::from("Move to main view").icon(Icon::Photos).divided();
             all.push((back, with_all(|this, _, cx| this.sort_chosen(None, cx))));
         } else if !is_video {
-            let screen = Picked::from("Put with the screenshots").icon(Icon::Phone).divided();
+            let screen = Picked::from("Move to Screenshots").icon(Icon::Phone).divided();
             all.push((screen, with_all(|this, _, cx| this.sort_chosen(Some(PhotoSort::Screenshot), cx))));
-            let paper = Picked::from("Put with the papers").icon(Icon::Notes);
+            let paper = Picked::from("Move to Documents").icon(Icon::Notes);
             all.push((paper, with_all(|this, _, cx| this.sort_chosen(Some(PhotoSort::Paper), cx))));
         }
-        let trash = Picked::from("Move to the trash").icon(Icon::Delete).divided();
+        let trash = Picked::from("Move to trash").icon(Icon::Delete).divided();
         all.push((trash, with_all(|this, _, cx| this.trash(cx))));
         self.offer(all, at, window, cx);
     }
@@ -786,7 +786,7 @@ impl Photos {
         let [screens, papers] = self.apart.ready().copied().unwrap_or_default();
         for (to, id, icon, name, count) in [
             (Showing::Apart(PhotoSort::Screenshot), "screenshots", Icon::Phone, "Screenshots", screens),
-            (Showing::Apart(PhotoSort::Paper), "papers", Icon::Notes, "Papers", papers),
+            (Showing::Apart(PhotoSort::Paper), "papers", Icon::Notes, "Documents", papers),
         ] {
             if count > 0 || is_exactly(&to) {
                 let item = side_item(id, icon, name, Some(words::count(count as u64).into()), is_exactly(&to), cx);
@@ -794,7 +794,7 @@ impl Photos {
             }
         }
         let to = Showing::Order;
-        let item = side_item("order", Icon::Sparkle, "Put in order", None, is_exactly(&to), cx);
+        let item = side_item("order", Icon::Sparkle, "Organize", None, is_exactly(&to), cx);
         items.push(at(is_exactly(&to), to, item, cx));
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
             div()
@@ -852,10 +852,10 @@ impl Photos {
                 .on_click(cx.listener(|this, _, window, cx| this.show_slides(window, cx)));
             toolbar = toolbar.right(slides);
             if searches {
-                toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Smaller", -1)).right(zoom(
+                toolbar = toolbar.right(zoom("smaller", Icon::Named("zoom-out"), "Zoom out", -1)).right(zoom(
                     "larger",
                     Icon::Named("zoom-in"),
-                    "Larger",
+                    "Zoom in",
                     1,
                 ));
             }
@@ -865,7 +865,7 @@ impl Photos {
             let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
             div().w(width).px(px(4.)).child(search)
         } else {
-            let search = Button::icon_only("search", Icon::Search, "Search in all photos").on_click(cx.listener(
+            let search = Button::icon_only("search", Icon::Search, "Search all photos").on_click(cx.listener(
                 |this, _, window, cx| {
                     this.go(Showing::Timeline, window, cx);
                     this.search.update(cx, |search, cx| search.focus(window, cx));
@@ -898,8 +898,8 @@ impl Photos {
             Showing::Albums => ("Albums".into(), "".into()),
             Showing::People => ("People".into(), "".into()),
             Showing::Apart(PhotoSort::Screenshot) => ("Screenshots".into(), count),
-            Showing::Apart(PhotoSort::Paper) => ("Papers".into(), count),
-            Showing::Order => ("Put in order".into(), "".into()),
+            Showing::Apart(PhotoSort::Paper) => ("Documents".into(), count),
+            Showing::Order => ("Organize".into(), "".into()),
             Showing::Album(id) => {
                 let album = self.album(*id);
                 let name = album.map(|album| album.name.clone()).unwrap_or_default();
@@ -914,9 +914,9 @@ impl Photos {
                 let person = self.people.ready().and_then(|all| all.people.iter().find(|it| it.person.id == *id));
                 (person.map(|person| person.person.name.clone()).unwrap_or_default().into(), count)
             }
-            Showing::Memory(year) => (format!("Around this day in {year}").into(), count),
+            Showing::Memory(year) => (format!("On this day in {year}").into(), count),
             Showing::Found(text) if self.unseen > 0 => {
-                let rest = format!("{count}. Your hub still has to look at {}", photos(self.unseen));
+                let rest = format!("{count}. Still analyzing {}", photos(self.unseen));
                 (format!("“{text}”").into(), rest.into())
             }
             Showing::Found(text) => (format!("“{text}”").into(), count),
@@ -925,11 +925,10 @@ impl Photos {
                 let count = match ids.len().saturating_sub(shown) {
                     0 => count,
                     // Only the best of several is on the wall, and no screenshots or papers.
-                    others => format!(
-                        "{count}. {} not shown here, such as screenshots",
-                        words::many(others, "more is", "more are")
-                    )
-                    .into(),
+                    others => {
+                        format!("{count}. {} hidden, such as screenshots", words::many(others, "more is", "more are"))
+                            .into()
+                    }
                 };
                 (name.clone(), count)
             }
@@ -941,12 +940,12 @@ impl Photos {
         let Showing::Person(id) = self.showing else { return None };
         let known = self.known(id)?;
         if !known.may_decide {
-            let words = known.recognised.then_some("Your hub finds them in new photos");
+            let words = known.recognised.then_some("Face recognition is on");
             return words.map(|words| div().text_caption(&cx.style()).child(words).into_any_element());
         }
         let this = cx.entity().downgrade();
         let me = cx.global::<Account>().me.person.id == id;
-        let label = if me { "Find me in new photos" } else { "Find them in new photos" };
+        let label = if me { "Recognize me in new photos" } else { "Recognize in new photos" };
         let on_change = move |yes, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.recognise(id, yes, cx));
         };
@@ -1202,8 +1201,8 @@ impl Photos {
         let count = if self.lasso.is_some() { 0 } else { self.chosen.len() };
         if self.is_away() {
             let keep = [
-                ("keep-home", "Keep a copy at home", Icon::People, Space::Household),
-                ("keep-mine", "Keep a copy for me", Icon::Lock, Space::Private),
+                ("keep-home", "Save a shared copy", Icon::People, Space::Household),
+                ("keep-mine", "Save a private copy", Icon::Lock, Space::Private),
             ];
             let keep = keep.map(|(id, words, icon, space)| {
                 let button = Button::new(id, words).icon(icon).kind(Kind::Subtle);
@@ -1214,14 +1213,14 @@ impl Photos {
         let all_mine = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
         let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Space::Private);
         let (to, words, icon) = if shared.is_empty() && !private.is_empty() {
-            (Space::Household, "Share at home", Icon::People)
+            (Space::Household, "Share", Icon::People)
         } else {
-            (Space::Private, "Only for me", Icon::Lock)
+            (Space::Private, "Make private", Icon::Lock)
         };
         let this = cx.entity().downgrade();
         let into_album = pick::album(
             "chosen-album",
-            pick::quiet("chosen-album-button", "Add to an album", Icon::Album),
+            pick::quiet("chosen-album-button", "Add to album", Icon::Album),
             self.albums.ready().cloned().unwrap_or_default(),
             if shared.is_empty() { Space::Private } else { Space::Household },
             {
@@ -1237,7 +1236,7 @@ impl Photos {
             self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
         let person = pick::person(
             "chosen-person",
-            pick::quiet("chosen-person-button", "Who is it?", Icon::Person),
+            pick::quiet("chosen-person-button", "Add a person", Icon::Person),
             people,
             move |person, _, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -1252,14 +1251,14 @@ impl Photos {
             .icon(icon)
             .kind(Kind::Subtle)
             .on_click(cx.listener(move |this, _, _, cx| this.move_chosen(to, cx)));
-        let when = Button::icon_only("chosen-when", Icon::Calendar, "When and where").on_click(cx.listener(
+        let when = Button::icon_only("chosen-when", Icon::Calendar, "Edit date and location").on_click(cx.listener(
             |this, _, window, cx| {
                 let chosen = this.shown.iter().flat_map(|shown| shown.iter());
                 let chosen: Vec<_> = chosen.filter(|photo| this.chosen.contains(&photo.id)).cloned().collect();
                 when_where::ask(&chosen, None, window, cx);
             },
         ));
-        let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to the trash")
+        let trash = Button::icon_only("chosen-trash", Icon::Delete, "Move to trash")
             .on_click(cx.listener(|this, _, _, cx| this.trash(cx)));
         let actions = |_: &mut Window, _: &mut App| {
             vec![
@@ -1276,16 +1275,14 @@ impl Photos {
     fn nothing(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let (icon, title, text) = match self.showing {
-            Showing::Found(_) => (Icon::Search, "Nothing found", "Try other words, or the name of somebody at home."),
+            Showing::Found(_) => (Icon::Search, "No results", "Try different words or a person's name."),
             Showing::Album(id) if self.album(id).is_some_and(|album| album.home.is_some()) => {
-                (Icon::Album, "This album is empty", "Photos show up here as soon as somebody over there adds some.")
+                (Icon::Album, "This album is empty", "Photos show up here when the other home adds them.")
             }
-            Showing::Album(_) => (Icon::Album, "This album is empty", "Choose photos and put them in here."),
-            Showing::Person(_) => (Icon::Person, "Not in any photo yet", "Open a photo to say who is in it."),
-            Showing::Apart(_) => {
-                (Icon::Success, "Nothing here any more", "Your hub sets new ones apart when they come.")
-            }
-            _ => (Icon::Photos, "Your photos will live here", "Drop some into this window, or use the button above."),
+            Showing::Album(_) => (Icon::Album, "This album is empty", "Select photos and add them to this album."),
+            Showing::Person(_) => (Icon::Person, "No photos of this person yet", "To tag someone, open a photo."),
+            Showing::Apart(_) => (Icon::Success, "No items", "New ones are added automatically."),
+            _ => (Icon::Photos, "No photos yet", "Drag photos here or select Upload."),
         };
         div()
             .flex()
@@ -1297,7 +1294,7 @@ impl Photos {
             .child(div().pt(px(8.)).text_subtitle(&style).child(title))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
             .when(self.showing == Showing::Timeline, |this| {
-                let bring = Button::new("bring", "Bring photos from elsewhere").icon(Icon::Named("package"));
+                let bring = Button::new("bring", "Import photos").icon(Icon::Named("package"));
                 this.child(div().pt(px(12.)).child(bring.on_click(|_, _, cx| go_to(BRING, cx))))
             })
             .into_any_element()
@@ -1317,7 +1314,7 @@ impl Photos {
             return match &self.wall {
                 Loaded::Failed(words) => div()
                     .px(px(EDGE))
-                    .child(Notice::new(Tone::Critical, "Your photos could not be loaded").text(words.clone()))
+                    .child(Notice::new(Tone::Critical, "Couldn't load your photos").text(words.clone()))
                     .into_any_element(),
                 _ => div()
                     .flex()
@@ -1467,7 +1464,7 @@ impl Photos {
                         .flex()
                         .gap(px(6.))
                         .child(
-                            answer("no", Icon::Close, format!("This is not {}", person.name))
+                            answer("no", Icon::Close, format!("Not {}", person.name))
                                 .bg(c.control)
                                 .hover(|this| this.bg(c.control_hover))
                                 .on_click(cx.listener(move |this, _, _, cx| this.answer(&no, false, cx))),
@@ -1489,9 +1486,10 @@ impl Photos {
                 .flex_col()
                 .gap(px(14.))
                 .child(
-                    div().px(px(EDGE)).child(div().text_subtitle(&style).child("Is it them?")).child(
-                        div().text_caption(&style).child("Every answer helps your hub to be right the next time."),
-                    ),
+                    div()
+                        .px(px(EDGE))
+                        .child(div().text_subtitle(&style).child("Same person?"))
+                        .child(div().text_caption(&style).child("Your answers improve face recognition.")),
                 )
                 .child(div().id("questions").flex().gap(px(12.)).px(px(EDGE)).overflow_x_scroll().children(cards))
                 .into_any_element(),
@@ -1519,9 +1517,9 @@ impl Photos {
         let c = style.colors.clone();
         let me = cx.global::<Account>().me.person.id;
         self.known(me).filter(|known| !known.recognised)?;
-        let words = "It learns your face from photos in which somebody says that it is you. What it learns stays at \
-                     home, and is gone as soon as you change your mind.";
-        let yes = Button::new("recognise-me", "Yes, find me")
+        let words = "Your hub learns your face from photos you're tagged in. Face data stays on your hub and is \
+                     deleted when you turn this off.";
+        let yes = Button::new("recognise-me", "Turn on")
             .primary()
             .on_click(cx.listener(move |this, _, _, cx| this.recognise(me, true, cx)));
         Some(
@@ -1540,7 +1538,7 @@ impl Photos {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_strong(&style).child("Shall your hub find you in new photos?"))
+                        .child(div().text_strong(&style).child("Turn on face recognition?"))
                         .child(div().text_body(&style).text_color(c.text_secondary).child(words)),
                 )
                 .child(yes)
@@ -1595,7 +1593,7 @@ fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<
 fn years_ago(years: i16) -> SharedString {
     const WORDS: [&str; 9] = ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
     match years {
-        1 => "One year ago".into(),
+        1 => "1 year ago".into(),
         2..=10 => format!("{} years ago", WORDS[years as usize - 2]).into(),
         _ => format!("{years} years ago").into(),
     }
@@ -1690,7 +1688,7 @@ impl Render for Photos {
                 }),
             )
             .child(smooth("trouble").children(self.trouble.clone().map(|words| {
-                div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "That did not work").text(words))
+                div().px(px(EDGE)).pt(px(12.)).child(Notice::new(Tone::Critical, "Something went wrong").text(words))
             })))
             .child(
                 div()
@@ -1730,10 +1728,10 @@ fn album_menu(album: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut 
     move |event, window, cx| {
         cx.stop_propagation();
         let options = vec![
-            Picked::from("Show on Home").icon(Icon::Home),
+            Picked::from("Use on Home").icon(Icon::Home),
             Picked::from("Share with another home").icon(Icon::Named("homes")),
             Picked::from("Rename").icon(Icon::Edit),
-            Picked::from("Delete the album, keep the photos").icon(Icon::Delete).divided(),
+            Picked::from("Delete album").icon(Icon::Delete).divided(),
         ];
         let name = name.clone();
         let pick = move |picked: usize, window: &mut Window, cx: &mut App| match picked {
@@ -1761,7 +1759,7 @@ fn rename_album(album: Uuid, name: SharedString, window: &mut Window, cx: &mut A
         };
         NameForm::new("Name", "Rename", window, cx, rename).starting_with(&name, window, cx)
     };
-    ask_name("Rename the album", form, window, cx);
+    ask_name("Rename album", form, window, cx);
 }
 
 fn delete_album(album: Uuid, cx: &mut App) {
@@ -1781,7 +1779,7 @@ fn delete_album(album: Uuid, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let Ok((Some(known), files)) = answer.await else { return };
-        let words = format!("The album “{}” is deleted, its photos are still here", known.name);
+        let words = format!("Deleted album “{}”. Its photos weren't deleted", known.name);
         let back = async move |session: Session| {
             let made = session.create_album(&NewAlbum { space: known.space, name: known.name }).await?;
             each(session, files, move |session, id| async move { session.add_to_album(made.id, id).await }).await
@@ -1800,8 +1798,8 @@ async fn count_apart(session: Session) -> Result<[usize; 2], Error> {
 pub fn out_of_the_trash(ids: Vec<Uuid>, cx: &mut App) {
     let words = match ids.len() {
         0 => return,
-        1 => "Moved to the trash".into(),
-        count => format!("{count} moved to the trash"),
+        1 => "Moved to trash".into(),
+        count => format!("Moved {count} to trash"),
     };
     let back = |session: Session| async move {
         for id in ids {

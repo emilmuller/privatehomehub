@@ -30,27 +30,24 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     if !is_home {
         add(Picked::from("Home").icon(Icon::Home).keys(keys("Ctrl+1")), Box::new(|_, cx| desk::show_home(cx)));
         add(Picked::from("New tab").icon(Icon::Add).keys(keys("Ctrl+T")).divided(), Box::new(new_tab));
-        add(
-            Picked::from("Show this twice, side by side").icon(Icon::Window).keys(keys("Ctrl+Shift+N")),
-            Box::new(show_twice),
-        );
+        add(Picked::from("Duplicate window").icon(Icon::Window).keys(keys("Ctrl+Shift+N")), Box::new(show_twice));
         if tab_count(id, cx) > 1 {
             add(
-                Picked::from("Give this tab its own window").icon(Icon::Apart).keys(keys("Ctrl+Shift+D")),
+                Picked::from("Move tab to new window").icon(Icon::Apart).keys(keys("Ctrl+Shift+D")),
                 Box::new(tab_to_window),
             );
         }
         if CAN_STAY_ON_TOP {
-            let words = if is_on_top(id, cx) { "No longer keep on top" } else { "Keep on top" };
+            let words = if is_on_top(id, cx) { "Turn off always on top" } else { "Always on top" };
             add(Picked::from(words).icon(Icon::Named("pin")).keys(keys("Ctrl+Shift+P")), Box::new(stay_on_top));
         }
         if window_count(cx) > 1 {
-            add(Picked::from("Put all windows in this one, as tabs").icon(Icon::Panel), Box::new(gather));
+            add(Picked::from("Merge all windows").icon(Icon::Panel), Box::new(gather));
         }
     }
     if can_bring_back(cx) {
         add(
-            Picked::from("Bring back what was closed").icon(Icon::Undo).keys(keys("Ctrl+Shift+T")).divided(),
+            Picked::from("Reopen closed tab").icon(Icon::Undo).keys(keys("Ctrl+Shift+T")).divided(),
             Box::new(|_, cx| bring_back(cx)),
         );
     }
@@ -62,23 +59,23 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         is_first = false;
     }
     if window_count(cx) > 0 {
-        let option = Picked::from("Remember these windows…").icon(Icon::Named("window-set"));
+        let option = Picked::from("Save window layout…").icon(Icon::Named("window-set"));
         add(if is_first { option.divided() } else { option }, Box::new(remember));
     }
     if !is_first {
-        add(Picked::from("Forget windows…"), Box::new(move |window, cx| forget(at, window, cx)));
+        add(Picked::from("Delete window layout…"), Box::new(move |window, cx| forget(at, window, cx)));
     }
+    add(Picked::from("Search").icon(Icon::Search).keys(keys("Ctrl+K")).divided(), Box::new(|_, cx| search::open(cx)));
     add(
-        Picked::from("Search everything").icon(Icon::Search).keys(keys("Ctrl+K")).divided(),
-        Box::new(|_, cx| search::open(cx)),
+        Picked::from("Keyboard shortcuts").icon(Icon::Named("keyboard")).keys(keys("Ctrl+/")),
+        Box::new(shortcuts::show),
     );
-    add(Picked::from("Shortcuts").icon(Icon::Named("keyboard")).keys(keys("Ctrl+/")), Box::new(shortcuts::show));
     add(
         Picked::from("Settings").icon(Icon::Settings).keys(keys("Ctrl+,")),
         Box::new(|_, cx| desk::open_settings(None, cx)),
     );
     if is_home {
-        add(Picked::from("Close the app").icon(Icon::Power).divided(), Box::new(|_, cx| commands::quit(cx)));
+        add(Picked::from("Quit").icon(Icon::Power).divided(), Box::new(|_, cx| commands::quit(cx)));
     }
     open_menu(at, options, move |index, window, cx| deeds[index](window, cx), window, cx);
 }
@@ -86,12 +83,12 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
 /// Asks for a name for the windows that are open now.
 pub fn remember(window: &mut Window, cx: &mut App) {
     let form = |window: &mut Window, cx: &mut Context<NameForm>| {
-        NameForm::new("What are they for? Such as “Morning”", "Remember", window, cx, |name, window, cx| {
+        NameForm::new("Name, such as “Morning”", "Save", window, cx, |name, window, cx| {
             save_window_set(&name, cx);
             close_dialog(window, cx);
         })
     };
-    ask_name("Remember these windows", form, window, cx);
+    ask_name("Save window layout", form, window, cx);
 }
 
 fn forget(at: Point<Pixels>, window: &mut Window, cx: &mut App) {

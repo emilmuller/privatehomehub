@@ -23,11 +23,11 @@ impl Paperwork {
                         let calendar = self.calendar(details.calendar).map(|calendar| calendar.details.name.as_str());
                         format!("In {}", calendar.unwrap_or("the calendar"))
                     }
-                    Suggested::Chore(_) => "On the list of chores".into(),
+                    Suggested::Chore(_) => "Added to chores".into(),
                 };
                 self.decided(paper, proposal, Icon::Success, words, "Undo", cx)
             }
-            ProposalState::Dismissed => self.decided(paper, proposal, Icon::Close, "Left out".into(), "Bring back", cx),
+            ProposalState::Dismissed => self.decided(paper, proposal, Icon::Close, "Skipped".into(), "Restore", cx),
         }
     }
 
@@ -53,11 +53,11 @@ impl Paperwork {
             return Card::new().child(fields).child(buttons).into_any_element();
         }
 
-        let change = Button::icon_only(button("change"), Icon::Edit, "Change it first").on_click(cx.listener({
+        let change = Button::icon_only(button("change"), Icon::Edit, "Edit").on_click(cx.listener({
             let proposal = proposal.clone();
             move |this, _, window, cx| this.start_edit(&proposal, window, cx)
         }));
-        let leave_out = Button::icon_only(button("leave-out"), Icon::Close, "Leave it out")
+        let leave_out = Button::icon_only(button("leave-out"), Icon::Close, "Skip")
             .disabled(is_busy)
             .on_click(cx.listener(move |this, _, _, cx| this.dismiss(paper, id, cx)));
         let remark = |icon: Icon, color, words: String| {
@@ -71,7 +71,7 @@ impl Paperwork {
         };
         let doubt = proposal.doubt.clone().map(|doubt| remark(Icon::Warning, c.waiting_text, doubt));
         let already = proposal.already.as_ref().map(|title| {
-            remark(Icon::Calendar, c.text_secondary, format!("“{title}” is in the calendar on that day already"))
+            remark(Icon::Calendar, c.text_secondary, format!("“{title}” is already in the calendar on that day"))
         });
         let quote =
             (!proposal.quote.is_empty()).then(|| {
@@ -145,11 +145,11 @@ impl Paperwork {
             }
             Suggested::Reminder(details) => {
                 let last = day(details.when.start().date(), today);
-                (Some(details.when.start().date()), vec![format!("To do by {}", lower(&last))], &*details.notes)
+                (Some(details.when.start().date()), vec![format!("Due {}", lower(&last))], &*details.notes)
             }
             Suggested::Chore(chore) => {
-                let due = chore.due.map(|due| format!("To do by {}", lower(&day(due, today))));
-                (chore.due, vec![due.unwrap_or_else(|| "Some time soon".into())], "")
+                let due = chore.due.map(|due| format!("Due {}", lower(&day(due, today))));
+                (chore.due, vec![due.unwrap_or_else(|| "No due date".into())], "")
             }
         };
         let color = match what {

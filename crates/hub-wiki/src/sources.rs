@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     MEMOS, PAGES, Person, Result, Wiki, Wikis,
-    check::{Ground, proven},
+    check::{Ground, proven, says},
     finds::private_part,
     page::{SOURCE, Sight, Source},
     refused,
@@ -48,12 +48,15 @@ pub struct For {
 pub struct NewMemo {
     /// The fact in one sentence that can be understood without the talk.
     pub text: String,
-    /// The words that say so. The caller has made sure that they were said.
+    /// The words that say so. The caller has made sure that they were said. If they come from several messages, each of them
+    /// is one line, with the name of whoever wrote it in front.
     pub quote: String,
     pub by: Option<Uuid>,
     pub by_name: String,
     pub at: Timestamp,
     pub origin: Option<Origin>,
+    /// Other messages there that it takes to understand it, such as the question.
+    pub also_from: Vec<Uuid>,
     /// Whoever said it does not live here.
     pub outside: bool,
 }
@@ -63,6 +66,15 @@ pub struct NewMemo {
 pub struct Kept {
     pub id: Uuid,
     pub memo: NewMemo,
+}
+
+/// Where a memo is, and the messages that it rests on.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct KeptFrom {
+    pub memo: Uuid,
+    /// The accounts and chats in whose wiki it is. Nobody for that of the family.
+    pub whose: Vec<Option<Uuid>>,
+    pub messages: Vec<Uuid>,
 }
 
 impl Wikis {
@@ -78,6 +90,9 @@ impl Wikis {
         let on = Some(zone.to_datetime(memo.at).date());
         proven(&text, &[Ground { says: &memo.quote, quote: &memo.quote, on }]).map_err(refused)?;
         let kept = Kept { id: Uuid::now_v7(), memo: NewMemo { text, ..memo } };
+        if let Some(known) = self.known(&kept.memo, whose).await? {
+            return Ok(Kept { id: known, ..kept });
+        }
         for For { whose: audience, private } in whose {
             let wiki = match audience {
                 Audience::Home if *private => return Err(refused("What the family knows is not private")),
@@ -86,17 +101,51 @@ impl Wikis {
             };
             // First where to find it again, so that it can never be there without anybody being able to take it back.
             let own = if let Audience::Own(whose) = audience { Some(whose) } else { None };
-            sqlx::query("insert into kept (memo, talk, message, whose) values ($1, $2, $3, $4)")
-                .bind(kept.id)
-                .bind(kept.memo.origin.map(|origin| origin.talk))
-                .bind(kept.memo.origin.map(|origin| origin.message))
-                .bind(own)
-                .execute(&self.0.home)
-                .await?;
+            let message = kept.memo.origin.map(|origin| origin.message);
+            let messages: Vec<_> =
+                std::iter::once(message).chain(kept.memo.also_from.iter().copied().map(Some)).collect();
+            sqlx::query(
+                "insert into kept (memo, talk, message, whose) select $1, $2, message, $4 from unnest($3::uuid[]) message
+                 on conflict do nothing",
+            )
+            .bind(kept.id)
+            .bind(kept.memo.origin.map(|origin| origin.talk))
+            .bind(messages)
+            .bind(own)
+            .execute(&self.0.home)
+            .await?;
             wiki.keep(&kept, *private).await?;
             self.changed(*audience, MEMOS, [kept.id]);
         }
+        self.tell_talks([kept.memo.origin.map(|origin| origin.talk)]);
         Ok(kept)
+    }
+
+    /// The memo that says the same, if all of them have one, because people repeat themselves. When somebody else says so, or
+    /// the same person at another time, that is worth more than the one there is.
+    async fn known(&self, memo: &NewMemo, whose: &[For]) -> Result<Option<Uuid>> {
+        let mut known = None;
+        for For { whose, private } in whose {
+            let Some(wiki) = self.if_there(*whose).await? else { return Ok(None) };
+            let query = "select id from sources
+                         where kind = 'memo' and lower(text) = lower($1) and (not private or $2)
+                             and said_by is not distinct from $3 and said_by_name = $4
+                             and said_at between $5 - interval '1 day' and $5 + interval '1 day'
+                         limit 1";
+            let there: Option<Uuid> = sqlx::query_scalar(query)
+                .bind(&memo.text)
+                .bind(private)
+                .bind(memo.by)
+                .bind(&memo.by_name)
+                .bind(memo.at.to_sqlx())
+                .fetch_optional(&wiki.pool)
+                .await?;
+            if there.is_none() {
+                return Ok(None);
+            }
+            known = known.or(there);
+        }
+        Ok(known)
     }
 
     /// Takes a memo back, wherever it was kept, with everything that rests on it. Whoever was there when it was said may do
@@ -115,6 +164,29 @@ impl Wikis {
         self.forget_where("select distinct memo, whose from kept where talk = $1", talk).await
     }
 
+    /// Somebody has changed what they wrote. What it does not say any more is forgotten.
+    pub async fn message_says(&self, message: Uuid, text: &str) -> Result<()> {
+        let query = "select distinct memo, whose from kept where message = $1";
+        let kept: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(query).bind(message).fetch_all(&self.0.home).await?;
+        for (memo, whose) in kept {
+            let Some(wiki) = self.if_there(whose.map_or(Audience::Home, Audience::Own)).await? else { continue };
+            let Some(WikiMemo { quote, .. }) = wiki.memo(memo).await? else { continue };
+            // With several messages, every line is one of them, after the name of whoever wrote it.
+            let mut lines = quote.lines().filter_map(|line| line.split_once(": "));
+            if !says(text, &quote) && !lines.any(|(_, words)| says(text, words)) {
+                wiki.forget(memo).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Everything that is kept from a chat or a conversation, wherever it is kept.
+    pub async fn kept_from(&self, talk: Uuid) -> Result<Vec<KeptFrom>> {
+        let query = "select memo, array_agg(whose) as whose, array_remove(array_agg(message), null) as messages
+                     from kept where talk = $1 group by memo order by memo";
+        Ok(sqlx::query_as(query).bind(talk).fetch_all(&self.0.home).await?)
+    }
+
     async fn forget_where(&self, query: &'static str, id: Uuid) -> Result<()> {
         let kept: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(query).bind(id).fetch_all(&self.0.home).await?;
         for (memo, whose) in kept {
@@ -122,13 +194,24 @@ impl Wikis {
             if let Some(wiki) = self.if_there(audience).await? {
                 wiki.take_away(memo).await?;
             }
-            sqlx::query("delete from kept where memo = $1 and whose is not distinct from $2")
-                .bind(memo)
-                .bind(whose)
-                .execute(&self.0.home)
-                .await?;
+            self.no_longer_kept(memo, whose).await?;
         }
         Ok(())
+    }
+
+    async fn no_longer_kept(&self, memo: Uuid, whose: Option<Uuid>) -> Result<()> {
+        let query = "delete from kept where memo = $1 and whose is not distinct from $2 returning talk";
+        let talks: Vec<Option<Uuid>> = sqlx::query_scalar(query).bind(memo).bind(whose).fetch_all(&self.0.home).await?;
+        self.tell_talks(talks);
+        Ok(())
+    }
+
+    /// Something else is kept from these chats and conversations than before.
+    pub(crate) fn tell_talks(&self, talks: impl IntoIterator<Item = Option<Uuid>>) {
+        for talk in talks.into_iter().flatten().collect::<BTreeSet<_>>() {
+            // It is fine if nobody listens.
+            let _ = self.0.kept.send(talk);
+        }
     }
 }
 
@@ -235,12 +318,14 @@ impl Wiki {
     pub async fn forget(&self, source: Uuid) -> Result<()> {
         self.take_away(source).await?;
         let whose = if let Audience::Own(whose) = self.audience { Some(whose) } else { None };
-        sqlx::query("delete from kept where memo = $1 and whose is not distinct from $2")
-            .bind(source)
-            .bind(whose)
-            .execute(&self.all.0.home)
-            .await?;
-        Ok(())
+        self.all.no_longer_kept(source, whose).await
+    }
+
+    /// One of them, if it is here.
+    pub async fn memo(&self, id: Uuid) -> Result<Option<WikiMemo>> {
+        let query = format!("select {SOURCE} from sources where kind = 'memo' and id = $1");
+        let memo = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_all(&self.pool).await?;
+        Ok(self.with_pages(memo).await?.pop())
     }
 
     /// Memos, the last first, with the pages that rest on them.

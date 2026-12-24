@@ -35,8 +35,12 @@ impl Tell {
         }
         let news = homes.homes.iter().filter_map(|home| {
             let (title, words) = match (before.get(&home.id), has_ended(&home.state)) {
-                (None, false) => (format!("{} and your home are connected", home.name), "See what they can find."),
-                (Some(false), true) => (format!("{} ended the connection", home.name), "Nothing goes there any more."),
+                (None, false) => {
+                    (format!("{} is now connected with your home", home.name), "Choose what they can see.")
+                }
+                (Some(false), true) => {
+                    (format!("{} disconnected from your home", home.name), "Nothing is shared with them any more.")
+                }
                 _ => return None,
             };
             Some(Nudge {

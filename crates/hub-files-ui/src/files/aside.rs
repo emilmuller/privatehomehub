@@ -145,7 +145,7 @@ impl Explorer {
         });
         let rows: Vec<_> = rows.collect();
         let more = (shown < pictures.len()).then(|| {
-            let words = format!("Show all {} pictures", pictures.len());
+            let words = format!("Show all {} images", pictures.len());
             Button::new("all-enclosed", words).kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
                 this.all_enclosed = true;
                 cx.notify();
@@ -157,7 +157,7 @@ impl Explorer {
             .pt(px(14.))
             .border_t_1()
             .border_color(c.divider)
-            .child(div().pb(px(10.)).text_strong(&style).child("In this document"))
+            .child(div().pb(px(10.)).text_strong(&style).child("Images in this document"))
             .children((!rows.is_empty()).then(|| div().pb(px(10.)).children(rows)))
             .child(div().flex().flex_wrap().gap(px(GAP)).children(cards))
             .children(more.map(|more| div().flex().ml(px(-10.)).pt(px(6.)).child(more)))
@@ -173,7 +173,7 @@ impl Explorer {
                 let files = if files.is_empty() { self.files() } else { files };
                 let (name, count) = match chosen.len() {
                     0 => (self.folders.read(cx).name(&self.here), things(files.len())),
-                    count => (format!("{count} chosen").into(), String::new()),
+                    count => (format!("{count} selected").into(), String::new()),
                 };
                 let bytes: u64 = files.iter().map(|file| file.size).sum();
                 let folders = files.iter().filter(|file| file.kind == FileKind::Folder).count();
@@ -228,27 +228,27 @@ impl Explorer {
                 .into_any_element(),
             None => self.drawing(file, room, window, cx),
         };
-        let mut facts: Vec<(&'static str, SharedString)> = vec![("Kind", order::kind(file).into())];
+        let mut facts: Vec<(&'static str, SharedString)> = vec![("Type", order::kind(file).into())];
         match file.kind {
-            FileKind::Folder => facts.push(("Inside", things(file.inside.unwrap_or_default() as usize).into())),
+            FileKind::Folder => facts.push(("Items", things(file.inside.unwrap_or_default() as usize).into())),
             _ => facts.push(("Size", words::size(file.size as i64).into())),
         }
         if let (Some(width), Some(height)) = (file.width, file.height) {
-            facts.push(("Pixels", format!("{width} × {height}").into()));
+            facts.push(("Dimensions", format!("{width} × {height}").into()));
         }
         if let Some(seconds) = file.seconds {
-            facts.push(("Length", words::length(seconds).into()));
+            facts.push(("Duration", words::length(seconds).into()));
         }
         match file.kind {
-            FileKind::Photo | FileKind::Video => facts.push(("Taken", moment(file.taken_at))),
-            FileKind::File | FileKind::Part => facts.push(("Changed", moment(file.taken_at))),
+            FileKind::Photo | FileKind::Video => facts.push(("Date taken", moment(file.taken_at))),
+            FileKind::File | FileKind::Part => facts.push(("Modified", moment(file.taken_at))),
             FileKind::Folder | FileKind::Enclosed => {}
         }
         match &file.within {
             Some(within) => {
                 facts.push(("Document", within.name.clone().into()));
                 if !within.place.is_empty() {
-                    facts.push(("Place", within.place.clone().into()));
+                    facts.push(("Position", within.place.clone().into()));
                 }
             }
             None => facts.push(("Added", moment(file.added_at))),
@@ -259,7 +259,7 @@ impl Explorer {
         let enclosed = self.enclosed.as_ref().filter(|(id, files)| *id == file.id && !files.is_empty());
         let enclosed = enclosed.map(|(_, files)| files.clone()).map(|files| self.enclosed(&files, room, window, cx));
         let folders = self.folders.read(cx);
-        facts.push(("Where", folders.written(&Where::around(file)).replace('/', " › ").into()));
+        facts.push(("Location", folders.written(&Where::around(file)).replace('/', " › ").into()));
         div()
             .flex()
             .flex_col()

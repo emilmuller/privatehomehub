@@ -45,6 +45,8 @@ pub enum NewVersion {
     Coming { version: Version, done: f32 },
     /// It is here, and only has to be used.
     Here { version: Version, news: Vec<SharedString> },
+    /// It did not work here, so this one came back.
+    Refused { version: Version },
 }
 
 impl Global for NewVersion {}
@@ -84,6 +86,7 @@ pub fn is_waiting() -> bool {
 pub fn take_over(asked: &[String]) -> bool {
     let Some(programs) = programs() else { return false };
     let Some(state) = programs.state() else { return false };
+    hub_keeper::no_messages_from_windows();
     let started = programs.begin(None).and_then(|_| start(&[&[ON_TRIAL.to_owned()], asked].concat()));
     let works = started.map_err(|error| error.to_string()).and_then(|mut new| programs.watch(&mut new, PATIENCE));
     let Err(reason) = works else { return true };
@@ -180,10 +183,11 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
         let went_back = matches!(state.step, Step::GoneBack | Step::ProgramsBack | Step::Over);
         went_back && !state.interrupted && state.to == version.to_string()
     });
+    let show = |version: NewVersion, cx: &mut App| cx.set_global(version);
     if failed {
+        cx.update(|cx| show(NewVersion::Refused { version }, cx));
         return true;
     }
-    let show = |version: NewVersion, cx: &mut App| cx.set_global(version);
     let coming = |done: f32| NewVersion::Coming { version: version.clone(), done };
     cx.update(|cx| show(coming(0.), cx));
     let (say, mut said) = unbounded_channel();
@@ -199,7 +203,7 @@ async fn get(new: NewApp, cx: &mut AsyncApp) -> bool {
         }
     }
     let ready = match got.await {
-        Ok(()) => programs.is_ready(VERSION, &version.to_string(), &data()).map_err(Into::into),
+        Ok(()) => programs.is_ready(VERSION, &version.to_string(), &data(), None).map_err(Into::into),
         Err(error) => Err(error),
     };
     cx.update(|cx| match ready {

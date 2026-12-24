@@ -1,5 +1,5 @@
 //! Starts the hub without a window whenever its user signs in to the computer. The owner can switch that on and off, in
-//! the app as well as with `homehub-server start-by-itself`.
+//! the app as well as with `homehub-server autostart`.
 
 #[cfg_attr(target_os = "linux", path = "start_by_itself/systemd.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "start_by_itself/sign_in.rs")]
@@ -7,12 +7,13 @@ mod entry;
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use hub_live::{Live, To};
 use hub_protocol::StartByItself as Setting;
 use hub_web::{ApiError, Owner};
 
-use crate::{app::App, config::Config, install::start_alone, programs};
+use crate::{app::App, config::Config, programs};
 use entry::Entry;
 
 /// Said when it changes.
@@ -76,6 +77,7 @@ impl StartByItself {
         if self.is_on().unwrap_or(false) && self.entry.start()? {
             return Ok(());
         }
-        start_alone(&self.program, &self.arguments)
+        hub_keeper::start_alone(&self.program, &self.arguments)
+            .with_context(|| format!("Couldn't start {}", self.program.display()))
     }
 }

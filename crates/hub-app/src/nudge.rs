@@ -202,7 +202,7 @@ fn show_together(about: About, cx: &mut App) {
         (About::Messages, from) => format!("New messages in {} chats", from.len()),
         (About::Mail, from) => format!("New mail from {} people", from.len()),
         (About::Posts, _) => "New from family and friends".into(),
-        (_, from) => format!("{} things from your assistant", from.len()),
+        (_, from) => format!("{} updates from your assistant", from.len()),
     };
     let body = match from.as_slice() {
         [_] => all().map(|nudge| nudge.words.as_ref()).collect::<Vec<_>>().join("\n"),

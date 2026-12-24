@@ -72,10 +72,8 @@ pub struct Shape {
     pub solid: bool,
     /// `*`: holds the rest, and gets a breath of the accent color.
     pub wash: bool,
-    /// `^`: is in front of the rest, which gets a shadow in a thing, and a gap in an action or in one color.
+    /// `^`: is in front of the rest, which gets a shadow in colors, and a gap in lines.
     pub front: bool,
-    /// `-`: a hole in the rest when everything is in one color, like a light color that is not in front.
-    pub hole: bool,
     /// How wide the line is, for shapes in a color.
     pub width: Option<f32>,
     /// The sizes in pixels at which there is room for it.
@@ -88,12 +86,19 @@ pub struct Shape {
 pub struct Color {
     pub from: &'static str,
     pub to: &'static str,
-    /// It is a hole when everything is drawn in one color.
-    pub is_light: bool,
+    /// It means something by itself, such as red for danger, so it is the same in every theme.
+    pub says: bool,
 }
 
+/// Its lines, and for things also the same in colors.
 pub struct Icon {
     pub shapes: Vec<Shape>,
+}
+
+impl Icon {
+    pub fn has_colors(&self) -> bool {
+        self.shapes.iter().any(|shape| matches!(shape.paint, Paint::Color(_)))
+    }
 }
 
 pub struct Icons {
@@ -112,7 +117,7 @@ pub fn icons(text: &'static str) -> Icons {
             let mut words = color.split_whitespace();
             let mut next = || words.next();
             if let (Some(name), Some(from), Some(to)) = (next(), next(), next()) {
-                icons.colors.insert(name, Color { from, to, is_light: next() == Some("light") });
+                icons.colors.insert(name, Color { from, to, says: matches!(name, "amber" | "red" | "green") });
             }
         } else if line.starts_with(' ') {
             let shape = shape(line).unwrap_or_else(|| panic!("{name} has a shape that cannot be read: {line}"));
@@ -206,7 +211,7 @@ fn shape(line: &'static str) -> Option<Shape> {
         _ => return None,
     };
     let has = |mark| marks.contains(mark);
-    Some(Shape { form, paint, solid: has('!'), wash: has('*'), front: has('^'), hole: has('-'), width, from, below })
+    Some(Shape { form, paint, solid: has('!'), wash: has('*'), front: has('^'), width, from, below })
 }
 
 fn number(text: &str) -> Option<f32> {

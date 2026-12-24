@@ -31,12 +31,14 @@ fn space(work: &Work, place: Place) -> Result<Space, Failure> {
     match (place, &work.account.works_for) {
         (Place::Home, _) => Ok(Space::Household),
         (Place::Private, WorksFor::Person { .. }) => Ok(Space::Private),
-        (Place::Private, WorksFor::Chat(_)) => Err(Failure("A chat has no private files. Use home.".into())),
+        (Place::Private, WorksFor::Chat(_) | WorksFor::Home) => {
+            Err(Failure("A chat has no private files. Use home.".into()))
+        }
     }
 }
 
 async fn zone(work: &Work) -> Result<TimeZone, Failure> {
-    Ok(clock::zone(&work.account.books.time_zone().await?))
+    Ok(clock::zone(&work.account.time_zone().await?))
 }
 
 fn is_private(files: &[File]) -> bool {
@@ -234,7 +236,7 @@ impl Job for BrowseFiles {
                 let spaces = match input.folder {
                     Some(folder) => vec![files.file(&viewer, folder).await?.space],
                     // To a chat both are the same.
-                    None if matches!(work.account.works_for, WorksFor::Chat(_)) => vec![Space::Household],
+                    None if !matches!(work.account.works_for, WorksFor::Person { .. }) => vec![Space::Household],
                     None => [Space::Household, Space::Private].into_iter().filter(|space| fits(*space)).collect(),
                 };
                 for space in spaces {
@@ -305,10 +307,11 @@ fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: Stri
     };
     if reaches_home && !private.is_empty() {
         return Some(Request {
-            key: "files:share".into(),
+            keys: vec!["files:share".into()],
             question: format!("Let everybody at home see {} of yours?", many(private.len(), "file")),
             details: names(&private),
             can_always: false,
+            always: None,
         });
     }
     let at_home = reaches_home || touched.iter().any(|file| file.space == Space::Household);

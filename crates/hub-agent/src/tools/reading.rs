@@ -19,7 +19,7 @@ pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
         WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Somebody here is not at home here".into())),
-        WorksFor::Chat(_) => files.viewer_of_the_home().await?,
+        WorksFor::Chat(_) | WorksFor::Home => files.viewer_of_the_home().await?,
     })
 }
 
@@ -90,7 +90,7 @@ impl Job for FindText {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let viewer = viewer(work).await?;
         let found = work.account.hub.files.find_text(&viewer, &input.words, MOST_PASSAGES).await?;
-        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let mut text = String::new();
         for Passage { file, page, pages, name, text: passage, seen, words } in &found.passages {
             text += &format!("## {}{}\n", about(file, &zone), place(*page, *pages, name.as_deref(), *seen));
@@ -134,7 +134,7 @@ impl Job for ReadDocument {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let viewer = viewer(work).await?;
         let read = work.account.hub.files.text_of(&viewer, input.id).await?;
-        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let pages = read.pages.last().map_or(0, |page| page.page);
         let first = input.page.unwrap_or(1);
         let mut text = format!("# {}, {pages} pages\n", about(&read.file, &zone));

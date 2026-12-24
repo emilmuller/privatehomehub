@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{KEEPER, SERVER, Update, file_name, files::remove};
+use crate::{KEEPER, SERVER, Update, file_name, files::remove, no_messages_from_windows};
 
 /// Tells the hub that somebody keeps it running. It then writes its log into files, stops when the keeper is gone, and
 /// can ask for an update.
@@ -55,6 +55,7 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
     let stop = stop_file(&update);
     remove(&stop)?;
     update.sort_out()?;
+    no_messages_from_windows();
 
     let keeper = file_name(KEEPER);
     let (mut crashes, mut is_followed) = (0, false);
@@ -64,9 +65,13 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
         }
         let is_new = update.begin(Some(&keeper)).unwrap_or_else(|error| {
             tracing::error!(%error, "the new version could not be put in place");
-            put_back(&update, "Its programs could not be put in place");
+            put_back(&update, "Couldn't install the program files");
             false
         });
+        // A copy of much data takes a while. What was begun is taken back at the next start.
+        if is_asked(&stop) {
+            return Ok(Asked::Stop);
+        }
         let since = Instant::now();
         let ended = match start(programs, arguments) {
             Ok((mut hub, _input)) => {
@@ -97,16 +102,16 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
                 }
             }
             Err(error) if is_new => {
-                put_back(&update, &format!("The new version could not be started: {error}"));
+                put_back(&update, &format!("Couldn't start the new version: {error}"));
                 continue;
             }
-            Err(error) => format!("The hub could not be started: {error}"),
+            Err(error) => format!("Couldn't start the hub: {error}"),
         };
         crashes = if since.elapsed() > RAN_WELL { 1 } else { crashes + 1 };
         tracing::error!("{ended}");
         if crashes >= TOO_OFTEN && update.can_go_back_alone() {
             tracing::error!("The old version comes back, because the new one keeps ending");
-            put_back(&update, "It ended again and again");
+            put_back(&update, "The new version kept crashing");
             (crashes, is_followed) = (0, false);
             continue;
         }
@@ -243,8 +248,12 @@ mod tests {
             self.write(&format!("update-hub/new/{SERVER}"), server);
             self.write(&format!("update-hub/new/{KEEPER}"), "echo new keeper");
             let update = Update::of(self.0.path(), "hub");
-            update.is_ready("1.0.0", "2.0.0", Path::new("/data")).unwrap();
+            update.is_ready("1.0.0", "2.0.0", &self.data(), Some(&["files"])).unwrap();
             update
+        }
+
+        fn data(&self) -> PathBuf {
+            self.0.path().join("data")
         }
 
         fn keep(&self) -> Asked {
@@ -287,6 +296,33 @@ mod tests {
         assert_eq!(programs.log(), "new\n");
         assert!(programs.keeper().contains("new keeper"));
         assert_eq!(update.state().unwrap().step, Step::Proven);
+    }
+
+    #[test]
+    fn the_data_is_copied_before_the_new_version_comes() {
+        let programs = Programs::new("echo old >> log; exit 0");
+        let copied = "ls data/before-update/copy >> log; cat data/before-update/copy/letters >> log";
+        let update =
+            programs.new_version(&format!("{copied}; echo changed > data/letters; {PROVE}; sleep 0.3; exit 0"));
+        fs::create_dir_all(programs.data().join("files")).unwrap();
+        fs::write(programs.data().join("letters"), "from before\n").unwrap();
+        assert_eq!(programs.keep(), Asked::Stop);
+        assert_eq!(programs.log(), "letters\nfrom before\n");
+        assert_eq!(update.state().unwrap().step, Step::Proven);
+    }
+
+    #[test]
+    fn without_a_copy_nothing_changes() {
+        let programs = Programs::new("echo old >> log; exit 0");
+        let update = programs.new_version("echo new >> log; exit 0");
+        // Not a folder, so nobody can say what is in it.
+        fs::write(programs.data(), "").unwrap();
+        assert_eq!(programs.keep(), Asked::Stop);
+        assert_eq!(programs.log(), "old\n");
+        let state = update.state().unwrap();
+        assert!(state.step == Step::Over && state.interrupted, "this version may still come another time");
+        assert!(state.reason.unwrap().contains("back up"));
+        assert!(update.new_programs().join(SERVER).exists());
     }
 
     #[test]

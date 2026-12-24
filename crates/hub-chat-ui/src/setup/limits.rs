@@ -8,8 +8,7 @@ use hub_ui::{ActiveStyle, Card, Choice, StyledText};
 use super::Setup;
 
 /// How many tokens the AI may use for each person and day when nobody asked it to do something.
-const ALLOWANCES: [(u64, &str); 4] =
-    [(0, "Nothing"), (500_000, "A little"), (2_000_000, "A fair amount"), (10_000_000, "A lot")];
+const ALLOWANCES: [(u64, &str); 4] = [(0, "None"), (500_000, "Low"), (2_000_000, "Medium"), (10_000_000, "High")];
 
 /// How many dollars the AI may cost in a month.
 const LIMITS: [Option<u32>; 7] = [Some(5), Some(10), Some(20), Some(50), Some(100), Some(200), None];
@@ -29,10 +28,10 @@ impl Setup {
         let is_low = part.is_some_and(|part| part > 0.8);
         let words = match limit {
             _ if spent >= limit.map_or(f64::MAX, f64::from) => {
-                "The limit is reached. The AI rests until next month, or until you raise it."
+                "You've reached the limit. Raise it to keep using AI this month."
             }
-            Some(_) => "For everybody at home together. When the limit is reached, the AI rests until next month.",
-            None => "For everybody at home together. Without a limit, only your account with the provider stops it.",
+            Some(_) => "Total for everyone at home. AI is paused when you reach the limit, until next month.",
+            None => "Total for everyone at home. No monthly limit is set.",
         };
         // A limit from elsewhere, such as a file, that is not one of the usual ones.
         let mut limits = LIMITS.to_vec();
@@ -96,11 +95,12 @@ impl Setup {
                         .flex_1()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(div().text_strong(&style).child("How much it may do on its own"))
-                        .child(div().text_caption(&style).child(
-                            "For each person and day, such as watching something for you. Talking to it does not \
-                             count.",
-                        )),
+                        .child(div().text_strong(&style).child("Background usage"))
+                        .child(
+                            div()
+                                .text_caption(&style)
+                                .child("Daily limit per person for tasks and suggestions. Chatting doesn't count."),
+                        ),
                 )
                 .child(
                     Choice::new("allowance", ALLOWANCES.map(|(_, name)| name.into()).into(), selected)

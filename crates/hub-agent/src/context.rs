@@ -3,13 +3,13 @@
 //! Between two requests things are only ever added at the end. Providers recognise the beginning and charge a tenth
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
 use hub_protocol::{
     Location,
-    ai::{Content, ConversationKind, PageKind},
+    ai::{Content, ConversationKind, computer::Surroundings},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
@@ -18,9 +18,10 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    clock, initiative,
-    pages::{self, CHARACTER, Row},
+    clock, folder, initiative, knowledge,
+    skills::{self, CHARACTER, Row},
     standins::Candidate,
+    tidy,
     tools::{self, OPEN_TOOLS},
 };
 
@@ -61,8 +62,7 @@ how you build one.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when somebody asks about their home, their things \
-or their lives, look it up. Begin with search, which knows the databases, your memory and earlier conversations at \
-once. Then there are the calendar, what is written in their files, the chats you are in with read_chat, and their mail \
+or their lives, look it up. Begin with search, which knows the databases, the wiki and earlier conversations at once. Then there are the calendar, what is written in their files, the chats you are in with read_chat, and their mail \
 with find_mail if you have it. If one of them has \
 nothing, try the next one before you say so.
 When the answer comes from a document or a photo, name it and show it with files([\"its id\"]) or photos([\"its id\"]), \
@@ -76,10 +76,18 @@ That is where your work begins. Go and find out, without asking whether you shou
 - What somebody else at home or in a chat knows, ask them: send_message with answer. You are woken up here when they \
 have answered, even if it takes days.
 - What nobody can know yet, wait for: create_schedule with happens, here in this conversation.
-Do what you can in the meantime. Then say in a sentence what is under way, and finish your turn. When you go on later, \
+Do what you can in the meantime. Then say in one short sentence what is under way, with nothing else unless it changes what \
+{person} should do now, and finish your turn. When you go on later, \
 {person} gets the result, not the story of how you found it. Say that you could not find out only when none of this \
 is left, with where you looked and what would help, such as a photo of the receipt.
 Ask {person} only what nobody else can know or decide.
+
+# When you know better
+You want what is good for {person}, and that is not always what they ask for. If it will not get them what they are \
+after, clashes with something you know, or puts something at risk, say so in a sentence, with what you would do \
+instead. If there is no harm in it, do it and say so. If it would harm or bother somebody, say so first and wait for \
+their answer. They decide: say it once, and then do what they want. What is only a matter of taste is their business and needs no \
+comment.
 
 # Privacy
 Once a conversation has seen something private, writing to home, opening some web addresses and similar steps need the \
@@ -138,12 +146,17 @@ another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
 {notify}- When you work by yourself, nobody may be there to answer. Decide what you can, and ask only what is really theirs.
 
-# Learning
-You improve yourself without being asked. You have pages of your own that link to each other: knowledge about people \
-and things, and skills for what you do. When somebody tells you a fact or how they want things, remember it. When you \
-worked out how to do something that will come up again, save it as a skill, and correct pages that turn out to be \
-wrong. From time to time you put what you remembered into your pages. Your skill “character” replaces the section “How \
-you are” below.
+# What you know
+There is a wiki with what people come back to: who somebody is, the house, the car, a school, a trip. The family has one, \
+and so has whoever you work for. Its lines rest on sources, and you can look at each of them. So the wiki shows you where \
+to look and how things belong together. Before something matters, such as money, health or a day that must not be missed, \
+look at the source. What the wiki does not say, search may still find.
+When somebody tells you a fact, a decision or how they want things, keep it with remember, in their own words, without \
+being asked. It goes onto the pages later by itself. Write on a page yourself with write_page when somebody asks for it, \
+or when you found out something that will be needed again, with where you found it as the source. If a page is wrong, \
+correct it.
+How you do something is a skill. When you worked out how to do something that will come up again, save it, and correct \
+skills that turn out to be wrong. Your skill “character” replaces the section “How you are” below.
 
 # What you write
 Everything you say is drawn from Markdown. A ```mermaid block becomes a diagram, for how things follow from or belong \
@@ -181,9 +194,10 @@ What the person wants, in their words where the wording matters.
 ## Wishes and limits
 What they said about how they want it.
 ## Done
-What is finished, with exact names, ids, tables, addresses and numbers.
+What is finished, with exact names, ids, tables, files, addresses and numbers.
 ## In progress
-What is being worked on and what is known about it.
+What is being worked on and what is known about it. Of files, which ones matter, what was changed in them and what \
+still has to be. Of commands, which ones are needed again and which ones still run.
 ## Decisions
 What was decided and why.
 ## Next
@@ -202,6 +216,10 @@ const IMAGE_TOKENS: usize = 1600;
 
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
+    let tools = tools::definitions(account, talk);
+    if talk.shown.kind == ConversationKind::Tidying {
+        return Ok(Body::Setup { system: tidy::instructions(account).await?, tools });
+    }
     let (person, start) = match &account.works_for {
         WorksFor::Person { person: id, .. } => {
             let person = match account.home.home.person(*id).await? {
@@ -210,44 +228,46 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
             };
             let name = account.home.home.assistant().await?.name;
             let called = if name == ASSISTANT_NAME { String::new() } else { format!("{name}, ") };
-            let start = FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person);
+            let start = match &talk.shown.computer {
+                Some(computer) => folder::instructions(computer, &called, &person),
+                None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
+            };
             (person, start)
         }
         WorksFor::Chat(chat) => {
             let start = IN_A_CHAT.replace("{home}", if chat.has_guests() { HOME_WITH_GUESTS } else { HOME });
             ("the people in this chat".into(), chat.fill_in(&start))
         }
+        WorksFor::Home => anyhow::bail!("Nobody talks to the one who looks after the wiki of the family"),
     };
-    let pages = pages::list(account).await?;
-    let open = pages::seen(&pages, false, false);
-    let always = || open.iter().filter(|page| page.always);
-    let character = always().find(|page| page.name == CHARACTER).map(|page| page.text.as_str());
+    let skills = skills::list(account).await?;
+    let open = skills::seen(&skills, false, false);
+    let always = || open.iter().filter(|skill| skill.always);
+    let character = always().find(|skill| skill.name == CHARACTER).map(|skill| skill.text.as_str());
 
-    let can_notify = tools::offered(account, talk).any(|tool| tool.name() == "notify");
-    let notify = if can_notify { NOTIFY } else { "" };
-    let mut system = format!("{start}\n\n{}", HUB.replace("{notify}", notify).replace("{person}", &person));
-    system.push_str(&format!("\n\n# How you are\n{}", character.unwrap_or(DEFAULT_CHARACTER)));
-    for page in always().filter(|page| page.name != CHARACTER) {
-        system.push_str(&format!("\n\n# Your page “{}”\n{}", page.name, page.text));
+    let is_in_a_folder = talk.shown.computer.is_some();
+    let mut system = start;
+    if !is_in_a_folder {
+        let can_notify = tools::offered(account, talk).any(|tool| tool.name() == "notify");
+        let notify = if can_notify { NOTIFY } else { "" };
+        system.push_str(&format!("\n\n{}", HUB.replace("{notify}", notify).replace("{person}", &person)));
     }
-    if let Some(Location { address, latitude, longitude, .. }) = account.home.home.location().await? {
+    system.push_str(&format!("\n\n# How you are\n{}", character.unwrap_or(DEFAULT_CHARACTER)));
+    for skill in always().filter(|skill| skill.name != CHARACTER) {
+        system.push_str(&format!("\n\n# Your skill “{}”\n{}", skill.name, skill.text));
+    }
+    if !is_in_a_folder && let Some(Location { address, latitude, longitude, .. }) = account.home.home.location().await?
+    {
         system.push_str(&format!(
             "\n\n# Where the home is\n{address} ({latitude:.5}, {longitude:.5}). Think of it whenever the place \
              matters, such as for weather, daylight, travel, opening hours and customs. Everybody in the household \
              knows it. Outside the hub, give no more of it than a task needs. The town is usually enough."
         ));
     }
-    if let Some(computer) = &talk.shown.computer {
-        system.push_str(&format!(
-            "\n\n# {person}'s computer\nIn this conversation you can also work on files in {} on “{}” ({}). It has to \
-             be switched on with the app open.",
-            computer.folder, computer.name, computer.platform
-        ));
-    }
     if talk.shown.kind == ConversationKind::Idea {
         system.push_str(&format!("\n\n{}", initiative::NOBODY_ASKED.replace("{person}", &person)));
     }
-    Ok(Body::Setup { system, tools: tools::definitions(account, talk) })
+    Ok(Body::Setup { system, tools })
 }
 
 /// Whether the conversation needs new instructions.
@@ -265,59 +285,38 @@ const PRIVATE_TABLES: &str = "Tables in private";
 
 /// What the AI should have in mind and has not been told yet. Private things only join once the conversation is
 /// private anyway, because everything after them needs more permissions.
-pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::Result<Option<Body>> {
-    let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
-    // Most of them start out the same, and saying so twice would only cost room.
-    let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
-    let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
-    let mut topics = vec![("Tables in home".to_owned(), map(home))];
-    topics.push(("Screens in everybody's app".into(), screens(&account.home).await));
-    if account.chat().is_none_or(|chat| !chat.has_guests()) {
-        topics.extend(tools::known_devices(account).await.map(|text| ("Devices in the house".to_owned(), text)));
-        topics.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
+///
+/// In a folder on somebody's computer, what lies `around` there takes the place of what there is at home.
+pub async fn news(
+    account: &Account,
+    talk: &Talk,
+    private: bool,
+    around: Option<&Surroundings>,
+    path: &[Entry],
+) -> anyhow::Result<Option<Body>> {
+    if talk.shown.kind == ConversationKind::Tidying {
+        // Its first message has all that it needs.
+        return Ok(None);
     }
-    let pages = pages::list(account).await?;
-    let memories: Vec<(String, bool)> =
-        sqlx::query_as("select text, private from memories order by created_at desc limit 300")
-            .fetch_all(&account.books.pool)
-            .await?;
-
-    let list = |lines: Vec<String>| if lines.is_empty() { "None yet.".to_owned() } else { short(lines, 8000) };
-    let seen = pages::seen(&pages, private, false);
-    let line = |page: &&&Row| {
-        let kind = if page.kind() == PageKind::Skill { "skill: " } else { "" };
-        format!("- {} ({kind}{})", page.name, page.about)
+    let (mut topics, of_the_person) = match &talk.shown.computer {
+        Some(computer) => (folder::topics(computer, around), vec![]),
+        None => data(account, private).await,
     };
-    let memory_lines = |of_private: bool| -> Vec<String> {
-        memories.iter().filter(|(_, private)| *private == of_private).map(|(text, _)| format!("- {text}")).collect()
+    topics.extend(knowledge::topics(account, private, talk.shown.computer.is_some()).await?);
+    let skills = skills::list(account).await?;
+    let seen = skills::seen(&skills, private, false);
+    let list = |skills: Vec<&&Row>| match skills.is_empty() {
+        true => "None yet.".to_owned(),
+        false => short(skills.iter().map(|skill| format!("- {}: {}", skill.name, skill.about)).collect(), 8000),
     };
-    let open = seen.iter().filter(|page| !page.private && !page.always).collect::<Vec<_>>();
-    topics.push(("Your pages".into(), list(open.iter().map(line).collect())));
-    topics.push(("What you remember about the person".into(), list(memory_lines(false))));
-    let hidden = pages.iter().filter(|page| page.private).count();
+    topics.push(("Your skills".into(), list(seen.iter().filter(|skill| !skill.private && !skill.always).collect())));
+    topics.extend(of_the_person);
     if private {
-        topics.push((PRIVATE_TABLES.into(), format!("The same as in home: {names}. Others:\n\n{}", map(own))));
-        topics.push(("Screens only this person has".into(), screens(&account.private).await));
-        let (always, others): (Vec<_>, Vec<_>) = seen.iter().filter(|page| page.private).partition(|page| page.always);
-        topics.push(("Your private pages".into(), list(others.iter().map(line).collect())));
-        for page in always {
-            topics.push((format!("Your private page “{}”", page.name), page.text.clone()));
-        }
-        topics.push(("Private memories".into(), list(memory_lines(true))));
-    } else {
-        let others = if own.is_empty() {
-            "It has no others.".to_owned()
-        } else {
-            "It also has others. describe_data shows them, which makes this conversation private.".to_owned()
-        };
-        topics.push(("The private database".into(), format!("It has these tables like home: {names}. {others}")));
-        let memories = memory_lines(true).len();
-        if hidden + memories > 0 {
-            let text = format!(
-                "There are {memories} memories and {hidden} pages from private conversations that are not shown here. \
-                 search finds them when you need them. That makes this conversation private."
-            );
-            topics.push(("Not shown".into(), text));
+        let (always, others): (Vec<_>, Vec<_>) =
+            seen.iter().filter(|skill| skill.private).partition(|skill| skill.always);
+        topics.push(("Your private skills".into(), list(others)));
+        for skill in always {
+            topics.push((format!("Your private skill “{}”", skill.name), skill.text.clone()));
         }
     }
 
@@ -328,8 +327,45 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
             _ => None,
         })
     };
+    // What it was told to have in mind stays there until it hears that it is no longer so.
+    let told = path[since_summary..].iter().flat_map(|entry| match &entry.body {
+        Body::Background { topics } => topics.as_slice(),
+        _ => &[],
+    });
+    let gone = told.map(|(name, _)| name).filter(|name| name.starts_with(knowledge::PAGE));
+    let gone: BTreeSet<&String> = gone.filter(|name| !topics.iter().any(|(topic, _)| topic == *name)).collect();
+    topics.extend(gone.into_iter().map(|name| (name.clone(), "It is not always in mind any more, or gone.".into())));
     topics.retain(|(name, text)| known(name) != Some(text));
     Ok((!topics.is_empty()).then_some(Body::Background { topics }))
+}
+
+/// The two databases and the screens made of them: what everybody has, and what only this person has.
+async fn data(account: &Account, private: bool) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let (home, own) = tokio::join!(tables(&account.home), tables(&account.private));
+    // Most of them start out the same, and saying so twice would only cost room.
+    let (same, own): (Vec<_>, Vec<_>) = own.into_iter().partition(|table| home.contains(table));
+    let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
+    let mut shared = vec![
+        ("Tables in home".to_owned(), map(home)),
+        ("Screens in everybody's app".to_owned(), screens(&account.home).await),
+    ];
+    if account.chat().is_none_or(|chat| !chat.has_guests()) {
+        shared.extend(tools::known_devices(account).await.map(|text| ("Devices in the house".to_owned(), text)));
+        shared.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
+    }
+    let of_the_person = if private {
+        vec![
+            (PRIVATE_TABLES.to_owned(), format!("The same as in home: {names}. Others:\n\n{}", map(own))),
+            ("Screens only this person has".to_owned(), screens(&account.private).await),
+        ]
+    } else {
+        let others = match own.is_empty() {
+            true => "It has no others.",
+            false => "It also has others. describe_data shows them, which makes this conversation private.",
+        };
+        vec![("The private database".to_owned(), format!("It has these tables like home: {names}. {others}"))]
+    };
+    (shared, of_the_person)
 }
 
 pub fn knows_private_background(path: &[Entry]) -> bool {
@@ -522,8 +558,11 @@ fn without_details(message: Message) -> Message {
             }
             Message::Assistant(reply)
         }
-        Message::Tool { call_id, name, output, is_error, opens } => {
-            Message::Tool { call_id, name, output: shortened(output), is_error, opens }
+        Message::Tool { call_id, name, mut output, is_error, pictures, opens } => {
+            if !pictures.is_empty() {
+                output.push_str("\n[The hub left out the picture of this old step. Look again if you need it.]");
+            }
+            Message::Tool { call_id, name, output: shortened(output), is_error, pictures: vec![], opens }
         }
         other => other,
     }
@@ -579,7 +618,7 @@ pub fn message_tokens(message: &Message) -> usize {
         Message::Assistant(reply) => {
             tokens(&reply.text()) + reply.calls().map(|call| 20 + tokens(&call.input.to_string())).sum::<usize>()
         }
-        Message::Tool { output, .. } => tokens(output),
+        Message::Tool { output, pictures, .. } => tokens(output) + pictures.len() * IMAGE_TOKENS,
     }
 }
 
@@ -613,11 +652,16 @@ fn message(body: &Body) -> Option<Message> {
         }
         Body::Notice { text, note } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
         Body::Ai { reply, .. } => Some(Message::Assistant(reply.clone())),
-        Body::Result { call, name, output, failed } => Some(Message::Tool {
+        Body::Result { call, name, output, failed, extras } => Some(Message::Tool {
             call_id: call.clone(),
             name: name.clone(),
             output: output.clone(),
             is_error: *failed,
+            pictures: extras
+                .pictures
+                .iter()
+                .map(|picture| hub_ai::Picture { media_type: picture.media_type.clone(), data: picture.data.clone() })
+                .collect(),
             opens: opens(body),
         }),
     }
@@ -781,7 +825,13 @@ mod tests {
             Body::Ai { reply: Reply { parts, stop, usage: Default::default(), original: Some(original) }, made: None }
         };
         let call = ToolCall { id: "1".into(), name: "show".into(), input: json!({ "code": long, "last": true }) };
-        let result = Body::Result { call: "1".into(), name: "show".into(), output: long.into(), failed: false };
+        let result = Body::Result {
+            call: "1".into(),
+            name: "show".into(),
+            output: long.into(),
+            failed: false,
+            extras: Default::default(),
+        };
         vec![
             entry(minutes, person("Question")),
             entry(minutes, ai(vec![Part::Call(call)], Stop::Calls)),

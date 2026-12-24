@@ -1127,13 +1127,13 @@ impl HubWindow {
 
     fn tab_menu(&self, at: usize, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let alone = self.tabs.len() == 1;
-        let mut options = vec![(Picked::from("Open once more").icon(Icon::Add), 0)];
+        let mut options = vec![(Picked::from("Duplicate").icon(Icon::Add), 0)];
         if !alone {
             options.push((Picked::from("Move to a new window").icon(Icon::Apart), 1));
         }
         options.push((Picked::from("Close").icon(Icon::Close).divided(), 2));
         if !alone {
-            options.push((Picked::from("Close the others"), 3));
+            options.push((Picked::from("Close other tabs"), 3));
         }
         let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let view = cx.entity();
@@ -1288,7 +1288,7 @@ impl HubWindow {
                     .border_color(style.colors.control_border)
                     .shadow_md()
                     .text_body(&style)
-                    .child("Drop it here to open it in this window"),
+                    .child("Drop to open in this window"),
             )
     }
 
@@ -1461,7 +1461,7 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
             .border_color(c.divider)
             .text_caption(&style)
             .child(Light::new("looking", px(10.)).working(true))
-            .child(div().min_w_0().truncate().child("Your hub does not answer. Looking for it."))
+            .child(div().min_w_0().truncate().child("Can't connect to your hub. Retrying…"))
     });
     plain_frame(content, window, cx).child(div().flex_none().w_full().child(smooth("hub-is-away").children(looking)))
 }

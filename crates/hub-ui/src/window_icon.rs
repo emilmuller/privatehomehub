@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use gpui_kit::{App, Hsla, RenderImage, Rgba, Window};
-use hub_icons::Layer;
+use hub_icons::{Layer, Lead};
 use image::{ImageFormat, RgbaImage};
 
 use crate::{Icon, people};
@@ -12,7 +12,7 @@ use crate::{Icon, people};
 /// Windows lets a window that is open change its icon.
 pub fn set_window_icon(icon: Icon, window: &mut Window, cx: &mut App) {
     set(window, cx, |pixels, cx| {
-        let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors)?;
+        let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors(Lead::default()))?;
         paint(&svg, pixels, cx)
     });
 }
@@ -34,7 +34,7 @@ pub fn icon_file(icon: Icon, cx: &App) -> Option<Vec<u8>> {
     let bitmaps: Option<Vec<_>> = SIZES
         .iter()
         .map(|&pixels| {
-            let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors)?;
+            let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors(Lead::default()))?;
             Some(hub_icons::windows_bitmap(pixels, paint(&svg, pixels, cx)?.as_raw()))
         })
         .collect();
@@ -54,7 +54,7 @@ pub fn icon_file(icon: Icon, cx: &App) -> Option<Vec<u8>> {
 
 /// The icon with this name as a `.png` file.
 pub fn icon_png(name: &str, pixels: u32, cx: &App) -> Option<Vec<u8>> {
-    let picture = paint(&hub_icons::svg(name, pixels, Layer::Colors)?, pixels, cx)?;
+    let picture = paint(&hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))?, pixels, cx)?;
     let mut file = Cursor::new(Vec::new());
     picture.write_to(&mut file, ImageFormat::Png).ok()?;
     Some(file.into_inner())
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn paints_exactly_as_many_pixels() {
-        let svg = hub_icons::svg("calendar", 24, Layer::Colors).unwrap();
+        let svg = hub_icons::svg("calendar", 24, Layer::Colors(Lead::default())).unwrap();
         let image = SvgRenderer::new(Arc::new(())).render_single_frame(svg.as_bytes(), 1.).unwrap();
         let picture = halve(&image, 24).unwrap();
         assert_eq!(picture.dimensions(), (24, 24));

@@ -61,14 +61,14 @@ impl ChooseCode {
     fn typed(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         match self.first.take() {
             None if is_obvious(&code) => {
-                self.complain("That is easy to guess. Pick another one.", window, cx);
+                self.complain("This PIN is too easy to guess. Choose another one.", window, cx);
             }
             None => {
                 self.first = Some(code);
                 self.clear(window, cx);
             }
             Some(first) if first != code => {
-                self.complain("Those were two different codes. Start again.", window, cx);
+                self.complain("The PINs don't match. Try again.", window, cx);
             }
             Some(_) => self.choose(code, window, cx),
         }
@@ -112,7 +112,7 @@ impl Focusable for ChooseCode {
 
 impl Render for ChooseCode {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let label = if self.first.is_some() || self.busy { "Once more, to be sure" } else { "Your new code" };
+        let label = if self.first.is_some() || self.busy { "Confirm PIN" } else { "New PIN" };
         div()
             .flex()
             .flex_col()

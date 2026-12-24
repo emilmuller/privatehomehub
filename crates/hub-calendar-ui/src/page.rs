@@ -147,7 +147,6 @@ pub struct CalendarPage {
     /// Where the view came from last, and how many times it moved.
     moved: (f32, usize),
     /// Waits a moment, because news come in groups.
-    reloads: Option<Task<()>>,
     _clock: Task<()>,
 }
 
@@ -275,7 +274,6 @@ impl CalendarPage {
             not_moved: None,
             asked: 0,
             moved: (0., 0),
-            reloads: None,
             _clock: clock,
         };
         page.load_calendars(cx);
@@ -288,12 +286,13 @@ impl CalendarPage {
         });
         // What the AI made can show anything, so nobody knows which news matter to it.
         on_any_change(cx, |this, cx| {
-            if this.shows_what_ai_made() {
-                this.reloads = Some(cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(SOON).await;
-                    let _ = this.update(cx, |this, cx| this.load(cx));
-                }));
+            if !this.shows_what_ai_made() {
+                return Task::ready(());
             }
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SOON).await;
+                let _ = this.update(cx, |this, cx| this.load(cx));
+            })
         });
         page
     }
@@ -569,11 +568,11 @@ impl CalendarPage {
         }
         let mut options = vec![];
         if let Some(done) = done(occurrence).filter(|_| occurrence.check.is_some()) {
-            let words = if done { "Not done after all" } else { "Done" };
+            let words = if done { "Mark as not done" } else { "Mark as done" };
             options.push((Do::Tick, Picked::from(words).icon(Icon::Check)));
         }
         options.push((Do::Open, Picked::from("Open").icon(Icon::Calendar)));
-        options.push((Do::ShowDay, Picked::from("Show this day").icon(Icon::Clock)));
+        options.push((Do::ShowDay, Picked::from("Go to this day").icon(Icon::Clock)));
         if self.is_editable(occurrence) {
             options.push((Do::Delete, Picked::from("Delete").icon(Icon::Delete).divided()));
         }
@@ -602,8 +601,7 @@ impl CalendarPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let options =
-            vec![Picked::from("New event here").icon(Icon::Add), Picked::from("Show this day").icon(Icon::Clock)];
+        let options = vec![Picked::from("New event").icon(Icon::Add), Picked::from("Go to this day").icon(Icon::Clock)];
         let this = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match index {
@@ -711,7 +709,7 @@ impl CalendarPage {
                 let (from, to) = self.range();
                 words::span(from, words::days_after(to, -1))
             }
-            View::Agenda => ("Coming up".into(), String::new()),
+            View::Agenda => ("Upcoming".into(), String::new()),
         }
     }
 
@@ -725,22 +723,21 @@ impl CalendarPage {
         let arrow = |id, icon, name, by| {
             Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
         };
-        let panel =
-            Button::icon_only("panel", Icon::Panel, if shows_panel { "Hide the calendars" } else { "Calendars" })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.panel = Some(!shows_panel);
-                    cx.notify();
-                }));
+        let panel = Button::icon_only("panel", Icon::Panel, if shows_panel { "Hide calendars" } else { "Calendars" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.panel = Some(!shows_panel);
+                cx.notify();
+            }));
         let mut toolbar = Toolbar::new(heading);
         if !folds {
             toolbar = toolbar.detail(detail.trim().to_owned()).lead(div().ml(px(-8.)).occlude().child(panel));
         }
-        toolbar = toolbar.left(arrow("back", Icon::ChevronLeft, "Earlier", -1));
+        toolbar = toolbar.left(arrow("back", Icon::ChevronLeft, "Previous", -1));
         if !folds {
             let today = Button::new("today", "Today").on_click(cx.listener(|this, _, _, cx| this.go(this.today, cx)));
             toolbar = toolbar.left(today);
         }
-        toolbar = toolbar.left(arrow("on", Icon::ChevronRight, "Later", 1));
+        toolbar = toolbar.left(arrow("on", Icon::ChevronRight, "Next", 1));
         // Otherwise it is on the panel.
         if !shows_panel && room > px(900.) {
             let width = (room - px(760.)).clamp(px(170.), px(320.));
@@ -802,7 +799,7 @@ impl CalendarPage {
         let count = match self.visible().iter().filter(|o| o.look.is_event() && is_in(o)).count() {
             // Nobody knows yet.
             0 if !self.loaded => String::new(),
-            0 => "Nothing planned".to_owned(),
+            0 => "No events".to_owned(),
             1 => "1 event".to_owned(),
             count => format!("{count} events"),
         };

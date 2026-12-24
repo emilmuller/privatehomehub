@@ -54,7 +54,7 @@ async fn post<T: DeserializeOwned>(work: &Work, path: &str, body: &(impl Seriali
 }
 
 async fn zone(work: &Work) -> Result<TimeZone, Failure> {
-    Ok(clock::zone(&work.account.books.time_zone().await?))
+    Ok(clock::zone(&work.account.time_zone().await?))
 }
 
 fn names(parties: &[Party]) -> String {
@@ -580,10 +580,11 @@ impl Job for SendMail {
             [first, others @ ..] => format!("{} and {} more", first.called(), others.len()),
         };
         Ok(Some(Request {
-            key: format!("mail:{}", draft.id),
+            keys: vec![format!("mail:{}", draft.id)],
             question: format!("Send this mail to {whom}?"),
             details: whole(&draft, &from),
             can_always: false,
+            always: None,
         }))
     }
 

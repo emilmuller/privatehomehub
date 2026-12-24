@@ -5,7 +5,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use futures::future::BoxFuture;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyView, App, Context, Entity, SharedString, Task, Window, div, px};
 use hub_app::{Account, Loaded, failure, go_to_screen_called, on_any_change, online};
 use hub_client::{
     Error, Session,
@@ -101,7 +101,7 @@ impl Live {
             broken: None,
             sayings: 0,
         };
-        this.fetch(None, cx);
+        this.fetch(None, cx).detach();
         this
     }
 
@@ -134,7 +134,7 @@ impl Live {
     }
 
     /// Asks the hub what the screen looks like, after doing something if there is something to do.
-    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) {
+    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) -> Task<()> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
         let touch = Touch { state: self.state.clone(), act, time_zone: None };
@@ -164,7 +164,7 @@ impl Live {
                     Err(error) if this.is_picture && is_out_of_reach(&error) => {
                         this.ticked.clear();
                         if acts {
-                            this.say("This can't be used any more, only looked at.".into(), Tone::Caution, cx);
+                            this.say("This is an old version and is read-only.".into(), Tone::Caution, cx);
                         }
                     }
                     Err(error) => {
@@ -180,7 +180,6 @@ impl Live {
                 cx.notify();
             });
         })
-        .detach();
     }
 
     fn show(&mut self, look: Look) {
@@ -217,11 +216,11 @@ impl Live {
                     Some(question) => {
                         let this = cx.weak_entity();
                         let then = move |_: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |this, cx| this.fetch(Some(doing.clone()), cx));
+                            let _ = this.update(cx, |this, cx| this.fetch(Some(doing.clone()), cx).detach());
                         };
                         make_sure("Are you sure?", question.clone(), "Yes", then, window, cx);
                     }
-                    None => self.fetch(Some(doing), cx),
+                    None => self.fetch(Some(doing), cx).detach(),
                 }
             }
             Act::Set(changes) => self.remember(changes.clone(), cx),
@@ -271,7 +270,7 @@ impl Live {
     /// Changes what the screen remembers and shows it again.
     pub(crate) fn remember(&mut self, changes: Map<String, Value>, cx: &mut Context<Self>) {
         self.state.extend(changes);
-        self.fetch(None, cx);
+        self.fetch(None, cx).detach();
         cx.notify();
     }
 
@@ -311,15 +310,15 @@ impl Live {
         let problem = self.broken.clone()?;
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-            ask(format!("{name} does not work. Please repair it. It says: {problem}"), cx);
+            ask(format!("{name} has an error. Please fix it. The error is: {problem}"), cx);
         };
         let what = match self.program.room {
-            Room::Page => "Something on this screen does not work",
-            Room::Between => "This does not work any more",
+            Room::Page => "Part of this screen has an error",
+            Room::Between => "This has an error",
         };
         let notice = Notice::new(Tone::Caution, what)
-            .text("The AI that made it can repair it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Repair it").icon(Icon::Sparkle).on_click(fix)));
+            .text("The assistant can fix it.")
+            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Sparkle).on_click(fix)));
         Some(div().pb(px(18.)).child(notice).rise(("broken", self.sayings), 0))
     }
 

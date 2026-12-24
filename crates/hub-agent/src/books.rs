@@ -5,6 +5,7 @@ use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::ai::{
     Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+    computer::{FileChange, Picture},
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -62,6 +63,8 @@ pub enum Body {
         name: String,
         output: String,
         failed: bool,
+        #[serde(flatten)]
+        extras: Extras,
     },
     /// Replaces everything before `keeps_from` for the AI.
     Summary {
@@ -74,6 +77,17 @@ pub enum Body {
     Pause {
         keeps_from: Uuid,
     },
+}
+
+/// What a result can have besides its text.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Extras {
+    /// The AI sees them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
+    /// Only people see these. The AI knows what it did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<FileChange>,
 }
 
 impl Body {
@@ -223,6 +237,7 @@ pub struct StoredCall {
     pub answer: Option<Value>,
     pub output: String,
     pub failed: bool,
+    pub extras: Extras,
 }
 
 #[derive(FromRow)]
@@ -237,6 +252,7 @@ struct CallRow {
     answer: Option<Json<Value>>,
     output: Option<String>,
     failed: bool,
+    extras: Option<Json<Extras>>,
 }
 
 impl From<CallRow> for StoredCall {
@@ -250,6 +266,7 @@ impl From<CallRow> for StoredCall {
             answer: row.answer.map(|answer| answer.0),
             output: row.output.unwrap_or_default(),
             failed: row.failed,
+            extras: row.extras.map(|extras| extras.0).unwrap_or_default(),
         }
     }
 }
@@ -263,6 +280,8 @@ pub struct Letter {
     #[sqlx(json)]
     pub content: Vec<Content>,
     pub later: bool,
+    /// The AI hears it when it goes on, but does not begin to work because of it.
+    pub quiet: bool,
     pub replaces: Option<Uuid>,
     pub private: bool,
 }
@@ -284,6 +303,7 @@ pub struct NewLetter {
     pub notice: bool,
     pub content: Vec<Content>,
     pub later: bool,
+    pub quiet: bool,
     pub replaces: Option<Uuid>,
     pub schedule: Option<Uuid>,
     pub private: bool,
@@ -292,7 +312,7 @@ pub struct NewLetter {
 impl NewLetter {
     pub fn notice(origin: Origin, text: String, private: bool) -> Self {
         let content = vec![Content::Text { text }];
-        Self { origin, notice: true, content, later: false, replaces: None, schedule: None, private }
+        Self { origin, notice: true, content, later: false, quiet: false, replaces: None, schedule: None, private }
     }
 }
 
@@ -382,7 +402,7 @@ impl Books {
     /// What a person said something in lately, or heard something from, newest first.
     pub async fn recent_talks(&self, days: i32, most: i64) -> Result<Vec<Talk>> {
         let rows: Vec<TalkRow> = sqlx::query_as(
-            "select * from conversations c where not archived and updated_at > now() - make_interval(days => $1)
+            "select * from conversations c where not archived and computer is null and updated_at > now() - make_interval(days => $1)
                  and (kind = 'chat' or kind = 'task' and exists (
                      select from notifications n
                      where n.conversation_id = c.id and n.created_at > now() - make_interval(days => $1)))
@@ -632,13 +652,17 @@ impl Books {
         Ok(())
     }
 
-    pub async fn call_done(&self, id: Uuid, output: &str, failed: bool) -> Result<()> {
-        sqlx::query("update calls set state = 'done', waits_for = null, output = $2, failed = $3 where id = $1")
-            .bind(id)
-            .bind(output.replace('\0', ""))
-            .bind(failed)
-            .execute(&self.pool)
-            .await?;
+    pub async fn call_done(&self, id: Uuid, output: &str, failed: bool, extras: &Extras) -> Result<()> {
+        sqlx::query(
+            "update calls set state = 'done', waits_for = null, output = $2, failed = $3, extras = $4
+             where id = $1",
+        )
+        .bind(id)
+        .bind(output.replace('\0', ""))
+        .bind(failed)
+        .bind(Json(extras))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -654,6 +678,16 @@ impl Books {
         .await
     }
 
+    /// Conversations that go on when this computer has done something.
+    pub async fn waiting_for(&self, device: Uuid) -> Result<Vec<Uuid>> {
+        sqlx::query_scalar(
+            "select distinct conversation_id from calls where state = 'waiting' and waits_for->>'device_id' = $1",
+        )
+        .bind(device.to_string())
+        .fetch_all(&self.pool)
+        .await
+    }
+
     // Inbox
 
     pub async fn letters(&self, talk: Uuid) -> Result<Vec<Letter>> {
@@ -663,8 +697,9 @@ impl Books {
     pub async fn post(connection: &mut PgConnection, talk: Uuid, letter: &NewLetter) -> Result<Uuid> {
         let content = serde_json::to_string(&letter.content).map_err(|error| sqlx::Error::Encode(error.into()))?;
         sqlx::query_scalar(
-            "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice)
-             values ($1, $2, $3::json, $4, $5, $6, $7, $8) returning id",
+            "insert into inbox (conversation_id, origin, content, later, replaces, schedule_id, private, notice,
+                 quiet)
+             values ($1, $2, $3::json, $4, $5, $6, $7, $8, $9) returning id",
         )
         .bind(talk)
         .bind(word(letter.origin))
@@ -674,6 +709,7 @@ impl Books {
         .bind(letter.schedule)
         .bind(letter.private)
         .bind(letter.notice)
+        .bind(letter.quiet)
         .fetch_one(connection)
         .await
     }
@@ -735,8 +771,9 @@ impl Books {
 
     // Settings
 
-    pub async fn time_zone(&self) -> Result<String> {
-        sqlx::query_scalar("select time_zone from settings").fetch_one(&self.pool).await
+    /// The time zone that a device of this person has reported, if any has.
+    pub async fn time_zone(&self) -> Result<Option<String>> {
+        sqlx::query_scalar("select nullif(time_zone, 'UTC') from settings").fetch_one(&self.pool).await
     }
 
     /// The model this person has chosen.

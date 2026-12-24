@@ -170,7 +170,7 @@ pub fn act(device: &Device, command: Command, window: &mut Window, cx: &mut App)
     let act = move |cx: &mut App| {
         House::of(cx).update(cx, |house, cx| house.ask(id, command.clone(), true, cx));
     };
-    Sure::ask(title, "It happens right away, whoever is there.", yes, "Cancel", act, window, cx);
+    Sure::ask(title, "This happens immediately, even if someone is there.", yes, "Cancel", act, window, cx);
 }
 
 /// How a device will be once it has done something. What nobody can know stays as it is.

@@ -104,7 +104,7 @@ impl Home {
         let mut connection = pool.acquire().await?;
         announce::give_voice(&mut connection).await?;
         // The AI has more to say about them, such as which version counts.
-        announce::leave_out(&mut connection, "pages", &["*"]).await?;
+        announce::leave_out(&mut connection, "skills", &["*"]).await?;
         drop(connection);
         let in_use = restore_points.in_use.clone();
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));

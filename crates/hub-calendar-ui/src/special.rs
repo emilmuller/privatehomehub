@@ -79,7 +79,7 @@ pub fn list(
                 .text_center()
                 .text_body(&style)
                 .text_color(c.text_secondary)
-                .child("No such day in the catalogue. Try another name for it.")
+                .child("No matching day. Try another name.")
                 .into_any_element(),
         );
     }

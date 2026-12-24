@@ -27,7 +27,7 @@ pub struct HomeSource {
 }
 
 /// Columns that say when something was put into the computer. It says little about the thing itself.
-const PAPERWORK: [&str; 6] = ["created_at", "updated_at", "added_at", "changed_at", "version", "attributes"];
+pub(crate) const PAPERWORK: [&str; 6] = ["created_at", "updated_at", "added_at", "changed_at", "version", "attributes"];
 
 /// What columns with a name in them are usually called.
 const NAMES: [&str; 8] = ["name", "title", "label", "what", "item", "task", "subject", "text"];
@@ -38,17 +38,17 @@ const TIMES: [&str; 8] = ["starts", "at", "due", "day", "date", "written", "when
 /// How many things are read in one go.
 const AT_ONCE: usize = 500;
 
-struct Table {
-    name: String,
-    columns: Vec<Column>,
+pub(crate) struct Table {
+    pub name: String,
+    pub columns: Vec<Column>,
 }
 
-struct Column {
-    name: String,
-    kind: String,
+pub(crate) struct Column {
+    pub name: String,
+    pub kind: String,
     /// The table whose id is in it.
     refers_to: Option<String>,
-    left_out: bool,
+    pub left_out: bool,
 }
 
 impl Column {
@@ -69,7 +69,7 @@ impl Table {
     }
 
     /// Whether every row has an id, and not only a place in a list that some program keeps for itself.
-    fn has_things(&self) -> bool {
+    pub fn has_things(&self) -> bool {
         self.column("id").is_some_and(|id| id.kind == "uuid") && !self.columns.iter().all(|column| column.left_out)
     }
 }
@@ -78,11 +78,11 @@ impl Table {
 type Row = serde_json::Map<String, Value>;
 
 /// Quotes a name for SQL. The AI may call a table anything.
-fn quoted(name: &str) -> String {
+pub(crate) fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-fn as_text(name: &str) -> String {
+pub(crate) fn as_text(name: &str) -> String {
     format!("'{}'", name.replace('\'', "''"))
 }
 
@@ -130,16 +130,13 @@ impl HomeSource {
         let ids: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(query)).fetch_all(&mut *connection).await?;
         let mut all = Vec::with_capacity(ids.len());
         for some in ids.chunks(AT_ONCE) {
-            all.extend(
-                self.things(&mut connection, &tables, some, &zone)
-                    .await?
-                    .iter()
-                    .map(|thing| (thing.key.id, thing.version)),
-            );
+            let things = self.things(&mut connection, &tables, some, &zone).await?;
+            all.extend(things.iter().map(|thing| (thing.key.id, thing.version)));
         }
         Ok(all)
     }
 
+    /// Without what other sources tell about.
     async fn things(
         &self,
         connection: &mut PgConnection,
@@ -147,78 +144,9 @@ impl HomeSource {
         ids: &[Uuid],
         zone: &TimeZone,
     ) -> anyhow::Result<Vec<Thing>> {
-        let mut found: BTreeMap<Uuid, Vec<(&Table, Row)>> = BTreeMap::new();
-        for (table, id, row) in rows(connection, tables, ids).await? {
-            found.entry(id).or_default().push((table, row));
-        }
-        let links = links(connection, ids).await?;
-        let mentioned: HashSet<Uuid> =
-            found.values().flatten().flat_map(|(table, row)| refers_to(table, row)).collect();
-        let names = names(connection, tables, &mentioned.into_iter().collect::<Vec<_>>()).await?;
-        let thing = |(id, rows): (Uuid, Vec<_>)| self.thing(id, &rows, links.get(&id), &names, zone);
-        Ok(found.into_iter().filter_map(thing).collect())
-    }
-
-    fn thing(
-        &self,
-        id: Uuid,
-        rows: &[(&Table, Row)],
-        links: Option<&Vec<String>>,
-        names: &HashMap<Uuid, String>,
-        zone: &TimeZone,
-    ) -> Option<Thing> {
-        let entity = rows.iter().find(|(table, _)| table.name == "entities");
-        let details = rows.iter().filter(|(table, _)| table.name != "entities");
-        let (kind, title) = match entity {
-            Some((_, row)) => (text(row, "kind"), text(row, "name")),
-            None => {
-                // Details without an entity are what is left of something.
-                let (table, row) = rows.iter().find(|(table, _)| !table.has_details())?;
-                (table.name.clone(), title(table, row)?)
-            }
-        };
-        if self.told.contains(&kind.as_str()) {
-            return None;
-        }
-        let mut within: Vec<String> = Vec::new();
-        let mut lines = String::new();
-        let mut at = None;
-        for (table, row) in details {
-            for name in refers_to(table, row).filter_map(|id| names.get(&id)) {
-                if !within.contains(name) && *name != title {
-                    within.push(name.clone());
-                }
-            }
-            if !table.has_details() {
-                within.push(table.name.replace('_', " "));
-            }
-            at = at.or_else(|| when(row, zone));
-            for column in table.columns.iter().filter(|column| !column.name.ends_with("time_zone")) {
-                let is_title = entity.is_none() && row.get(&column.name).and_then(Value::as_str) == Some(&title);
-                if !PAPERWORK.contains(&column.name.as_str()) && !is_title {
-                    write(&mut lines, &column.name, row.get(&column.name));
-                }
-            }
-        }
-        if let Some((_, row)) = entity {
-            write(&mut lines, "", row.get("attributes"));
-        }
-        for link in links.into_iter().flatten() {
-            lines.push_str(link);
-            lines.push('\n');
-        }
-        let mut thing = Thing {
-            key: Key::new(Self::NAME, id),
-            version: 0,
-            kind: kind.into(),
-            title,
-            within: within.join(", "),
-            parts: vec![Part::from(lines.trim().to_owned())],
-            at,
-            labels: Vec::new(),
-        };
-        thing.version = version_of(&thing);
-        Some(thing)
+        let mut things = things(connection, tables, ids, zone).await?;
+        things.retain(|thing| !self.told.contains(&&*thing.kind));
+        Ok(things)
     }
 }
 
@@ -282,6 +210,81 @@ impl Source for HomeSource {
     }
 }
 
+pub(crate) async fn things(
+    connection: &mut PgConnection,
+    tables: &[Table],
+    ids: &[Uuid],
+    zone: &TimeZone,
+) -> anyhow::Result<Vec<Thing>> {
+    let mut found: BTreeMap<Uuid, Vec<(&Table, Row)>> = BTreeMap::new();
+    for (table, id, row) in rows(connection, tables, ids).await? {
+        found.entry(id).or_default().push((table, row));
+    }
+    let links = links(connection, ids).await?;
+    let mentioned: HashSet<Uuid> = found.values().flatten().flat_map(|(table, row)| refers_to(table, row)).collect();
+    let names = names(connection, tables, &mentioned.into_iter().collect::<Vec<_>>()).await?;
+    let one = |(id, rows): (Uuid, Vec<_>)| thing(id, &rows, links.get(&id), &names, zone);
+    Ok(found.into_iter().filter_map(one).collect())
+}
+
+fn thing(
+    id: Uuid,
+    rows: &[(&Table, Row)],
+    links: Option<&Vec<String>>,
+    names: &HashMap<Uuid, String>,
+    zone: &TimeZone,
+) -> Option<Thing> {
+    let entity = rows.iter().find(|(table, _)| table.name == "entities");
+    let details = rows.iter().filter(|(table, _)| table.name != "entities");
+    let (kind, title) = match entity {
+        Some((_, row)) => (text(row, "kind"), text(row, "name")),
+        None => {
+            // Details without an entity are what is left of something.
+            let (table, row) = rows.iter().find(|(table, _)| !table.has_details())?;
+            (table.name.clone(), title(table, row)?)
+        }
+    };
+    let mut within: Vec<String> = Vec::new();
+    let mut lines = String::new();
+    let mut at = None;
+    for (table, row) in details {
+        for name in refers_to(table, row).filter_map(|id| names.get(&id)) {
+            if !within.contains(name) && *name != title {
+                within.push(name.clone());
+            }
+        }
+        if !table.has_details() {
+            within.push(table.name.replace('_', " "));
+        }
+        at = at.or_else(|| when(row, zone));
+        for column in table.columns.iter().filter(|column| !column.name.ends_with("time_zone")) {
+            let is_title = entity.is_none() && row.get(&column.name).and_then(Value::as_str) == Some(&title);
+            if !PAPERWORK.contains(&column.name.as_str()) && !is_title {
+                write(&mut lines, &column.name, row.get(&column.name));
+            }
+        }
+    }
+    if let Some((_, row)) = entity {
+        write(&mut lines, "", row.get("attributes"));
+    }
+    for link in links.into_iter().flatten() {
+        lines.push_str(link);
+        lines.push('\n');
+    }
+    let mut thing = Thing {
+        key: Key::new(HomeSource::NAME, id),
+        version: 0,
+        kind: kind.into(),
+        title,
+        within: within.join(", "),
+        parts: vec![Part::from(lines.trim().to_owned())],
+        at,
+        labels: Vec::new(),
+    };
+    thing.version = version_of(&thing);
+    Some(thing)
+}
+
 /// Whether there is the table that connects any two entities.
 async fn has_links(connection: &mut PgConnection) -> sqlx::Result<bool> {
     sqlx::query_scalar(
@@ -301,7 +304,7 @@ async fn look(connection: &mut PgConnection, queries: Vec<String>, ids: &[Uuid])
 }
 
 /// How the database looks right now. The AI can change it at any time.
-async fn tables(connection: &mut PgConnection) -> sqlx::Result<Vec<Table>> {
+pub(crate) async fn tables(connection: &mut PgConnection) -> sqlx::Result<Vec<Table>> {
     let columns: Vec<(String, String, String, Option<String>, bool)> = sqlx::query_as(
         "select c.relname::text, a.attname::text, format_type(a.atttypid, null),
                 (select k.confrelid::regclass::text from pg_constraint k

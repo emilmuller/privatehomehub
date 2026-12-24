@@ -21,6 +21,9 @@ const LONGEST: Duration = Duration::from_secs(45);
 
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<std::result::Result<Value, String>>>>>;
 
+/// The last [`Event`] of all.
+pub const GONE: &str = "gone";
+
 /// Something the browser says on its own.
 #[derive(Debug, Clone)]
 pub struct Event {
@@ -80,12 +83,23 @@ impl Connection {
             }
             // Whoever still waits hears that the browser is gone.
             lock(&answers).clear();
+            let _ = news.send(Event { session: None, method: GONE.into(), params: Value::Null });
         });
         Ok(Self { out, waiting, next: Arc::default(), events })
     }
 
     pub fn events(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
+    }
+
+    /// The same as [`Self::call`] for what nobody has to wait for.
+    pub fn tell(&self, session: Option<&str>, method: &str, params: Value) {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let mut message = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = session {
+            message["sessionId"] = session.into();
+        }
+        let _ = self.out.send(Message::text(message.to_string()));
     }
 
     /// `session` is the page it is for, or nothing for the browser as a whole.

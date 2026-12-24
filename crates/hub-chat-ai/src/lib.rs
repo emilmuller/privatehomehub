@@ -19,7 +19,7 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Happening, Located, Member, Room, Said, Spoken, calls};
+use hub_agent::{Agents, Amends, Happening, Located, Member, Minute, Room, Said, Shown, Spoken, calls};
 use hub_crypto::account::AccountKey;
 use hub_live::{Live, To};
 use hub_map::Spot;
@@ -66,6 +66,8 @@ struct Inner {
     busy: Mutex<HashSet<Uuid>>,
     turns: Mutex<JoinSet<()>>,
     rooms: Slow<HashMap<Uuid, AiRoom>>,
+    /// What each chat showed of what is kept from it, the last time that was compared with what is.
+    shown: Slow<HashMap<Uuid, Shown>>,
 }
 
 impl ChatAi {
@@ -87,17 +89,17 @@ impl ChatAi {
         let messenger =
             Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
-        let (busy, turns, rooms) = (Mutex::default(), Mutex::default(), Slow::new(rooms));
-        let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms }));
+        let (busy, turns, rooms, shown) = (Mutex::default(), Mutex::default(), Slow::new(rooms), Slow::default());
+        let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms, shown }));
         this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
         Ok(this)
     }
 
     /// Takes part in chats, for as long as the hub runs.
     pub async fn work(self) {
-        let spoken = self.0.agents.spoken();
+        let (spoken, kept) = (self.0.agents.spoken(), self.0.agents.hear_what_is_kept());
         self.resume().await;
-        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken));
+        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken), self.minutes(kept));
     }
 
     async fn keep_up(&self) {
@@ -216,6 +218,8 @@ impl ChatAi {
                 if let Err(error) = this.turn(chat).await {
                     tracing::warn!("The AI could not follow a chat: {error:#}");
                 }
+                // Somebody may have taken back what they said just when it was written down.
+                this.agree(chat).await;
                 let is_done = {
                     let heard = this.heard(chat).await;
                     let mut busy = this.busy();
@@ -267,13 +271,14 @@ impl ChatAi {
         self.0.messenger.read(id, last)?;
 
         let new = chat.messages.iter().filter(|message| message.number.is_some_and(|number| number > after));
-        let said: Vec<Said> = new.filter_map(said).collect();
+        let home = self.0.messenger.me().home;
+        let said: Vec<Said> = new.filter_map(|message| said(message, home)).collect();
         if said.is_empty() || chat.me().is_none() {
             return Ok(());
         }
         self.pass_to_people(&chat, &said).await;
         let room = self.room(&chat, &known).await?;
-        let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
+        let is_called = said.iter().any(|said| calls(&said.in_full(), &room.ai_name));
 
         // The message that comes of it. Everybody sees it grow under the same id.
         let letter = Uuid::now_v7();
@@ -316,8 +321,9 @@ impl ChatAi {
             let title = shared::title_for(chat, member.address);
             let words = said.iter().filter(|said| !said.is_deed).map(|said| Happening {
                 kind: "message".into(),
-                text: format!("{} wrote in the chat “{title}”: {}", said.name, said.text),
+                text: format!("{} wrote in the chat “{title}”: {}", said.name, said.in_full()),
                 chat: Some(chat.id),
+                thing: None,
                 private: true,
             });
             self.0.agents.happened(To::User(member.address.account), words.collect()).await;
@@ -358,6 +364,71 @@ impl ChatAi {
                 tracing::warn!("The AI could not say something: {error:#}");
             }
         }
+    }
+
+    /// Looks at once for what is worth keeping in a chat, without waiting until it is quiet.
+    pub async fn look_over(&self, chat: Uuid) -> anyhow::Result<()> {
+        let known = self.0.rooms.lock().await.get(&chat).cloned();
+        let (Some(chat), Some(known)) = (self.chat(chat), known) else { return Ok(()) };
+        self.0.agents.look_over(self.room(&chat, &known).await?).await
+    }
+
+    /// Lets everybody in a chat see what is kept from it, and forgets what they take back.
+    async fn minutes(&self, mut kept: Receiver<Uuid>) {
+        let mut view = self.0.messenger.view();
+        let mut seen: HashMap<Uuid, Arc<ChatView>> = HashMap::new();
+        loop {
+            let chats = view.borrow_and_update().chats.clone();
+            for chat in chats {
+                let is_new = seen.get(&chat.id).is_none_or(|seen| !Arc::ptr_eq(seen, &chat));
+                // Mostly nothing of that has changed.
+                if is_new && self.0.shown.lock().await.get(&chat.id) != Some(&shown(&chat)) {
+                    self.agree(chat.id).await;
+                }
+                seen.insert(chat.id, chat);
+            }
+            tokio::select! {
+                changed = view.changed() => if changed.is_err() { return },
+                chat = kept.recv() => match chat {
+                    Ok(chat) => self.agree(chat).await,
+                    Err(RecvError::Lagged(_)) => {
+                        self.0.shown.lock().await.clear();
+                        seen.clear();
+                        view.mark_changed();
+                    }
+                    Err(RecvError::Closed) => return,
+                },
+            }
+        }
+    }
+
+    async fn agree(&self, chat: Uuid) {
+        if let Err(error) = self.try_to_agree(chat).await {
+            tracing::error!("What is kept from a chat is not what people see there: {error:#}");
+        }
+    }
+
+    async fn try_to_agree(&self, id: Uuid) -> anyhow::Result<()> {
+        // One after the other, so that nothing is said twice.
+        let mut all = self.0.shown.lock().await;
+        let known = self.0.rooms.lock().await.get(&id).cloned();
+        let (Some(chat), Some(known)) = (self.chat(id), known) else { return Ok(()) };
+        if chat.me().is_none() || !may_know(&known, &chat) {
+            return Ok(());
+        }
+        let now = shown(&chat);
+        let Amends { new, gone } = self.0.agents.agree(&self.room(&chat, &known).await?, &now).await?;
+        all.insert(id, now);
+        for memo in gone {
+            self.0.messenger.say(id, Content::Forget { memo })?;
+        }
+        for Minute { message, memo, text } in new {
+            // It may be so old that it is not there any more.
+            if chat.messages.iter().any(|known| known.id == message) {
+                self.0.messenger.say(id, Content::Kept { message, memo, text })?;
+            }
+        }
+        Ok(())
     }
 
     /// Under which ids the AI keeps what it remembers of its chats.
@@ -427,6 +498,7 @@ impl ChatAi {
         let at_home: Vec<Uuid> = self.0.vault.owners().await?.into_iter().map(|(account, _)| account).collect();
         let is_in = |account: &Uuid| people(chat).any(|member| member.address == Address { account: *account, ..me });
         Ok(Room {
+            chat: chat.id,
             memory: known.memory,
             name: (chat.kind == ChatKind::Group).then(|| chat.title.clone()),
             ai_name: chat.me().map(|me| me.name.clone()).unwrap_or_default(),
@@ -434,6 +506,7 @@ impl ChatAi {
                 .map(|member| Member {
                     name: member.name.clone(),
                     person: member.person.filter(|_| member.address.home == me.home),
+                    account: (member.address.home == me.home).then_some(member.address.account),
                     is_guest: member.address.home != me.home,
                 })
                 .collect(),
@@ -457,35 +530,61 @@ fn last_number(chat: &ChatView) -> i64 {
 
 fn said_since(chat: &ChatView, number: i64) -> bool {
     let mut new = chat.messages.iter().filter(|message| message.number.is_some_and(|other| other > number));
-    new.any(|message| said(message).is_some())
+    new.any(is_said)
 }
 
 fn last_said(chat: &ChatView) -> Option<Uuid> {
-    chat.messages.iter().rfind(|message| said(message).is_some()).map(|message| message.id)
+    chat.messages.iter().rfind(|message| is_said(message)).map(|message| message.id)
 }
 
-fn said(message: &Message) -> Option<Said> {
-    if message.is_mine {
-        return None;
-    }
-    let (text, files, answers) = match &message.body {
-        Body::Text { text, files, answers, .. } => (text, files, answers),
+/// Whether somebody else than the AI did this.
+fn is_said(message: &Message) -> bool {
+    !message.is_mine && matches!(message.body, Body::Text { .. } | Body::Location { .. })
+}
+
+fn said(message: &Message, home: HubKey) -> Option<Said> {
+    let (text, note, is_deed) = match &message.body {
+        _ if message.is_mine => return None,
+        Body::Text { text, files, answers, .. } => {
+            let answers = answers.iter().map(|quote| {
+                let start: String = quote.text.chars().take(80).collect();
+                format!("(answers {}: “{}”)", quote.name, start.replace('\n', " "))
+            });
+            let files = files.iter().map(|file| format!("(sent a file: {})", file.name));
+            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), false)
+        }
         Body::Location { .. } => {
-            let text = "(began to share where they are, live on the map in this chat)".into();
-            return Some(Said { name: message.name.clone(), at: message.at, text, is_deed: true });
+            (String::new(), "(began to share where they are, live on the map in this chat)".into(), true)
         }
         _ => return None,
     };
-    let mut parts = Vec::new();
-    if let Some(quote) = answers {
-        let start: String = quote.text.chars().take(80).collect();
-        parts.push(format!("(answers {}: “{}”)", quote.name, start.replace('\n', " ")));
+    Some(Said {
+        message: message.id,
+        name: message.name.clone(),
+        account: (message.from.home == home).then_some(message.from.account),
+        at: message.at,
+        text,
+        note,
+        is_deed,
+    })
+}
+
+/// Everything in a chat that has to do with what is kept from it.
+fn shown(chat: &ChatView) -> Shown {
+    let mut shown = Shown { forgotten: chat.forgotten.clone(), ..Shown::default() };
+    for message in chat.messages.iter() {
+        match &message.body {
+            Body::Text { text, edited, kept, .. } => {
+                shown.kept.extend(kept.iter().map(|kept| kept.memo));
+                if *edited {
+                    shown.changed.push((message.id, Some(text.clone())));
+                }
+            }
+            Body::TakenBack => shown.changed.push((message.id, None)),
+            _ => {}
+        }
     }
-    parts.extend(files.iter().map(|file| format!("(sent a file: {})", file.name)));
-    if !text.is_empty() {
-        parts.push(text.clone());
-    }
-    Some(Said { name: message.name.clone(), at: message.at, text: parts.join("\n"), is_deed: false })
+    shown
 }
 
 /// The AI has no account in the vault, so its key says who it is.

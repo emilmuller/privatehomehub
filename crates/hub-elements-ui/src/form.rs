@@ -111,7 +111,7 @@ impl FormView {
                         FieldKind::Number => {
                             let number = text.replace(' ', "").replace(',', ".").parse::<f64>().ok();
                             let number = number.filter(|number| number.is_finite());
-                            let number = number.ok_or_else(|| format!("{name}: this is not a number"))?;
+                            let number = number.ok_or_else(|| format!("{name}: enter a number"))?;
                             if number.fract() == 0. && number.abs() < 1e15 {
                                 Value::from(number as i64)
                             } else {
@@ -119,7 +119,8 @@ impl FormView {
                             }
                         }
                         FieldKind::Time => {
-                            let time = read_time(&text).ok_or_else(|| format!("{name}: write it like 18:30"))?;
+                            let time =
+                                read_time(&text).ok_or_else(|| format!("{name}: enter a time, such as 18:30"))?;
                             time.strftime("%H:%M").to_string().into()
                         }
                         _ => text.into(),
@@ -140,9 +141,9 @@ impl FormView {
             };
             if value.is_null() && !field.optional {
                 return Err(if field.label.is_empty() {
-                    "Write something first".into()
+                    "Enter some text".into()
                 } else {
-                    format!("Fill in “{name}” first")
+                    format!("Fill in “{name}”")
                 });
             }
             values.insert(field.name.clone(), value);

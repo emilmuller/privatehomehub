@@ -28,8 +28,8 @@ use crate::{
 const PAUSE: Duration = Duration::from_millis(500);
 /// What people most often want to say, for a start with a click.
 const QUICK: [(&str, &str); 3] = [
-    ("Say yes", "Yes, gladly. Keep it short."),
-    ("Say no", "No, sorry. Friendly and short."),
+    ("Accept", "Yes, gladly. Keep it short."),
+    ("Decline", "No, sorry. Friendly and short."),
     ("Ask for time", "I will come back to this in a few days."),
 ];
 
@@ -75,9 +75,9 @@ impl EventEmitter<Done> for Composer {}
 /// What the line for the assistant asks for: a mail to begin with, or changes to the one that is there.
 fn words_to_ask(text: &str, is_answer: bool) -> &'static str {
     match (text.trim().is_empty(), is_answer) {
-        (false, _) => "Tell me what to change",
-        (true, true) => "Tell me what to answer",
-        (true, false) => "Tell me what the mail should say",
+        (false, _) => "What should change?",
+        (true, true) => "What do you want to reply?",
+        (true, false) => "What should the email say?",
     }
 }
 
@@ -90,13 +90,15 @@ impl Composer {
             cx.new(|cx| Receivers::new(label, chosen, window, cx))
         };
         let to = receivers("To", &content.to, window, cx);
-        let cc = receivers("Copy", &content.cc, window, cx);
-        let bcc = receivers("Hidden", &content.bcc, window, cx);
+        let cc = receivers("Cc", &content.cc, window, cx);
+        let bcc = receivers("Bcc", &content.bcc, window, cx);
         let is_answer = draft.thread.is_some();
         let subject = cx.new(|cx| InputState::new(window, cx).placeholder("Subject"));
         subject.update(cx, |state, cx| state.set_value(content.subject.clone(), window, cx));
         let text = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(if is_answer { 5 } else { 12 }, 400).placeholder("Write here")
+            TextareaState::new(window, cx)
+                .auto_grow(if is_answer { 5 } else { 12 }, 400)
+                .placeholder("Write your message")
         });
         text.update(cx, |state, cx| state.set_value(content.text.clone(), window, cx));
         let asks = words_to_ask(&content.text, is_answer);
@@ -325,9 +327,9 @@ impl Composer {
         let left = all.iter().map(|one| one.read(cx).left(cx)).find(|left| !left.is_empty());
         let nobody = all.iter().all(|one| one.read(cx).chosen().is_empty());
         self.trouble = match left {
-            Some(left) => Some(format!("“{left}” is not an email address.").into()),
-            None if nobody => Some("Who should get it?".into()),
-            None if !self.coming.is_empty() => Some("A file is still on its way. Try again in a moment.".into()),
+            Some(left) => Some(format!("“{left}” isn't an email address.").into()),
+            None if nobody => Some("Add a recipient.".into()),
+            None if !self.coming.is_empty() => Some("A file is still uploading. Try again in a moment.".into()),
             None => None,
         };
         if self.trouble.is_some() {
@@ -341,11 +343,7 @@ impl Composer {
                 Ok(draft) => {
                     let id = draft.id;
                     cx.emit(Done::Sent(id));
-                    gone(
-                        "Your mail leaves in a moment",
-                        async move |session| session.stop_mail(id).await.map(drop),
-                        cx,
-                    );
+                    gone("Sending…", async move |session| session.stop_mail(id).await.map(drop), cx);
                 }
                 Err(error) => this.trouble = Some(failure(&error, cx)),
             }
@@ -359,7 +357,7 @@ impl Composer {
         }
         let this = cx.weak_entity();
         let discard = move |cx: &mut App| drop(this.update(cx, |this, cx| this.discard(cx)));
-        Sure::ask("Throw this mail away?", "Nobody got it yet.", "Throw away", "Keep it", discard, window, cx);
+        Sure::ask("Discard this email?", "It hasn't been sent.", "Discard", "Cancel", discard, window, cx);
     }
 
     fn discard(&mut self, cx: &mut Context<Self>) {
@@ -383,7 +381,7 @@ impl Composer {
     // Files
 
     fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = ask_files("Add files", None, window);
+        let chosen = ask_files("Attach files", None, window);
         cx.spawn_in(window, async move |this, cx| {
             let paths = chosen.await;
             this.update_in(cx, |this, window, cx| this.add_files(paths, window, cx))
@@ -397,7 +395,8 @@ impl Composer {
             let is_too_large = path.metadata().is_ok_and(|about| about.len() > LARGEST_MAIL);
             if is_too_large {
                 let most = size(LARGEST_MAIL.cast_signed());
-                self.trouble = Some(format!("“{name}” is too large for a mail. Most services take {most}.").into());
+                self.trouble =
+                    Some(format!("“{name}” is too large to send by email. Most services allow up to {most}.").into());
                 cx.notify();
                 continue;
             }
@@ -493,7 +492,7 @@ impl Composer {
     fn drop_from_hub(&mut self, files: &DraggedFiles, window: &mut Window, cx: &mut Context<Self>) {
         for &file in files.ids.iter() {
             let call = async move |session: Session, id| session.attach_hub_file(id, file).await;
-            self.bring("From your files".into(), call, window, cx);
+            self.bring("From your hub's files".into(), call, window, cx);
         }
     }
 
@@ -532,7 +531,7 @@ impl Composer {
             )
         });
         let more = (!self.shows_more).then(|| {
-            Button::new("more-receivers", "Copy to others").kind(Kind::Subtle).on_click(cx.listener(
+            Button::new("more-receivers", "Add Cc or Bcc").kind(Kind::Subtle).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.shows_more = true;
                     this.cc.focus_handle(cx).focus(window, cx);
@@ -573,13 +572,13 @@ impl Composer {
             .appearance(false)
             .bordered(false)
             .focus_bordered(false)
-            .aria_label("What the assistant should write")
+            .aria_label("Describe what to write")
             .px(px(0.))
             .py(px(0.))
             .text_color(c.text)
             .text_size(style.metrics.body)
             .line_height(px(20.));
-        let write = Button::new("write", if has_text { "Change it" } else { "Write it" })
+        let write = Button::new("write", if has_text { "Rewrite" } else { "Write" })
             .kind(if has_words { Kind::Primary } else { Kind::Standard })
             .disabled(self.is_writing || (has_text && !has_words))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -678,7 +677,7 @@ impl Render for Composer {
         let text = Textarea::new(&self.text)
             .appearance(false)
             .bordered(false)
-            .aria_label("What you write")
+            .aria_label("Message")
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
@@ -690,9 +689,9 @@ impl Render for Composer {
                 .items_center()
                 .gap(px(8.))
                 .child(Icon::Sparkle.size(px(14.)))
-                .child(div().flex_1().text_caption(&style).child("Read it before you send it."))
+                .child(div().flex_1().text_caption(&style).child("Check the text before you send it."))
                 .child(
-                    Button::new("as-before", "As it was")
+                    Button::new("as-before", "Undo")
                         .kind(Kind::Subtle)
                         .icon(Icon::Undo)
                         .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
@@ -701,7 +700,7 @@ impl Render for Composer {
         let state = match (self.saves.is_some(), self.is_untouched) {
             (true, _) => "Saving…",
             (_, true) => "",
-            _ => "Saved on your hub",
+            _ => "Draft saved",
         };
         let send_hint = if cfg!(target_os = "macos") { "Cmd+Enter" } else { "Ctrl+Enter" };
         let bar = div()
@@ -718,12 +717,12 @@ impl Render for Composer {
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
             )
             .child(
-                Button::icon_only("attach", Icon::Attach, "Add files")
+                Button::icon_only("attach", Icon::Attach, "Attach files")
                     .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
             )
             .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(state))
             .child(
-                Button::icon_only("discard", Icon::Delete, "Throw it away")
+                Button::icon_only("discard", Icon::Delete, "Discard")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_to_discard(window, cx))),
             );
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Critical, words));

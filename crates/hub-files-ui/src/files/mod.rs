@@ -3,6 +3,7 @@
 
 mod aside;
 mod bar;
+mod commands;
 mod deeds;
 mod grid;
 pub mod habits;
@@ -34,7 +35,7 @@ use hub_client::{
     protocol::{File, FileKind, Space, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Icon, Lasso, Notice, Tone, list_room, page_width, screen, side_width, smooth, with_list,
+    ActiveStyle, AfterClick, Icon, Lasso, Notice, Platform, Tone, list_room, page_width, side_width, smooth, with_list,
 };
 use uuid::Uuid;
 
@@ -153,7 +154,16 @@ pub struct Explorer {
     saying: Option<Task<()>>,
     /// What the tab says, so that it hears only of changes.
     told: Option<(SharedString, SharedString)>,
+    /// Whether something was cut or copied that can be put here. Asking the system for that takes time, so it is only
+    /// done when somebody comes back from another program.
+    has_held: bool,
     focus: FocusHandle,
+}
+
+/// Whether how to get somewhere and what to do goes across the whole window, over the list at the side, as in Windows.
+/// The others have their list next to all of that.
+fn spans(cx: &App) -> bool {
+    cx.style().platform == Platform::Windows
 }
 
 impl Explorer {
@@ -213,8 +223,17 @@ impl Explorer {
             said: None,
             saying: None,
             told: None,
+            has_held: false,
             focus,
         };
+        this.has_held = this.can_paste(cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.has_held = this.can_paste(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         this.load(cx);
         on_change(cx, &["files"], |this, cx| this.load(cx));
         this
@@ -606,7 +625,7 @@ fn things(count: usize) -> String {
     match count {
         0 => "Empty".into(),
         1 => "1 thing".into(),
-        count => format!("{} things", words::count(count as u64)),
+        count => format!("{} items", words::count(count as u64)),
     }
 }
 
@@ -668,8 +687,7 @@ impl Render for Explorer {
                         this.drop_on(dragged, target, window, cx);
                     }))
             })
-            .child(div().size_full().opacity(arrived).child(content))
-            .children(self.actions(window, cx));
+            .child(div().size_full().opacity(arrived).child(content));
         let aside = self.has_aside(window, cx).then(|| self.aside(window, cx));
         let page = div()
             .id("files-page")
@@ -682,14 +700,23 @@ impl Render for Explorer {
                     this.trouble = None;
                     cx.notify();
                 });
-                let notice = Notice::new(Tone::Critical, "That did not work").text(words);
+                let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
             })))
-            .child(div().flex().flex_1().min_h_0().child(files).children(aside))
-            .child(self.status(cx))
-            .child(self.uploads.clone());
-        let screen = screen(self.toolbar(window, cx), page, cx);
+            .child(div().flex().flex_1().min_h_0().child(files).children(aside));
+        let top = div().flex().flex_col().flex_none().child(self.toolbar(window, cx)).child(self.commands(window, cx));
+        let (status, uploads) = (self.status(cx), self.uploads.clone());
         let tree = self.tree(window, cx).into_any_element();
+        // One below the other, on the ground of a page.
+        let stack = || div().relative().size_full().flex().flex_col().bg(c.pane);
+        let rest = |of: gpui_kit::Div| div().flex_1().min_h_0().w_full().child(of);
+        let whole = if spans(cx) {
+            let below = with_list(tree, page, AfterClick::Goes, window, cx);
+            stack().child(top).child(rest(below)).child(status).child(uploads)
+        } else {
+            let page = stack().child(top).child(rest(div().size_full().child(page))).child(status).child(uploads);
+            with_list(tree, page, AfterClick::Goes, window, cx)
+        };
         div()
             .id("explorer")
             .key_context(keys::CONTEXT)
@@ -717,7 +744,7 @@ impl Render for Explorer {
                     this.go_ahead(window, cx);
                 }),
             )
-            .child(with_list(tree, screen, AfterClick::Goes, window, cx))
+            .child(whole)
             .children(self.viewer.clone())
     }
 }

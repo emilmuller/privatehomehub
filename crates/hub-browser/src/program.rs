@@ -9,7 +9,11 @@ use std::{
 use tokio::process::{Child, Command};
 use uuid::Uuid;
 
-use crate::{BrowserError, Result, cdp::Connection, gate::Gate};
+use crate::{
+    BrowserError, Result,
+    cdp::Connection,
+    gate::{Gate, Internet, Reach},
+};
 
 /// Every browser that is built on Chromium will do. One that people use themselves is kept up to date by its maker.
 pub fn find() -> Option<PathBuf> {
@@ -58,20 +62,27 @@ pub struct Program {
 
 impl Program {
     /// `folder` is where it may leave its things until it ends.
-    pub async fn start(folder: &Path, only_public: bool) -> Result<Self> {
+    pub async fn start(folder: &Path, scale: f32) -> Result<Self> {
         let program = find().ok_or(BrowserError::Missing)?;
         let folder = folder.join(Uuid::now_v7().simple().to_string());
         let wrong = |error: std::io::Error| BrowserError::Start(error.to_string());
         tokio::fs::create_dir_all(&folder).await.map_err(wrong)?;
-        let gate = Gate::open(only_public).await.map_err(wrong)?;
+        // Every conversation has a way out of its own. What the browser itself wants from the internet goes nowhere.
+        let nowhere = Reach { this_computer: false, internet: Internet::Only(Vec::new()) };
+        let gate = Gate::open(nowhere).await.map_err(wrong)?;
         let mut command = Command::new(&program);
         command
             .arg("--headless=new")
+            .arg(format!("--force-device-scale-factor={scale}"))
             .arg("--remote-debugging-port=0")
             .arg(format!("--user-data-dir={}", folder.display()))
             .arg(format!("--proxy-server=http://{}", gate.address))
             // Addresses on this computer would go around the proxy otherwise.
             .arg("--proxy-bypass-list=<-loopback>")
+            // Frames from other websites are pages of their own then, also where memory is short, see `Tab::frames`.
+            .arg("--site-per-process")
+            // Browsers ask people before a page may talk to a computer nearby. Here, the gate decides about that.
+            .arg("--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets")
             // Calls between browsers would look for ways around it too.
             .arg("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
             .args(["--disable-quic", "--no-first-run", "--no-default-browser-check", "--disable-extensions"])

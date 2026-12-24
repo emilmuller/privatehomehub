@@ -113,13 +113,14 @@ impl Job for BrowserUse {
         });
         let typed = typed.collect::<Vec<_>>().join("\n");
         Ok(Some(Request {
-            key: format!("web:{host}"),
+            keys: vec![format!("web:{host}")],
             question: format!("Use the page on {host}?"),
             details: format!(
                 "{}\n{typed}\n\nThis conversation contains private things, and the website sees what is done there.",
                 input.purpose
             ),
             can_always: true,
+            always: None,
         }))
     }
 

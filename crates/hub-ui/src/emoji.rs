@@ -10,6 +10,7 @@ use gpui_kit::{
     StyleRefinement, Styled, Subscription, UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
 use hub_emoji::{Emoji, Group, Languages};
+use hub_icons::Lead;
 use jiff::tz::TimeZone;
 
 use crate::{ActiveStyle, Button, Field, Icon, Kind, StyledText, icon::painted};
@@ -55,7 +56,7 @@ impl RenderOnce for Picture {
             if let Some(ours) = ours {
                 return ours.size(size).into_any_element();
             }
-            match painted(emoji.as_str(), pixels, || hub_emoji::svg(emoji, pixels), cx) {
+            match painted(emoji.as_str(), pixels, Lead::default(), || hub_emoji::svg(emoji, pixels), cx) {
                 Some(image) => img(image).size(px(pixels as f32 / scale)).into_any_element(),
                 // Newer than our pictures, so the system draws it.
                 None => div().text_emoji().text_size(size * 0.84).line_height(size).child(emoji.as_str()).into_any(),
@@ -127,10 +128,10 @@ fn group_name(group: Group) -> (&'static str, &'static str) {
         Group::PeopleAndBody => ("People", "👋"),
         Group::AnimalsAndNature => ("Nature", "🦊"),
         Group::FoodAndDrink => ("Food", "🍓"),
-        Group::TravelAndPlaces => ("Places", "🏡"),
-        Group::Activities => ("Fun", "⚽"),
-        Group::Objects => ("Things", "💡"),
-        Group::Symbols => ("Signs", "💛"),
+        Group::TravelAndPlaces => ("Travel and places", "🏡"),
+        Group::Activities => ("Activities", "⚽"),
+        Group::Objects => ("Objects", "💡"),
+        Group::Symbols => ("Symbols", "💛"),
         Group::Flags => ("Flags", "🏁"),
     }
 }
@@ -207,7 +208,7 @@ impl EmojiPicker {
         } else {
             let mut lines = Vec::new();
             if !self.suggested.is_empty() {
-                lines.push(Line::Name("Fits the name"));
+                lines.push(Line::Name("Suggested"));
                 lines.extend(lines_of(self.suggested.iter().copied().take(COLUMNS).collect()));
             }
             lines.extend(ALL.0.iter().cloned());
@@ -380,7 +381,7 @@ impl Render for EmojiPicker {
                     .items_center()
                     .justify_center()
                     .text_caption(&style)
-                    .child("There is none for that")
+                    .child("No emoji found")
                     .into_any_element(),
                 _ => list.into_any_element(),
             })

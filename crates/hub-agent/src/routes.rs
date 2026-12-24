@@ -13,9 +13,10 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, Memory, NewConversation, NewMemory,
-        NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule,
-        ScheduleChange, WaitsFor,
+        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, NewConversation, NewMessage,
+        Notification, Permission, Placed, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, WaitsFor,
+        computer::{ComputerNews, RunningCommand},
     },
     screens,
 };
@@ -30,8 +31,8 @@ use crate::{
     account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
-    finds::{CONVERSATIONS, MEMORIES},
-    initiative, mcp, pages, settings, show, tidy, timer, tools,
+    finds::CONVERSATIONS,
+    hidden, initiative, mcp, settings, show, skills, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -65,8 +66,9 @@ where
         .route("/model", put(choose_model))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
-        .route("/calls/{id}/result", post(computer_result))
         .route("/computer/ready", post(computer_ready))
+        .route("/computer/commands", post(computer_command))
+        .route("/conversations/{id}/news", post(computer_news))
         .route("/schedules", get(schedules))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
         .route("/ideas", get(ideas))
@@ -74,13 +76,11 @@ where
         .route("/ideas/look", post(look_around))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
-        .route("/memories", get(memories).post(add_memory))
-        .route("/memories/{id}", delete(forget))
-        .route("/pages", get(list_pages))
-        .route("/pages/history", post(page_history))
-        .route("/pages/go-back", post(page_go_back))
-        .route("/pages/tidy", post(tidy_pages))
-        .route("/pages/remove", post(remove_page))
+        .route("/skills", get(list_skills))
+        .route("/skills/history", post(skill_history))
+        .route("/skills/go-back", post(skill_go_back))
+        .route("/skills/remove", post(remove_skill))
+        .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
         .route("/restore-points", get(restore_points))
@@ -89,6 +89,8 @@ where
     let messages = Router::new()
         .route("/conversations/{id}/messages", post(send))
         .route("/messages", post(say))
+        // Files on the computer can be pictures as well.
+        .route("/calls/{id}/result", post(computer_result))
         .layer(DefaultBodyLimit::max(LARGEST_MESSAGE));
     Router::new().nest("/ai", routes.merge(messages))
 }
@@ -177,6 +179,7 @@ async fn forget_troubles(State(agents): State<Agents>, _: Owner) -> Reply<()> {
 
 async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
+    agents.start_keeper().await;
     agents.go_on_everywhere().await?;
     for account in agents.opened() {
         // Open apps may have a choice more now, or one less.
@@ -295,11 +298,14 @@ async fn conversation(mine: Mine, Path(id): Path<Uuid>) -> Reply<ConversationDet
     let account = &mine.account;
     let look = account.books.look_at(id).await?.ok_or_else(ApiError::not_found)?;
     let open = look.calls.iter().filter(|call| call.state != CallState::Done);
+    // Whatever was answered goes on in a moment, and cannot be answered twice.
+    let waits_for = |call: &StoredCall| call.waits_for.clone().filter(|_| call.answer.is_none());
     Ok(Json(ConversationDetails {
         entries: look.path.iter().filter_map(show::entry).collect(),
-        calls: open.map(|call| show::call(call, call.waits_for.clone())).collect(),
+        calls: open.map(|call| show::call(call, waits_for(call))).collect(),
         queued: account::queued(look.letters),
         draft: account.draft(id),
+        commands: account.commands(id),
         conversation: look.talk.shown,
     }))
 }
@@ -309,6 +315,7 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     mine.talk(id).await?;
     let computer = change.computer.map(|computer| own_computer(&mine, computer)).transpose()?;
     let leaves = computer.as_ref().is_some_and(|computer| computer.folder.is_empty());
+    let comes = computer.is_some() && !leaves;
     sqlx::query(
         "update conversations set title = coalesce($2, title), title_by_person = title_by_person or $2 is not null,
              model = case when $3 is null then model else nullif($3, '') end, computer = case when $6 then null else coalesce($4::json, computer) end,
@@ -322,9 +329,22 @@ async fn change(mine: Mine, Path(id): Path<Uuid>, change: Sent<ConversationChang
     .bind(leaves)
     .execute(&mine.account.books.pool)
     .await?;
+    if comes {
+        // What the computer from before has not done is for the one that takes over.
+        sqlx::query(
+            "update calls set waits_for = jsonb_set(waits_for::jsonb, '{device_id}', to_jsonb($2::text))::json
+             where conversation_id = $1 and state = 'waiting' and answer is null and waits_for->>'device_id' <> $2",
+        )
+        .bind(id)
+        .bind(mine.device.to_string())
+        .execute(&mine.account.books.pool)
+        .await?;
+    }
     mine.account.changed(CONVERSATIONS, id);
     let talk = mine.talk(id).await?;
     mine.account.show(talk.shown.clone());
+    // What waits for a yes may be allowed now.
+    mine.account.nudge(id);
     Ok(Json(talk.shown))
 }
 
@@ -336,6 +356,7 @@ async fn remove(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
         return Err(ApiError::not_found());
     }
     account.nudge(id);
+    account.forget_commands(id);
     account.changed(CONVERSATIONS, id);
     account.emit(AiEvent::ConversationDeleted { conversation: id });
     account.schedules_changed();
@@ -397,6 +418,7 @@ async fn put_in(mine: &Mine, id: Uuid, message: NewMessage) -> Result<Queued, Ap
         notice: false,
         content: message.content,
         later: message.later,
+        quiet: false,
         replaces: message.replaces,
         schedule: None,
         private: false,
@@ -492,12 +514,40 @@ fn is_for(call: &StoredCall, device: Uuid) -> bool {
 }
 
 async fn computer_result(mine: Mine, Path(id): Path<Uuid>, result: Sent<ComputerResult>) -> Reply<()> {
-    let result = result?.0;
+    let Some(result) = mine.account.answered(id, result?.0) else { return Ok(Json(())) };
     let call = mine.account.books.call(id).await?;
     if !call.is_some_and(|call| is_for(&call, mine.device)) {
         return Err(ApiError::not_found());
     }
     save_answer(&mine, id, &serde_json::to_value(result).map_err(ApiError::internal)?).await
+}
+
+/// Only the computer whose folder a conversation is about can say something about it.
+async fn here(mine: &Mine, conversation: Uuid) -> Result<Talk, ApiError> {
+    let talk = mine.talk(conversation).await?;
+    let is_here = talk.shown.computer.as_ref().is_some_and(|computer| computer.device_id == mine.device);
+    if is_here { Ok(talk) } else { Err(ApiError::not_found()) }
+}
+
+/// How a command is getting on. Only kept in memory, because what matters of it stands in the result.
+async fn computer_command(mine: Mine, command: Sent<RunningCommand>) -> Reply<()> {
+    let mut command = command?.0;
+    here(&mine, command.conversation).await?;
+    command.printed = hidden::text(&command.printed);
+    command.command = hidden::text(&command.command);
+    mine.account.command(mine.device, command);
+    Ok(Json(()))
+}
+
+/// Something happened on a computer that the AI should know.
+async fn computer_news(mine: Mine, Path(id): Path<Uuid>, news: Sent<ComputerNews>) -> Reply<()> {
+    let ComputerNews { text, now } = news?.0;
+    here(&mine, id).await?;
+    // Files on somebody's own computer are as private as it gets.
+    let letter = NewLetter { quiet: !now, ..NewLetter::notice(Origin::Person, show::from_the_computer(&text), true) };
+    Books::post(&mut *mine.account.books.pool.acquire().await?, id, &letter).await?;
+    mine.account.nudge(id);
+    Ok(Json(()))
 }
 
 /// Gives a computer the work that waits for it.
@@ -579,59 +629,30 @@ async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
     Ok(Json(()))
 }
 
-// Memories, pages and permissions
+// Skills and permissions
 
-async fn memories(mine: Mine) -> Reply<Vec<Memory>> {
-    let rows: Vec<(Uuid, String, SqlTimestamp)> =
-        sqlx::query_as("select id, text, created_at from memories order by created_at desc")
-            .fetch_all(&mine.account.books.pool)
-            .await?;
-    Ok(Json(rows.into_iter().map(|(id, text, at)| Memory { id, text, created_at: at.to_jiff() }).collect()))
+async fn list_skills(mine: Mine) -> Reply<Vec<Skill>> {
+    Ok(Json(skills::list(&mine.account).await?.into_iter().map(Skill::from).collect()))
 }
 
-async fn add_memory(mine: Mine, new: Sent<NewMemory>) -> Reply<Memory> {
-    let text = new?.0.text;
-    if text.trim().is_empty() {
-        return Err(ApiError::bad_request("There is nothing to remember"));
-    }
-    let (id, at): (Uuid, SqlTimestamp) =
-        sqlx::query_as("insert into memories (text) values ($1) returning id, created_at")
-            .bind(&text)
-            .fetch_one(&mine.account.books.pool)
-            .await?;
-    mine.account.emit(AiEvent::MemoriesChanged);
-    mine.account.changed(MEMORIES, id);
-    Ok(Json(Memory { id, text, created_at: at.to_jiff() }))
+async fn skill_history(mine: Mine, skill: Sent<SkillName>) -> Reply<Vec<SkillVersion>> {
+    Ok(Json(skills::versions(&mine.account, &skill?.0).await?))
 }
 
-async fn forget(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    sqlx::query("delete from memories where id = $1").bind(id).execute(&mine.account.books.pool).await?;
-    mine.account.changed(MEMORIES, id);
-    mine.account.emit(AiEvent::MemoriesChanged);
-    Ok(Json(()))
+async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
+    let SkillGoBack { skill, version } = to?.0;
+    if skills::go_back(&mine.account, &skill, version).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
-async fn list_pages(mine: Mine) -> Reply<Vec<Page>> {
-    Ok(Json(pages::list(&mine.account).await?.into_iter().map(Page::from).collect()))
-}
-
-async fn page_history(mine: Mine, page: Sent<PageName>) -> Reply<Vec<PageVersion>> {
-    Ok(Json(pages::versions(&mine.account, &page?.0).await?))
-}
-
-async fn page_go_back(mine: Mine, to: Sent<PageGoBack>) -> Reply<()> {
-    let PageGoBack { page, version } = to?.0;
-    if pages::go_back(&mine.account, &page, version).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
-}
-
-async fn tidy_pages(mine: Mine) -> Reply<()> {
-    tidy::tidy(&mine.account).await?;
-    Ok(Json(()))
-}
-
-async fn remove_page(mine: Mine, page: Sent<PageName>) -> Reply<()> {
+async fn remove_skill(mine: Mine, skill: Sent<SkillName>) -> Reply<()> {
     let why = "Removed by the person".to_owned();
-    if pages::remove(&mine.account, &page?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+    if skills::remove(&mine.account, &skill?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+async fn tidy_now(State(agents): State<Agents>, mine: Mine) -> Reply<()> {
+    tidy::tidy(&mine.account).await?;
+    tidy::tidy(&agents.keeper().await?).await?;
+    Ok(Json(()))
 }
 
 async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {

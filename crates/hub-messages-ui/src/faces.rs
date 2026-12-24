@@ -23,7 +23,7 @@ pub fn cut_off(chat: &ChatView) -> Option<&MemberView> {
 /// What to know about homes that do not answer, in a few words.
 pub fn silence(chat: &ChatView) -> Option<String> {
     if let Some(home) = &chat.waits_for {
-        return Some(format!("No contact with {home} right now. What you write waits here."));
+        return Some(format!("{home} is offline. Your messages will be sent when it's back online."));
     }
     let away = others(chat).filter(|member| member.reach == Reach::Away).filter_map(|member| member.home.as_deref());
     let away: Vec<&str> = away.collect::<BTreeSet<_>>().into_iter().collect();
@@ -32,7 +32,7 @@ pub fn silence(chat: &ChatView) -> Option<String> {
         [home] => (*home).to_owned(),
         [homes @ .., last] => format!("{} and {last}", homes.join(", ")),
     };
-    Some(format!("No contact with {homes} right now. They get it later."))
+    Some(format!("{homes} {} offline. Messages will be delivered later.", if away.len() == 1 { "is" } else { "are" }))
 }
 
 /// The other person, or the emoji of a group, or a few of those in it.

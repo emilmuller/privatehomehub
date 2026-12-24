@@ -73,7 +73,7 @@ pub fn undo(cx: &mut App) {
         if let Err(error) = answer.await {
             cx.update(|cx| {
                 let why = failure(&error, cx);
-                say(format!("That could not be taken back. {why}").into(), false, cx);
+                say(format!("Couldn't undo. {why}").into(), false, cx);
             });
         }
     })

@@ -116,6 +116,7 @@ pub struct Hub {
     updates: Updates,
     update_work: JoinHandle<()>,
     plugins: Plugins,
+    index: Index,
     index_work: JoinHandle<()>,
     wikis: Wikis,
     wiki_work: JoinHandle<()>,
@@ -133,6 +134,10 @@ pub struct Hub {
 
 impl Hub {
     /// The AI of the hub. Apps reach it over the network, this is for programs that contain a hub.
+    pub fn chat_ai(&self) -> &ChatAi {
+        &self.chat_ai
+    }
+
     pub fn agents(&self) -> &Agents {
         &self.agents
     }
@@ -487,7 +492,8 @@ impl Hub {
             update_work: tokio::spawn(updates.clone().work()),
             updates,
             home_work: tokio::spawn(homes.clone().work()),
-            index_work: tokio::spawn(index.work(audiences, live.clone())),
+            index_work: tokio::spawn(index.clone().work(audiences, live.clone())),
+            index,
             wiki_work: tokio::spawn(wikis.clone().work()),
             wikis,
             homes,
@@ -515,6 +521,11 @@ impl Hub {
         &self.calendars
     }
 
+    /// Everything that can be found.
+    pub fn index(&self) -> &Index {
+        &self.index
+    }
+
     /// Lets running requests finish, then closes the databases.
     /// What does not work for the people who live here. A new version asks itself this before it lets anybody in, and
     /// the old one before it goes.
@@ -534,8 +545,10 @@ impl Hub {
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;
-        // First, because the apps keep streams of events open for as long as these run.
+        // The apps keep streams of events open for as long as these run. They would come back at once, and look at
+        // everything again, if the door were still open.
         self.live.close();
+        self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         self.agents.stop().await;
         self.backup_work.abort();
         self.message_work.abort();
@@ -551,7 +564,6 @@ impl Hub {
         self.homes.stop().await;
         self.plugins.stop().await;
         self.away.stop().await;
-        self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.wikis.close().await;
         self.databases.close().await?;

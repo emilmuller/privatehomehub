@@ -1,0 +1,16 @@
+[package]
+name = "hub-gpu"
+description = "Lets the graphics card draw pictures beside the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

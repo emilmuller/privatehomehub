@@ -174,8 +174,8 @@ impl Render for Choose {
             div().size_full().flex().items_center().justify_center().child(words).into_any_element()
         };
         let grid = match self.photos() {
-            Loaded::Ready(photos) if photos.is_empty() && self.found.is_some() => nothing("No photo fits that"),
-            Loaded::Ready(photos) if photos.is_empty() => nothing("There are no photos at home yet"),
+            Loaded::Ready(photos) if photos.is_empty() && self.found.is_some() => nothing("No matching photos"),
+            Loaded::Ready(photos) if photos.is_empty() => nothing("No photos yet"),
             Loaded::Ready(_) => {
                 let rows = cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
                     let photos = this.photos().ready().cloned().unwrap_or_default();
@@ -193,7 +193,7 @@ impl Render for Choose {
         let chosen = self.chosen.len();
         let words = match chosen {
             0 => "Done".to_owned(),
-            count => format!("Take {}", words::many(count, "photo", "photos")),
+            count => format!("Add {}", words::many(count, "photo", "photos")),
         };
         let done =
             Button::new("done", words).primary().on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));

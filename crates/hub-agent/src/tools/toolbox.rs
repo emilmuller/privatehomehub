@@ -5,9 +5,13 @@
 //! are in groups, and one line about each group is enough to know when to open it.
 
 use hub_ai::ToolDefinition;
-use serde_json::{Value, json};
+use hub_protocol::ai::ConversationKind;
+use serde_json::json;
 
-use super::{Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, mail, offered, plugin, screen};
+use super::{
+    Failure, Job, Output, Tool, Work, browser, find, hub, is_offered, library, memory, offered, page, plugin, screen,
+    skill,
+};
 use crate::{account::Account, books::Talk};
 
 struct Group {
@@ -20,8 +24,9 @@ struct Group {
 const GROUPS: &[Group] = &[
     Group {
         name: "app",
-        about: "what people do in the app themselves, for them: posts, comments and reactions, albums, people and \
-            accounts, calendars and who sees them, letters and papers, calls, settings",
+        about: "what people do in the app themselves, for them: posts, comments and reactions, albums, calendars and who \
+            sees them, letters and papers, calls, settings, and who lives here. Never add a child or anybody else with SQL, \
+            because then nobody can look after them in the app",
         tools: &[<hub::UseHub as Job>::NAME],
     },
     Group {
@@ -62,13 +67,21 @@ const GROUPS: &[Group] = &[
         about: "connect the hub with a smart home, a device or a service, and look after what is connected",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
     },
+    Group {
+        name: "wiki",
+        about: "write or correct a page of the wiki yourself, take back something that was remembered, remove a skill",
+        tools: &[<page::WritePage as Job>::NAME, <memory::Forget as Job>::NAME, <skill::RemoveSkill as Job>::NAME],
+    },
 ];
 
 pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
 
 /// The tools of this conversation, and which of them are only there on request.
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
-    let groups: Vec<_> = GROUPS.iter().filter(|group| !in_group(group, account, talk).is_empty()).collect();
+    // Whoever looks after the wiki has few tools and needs all of them.
+    let is_tidying = talk.shown.kind == ConversationKind::Tidying;
+    let is_there = |group: &&Group| !is_tidying && !in_group(group, account, talk).is_empty();
+    let groups: Vec<_> = GROUPS.iter().filter(is_there).collect();
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();
         if tool.name() == OPEN_TOOLS {

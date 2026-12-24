@@ -352,7 +352,7 @@ fn framed(id: gpui_kit::ElementId, larger: Larger, picture: Option<Arc<RenderIma
         // A press between the buttons should not open it.
         .occlude()
         .children(larger::copies(&larger))
-        .child(Button::icon_only("larger", Icon::Named("fullscreen"), "Open larger").on_click({
+        .child(Button::icon_only("larger", Icon::Named("fullscreen"), "View larger").on_click({
             let larger = larger.clone();
             move |_, window, cx| larger.clone().open(window, cx)
         }));

@@ -100,7 +100,7 @@ pub struct Due {
 }
 
 /// Parts of the hub that say what the AI wrote or said. If that were a source, it would prove itself right.
-const OWN_WORDS: [&str; 4] = [PAGES, "pages", "memories", "conversations"];
+const OWN_WORDS: [&str; 3] = [PAGES, "skills", "conversations"];
 
 /// Nobody reads the end of a longer page on the web either.
 const LONGEST_WEB_PAGE: usize = 200_000;
@@ -221,7 +221,10 @@ impl Wiki {
     async fn evidence(&self, evidence: &Evidence, sight: Sight) -> Result<Known> {
         match evidence {
             Evidence::Source(id) => self.known_source(*id, sight).await,
-            Evidence::Thing(key) if key.source == MEMOS => self.known_source(key.id, sight).await,
+            // One of the family can be a source for a page of somebody's own, and is a thing like any other then.
+            Evidence::Thing(key) if key.source == MEMOS && self.has_source(key.id).await? => {
+                self.known_source(key.id, sight).await
+            }
             Evidence::Thing(key) if OWN_WORDS.contains(&&*key.source) => Err(refused(
                 "Pages, memories and conversations with you are no source, because you wrote them. Name what the page \
                  rests on, or remember what the person said and name that",
@@ -240,6 +243,12 @@ impl Wiki {
                 Ok(Known { says: source.says(), source, is_there: false, version: None })
             }
         }
+    }
+
+    /// Whether the wiki knows a source by this id.
+    pub async fn has_source(&self, id: Uuid) -> Result<bool> {
+        let query = sqlx::query_scalar("select exists (select from sources where id = $1)");
+        Ok(query.bind(id).fetch_one(&self.pool).await?)
     }
 
     async fn known_source(&self, id: Uuid, sight: Sight) -> Result<Known> {

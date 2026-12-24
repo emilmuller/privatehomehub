@@ -5,14 +5,16 @@ use axum::{
     routing::{delete, get, post},
 };
 use hub_home::Home;
+use hub_index::Audience;
 use hub_protocol::wiki::{
-    SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiOf, WikiPage, WikiQuestion,
+    NewWikiMemo, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiOf, WikiPage, WikiQuestion,
 };
 use hub_web::{ApiError, Body, Gate, SignedIn};
+use jiff::{Timestamp, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Person, Sight, Wiki, WikiError, Wikis};
+use crate::{For, NewMemo, Person, Sight, Wiki, WikiError, Wikis};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -45,7 +47,7 @@ where
     Router::new()
         .route("/wiki", get(cards))
         .route("/wiki/history", get(all_history))
-        .route("/wiki/memos", get(memos))
+        .route("/wiki/memos", get(memos).post(remember))
         .route("/wiki/questions", get(questions))
         .route("/wiki/settle", post(settle))
         .route("/wiki/pages", post(save))
@@ -158,6 +160,33 @@ async fn memos(
     Query(Skip { of, skip }): Query<Skip>,
 ) -> Result<Json<Vec<WikiMemo>>> {
     Ok(Json(wikis.of(of, me.user_id).await?.memos(AT_ONCE, skip).await?))
+}
+
+/// Whoever writes it says so, which is all the evidence there is.
+async fn remember(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Body(NewWikiMemo { of, text }): Body<NewWikiMemo>,
+) -> Result<Json<WikiMemo>> {
+    let Person { id, name } = person(&home, &me).await?;
+    let zone = home.time_zone().await?.and_then(|zone| TimeZone::get(&zone).ok()).unwrap_or(TimeZone::UTC);
+    let memo = NewMemo {
+        quote: text.clone(),
+        text,
+        by: Some(id),
+        by_name: name,
+        at: Timestamp::now(),
+        origin: None,
+        also_from: Vec::new(),
+        outside: false,
+    };
+    let whose = match of {
+        WikiOf::Home => Audience::Home,
+        WikiOf::Mine => Audience::Own(id),
+    };
+    let kept = wikis.remember(memo, &[For { whose, private: false }], &zone).await?;
+    Ok(Json(wikis.of(of, id).await?.memo(kept.id).await?.ok_or(WikiError::NotFound)?))
 }
 
 async fn forget(State(wikis): State<Wikis>, me: SignedIn, Path((of, id)): Path<(WikiOf, Uuid)>) -> Result<StatusCode> {

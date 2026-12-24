@@ -1,21 +1,44 @@
-use hub_protocol::ai::{ConversationKind, Page, PageKind, PageName};
+//! The wiki, as the AI reads and writes it.
+
+use std::fmt::Write as _;
+
+use hub_protocol::{
+    ai::SkillName,
+    wiki::{WikiPage, WikiSource},
+};
+use hub_wiki::{Ask, Cite, Evidence, Sight, Step, WikiError, Write};
+use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, sharing};
+use super::{Failure, Job, Output, Request, Work, sharing, web};
 use crate::{
     account::Account,
     clock,
-    pages::{self, Change},
+    knowledge::{self, Shelf},
+    skills,
 };
+
+/// Characters of a page at once.
+const AT_ONCE: usize = 20_000;
+
+/// Earlier versions in one answer.
+const MOST_EDITS: u32 = 30;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadInput {
+    /// The name of a page of the wiki, or of a skill.
     name: String,
-    /// True to see all earlier versions with their ids and the reasons for the changes.
+    /// Also shows what comes from private conversations, which makes this conversation private.
+    #[serde(default)]
+    private: bool,
+    /// True to see what was changed when and why, instead of the page.
     #[serde(default)]
     history: bool,
+    /// Long pages come in parts. 1 when left out.
+    #[serde(default)]
+    part: Option<usize>,
 }
 
 pub struct ReadPage;
@@ -23,8 +46,9 @@ pub struct ReadPage;
 impl Job for ReadPage {
     type Input = ReadInput;
     const NAME: &'static str = "read_page";
-    const ABOUT: &'static str = "Reads one of your pages, with what it links to and what links to it. Read a skill \
-        before work that it is about, and follow links when they help.";
+    const ABOUT: &'static str = "Reads a page of the wiki or one of your skills. Every line of the wiki has a number and \
+        says where it is known from. Look at the source itself, by its id, before somebody relies on a line for \
+        something that matters. Read a skill before work that it is about.";
 
     fn title(input: &Self::Input) -> String {
         format!("Reading its notes “{}”", input.name)
@@ -32,47 +56,174 @@ impl Job for ReadPage {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let zone = clock::zone(&account.books.time_zone().await?);
-        if input.history {
-            let mut text = String::new();
-            for (shared, private) in [(false, false), (false, true), (true, false)] {
-                let name = PageName { name: input.name.clone(), shared, private };
-                for version in pages::versions(account, &name).await? {
-                    let owner = if shared { "shared" } else { "personal" };
-                    let removed = if version.removed { ", removed" } else { "" };
-                    let (id, page) = (version.id, version.page);
-                    let at = clock::written(page.changed_at, &zone);
-                    text.push_str(&format!("{id} ({owner}{removed}, {at}): {}\n{}\n\n", version.why, page.text));
-                }
+        let zone = account.zone().await?;
+        let is_private = is_private(work, &input);
+        let mut texts = Vec::new();
+        for shelf in account.shelves(is_private).await? {
+            let page = match shelf.wiki.page_called(&input.name, shelf.sight).await {
+                Ok(page) => page,
+                Err(WikiError::NotFound) => continue,
+                Err(other) => return Err(other.into()),
+            };
+            let text = match input.history {
+                true => history(&shelf, &page, &zone).await?,
+                false => shown(account, &shelf, &page, &zone).await,
+            };
+            texts.push(text);
+        }
+        if let Some((text, private)) = skill(work, &input, &zone).await? {
+            if private {
+                work.mark_private().await?;
             }
-            let text = if text.is_empty() { "There never was such a page.".into() } else { text };
-            // Earlier versions may know more than the current one.
-            return Ok(Output { text, private: true });
+            texts.push(text);
         }
-        let known = pages::list(account).await?;
-        let seen = pages::seen(&known, work.is_private(), true);
-        let Some(page) = seen.iter().find(|page| page.name == input.name) else {
-            return Err(Failure(format!("There is no page called “{}”. search finds all pages", input.name)));
-        };
-        let mut text = format!("{}\n\n{}", page.about, page.text);
-        let links: Vec<_> = pages::links(&page.text).into_iter().collect();
-        let things = things(account, &links).await;
-        if !things.is_empty() {
-            let things = things.iter().map(|(id, kind, name)| format!("{name} ({kind} {id})")).collect::<Vec<_>>();
-            text.push_str(&format!("\n\nIn the home database: {}", things.join(", ")));
+        if texts.is_empty() {
+            let hidden = account.own_shelf(true).await?.wiki.page_called(&input.name, Sight::All).await.is_ok();
+            return Err(Failure(match hidden {
+                true => "This page comes from private conversations. Set private to read it".into(),
+                false => format!("There is no page called “{}”. search finds all of them", input.name),
+            }));
         }
-        // Names of private pages must not get into a conversation that is not private.
-        let open = pages::seen(&known, work.is_private() || page.private, false);
-        let from = pages::linked_from(&open, &page.name);
-        if !from.is_empty() {
-            text.push_str(&format!("\n\nPages that link here: {}", from.join(", ")));
-        }
-        Ok(Output { text, private: page.private })
+        let text = texts.join("\n\n");
+        let number = input.part.unwrap_or(1).max(1);
+        let parts = parts(&text);
+        let part = parts.get(number - 1).ok_or_else(|| Failure(format!("There are only {} parts", parts.len())))?;
+        let note = if parts.len() > 1 { format!("[Part {number} of {}]\n", parts.len()) } else { String::new() };
+        Ok(Output { text: format!("{note}{part}"), private: is_private })
     }
 }
 
+/// What was said openly is put in order apart from the rest.
+fn is_private(work: &Work, input: &ReadInput) -> bool {
+    work.is_private() || input.private && !work.is_tidying()
+}
+
+/// Cut between two lines.
+fn parts(text: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    for line in text.lines() {
+        if parts.last().is_some_and(|part| !part.is_empty() && part.len() + line.len() > AT_ONCE) {
+            parts.push(String::new());
+        }
+        if let Some(part) = parts.last_mut() {
+            part.push_str(line);
+            part.push('\n');
+        }
+    }
+    parts
+}
+
+/// A page with the numbers of its lines, and everything that is worth knowing about them.
+async fn shown(account: &Account, shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> String {
+    let card = &page.card;
+    let mut text = format!("“{}” ({}", card.name, shelf.whose());
+    if !card.folder.is_empty() {
+        let _ = write!(text, ", in {}", card.folder);
+    }
+    let _ = writeln!(text, "{})", if card.always { ", always in mind" } else { "" });
+    if !card.about.is_empty() {
+        let _ = writeln!(text, "{}", card.about);
+    }
+    text.push('\n');
+    for line in &page.lines {
+        if line.gap {
+            text.push('\n');
+        }
+        let marks: String = line.sources.iter().map(|cite| format!("[{}]", cite.source)).collect();
+        let _ = write!(text, "{}: {} {marks}", line.number, line.text);
+        let mut notes = Vec::new();
+        notes.extend(line.by.as_ref().map(|by| format!("written by {by}")));
+        notes.extend(line.against.map(|other| format!("line {other} says something else, and nobody has decided yet")));
+        notes.extend(line.check_on.map(|day| format!("look again on {day}")));
+        if line.sources.iter().any(|cite| cite.changed) {
+            notes.push("its source says something else by now".into());
+        }
+        if line.private {
+            notes.push("private".into());
+        }
+        if !notes.is_empty() {
+            let _ = write!(text, " ({})", notes.join("; "));
+        }
+        text.push('\n');
+    }
+    if !page.sources.is_empty() {
+        text += "\nSources:\n";
+        for (n, source) in page.sources.iter().enumerate() {
+            let _ = writeln!(text, "[{}] {}", n + 1, in_words(source, zone));
+        }
+    }
+    let links: Vec<String> = page.lines.iter().flat_map(|line| hub_wiki::links(&line.text)).collect();
+    let things = known_things(account, &links).await;
+    if !things.is_empty() {
+        let things = things.iter().map(|(id, kind, name)| format!("{name} ({kind} {id})")).collect::<Vec<_>>();
+        let _ = writeln!(text, "\nIn the home database: {}", things.join(", "));
+    }
+    if !page.linked_from.is_empty() {
+        let from: Vec<&str> = page.linked_from.iter().map(|card| card.name.as_str()).collect();
+        let _ = writeln!(text, "\nPages that link here: {}", from.join(", "));
+    }
+    text.trim_end().to_owned()
+}
+
+/// Where a line is known from, with the id to look at it.
+fn in_words(source: &WikiSource, zone: &TimeZone) -> String {
+    const LONGEST: usize = 300;
+    let words = |text: &str| super::first_words(text, LONGEST);
+    let mut about = vec![match source.kind.as_str() {
+        "memo" => format!("“{}”", words(&source.text)),
+        "hand" => "written here".into(),
+        kind => format!("{kind} “{}”", words(&source.title)),
+    }];
+    about.extend(source.by.clone());
+    about.extend(source.at.map(|at| zone.to_datetime(at).strftime("%-d %B %Y").to_string()));
+    if source.outside {
+        about.push("by somebody from outside".into());
+    }
+    about.extend(source.address.clone());
+    // What another part of the hub keeps is read there, and that part knows it by its own id.
+    about.push(format!("id {}", source.thing.unwrap_or(source.id)));
+    about.join(", ")
+}
+
+async fn history(shelf: &Shelf, page: &WikiPage, zone: &TimeZone) -> hub_wiki::Result<String> {
+    let edits = shelf.wiki.history(Some(page.card.id), MOST_EDITS, shelf.sight).await?;
+    let lines = edits.iter().map(|edit| {
+        let by = edit.by.as_deref().unwrap_or("you");
+        format!("- Version {}, {}, by {by}: {}", edit.version, clock::written(edit.at, zone), edit.why)
+    });
+    let lines: Vec<String> = lines.collect();
+    Ok(format!("“{}” ({})\n{}", page.card.name, shelf.whose(), lines.join("\n")))
+}
+
+/// One of the skills, and whether it is private.
+async fn skill(work: &Work, input: &ReadInput, zone: &TimeZone) -> Result<Option<(String, bool)>, Failure> {
+    let account = &work.account;
+    let is_private = is_private(work, input);
+    let known = skills::list(account).await?;
+    let is_meant = |name: &str| name.to_lowercase() == input.name.trim().to_lowercase();
+    let seen = skills::seen(&known, is_private, is_private);
+    let skill = seen.into_iter().find(|skill| is_meant(&skill.name));
+    if !input.history {
+        return Ok(
+            skill.map(|skill| (format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text), false))
+        );
+    }
+    let mut text = String::new();
+    for (shared, private) in [(false, false), (false, true), (true, false)] {
+        let name = SkillName { name: input.name.trim().to_owned(), shared, private };
+        for version in skills::versions(account, &name).await?.into_iter().filter(|_| is_private || !private) {
+            let owner = if shared { "shared" } else { "personal" };
+            let removed = if version.removed { ", removed" } else { "" };
+            let (id, skill) = (version.id, version.skill);
+            let at = clock::written(skill.changed_at, zone);
+            let _ = write!(text, "{id} ({owner}{removed}, {at}): {}\n{}\n\n", version.why, skill.text);
+        }
+    }
+    Ok((!text.is_empty()).then_some((text, false)))
+}
+
 /// The entities of the home that have one of these names. A page is as good without them.
-async fn things(account: &Account, names: &[String]) -> Vec<(Uuid, String, String)> {
+pub async fn known_things(account: &Account, names: &[String]) -> Vec<(Uuid, String, String)> {
     let found = async {
         let mut home = account.home.home.connection().await?;
         let query = sqlx::query_as("select id, kind, name from entities where name = any($1) order by name limit 50");
@@ -81,195 +232,196 @@ async fn things(account: &Account, names: &[String]) -> Vec<(Uuid, String, Strin
     found.await.unwrap_or_default()
 }
 
-/// Which of these names belong to something in the home database.
-pub async fn known_things(account: &Account, names: &[String]) -> Vec<String> {
-    things(account, names).await.into_iter().map(|(_, _, name)| name).collect()
-}
-
 #[derive(Deserialize, JsonSchema)]
-pub struct SaveInput {
-    /// Short and lasting, such as "Garden" or "weekly menu". A page with this name gets a new version.
+pub struct WriteInput {
+    /// Short and lasting, such as "Emma", "The car" or "Summer 2027". Makes the page if there is none.
     name: String,
-    /// What it is about or when it is useful, in one sentence. This is what you see before you decide to read it.
-    /// Leave it out to keep the one there is.
+    /// True for the page that everybody at home reads. Otherwise it is only for whoever you work for.
     #[serde(default)]
-    about: Option<String>,
-    /// The whole page in Markdown. Link other pages and things or people of the home as [[name]].
+    for_everybody: bool,
+    /// Where it belongs, such as "House/Kitchen". For a new page, or to move it.
     #[serde(default)]
-    text: Option<String>,
-    /// Instead of the text, replaces parts of the page there is.
+    folder: Option<String>,
+    /// Another name for the page. Links to the earlier one still lead there.
     #[serde(default)]
-    edits: Vec<Edit>,
-    /// "skill" for how to do something well: steps, queries that work, scripts, mistakes to avoid. "knowledge" for
-    /// everything else.
+    rename: Option<String>,
+    /// What the page is about, in one sentence. That is what you see before you decide to read it.
     #[serde(default)]
-    kind: Option<Kind>,
-    /// True if you should always have it in mind. Only for short texts that matter in most conversations.
+    about: Option<About>,
+    /// True to have it in mind in every conversation. Only for a short page that matters in most of them.
     #[serde(default)]
     always: Option<bool>,
-    /// True for the page of the whole household, which everybody can see. Otherwise it is only for the person you
-    /// work for.
     #[serde(default)]
-    shared: bool,
-    /// What is new and where it comes from, in one sentence.
+    steps: Vec<StepInput>,
+    /// What somebody at home should be asked when there is an occasion, because the page needs it and nobody knows it.
+    #[serde(default)]
+    questions: Vec<String>,
+    /// What is new, in one sentence.
     why: String,
-    /// Instead of everything else, brings back this earlier version from the history.
-    #[serde(default)]
-    go_back_to: Option<Uuid>,
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct Edit {
-    /// Text that is there exactly once. Empty to add something at the end.
-    pub old: String,
-    pub new: String,
+pub struct About {
+    text: String,
+    sources: Vec<SourceInput>,
+}
+
+/// One change to one line.
+#[derive(Deserialize, JsonSchema)]
+pub struct StepInput {
+    /// "replace" and "remove" are for the line with the number in line. "add" puts a new line behind it, at the end of the
+    /// page without a number, and at the top with 0.
+    r#do: Do,
+    #[serde(default)]
+    line: Option<u32>,
+    /// One line of Markdown: one statement, a heading, or a row of a table. Link other pages, people and things as [[name]].
+    #[serde(default)]
+    text: String,
+    /// True to leave an empty line before it.
+    #[serde(default)]
+    space_before: bool,
+    /// Where the line is known from. Only headings do without.
+    #[serde(default)]
+    sources: Vec<SourceInput>,
+    /// The number of a line that says something else, if it is not clear which one is right.
+    #[serde(default)]
+    against: Option<u32>,
+    /// The day on which the line may not be true any more, such as when something expires, as 2027-03-01.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    look_again_on: Option<Date>,
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-enum Kind {
-    Knowledge,
-    Skill,
+enum Do {
+    Add,
+    Replace,
+    Remove,
 }
 
-impl From<Kind> for PageKind {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Knowledge => Self::Knowledge,
-            Kind::Skill => Self::Skill,
-        }
-    }
+#[derive(Clone, Deserialize, JsonSchema)]
+pub struct SourceInput {
+    /// The id of a memo, a document, a mail or anything else that search or read_page show, or the address of a web page
+    /// that you opened in this conversation.
+    id: String,
+    /// The words there that say so, copied exactly.
+    quote: String,
 }
 
-pub struct SavePage;
+pub struct WritePage;
 
-impl Job for SavePage {
-    type Input = SaveInput;
-    const NAME: &'static str = "save_page";
-    const ABOUT: &'static str = "Writes a page for your later self. This is how you get better, so use it on your own: \
-        when you worked out how to do something that will come up again, when you learned a lot about something, when \
-        a page turned out to be wrong, or when somebody corrects how you behave. The skill “character” replaces your \
-        basic instructions about how to behave. Every version is kept. Data such as lists and appointments belongs \
-        in a database instead.";
+impl Job for WritePage {
+    type Input = WriteInput;
+    const NAME: &'static str = "write_page";
+    const ABOUT: &'static str = "Writes a page of the wiki, line by line. It is for what people come back to: who \
+        somebody is, the house, the car, a school, a trip, a plan. Read the page first if there is one. Every line rests \
+        on a source with its own words. So first remember what a person said, and use the id of that memo. Write no more \
+        than the source says, with its doubts, and nothing that you only think. What a person wrote on the page stays. If \
+        something else says otherwise, add a line against it.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Writing down what it learned: {}", input.name)
+        format!("Writing in the wiki: {}", input.name)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        if !input.shared {
+        if !input.for_everybody || work.account.is_the_whole_home() {
             return Ok(None);
         }
-        let mut details = vec![input.about.as_deref().unwrap_or_default(), input.text.as_deref().unwrap_or_default()];
-        details.extend(input.edits.iter().map(|edit| edit.new.as_str()));
+        let mut details: Vec<&str> = input.about.iter().map(|about| about.text.as_str()).collect();
+        details.extend(input.steps.iter().map(|step| step.text.as_str()));
         details.push(&input.why);
-        let question = format!("Share the page “{}” with everyone in the household?", input.name);
-        Ok(sharing(work, &question, details.join("\n\n")))
+        let question = format!("Write on the page “{}”, which everybody at home reads?", input.name);
+        Ok(sharing(work, &question, details.join("\n")))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        if input.shared && work.talk.shown.kind == ConversationKind::Tidying {
-            return Err(Failure("While tidying up you only change pages of the person".into()));
+        let own = account.own_shelf(work.is_private()).await?;
+        if input.for_everybody && !own.is_of_the_home && work.is_tidying() {
+            return Err(Failure("While tidying up you only change pages of this wiki".into()));
         }
-        let known = pages::list(account).await?;
-        if let Some(version) = input.go_back_to {
-            for private in [false, true] {
-                let name = PageName { name: input.name.clone(), shared: input.shared, private };
-                if pages::go_back(account, &name, version).await? {
-                    return Ok(Output { text: "Brought back.".into(), private });
+        let shelf = match input.for_everybody && !own.is_of_the_home {
+            true => account.shelf_of_the_home().ok_or_else(|| Failure("Somebody here does not live here".into()))?,
+            false => own,
+        };
+        let known = match shelf.wiki.page_called(&input.name, shelf.sight).await {
+            Ok(page) => Some(page.card.id),
+            Err(WikiError::NotFound) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let mut steps = Vec::new();
+        for step in input.steps {
+            let cites = cites(work, &shelf, step.sources).await?;
+            let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
+            steps.push(match step.r#do {
+                Do::Add => Step::Add {
+                    after: step.line,
+                    text: step.text,
+                    gap: step.space_before,
+                    cites,
+                    against: step.against,
+                    check_on: step.look_again_on,
+                },
+                Do::Replace => {
+                    Step::Replace { number: number()?, text: step.text, cites, check_on: step.look_again_on }
                 }
-            }
-            return Err(Failure("There is no such version".into()));
+                Do::Remove => Step::Remove { number: number()?, cites },
+            });
         }
-        // What the new version starts from, which is never a page of somebody else or for somebody else.
-        let seen = known.iter().filter(|page| page.shared == input.shared).cloned().collect::<Vec<_>>();
-        let before = pages::seen(&seen, work.is_private(), true).into_iter().find(|page| page.name == input.name);
-        let text = match (input.text, input.edits.is_empty(), before) {
-            (Some(text), true, _) => text,
-            (Some(_), false, _) => return Err(Failure("Give either the text or edits".into())),
-            (None, _, Some(before)) => edited(&before.text, &input.edits)?,
-            (None, _, None) => return Err(Failure("There is no such page yet, so it needs a text".into())),
+        let about = match input.about {
+            Some(About { text, sources }) => Some((text, cites(work, &shelf, sources).await?)),
+            None => None,
         };
-        let private = !input.shared && (work.is_private() || before.is_some_and(|before| before.private));
-        let change = Change {
-            about: input.about.or(before.map(|before| before.about.clone())).unwrap_or_default(),
-            kind: input.kind.map(PageKind::from).or(before.map(|before| before.kind())).unwrap_or_default(),
-            always: input.always.or(before.map(|before| before.always)).unwrap_or_default(),
-            name: PageName { name: input.name, shared: input.shared, private },
-            text,
+        let write = Write {
+            page: known,
+            name: input.rename.or(known.is_none().then_some(input.name)),
+            folder: input.folder,
+            always: input.always,
+            about,
+            steps,
             why: input.why,
-            removed: false,
+            private: shelf.is_private,
+            zone: account.zone().await?,
         };
-        pages::save(account, change).await?;
-        Ok("Saved.".into())
+        let written = shelf.wiki.write(write).await?;
+        for question in input.questions {
+            let ask = Ask { question, page: Some(written.page), source: None, private: shelf.is_private };
+            shelf.wiki.ask(&ask).await?;
+        }
+        let mut text = format!("Written ({}).", shelf.whose());
+        if !written.lines.is_empty() {
+            let lines: Vec<String> = written.lines.iter().map(u32::to_string).collect();
+            let _ = write!(text, " New lines: {}.", lines.join(", "));
+        }
+        for note in written.notes {
+            let _ = write!(text, "\nLook at this once more: {note}.");
+        }
+        Ok(text.into())
     }
 }
 
-pub fn edited(text: &str, edits: &[Edit]) -> Result<String, Failure> {
-    let mut text = text.to_owned();
-    for edit in edits {
-        if edit.old.is_empty() {
-            text = format!("{}\n{}", text.trim_end(), edit.new);
-            continue;
-        }
-        match text.matches(&edit.old).count() {
-            1 => text = text.replacen(&edit.old, &edit.new, 1),
-            0 => return Err(Failure(format!("It does not contain “{}”", super::first_words(&edit.old, 100)))),
-            count => {
-                let old = super::first_words(&edit.old, 100);
-                return Err(Failure(format!("“{old}” is there {count} times. Give more of the text around it")));
+async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<Vec<Cite>, Failure> {
+    let mut cites = Vec::new();
+    for SourceInput { id, quote } in sources {
+        let id = id.trim();
+        let evidence = match id.parse::<Uuid>() {
+            Ok(id) => knowledge::evidence(&work.account, shelf, id).await?,
+            Err(_) if id.starts_with("http") => {
+                web::opened(work, id).await?.map(|(title, text)| Evidence::Web { address: id.to_owned(), title, text })
             }
-        }
-    }
-    Ok(text)
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub struct RemoveInput {
-    name: String,
-    /// Whether the shared one is meant or the personal one.
-    #[serde(default)]
-    shared: bool,
-    /// The reason, in one sentence.
-    why: String,
-}
-
-pub struct RemovePage;
-
-impl Job for RemovePage {
-    type Input = RemoveInput;
-    const NAME: &'static str = "remove_page";
-    const ABOUT: &'static str = "Removes a page that is no longer useful. Its history stays.";
-    const CHANGES: bool = true;
-
-    fn title(input: &Self::Input) -> String {
-        format!("Removing its notes “{}”", input.name)
-    }
-
-    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
-        let question = format!("Remove the shared page “{}”?", input.name);
-        Ok(input.shared.then(|| sharing(work, &question, input.why.clone())).flatten())
-    }
-
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        if input.shared && work.talk.shown.kind == ConversationKind::Tidying {
-            return Err(Failure("While tidying up you only change pages of the person".into()));
-        }
-        let known: Vec<_> = pages::list(&work.account).await?.into_iter().map(Page::from).collect();
-        // Without knowing anything private, only the open one can be meant.
-        let wanted = |private: bool| {
-            known.iter().find(|page| {
-                let PageName { name, shared, private: is_private } = &page.name;
-                *name == input.name && *shared == input.shared && *is_private == private
-            })
+            Err(_) => None,
         };
-        let page = if work.is_private() { wanted(true).or(wanted(false)) } else { wanted(false) };
-        let page = page.ok_or_else(|| Failure("There is no such page".into()))?;
-        pages::remove(&work.account, &page.name, input.why).await?;
-        Ok("Removed.".into())
+        let evidence = evidence.ok_or_else(|| {
+            Failure(format!(
+                "There is no source “{id}”. Use the id that search, read_page or remember shows, or the address of a \
+                 page that you opened with web_fetch in this conversation"
+            ))
+        })?;
+        cites.push(Cite { evidence, quote });
     }
+    Ok(cites)
 }
 
 #[cfg(test)]
@@ -277,12 +429,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edits_change_exactly_one_place() {
-        let edit = |old: &str, new: &str| Edit { old: old.into(), new: new.into() };
-        let text = "Milk on Monday\nBread on Friday";
-        let edits = [edit("Monday", "Tuesday"), edit("", "Eggs never")];
-        assert_eq!(edited(text, &edits).unwrap(), "Milk on Tuesday\nBread on Friday\nEggs never");
-        assert!(edited(text, &[edit(" on ", " at ")]).unwrap_err().0.contains("2 times"));
-        assert!(edited(text, &[edit("Sunday", "")]).is_err());
+    fn long_pages_come_in_parts() {
+        let text = (0..900).map(|n| format!("{n}: {}\n", "word ".repeat(8))).collect::<String>();
+        let all = parts(&text);
+        assert!(all.len() > 1 && all.iter().all(|part| part.len() <= AT_ONCE + 1));
+        assert_eq!(all.concat(), text);
+        assert_eq!(parts("one\ntwo"), ["one\ntwo\n"]);
     }
 }

@@ -83,5 +83,6 @@ fn lines(chat: &ChatView, you: Address) -> Vec<Line> {
         _ => false,
     });
     let messages = chat.messages.iter().skip(came.unwrap_or(0));
-    messages.filter_map(said).map(|said| Line { name: said.name, at: said.at, text: said.text }).collect()
+    let said = messages.filter_map(|message| said(message, message.from.home));
+    said.map(|said| Line { text: said.in_full(), name: said.name, at: said.at }).collect()
 }

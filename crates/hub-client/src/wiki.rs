@@ -1,5 +1,5 @@
 use hub_protocol::wiki::{
-    SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiOf, WikiPage, WikiQuestion,
+    NewWikiMemo, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiOf, WikiPage, WikiQuestion,
 };
 use reqwest::Method;
 use uuid::Uuid;
@@ -60,6 +60,11 @@ impl Session {
     /// What the AI kept from talks, the last first. `skip` is how many of them somebody has seen already.
     pub async fn wiki_memos(&self, of: WikiOf, skip: u32) -> Result<Vec<WikiMemo>, Error> {
         self.get(&format!("/wiki/memos?of={}&skip={skip}", name(of))).await
+    }
+
+    /// Something that the AI should know from now on.
+    pub async fn add_wiki_memo(&self, memo: &NewWikiMemo) -> Result<WikiMemo, Error> {
+        self.post("/wiki/memos", memo).await
     }
 
     /// Everything goes that rests on it.

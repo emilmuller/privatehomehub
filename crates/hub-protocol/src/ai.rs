@@ -3,6 +3,7 @@
 //! An app loads what it shows with ordinary requests and keeps it current with one stream of [`AiEvent`]s.
 
 pub mod computer;
+pub mod page;
 
 use std::collections::BTreeMap;
 
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use self::computer::{FileChange, Picture, RunningCommand};
 use crate::screens::Look;
 
 /// Whether the AI can be used, and what this person may choose from.
@@ -344,6 +346,33 @@ pub struct Computer {
     pub folder: String,
     /// Such as `windows`.
     pub platform: String,
+    #[serde(default)]
+    pub freedom: Freedom,
+}
+
+impl Computer {
+    /// However freely the AI may work there.
+    pub fn is_same_place(&self, other: &Self) -> bool {
+        self.device_id == other.device_id && self.folder == other.folder
+    }
+}
+
+/// What the AI may do in a folder without a question. Only the app on that computer can change it.
+///
+/// Whatever it is, commands that only look never need a question, and those that reach further than the folder or
+/// cannot be taken back always do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Freedom {
+    /// Look at everything and make a plan, but change nothing.
+    Look,
+    /// Ask before every change and every command.
+    #[default]
+    Ask,
+    /// Change files, but ask before running commands.
+    Files,
+    /// Change files and run commands.
+    Everything,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -382,6 +411,9 @@ pub struct ConversationDetails {
     pub queued: Vec<Queued>,
     /// What the AI is writing right now.
     pub draft: Option<Draft>,
+    /// Commands on the person's computer that run right now.
+    #[serde(default)]
+    pub commands: Vec<RunningCommand>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -467,6 +499,12 @@ pub enum EntryBody {
         call: String,
         output: String,
         failed: bool,
+        /// What the AI looked at in it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pictures: Vec<Picture>,
+        /// What it did to files on the person's computer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<FileChange>,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {
@@ -579,6 +617,9 @@ pub enum WaitsFor {
         details: String,
         /// Whether [`Answer::AllowAlways`] is possible.
         can_always: bool,
+        /// What that would allow, when it is not obvious.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        always: Option<String>,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
     Question {
@@ -613,6 +654,9 @@ pub enum Answer {
 pub struct ComputerCall {
     pub id: Uuid,
     pub conversation: Uuid,
+    /// Refers to [`AiPart::Call::id`].
+    #[serde(default)]
+    pub call: String,
     pub folder: String,
     pub name: String,
     pub input: Value,
@@ -625,10 +669,14 @@ pub struct ComputerReady {
     pub running: Vec<Uuid>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComputerResult {
     pub output: String,
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<FileChange>,
 }
 
 /// Something that happens by itself, later or again and again.
@@ -747,49 +795,23 @@ pub struct Notification {
 }
 
 /// Something the AI remembers about a person across conversations.
+/// How the AI does something, or how it behaves. It writes and improves its skills by itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Memory {
-    pub id: Uuid,
-    pub text: String,
-    pub created_at: Timestamp,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewMemory {
-    pub text: String,
-}
-
-/// Something the AI wrote down for itself: what it knows, or how it does something. Pages link to each other like a
-/// small encyclopedia about the household. The AI writes and improves them itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Page {
+pub struct Skill {
     #[serde(flatten)]
-    pub name: PageName,
-    /// What it is about, in one sentence.
+    pub name: SkillName,
+    /// When it is useful, in one sentence.
     pub about: String,
-    /// Markdown. `[[name]]` or `[[name|other words]]` links to another page, or to something in the home by its name.
+    /// Markdown.
     pub text: String,
-    pub kind: PageKind,
     /// Always in the AI's mind instead of being looked up.
     pub always: bool,
-    /// The names the text links to.
-    pub links: Vec<String>,
     pub changed_at: Timestamp,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PageKind {
-    /// What the AI knows about something.
-    #[default]
-    Knowledge,
-    /// How the AI does something, or how it behaves.
-    Skill,
-}
-
-/// Which page is meant. Pages with the same name can exist beside each other.
+/// Which skill is meant. Skills with the same name can exist beside each other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageName {
+pub struct SkillName {
     pub name: String,
     /// For everyone in the household. Otherwise only for this person.
     pub shared: bool,
@@ -799,19 +821,19 @@ pub struct PageName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageVersion {
+pub struct SkillVersion {
     pub id: Uuid,
-    /// The page was removed at this point.
+    /// It was removed at this point.
     pub removed: bool,
     /// What was changed and where it comes from.
     pub why: String,
-    pub page: Page,
+    pub skill: Skill,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageGoBack {
+pub struct SkillGoBack {
     #[serde(flatten)]
-    pub page: PageName,
+    pub skill: SkillName,
     pub version: Uuid,
 }
 
@@ -869,6 +891,14 @@ pub enum AiEvent {
         conversation: Uuid,
         call: String,
     },
+    /// Somebody wrote something while a command runs. It goes on in the background, so that the AI can read it.
+    ComputerHurry {
+        conversation: Uuid,
+    },
+    /// How a command on the person's computer is getting on. Sent again and again while it prints, and once at its end.
+    Command {
+        command: RunningCommand,
+    },
     Notification {
         notification: Notification,
     },
@@ -882,8 +912,7 @@ pub enum AiEvent {
     },
     SchedulesChanged,
     IdeasChanged,
-    MemoriesChanged,
-    PagesChanged,
+    SkillsChanged,
     /// Only sent to the computer that should do it.
     ComputerCall {
         call: ComputerCall,

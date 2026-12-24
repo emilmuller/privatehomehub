@@ -48,7 +48,7 @@ impl WayIn {
     pub const ALL: [Self; 3] = [Self::Code, Self::Password, Self::Open];
 
     /// To pick from, in the same order.
-    pub const NAMES: &[&str] = &["A short code", "My password", "One click"];
+    pub const NAMES: &[&str] = &["PIN", "Password", "No password"];
 
     pub fn position(self) -> usize {
         self as usize
@@ -57,9 +57,9 @@ impl WayIn {
     /// What it means for somebody who shares this computer.
     pub fn words(self) -> &'static str {
         match self {
-            Self::Code => "Four digits that only work on this computer. Nobody else here can open what is yours.",
-            Self::Password => "Nobody else here can open what is yours.",
-            Self::Open => "Anybody who uses this computer can open what is yours.",
+            Self::Code => "A 4-digit PIN that only works on this computer.",
+            Self::Password => "Enter your password each time.",
+            Self::Open => "Anyone who uses this computer can open your account.",
         }
     }
 }
@@ -81,7 +81,7 @@ impl LocksAfter {
         match self {
             Self::FiveMinutes => "After 5 minutes",
             Self::QuarterOfAnHour => "After 15 minutes",
-            Self::Hour => "After an hour",
+            Self::Hour => "After 1 hour",
             Self::Never => "Never",
         }
     }

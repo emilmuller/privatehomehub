@@ -141,7 +141,7 @@ impl<'a> Board<'a> {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(weather_icon(sky.sky, sky.night).size(px(22.)))
+                .child(weather_icon(sky.sky, sky.night).size(px(22.)).painted())
                 .child(div().text_caption(&style).child(region().temperature(sky.temperature)));
             Some(cell(*hour, words.into_any_element()))
         });
@@ -195,7 +195,7 @@ impl<'a> Board<'a> {
             .flex_none()
             .w(px(scale.width))
             .when(is_empty, |this| {
-                this.child(div().text_body(&style).text_color(style.colors.text_tertiary).child("Nothing planned"))
+                this.child(div().text_body(&style).text_color(style.colors.text_tertiary).child("No events"))
             })
             .when(lanes > 0, |this| {
                 this.child(div().relative().h(px(LANE * lanes as f32 - (LANE - BAR))).children(drawn))
@@ -284,7 +284,7 @@ impl<'a> Board<'a> {
         let circle = div()
             .id(("tick", index))
             .role(gpui_kit::Role::CheckBox)
-            .aria_label(if is_done { "Not done after all" } else { "Done" })
+            .aria_label(if is_done { "Mark as not done" } else { "Mark as done" })
             .flex()
             .flex_none()
             .items_center()
@@ -344,7 +344,7 @@ impl<'a> Board<'a> {
             let is_over = plan.occurrence.ends_at <= self.now.timestamp();
             let tint = Tint::of(&plan.color, &style);
             let time = match done(&plan.occurrence) {
-                Some(_) if self.time(plan).is_none() => "To do".into(),
+                Some(_) if self.time(plan).is_none() => "Tasks".into(),
                 _ => self.time(plan).unwrap_or_else(|| "All day".into()),
             };
             let shown = plan.occurrence.clone();
@@ -379,7 +379,7 @@ impl<'a> Board<'a> {
             .flex_col()
             .children(lines)
             .when(is_empty, |this| {
-                this.child(div().text_body(&style).text_color(c.text_tertiary).child("Nobody has anything planned"))
+                this.child(div().text_body(&style).text_color(c.text_tertiary).child("No events today"))
             })
             .into_any_element()
     }
@@ -406,7 +406,7 @@ fn name(whose: Whose, cx: &App) -> Div {
             let words = if person.id == me { "You".into() } else { first };
             (Avatar::new(person.name.clone()).of(person.id).size(FACE).into_any_element(), words)
         }
-        None => (Icon::People.size(FACE).into_any_element(), "Everybody".into()),
+        None => (Icon::People.size(FACE).into_any_element(), "Everyone".into()),
     };
     div()
         .flex()

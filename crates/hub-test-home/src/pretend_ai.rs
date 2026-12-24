@@ -22,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{day, ideas, letters, mail};
+use crate::{day, ideas, letters, mail, workshop};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -124,7 +124,8 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     let ai = owner.ai();
     for question in [
         "What can you do for us?",
-        "Can you keep an eye on a few things for me?",
+        "Can you keep an eye on a few things for me? I drink my coffee black, and please don't disturb me before 7. Emma is \
+         allergic to nuts.",
         "Make a shopping list for us",
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
@@ -248,7 +249,9 @@ fn text(message: &Value) -> String {
 fn decide(messages: &[Value]) -> Say {
     let is_person = |message: &&Value| {
         let text = text(message);
-        message["role"] == "user" && !text.starts_with("[For you to know") && !text.contains("The helper “")
+        let is_from_hub =
+            ["[For you to know", "[The pictures from the results"].iter().any(|start| text.starts_with(start));
+        message["role"] == "user" && !is_from_hub && !text.contains("The helper “")
     };
     let question = messages.iter().rfind(is_person).map(text).unwrap_or_default().to_lowercase();
     // How often the model has already been asked since the person wrote.
@@ -268,11 +271,24 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("Here you are a member of a chat") {
         return in_a_chat(last, turn);
     }
+    if is_told("their home hub keeps what they will want to know again") {
+        // The hub puts a number in front of every message.
+        let said = question.lines().find(|line| line.contains("strawberries"));
+        let number = said.and_then(|line| line.split(' ').next()?.parse::<u32>().ok());
+        let made = number.map(|number| format!("{number}: Mia cannot have strawberries, she gets a rash"));
+        return Say { made: made.unwrap_or_else(|| "none".into()), ..Say::default() };
+    }
+    if is_told("a sentence that somebody wants to keep of them for years") {
+        return Say { text: "yes", ..Say::default() };
+    }
     if is_told("You sort what is on a family's calendar") {
         return Say { made: day::natures(&question), ..Say::default() };
     }
     if is_told("You write the one line that greets somebody") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
+    }
+    if is_told("and you look after the wiki of") {
+        return Say { text: "There is nothing that has to change.", ..Say::default() };
     }
     if is_told("Decide whether there is one thing it should get ready") {
         return ideas::noticed(&question);
@@ -282,6 +298,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
+    }
+    if about("nobody is waiting for you now") {
+        return Say { text: "Everything is in its place already.", ..Say::default() };
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
@@ -296,6 +315,7 @@ fn decide(messages: &[Value]) -> Say {
         let text = match () {
             () if about("can you do") => "What the AI can do",
             () if about("this weekend") => "Ideas for the weekend",
+            () if about("birthday page") || about("pocket money") => workshop::title(&question),
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "A shopping list for everybody",
             () if about("pack") => "What to pack",
@@ -312,6 +332,11 @@ fn decide(messages: &[Value]) -> Say {
             () => "A little chat",
         };
         return Say { text, ..Say::default() };
+    }
+    if is_told("in one folder on their own computer")
+        && let Some(say) = workshop::turn(&question, turn)
+    {
+        return say;
     }
     if about("shopping") {
         return shopping().turn(turn);
@@ -622,37 +647,28 @@ fn keep_an_eye(turn: usize) -> Say {
     let plan = |title: &str, instructions: &str, time: Value| {
         ("create_schedule", json!({ "title": title, "instructions": instructions, "time": time }))
     };
-    let page = |name: &str, about: &str, kind: &str, shared: bool, text: &str| {
-        let page = json!({
-            "name": name, "about": about, "kind": kind, "shared": shared, "text": text, "why": "Learned while planning"
-        });
-        ("save_page", page)
-    };
     match turn {
         0 => Say {
             thinking: "They want me to look after things without being asked. I plan that and write down what I need.",
             calls: vec![
-                ("remember", json!({ "text": "Bob drinks his coffee black and is not to be disturbed before 7." })),
-                ("remember", json!({ "text": "Emma is allergic to nuts." })),
-                page(
-                    "garden",
-                    "What grows in the garden and what it needs",
-                    "knowledge",
-                    true,
-                    "The garden faces south. Alice looks after the beds, [[Bob Berg|Bob]] mows.\n\n\
-                     | Plant | Water | Good to know |\n| --- | --- | --- |\n\
-                     | Tomatoes | Every morning | In the greenhouse until June |\n\
-                     | Roses | Twice a week | Cut back in March |\n| Mint | When dry | Stays in its pot |\n\n\
-                     What to do each week is in [[weekly plan]].",
+                (
+                    "remember",
+                    json!({
+                        "text": "Bob drinks his coffee black and is not to be disturbed before 7.",
+                        "quote": "I drink my coffee black, and please don't disturb me before 7."
+                    }),
                 ),
-                page(
-                    "weekly plan",
-                    "How to put together the plan for the week",
-                    "skill",
-                    false,
-                    "1. Read the calendar of the coming week and look for days with little time.\n\
-                     2. Look at the weather before planning anything in the [[garden]].\n\
-                     3. Three lines are enough. Bob reads it with his first coffee.",
+                ("remember", json!({ "text": "Emma is allergic to nuts.", "quote": "Emma is allergic to nuts." })),
+                (
+                    "save_skill",
+                    json!({
+                        "name": "weekly plan",
+                        "about": "How to put together the plan for the week",
+                        "text": "1. Read the calendar of the coming week and look for days with little time.\n\
+                                 2. Look at the weather before planning anything in the garden.\n\
+                                 3. Three lines are enough. Bob reads it with his first coffee.",
+                        "why": "Learned while planning"
+                    }),
                 ),
             ],
             ..Say::default()

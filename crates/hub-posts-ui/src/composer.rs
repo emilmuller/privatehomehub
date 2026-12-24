@@ -59,7 +59,7 @@ impl Composer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = &cx.global::<Account>().me.person.name;
         let first = name.split_whitespace().next().unwrap_or(name);
-        let asks = format!("What is new, {first}?");
+        let asks = format!("What's new, {first}?");
         let text = cx.new(|cx| {
             let text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
             text.default_value(half_written(NEW, cx).unwrap_or_default())
@@ -105,7 +105,7 @@ impl Composer {
             let focus = composer.focus_handle(cx);
             Asked::focused(composer, focus)
         };
-        open_dialog("Change your post", px(600.), make, window, cx);
+        open_dialog("Edit post", px(600.), make, window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -144,7 +144,7 @@ impl Composer {
         let text = self.text.read(cx).value().trim().to_owned();
         let length = text.chars().count();
         if length > LONGEST_POST {
-            self.trouble = Some(format!("This is {} characters too long.", length - LONGEST_POST).into());
+            self.trouble = Some(format!("This is {} characters over the limit.", length - LONGEST_POST).into());
             return cx.notify();
         }
         if let Some(post) = &self.changes {
@@ -207,7 +207,7 @@ impl Composer {
         let over = self.shots.len().saturating_sub(MOST_IN_A_POST);
         self.trouble = (over > 0).then(|| {
             self.shots.truncate(MOST_IN_A_POST);
-            format!("A post has room for {MOST_IN_A_POST} photos. An album holds as many as you like.").into()
+            format!("You can add up to {MOST_IN_A_POST} photos to a post. To share more, create an album.").into()
         });
         cx.notify();
     }
@@ -224,7 +224,7 @@ impl Composer {
             this.update_in(cx, |this, window, cx| {
                 this.looking -= 1;
                 if shots.is_empty() {
-                    this.trouble = Some("Only photos and videos fit in a post.".into());
+                    this.trouble = Some("You can only add photos and videos to a post.".into());
                     return cx.notify();
                 }
                 this.take(shots, cx);
@@ -252,7 +252,7 @@ impl Composer {
                 this.looking -= 1;
                 match answer {
                     Ok(photos) if photos.is_empty() => {
-                        this.trouble = Some("Only photos and videos fit in a post.".into());
+                        this.trouble = Some("You can only add photos and videos to a post.".into());
                     }
                     Ok(photos) => this.take(photos.into_iter().map(Shot::Hub).collect(), cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
@@ -332,7 +332,7 @@ impl Composer {
                 div()
                     .id("leave-out")
                     .role(Role::Button)
-                    .aria_label("Leave this one out")
+                    .aria_label("Remove")
                     .absolute()
                     .top(px(5.))
                     .right(px(5.))
@@ -372,10 +372,7 @@ impl Composer {
             "photos",
             Button::new("add-photos", "Photos").icon(Icon::Photos),
             Anchor::TopLeft,
-            vec![
-                Picked::from("From your photos").icon(Icon::Photos),
-                Picked::from("From this computer").icon(Icon::Folder),
-            ],
+            vec![Picked::from("From Photos").icon(Icon::Photos), Picked::from("From this computer").icon(Icon::Folder)],
             move |index, window, cx| {
                 let _ = this.update(cx, |this, cx| match index {
                     0 => this.choose_from_hub(window, cx),
@@ -398,7 +395,7 @@ impl Composer {
 
     /// Who will see it. Other homes are there to press.
     fn audience(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut chips = vec![chip("home", Icon::Home, "At home".into(), true, None::<fn(&mut Window, &mut App)>, cx)];
+        let mut chips = vec![chip("home", Icon::Home, "My home".into(), true, None::<fn(&mut Window, &mut App)>, cx)];
         let homes: Vec<_> = self.friends.read(cx).connected().map(|home| (home.id, home.name.clone())).collect();
         for (id, name) in homes {
             let is_on = self.homes.contains(&id);
@@ -420,14 +417,12 @@ impl Composer {
     /// What somebody should know before others see it.
     fn note(&self) -> Option<String> {
         let private = self.shots.iter().filter(|shot| shot.is_private()).count();
-        let whole = if self.homes.is_empty() { "everybody at home" } else { "everybody who sees the post" };
+        let whole = if self.homes.is_empty() { "everyone at home" } else { "everyone who can see the post" };
         match private {
             0 => None,
-            1 if self.shots.len() == 1 => {
-                Some(format!("Only you see this photo so far. The post shows it to {whole}."))
-            }
-            1 => Some(format!("Only you see one of these photos so far. The post shows it to {whole}.")),
-            count => Some(format!("Only you see {count} of these photos so far. The post shows them to {whole}.")),
+            1 if self.shots.len() == 1 => Some(format!("This photo is private. Posting it shares it with {whole}.")),
+            1 => Some(format!("One of these photos is private. Posting it shares it with {whole}.")),
+            count => Some(format!("{count} of these photos are private. Posting them shares them with {whole}.")),
         }
     }
 }
@@ -451,7 +446,7 @@ impl Render for Composer {
         let text = Textarea::new(&self.text)
             .appearance(false)
             .bordered(false)
-            .aria_label("Your post")
+            .aria_label("New post")
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .text_color(c.text)
             .text_size(look::text_size(&style))

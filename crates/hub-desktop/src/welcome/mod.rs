@@ -3,7 +3,7 @@ mod make;
 mod start;
 mod view;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
@@ -64,15 +64,20 @@ pub struct Welcome {
     failure_here: Option<SharedString>,
     /// There is one on this computer, and it is not running.
     hub_sleeps: bool,
-    /// Somebody just asked for it.
-    wakes: bool,
+    /// Since when somebody wants it to start.
+    wakes: Option<Instant>,
     looks_here: Option<Task<()>>,
+    looks_for_computer: Option<Task<()>>,
     /// Somebody wants to use a link although there are hubs to pick from.
     has_link: bool,
     /// Whether the hub that this computer gets starts with it.
     starts_by_itself: bool,
     /// The small computer that gets the hub was there to be found.
     found_computer: bool,
+    /// Puts a hub in place, and tells how it goes.
+    made: Option<Task<()>>,
+    /// The new hub is one that they have just set up here.
+    has_made_hub: bool,
     _listens: Subscription,
 }
 
@@ -88,6 +93,9 @@ pub enum Arrival {
     Somebody(Hub),
 }
 
+/// How long the hub on this computer may take until it answers, before the app stops being sure that it will.
+const WAKES_WITHIN: Duration = Duration::from_secs(30);
+
 enum Step {
     Looking,
     Unreachable(Again),
@@ -100,6 +108,8 @@ enum Step {
     Here,
     /// or on a small one.
     There,
+    /// How to get one ready.
+    Prepare,
     Making(Making),
     /// The first half of setting up: names.
     SetUp {
@@ -134,6 +144,14 @@ enum Step {
 struct Trouble {
     at: Option<Ask>,
     words: SharedString,
+    /// In the words of the programs, for whoever asks.
+    reason: Option<SharedString>,
+}
+
+impl<T: Into<SharedString>> From<T> for Trouble {
+    fn from(words: T) -> Self {
+        Self { at: None, words: words.into(), reason: None }
+    }
 }
 
 impl EventEmitter<Going> for Welcome {}
@@ -172,11 +190,14 @@ impl Welcome {
             looks_around: None,
             failure_here: None,
             hub_sleeps: false,
-            wakes: false,
+            wakes: None,
             looks_here: None,
+            looks_for_computer: None,
             has_link: false,
             starts_by_itself: STARTS_BY_ITSELF,
             found_computer: false,
+            made: None,
+            has_made_hub: false,
             _listens: listens,
         }
     }
@@ -235,7 +256,7 @@ impl Welcome {
                     _ => self.go_to(Step::Who, window, cx),
                 }
                 if let Arrival::SignedOut(Some(words)) = arrival {
-                    self.trouble = Some(Trouble { at: None, words });
+                    self.trouble = Some(words.into());
                 }
             }
         }
@@ -287,13 +308,13 @@ impl Welcome {
             Start::SignIn(hub) => self.show_sign_in(hub, window, cx),
             Start::SignedOut(hub) => {
                 self.show_sign_in(hub, window, cx);
-                self.trouble = Some(Trouble { at: None, words: "You were signed out on this device.".into() });
+                self.trouble = Some("You've been signed out on this device.".into());
             }
             Start::Unreachable(again, error) => {
                 if !matches!(self.step, Step::Unreachable(_)) {
                     self.go_to(Step::Unreachable(again), window, cx);
                 }
-                self.trouble = Some(Trouble { at: None, words: explain(&error) });
+                self.trouble = Some(explain(&error).into());
                 self.try_again_later(window, cx);
             }
             Start::Find => self.go_to(Step::Find, window, cx),
@@ -322,11 +343,13 @@ impl Welcome {
         self.looks_around = matches!(self.step, Step::Find).then(|| self.look_around(cx));
         // A test goes to a hub of its own and has nothing to do with the one that lives here.
         self.looks_here = (self.has_no_hub() && test_account().is_none()).then(|| self.look_here(window, cx));
+        self.looks_for_computer = matches!(self.step, Step::There).then(|| self.look_for_computer(window, cx));
         self.busy = false;
         self.shows_help = false;
         self.has_link = false;
         self.tidying = false;
         self.found_computer = false;
+        self.wakes = None;
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
             Step::Code { who, .. } => Some(who.clone()),
@@ -419,12 +442,13 @@ impl Welcome {
                 let shown = this.update_in(cx, |this, window, cx| {
                     if this.failure_here != failure {
                         this.failure_here = failure;
-                        this.wakes = false;
+                        this.wakes = None;
                         cx.notify();
                     }
-                    if this.hub_sleeps != sleeps {
+                    let gave_up = this.wakes.is_some_and(|since| since.elapsed() > WAKES_WITHIN);
+                    if this.hub_sleeps != sleeps || gave_up {
                         this.hub_sleeps = sleeps;
-                        this.wakes = false;
+                        this.wakes = this.wakes.filter(|_| !gave_up);
                         cx.notify();
                     }
                     let Some(new) = new else { return };
@@ -508,7 +532,7 @@ impl Welcome {
     fn asks(&self) -> &'static [Ask] {
         match &self.step {
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => &[],
-            Step::Where | Step::Here | Step::Making(_) => &[],
+            Step::Where | Step::Here | Step::Prepare | Step::Making(_) => &[],
             Step::Find => &[Ask::Place],
             Step::There => &[Ask::Computer, Ask::Login, Ask::Password],
             Step::SetUp { .. } => &[Ask::HubName, Ask::Name],
@@ -548,7 +572,7 @@ impl Welcome {
     }
 
     fn complain(&mut self, at: Ask, words: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
-        self.trouble = Some(Trouble { at: Some(at), words: words.into() });
+        self.trouble = Some(Trouble { at: Some(at), ..words.into().into() });
         self.form.focus(at, window, cx);
         cx.notify();
     }
@@ -573,7 +597,7 @@ impl Welcome {
                 self.submit_assistant(account, window, cx);
             }
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
-            Step::Where | Step::Making(_) => {}
+            Step::Where | Step::Prepare | Step::Making(_) => {}
         }
         cx.notify();
     }
@@ -581,7 +605,7 @@ impl Welcome {
     fn submit_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.form.text(Ask::Place, cx).trim().to_owned();
         if place.is_empty() {
-            return self.complain(Ask::Place, "Paste the link you got, or type the address of the hub.", window, cx);
+            return self.complain(Ask::Place, "Paste your invitation link or enter the hub's address.", window, cx);
         }
         if let Ok(link) = place.parse::<HubLink>() {
             let look = async move {
@@ -592,15 +616,15 @@ impl Welcome {
             self.wait_for(look, window, cx, |this, (hub, link, details), window, cx| {
                 this.open_link(hub, link, details, window, cx);
             });
-        } else if place.starts_with("homehub:") {
-            self.complain(Ask::Place, "Part of this link is missing. Copy all of it and paste it again.", window, cx);
+        } else if place.contains("homehub:") {
+            self.complain(Ask::Place, "This link is incomplete. Copy the whole link and paste it again.", window, cx);
         } else {
             self.wait_for(async move { Hub::find(&place).await }, window, cx, |this, hub, window, cx| {
                 if hub.info().claimed {
                     this.show_sign_in(hub, window, cx);
                 } else {
-                    let words = "This hub is new. Open the app on the computer the hub runs on to set it up, or paste \
-                                 the link it shows there.";
+                    let words = "This hub hasn't been set up yet. Open the app on the computer it runs on, or paste \
+                                 the link shown there.";
                     this.complain(Ask::Place, words, window, cx);
                 }
             });
@@ -609,10 +633,10 @@ impl Welcome {
 
     fn submit_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.form.is_empty(Ask::HubName, cx) {
-            return self.complain(Ask::HubName, "Give your home a name. You can change it later.", window, cx);
+            return self.complain(Ask::HubName, "Enter a name for your home.", window, cx);
         }
         if clean_name(&self.form.text(Ask::Name, cx)).is_err() {
-            return self.complain(Ask::Name, "Type your name, so the others know who you are.", window, cx);
+            return self.complain(Ask::Name, "Enter your name.", window, cx);
         }
         self.suggest_username(window, cx);
         if let Step::SetUp { hub, link } = &self.step {
@@ -627,7 +651,7 @@ impl Welcome {
         let asks = self.asks();
         let password = self.form.text(Ask::Password, cx);
         if asks.contains(&Ask::Name) && clean_name(&self.form.text(Ask::Name, cx)).is_err() {
-            return self.complain(Ask::Name, "Type your name, so the others know who you are.", window, cx);
+            return self.complain(Ask::Name, "Enter your name.", window, cx);
         }
         if asks.contains(&Ask::Username)
             && let Err(error) = normalize_username(&self.form.text(Ask::Username, cx))
@@ -639,7 +663,7 @@ impl Welcome {
             return self.complain(Ask::Password, words, window, cx);
         }
         if self.strength == Some(Strength::Weak) {
-            let words = "This is one of the first passwords somebody would try. A few random words work well.";
+            let words = "This password is too common. Try a few random words.";
             return self.complain(Ask::Password, words, window, cx);
         }
         let Step::Account { hub, link, details } = &self.step else { return };
@@ -673,7 +697,7 @@ impl Welcome {
             return cx.emit(Going::Inside(account));
         }
         let Ok(name) = clean_name(&self.form.text(Ask::Assistant, cx)) else {
-            return self.complain(Ask::Assistant, "Something shorter is easier to call.", window, cx);
+            return self.complain(Ask::Assistant, "Use a shorter name.", window, cx);
         };
         let session = account.session.clone();
         let call = async move { session.name_assistant(&name).await };
@@ -687,10 +711,10 @@ impl Welcome {
         };
         let password = self.form.text(Ask::Password, cx).to_string();
         if username.is_empty() {
-            return self.complain(Ask::Username, "Type your username.", window, cx);
+            return self.complain(Ask::Username, "Enter your username.", window, cx);
         }
         if password.is_empty() {
-            return self.complain(Ask::Password, "Type your password.", window, cx);
+            return self.complain(Ask::Password, "Enter your password.", window, cx);
         }
         let known = self.people.iter().find(|known| known.person.is(&hub, &username));
         let saved = known.and_then(|known| known.saved.clone());
@@ -741,7 +765,7 @@ impl Welcome {
             (Error::WrongCode { left: 1.. }, _) => {
                 self.wrong += 1;
                 self.code.update(cx, |code, cx| code.set_value("", window, cx));
-                self.trouble = Some(Trouble { at: None, words });
+                self.trouble = Some(words.into());
             }
             (Error::WrongCode { .. } | Error::NoCode, _) => {
                 self.use_password(window, cx);
@@ -758,10 +782,10 @@ impl Welcome {
                 self.complain(Ask::Place, words, window, cx);
             }
             (Error::Unreachable, Step::Find) => {
-                let words = "No hub answers there. Check the address, and that you are on the same network.";
+                let words = "No hub found at this address. Check the address and that you're on the same network.";
                 self.complain(Ask::Place, words, window, cx);
             }
-            _ => self.trouble = Some(Trouble { at: None, words }),
+            _ => self.trouble = Some(words.into()),
         }
     }
 

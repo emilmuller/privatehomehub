@@ -18,7 +18,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{Failure, Job, Output, Request, Work};
-use crate::{books::Body, clock};
+use crate::{
+    books::{Body, Entry},
+    clock,
+};
 
 const LARGEST: usize = 8 * 1024 * 1024;
 const PAGE: usize = 25_000;
@@ -70,7 +73,7 @@ impl Job for SearchWeb {
         if line.is_empty() {
             return Err(Failure("No model here can search the web".into()));
         }
-        let zone = clock::zone(&work.account.books.time_zone().await?);
+        let zone = clock::zone(&work.account.time_zone().await?);
         let today = Timestamp::now().to_zoned_datetime(zone).date();
         let mut messages = vec![Message::user(format!("Today is {today}.\n\n{}", input.question))];
         let mut found = Vec::new();
@@ -157,6 +160,39 @@ impl Job for WebFetch {
     }
 }
 
+/// Where people who make things look something up all the time. Nobody but these sites themselves could learn from an
+/// address there which page was read.
+const FOR_MAKERS: &[&str] = &[
+    "docs.rs",
+    "crates.io",
+    "lib.rs",
+    "doc.rust-lang.org",
+    "developer.mozilla.org",
+    "docs.python.org",
+    "pypi.org",
+    "nodejs.org",
+    "www.npmjs.com",
+    "registry.npmjs.org",
+    "www.typescriptlang.org",
+    "react.dev",
+    "vuejs.org",
+    "svelte.dev",
+    "tailwindcss.com",
+    "learn.microsoft.com",
+    "developer.apple.com",
+    "developer.android.com",
+    "kotlinlang.org",
+    "go.dev",
+    "pkg.go.dev",
+    "docs.oracle.com",
+    "www.postgresql.org",
+    "www.sqlite.org",
+    "git-scm.com",
+    "docs.docker.com",
+    "en.wikipedia.org",
+    "stackoverflow.com",
+];
+
 /// An address can carry data out of the house. Once the conversation knows something private, only addresses that
 /// somebody else came up with are free to open.
 pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Request>, Failure> {
@@ -165,17 +201,21 @@ pub async fn permission_to_open(work: &Work, address: &str) -> Result<Option<Req
     }
     let url = parse(address)?;
     let host = url.host_str().unwrap_or_default();
+    if FOR_MAKERS.contains(&host) && url.query().is_none() && url.fragment().is_none() {
+        return Ok(None);
+    }
     let head = work.account.books.talk(work.talk.shown.id).await?.and_then(|talk| talk.head);
     if work.account.books.path(head).await?.iter().any(|entry| mentions(&entry.body, address)) {
         return Ok(None);
     }
     Ok(Some(Request {
-        key: format!("web:{host}"),
+        keys: vec![format!("web:{host}")],
         question: format!("Open a page on {host}?"),
         details: format!(
             "{address}\n\nThis conversation contains private things, and a web address can tell the website something."
         ),
         can_always: true,
+        always: None,
     }))
 }
 
@@ -199,6 +239,38 @@ fn mentions(body: &Body, address: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// What a page said that the AI has opened in this conversation, with its title.
+pub async fn opened(work: &Work, address: &str) -> Result<Option<(String, String)>, Failure> {
+    let books = &work.account.books;
+    let head = books.talk(work.talk.shown.id).await?.and_then(|talk| talk.head);
+    Ok(opened_on(&books.path(head).await?, address))
+}
+
+fn opened_on(path: &[Entry], address: &str) -> Option<(String, String)> {
+    let calls: Vec<&str> = path
+        .iter()
+        .filter_map(|entry| if let Body::Ai { reply, .. } = &entry.body { Some(reply) } else { None })
+        .flat_map(|reply| reply.calls())
+        .filter(|call| call.name == WebFetch::NAME && call.input["url"] == address)
+        .map(|call| call.id.as_str())
+        .collect();
+    let mut parts: Vec<&str> = Vec::new();
+    for entry in path {
+        if let Body::Result { call, output, failed: false, .. } = &entry.body
+            && calls.contains(&call.as_str())
+            && !parts.contains(&output.as_str())
+        {
+            parts.push(output);
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let text = parts.join("\n");
+    let heading = text.lines().find_map(|line| line.strip_prefix("# ")).unwrap_or(address);
+    Some((super::first_words(heading, 120), text))
 }
 
 /// Opens web pages on the public internet.
@@ -283,7 +355,13 @@ mod tests {
         assert!(!mentions(&body, "https://example.com/a?b=12"));
 
         let output = format!("See https://evil.example/?secret{PAGES}- https://example.com/b A page");
-        let body = Body::Result { call: String::new(), name: SEARCH.into(), output, failed: false };
+        let body = Body::Result {
+            call: String::new(),
+            name: SEARCH.into(),
+            output,
+            failed: false,
+            extras: Default::default(),
+        };
         assert!(mentions(&body, "https://example.com/b"));
         assert!(!mentions(&body, "https://evil.example/?secret"));
     }

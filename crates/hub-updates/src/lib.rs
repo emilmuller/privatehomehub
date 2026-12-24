@@ -1,8 +1,8 @@
 //! Keeps the hub up to date, and gives the apps at home their new versions.
 //!
 //! [`Updates`] looks once a day whether there is a new version, gets it, and checks who made it (`hub-release`). At
-//! night, when nobody is in a call, it asks the hub to stop. Then [`Updates::hand_over`] puts a copy of the data aside
-//! and leaves the rest to the program that keeps the hub running (`hub-keeper`).
+//! night, when nobody is in a call, it asks the hub to stop. Then [`Updates::hand_over`] leaves the rest to the
+//! program that keeps the hub running (`hub-keeper`): a copy of the data, the new programs, and the way back.
 //!
 //! Apps never look for new versions themselves. They follow their hub, which hands them the app that was made together
 //! with it. So only one device in a home asks somebody on the internet, and an app is never newer than its hub.
@@ -20,7 +20,7 @@ use std::{
 use anyhow::{Context, bail, ensure};
 use futures::future::BoxFuture;
 use hub_home::Home;
-use hub_keeper::{Aside, Step, Update};
+use hub_keeper::{Aside, SERVER, Step, Update, file_name};
 use hub_live::{Live, To};
 use hub_protocol::updates::{Doing, LastUpdate, NewVersion, UPDATES, Updates as Overview};
 use hub_release::{Part, Release, Source, version};
@@ -82,8 +82,9 @@ impl Updates {
         let books = Books::open(&setup.data.join("updates"))?;
         let newest = books.newest().filter(|release| release.version > version());
         let is_ready = |release: &Release| {
-            let is_there = setup.programs.as_ref().is_some_and(|programs| programs.new_programs().is_dir());
-            is_there && books.read().ready.as_ref() == Some(&release.version)
+            // They are gone from there as soon as they were tried.
+            let is_there = |programs: &Update| programs.new_programs().join(file_name(SERVER)).exists();
+            setup.programs.as_ref().is_some_and(is_there) && books.read().ready.as_ref() == Some(&release.version)
         };
         let doing = match &newest {
             Some(release) if is_ready(release) => Doing::Ready { at: None },
@@ -246,11 +247,15 @@ impl Updates {
         Ok(())
     }
 
-    /// Gets the newest version if it is not here yet, and asks the hub to stop for it. The hub comes back by itself.
+    /// Gets the newest version if none is here yet, and asks the hub to stop for it. The hub comes back by itself.
     pub async fn install(&self) -> anyhow::Result<()> {
         let _alone = self.0.busy.lock().await;
         if let Some(obstacle) = self.obstacle() {
             bail!(obstacle);
+        }
+        // There may be an even newer one by now, such as after one that did not work.
+        if !matches!(self.now().doing, Doing::Ready { .. }) {
+            self.look_alone().await?;
         }
         self.get().await?;
         if let Err(error) = self.has_room().await {
@@ -268,7 +273,7 @@ impl Updates {
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
             let Setup { data, left_out, room, .. } = &this.0.setup;
-            let needed = Aside::new(data, left_out).size()? + SPARE;
+            let needed = Aside::new(data, *left_out).size()? + SPARE;
             match room(data) {
                 Some(free) if free < needed => {
                     let missing = (needed - free).div_ceil(1_000_000);
@@ -285,16 +290,12 @@ impl Updates {
         self.0.leaves.notified().await;
     }
 
-    /// After the hub has stopped: puts its data aside and says that the new version may come. This takes a moment and
-    /// must not happen while anything of the hub still runs.
+    /// After the hub has stopped: says that the new version may come as soon as this program is gone.
     pub fn hand_over(&self) -> anyhow::Result<()> {
         let Setup { data, left_out, programs, .. } = &self.0.setup;
         let programs = programs.as_ref().context("nobody could replace this hub")?;
         let to = self.0.books.read().ready.context("the new version is not here")?;
-        // Whatever becomes of it, it is not used twice.
-        self.0.books.change(|books| books.ready = None)?;
-        Aside::new(data, left_out).make().context("there is no copy of the data, so everything stays as it is")?;
-        Ok(programs.is_ready(hub_release::VERSION, &to.to_string(), data)?)
+        Ok(programs.is_ready(hub_release::VERSION, &to.to_string(), data, Some(left_out))?)
     }
 
     /// Looks for new versions and installs them at night. Never ends.
@@ -364,7 +365,7 @@ impl Updates {
     /// Nobody needs the copy of the data for long.
     fn tidy(&self) {
         let Setup { data, left_out, programs, .. } = &self.0.setup;
-        let aside = Aside::new(data, left_out);
+        let aside = Aside::new(data, *left_out);
         let state = programs.as_ref().and_then(Update::state);
         let is_old = state.is_none_or(|state| Timestamp::now().duration_since(state.at) > KEEPS_COPY);
         if is_old

@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, Context, div, px};
-use hub_app::{Account, online};
+use hub_app::{Account, online, words::capital};
 use hub_client::protocol::ai::{AiProvider, AiSettings};
 use hub_ui::{ActiveStyle, Button, Card, Icon, Picked, menu, row};
 
@@ -17,11 +17,11 @@ impl Setup {
             let trouble = self.troubles.iter().find(|trouble| trouble.provider.as_ref() == Some(&provider.name));
             let place = match &provider.address {
                 Some(address) => address.clone(),
-                None => "At its usual address".into(),
+                None => "Default address".into(),
             };
-            let key = if provider.has_key { "with a key" } else { "without a key" };
+            let key = if provider.has_key { "API key saved" } else { "no API key" };
             let about = match trouble {
-                Some(trouble) => format!("It {}. It said: {}", in_words(trouble.why), trouble.message),
+                Some(trouble) => format!("{}: {}", capital(in_words(trouble.why)), trouble.message),
                 None => format!("{place}, {key}"),
             };
             let icon = match trouble {
@@ -34,20 +34,20 @@ impl Setup {
                     icon.size(px(18.)).text_color(if trouble.is_some() { c.waiting_text } else { c.accent_text }),
                 );
             let ask_again = trouble.is_some().then(|| {
-                Button::new(("ask-again", index), "Ask it again")
+                Button::new(("ask-again", index), "Try again")
                     .on_click(cx.listener(|this, _, _, cx| this.ask_again(cx)))
                     .into_any_element()
             });
             let options = [
-                Picked::from("Use another of its models").icon(Icon::Add),
-                Picked::from(if provider.address.is_some() { "Change the address or key" } else { "Change the key" })
+                Picked::from("Add another model").icon(Icon::Add),
+                Picked::from(if provider.address.is_some() { "Change URL or API key" } else { "Change API key" })
                     .icon(Icon::Key),
                 Picked::from("Remove").icon(Icon::Delete).divided(),
             ];
             let (this, chosen) = (cx.weak_entity(), provider.clone());
             let more = menu(
                 ("service", index),
-                Button::icon_only(("service", index), Icon::More, format!("What to do with {}", provider.name)),
+                Button::icon_only(("service", index), Icon::More, format!("More options for {}", provider.name)),
                 Anchor::TopRight,
                 options.into(),
                 move |picked, window, cx| {
@@ -67,7 +67,7 @@ impl Setup {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(heading("Where they run", "The accounts and computers behind the models.", cx))
+            .child(heading("Providers", "The services and computers that run your models.", cx))
             .child(Card::new().flush().children(rows))
     }
 

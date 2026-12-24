@@ -185,6 +185,11 @@ fn target(about: &str) -> Result<&'static str, &'static str> {
     }
 }
 
+/// The name or the address of a computer alone, without the port that something on it is reached at.
+pub fn host(address: &str) -> String {
+    parts(address).0
+}
+
 /// What people type: a name or an address, perhaps with a port.
 fn parts(address: &str) -> (String, u16) {
     let address = address.trim();

@@ -165,6 +165,13 @@ pub struct WikiMemo {
     pub outside: bool,
 }
 
+/// Something that a person wants to be kept, in their own words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewWikiMemo {
+    pub of: WikiOf,
+    pub text: String,
+}
+
 /// Says which of two lines is right. The other one goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettleWiki {

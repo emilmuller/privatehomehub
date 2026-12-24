@@ -11,8 +11,10 @@ mod acts;
 mod alone;
 mod chats;
 mod library;
+mod opinion;
 mod papers;
 mod topics;
+mod workshop;
 mod world;
 
 use std::{
@@ -109,7 +111,9 @@ async fn start() -> anyhow::Result<()> {
         .chain(papers::ALL.iter().map(|task| (Place::Papers, task)))
         .chain(library::ALL.iter().map(|task| (Place::Library, task)))
         .chain(topics::ALL.iter().map(|task| (Place::Topics, task)))
+        .chain(workshop::ALL.iter().map(|task| (Place::Workshop, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
