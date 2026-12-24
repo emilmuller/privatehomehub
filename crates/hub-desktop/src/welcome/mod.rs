@@ -1,4 +1,5 @@
 mod form;
+mod make;
 mod start;
 mod view;
 
@@ -21,8 +22,11 @@ use crate::{
     desktop::Going,
     drives,
     remember::{self, Known, Person, WayIn},
+    updates,
 };
 use form::{Ask, Form, Strength};
+pub use make::PACKAGES;
+use make::{Making, STARTS_BY_ITSELF};
 pub use start::{Again, Start, try_again};
 use start::{find_out, new_here, sign_in, with_code};
 
@@ -58,9 +62,17 @@ pub struct Welcome {
     looks_around: Option<Task<()>>,
     /// Why the hub on this very computer could not start.
     failure_here: Option<SharedString>,
+    /// There is one on this computer, and it is not running.
+    hub_sleeps: bool,
+    /// Somebody just asked for it.
+    wakes: bool,
     looks_here: Option<Task<()>>,
     /// Somebody wants to use a link although there are hubs to pick from.
     has_link: bool,
+    /// Whether the hub that this computer gets starts with it.
+    starts_by_itself: bool,
+    /// The small computer that gets the hub was there to be found.
+    found_computer: bool,
     _listens: Subscription,
 }
 
@@ -82,6 +94,13 @@ enum Step {
     /// Everybody who uses this computer, to pick from.
     Who,
     Find,
+    /// There is no hub yet. First, where it is to live.
+    Where,
+    /// Then on this computer,
+    Here,
+    /// or on a small one.
+    There,
+    Making(Making),
     /// The first half of setting up: names.
     SetUp {
         hub: Hub,
@@ -152,8 +171,12 @@ impl Welcome {
             nearby: Vec::new(),
             looks_around: None,
             failure_here: None,
+            hub_sleeps: false,
+            wakes: false,
             looks_here: None,
             has_link: false,
+            starts_by_itself: STARTS_BY_ITSELF,
+            found_computer: false,
             _listens: listens,
         }
     }
@@ -303,6 +326,7 @@ impl Welcome {
         self.shows_help = false;
         self.has_link = false;
         self.tidying = false;
+        self.found_computer = false;
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
             Step::Code { who, .. } => Some(who.clone()),
@@ -330,6 +354,8 @@ impl Welcome {
     }
 
     fn show_sign_in(&mut self, hub: Hub, window: &mut Window, cx: &mut Context<Self>) {
+        // If this app is too old for the hub, nobody could get in.
+        updates::look(hub.clone(), cx);
         let who = self.who.take().filter(|known| known.person.hub.key == hub.key());
         self.form.set(Ask::Username, "", window, cx);
         match who {
@@ -386,13 +412,19 @@ impl Welcome {
     fn look_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let look = async { (new_here().await, hub_client::local_trouble()) };
+                let look = async { (new_here().await, hub_client::local_trouble(), hub_setup::sleeps()) };
                 let Ok(call) = this.update(cx, |_, cx| online(cx, look)) else { return };
-                let (new, failure) = call.await;
+                let (new, failure, sleeps) = call.await;
                 let failure = failure.map(SharedString::from);
                 let shown = this.update_in(cx, |this, window, cx| {
                     if this.failure_here != failure {
                         this.failure_here = failure;
+                        this.wakes = false;
+                        cx.notify();
+                    }
+                    if this.hub_sleeps != sleeps {
+                        this.hub_sleeps = sleeps;
+                        this.wakes = false;
                         cx.notify();
                     }
                     let Some(new) = new else { return };
@@ -476,7 +508,9 @@ impl Welcome {
     fn asks(&self) -> &'static [Ask] {
         match &self.step {
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => &[],
+            Step::Where | Step::Here | Step::Making(_) => &[],
             Step::Find => &[Ask::Place],
+            Step::There => &[Ask::Computer, Ask::Login, Ask::Password],
             Step::SetUp { .. } => &[Ask::HubName, Ask::Name],
             Step::Account { details, .. } => match details.purpose {
                 LinkPurpose::Recover => &[Ask::Password],
@@ -526,6 +560,8 @@ impl Welcome {
         self.trouble = None;
         match &self.step {
             Step::Find => self.submit_place(window, cx),
+            Step::Here => self.submit_here(window, cx),
+            Step::There => self.submit_there(window, cx),
             Step::SetUp { .. } => self.submit_names(window, cx),
             Step::Account { .. } => self.submit_account(window, cx),
             Step::SignIn { hub, .. } => {
@@ -537,6 +573,7 @@ impl Welcome {
                 self.submit_assistant(account, window, cx);
             }
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
+            Step::Where | Step::Making(_) => {}
         }
         cx.notify();
     }

@@ -1,0 +1,94 @@
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use hub_keeper::{KEEPER, SERVER, file_name};
+use hub_release::Version;
+
+use crate::programs_folder;
+
+const APP: &str = "homehub";
+
+/// Whether this file is the one that people download, and not the app in its place. They differ by their name only, so
+/// there is just one program to build, to sign and to get.
+pub fn came_as_installer() -> bool {
+    let this = std::env::current_exe().ok();
+    this.and_then(|this| Some(this.file_stem()?.to_string_lossy().to_lowercase().contains("setup"))).unwrap_or(false)
+}
+
+/// The app that is installed on this computer, if it is newer than this one.
+pub fn newer_app() -> Option<PathBuf> {
+    let app = programs_folder().ok()?.join(file_name(APP));
+    let installed: Version = installed_version()?.parse().ok()?;
+    (app.exists() && installed > hub_release::version()).then_some(app)
+}
+
+#[cfg(windows)]
+use crate::windows::installed_version;
+
+#[cfg(not(windows))]
+fn installed_version() -> Option<String> {
+    None
+}
+
+/// Whether a folder has a release in it, such as one on a memory stick.
+pub fn has_packages(folder: &Path) -> bool {
+    folder.join(hub_release::RELEASE_FILE).exists()
+}
+
+/// Whether the hub is on this computer too.
+pub fn has_hub() -> bool {
+    programs_folder().is_ok_and(|programs| programs.join(file_name(SERVER)).exists())
+}
+
+/// Puts this app in its place for whoever uses this computer, and into the Start menu. Nobody may be using it there.
+/// `id` is how the system knows the app: a pinned app and its windows are one thing on the taskbar then. Returns where
+/// it is.
+pub fn install_app(#[cfg_attr(not(windows), expect(unused))] id: &str) -> io::Result<PathBuf> {
+    let programs = programs_folder()?;
+    fs::create_dir_all(&programs)?;
+    let (this, there) = (std::env::current_exe()?, programs.join(file_name(APP)));
+    if this != there {
+        // Complete before it takes the place of the one before.
+        let new = programs.join(format!("{APP}.new"));
+        fs::copy(&this, &new)?;
+        #[cfg(windows)]
+        crate::windows::forget_origin(&new);
+        hub_keeper::rename(&new, &there)?;
+    }
+    #[cfg(windows)]
+    crate::windows::enter(&programs, &there, id)?;
+    Ok(there)
+}
+
+/// Windows shows the version of the app in its settings, which changes with every update.
+pub fn keep_entry() {
+    #[cfg(windows)]
+    if let Err(error) = crate::windows::keep_entry() {
+        tracing::warn!(%error, "Windows may show an old version in its settings");
+    }
+}
+
+/// Takes all programs away from this computer, and stops the hub before that. What people keep in the app and in the hub
+/// stays. The app may not run any more, except for the one that does this.
+pub fn take_away() -> io::Result<()> {
+    let programs = programs_folder()?;
+    if programs.join(file_name(KEEPER)).exists() {
+        let mut stop = Command::new(programs.join(file_name(SERVER)));
+        stop.arg("stop").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut stop, crate::NO_WINDOW);
+        let stopped = stop.output()?;
+        if !stopped.status.success() {
+            let words = String::from_utf8_lossy(&stopped.stderr).trim().to_owned();
+            return Err(io::Error::other(format!("The hub does not stop: {words}")));
+        }
+    }
+    #[cfg(windows)]
+    crate::windows::take_away(&programs)?;
+    #[cfg(not(windows))]
+    hub_keeper::remove(&programs)?;
+    Ok(())
+}

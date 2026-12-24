@@ -53,13 +53,13 @@ use hub_browser::Browsers;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_index::Index;
-use hub_wiki::Wikis;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::ai::{Absence, AiTrouble};
 use hub_safe::Safe;
+use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
 

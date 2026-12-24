@@ -6,6 +6,7 @@ use std::{
 use anyhow::Context;
 use hub_homes::{HowFar, Relays};
 use hub_protocol::{APPS_PORT, DEFAULT_PORT};
+use hub_release::{RELEASES, Source};
 use sqlx::postgres::PgConnectOptions;
 
 /// Settings that apply to every command.
@@ -81,6 +82,16 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_ALLOW_LOCAL_WEB", global = true)]
     pub allow_local_web: bool,
 
+    /// Where new versions come from: a project on GitHub, another web address with the same files, or a folder, such as
+    /// on a memory stick. Whoever made a version has to have signed it, wherever it comes from.
+    #[arg(long, env = "HOMEHUB_UPDATES_FROM", global = true, value_name = "ADDRESS OR FOLDER")]
+    pub updates_from: Option<String>,
+
+    /// Somebody keeps this hub running: it is started again when it ends, and can be replaced by a new version. Given by
+    /// `homehub-background`.
+    #[arg(long, global = true, hide = true)]
+    pub kept: bool,
+
     /// Ask this address for the weather instead of Yr. It has to answer in the same way.
     #[arg(long, env = "HOMEHUB_WEATHER_SERVICE", global = true, hide = true, value_name = "URL")]
     pub weather_service: Option<String>,
@@ -111,6 +122,10 @@ impl Config {
         HowFar::Internet { relays, port }
     }
 
+    pub(crate) fn updates_from(&self) -> anyhow::Result<Source> {
+        Ok(self.updates_from.as_deref().unwrap_or(RELEASES).parse()?)
+    }
+
     pub fn data(&self) -> anyhow::Result<PathBuf> {
         match &self.data {
             Some(folder) => std::path::absolute(folder).context("the data folder is not valid"),
@@ -136,6 +151,8 @@ impl Config {
             no_photo_search,
             no_photo_reading,
             allow_local_web,
+            updates_from,
+            kept: _,
             weather_service,
             sign_in_service,
             mail_service,
@@ -153,6 +170,12 @@ impl Config {
         arguments.extend(addresses.iter().map(|address| format!("--address={address}")));
         arguments.extend(relays.iter().map(|address| format!("--relay={address}")));
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
+        if let Some(place) = updates_from {
+            arguments.push(match place.parse()? {
+                Source::Folder(folder) => format!("--updates-from={}", folder.display()),
+                Source::GitHub(_) | Source::Web(_) => format!("--updates-from={place}"),
+            });
+        }
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
         arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));

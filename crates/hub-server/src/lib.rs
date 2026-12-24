@@ -9,15 +9,18 @@ mod control;
 mod databases;
 mod diary;
 mod hands;
+mod install;
 mod live;
 mod manage;
 mod nearby;
 mod place;
 mod program;
+mod programs;
 mod run;
 mod secrets;
 mod start_by_itself;
 mod throttle;
+mod trial;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -51,6 +54,7 @@ use hub_protocol::{
 };
 use hub_screens::Screens;
 use hub_sources::Sources;
+use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::Gate;
@@ -61,9 +65,11 @@ use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
+pub use install::{Installed, install, stop_kept};
 pub use program::program;
-pub use run::run;
+pub use run::{End, run};
 pub use start_by_itself::StartByItself;
+pub use trial::Trouble;
 
 use app::{About, App};
 use away::Away;
@@ -107,6 +113,8 @@ pub struct Hub {
     post_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
+    updates: Updates,
+    update_work: JoinHandle<()>,
     plugins: Plugins,
     index_work: JoinHandle<()>,
     wikis: Wikis,
@@ -118,6 +126,7 @@ pub struct Hub {
     chat_ai_work: JoinHandle<()>,
     live: Live,
     databases: Databases,
+    inside: Arc<Inside>,
     /// Taken down when the hub stops.
     _sign: Option<Sign>,
 }
@@ -138,6 +147,7 @@ impl Hub {
 
     async fn put_together(config: &Config) -> anyhow::Result<Self> {
         let data = config.data()?;
+        let programs = programs::of_this_hub();
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
         let passwords = secrets.passwords(&identity)?;
@@ -273,7 +283,7 @@ impl Hub {
         .await?;
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(
-            data,
+            data.clone(),
             files.clone(),
             vec![Box::new(messages.clone())],
             databases.snapshots(),
@@ -320,6 +330,20 @@ impl Hub {
         )
         .await?;
         index.add(Arc::new(posts.clone()));
+        let calls = messages.clone();
+        let updates = Updates::open(hub_updates::Setup {
+            source: config.updates_from()?,
+            programs: programs.clone().filter(|_| config.kept),
+            data: data.clone(),
+            left_out: programs::LEFT_OUT,
+            home: databases.home.clone(),
+            live: live.clone(),
+            is_busy: Box::new(move || {
+                let calls = calls.clone();
+                Box::pin(async move { calls.has_calls().await })
+            }),
+            room: |folder| hub_backup::free(folder).ok().flatten(),
+        })?;
         let days = Days::new(hub_day::Setup {
             home: databases.home.clone(),
             private_homes: databases.private_homes.clone(),
@@ -390,15 +414,28 @@ impl Hub {
             index: index.clone(),
             wikis: wikis.clone(),
             weather: weather.clone(),
+            updates: updates.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,
         };
-        homes.opens(app::between_homes(app.clone()));
+        let between_homes = app::between_homes(app.clone());
         let outside = app::outside(app.clone()).into_make_service();
         let router = app::router(app);
-        agents.give_hands(Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() }));
+        let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
+        // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
+        // nothing would be lost if the version before had to come back.
+        match programs.filter(|programs| programs.is_on_trial(hub_release::VERSION, &data)) {
+            Some(programs) => {
+                trial::is_no_worse(&data, trial::troubles(&inside, &databases).await?)?;
+                programs::is_proven(&programs, &data)?;
+                tracing::info!("Version {} works", hub_release::VERSION);
+            }
+            None => programs::write_shape(&data)?,
+        }
+        homes.opens(between_homes);
+        agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
@@ -447,6 +484,8 @@ impl Hub {
             mail_work: tokio::spawn(mail.work()),
             post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
+            update_work: tokio::spawn(updates.clone().work()),
+            updates,
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.work(audiences, live.clone())),
             wiki_work: tokio::spawn(wikis.clone().work()),
@@ -458,6 +497,7 @@ impl Hub {
             chat_ai,
             live,
             databases,
+            inside,
         })
     }
 
@@ -476,6 +516,12 @@ impl Hub {
     }
 
     /// Lets running requests finish, then closes the databases.
+    /// What does not work for the people who live here. A new version asks itself this before it lets anybody in, and
+    /// the old one before it goes.
+    pub async fn troubles(&self) -> anyhow::Result<Vec<Trouble>> {
+        trial::troubles(&self.inside, &self.databases).await
+    }
+
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.calendar_work.abort();
@@ -498,6 +544,7 @@ impl Hub {
         self.post_work.abort();
         self.day_work.abort();
         self.source_work.abort();
+        self.update_work.abort();
         self.index_work.abort();
         self.wiki_work.abort();
         self.home_work.abort();

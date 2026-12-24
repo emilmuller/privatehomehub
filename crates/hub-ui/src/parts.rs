@@ -210,12 +210,18 @@ pub struct Door {
     id: ElementId,
     name: SharedString,
     note: SharedString,
+    icon: Icon,
     on_click: Option<OnClick>,
 }
 
 impl Door {
     pub fn new(id: impl Into<ElementId>, name: impl Into<SharedString>, note: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), name: name.into(), note: note.into(), on_click: None }
+        Self { id: id.into(), name: name.into(), note: note.into(), icon: Icon::Home, on_click: None }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = icon;
+        self
     }
 
     pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -242,7 +248,7 @@ impl RenderOnce for Door {
             .rounded_full()
             .when(opens, |this| this.bg(c.accent).text_color(c.on_accent))
             .when(!opens, |this| this.bg(c.subtle_hover).text_color(c.text_secondary))
-            .child(Icon::Home.size(px(20.)));
+            .child(self.icon.size(px(20.)));
         let words = div()
             .flex()
             .flex_col()

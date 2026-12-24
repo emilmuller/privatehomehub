@@ -103,6 +103,10 @@ impl Welcome {
             Step::Unreachable(_) => "unreachable",
             Step::Who => "who",
             Step::Find => "find",
+            Step::Where => "where",
+            Step::Here => "here",
+            Step::There => "there",
+            Step::Making(_) => "making",
             Step::SetUp { .. } => "set-up",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
@@ -118,6 +122,10 @@ impl Welcome {
             Step::Unreachable(_) => self.unreachable(cx),
             Step::Who => self.who_is_here(cx),
             Step::Find => self.find(cx),
+            Step::Where => self.places(cx),
+            Step::Here => self.here(cx),
+            Step::There => self.there(cx),
+            Step::Making(making) => self.making(making, cx),
             Step::SetUp { .. } => self.set_up(cx),
             Step::Account { hub, details, .. } => {
                 let (title, text) = match details.purpose {
@@ -212,6 +220,7 @@ impl Welcome {
         column()
             .child(heading("Looking for your hub", words, cx))
             .child(self.failure(cx))
+            .child(self.sleeper(cx))
             .child(
                 div()
                     .flex()
@@ -260,7 +269,11 @@ impl Welcome {
         let page = column()
             .child(heading("Come on in", "Connect this device to the hub in your home.", cx))
             .child(self.notice())
-            .child(self.failure(cx));
+            .child(self.failure(cx))
+            .child(self.sleeper(cx));
+        let no_hub = Self::can_make_hub().then(|| {
+            Link::new("no-hub", "I have no hub yet", cx.listener(|this, _, window, cx| this.make_hub(window, cx)))
+        });
         let page = if self.nearby.is_empty() {
             page.child(searching)
         } else {
@@ -273,7 +286,13 @@ impl Welcome {
                 this.form.focus(Ask::Place, window, cx);
                 cx.notify();
             });
-            return page.child(Link::new("link", "I have a link or an address", use_link));
+            return page.child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Link::new("link", "I have a link or an address", use_link))
+                    .children(no_hub),
+            );
         }
         page.child(
             self.field(Ask::Place, "Invitation link or address")
@@ -281,6 +300,7 @@ impl Welcome {
                 .hint("Got a link? Paste it here. The address of the hub works too, such as 192.168.1.20."),
         )
         .child(self.go_on("Continue", cx))
+        .children(no_hub.map(|link| div().flex().child(link)))
     }
 
     fn set_up(&self, cx: &mut Context<Self>) -> Div {
@@ -470,14 +490,14 @@ impl Welcome {
         })
     }
 
-    fn field(&self, ask: Ask, label: &'static str) -> Field {
+    pub(super) fn field(&self, ask: Ask, label: &'static str) -> Field {
         let error =
             self.trouble.as_ref().filter(|trouble| trouble.at == Some(ask)).map(|trouble| trouble.words.clone());
         Field::new(self.form.state(ask), label).error(error).disabled(self.busy)
     }
 
     /// Trouble that does not belong to a field.
-    fn notice(&self) -> impl IntoElement {
+    pub(super) fn notice(&self) -> impl IntoElement {
         let trouble = self.trouble.as_ref().filter(|trouble| trouble.at.is_none());
         let notice = trouble.map(|trouble| Notice::new(Tone::Caution, trouble.words.clone()));
         smooth("notice").in_gap(GAP).children(notice)
@@ -501,7 +521,7 @@ impl Welcome {
         smooth("failure").in_gap(GAP).children(notice)
     }
 
-    fn go_on(&self, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn go_on(&self, label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
         div().pt(px(4.)).child(
             Button::new("go-on", label)
                 .primary()
@@ -562,9 +582,9 @@ impl Welcome {
     }
 }
 
-const GAP: Pixels = px(18.);
+pub(super) const GAP: Pixels = px(18.);
 
-fn column() -> Div {
+pub(super) fn column() -> Div {
     div().flex().flex_col().gap(GAP)
 }
 
@@ -577,7 +597,7 @@ fn welcome_back(person: &Person, text: String, cx: &Context<Welcome>) -> Div {
         .child(heading(format!("Welcome back, {}", person.first_name()), text, cx))
 }
 
-fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &Context<Welcome>) -> Div {
+pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedString>, cx: &Context<Welcome>) -> Div {
     let style = cx.style();
     div()
         .flex()
