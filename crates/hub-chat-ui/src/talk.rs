@@ -3,10 +3,12 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    io::Cursor,
     sync::Arc,
 };
 
-use gpui_kit::SharedString;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_client::protocol::{
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
@@ -189,10 +191,10 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Said {
     pub text: SharedString,
-    pub images: usize,
+    pub pictures: Arc<[Shot]>,
     /// What came with it, by id and name.
     pub files: Arc<[(Uuid, SharedString)]>,
     /// Set while the AI has not seen it, to take it back.
@@ -201,9 +203,26 @@ pub struct Said {
     pub is_sending: bool,
 }
 
+/// A picture that somebody sent, and its width divided by its height, so that it has its place before it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    pub picture: Arc<Image>,
+    pub shape: f32,
+}
+
+impl Shot {
+    fn read(media_type: &str, data: &str) -> Option<Self> {
+        let bytes = STANDARD.decode(data).ok()?;
+        let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
+        let (width, height) = reader.into_dimensions().ok()?;
+        let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(media_type)?, bytes));
+        Some(Self { picture, shape: width.max(1) as f32 / height.max(1) as f32 })
+    }
+}
+
 impl Said {
     pub fn is_same(&self, other: &Self) -> bool {
-        self.text == other.text && self.images == other.images && self.files == other.files
+        self.text == other.text && self.pictures.len() == other.pictures.len() && self.files == other.files
     }
 }
 
@@ -366,6 +385,8 @@ pub struct Talk {
     commands: HashMap<String, Arc<RunningCommand>>,
     calls: Vec<Call>,
     queued: Vec<Queued>,
+    /// How those look. Their pictures are only unpacked once.
+    waiting: HashMap<Uuid, Said>,
     /// The message that the AI starts with now. It does not have to wait, so nobody is told that it does.
     next: Option<Uuid>,
     /// Written here, but the hub has not confirmed it.
@@ -403,6 +424,7 @@ impl Talk {
             commands: details.commands.into_iter().map(|one| (one.call.clone(), Arc::new(one))).collect(),
             calls: details.calls,
             queued: Vec::new(),
+            waiting: HashMap::new(),
             next: None,
             sending: Vec::new(),
             draft: details.draft.unwrap_or_default(),
@@ -542,6 +564,9 @@ impl Talk {
         if self.queued.is_empty() && !is_busy {
             self.next = queued.first().map(|queued| queued.id);
         }
+        let mut before = std::mem::take(&mut self.waiting);
+        let looks = queued.iter().map(|one| (one.id, before.remove(&one.id).unwrap_or_else(|| said(&one.content, None))));
+        self.waiting = looks.collect();
         self.queued = queued;
     }
 
@@ -717,7 +742,9 @@ impl Talk {
         }
         for queued in &self.queued {
             rows.at = made_at(queued.id).unwrap_or(rows.at);
-            rows.push(Row::Person(said(&queued.content, Some(queued.id).filter(|id| self.next != Some(*id)))));
+            let waits = Some(queued.id).filter(|id| self.next != Some(*id));
+            let said = self.waiting.get(&queued.id).cloned();
+            rows.push(Row::Person(Said { queued: waits, ..said.unwrap_or_default() }));
             rows.date();
         }
         for sending in &self.sending {
@@ -867,8 +894,11 @@ pub fn said(content: &[Content], queued: Option<Uuid>) -> Said {
         _ => None,
     });
     let files: Arc<[_]> = files.collect();
-    let images = content.len() - texts.len() - files.len();
-    Said { text: texts.join("\n\n").into(), images, files, queued, is_sending: false }
+    let pictures = content.iter().filter_map(|content| match content {
+        Content::Image { media_type, data } => Shot::read(media_type, data),
+        _ => None,
+    });
+    Said { text: texts.join("\n\n").into(), pictures: pictures.collect(), files, queued, is_sending: false }
 }
 
 fn piece(part: AiPart) -> Option<Piece> {

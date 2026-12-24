@@ -7,7 +7,7 @@ mod edit;
 mod proposal;
 mod suggestions;
 
-pub use suggestions::Suggestions;
+pub use suggestions::{Resizes, Suggestions};
 
 use hub_ui::Icon;
 

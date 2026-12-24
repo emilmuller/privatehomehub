@@ -4,7 +4,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Task, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, EventEmitter, SharedString, Task, Window, div, px};
 use hub_app::{Account, Loaded, can_undo, failure, on_change, online, open};
 use hub_client::{
     Error, Session,
@@ -32,6 +32,11 @@ pub struct Suggestions {
     pub busy: HashSet<Uuid>,
     trouble: Option<SharedString>,
 }
+
+/// It gets another height because of what somebody clicked, which should stay where it is.
+pub struct Resizes;
+
+impl EventEmitter<Resizes> for Suggestions {}
 
 impl Suggestions {
     pub fn new(paper: Uuid, cx: &mut App) -> Entity<Self> {
@@ -80,6 +85,13 @@ impl Suggestions {
 
     pub fn start_edit(&mut self, proposal: &Proposal, window: &mut Window, cx: &mut Context<Self>) {
         self.edit = Some(Edit::new(proposal, window, cx));
+        cx.emit(Resizes);
+        cx.notify();
+    }
+
+    pub fn stop_edit(&mut self, cx: &mut Context<Self>) {
+        self.edit = None;
+        cx.emit(Resizes);
         cx.notify();
     }
 

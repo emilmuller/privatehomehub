@@ -299,18 +299,18 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
     }
+    if about("nobody is waiting for you now") {
+        return Say { text: "There is nothing to change.", ..Say::default() };
+    }
+    if about("call sort_letter now") {
+        return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
+    }
     let given = messages.iter().rfind(is_person).and_then(letters::given);
     if let Some(input) = given {
         return match turn {
             0 => Say { calls: vec![("read_letter", input)], ..Say::default() },
             _ => Say { text: letters::about(&messages.last().map(text).unwrap_or_default()), ..Say::default() },
         };
-    }
-    if about("nobody is waiting for you now") {
-        return Say { text: "There is nothing to change.", ..Say::default() };
-    }
-    if about("call sort_letter now") {
-        return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
     }
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };

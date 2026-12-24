@@ -19,7 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, SharedString,
+    AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
     Transformation, Window, div, img, percentage, px, svg,
 };
 use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
@@ -51,7 +51,7 @@ use crate::{
     news::beginning,
     page::Assistant,
     places::{self, with_places},
-    talk::{Built, Changed, Effect, Row, Said, Shown, Step, StepKind, StepState, Talk, Turn},
+    talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
 };
@@ -799,6 +799,7 @@ impl Transcript {
             }
         })
         .detach();
+        cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
         self.letters.insert(call, letter.clone());
         letter
     }
@@ -1482,11 +1483,23 @@ pub fn said_bubble(
     let words = (!said.text.is_empty()).then(|| writings.draw(id, &said.text, cx.style().colors.on_said, true, cx));
     let style = cx.style();
     let ink = style.colors.on_said;
-    let pictures = match said.images {
-        0 => None,
-        1 => Some("1 picture".to_owned()),
-        count => Some(format!("{count} pictures")),
-    };
+    let has_more = !said.text.is_empty() || !said.files.is_empty();
+    let pictures = (!said.pictures.is_empty()).then(|| {
+        // One is large enough to see what it is, and several stand next to each other.
+        let (widest, highest) = if said.pictures.len() == 1 { (280., 320.) } else { (150., 150.) };
+        let shots = said.pictures.iter().map(move |Shot { picture, shape }| {
+            let width = f32::min(widest, highest * shape);
+            div()
+                .flex_none()
+                .w(px(width))
+                .h(px(width / shape))
+                .rounded(px(9.))
+                .overflow_hidden()
+                .child(img(picture.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(9.)))
+        });
+        // As close to the edge of the bubble as it gets, which is where words have more room.
+        div().flex().flex_wrap().gap(px(4.)).mx(px(-9.)).mt(px(-3.)).mb(px(if has_more { 7. } else { -3. })).children(shots)
+    });
     let files = said.files.iter().enumerate().map(|(index, (file, name))| {
         let key = format!("photos:{file}");
         div()
@@ -1527,16 +1540,7 @@ pub fn said_bubble(
                 .relative()
                 .px(px(15.))
                 .py(px(9.))
-                .children(pictures.map(|words| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_caption(&style)
-                        .text_color(ink.opacity(0.75))
-                        .child(Icon::Attach.size(px(14.)))
-                        .child(words)
-                }))
+                .children(pictures)
                 .children(files)
                 .children(words),
         )
