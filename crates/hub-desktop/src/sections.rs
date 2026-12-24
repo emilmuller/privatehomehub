@@ -15,6 +15,7 @@ pub static SECTIONS: &[Section] = &[
     hub_calendar_ui::CALENDAR,
     hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
+    hub_house_ui::HOUSE,
     hub_papers_ui::PAPERWORK,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
@@ -27,6 +28,8 @@ pub static SECTIONS: &[Section] = &[
     hub_import_ui::BRING,
     pages::NOTIFICATIONS,
     hub_chat_ui::MIND,
+    hub_chat_ui::MODELS,
+    hub_house_ui::PLUGINS,
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,
     pages::RESTORE_POINTS,
@@ -37,7 +40,8 @@ pub const SETTINGS: &str = "settings";
 
 /// The sections that have windows of their own, for whoever is signed in.
 pub fn places(cx: &App) -> Vec<&'static Section> {
-    let has_windows = |section: &&Section| !section.setting && section.within.is_none() && section.is_for_me(cx);
+    let has_windows =
+        |section: &&Section| !section.setting && !section.unlisted && section.within.is_none() && section.is_for_me(cx);
     SECTIONS.iter().filter(has_windows).collect()
 }
 

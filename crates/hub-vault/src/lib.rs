@@ -325,6 +325,11 @@ impl Vault {
         Ok(sqlx::query_as("select id, person_id from users").fetch_all(&self.pool).await?)
     }
 
+    /// Those who run the hub, with the person they are.
+    pub async fn in_charge(&self) -> Result<Vec<(Uuid, Uuid)>> {
+        Ok(sqlx::query_as("select id, person_id from users where role = 'owner'").fetch_all(&self.pool).await?)
+    }
+
     // Devices
 
     /// Finds the device a session token belongs to and notes that it was seen.

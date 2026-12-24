@@ -66,7 +66,10 @@ impl Job for SearchWeb {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let hub = &work.account.hub;
-        let model = hub.settings.searcher().ok_or_else(|| Failure("No model here can search the web".into()))?;
+        let mut line = hub.settings.searching_line();
+        if line.is_empty() {
+            return Err(Failure("No model here can search the web".into()));
+        }
         let zone = clock::zone(&work.account.books.time_zone().await?);
         let today = Timestamp::now().to_zoned_datetime(zone).date();
         let mut messages = vec![Message::user(format!("Today is {today}.\n\n{}", input.question))];
@@ -80,14 +83,16 @@ impl Job for SearchWeb {
                 job: "search",
                 conversation: None,
                 titles: false,
-                max_output: Some(model.max_output.min(8000)),
+                max_output: Some(8000),
             };
-            let reply = hub.reply(&model, &request, |_| {}).await?;
+            let (who, reply) = hub.reply_in_turn(&line, &request).await?;
             text.push_str(&reply.text());
             found.extend(pages(&reply).map(|(address, title)| format!("- {address} {title}")));
             if reply.stop != Stop::Pause {
                 break;
             }
+            // Only the one that began knows what it has found so far.
+            line = vec![who.clone()];
             messages.push(Message::Assistant(reply));
         }
         if text.trim().is_empty() {

@@ -25,6 +25,7 @@ const NEEDED: &[Part] = &[
     ("calendars", "id", "uuid"),
     ("calendars", "color", "text"),
     ("calendars", "icon", "text"),
+    ("calendars", "people", "ARRAY"),
     ("calendars", "content", "jsonb"),
     ("calendars", "version", "bigint"),
     ("events", "id", "uuid"),
@@ -245,6 +246,8 @@ struct CalendarRow {
     description: String,
     color: String,
     icon: Option<String>,
+    #[serde(default)]
+    people: Vec<Uuid>,
     content: CalendarContent,
     version: i64,
 }
@@ -324,6 +327,7 @@ impl Store {
             description: String::new(),
             color: color.into(),
             icon: icon.map(Into::into),
+            people: vec![],
             content,
         };
         match self.audience {
@@ -351,6 +355,7 @@ impl Store {
                 description: row.description,
                 color: row.color,
                 icon: row.icon,
+                people: row.people,
                 content: row.content,
             },
         }
@@ -387,14 +392,17 @@ impl Store {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         add_entity(&mut tx, id, "calendar", &details.name).await?;
-        sqlx::query("insert into calendars (id, description, color, icon, content) values ($1, $2, $3, $4, $5)")
-            .bind(id)
-            .bind(&details.description)
-            .bind(&details.color)
-            .bind(&details.icon)
-            .bind(Json(&details.content))
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "insert into calendars (id, description, color, icon, content, people) values ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(&details.description)
+        .bind(&details.color)
+        .bind(&details.icon)
+        .bind(Json(&details.content))
+        .bind(&details.people)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(Calendar { id, audience: self.audience, version: 1, details })
     }
@@ -403,7 +411,7 @@ impl Store {
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
         let changed = sqlx::query(
-            "update calendars set description = $3, color = $4, icon = $5, content = $6
+            "update calendars set description = $3, color = $4, icon = $5, content = $6, people = $7
              where id = $1 and version = $2",
         )
         .bind(id)
@@ -412,6 +420,7 @@ impl Store {
         .bind(&details.color)
         .bind(&details.icon)
         .bind(Json(&details.content))
+        .bind(&details.people)
         .execute(&mut *tx)
         .await?;
         if changed.rows_affected() == 0 {

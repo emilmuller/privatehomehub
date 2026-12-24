@@ -366,6 +366,7 @@ async fn model(owner: &Session, script: fn(&str) -> &'static str) -> Arc<Mutex<V
         max_output: 2000,
         effort: Default::default(),
         web_search: false,
+        price: None,
     };
     let settings = AiSettings { providers: vec![provider], models: vec![model], ..AiSettings::default() };
     owner.ai().change_settings(&settings).await.unwrap();

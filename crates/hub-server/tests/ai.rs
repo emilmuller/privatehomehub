@@ -3,7 +3,10 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -16,9 +19,9 @@ use hub_client::{
     protocol::{
         KeepsOrder, Location, ProblemCode, Space,
         ai::{
-            AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
-            ConversationDetails, ConversationKind, ConversationState, EntryBody, NewConversation, NewMessage,
-            PageGoBack, PageName, WaitsFor,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, Instead,
+            NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent},
@@ -115,6 +118,7 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
             max_output: 2000,
             effort: Default::default(),
             web_search: false,
+            price: None,
         }],
         ..AiSettings::default()
     };
@@ -122,6 +126,28 @@ async fn model(owner: &Session, window: u32, script: impl Fn(&Seen) -> Say + Sen
     assert!(shown.providers[0].key.is_none() && shown.providers[0].has_key);
     // Sending the settings back without the key keeps it.
     owner.ai().change_settings(&shown).await.unwrap();
+    model
+}
+
+/// Two models from two providers. The one called Away is outside for the hub, because its address, which leads to this
+/// computer as well, is none that a home would have.
+async fn at_home_and_away(owner: &Session, script: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> FakeModel {
+    let model = model(owner, 100_000, script).await;
+    let mut settings = owner.ai().settings().await.unwrap();
+    let provider = settings.providers[0].clone();
+    let outside = provider.address.clone().unwrap().replace("127.0.0.1", "0.0.0.0");
+    settings.providers.push(AiProvider {
+        name: "Outside".into(),
+        address: Some(outside),
+        key: Some("other key".into()),
+        ..provider
+    });
+    settings.models[0].name = "Home".into();
+    settings.models[0].model = "home".into();
+    let away =
+        AiModel { name: "Away".into(), model: "away".into(), provider: "Outside".into(), ..settings.models[0].clone() };
+    settings.models.push(away);
+    owner.ai().change_settings(&settings).await.unwrap();
     model
 }
 
@@ -308,6 +334,98 @@ async fn somebody_else_searches_the_web_for_it() {
     let search = search.unwrap();
     assert_eq!(search.messages().len(), 2);
     assert!(!search.all().contains("And now?"));
+}
+
+/// Who answered, and for whom.
+fn who(details: &ConversationDetails) -> Vec<(String, Option<Instead>)> {
+    let made = details.entries.iter().filter_map(|entry| match &entry.body {
+        EntryBody::Ai { made, .. } => made.clone(),
+        _ => None,
+    });
+    made.map(|made| (made.by.name, made.instead)).collect()
+}
+
+#[tokio::test]
+async fn another_model_steps_in_when_one_has_no_credit() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let is_empty = Arc::new(AtomicBool::new(true));
+    let empty = is_empty.clone();
+    let model = at_home_and_away(&emil, move |seen| match seen.0["model"] == "away" && empty.load(Ordering::SeqCst) {
+        true => Say { error: Some((402, "Insufficient Balance")), ..Say::default() },
+        false => say(&format!("Hello from {}", seen.0["model"].as_str().unwrap())),
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    settings.models.reverse();
+    settings.standins = vec!["Home".into()];
+    ai.change_settings(&settings).await.unwrap();
+    assert_eq!(ai.status().await.unwrap().model.as_deref(), Some("Away"));
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "Hello").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["Hello from home"]);
+    let instead = Some(Instead { of: "Away".into(), why: Absence::NoCredit });
+    assert_eq!(who(&details), [("Home".to_owned(), instead.clone())]);
+    // The next question does not even try, and whoever runs the hub knows why.
+    let asked = |name: &str| model.seen.lock().unwrap().iter().filter(|seen| seen["model"] == name).count();
+    let times = asked("away");
+    ai.say(id, "Hello again").await.unwrap();
+    let details = until(&ai, id, "a second answer", |details| who(details).len() == 2).await;
+    assert_eq!(who(&details)[1], ("Home".to_owned(), instead));
+    assert_eq!(asked("away"), times);
+    let troubles = ai.troubles().await.unwrap();
+    assert_eq!(
+        (troubles.len(), troubles[0].provider.as_deref(), troubles[0].why),
+        (1, Some("Outside"), Absence::NoCredit)
+    );
+    let told = async {
+        while ai.notifications().await.unwrap().iter().all(|told| !told.title.contains("Outside has no credit left")) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), told).await.expect("the owner hears of it");
+
+    // Somebody has paid.
+    is_empty.store(false, Ordering::SeqCst);
+    ai.forget_troubles().await.unwrap();
+    ai.say(id, "Hello once more").await.unwrap();
+    let details = until(&ai, id, "a third answer", |details| who(details).len() == 3).await;
+    assert_eq!(who(&details)[2], ("Away".to_owned(), None));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn what_was_said_to_a_model_at_home_only_leaves_when_somebody_says_so() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = at_home_and_away(&emil, |seen| match seen.0["model"] == "home" {
+        true => Say { error: Some((400, "This model cannot do that")), ..Say::default() },
+        false => say("Hello from away"),
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    settings.standins = vec!["Away".into()];
+    settings.small_model = Some("Away".into());
+    ai.change_settings(&settings).await.unwrap();
+
+    let id = new_chat(&ai).await;
+    ai.say(id, "This stays between us").await.unwrap();
+    until(&ai, id, "a problem", |details| details.conversation.state == ConversationState::Failed).await;
+    let left = || model.seen.lock().unwrap().iter().any(|seen| seen["model"] == "away");
+    assert!(!left());
+
+    let change = ConversationChange { model: Some("Away".into()), ..Default::default() };
+    ai.change(id, &change).await.unwrap();
+    ai.go_on(id).await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details), ["Hello from away"]);
+    assert_eq!(who(&details), [("Away".to_owned(), None)]);
+    assert!(left());
+    hub.running.stop().await.unwrap();
 }
 
 #[tokio::test]
@@ -1772,4 +1890,118 @@ async fn it_puts_photos_and_files_in_order() {
     ai.answer(call.id, &Answer::AllowOnce).await.unwrap();
     until_idle(&ai, emils).await;
     assert_eq!(anna.file(ids[3]).await.unwrap().space, Space::Household);
+}
+
+/// A lamp and a door that are only made up.
+const HOUSE: &str = r#"
+const plugin = {
+    name: 'Pretend', icon: 'plug', about: 'A lamp and a door.', reaches: ['api.example.com'],
+    actions: { count: { about: 'Counts.', input: '{ to: number }' }, burn: { about: 'Burns it.', careful: true } },
+};
+function keep_up() {
+    if (!rows('devices').length) save('devices', [
+        { key: 'lamp', name: 'Lamp', room: 'Kitchen', kind: 'light', state: 'off', is_on: false, can: ['on', 'off'] },
+        { key: 'door', name: 'Door', kind: 'lock', state: 'locked', is_on: false, can: ['lock', 'unlock'],
+          careful: ['unlock'] },
+    ]);
+    return 600;
+}
+function control({ key }, command) {
+    const is_on = ['on', 'unlock'].includes(command);
+    save('devices', { key, is_on, state: key === 'lamp' ? command : `${command}ed` });
+}
+const actions = { count: ({ to }) => Array.from({ length: to }, (_, at) => at + 1), burn: () => 'ashes' };
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_uses_the_house_and_connects_it_with_something_new() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last => match last.split_once("DO ").and_then(|(_, rest)| {
+            let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            read.next()?.ok()
+        }) {
+            Some(input) => {
+                let known = ["look_at_plugins", "save_plugin", "use_plugin", "use_devices", "save_screen"];
+                let name = known.into_iter().find(|name| input["tool"] == *name).unwrap();
+                call(name, input["input"].clone())
+            }
+            None => say("All right."),
+        },
+    })
+    .await;
+    let start = async |session: &Session, tool: &str, input: Value| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("DO {}", json!({ "tool": tool, "input": input }))).await.unwrap();
+        (ai, id)
+    };
+    let does = async |session: &Session, tool: &str, input: Value| {
+        let (ai, id) = start(session, tool, input).await;
+        results(&until_idle(&ai, id).await).remove(0)
+    };
+    // What somebody is asked, and what comes out once they said yes.
+    let agrees = async |session: &Session, tool: &str, input: Value| {
+        let (ai, id) = start(session, tool, input).await;
+        let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+        let waits = until(&ai, id, "that it asks", is_waiting).await;
+        let Some(WaitsFor::Approval { question, details, can_always, .. }) = waits.calls[0].waits_for.clone() else {
+            panic!("{waits:?}")
+        };
+        assert!(!can_always);
+        ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+        (question, details, results(&until_idle(&ai, id).await).remove(0))
+    };
+
+    let (guide, failed) = does(&emil, "look_at_plugins", json!({})).await;
+    assert!(!failed && guide.contains("Home Assistant") && guide.contains("function keep_up"), "{guide}");
+    let (no, failed) = does(&anna, "look_at_plugins", json!({})).await;
+    assert!(failed && no.contains("Only the owner"), "{no}");
+    let (no, failed) = does(&emil, "save_plugin", json!({ "code": "const plugin = {", "why": "New" })).await;
+    assert!(failed && no.contains("plugin:1"), "nobody is asked about something broken: {no}");
+
+    let (question, details, (said, failed)) =
+        agrees(&emil, "save_plugin", json!({ "code": HOUSE, "why": "For the lamp" })).await;
+    assert_eq!(question, "Add the plugin “Pretend” to the hub?");
+    assert!(details.contains("It connects with: api.example.com\nFor the lamp"), "{details}");
+    assert!(!failed && said.contains("State: works") && said.contains("house_devices: 2 rows"), "{said}");
+
+    // Nobody has to agree to a lamp, and somebody always has to agree to a door.
+    let on = json!({ "what": "Turning on the lamp", "orders": [{ "room": "kitchen", "do": "on" }] });
+    assert_eq!(does(&anna, "use_devices", on).await, ("Lamp: on".to_owned(), false));
+    let unlock = json!({ "what": "Unlocking the door", "orders": [{ "devices": ["door"], "do": "unlock" }] });
+    let (question, details, done) = agrees(&anna, "use_devices", unlock).await;
+    assert_eq!((question.as_str(), details.as_str()), ("Unlocking the door?", "Door: unlock"));
+    assert_eq!(done, ("Door: unlocked".to_owned(), false));
+    let all = model.seen.lock().unwrap().iter().map(ToString::to_string).collect::<String>();
+    assert!(all.contains("Kitchen: Lamp (light)") && all.contains("count({ to: number }): Counts."));
+
+    let count = json!({ "what": "Counting", "plugin": "pretend", "action": "count", "input": { "to": 3 } });
+    assert_eq!(does(&anna, "use_plugin", count).await, ("[1,2,3]".to_owned(), false));
+    let burn = json!({ "what": "Burning it", "plugin": "Pretend", "action": "burn" });
+    assert_eq!(agrees(&anna, "use_plugin", burn).await.2, ("\"ashes\"".to_owned(), false));
+
+    // Screens show devices, and use them when somebody presses something.
+    let screen = |command: &str| {
+        let code = format!(
+            "const lamp = () => sql`select id from house_devices where kind = 'light'`[0].id;
+             const door = () => sql`select id from house_devices where kind = 'lock'`[0].id;
+             const view = () => [devices([lamp()]), devices({{ kind: 'lock' }}), button('Go', 'go')];
+             const actions = {{ go() {{ {command}; return 'Good night' }} }};"
+        );
+        json!({ "name": "Night", "place": "home", "icon": "moon", "about": "Good night", "code": code, "why": "New",
+            "trials": [{ "action": "go" }] })
+    };
+    let (no, failed) = does(&emil, "save_screen", screen("use_device(door(), 'unlock')")).await;
+    assert!(failed && no.contains("has to be confirmed"), "{no}");
+    let (said, failed) = does(&emil, "save_screen", screen("use_device(lamp(), 'off')")).await;
+    assert!(!failed && !said.contains("Please correct"), "{said}");
+    let lamp = async || anna.house().await.unwrap().into_iter().find(|device| device.name == "Lamp").unwrap();
+    assert_eq!(lamp().await.is_on, Some(true), "trying it out switches nothing");
+    let night = anna.screens().await.unwrap().into_iter().find(|screen| screen.name == "Night").unwrap();
+    let look = anna.screen(night.id, &doing("go", json!({}))).await.unwrap();
+    assert_eq!(look.say.as_deref(), Some("Good night"));
+    assert_eq!(lamp().await.is_on, Some(false));
 }

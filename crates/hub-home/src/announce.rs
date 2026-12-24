@@ -48,11 +48,11 @@ const TELL_ROWS: &str = "
             return null;
         end if;
         if tg_op = 'INSERT' then
-            select array_agg(distinct value) into touched
-            from new_rows r, jsonb_each_text(to_jsonb(r) - quiet) where length(value) = 36;
+            select array_agg(distinct it.value) into touched
+            from new_rows r, jsonb_each_text(to_jsonb(r) - quiet) it where length(it.value) = 36;
         elsif tg_op = 'DELETE' then
-            select array_agg(distinct value) into touched
-            from old_rows r, jsonb_each_text(to_jsonb(r) - quiet) where length(value) = 36;
+            select array_agg(distinct it.value) into touched
+            from old_rows r, jsonb_each_text(to_jsonb(r) - quiet) it where length(it.value) = 36;
         elsif tg_op = 'UPDATE' then
             with after as (select to_jsonb(r) - quiet as r from new_rows r),
                  before as (select to_jsonb(r) - quiet as r from old_rows r),
@@ -60,8 +60,8 @@ const TELL_ROWS: &str = "
                      (select r from after except select r from before) union all
                      (select r from before except select r from after)
                  )
-            select array_agg(distinct value) into touched
-            from different, jsonb_each_text(r) where length(value) = 36;
+            select array_agg(distinct it.value) into touched
+            from different, jsonb_each_text(different.r) it where length(it.value) = 36;
         end if;
         if tg_op = 'TRUNCATE' or cardinality(touched) > 5000 then
             perform pg_notify('hub_rows', '');
@@ -115,11 +115,14 @@ const LISTEN_IN: &str = "
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
     for (function, make) in [("hub.tell()", TELL), ("hub.tell_rows()", TELL_ROWS)] {
-        let there: bool = sqlx::query_scalar("select to_regprocedure($1) is not null")
+        // A hub that is newer than its database may have another one.
+        let body = make.split("$$").nth(1);
+        let same: Option<bool> = sqlx::query_scalar("select prosrc = $2 from pg_proc where oid = to_regprocedure($1)")
             .bind(function)
-            .fetch_one(&mut *connection)
+            .bind(body)
+            .fetch_optional(&mut *connection)
             .await?;
-        if !there {
+        if same != Some(true) {
             sqlx::raw_sql(make).execute(&mut *connection).await?;
         }
     }

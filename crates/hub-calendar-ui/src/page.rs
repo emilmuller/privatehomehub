@@ -15,8 +15,8 @@ use hub_app::{Account, Hit, can_undo, failure, go_to_and, gone, keep_in, on_any_
 use hub_client::protocol::{Person, calendar::*};
 use hub_files_ui::Shelf;
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, list_folds, list_room,
-    menu, open_menu, page_width, region, screen, smooth, status_bar, with_list,
+    ActiveStyle, AfterClick, Button, Icon, Notice, Picked, Picture, Segmented, Tone, Toolbar, daylight::Days,
+    list_folds, list_room, menu, open_menu, page_width, region, screen, smooth, status_bar, with_list,
 };
 use jiff::{
     ToSpan, ZonedDateTime,
@@ -36,7 +36,6 @@ use crate::{
     open::open_event_on,
     pull::Pull,
     quick::{Quick, QuickEvent},
-    sky::Days,
     tasks::{self, done},
     ticks::Ticks,
     tint::Tint,

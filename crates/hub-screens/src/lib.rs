@@ -9,6 +9,7 @@
 //! private database and can change only that.
 
 mod check;
+mod noticing;
 mod on_calendar;
 mod outline;
 mod routes;
@@ -20,6 +21,7 @@ pub use routes::router;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
+use hub_plugins::Plugins;
 use hub_protocol::{
     calendar::Audience,
     screens::{Dated, Doing, Glances, Look, Screen, Touch},
@@ -72,9 +74,11 @@ fn is_same(one: &str, other: &str) -> bool {
     one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
-/// Whether it defines the function that fills the calendar.
-fn has_calendar(code: &str) -> bool {
-    ["function calendar(", "const calendar ", "calendar ="].iter().any(|start| code.contains(start))
+/// Whether it defines a function with this name, such as the one that fills the calendar.
+fn defines(code: &str, name: &str) -> bool {
+    [format!("function {name}("), format!("const {name} "), format!("{name} =")]
+        .iter()
+        .any(|start| code.contains(start))
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -131,8 +135,14 @@ const PACKING: First = First {
     code: include_str!("packing.js"),
 };
 
-/// What every home has from the first day, and every person for themselves. From then on it belongs to them and the AI,
-/// who may change it or throw it out like any other screen, so it is never put back.
+/// Why there is a version that came with the hub. Whatever else is written there was done by the family or the AI.
+const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Every home begins with it"];
+const BEGINNING: &str = "It is there from the beginning";
+const BETTER: &str = "A newer hub came with a better one";
+
+/// What every home has from the first day, and every person for themselves. It belongs to them and the AI, who may change
+/// it or throw it out like any other screen. Then it stays the way they want it. As long as nobody did, it gets better
+/// with every version of the hub.
 pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
     let all: &[First] = match whose {
@@ -142,15 +152,23 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     for first in all {
         let mut connection = home.connection().await?;
         let query = "select exists (select 1 from screens where name = $1)";
-        if sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await? {
-            continue;
-        }
+        let is_known: bool = sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await?;
+        let (screen, why) = if is_known {
+            let query = "select screen from (
+                    select distinct on (screen) * from screens where screen is not null order by screen, id desc
+                ) newest where name = $1 and not removed and why = any($2) and (icon, about, code) <> ($3, $4, $5)";
+            let query = sqlx::query_scalar(query).bind(first.name).bind(&FROM_THE_HUB[..]);
+            let query = query.bind(first.icon).bind(first.about).bind(first.code);
+            let Some(older) = query.fetch_optional(&mut *connection).await? else { continue };
+            (older, BETTER)
+        } else {
+            (Uuid::now_v7(), BEGINNING)
+        };
         sqlx::raw_sql(first.tables).execute(&mut *connection).await?;
         home.announce_new_tables(&mut connection).await?;
         drop(connection);
         let First { name, icon, about, code, .. } = *first;
-        let why = "It is there from the beginning";
-        save(home, &Change { screen: Uuid::now_v7(), name, icon, about, code, why }).await?;
+        save(home, &Change { screen, name, icon, about, code, why }).await?;
     }
     Ok(())
 }
@@ -208,6 +226,7 @@ pub async fn code_of(home: &Home, screen: Uuid, version: Uuid) -> Result<Option<
 pub struct Screens {
     family: Home,
     private: PrivateHomes,
+    plugins: Plugins,
 }
 
 /// The account and the person who looks.
@@ -218,8 +237,8 @@ struct Asking {
 }
 
 impl Screens {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins) -> Self {
+        Self { family, private, plugins }
     }
 
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
@@ -249,7 +268,7 @@ impl Screens {
         let own = self.private.open(user).await?.home;
         let (shared, private) = tokio::try_join!(list(&self.family), list(&own))?;
         let all = shared.into_iter().map(|row| (row, false)).chain(private.into_iter().map(|row| (row, true)));
-        let dated = all.filter(|(row, _)| has_calendar(&row.code));
+        let dated = all.filter(|(row, _)| defines(&row.code, "calendar"));
         Ok(dated.map(|(row, private)| row.shown(private)).collect())
     }
 
@@ -285,8 +304,8 @@ impl Screens {
         let viewer = self.viewer(asking, zone).await?;
         let mut glances = Glances::new();
         for (reach, rows) in [
-            (Reach { own: &self.family, family: None }, list(&self.family).await?),
-            (Reach { own: &own, family: Some(&self.family) }, list(&own).await?),
+            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, list(&self.family).await?),
+            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, list(&own).await?),
         ] {
             for row in rows.into_iter().filter(|row| row.code.contains("glance")) {
                 match run(reach, &row.code, &viewer, Map::new(), Task::Glance).await {
@@ -313,10 +332,10 @@ impl Screens {
 
     async fn find<'a>(&'a self, own: &'a Home, id: Uuid) -> Result<(Reach<'a>, Row), ScreenError> {
         if let Some(row) = list(&self.family).await?.into_iter().find(|row| row.screen == id) {
-            return Ok((Reach { own: &self.family, family: None }, row));
+            return Ok((Reach { own: &self.family, family: None, house: Some(&self.plugins) }, row));
         }
         let row = list(own).await?.into_iter().find(|row| row.screen == id).ok_or(ScreenError::NotFound)?;
-        Ok((Reach { own, family: Some(&self.family) }, row))
+        Ok((Reach { own, family: Some(&self.family), house: Some(&self.plugins) }, row))
     }
 
     async fn viewer(&self, asking: Asking, zone: Option<&str>) -> Result<Viewer, ScreenError> {

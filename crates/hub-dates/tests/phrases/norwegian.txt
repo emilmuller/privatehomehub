@@ -1,0 +1,80 @@
+# Like practice.txt, in Bokmål and Nynorsk.
+Overnatting hos Mia fra mandag til tirsdag | Overnatting | 2026-12-28 | 2026-12-29 | | Mia
+Overnatting hos Mia mandag til tirsdag | Overnatting | 2026-12-28 | 2026-12-29 | | Mia
+Overnatting fra mandag til tirsdag hos Mia | Overnatting | 2026-12-28 | 2026-12-29 | | Mia
+Overnatting hjemme hos Mia i helga | Overnatting | 2026-12-26 | 2026-12-27 | | Mia
+Overnatting hos Emma fra fredag kl 18 til søndag kl 12 | Overnatting | 2026-12-25T18:00 | 2026-12-27T12:00 | | Emma
+Tannlege i morgen kl 10 | Tannlege | 2026-12-23T10:00 | | |
+Tannlege i dag klokka 15.30 | Tannlege | 2026-12-22T15:30 | | |
+Middag hos bestemor på lørdag kl 17 | Middag | 2026-12-26T17:00 | | | bestemor
+Middag på Theatercaféen fredag halv åtte | Middag | 2026-12-25T19:30 | | | Theatercaféen
+Middag med Emma i kveld | Middag med Emma | 2026-12-22T19:00 | | |
+Lunsj med Emma på fredag | Lunsj med Emma | 2026-12-25T12:00 | | |
+Fotballtrening hver mandag og onsdag kl 17 | Fotballtrening | 2026-12-23T17:00 | | 12-23 12-28 12-30 |
+Svømming i svømmehallen tirsdager 16.30-17.15 | Svømming | 2026-12-22T16:30 | 2026-12-22T17:15 | 12-22 12-29 01-05 | svømmehallen
+Foreldremøte på skolen 14. januar kl. 18 til 20 | Foreldremøte | 2027-01-14T18:00 | 2027-01-14T20:00 | | skolen
+Planleggingsdag i barnehagen den 4. januar | Planleggingsdag | 2027-01-04 | | | barnehagen
+Bursdagsfest for Leo i Oslo 6. mars fra 12 til 14 | Bursdagsfest for Leo i Oslo | 2027-03-06T12:00 | 2027-03-06T14:00 | |
+Søppeltømming annenhver torsdag | Søppeltømming | 2026-12-24 | | 12-24 01-07 01-21 |
+Vaske huset hver uke | Vaske huset | 2026-12-22 | | 12-22 12-29 01-05 |
+Skifte sengetøy hver 14. dag | Skifte sengetøy | 2026-12-22 | | 12-22 01-05 01-19 |
+Betale strøm den 20. i hver måned | Betale strøm | 2027-01-20 | | 01-20 02-20 03-20 |
+Bokklubb første mandag i måneden kl 19 | Bokklubb | 2027-01-04T19:00 | | 01-04 02-01 03-01 |
+Møte om to timer | Møte | 2026-12-22T16:30 | | |
+Møte om en halv time | Møte | 2026-12-22T15:00 | | |
+Hente Leo om 20 minutter | Hente Leo | 2026-12-22T14:50 | | |
+Legetime om en uke | Legetime | 2026-12-29 | | |
+Møte i morgen kl 9 i to timer | Møte | 2026-12-23T09:00 | 2026-12-23T11:00 | |
+Pianotime onsdag kl 16 i 45 minutter | Pianotime | 2026-12-23T16:00 | 2026-12-23T16:45 | |
+Hyttetur 5.-8. august | Hyttetur | 2027-08-05 | 2027-08-08 | |
+Hyttetur fra 5. til 8. august | Hyttetur | 2027-08-05 | 2027-08-08 | |
+Hyttetur 5. og 6. januar | Hyttetur | 2027-01-05 | 2027-01-06 | |
+Hyttetur fra og med fredag til og med søndag | Hyttetur | 2026-12-25 | 2026-12-27 | |
+Høstferie uke 40 | Høstferie | 2027-10-04 | 2027-10-10 | |
+Sommerferie uke 28-30 | Sommerferie | 2027-07-12 | 2027-08-01 | |
+Julebord 18.12. kl 19 på Lorry | Julebord | 2027-12-18T19:00 | | | Lorry
+Familiemiddag julaften kl 17 | Familiemiddag | 2026-12-24T17:00 | | |
+Brunsj 2. juledag kl 11 | Brunsj | 2026-12-26T11:00 | | |
+Skitur i påska | Skitur | 2027-03-28 | | |
+Fisk hver langfredag | Fisk | 2027-03-26 | | 03-26 04-14 03-30 |
+Kjøpe blomster til morsdag | Kjøpe blomster | 2027-02-14 | | |
+Kjøpe blomster dagen før morsdag | Kjøpe blomster | 2027-02-13 | | |
+Bestille kake to uker før Emmas bursdag | Bestille kake | 2027-04-20 | | |
+Frokost i korpset 17. mai kl 8 | Frokost i korpset | 2027-05-17T08:00 | | |
+Bål på stranda sankthans kl 20 | Bål | 2027-06-23T20:00 | | | stranda
+Tur hver fullmåne | Tur | 2026-12-24 | | 12-24 01-22 02-21 |
+Ringe banken i morgen tidlig | Ringe banken | 2026-12-23T09:00 | | |
+Trene mandag morgen | Trene | 2026-12-28T09:00 | | |
+Gitar hver lørdag til 1. mars | Gitar | 2026-12-26 | | 12-26 01-02 01-09 |
+Gitar hver lørdag fra 9. januar kl 10 | Gitar | 2027-01-09T10:00 | | 01-09 01-16 01-23 |
+Møte kvart over ni på fredag | Møte | 2026-12-25T09:15 | | |
+Møte fredag kl fem over halv ti | Møte | 2026-12-25T09:35 | | |
+Tog fra Oslo til Bergen fredag kl 8.05 | Tog fra Oslo til Bergen | 2026-12-25T08:05 | | |
+Levere bøker innen fredag | Levere bøker | 2026-12-25 | | |
+Levere bøker på biblioteket før kl 18 i morgen | Levere bøker | 2026-12-23T18:00 | | | biblioteket
+Se på TV fredag kl 20 | Se på TV | 2026-12-25T20:00 | | |
+Passe på Leo fredag kl 20 | Passe på Leo | 2026-12-25T20:00 | | |
+Fri fra skolen på mandag | Fri fra skolen | 2026-12-28 | | |
+Middag med Tor i morra | Middag med Tor | 2026-12-23T19:00 | | |
+Jobbe man-fre kl 8-16 | Jobbe | 2026-12-28T08:00 | 2027-01-01T16:00 | |
+Overnatting hjå Mia frå måndag til tysdag | Overnatting | 2026-12-28 | 2026-12-29 | | Mia
+Trening kvar tysdag klokka 18 | Trening | 2026-12-22T18:00 | | 12-22 12-29 01-05 |
+Hytta neste helg | Hytta | 2027-01-02 | 2027-01-03 | |
+Ta medisin daglig kl 8 | Ta medisin | 2026-12-23T08:00 | | 12-23 12-24 12-25 |
+Møte på onsdag om to uker | Møte | 2027-01-06 | | |
+Besøk av farmor i romjula | Besøk av farmor | 2026-12-27 | 2026-12-30 | |
+Jul hos farmor | Jul | 2026-12-25 | | | farmor
+Nyttårsaften hos naboen kl 19 | Nyttårsaften | 2026-12-31T19:00 | | | naboen
+Emmas bursdag | Emmas bursdag | 2027-05-04 | | |
+Time hos frisøren neste torsdag kl 12 | Time | 2026-12-31T12:00 | | | frisøren
+Håndballtrening tirsdag og torsdag kl 17.30 | Håndballtrening | 2026-12-22T17:30 | | 12-22 12-24 |
+Håndballtrening tirsdager og torsdager kl 17.30-19 i Nordstrandhallen | Håndballtrening | 2026-12-22T17:30 | 2026-12-22T19:00 | 12-22 12-24 12-29 | Nordstrandhallen
+Overnatting på hytta fra fredag kveld til søndag ettermiddag | Overnatting | 2026-12-25T19:00 | 2026-12-27T16:00 | | hytta
+Middag hos Per og Kari med ungene på fredag kl 18 | Middag med ungene | 2026-12-25T18:00 | | | Per og Kari
+Besøk av besteforeldre 27.12-30.12 | Besøk av besteforeldre | 2026-12-27 | 2026-12-30 | |
+Oppussing av badet uke 3 til uke 5 | Oppussing av badet | 2027-01-18 | 2027-02-07 | |
+Korps annenhver onsdag fra 13. januar kl 18 | Korps | 2027-01-13T18:00 | | 01-13 01-27 02-10 |
+Overnatting hos Mia hele helga | Overnatting | 2026-12-26 | 2026-12-27 | | Mia
+Husk at Mia kommer på fredag | Husk at Mia kommer | 2026-12-25 | | |
+Middag hos Per og Kari lørdag halv åtte | Middag | 2026-12-26T19:30 | | | Per og Kari
+Tur 27.-30.12. | Tur | 2026-12-27 | 2026-12-30 | |

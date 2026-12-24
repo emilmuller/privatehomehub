@@ -236,6 +236,7 @@ impl Calendars {
                     description: String::new(),
                     color: OFFERED_COLOR.into(),
                     icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
+                    people: vec![],
                     content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },
                 };
                 store.add_calendar(check_calendar(details)?).await?;
@@ -270,7 +271,11 @@ impl Calendars {
         let store = stores.of(new.audience);
         let (details, found) = self.read_first(None, new.details).await?;
         self.check_provider(&details.content)?;
-        let calendar = store.add_calendar(check_calendar(details)?).await?;
+        let mut details = check_calendar(details)?;
+        if new.audience == Audience::Family && details.people.is_empty() && details.content.has_events() {
+            details.people = named_in(&details.name, &store.known_people().await?);
+        }
+        let calendar = store.add_calendar(details).await?;
         self.fill(store, &calendar, found).await?;
         Ok(calendar)
     }
@@ -340,6 +345,11 @@ impl Calendars {
             self.disconnect(id).await?;
         }
         stores.of(calendar.audience).delete_calendar(id).await
+    }
+
+    /// Everybody at home, and when they were born where the hub knows.
+    pub async fn people(&self, viewer: Viewer) -> Result<Vec<KnownPerson>> {
+        self.stores(viewer).await?.family.known_people().await
     }
 
     /// Everything to show between two days.
@@ -555,6 +565,21 @@ fn check_icon(icon: Option<String>) -> Result<Option<String>> {
             None => invalid("An icon is one emoji, such as ⚽"),
         },
     }
+}
+
+/// Who a calendar is about by its name, such as Alice in `Alice's work`. Whoever adds it can say something else.
+fn named_in(calendar: &str, people: &[KnownPerson]) -> Vec<Uuid> {
+    let words: Vec<String> = calendar
+        .to_lowercase()
+        .split(|letter: char| letter.is_whitespace() || ",&+/()".contains(letter))
+        .map(|word| word.trim_end_matches(['\'', '’']).to_owned())
+        .collect();
+    let is_named = |person: &&KnownPerson| {
+        let Some(name) = person.name.to_lowercase().split_whitespace().next().map(str::to_owned) else { return false };
+        let forms = ["'s", "’s", "s"].map(|ending| format!("{name}{ending}"));
+        words.iter().any(|word| *word == name || forms.contains(word))
+    };
+    people.iter().filter(is_named).map(|person| person.id).collect()
 }
 
 fn check_calendar(details: CalendarDetails) -> Result<CalendarDetails> {

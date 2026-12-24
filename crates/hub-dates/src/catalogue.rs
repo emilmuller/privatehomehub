@@ -80,7 +80,7 @@ impl SpecialDay {
             "lucia" => "🕯️",
             "new-years-day" => "🎉",
             "new-years-eve" => "🎆",
-            "mothers-day" | "mothers-day-sweden" | "mothering-sunday" => "💐",
+            "mothers-day" | "mothers-day-norway" | "mothers-day-sweden" | "mothering-sunday" => "💐",
             "fathers-day" | "fathers-day-nordic" => "👔",
             "halloween" => "🎃",
             "valentines-day" => "❤️",
@@ -551,6 +551,13 @@ static CATALOGUE: LazyLock<Vec<SpecialDay>> = LazyLock::new(|| {
             family,
             easter(-21),
             "Mother's Day in the United Kingdom and Ireland.",
+        ),
+        day(
+            "mothers-day-norway",
+            &["Mother's Day in Norway"],
+            family,
+            first(Sunday, 2, 8),
+            "The second Sunday of February.",
         ),
         day("mothers-day-sweden", &["Mother's Day in Sweden"], family, last(Sunday, 5, 31), "The last Sunday of May."),
         day(

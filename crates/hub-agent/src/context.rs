@@ -18,6 +18,7 @@ use crate::{
     books::{self, Body, Entry, Talk, text_of},
     clock,
     pages::{self, CHARACTER, Row},
+    standins::Candidate,
     tools,
 };
 
@@ -52,6 +53,9 @@ without you.
 Their documents, scans and photos are not in these databases. find_text finds what is written in them, and \
 read_document reads one. find_photos_and_files finds photos and files by what they show, who is in them, where and \
 when. You can also put them in order with arrange_photos and change_files.
+What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
+When somebody wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
+how you build one.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when somebody asks about their home, their things \
@@ -250,6 +254,10 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
     let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
     let mut topics = vec![("Tables in home".to_owned(), map(home))];
     topics.push(("Screens in everybody's app".into(), screens(&account.home).await));
+    if account.chat().is_none_or(|chat| !chat.has_guests()) {
+        topics.extend(tools::known_devices(account).await.map(|text| ("Devices in the house".to_owned(), text)));
+        topics.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
+    }
     let pages = pages::list(account).await?;
     let memories: Vec<(String, bool)> =
         sqlx::query_as("select text, private from memories order by created_at desc limit 300")
@@ -313,26 +321,42 @@ pub fn knows_private_background(path: &[Entry]) -> bool {
     })
 }
 
-/// The shape of a database. In full as long as that is short enough, which saves the AI from looking first. Without
-/// the number of rows, because this is only sent again when it changes.
-fn map(tables: Vec<String>) -> String {
+/// The shape of a database, which saves the AI from looking first. When it gets long, the longest tables are shortened
+/// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
+/// because this is only sent again when it changes.
+fn map(mut tables: Vec<String>) -> String {
     const IN_FULL: usize = 12_000;
     if tables.is_empty() {
         return "None yet.".into();
     }
-    if tables.iter().map(String::len).sum::<usize>() <= IN_FULL {
+    let mut length: usize = tables.iter().map(|table| table.len() + 1).sum();
+    if length <= IN_FULL {
         return tables.join("\n\n");
     }
-    let first_lines = tables.iter().map(|table| {
-        let mut lines = table.lines();
-        let name = lines.next().unwrap_or_default().split(". ").next().unwrap_or_default();
-        let columns = lines
-            .filter_map(|line| line.trim().split(' ').next())
-            .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
-        format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
-    });
-    let list = short(first_lines.collect(), IN_FULL);
-    format!("Only names, because there are many. describe_data shows more.\n{list}")
+    let mut longest: Vec<usize> = (0..tables.len()).collect();
+    longest.sort_by_key(|at| std::cmp::Reverse(tables[*at].len()));
+    for at in longest {
+        if length <= IN_FULL {
+            break;
+        }
+        let brief = names_only(&tables[at]);
+        if brief.len() < tables[at].len() {
+            length = length - tables[at].len() + brief.len();
+            tables[at] = brief;
+        }
+    }
+    let note = "Tables with [names] of columns are shortened. describe_data shows all of them.";
+    format!("{note}\n\n{}", short(tables, IN_FULL))
+}
+
+/// What a table is for, and the names of its columns.
+fn names_only(table: &str) -> String {
+    let mut lines = table.lines();
+    let name = lines.next().unwrap_or_default();
+    let columns = lines
+        .filter_map(|line| line.trim().split(' ').next())
+        .filter(|word| word.chars().all(|c| c.is_lowercase() || c.is_numeric() || c == '_'));
+    format!("{name} [{}]", columns.collect::<Vec<_>>().join(", "))
 }
 
 async fn tables(space: &Space) -> Vec<String> {
@@ -599,7 +623,8 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
 }
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
-pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+    let (model, _) = who;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));
@@ -653,9 +678,9 @@ pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::R
             job: "notes",
             conversation: None,
             titles: false,
-            max_output: Some(model.max_output.min(8000)),
+            max_output: Some(8000),
         };
-        let reply = hub.reply(model, &request, |_| {}).await?;
+        let reply = hub.reply(who, &request, |_| {}).await?;
         spent.usage += reply.usage;
         if reply.text().trim().is_empty() {
             return Err(hub_ai::Error::Rejected("the model wrote no summary".into()));
@@ -692,6 +717,21 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+
+    #[test]
+    fn big_tables_are_shortened_before_small_ones() {
+        let table = |name: &str, columns: usize| {
+            let columns: String = (0..columns).map(|at| format!("\n  c{at} text not null -- What it is for")).collect();
+            format!("{name}: For {name}. With more to say.{columns}\n  PRIMARY KEY (c0)")
+        };
+        let few = map(vec![table("big", 20), table("groceries", 2)]);
+        assert!(few.contains("big: For big. With more to say.\n  c0 text"), "{few}");
+        let many = map(vec![table("big", 400), table("groceries", 2), table("huge", 500)]);
+        assert!(many.contains("huge: For huge. With more to say. [c0, c1, c2,"), "{many}");
+        assert!(many.contains("groceries: For groceries. With more to say.\n  c0 text not null"), "{many}");
+        assert!(many.len() <= 12_200 && !many.contains("PRIMARY KEY (c0)]"), "{many}");
+        assert_eq!(map(Vec::new()), "None yet.");
+    }
 
     fn entry(minutes: i64, body: Body) -> Entry {
         Entry { id: Uuid::now_v7(), created_at: Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes), body }

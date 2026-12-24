@@ -1,4 +1,4 @@
-//! Reads events written in plain English, such as `Swimming with Emma every Tuesday at 5pm until June`.
+//! Reads events the way people write them, such as `Swimming with Emma every Tuesday at 5pm until June`.
 
 use std::{ops::Range, sync::LazyLock};
 
@@ -9,9 +9,9 @@ use jiff::{
     ToSpan,
     civil::{Date, DateTime, Time, Weekday, date},
 };
-use regex_lite::Regex;
+use regex::Regex;
 use say_when::{
-    Calendar, Day, EventContext, Locale, Mention, NamedDate, NamedDay, Offset, OffsetUnit, Options, Reader,
+    Calendar, Day, EventContext, Locale, Mention, NamedDate, NamedDay, Offset, OffsetUnit, Options, ReadWord, Reader,
     Shift as Moved, WordRole,
 };
 use uuid::Uuid;
@@ -19,8 +19,8 @@ use uuid::Uuid;
 use crate::{
     Result,
     catalogue::{self, SpecialDay},
-    describe, next,
-    rewrite::Rewritten,
+    describe, language, next, place,
+    rewrite::{Piece, Rewritten},
     rule_days, tidy_rule, time_zone,
 };
 
@@ -50,15 +50,20 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let text: String = typed.text.chars().take(LONGEST).collect();
 
     let mut rest = Rewritten::new(&text);
+    rest.read_dates_in_figures();
+    language::translate(&mut rest, &names(people));
     if typed.clock_24 {
         rest.use_24_hours();
     }
-    let special = catalogue::mentioned(&text);
+    rest.read_weeks(today);
+    let special = catalogue::mentioned(rest.text());
     rest.simplify(&special);
     // What the reader does not know is read here and taken out of the text.
     let reader = Reader::new(Options::new(Locale::Uk))
         .with_calendar(Calendar { named_days: named_days(&special, today, &zone), ..Calendar::default() })
         .with_named_dates(birthdays(people));
+    without_brackets(&mut rest, &reader, today);
+    place::without_other_uses_of_at(&mut rest);
     let moved = offset_before_each(rest.text(), &reader).map(|(range, offset)| (rest.replace(range, ""), offset));
     let moon = MOONS.iter().find_map(|(phrase, phase)| {
         let text = rest.text().to_ascii_lowercase();
@@ -81,7 +86,17 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
     let mut context = EventContext::new(to_day(today), to_time(suggested.time()));
     context.fallback_day = to_day(suggested.date());
     context.mentions = mentions;
-    let found = reader.event(rest.text(), &context);
+    let mut found = reader.event(rest.text(), &context);
+    let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied()).collect();
+    let place = place::find(rest.text(), &found.words).map(|place| {
+        let name = text[rest.original(place.name)].to_owned();
+        (rest.replace(place.whole, ""), name)
+    });
+    if place.is_some() {
+        // Without the place, nothing stands between the words that say when.
+        context.mentions = self::mentions(rest.text(), people).0;
+        found = reader.event(rest.text(), &context);
+    }
 
     let (first, last) = (from_day(found.start_day), from_day(found.end_day));
     // A part of the day, such as the morning, is a time as well.
@@ -125,19 +140,19 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
 
     let mut words: Vec<TextPart> =
         found.words.iter().map(|word| part(rest.original(word.start..word.end), meaning(word.role))).collect();
+    words.extend(place.iter().map(|(range, _)| part(range.clone(), Meaning::Place)));
     words.extend(moon.map(|(range, _)| part(range, Meaning::Repeat)));
     words.extend(moved.map(|(range, _)| part(range, Meaning::Repeat)));
     words.extend(from_now.map(|(range, _)| part(range, Meaning::When)));
     words.sort_by_key(|word| word.start);
     // Several words that stand for the same part of the original.
     words.dedup_by_key(|word| (word.start, word.end));
-    let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied()).collect();
     Ok(EventDraft {
-        title: started_like(&text, title(&found, rest.text(), people)),
+        title: title(&text, &rest, &found.words, people),
         repeats: repeat.as_ref().map(|repeat| describe(&when, repeat)),
         when,
         repeat,
-        location: found.location.clone().unwrap_or_default(),
+        location: place.map(|(_, name)| name).unwrap_or_default(),
         people: invited,
         calendar: None,
         words,
@@ -183,50 +198,69 @@ fn not_over(when: When, repeat: &Repeat, now: DateTime, zone: &jiff::tz::TimeZon
     later.into_iter().find(|when| !over(when)).unwrap_or(when)
 }
 
-/// "Quarterly review" leaves "review" when the repeat is taken out. It was a sentence, so it starts like one.
-fn started_like(text: &str, title: String) -> String {
+/// What is left of the text as it was written, and the name of a day if it describes the event: a `New Year's Eve party`
+/// is not only a party, but `Party on New Year's Eve` is.
+fn title(text: &str, rest: &Rewritten, words: &[ReadWord], people: &[KnownPerson]) -> String {
+    // Another place than the first one is part of the title.
+    let is_title = |role| matches!(role, WordRole::Title | WordRole::Mention(_) | WordRole::Place);
+    let mut kept: Vec<Range<usize>> = Vec::new();
+    let mut at = 0;
+    for run in words.chunk_by(|a, b| a.role == b.role) {
+        at += run.len();
+        let whole = run[0].start..run[run.len() - 1].end;
+        let describes = words.get(at).is_some_and(|word| is_title(word.role));
+        if is_title(run[0].role) {
+            kept.extend(run.iter().map(|word| rest.original(word.start..word.end)));
+        } else if run[0].role == WordRole::Day && describes && is_name_of_day(&rest.text()[whole.clone()], people) {
+            kept.push(rest.original(whole));
+        }
+    }
+    // With nothing else, the day is what it is about: `Christmas at grandma's`.
+    if kept.is_empty() {
+        let days = words.chunk_by(|a, b| a.role == b.role).filter(|run| run[0].role == WordRole::Day);
+        let mut days = days.map(|run| run[0].start..run[run.len() - 1].end);
+        kept.extend(days.find(|day| is_name_of_day(&rest.text()[day.clone()], people)).map(|day| rest.original(day)));
+    }
+    // Several words that stand for the same part of the original.
+    kept.dedup();
+    let kept: Vec<&str> = kept.into_iter().flat_map(|range| text[range].split_whitespace()).collect();
+    let title = kept.join(" ");
+    let title = title.trim_end_matches([' ', ',', ';', ':', '\u{2013}', '-']);
+    // "Quarterly review" leaves "review" when the repeat is taken out. It was a sentence, so it starts like one.
     let mut letters = title.chars();
     match letters.next() {
-        Some(first) if text.trim_start().starts_with(char::is_uppercase) => {
+        Some(first) if !text.trim_start().starts_with(char::is_lowercase) => {
             first.to_uppercase().chain(letters).collect()
         }
-        _ => title,
+        _ => title.into(),
     }
-}
-
-/// What is left of the text, and the name of a day if it describes the event: a `New Year's Eve party` is not only a
-/// party, but `Party on New Year's Eve` is.
-fn title(found: &say_when::EventReading, text: &str, people: &[KnownPerson]) -> String {
-    let mut title = found.title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let is_title = |role| matches!(role, WordRole::Title | WordRole::Mention(_));
-    let mut at = 0;
-    for run in found.words.chunk_by(|a, b| a.role == b.role) {
-        let end = at + run.len();
-        let follows = found.words.get(end).filter(|word| is_title(word.role));
-        if let (WordRole::Day, Some(follows)) = (run[0].role, follows) {
-            let name = &text[run[0].start..run[run.len() - 1].end];
-            let next = &text[follows.start..follows.end];
-            let place = title.to_lowercase().find(&next.to_lowercase());
-            let place =
-                place.filter(|&place| title.is_char_boundary(place) && title.is_char_boundary(place + next.len()));
-            if let Some(place) = place.filter(|_| is_name_of_day(name, people)) {
-                title.replace_range(place..place + next.len(), &format!("{name} {next}"));
-            }
-        }
-        at = end;
-    }
-    title
 }
 
 fn is_name_of_day(text: &str, people: &[KnownPerson]) -> bool {
     let text = text.to_lowercase().replace('\u{2019}', "'");
+    let text = text.strip_prefix("on ").unwrap_or(&text);
     let birthday = text.strip_suffix("'s birthday").is_some_and(|who| {
         people.iter().any(|person| {
             let name = person.name.to_lowercase();
             name == who || name.split_whitespace().next() == Some(who)
         })
     });
-    birthday || catalogue::by_name(&text).is_some()
+    birthday || catalogue::by_name(text).is_some()
+}
+
+/// "Camping (Friday to Sunday)" says when as much as "Camping, Friday to Sunday".
+fn without_brackets(text: &mut Rewritten, reader: &Reader, today: Date) {
+    static PATTERN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(([^()]+)\)").expect("a valid pattern"));
+    text.replace_all(&PATTERN, |found| {
+        let inside = found.get(1)?;
+        reader.when(inside.as_str(), to_day(today))?;
+        Some(vec![Piece::Kept(inside.range())])
+    });
+}
+
+/// Every part of the names people have, in lower case.
+fn names(people: &[KnownPerson]) -> Vec<String> {
+    people.iter().flat_map(|person| person.name.split_whitespace()).map(str::to_lowercase).collect()
 }
 
 /// Finds `a week before each` in `Order flowers a week before each Mother's Day`.

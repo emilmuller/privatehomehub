@@ -1,33 +1,63 @@
-//! What happens rarely but must be right: somebody deletes a lot at once, and a hub that comes back from a backup.
+//! What happens rarely but must be right: somebody deletes a lot at once or the folder itself, and a hub that comes back
+//! from a backup.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use hub_client::protocol::{Destination, Space};
 use hub_sync::{
     books::Books,
+    disk::Disk,
     engine::{Engine, MANY},
     pretend::{PretendDisk, PretendHub, Shelves},
 };
 use jiff::Timestamp;
+use redb::backends::InMemoryBackend;
+use tokio::time::advance;
 
 struct Computer {
     hub: PretendHub,
     disk: Arc<PretendDisk>,
-    engine: Engine<PretendHub, PretendDisk>,
+    books: Arc<InMemoryBackend>,
+    engine: Option<Engine<PretendHub, PretendDisk>>,
 }
 
 impl Computer {
     fn new() -> Self {
         let hub = PretendHub::new(Arc::<Mutex<Shelves>>::default(), 1);
         let disk = Arc::new(PretendDisk::new(hub.source()));
-        let engine = Engine::new(hub.clone(), disk.clone(), Books::in_memory(Arc::default()).unwrap(), "Bob".into());
-        Self { hub, disk, engine }
+        let mut computer = Self { hub, disk, books: Arc::default(), engine: None };
+        computer.start();
+        computer
+    }
+
+    /// The app starts anew, with what is in the books.
+    fn start(&mut self) {
+        self.engine = None;
+        self.disk.make_all();
+        let books = Books::in_memory(self.books.clone(), self.disk.key().unwrap()).unwrap();
+        self.engine = Some(Engine::new(self.hub.clone(), self.disk.clone(), books, "Bob".into()));
+    }
+
+    fn engine(&mut self) -> &mut Engine<PretendHub, PretendDisk> {
+        self.engine.as_mut().unwrap()
+    }
+
+    fn deletes(&self) -> Option<u64> {
+        self.engine.as_ref().unwrap().state().deletes
+    }
+
+    fn is_settled(&self) -> bool {
+        self.engine.as_ref().unwrap().is_settled()
     }
 
     async fn sync(&mut self) {
-        self.engine.disk_has_news(None);
-        self.engine.hub_has_news();
-        while self.engine.round().await.unwrap() || self.engine.next_done().await {}
+        let engine = self.engine();
+        engine.disk_has_news(None);
+        engine.hub_has_news();
+        while engine.round().await.unwrap() || engine.next_done().await {}
     }
 
     fn files(&self) -> usize {
@@ -50,25 +80,25 @@ async fn deleting_a_lot_waits_for_a_word() {
     }
     computer.disk.write("Only me/list.txt", b"milk").unwrap();
     computer.sync().await;
-    assert_eq!((computer.on_hub(), computer.engine.is_settled()), (many + 1, true));
+    assert_eq!((computer.on_hub(), computer.is_settled()), (many + 1, true));
 
     // With everything in it, the folder is one more. Something else goes on in the meantime.
     computer.disk.delete("Only me/Trips").unwrap();
     computer.disk.write("Only me/list.txt", b"milk and bread").unwrap();
     computer.sync().await;
-    assert_eq!(computer.engine.state().deletes, Some(MANY + 21));
+    assert_eq!(computer.deletes(), Some(MANY + 21));
     assert_eq!(computer.on_hub(), many + 1);
-    assert!(!computer.engine.is_settled());
+    assert!(!computer.is_settled());
 
-    computer.engine.bring_them_back().unwrap();
+    computer.engine().bring_them_back().unwrap();
     computer.sync().await;
-    assert_eq!((computer.files(), computer.on_hub(), computer.engine.state().deletes), (many + 1, many + 1, None));
+    assert_eq!((computer.files(), computer.on_hub(), computer.deletes()), (many + 1, many + 1, None));
 
     computer.disk.delete("Only me/Trips").unwrap();
     computer.sync().await;
-    computer.engine.delete_them();
+    computer.engine().delete_them();
     computer.sync().await;
-    assert_eq!((computer.files(), computer.on_hub(), computer.engine.is_settled()), (1, 1, true));
+    assert_eq!((computer.files(), computer.on_hub(), computer.is_settled()), (1, 1, true));
 
     // The word was for these, and not for the next ones.
     for n in 0..many {
@@ -79,7 +109,7 @@ async fn deleting_a_lot_waits_for_a_word() {
         computer.disk.delete(&format!("Only me/{n}.txt")).unwrap();
     }
     computer.sync().await;
-    assert_eq!(computer.engine.state().deletes, Some(MANY + 20));
+    assert_eq!(computer.deletes(), Some(MANY + 20));
 }
 
 #[tokio::test]
@@ -104,5 +134,69 @@ async fn a_hub_from_a_backup_gets_back_what_it_lost() {
     let paths: Vec<_> = computer.disk.everything().into_iter().map(|(path, ..)| path).collect();
     let all = ["For everyone", "For everyone/New", "For everyone/New/new.txt", "For everyone/old.txt"];
     assert_eq!(paths[..4], all);
-    assert_eq!((computer.files(), computer.on_hub(), computer.engine.is_settled()), (2, 2, true));
+    assert_eq!((computer.files(), computer.on_hub(), computer.is_settled()), (2, 2, true));
+}
+
+#[tokio::test(start_paused = true)]
+async fn deleting_a_lot_one_after_the_other_waits_for_a_word_too() {
+    let mut computer = Computer::new();
+    computer.sync().await;
+    let many = MANY as usize * 3;
+    for n in 0..many {
+        computer.disk.write(&format!("Only me/{n}.txt"), format!("{n}").as_bytes()).unwrap();
+    }
+    computer.sync().await;
+    // Explorer takes its time.
+    for n in 0..150 {
+        computer.disk.delete(&format!("Only me/{n}.txt")).unwrap();
+        if n % 10 == 9 {
+            advance(Duration::from_secs(5)).await;
+            computer.sync().await;
+        }
+    }
+    assert_eq!((computer.on_hub(), computer.deletes()), (many - MANY as usize, Some(50)));
+    // Nobody at the computer is not a yes.
+    advance(Duration::from_secs(3600)).await;
+    computer.sync().await;
+    assert_eq!((computer.on_hub(), computer.deletes()), (many - MANY as usize, Some(50)));
+    computer.engine().delete_them();
+    computer.sync().await;
+    assert_eq!((computer.on_hub(), computer.deletes(), computer.is_settled()), (150, None, true));
+
+    // Some now and some later is nothing to ask about.
+    for n in 150..290 {
+        computer.disk.delete(&format!("Only me/{n}.txt")).unwrap();
+        if n % 70 == 9 {
+            computer.sync().await;
+            advance(Duration::from_secs(300)).await;
+        }
+    }
+    computer.sync().await;
+    assert_eq!((computer.on_hub(), computer.deletes()), (10, None));
+}
+
+#[tokio::test]
+async fn a_folder_that_was_deleted_itself_comes_back_with_everything() {
+    let mut computer = Computer::new();
+    computer.sync().await;
+    computer.disk.make_dir("Only me/Trips").unwrap();
+    for n in 0..20 {
+        computer.disk.write(&format!("Only me/Trips/{n}.txt"), format!("{n}").as_bytes()).unwrap();
+    }
+    computer.sync().await;
+    assert_eq!(computer.on_hub(), 20);
+
+    // Whether the app sees it, or only finds it like that.
+    computer.disk.delete_all();
+    computer.engine().disk_has_news(None);
+    assert!(computer.engine().round().await.is_err());
+    computer.start();
+    computer.sync().await;
+    assert_eq!((computer.files(), computer.on_hub(), computer.is_settled()), (20, 20, true));
+
+    // Something in it is not all of it.
+    computer.disk.delete("Only me/Trips").unwrap();
+    computer.start();
+    computer.sync().await;
+    assert_eq!((computer.files(), computer.on_hub(), computer.is_settled()), (0, 0, true));
 }

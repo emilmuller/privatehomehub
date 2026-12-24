@@ -35,6 +35,14 @@ impl Vault {
         Ok(())
     }
 
+    pub async fn has_code(&self, device: &SignedInDevice) -> Result<bool> {
+        Ok(sqlx::query_scalar("select exists (select from codes where user_id = $1 and key_thumbprint = $2)")
+            .bind(device.user_id)
+            .bind(device.key_thumbprint.as_slice())
+            .fetch_one(&self.pool)
+            .await?)
+    }
+
     pub async fn forget_code(&self, device: &SignedInDevice) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         forget(&mut tx, device.user_id, &device.key_thumbprint).await?;
