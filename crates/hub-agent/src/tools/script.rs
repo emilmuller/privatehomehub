@@ -95,6 +95,7 @@ fn call<'a>(
                 "{name} needs permission for this, so call it directly instead of in a script"
             )));
         }
+        super::refused(tool, work, input)?;
         super::run(tool, work, input).await
     })
 }

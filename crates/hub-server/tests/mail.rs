@@ -134,6 +134,29 @@ async fn mail_arrives_and_what_somebody_does_with_it_reaches_the_service() {
 }
 
 #[tokio::test]
+async fn a_password_works_however_it_was_pasted() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    // The way Google shows them, on a page with spaces that are none.
+    service.set_password(EMIL, "abcdefghijklmnop");
+    let pasted = mailbox("\u{202a}Emil@post.example\u{202c} ", "abcd\u{a0}efgh ijkl\u{200b} mnop\u{a0}\n");
+    assert_eq!(emil.add_mailbox(&pasted).await.unwrap().address, EMIL);
+    service.set_password(EMIL, "my old dog");
+    emil.add_mailbox(&mailbox(EMIL, " my old dog ")).await.unwrap();
+
+    let Error::Refused(problem) = emil.add_mailbox(&mailbox(EMIL, "wrong")).await.unwrap_err() else { panic!() };
+    assert!(problem.title.contains("didn't accept this email address and password"), "{problem:?}");
+    // A real address never gets to the made-up service, and nothing here gets to a real one.
+    let places = |has: &str| NewMailbox {
+        account: NewAccount { address: Some(has.into()), ..mailbox("emil@post.invalid.org", "abcd").account },
+        sends: Some(service.address().split('/').next_back().unwrap().into()),
+    };
+    let Error::Refused(problem) = emil.add_mailbox(&places("127.0.0.1:143")).await.unwrap_err() else { panic!() };
+    assert!(problem.title.contains("can't reach 127.0.0.1"), "{problem:?}");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn what_happens_in_another_program_shows_up() {
     let (service, hub) = hub(Skills::ALL).await;
     let emil = owner(&hub).await;

@@ -7,7 +7,7 @@ use std::{
 };
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_protocol::ai::{AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, HouseholdAutonomy};
 use hub_safe::Safe;
 use reqwest::Url;
 
@@ -87,6 +87,20 @@ impl Settings {
     /// The error says what a person has to correct.
     pub fn change(&self, mut new: AiSettings) -> Result<(), String> {
         new.providers = new.providers.into_iter().map(|provider| self.with_known_key(provider)).collect();
+        // Whoever changes the models may have opened the page before this was changed.
+        new.household = self.household();
+        self.set(new)
+    }
+
+    pub fn household(&self) -> HouseholdAutonomy {
+        self.get().household.clone()
+    }
+
+    pub fn set_household(&self, household: HouseholdAutonomy) -> Result<(), String> {
+        self.set(AiSettings { household, ..(*self.get()).clone() })
+    }
+
+    fn set(&self, new: AiSettings) -> Result<(), String> {
         check(&new)?;
         self.write(&new).map_err(|error| format!("The settings couldn't be saved: {error}"))?;
         *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);

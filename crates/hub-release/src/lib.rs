@@ -15,7 +15,8 @@ pub use release::{Release, Sealed};
 pub use semver::Version;
 pub use source::{RELEASE_FILE, Source, save};
 
-/// The version of this program. The machine that builds a release says which one it is.
+/// The version of this program. The computer that builds a release sets it. Every release is newer than what somebody
+/// builds from source, so its installer can replace that.
 pub const VERSION: &str = match option_env!("HOMEHUB_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
@@ -31,10 +32,14 @@ pub const RELEASES: &str = match option_env!("HOMEHUB_RELEASES") {
 };
 
 /// Fingerprints of the keys that may sign a release. There can be two for a while, so that one can follow the other.
-/// Whoever builds a hub of their own and wants to sign its releases sets `HOMEHUB_RELEASE_KEY`.
-const TRUSTED: &[&str] = match option_env!("HOMEHUB_RELEASE_KEY") {
-    Some(key) => &[key],
-    None => &[],
+/// Anyone who signs releases of their own sets `HOMEHUB_RELEASE_KEY`.
+///
+/// A program without a version of its own was built from source. It can't tell whether a release is older than itself, so
+/// it accepts none.
+const TRUSTED: &[&str] = match (option_env!("HOMEHUB_VERSION"), option_env!("HOMEHUB_RELEASE_KEY")) {
+    (None, _) => &[],
+    (_, Some(key)) => &[key],
+    (_, None) => &["1a9c3626f2686449bf6e265e0bc22aa5dc3cc1c7a10a066ca2d43ea754764b3a"],
 };
 
 /// Whether this program accepts releases at all.
