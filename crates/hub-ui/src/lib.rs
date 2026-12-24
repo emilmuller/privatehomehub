@@ -17,6 +17,7 @@ mod choose;
 mod colors;
 mod copyable;
 mod dialog;
+mod drawer;
 mod emoji;
 mod faces;
 mod field;
@@ -56,6 +57,7 @@ pub use choose::{
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
+pub use drawer::{AfterClick, list_folds, list_room, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField};
@@ -63,7 +65,7 @@ pub use file_icon::FileIcon;
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, window_menu_button,
+    side_widths, status_bar, to_go_to, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
@@ -89,7 +91,9 @@ pub use style::{
     set_place, set_weather,
 };
 pub use system::has_material;
-pub use taskbar::{TaskbarGroup, set_taskbar_group};
+pub use taskbar::{
+    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
+};
 pub use tick::Tick;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,

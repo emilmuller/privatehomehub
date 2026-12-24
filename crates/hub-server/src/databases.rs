@@ -42,7 +42,7 @@ fn features(family: &Home) -> Vec<Furnish> {
             Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
         }),
         Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) })),
-        Arc::new(|home| Box::pin(async move { Ok(hub_screens::furnish(&home).await?) })),
+        Arc::new(|home| Box::pin(async move { Ok(hub_screens::move_in(&home, Audience::OnlyMe).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
     ]
 }

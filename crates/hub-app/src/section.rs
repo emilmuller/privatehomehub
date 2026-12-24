@@ -200,6 +200,22 @@ impl Badges {
     pub fn of(section: &'static str, cx: &App) -> usize {
         cx.try_global::<Self>().and_then(|badges| badges.0.get(section).copied()).unwrap_or(0)
     }
+
+    /// Every section that has some.
+    pub fn all(&self) -> impl Iterator<Item = (&'static str, usize)> {
+        self.0.iter().map(|(section, count)| (*section, *count))
+    }
+}
+
+impl<const N: usize> From<[(&'static str, usize); N]> for Badges {
+    fn from(badges: [(&'static str, usize); N]) -> Self {
+        Self(badges.into())
+    }
+}
+
+/// Calls `then` when more or less is new somewhere.
+pub fn when_badges(then: fn(&mut App), cx: &mut App) {
+    cx.observe_global::<Badges>(then).detach();
 }
 
 /// Says how many things in a section somebody has not seen yet.

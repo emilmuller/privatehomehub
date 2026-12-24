@@ -18,8 +18,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, Toolbar, badge, flyout, glass, menu,
-    motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title, smooth,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, Toolbar, badge, flyout,
+    glass, menu, motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title, smooth, to_go_to,
+    with_list,
 };
 use uuid::Uuid;
 
@@ -397,11 +398,7 @@ impl Paperwork {
             .gap(px(10.))
             .px(px(10.))
             .py(px(7.))
-            .rounded(style.metrics.control_radius)
-            .map(|this| match is_here {
-                true => this.bg(c.subtle_pressed),
-                false => this.hover(|this| this.bg(c.subtle_hover)),
-            })
+            .map(|this| to_go_to(this, is_here, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
             .child(div().flex_none().child(front))
             .child(
@@ -680,6 +677,11 @@ impl Render for Paperwork {
                 div().flex_none().px(px(28.)).py(px(8.)).child(notice)
             })))
             .child(div().flex_1().min_h_0().child(middle));
+        let page = screen(toolbar.bare(), body, cx);
+        let whole = match list {
+            Some(list) => with_list(list, page, AfterClick::Goes, window, cx),
+            None => page,
+        };
         div()
             .id("paperwork")
             .key_context(KEYS)
@@ -695,9 +697,7 @@ impl Render for Paperwork {
             }))
             .relative()
             .size_full()
-            .flex()
-            .children(list)
-            .child(div().flex_1().min_w_0().h_full().child(screen(toolbar.bare(), body, cx)))
+            .child(whole)
             .child(drop_here(cx))
     }
 }

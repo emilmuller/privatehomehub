@@ -8,6 +8,7 @@ mod home;
 mod hub_details;
 mod locate;
 mod look;
+mod menus;
 mod pages;
 mod remember;
 mod search;
@@ -35,19 +36,17 @@ fn main() {
     let asked: Vec<String> = std::env::args().skip(1).collect();
     let ask = match asked.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--quit", ..] => return single::quit_other(),
-        // From the taskbar, where somebody pinned a part of the app.
-        [hub_app::OPEN, key, ..] => Ask::Thing(key),
-        [start_by_itself::QUIET, ..] => Ask::Nothing,
-        _ => Ask::Home,
+        // From the taskbar, where somebody pinned a part of the app, or picked something from its menu.
+        [hub_app::OPEN, key, ..] => Some(Ask::Thing(key.into())),
+        [menus::NEW, section, ..] => Some(Ask::New(section.into())),
+        [menus::SEARCH, ..] => Some(Ask::Search),
+        // Only to be there, without a window.
+        [start_by_itself::QUIET, ..] => None,
+        _ => Some(Ask::Home),
     };
-    let Some(only) = single::only(&ask) else { return };
-    let open = match ask {
-        Ask::Nothing => None,
-        Ask::Home => Some(String::new()),
-        Ask::Thing(key) => Some(key.to_owned()),
-    };
+    let Some(only) = single::only(ask.as_ref()) else { return };
     // Whoever has to say first who they are sees the earth meanwhile.
-    if open.is_some() && !matches!(&remember::people()[..], [person] if person.stays) {
+    if ask.is_some() && !matches!(&remember::people()[..], [person] if person.stays) {
         hub_ui::expect_earth();
     }
     let app = gpui_kit::application().with_assets(hub_ui::Assets);
@@ -61,16 +60,15 @@ fn main() {
         look::init(cx);
         desk::init(cx);
         commands::init(cx);
+        menus::init(cx);
         search::init(cx);
         window_menu::init(cx);
         tray::init(cx);
         drives::init(cx);
         only.listen(cx);
-        let Some(key) = open else { return desk::wait_quietly(cx) };
+        let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
         desk::show_home(cx);
-        if !key.is_empty() {
-            desk::open(key, cx);
-        }
+        desk::does(ask, cx);
     });
 }

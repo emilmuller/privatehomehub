@@ -65,10 +65,12 @@ hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }
 hub-import = { path = "crates/hub-import" }
 hub-import-ui = { path = "crates/hub-import-ui" }
+hub-index = { path = "crates/hub-index" }
 hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-search = { path = "crates/hub-search" }
 hub-sync = { path = "crates/hub-sync" }
 hub-sound = { path = "crates/hub-sound" }
 hub-sources = { path = "crates/hub-sources" }
@@ -138,6 +140,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+strsim = "0.11.1"
 jpeg-encoder = "0.7.1"
 # The same as in gpui-base, which hands out what it has read.
 markdown = "1.0.0"
@@ -184,6 +187,8 @@ sonora = "0.3.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "uuid", "json", "tls-rustls-aws-lc-rs"] }
 sys-locale = "0.3.2"
 sysinfo = { version = "0.40.5", default-features = false }
+# The words of the search. Without stemmers, because groups of letters find other forms of a word in every language.
+tantivy = { version = "0.27.0", default-features = false, features = ["lz4-compression", "mmap"] }
 tar = "0.4.47"
 tempfile = "3.27.0"
 thiserror = "2.0.21"

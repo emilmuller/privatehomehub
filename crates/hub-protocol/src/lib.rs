@@ -23,6 +23,7 @@ pub mod papers;
 mod place;
 mod problem;
 pub mod screens;
+pub mod search;
 pub mod sources;
 mod storage;
 pub mod weather;

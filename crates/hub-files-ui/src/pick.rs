@@ -3,24 +3,41 @@
 use std::{path::PathBuf, pin::Pin};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, ElementId, Entity, Window};
+use gpui_kit::{Anchor, App, Context, ElementId, Entity, Window, point, px};
 use hub_app::{Account, ask_files, ask_folders, failure, online};
 use hub_client::protocol::{Album, NewAlbum, Person, Space};
-use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu};
+use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu, open_menu};
 pub use hub_ui::{NameForm, ask_name};
 use uuid::Uuid;
 
 use crate::uploads::{PHOTOS, Target, Uploads};
 
 /// Asks for files and who may see them.
-pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
-    let trigger = Button::new("upload", "Add photos").icon(Icon::Upload).primary();
-    let options =
-        vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)];
-    menu("upload-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
-        let space = if index == 0 { Space::Household } else { Space::Private };
-        ask_for(uploads.clone(), Target { space, folder: None }, Wanted::Photos, window, cx);
+/// `short` is for where there is no room for words.
+pub fn upload_button(uploads: Entity<Uploads>, short: bool) -> impl IntoElement {
+    let trigger = match short {
+        true => Button::icon_only("upload", Icon::Upload, "Add photos"),
+        false => Button::new("upload", "Add photos").icon(Icon::Upload).primary(),
+    };
+    menu("upload-menu", trigger, Anchor::TopRight, for_whom(), move |index, window, cx| {
+        photos_for(index, uploads.clone(), window, cx);
     })
+}
+
+/// The same from the keyboard and from other places in the app.
+pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut App) {
+    // Under the button, which is beside those of the window.
+    let place = point(window.viewport_size().width - px(300.), px(44.));
+    open_menu(place, for_whom(), move |index, window, cx| photos_for(index, uploads.clone(), window, cx), window, cx);
+}
+
+fn for_whom() -> Vec<Picked> {
+    vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)]
+}
+
+fn photos_for(index: usize, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
+    let space = if index == 0 { Space::Household } else { Space::Private };
+    ask_for(uploads, Target { space, folder: None }, Wanted::Photos, window, cx);
 }
 
 #[derive(Clone, Copy, PartialEq)]

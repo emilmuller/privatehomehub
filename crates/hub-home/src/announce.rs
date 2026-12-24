@@ -3,12 +3,15 @@
 
 use std::time::Duration;
 
-use hub_live::{Live, To};
+use hub_live::{Live, Rows, To};
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
+use uuid::Uuid;
 
 use crate::Result;
 
-const CHANNEL: &str = "hub";
+/// Says which tables changed, and the other one which rows.
+const TABLES: &str = "hub";
+const ROWS: &str = "hub_rows";
 
 /// PostgreSQL leaves out what it has said already in the same transaction, so a thousand new rows are one message.
 ///
@@ -19,6 +22,55 @@ const TELL: &str = "
     create or replace function hub.tell() returns trigger language plpgsql as $$
     begin
         perform pg_notify('hub', tg_table_name);
+        return null;
+    end
+    $$;
+";
+
+/// Tells for each statement which ids its rows mention, so that whoever keeps up with single rows need not read whole
+/// tables. An empty message means that it could be anything.
+///
+/// What does not matter to them is in `hub.unsearched`. If nothing else has changed, nothing is said.
+const TELL_ROWS: &str = "
+    create table if not exists hub.unsearched (
+        tab text not null,
+        col text not null default '*',
+        primary key (tab, col)
+    );
+    comment on table hub.unsearched is 'Columns that cannot be found with the search, or whole tables if the column is a star.';
+    create or replace function hub.tell_rows() returns trigger language plpgsql as $$
+    declare
+        quiet text[];
+        touched text[];
+    begin
+        select coalesce(array_agg(col), '{}') into quiet from hub.unsearched where tab = tg_table_name;
+        if '*' = any(quiet) then
+            return null;
+        end if;
+        if tg_op = 'INSERT' then
+            select array_agg(distinct value) into touched
+            from new_rows r, jsonb_each_text(to_jsonb(r) - quiet) where length(value) = 36;
+        elsif tg_op = 'DELETE' then
+            select array_agg(distinct value) into touched
+            from old_rows r, jsonb_each_text(to_jsonb(r) - quiet) where length(value) = 36;
+        elsif tg_op = 'UPDATE' then
+            with after as (select to_jsonb(r) - quiet as r from new_rows r),
+                 before as (select to_jsonb(r) - quiet as r from old_rows r),
+                 different as (
+                     (select r from after except select r from before) union all
+                     (select r from before except select r from after)
+                 )
+            select array_agg(distinct value) into touched
+            from different, jsonb_each_text(r) where length(value) = 36;
+        end if;
+        if tg_op = 'TRUNCATE' or cardinality(touched) > 5000 then
+            perform pg_notify('hub_rows', '');
+        elsif touched is not null then
+            -- A message can have 8000 bytes.
+            for n in 0 .. (cardinality(touched) - 1) / 200 loop
+                perform pg_notify('hub_rows', array_to_string(touched[n * 200 + 1 : n * 200 + 200], ','));
+            end loop;
+        end if;
         return null;
     end
     $$;
@@ -39,46 +91,102 @@ const LISTEN_IN: &str = "
                 'create trigger hub_tell after insert or update or delete or truncate on %s '
                 'for each statement execute function hub.tell()', silent);
         end loop;
+        for silent in
+            select c.oid from pg_class c
+            where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and not c.relispartition
+              and pg_has_role(c.relowner, 'usage')
+              and not exists (select from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'hub_rows_added')
+        loop
+            execute format(
+                'create trigger hub_rows_added after insert on %1$s referencing new table as new_rows '
+                'for each statement execute function hub.tell_rows();'
+                'create trigger hub_rows_changed after update on %1$s '
+                'referencing old table as old_rows new table as new_rows '
+                'for each statement execute function hub.tell_rows();'
+                'create trigger hub_rows_gone after delete on %1$s referencing old table as old_rows '
+                'for each statement execute function hub.tell_rows();'
+                'create trigger hub_rows_emptied after truncate on %1$s '
+                'for each statement execute function hub.tell_rows()', silent);
+        end loop;
     end
     $$;
 ";
 
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
-    let there: bool =
-        sqlx::query_scalar("select to_regprocedure('hub.tell()') is not null").fetch_one(&mut *connection).await?;
-    if !there {
-        sqlx::raw_sql(TELL).execute(&mut *connection).await?;
+    for (function, make) in [("hub.tell()", TELL), ("hub.tell_rows()", TELL_ROWS)] {
+        let there: bool = sqlx::query_scalar("select to_regprocedure($1) is not null")
+            .bind(function)
+            .fetch_one(&mut *connection)
+            .await?;
+        if !there {
+            sqlx::raw_sql(make).execute(&mut *connection).await?;
+        }
     }
     sqlx::raw_sql(LISTEN_IN).execute(connection).await?;
     Ok(())
 }
 
+/// Makes the search leave these columns out, or a whole table if the column is `*`.
+pub(crate) async fn leave_out(connection: &mut PgConnection, table: &str, columns: &[&str]) -> Result<()> {
+    sqlx::query("insert into hub.unsearched (tab, col) select $1, unnest($2::text[]) on conflict do nothing")
+        .bind(table)
+        .bind(columns)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// Passes on what the tables say, for as long as somebody uses the database.
 pub(crate) async fn listen(pool: PgPool, live: Live, to: To) {
-    // While a restore point is made, nobody can connect for a moment.
+    // While a restore point is made or brought back, nobody can connect for a moment.
     const PATIENCE: Duration = Duration::from_millis(200);
-    let mut listener = loop {
-        match connect(&pool).await {
-            Ok(listener) => break listener,
-            Err(sqlx::Error::PoolClosed) => return,
-            Err(error) => tracing::debug!("Not listening to a database yet: {error}"),
-        }
-        tokio::time::sleep(PATIENCE).await;
-    };
+    let mut has_missed = false;
     loop {
-        match listener.try_recv().await {
-            Ok(Some(news)) => live.tell(to, news.payload()),
-            // The connection was lost and is back. What happened in between nobody knows.
-            Ok(None) => live.tell_everything(to),
+        match connect(&pool).await {
+            Ok(mut listener) => {
+                // The connection was lost and is back. What happened in between nobody knows.
+                if has_missed {
+                    // It may be a database from before the tables could speak.
+                    if let Err(error) = speak(&pool).await {
+                        tracing::error!("Some tables cannot say when they change: {error}");
+                    }
+                    live.tell_everything(to);
+                    live.tell_rows(Rows { of: to, ids: None });
+                }
+                pass_on(&mut listener, &live, to).await;
+                has_missed = true;
+            }
             Err(sqlx::Error::PoolClosed) => return,
-            Err(_) => tokio::time::sleep(PATIENCE).await,
+            Err(error) => {
+                tracing::debug!("Not listening to a database yet: {error}");
+                tokio::time::sleep(PATIENCE).await;
+            }
+        }
+    }
+}
+
+async fn speak(pool: &PgPool) -> Result<()> {
+    give_voice(&mut *pool.acquire().await?).await
+}
+
+/// Until the connection is lost.
+async fn pass_on(listener: &mut PgListener, live: &Live, to: To) {
+    while let Ok(Some(news)) = listener.try_recv().await {
+        if news.channel() == ROWS {
+            let ids: Vec<Uuid> = news.payload().split(',').filter_map(|id| id.parse().ok()).collect();
+            let ids = (!news.payload().is_empty()).then(|| ids.into());
+            live.tell_rows(Rows { of: to, ids });
+        } else {
+            live.tell(to, news.payload());
         }
     }
 }
 
 async fn connect(pool: &PgPool) -> sqlx::Result<PgListener> {
     let mut listener = PgListener::connect_with(pool).await?;
-    listener.listen(CHANNEL).await?;
+    // Whoever calls this has to know that something was missed.
+    listener.eager_reconnect(false);
+    listener.listen_all([TABLES, ROWS]).await?;
     Ok(listener)
 }

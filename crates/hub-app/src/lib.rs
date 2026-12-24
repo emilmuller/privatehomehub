@@ -52,12 +52,12 @@ pub use online::{Online, follow, online, runtime};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
     BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
-    set_badge,
+    set_badge, when_badges,
 };
-pub use taskbar::OPEN;
+pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use undo::{can_undo, gone, is_anything_done, undo};
 pub use windows::{
-    APP_ID, Thing, Things, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
+    Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,
     open_window, open_window_set, own_section, own_window, plain_frame, remember_window, reopen_windows,
     save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top, tab_count,
@@ -110,6 +110,7 @@ pub fn init(cx: &mut App) {
     news::init(cx);
     nudge::init(cx);
     windows::init(cx);
+    taskbar::init(cx);
     dragged::clean();
     faces::init(cx);
 }
