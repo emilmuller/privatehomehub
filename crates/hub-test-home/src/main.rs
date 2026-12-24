@@ -12,6 +12,7 @@ mod files;
 mod friends;
 mod letters;
 mod photos;
+mod posts;
 mod pretend_ai;
 mod pretend_yr;
 mod real_ai;
@@ -124,6 +125,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     }
     pretend_ai::connect(&family.bob, hub).await?;
     chats::fill(family, data).await?;
+    posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     pretend_ai::move_in(&family.bob).await

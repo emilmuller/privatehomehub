@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     chats,
     family::{PASSWORD, form, invite},
+    posts,
 };
 
 /// Starts it, and connects it with the home of `first` when somebody moves in.
@@ -96,6 +97,7 @@ async fn move_in(link: &HubLink, bob: &Session, data: &Path) -> anyhow::Result<(
     nils.let_find(home.id, nils_is, true).await.context("Nils cannot be found")?;
     chats::with_friends(bob, &kari, &nils, data).await?;
     share_photos(&kari, bob, home.id, &data.join("samples")).await.context("the friends could not share photos")?;
+    posts::between_friends(bob, &kari, &nils).await.context("the friends could not write posts")?;
     kari.sign_out().await?;
     nils.sign_out().await?;
     Ok(())

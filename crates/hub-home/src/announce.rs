@@ -8,7 +8,7 @@ use sqlx::{PgConnection, PgPool, postgres::PgListener};
 
 use crate::Result;
 
-const CHANNEL: &str = "hub";
+pub(crate) const CHANNEL: &str = "hub";
 
 /// PostgreSQL leaves out what it has said already in the same transaction, so a thousand new rows are one message.
 ///
@@ -54,12 +54,12 @@ pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
     Ok(())
 }
 
-/// Passes on what the tables say, for as long as somebody uses the database.
-pub(crate) async fn listen(pool: PgPool, live: Live, to: To) {
+/// Passes on what a database says with `NOTIFY` on this channel, for as long as somebody uses it. Each message is a topic.
+pub async fn pass_on(pool: PgPool, channel: &str, live: Live, to: To) {
     // While a restore point is made, nobody can connect for a moment.
     const PATIENCE: Duration = Duration::from_millis(200);
     let mut listener = loop {
-        match connect(&pool).await {
+        match connect(&pool, channel).await {
             Ok(listener) => break listener,
             Err(sqlx::Error::PoolClosed) => return,
             Err(error) => tracing::debug!("Not listening to a database yet: {error}"),
@@ -77,8 +77,8 @@ pub(crate) async fn listen(pool: PgPool, live: Live, to: To) {
     }
 }
 
-async fn connect(pool: &PgPool) -> sqlx::Result<PgListener> {
+async fn connect(pool: &PgPool, channel: &str) -> sqlx::Result<PgListener> {
     let mut listener = PgListener::connect_with(pool).await?;
-    listener.listen(CHANNEL).await?;
+    listener.listen(channel).await?;
     Ok(listener)
 }

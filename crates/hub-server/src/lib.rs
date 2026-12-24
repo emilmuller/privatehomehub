@@ -39,6 +39,7 @@ use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::{Papers, Reader};
+use hub_posts::Posts;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
@@ -90,6 +91,7 @@ pub struct Hub {
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    post_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
@@ -244,6 +246,14 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let posts = Posts::open(
+            databases.posts.clone(),
+            databases.home.clone(),
+            homes.clone(),
+            files.clone(),
+            live.clone(),
+        )
+        .await?;
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
@@ -272,6 +282,7 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            posts: posts.clone(),
             sources: sources.clone(),
             homes: homes.clone(),
             away: away.clone(),
@@ -330,6 +341,7 @@ impl Hub {
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
             paper_work: tokio::spawn(papers.work(readers)),
+            post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             homes,
@@ -372,6 +384,7 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.post_work.abort();
         self.source_work.abort();
         self.home_work.abort();
         self.homes.stop().await;

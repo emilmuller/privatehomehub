@@ -1,0 +1,265 @@
+//! Posts for the family and for the homes of friends.
+
+mod common;
+
+use common::{
+    TestHub, family, form,
+    friends::{Friends, friends, is_here, until, upload},
+    hears, refusal,
+};
+use futures::StreamExt;
+use hub_client::{
+    Hub as FoundHub, SignUp, Topic, Topics,
+    protocol::{ChangeFile, ChangePost, Changed, Destination, NewPost, Post, PreviewSize, ProblemCode, Space},
+};
+use uuid::Uuid;
+
+const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
+const VIDEO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.mov");
+
+fn new(text: &str, photos: &[Uuid], homes: &[Uuid]) -> NewPost {
+    NewPost { id: Some(Uuid::now_v7()), text: text.into(), photos: photos.into(), homes: homes.into(), at: None }
+}
+
+fn texts(posts: &[Post]) -> Vec<&str> {
+    posts.iter().map(|post| post.text.as_str()).collect()
+}
+
+fn said(post: &Post) -> Vec<&str> {
+    post.talk.comments.iter().map(|comment| comment.text.as_str()).collect()
+}
+
+#[tokio::test]
+async fn posts_at_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    // Whoever comes for the first time has missed nothing.
+    let nothing = anna.posts(20).await.unwrap();
+    assert_eq!((nothing.posts.len(), nothing.more, nothing.unseen), (0, false, 0));
+    let start = anna.said_since(Topics::Posts, None).await.unwrap().now;
+
+    // A photo that was only Emil's belongs to everybody once it is in a post.
+    let photo = upload(&emil, Space::Private, "beach.jpg", PHOTO).await;
+    let video = upload(&emil, Space::Household, "waves.mov", VIDEO).await;
+    let mut news = Box::pin(anna.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    let first = new(" We are at the beach! ", &[video.id, photo.id], &[]);
+    let post = emil.write_post(&first).await.unwrap();
+    assert!(hears(&mut news, "posts").await);
+    assert_eq!((post.text.as_str(), post.is_mine, post.is_new, post.edited), ("We are at the beach!", true, false, false));
+    assert_eq!(emil.write_post(&first).await.unwrap().id, post.id);
+    let seen = anna.posts(20).await.unwrap();
+    assert_eq!((seen.posts.len(), seen.unseen), (1, 1));
+    let there = &seen.posts[0];
+    assert_eq!((there.author.name.as_str(), there.is_mine, there.is_new), ("Emil Müller", false, true));
+    assert_eq!(there.photos.iter().map(|photo| photo.id).collect::<Vec<_>>(), [video.id, photo.id]);
+    assert_eq!(anna.file(photo.id).await.unwrap().space, Space::Household);
+    anna.saw_posts().await.unwrap();
+    let seen = anna.posts(20).await.unwrap();
+    assert_eq!((seen.unseen, seen.posts[0].is_new), (0, false));
+
+    // Everything can link to it.
+    let mut home = hub.home().await;
+    until("the post among all things", || async {
+        let mut home = hub.home().await;
+        let name: Option<String> = sqlx::query_scalar("select name from entities where id = $1 and kind = 'post'")
+            .bind(post.id)
+            .fetch_optional(&mut home)
+            .await
+            .unwrap();
+        (name.as_deref() == Some("We are at the beach!")).then_some(())
+    })
+    .await;
+
+    // People talk about it, and those concerned hear of it.
+    let about = Topic::Post(post.id);
+    let comment = anna.add_comment(about, "Lucky you").await.unwrap();
+    anna.set_heart(about, true).await.unwrap();
+    let heard = emil.said_since(Topics::Posts, Some(start)).await.unwrap().said;
+    assert_eq!((heard.len(), heard[0].thing, heard[0].is_mine), (1, post.id, true));
+    assert_eq!(heard[0].comment.text, "Lucky you");
+    emil.add_comment(about, "Come over").await.unwrap();
+    let heard = anna.said_since(Topics::Posts, Some(start)).await.unwrap().said;
+    assert_eq!(heard.iter().map(|said| (said.comment.text.as_str(), said.is_mine)).collect::<Vec<_>>(), [("Come over", false)]);
+    let post = anna.one_post(post.id).await.unwrap();
+    assert_eq!((said(&post), post.talk.hearts.len()), (vec!["Lucky you", "Come over"], 1));
+    assert_eq!(refusal(anna.add_comment(about, " ").await.unwrap_err()), ProblemCode::BadRequest);
+    emil.remove_comment(about, comment.id).await.unwrap();
+    assert_eq!(said(&emil.one_post(post.id).await.unwrap()), ["Come over"]);
+
+    // Only Emil changes it.
+    let words = |text: &str| ChangePost { text: Some(text.into()), ..ChangePost::default() };
+    assert_eq!(refusal(anna.change_post(post.id, &words("No")).await.unwrap_err()), ProblemCode::NotAllowed);
+    assert_eq!(refusal(anna.delete_post(post.id).await.unwrap_err()), ProblemCode::NotAllowed);
+    let only = ChangePost { photos: Some(vec![photo.id]), ..words("We were at the beach") };
+    let changed = emil.change_post(post.id, &only).await.unwrap();
+    assert_eq!((changed.text.as_str(), changed.photos.len(), changed.edited), ("We were at the beach", 1, true));
+    let nothing = ChangePost { photos: Some(vec![]), ..words("") };
+    assert_eq!(refusal(emil.change_post(post.id, &nothing).await.unwrap_err()), ProblemCode::BadRequest);
+
+    // Nobody puts a photo into a post that they do not see, and one that its owner takes back is gone from it.
+    let secret = upload(&emil, Space::Private, "gift.jpg", &[PHOTO, b"!"].concat()).await;
+    let stolen = anna.write_post(&new("Look", &[secret.id], &[])).await.unwrap_err();
+    assert_eq!(refusal(stolen), ProblemCode::NotFound);
+    let quiet = emil.write_post(&new("", &[photo.id], &[])).await.unwrap();
+    let mine = Destination { space: Space::Private, parent: None };
+    emil.change_file(photo.id, &ChangeFile { move_to: Some(mine), ..ChangeFile::default() }).await.unwrap();
+    let seen = anna.posts(20).await.unwrap().posts;
+    assert_eq!((texts(&seen), seen[0].photos.len()), (vec!["We were at the beach"], 0));
+    assert_eq!(refusal(anna.one_post(quiet.id).await.unwrap_err()), ProblemCode::NotFound);
+    emil.delete_post(quiet.id).await.unwrap();
+
+    // The newest are first, and there are more of them.
+    let birds = anna.write_post(&new("The birds are back.\nSo many of them", &[], &[])).await.unwrap();
+    let page = emil.posts(1).await.unwrap();
+    assert_eq!((texts(&page.posts), page.more), (vec!["The birds are back.\nSo many of them"], true));
+    // Emil owns the hub.
+    emil.delete_post(birds.id).await.unwrap();
+    assert_eq!(anna.posts(20).await.unwrap().posts.len(), 1);
+    until("it gone among all things", || async {
+        let left: i64 = sqlx::query_scalar("select count(*) from entities where kind = 'post'")
+            .fetch_one(&mut hub.home().await)
+            .await
+            .unwrap();
+        (left == 1).then_some(())
+    })
+    .await;
+    sqlx::Connection::ping(&mut home).await.unwrap();
+    drop(home);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn posts_for_friends() {
+    let Friends { hub, other, emil, anna, kari, kari_home, our_home } = friends().await;
+    // A third home that Kari knows nothing about.
+    let third = TestHub::start().await;
+    let link = third.setup_link();
+    let form = SignUp { hub_name: Some("The Nilsens".into()), ..form("nils", "Nils", "staple horse") };
+    let nils = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap();
+    let invitation = emil.invite_home(vec![]).await.unwrap();
+    nils.connect_home(invitation.link, vec![]).await.unwrap();
+    is_here(&nils).await;
+    let nils_home = until("the third home", || async {
+        let homes = emil.homes().await.unwrap().homes;
+        homes.into_iter().find(|home| home.name == "The Nilsens").map(|home| home.id)
+    })
+    .await;
+
+    kari.posts(20).await.unwrap();
+    let start = kari.said_since(Topics::Posts, None).await.unwrap().now;
+    let photo = upload(&emil, Space::Household, "beach.jpg", PHOTO).await;
+    emil.write_post(&new("Only for us", &[], &[])).await.unwrap();
+    let post = emil.write_post(&new("For friends", &[photo.id], &[kari_home])).await.unwrap();
+    assert_eq!((&post.homes, &post.talk.homes), (&vec![kari_home], &vec!["Kari's place".to_owned()]));
+    let share = &emil.homes().await.unwrap().homes.into_iter().find(|home| home.id == kari_home).unwrap().shares[0];
+    assert_eq!((share.area.as_str(), share.label.as_str()), ("posts", "For friends"));
+
+    // Kari sees that one and no other, with a photo that says nothing about where it was.
+    let there = until("the post with its photo", || async {
+        let posts = kari.posts(20).await.unwrap();
+        let post = posts.posts.first()?.clone();
+        assert_eq!((posts.posts.len(), posts.unseen), (1, 1));
+        post.photos.first().is_some_and(|photo| photo.glimpse.is_some()).then_some(post)
+    })
+    .await;
+    assert_eq!((there.text.as_str(), there.author.name.as_str()), ("For friends", "Emil Müller"));
+    assert_eq!((there.author.home.as_deref(), there.is_new, there.is_mine), (Some("The Müllers"), true, false));
+    assert!(there.id != post.id && there.homes.is_empty() && there.talk.homes.is_empty());
+    let seen = &there.photos[0];
+    assert!(seen.away && seen.id != photo.id);
+    assert_eq!(
+        kari.preview(seen.id, PreviewSize::Large).await.unwrap(),
+        emil.preview(photo.id, PreviewSize::Large).await.unwrap()
+    );
+    let whole = kari.content(seen.id, 0..PHOTO.len() as u64).await.unwrap();
+    assert!(whole.len() == PHOTO.len() && whole[..] != *PHOTO);
+    // It is not among the albums that are shared.
+    assert!(kari.albums().await.unwrap().is_empty());
+    assert!(nils.posts(20).await.unwrap().posts.is_empty());
+
+    // Everybody who sees it talks about it, and a photo in it has a talk of its own.
+    let (ours, theirs) = (Topic::Post(post.id), Topic::Post(there.id));
+    kari.add_comment(theirs, "Looks great").await.unwrap();
+    kari.set_heart(theirs, true).await.unwrap();
+    until("Kari's words", || async {
+        let post = anna.one_post(post.id).await.unwrap();
+        (said(&post) == ["Looks great"] && post.talk.hearts.len() == 1).then_some(())
+    })
+    .await;
+    anna.add_comment(ours, "It was").await.unwrap();
+    let heard = until("an answer", || async {
+        kari.said_since(Topics::Posts, Some(start)).await.unwrap().said.into_iter().next()
+    })
+    .await;
+    assert_eq!((heard.thing, heard.is_mine, heard.comment.text.as_str()), (there.id, false, "It was"));
+    kari.add_comment(Topic::File(seen.id), "This one!").await.unwrap();
+    until("words about the photo", || async {
+        (emil.details(photo.id).await.unwrap().talk.comments.first()?.text == "This one!").then_some(())
+    })
+    .await;
+
+    // The third home joins later, and does not see what was said before. What it says, Kari hears from us.
+    let both = ChangePost { homes: Some(vec![kari_home, nils_home]), ..ChangePost::default() };
+    emil.change_post(post.id, &both).await.unwrap();
+    let late = until("the post in the third home", || async { nils.posts(20).await.unwrap().posts.into_iter().next() });
+    let late = late.await;
+    assert!(late.talk.comments.is_empty() && late.talk.hearts.is_empty());
+    nils.add_comment(Topic::Post(late.id), "Hello from us").await.unwrap();
+    let who = until("words of somebody Kari does not know", || async {
+        let talk = kari.one_post(there.id).await.unwrap().talk;
+        talk.comments.into_iter().find(|comment| comment.text == "Hello from us").map(|comment| comment.author)
+    })
+    .await;
+    assert_eq!((who.name.as_str(), who.home.as_deref()), ("Nils", Some("The Nilsens")));
+    assert_eq!(said(&nils.one_post(late.id).await.unwrap()), ["Hello from us"]);
+
+    // While our hub is off, everything is still there, and what Kari says arrives later.
+    let hub = {
+        let common::TestHub { config, running, folder } = hub;
+        let mut config = config;
+        config.listen = running.address;
+        running.stop().await.unwrap();
+        until("our hub gone", || async {
+            let homes = kari.homes().await.unwrap().homes;
+            (homes[0].state != hub_client::protocol::homes::HomeState::Here).then_some(())
+        })
+        .await;
+        kari.add_comment(theirs, "Are you there?").await.unwrap();
+        kari.set_heart(theirs, false).await.unwrap();
+        let post = kari.one_post(there.id).await.unwrap();
+        let last = post.talk.comments.last().unwrap();
+        assert_eq!((last.text.as_str(), last.waits, post.talk.hearts.len()), ("Are you there?", true, 0));
+        let running = hub_server::Hub::start(&config).await.unwrap();
+        TestHub { config, running, folder }
+    };
+    until("what waited", || async {
+        let post = emil.one_post(post.id).await.ok()?;
+        (said(&post).contains(&"Are you there?") && post.talk.hearts.is_empty()).then_some(())
+    })
+    .await;
+    until("that it has arrived", || async {
+        let post = kari.one_post(there.id).await.unwrap();
+        post.talk.comments.iter().all(|comment| !comment.waits).then_some(())
+    })
+    .await;
+
+    // Other words get there, and nothing any more once it is taken back or the homes part.
+    let words = ChangePost { text: Some("For good friends".into()), ..ChangePost::default() };
+    emil.change_post(post.id, &words).await.unwrap();
+    until("the new words", || async {
+        let post = kari.one_post(there.id).await.unwrap();
+        (post.text == "For good friends" && post.edited).then_some(())
+    })
+    .await;
+    let without = ChangePost { homes: Some(vec![kari_home]), ..ChangePost::default() };
+    emil.change_post(post.id, &without).await.unwrap();
+    until("it gone in the third home", || async { nils.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
+    assert_eq!(refusal(nils.preview(late.photos[0].id, PreviewSize::Small).await.unwrap_err()), ProblemCode::NotFound);
+    kari.end_home(our_home).await.unwrap();
+    until("nothing left", || async { kari.posts(20).await.unwrap().posts.is_empty().then_some(()) }).await;
+    until("nobody else", || async { emil.one_post(post.id).await.unwrap().homes.is_empty().then_some(()) }).await;
+    for hub in [hub, other, third] {
+        hub.running.stop().await.unwrap();
+    }
+}

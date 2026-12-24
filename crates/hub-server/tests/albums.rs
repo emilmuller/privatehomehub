@@ -2,66 +2,18 @@
 
 mod common;
 
-use std::time::Duration;
-
-use common::{TestHub, family, form, refusal};
-use hub_client::{
-    Hub as FoundHub, Session,
-    protocol::{Album, Destination, File, FileKind, NewAlbum, PreviewSize, ProblemCode, Space, homes::HomeState},
+use common::{
+    friends::{Friends, friends, until, upload},
+    refusal,
 };
-use uuid::Uuid;
+use hub_client::{
+    Session, Topic,
+    protocol::{Album, Destination, FileKind, NewAlbum, PreviewSize, ProblemCode, Space, Talk},
+};
 
 const PHOTO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.jpg");
 const VIDEO: &[u8] = include_bytes!("../../hub-media/tests/samples/placed.mov");
 const HEIC: &[u8] = include_bytes!("../../hub-media/tests/samples/phone.heic");
-
-async fn until<T, F: Future<Output = Option<T>>>(what: &str, look: impl Fn() -> F) -> T {
-    for _ in 0..400 {
-        if let Some(found) = look().await {
-            return found;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    panic!("never saw {what}")
-}
-
-/// Two families whose homes know each other, and the id that each has for the other.
-struct Friends {
-    hub: TestHub,
-    other: TestHub,
-    emil: Session,
-    anna: Session,
-    kari: Session,
-    kari_home: Uuid,
-    our_home: Uuid,
-}
-
-async fn is_here(session: &Session) -> Uuid {
-    until("the other home", || async {
-        let homes = session.homes().await.unwrap().homes;
-        homes.into_iter().find(|home| home.state == HomeState::Here).map(|home| home.id)
-    })
-    .await
-}
-
-async fn friends() -> Friends {
-    let (hub, other) = tokio::join!(TestHub::start(), TestHub::start());
-    let (emil, anna) = family(&hub).await;
-    let link = other.setup_link();
-    let form = hub_client::SignUp { hub_name: Some("Kari's place".into()), ..form("kari", "Kari", "horse correct") };
-    let kari = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form).await.unwrap();
-    let invitation = emil.invite_home(vec![]).await.unwrap();
-    kari.connect_home(invitation.link, vec![]).await.unwrap();
-    let (kari_home, our_home) = tokio::join!(is_here(&emil), is_here(&kari));
-    Friends { hub, other, emil, anna, kari, kari_home, our_home }
-}
-
-async fn upload(session: &Session, space: Space, name: &str, content: &[u8]) -> File {
-    let device = tempfile::tempdir().unwrap();
-    let path = device.path().join(name);
-    std::fs::write(&path, content).unwrap();
-    session.upload(&path, space, None, |_| {}).await.unwrap()
-}
 
 /// The albums from elsewhere, once they are as they should be.
 async fn sees(session: &Session, what: &str, right: impl Fn(&[Album]) -> bool) -> Vec<Album> {
@@ -88,6 +40,7 @@ async fn an_album_for_friends() {
         until("a preview", || async { emil.file(id).await.unwrap().has_preview.then_some(()) }).await;
     }
     assert!(kari.albums().await.unwrap().is_empty());
+    emil.add_comment(Topic::File(photo.id), "Only for us").await.unwrap();
 
     // Kari sees it as soon as Emil shares it, and what is in it.
     emil.share_album(album.id, kari_home, true).await.unwrap();
@@ -120,12 +73,43 @@ async fn an_album_for_friends() {
     assert_eq!(motion.len(), emil.motion(photo.id).await.unwrap().len());
     assert!(!motion.windows(7).any(|bytes| bytes == b"59.9139"));
 
-    // She can look and nothing else.
-    assert_eq!(refusal(kari.add_comment(beach.id, "Nice").await.unwrap_err()), ProblemCode::NotFound);
+    // What the family said before stays among them. From now on Kari hears it, and has a say too.
+    let (ours, theirs) = (Topic::File(photo.id), Topic::File(beach.id));
+    assert_eq!(kari.details(beach.id).await.unwrap().talk, Talk::default());
+    anna.add_comment(ours, "Look at those waves").await.unwrap();
+    let nice = kari.add_comment(theirs, "Nice").await.unwrap();
+    kari.set_heart(theirs, true).await.unwrap();
+    // She sees her own at once, wherever it is by now.
+    let texts = |talk: &Talk| talk.comments.iter().map(|comment| comment.text.clone()).collect::<Vec<_>>();
+    assert!(texts(&kari.details(beach.id).await.unwrap().talk).contains(&"Nice".into()));
+    let talk = until("the whole talk", || async {
+        let talk = kari.details(beach.id).await.unwrap().talk;
+        (talk.comments.len() == 2 && talk.comments.iter().all(|comment| !comment.waits)).then_some(talk)
+    })
+    .await;
+    assert_eq!((texts(&talk), talk.hearts.len()), (vec!["Look at those waves".into(), "Nice".into()], 1));
+    assert_eq!((talk.comments[0].author.name.as_str(), talk.comments[0].author.home.as_deref()), ("Anna", Some("The Müllers")));
+    assert_eq!(talk.comments.iter().map(|comment| comment.removable).collect::<Vec<_>>(), [false, true]);
+    let talk = until("Kari's heart", || async {
+        let talk = anna.details(photo.id).await.unwrap().talk;
+        (talk.hearts.len() == 1).then_some(talk)
+    })
+    .await;
+    assert_eq!(texts(&talk), ["Only for us", "Look at those waves", "Nice"]);
+    let who = &talk.comments[2].author;
+    assert_eq!((who.name.as_str(), who.home.as_deref(), &talk.hearts[0]), ("Kari", Some("Kari's place"), who));
+    assert_eq!(talk.homes, ["Kari's place"]);
+    // It is Emil's photo.
+    emil.remove_comment(ours, nice.id).await.unwrap();
+    until("one less", || async {
+        (texts(&kari.details(beach.id).await.unwrap().talk) == ["Look at those waves"]).then_some(())
+    })
+    .await;
+
+    // But she changes nothing about the photo itself.
     assert_eq!(refusal(kari.move_to_trash(beach.id).await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(kari.rename_album(there.id, "Mine").await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(kari.file(photo.id).await.unwrap_err()), ProblemCode::NotFound);
-    assert!(kari.details(beach.id).await.unwrap().comments.is_empty());
     // Or keep one for herself.
     let kept = kari.copy_file(beach.id, Destination { space: Space::Private, parent: None }).await.unwrap();
     assert_eq!((kept.home, kept.place, kept.size, kept.moves), (None, None, PHOTO.len() as u64, true));

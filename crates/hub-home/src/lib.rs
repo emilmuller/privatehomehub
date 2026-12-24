@@ -3,7 +3,7 @@
 //! It belongs to the AI, which may reshape it. Two things keep that safe: [`restore`] can bring back an earlier
 //! version, and the server depends on as little of the shape as possible.
 
-mod announce;
+pub mod announce;
 mod assistant;
 mod place;
 mod private;
@@ -102,7 +102,7 @@ impl Home {
     pub async fn open(pool: PgPool, restore_points: &RestorePoints, live: &Live, to: To) -> Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         announce::give_voice(&mut *pool.acquire().await?).await?;
-        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
+        let listening = tokio::spawn(announce::pass_on(pool.clone(), announce::CHANNEL, live.clone(), to));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
         let home =
             Self { pool, needed, in_use: restore_points.in_use.clone(), _listening: Arc::new(Listening(listening)) };

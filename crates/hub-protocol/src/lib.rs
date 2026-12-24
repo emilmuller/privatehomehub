@@ -21,10 +21,12 @@ mod messages;
 mod names;
 pub mod papers;
 mod place;
+mod posts;
 mod problem;
 pub mod screens;
 pub mod sources;
 mod storage;
+mod talk;
 pub mod weather;
 
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
@@ -39,8 +41,10 @@ pub use live::Changed;
 pub use messages::*;
 pub use names::{NameError, clean_name, normalize_password, normalize_username};
 pub use place::{AllowWeather, Location, NewHubName, Outside, StartByItself, Weather};
+pub use posts::*;
 pub use problem::{Problem, ProblemCode};
 pub use storage::*;
+pub use talk::*;
 
 /// Port a hub listens on unless it is told otherwise.
 pub const DEFAULT_PORT: u16 = 7443;

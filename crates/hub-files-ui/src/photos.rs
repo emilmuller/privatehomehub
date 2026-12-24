@@ -13,16 +13,17 @@ use gpui_kit::{
     white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep_in, on_change,
-    online, show, words,
+    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep, keep_in,
+    on_change, online, show, words,
 };
 use hub_client::{
-    Error, Session,
+    Error, Session, Topics,
     protocol::{
         Album, ChangeFile, Destination, File, Guess, HomeShows, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
         PhotoSort, Space, WallPhoto,
     },
 };
+use hub_talk_ui::Listener;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone, Toolbar,
     begin_lasso, close_dialog, give_up_lasso, lasso, on_scrolled, open_menu, page_width, progress_ring, screen, side,
@@ -56,7 +57,18 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
     page.into()
 })
 .size(1180., 780.)
+.starts(|cx| drop(keep(cx, Talk::new)))
 .things(viewer::thing);
+
+/// Hears what people say about photos.
+struct Talk(#[expect(dead_code, reason = "it only has to be there")] Entity<Listener>);
+
+impl Talk {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let open = |photo: Uuid, cx: &mut App| viewer::reopen(&photo.to_string(), cx);
+        Self(cx.new(|cx| Listener::new(Topics::Files, PHOTOS.id, "photo", open, cx)))
+    }
+}
 
 /// Opens the photos, but only some of them, with a name for what they are.
 pub fn show_only(name: &'static str, photos: Arc<HashSet<Uuid>>, cx: &mut App) {

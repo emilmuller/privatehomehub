@@ -3,8 +3,8 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, ChangeFile, Comment, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewComment, NewFolder, NewTag, NewUpload, PhotoFacts,
+    Album, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
+    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
     PhotoSort, Photos, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
@@ -412,19 +412,6 @@ impl Session {
     /// Who is in it, what albums it is in, and what people say about it.
     pub async fn details(&self, file: Uuid) -> Result<FileDetails, Error> {
         self.get(&format!("/files/{file}/details")).await
-    }
-
-    pub async fn add_comment(&self, file: Uuid, text: &str) -> Result<Comment, Error> {
-        self.post(&format!("/files/{file}/comments"), &NewComment { text: text.into() }).await
-    }
-
-    pub async fn remove_comment(&self, file: Uuid, comment: Uuid) -> Result<(), Error> {
-        self.simple(Method::DELETE, format!("/files/{file}/comments/{comment}")).await
-    }
-
-    /// Shows everyone who sees the file that this user loves it, or not any more.
-    pub async fn set_heart(&self, file: Uuid, loved: bool) -> Result<(), Error> {
-        self.simple(if loved { Method::PUT } else { Method::DELETE }, format!("/files/{file}/heart")).await
     }
 
     pub async fn tags(&self, file: Uuid) -> Result<Vec<Tag>, Error> {

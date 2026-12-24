@@ -25,6 +25,7 @@ mod places;
 mod previews;
 mod routes;
 mod search;
+mod sets;
 mod sweep;
 mod talk;
 mod texts;
@@ -39,6 +40,7 @@ use hub_blobs::{Key, Store};
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_live::Live;
+use hub_talk::Books;
 use hub_vault::Vault;
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -46,6 +48,7 @@ use uuid::Uuid;
 
 pub use access::Viewer;
 pub use drive::{AREA, outside_router};
+pub use elsewhere::LentPhoto;
 pub use error::{FilesError, Result};
 pub use order::{Diary, DiaryDay};
 pub use routes::{between_homes, router};
@@ -65,6 +68,8 @@ struct Inner {
     key: Key,
     home: Home,
     homes: Homes,
+    /// What people say about files.
+    said: Books,
     private_homes: PrivateHomes,
     restore_points: RestorePoints,
     eyes: search::Eyes,
@@ -107,6 +112,7 @@ impl Files {
         live: Live,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
+        let said = Books::open(pool.clone(), homes.clone(), live.clone(), elsewhere::AREA).await?;
         Ok(Self(Arc::new(Inner {
             pool,
             live,
@@ -115,6 +121,7 @@ impl Files {
             key,
             home,
             homes,
+            said,
             private_homes,
             restore_points,
             eyes: search::Eyes::new(models),
@@ -145,6 +152,7 @@ impl Files {
             },
             self.tell_homes(),
             self.hear_from_homes(),
+            hub_talk::work(self.clone()),
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
                 self.0.new_texts.notify_one();

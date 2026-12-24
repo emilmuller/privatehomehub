@@ -1,0 +1,392 @@
+//! Posts: what somebody wants to tell everybody at home, with photos, and the homes of friends if they choose to.
+//!
+//! - A post belongs to the hub on which it was written. Its author says which other homes see it, for each post anew.
+//! - Its photos stay where they are. They are a set of `hub-files`, which also hands them to other homes, without saying
+//!   where they were taken.
+//! - What people say about it is up to `hub-talk`, as with photos.
+//! - Other homes keep a copy of the words and the list of photos, and compare it with ours whenever something changes
+//!   ([`between`]).
+//! - Each post of this home has a row in `entities`, so that everything can link to it.
+
+mod between;
+mod entities;
+mod routes;
+mod talk;
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use hub_files::Files;
+use hub_home::Home;
+use hub_homes::{Homes, Share};
+use hub_live::{Live, To};
+use hub_protocol::{
+    ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who,
+};
+use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
+use hub_web::ApiError;
+use jiff_sqlx::{Timestamp, ToSqlx};
+use sqlx::PgPool;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+pub use routes::{between_homes, router};
+
+/// How many posts somebody gets at once at most.
+const MOST: u32 = 1000;
+
+#[derive(Debug, thiserror::Error)]
+pub enum PostsError {
+    #[error("not found")]
+    NotFound,
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("{0}")]
+    NotAllowed(&'static str),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Files(#[from] hub_files::FilesError),
+    #[error(transparent)]
+    Homes(#[from] hub_homes::HomesError),
+    #[error(transparent)]
+    Home(#[from] hub_home::HomeError),
+    #[error(transparent)]
+    Talk(#[from] hub_talk::TalkError),
+}
+
+impl From<PostsError> for ApiError {
+    fn from(error: PostsError) -> Self {
+        match error {
+            PostsError::NotFound => Self::not_found(),
+            PostsError::BadRequest(why) => Self::bad_request(why),
+            PostsError::NotAllowed(why) => Self::new(ProblemCode::NotAllowed, why),
+            PostsError::Files(error) => error.into(),
+            PostsError::Homes(error) => error.into(),
+            PostsError::Home(error) => error.into(),
+            PostsError::Talk(error) => error.into(),
+            PostsError::Database(error) => error.into(),
+        }
+    }
+}
+
+pub type Result<T, E = PostsError> = std::result::Result<T, E>;
+
+/// Everything about posts. Cheap to clone.
+#[derive(Clone)]
+pub struct Posts(Arc<Inner>);
+
+struct Inner {
+    pool: PgPool,
+    live: Live,
+    home: Home,
+    homes: Homes,
+    files: Files,
+    said: Books,
+    /// Posts came, went or got other words, and `entities` has to follow.
+    entities_behind: Notify,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: Uuid,
+    /// `None` for a post of this home.
+    home: Option<Uuid>,
+    theirs: Uuid,
+    author: Uuid,
+    name: String,
+    text: String,
+    at: Timestamp,
+    edited: bool,
+    arrived_at: Timestamp,
+}
+
+/// All posts, here and elsewhere.
+macro_rules! posts {
+    ($rest:literal) => {
+        concat!(
+            "select * from (
+                 select id, null::uuid as home, id as theirs, author, name, text, at, edited_at is not null as edited,
+                        at as arrived_at from posts
+                 union all
+                 select id, home, theirs, author, name, text, at, edited, arrived_at from posts_elsewhere
+             ) p ",
+            $rest
+        )
+    };
+}
+
+/// What a post is called where there is only room for a line.
+pub(crate) fn title(text: &str) -> String {
+    const LONGEST: usize = 60;
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("Photos");
+    if line.chars().count() <= LONGEST {
+        return line.into();
+    }
+    let cut: String = line.chars().take(LONGEST).collect();
+    let whole_words = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
+    format!("{}…", whole_words.trim_end_matches([',', '.', ' ']))
+}
+
+fn checked(text: &str) -> Result<String> {
+    let text = text.trim();
+    if text.chars().count() > LONGEST_POST {
+        return Err(PostsError::BadRequest(format!("A post has at most {LONGEST_POST} characters")));
+    }
+    Ok(text.into())
+}
+
+impl Posts {
+    pub async fn open(pool: PgPool, home: Home, homes: Homes, files: Files, live: Live) -> anyhow::Result<Self> {
+        sqlx::migrate!().run(&pool).await?;
+        let said = Books::open(pool.clone(), homes.clone(), live.clone(), POSTS).await?;
+        Ok(Self(Arc::new(Inner { pool, live, home, homes, files, said, entities_behind: Notify::new() })))
+    }
+
+    /// Everything that happens in the background, for as long as the hub runs.
+    pub async fn work(self) {
+        let Inner { pool, live, .. } = &*self.0;
+        tokio::join!(
+            hub_home::announce::pass_on(pool.clone(), "posts", live.clone(), To::Everyone),
+            hub_talk::work(self.clone()),
+            self.tell_homes(),
+            self.hear_from_homes(),
+            self.keep_entities(),
+        );
+    }
+
+    /// The newest posts, as many as asked for.
+    pub async fn newest(&self, me: &Me, count: u32) -> Result<Page> {
+        let count = count.clamp(1, MOST);
+        let looked = self.looked(me).await?;
+        let mut rows: Vec<Row> = sqlx::query_as(posts!("order by at desc, id desc limit $1"))
+            .bind(i64::from(count) + 1)
+            .fetch_all(&self.0.pool)
+            .await?;
+        let more = rows.len() > count as usize;
+        rows.truncate(count as usize);
+        let unseen: i64 = sqlx::query_scalar(
+            "select (select count(*) from posts where at > $1 and author <> $2)
+                  + (select count(*) from posts_elsewhere where arrived_at > $1)",
+        )
+        .bind(looked)
+        .bind(me.person)
+        .fetch_one(&self.0.pool)
+        .await?;
+        Ok(Page { posts: self.show(me, rows, looked).await?, more, unseen: unseen as u32 })
+    }
+
+    pub async fn post(&self, me: &Me, id: Uuid) -> Result<Post> {
+        let looked = self.looked(me).await?;
+        let row: Option<Row> = sqlx::query_as(posts!("where id = $1")).bind(id).fetch_optional(&self.0.pool).await?;
+        let posts = self.show(me, row.into_iter().collect(), looked).await?;
+        posts.into_iter().next().ok_or(PostsError::NotFound)
+    }
+
+    /// When somebody last looked. Whoever comes for the first time has missed nothing.
+    async fn looked(&self, me: &Me) -> Result<Timestamp> {
+        let looked = "select at from looked where person = $1";
+        if let Some(at) = sqlx::query_scalar(looked).bind(me.person).fetch_optional(&self.0.pool).await? {
+            return Ok(at);
+        }
+        sqlx::query("insert into looked (person) values ($1) on conflict do nothing")
+            .bind(me.person)
+            .execute(&self.0.pool)
+            .await?;
+        Ok(sqlx::query_scalar(looked).bind(me.person).fetch_one(&self.0.pool).await?)
+    }
+
+    /// Somebody has seen everything there is.
+    pub async fn look(&self, me: &Me) -> Result<()> {
+        sqlx::query("insert into looked (person) values ($1) on conflict (person) do update set at = now()")
+            .bind(me.person)
+            .execute(&self.0.pool)
+            .await?;
+        self.0.live.tell(To::User(me.user), POSTS);
+        Ok(())
+    }
+
+    async fn show(&self, me: &Me, rows: Vec<Row>, looked: Timestamp) -> Result<Vec<Post>> {
+        let here: Vec<Uuid> = rows.iter().filter(|row| row.home.is_none()).map(|row| row.id).collect();
+        let away: Vec<(Uuid, Uuid)> = rows.iter().filter_map(|row| Some((row.home?, row.theirs))).collect();
+        let things: Vec<(Uuid, Thing)> = rows
+            .iter()
+            .map(|row| {
+                let thing = match row.home {
+                    Some(home) => Thing::There { home, theirs: row.theirs },
+                    None => Thing::Here { is_mine: row.author == me.person },
+                };
+                (row.id, thing)
+            })
+            .collect();
+        let mut photos = self.0.files.sets(&here).await?;
+        let mut photos_away = self.0.files.sets_elsewhere(POSTS, &away).await?;
+        let mut said = talks(self, me, &things).await?;
+        let mut shared = self.0.homes.who_sees(POSTS).await?;
+        let faces = Faces::known_to(&self.0.homes).await?;
+        let keys: HashMap<Uuid, _> = self.0.homes.connected().into_iter().map(|home| (home.id, home.key)).collect();
+
+        let posts = rows.into_iter().filter_map(|row| {
+            let Row { id, home, theirs, author, name, text, at, edited, arrived_at } = row;
+            let (photos, author, is_mine) = match home {
+                None => {
+                    let who = Who { id: author, name, home: None };
+                    (photos.remove(&id).unwrap_or_default(), who, author == me.person)
+                }
+                Some(home) => {
+                    let speaker = Speaker { home: *keys.get(&home)?, home_name: None, person: author, name };
+                    (photos_away.remove(&(home, theirs)).unwrap_or_default(), faces.who(speaker), false)
+                }
+            };
+            // All it had were photos that somebody has deleted.
+            if text.is_empty() && photos.is_empty() {
+                return None;
+            }
+            Some(Post {
+                id,
+                author,
+                text,
+                photos,
+                at: at.to_jiff(),
+                edited,
+                homes: shared.remove(&id.to_string()).unwrap_or_default(),
+                is_mine,
+                is_new: !is_mine && arrived_at.to_jiff() > looked.to_jiff(),
+                talk: said.remove(&id).unwrap_or_default(),
+            })
+        });
+        Ok(posts.collect())
+    }
+
+    async fn author(&self, post: Uuid) -> Result<Uuid> {
+        let author = sqlx::query_scalar("select author from posts where id = $1").bind(post);
+        author.fetch_optional(&self.0.pool).await?.ok_or(PostsError::NotFound)
+    }
+
+    fn checked_photos(photos: &[Uuid]) -> Result<()> {
+        if photos.len() > MOST_IN_A_POST {
+            return Err(PostsError::BadRequest(format!("A post has room for {MOST_IN_A_POST} photos and videos")));
+        }
+        Ok(())
+    }
+
+    fn checked_homes(&self, homes: &[Uuid]) -> Result<()> {
+        let connected: HashSet<Uuid> = self.0.homes.connected().iter().map(|home| home.id).collect();
+        if homes.iter().all(|home| connected.contains(home)) { Ok(()) } else { Err(PostsError::NotFound) }
+    }
+
+    /// Writes a post. Everybody at home sees it, and the homes in it.
+    pub async fn write(&self, me: &Me, new: NewPost) -> Result<Post> {
+        let id = new.id.unwrap_or_else(Uuid::now_v7);
+        match self.author(id).await {
+            // The answer got lost the last time.
+            Ok(author) if author == me.person => return self.post(me, id).await,
+            Ok(_) => return Err(PostsError::BadRequest("This post is there already".into())),
+            Err(PostsError::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+        let text = checked(&new.text)?;
+        Self::checked_photos(&new.photos)?;
+        if text.is_empty() && new.photos.is_empty() {
+            return Err(PostsError::BadRequest("There is nothing in this post".into()));
+        }
+        self.checked_homes(&new.homes)?;
+        let person = self.0.home.person(me.person).await?.ok_or(PostsError::NotFound)?;
+        if !new.photos.is_empty() {
+            let viewer = self.0.files.viewer(me.user, me.person, me.is_owner).await?;
+            self.0.files.put_together(&viewer, POSTS, id, &new.photos).await?;
+        }
+        sqlx::query("insert into posts (id, author, name, text, at) values ($1, $2, $3, $4, least($5, now()))")
+            .bind(id)
+            .bind(person.id)
+            .bind(person.name)
+            .bind(&text)
+            .bind(new.at.map(|at| at.to_sqlx()))
+            .execute(&self.0.pool)
+            .await?;
+        self.share_with(me, id, &text, &new.homes).await?;
+        self.0.entities_behind.notify_one();
+        self.post(me, id).await
+    }
+
+    /// Only whoever wrote it can do that.
+    pub async fn change(&self, me: &Me, id: Uuid, change: ChangePost) -> Result<Post> {
+        let ChangePost { text, photos, homes } = change;
+        let before = self.post(me, id).await?;
+        if !before.is_mine {
+            return Err(PostsError::NotAllowed("Only whoever wrote a post can change it"));
+        }
+        let text = text.as_deref().map(checked).transpose()?.unwrap_or_else(|| before.text.clone());
+        let had: Vec<Uuid> = before.photos.iter().map(|photo| photo.id).collect();
+        let photos = photos.unwrap_or_else(|| had.clone());
+        Self::checked_photos(&photos)?;
+        if text.is_empty() && photos.is_empty() {
+            return Err(PostsError::BadRequest("There is nothing left in this post. Delete it instead".into()));
+        }
+        // Homes that do not see it any more must not get the new words, and new ones must not get the old words.
+        if let Some(homes) = &homes {
+            self.checked_homes(homes)?;
+            for home in before.homes.iter().filter(|home| !homes.contains(home)) {
+                self.0.homes.stop_sharing(*home, POSTS, &id.to_string()).await?;
+            }
+        }
+        if photos != had {
+            let viewer = self.0.files.viewer(me.user, me.person, me.is_owner).await?;
+            self.0.files.put_together(&viewer, POSTS, id, &photos).await?;
+        }
+        if text != before.text || photos != had {
+            sqlx::query("update posts set text = $2, edited_at = now() where id = $1")
+                .bind(id)
+                .bind(&text)
+                .execute(&self.0.pool)
+                .await?;
+            self.0.homes.rename_share(POSTS, &id.to_string(), &title(&text)).await?;
+            self.0.entities_behind.notify_one();
+            for home in self.0.homes.who_sees(POSTS).await?.remove(&id.to_string()).unwrap_or_default() {
+                self.0.homes.tell(home, POSTS);
+            }
+        }
+        if let Some(homes) = homes {
+            self.share_with(me, id, &text, &homes).await?;
+            self.0.live.tell(To::Everyone, POSTS);
+        }
+        self.post(me, id).await
+    }
+
+    async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
+        let (item, label) = (id.to_string(), title(text));
+        for home in homes {
+            let share = Share { area: POSTS, item: &item, label: &label, by: me.user, is_open: true };
+            self.0.homes.share(*home, share).await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes a post with everything that was said about it. The photos stay among the photos. The owner of the hub can
+    /// do that too, because somebody has to be able to.
+    pub async fn remove(&self, me: &Me, id: Uuid) -> Result<()> {
+        if self.author(id).await? != me.person && !me.is_owner {
+            return Err(PostsError::NotAllowed("Only whoever wrote a post can delete it"));
+        }
+        self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
+        sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;
+        self.0.files.take_apart(id).await?;
+        self.0.entities_behind.notify_one();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles() {
+        assert_eq!(title("\n  First snow!  \nEverybody was out."), "First snow!");
+        assert_eq!(title(""), "Photos");
+        let long = "We walked all the way around the lake, and then the dog, of course, jumped in";
+        assert_eq!(title(long), "We walked all the way around the lake, and then the dog, of…");
+    }
+}

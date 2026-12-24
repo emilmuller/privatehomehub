@@ -16,7 +16,6 @@ mod exactly;
 mod glance;
 mod hands;
 mod jobs;
-pub mod look;
 mod mind;
 mod model;
 pub mod motion;
@@ -29,13 +28,13 @@ pub mod talk;
 mod timeline;
 mod topics;
 mod transcript;
-pub mod written;
 
 use gpui_kit::App;
 use hub_app::{Section, go_to_and};
 use hub_ui::Icon;
 
 pub use glance::AtHand;
+pub use hub_elements_ui::{look, written};
 pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;

@@ -18,10 +18,11 @@ struct Notifications {
     trouble: Option<SharedString>,
 }
 
-const KINDS: [(About, Icon, &str, &str); 4] = [
+const KINDS: [(About, Icon, &str, &str); 5] = [
     (About::Messages, Icon::Named("messages"), "Messages", "When somebody writes to you in a chat that is not open."),
     (About::Reminders, Icon::Calendar, "Reminders", "Before an event, when you asked for it."),
     (About::Assistant, Icon::Sparkle, "Your assistant", "When it found something you should know, or needs an answer."),
+    (About::Posts, Icon::Named("posts"), "Posts and comments", "When there is news, or somebody comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When one connects with yours, or ends that."),
 ];
 

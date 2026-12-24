@@ -29,6 +29,8 @@ pub enum About {
     Assistant,
     /// Another home connected with this one, or ended that.
     Homes,
+    /// What somebody wants to tell everybody, and what people say about that or about a photo.
+    Posts,
     /// The app itself. Hardly ever, and always.
     App,
 }
@@ -54,6 +56,8 @@ const WHILE: Duration = Duration::from_secs(5 * 60);
 /// Somebody who writes ten messages in a row makes one sound and not ten: for this long, nothing new comes up about a
 /// chat that is up already, or about all of them.
 const BREATH: Duration = Duration::from_secs(60);
+/// Many of one of these become one that stands for all of them.
+const MERGE: [About; 3] = [About::Messages, About::Assistant, About::Posts];
 /// The id of the button for the second thing to do.
 const OR: &str = "or";
 
@@ -119,7 +123,7 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     nudges.up.push((nudge.clone(), before.filter(|_| calm).unwrap_or_else(Instant::now)));
     let kind = || nudges.up.iter().filter(|(other, _)| other.about == about);
     // Reminders are for different moments, so each of them counts.
-    let merges = matches!(about, About::Messages | About::Assistant);
+    let merges = MERGE.contains(&about);
     if let Some(since) = nudges.together.get(&about) {
         if since.elapsed() >= BREATH {
             show_together(about, cx);
@@ -171,6 +175,7 @@ fn show_together(about: About, cx: &mut App) {
     }
     let title = match about {
         About::Messages => format!("New messages in {} chats", from.len()),
+        About::Posts => "New from family and friends".into(),
         _ => format!("{} things from your assistant", from.len()),
     };
     let body = from.join(", ").into();
@@ -187,7 +192,7 @@ fn tag_of(about: About) -> SharedString {
 }
 
 fn all_of(tag: &str) -> Option<About> {
-    [About::Messages, About::Assistant].into_iter().find(|about| tag_of(*about) == tag)
+    MERGE.into_iter().find(|about| tag_of(*about) == tag)
 }
 
 /// The nudge that somebody clicked, or the newest of those that are one.
@@ -230,7 +235,8 @@ pub fn nudges(cx: &App) -> Vec<SharedString> {
 
 /// Takes all of them away, so that nobody reads what was meant for somebody else.
 pub(crate) fn hush(cx: &mut App) {
-    for about in [About::Messages, About::Reminders, About::Assistant, About::Homes, About::App] {
+    let all = [About::Messages, About::Reminders, About::Assistant, About::Homes, About::Posts, About::App];
+    for about in all {
         forget_kind(about, cx);
     }
 }

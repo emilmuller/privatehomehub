@@ -226,7 +226,7 @@ fn is_hidden(path: &Path) -> bool {
     })
 }
 
-fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub(crate) fn pictures_in(path: &Path) -> std::io::Result<Vec<PathBuf>> {
     if !path.is_dir() {
         return Ok(if is_picture(path) { vec![path.to_owned()] } else { Vec::new() });
     }

@@ -22,11 +22,13 @@ mod hub;
 mod nearby;
 mod old_chats;
 mod papers;
+mod posts;
 mod road;
 mod screens;
 mod session;
 mod sign_in;
 mod sources;
+mod talk;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
@@ -43,6 +45,7 @@ pub use nearby::nearby;
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
 pub use sign_in::PageSignIn;
+pub use talk::{Topic, Topics};
 
 use hub_protocol::HubLink;
 

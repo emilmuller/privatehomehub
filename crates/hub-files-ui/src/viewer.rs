@@ -6,7 +6,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle, Hsla,
@@ -15,16 +14,17 @@ use gpui_kit::{
 };
 use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
-    Error, Session,
+    Error, Session, Topic,
     protocol::{
-        Album, Comment, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space,
+        Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space,
         Tag, WallPhoto,
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Field, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row,
     menu_at, on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
+use hub_talk_ui::Conversation;
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -105,7 +105,8 @@ pub struct Viewer {
     /// How far the photo is moved, while it is larger than the window.
     moved: Point<Pixels>,
     grabbed: Option<Point<Pixels>>,
-    comment: Entity<InputState>,
+    /// What people say about the photo in view.
+    conversation: Entity<Conversation>,
     busy: bool,
     /// The video in view, once somebody plays it.
     film: Option<Entity<Film>>,
@@ -145,13 +146,8 @@ impl Viewer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let comment = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe_in(&comment, window, |this, _, event: &InputEvent, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.say(window, cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        })
-        .detach();
+        let conversation = cx.new(|cx| Conversation::new(window, cx).beside());
+        cx.observe(&conversation, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let habits = Habits::of(cx);
@@ -181,7 +177,7 @@ impl Viewer {
             zoom: Glide::still(1.),
             moved: Point::default(),
             grabbed: None,
-            comment,
+            conversation,
             editor: None,
             slides: None,
             busy: false,
@@ -267,6 +263,9 @@ impl Viewer {
                     match answer {
                         Ok(details) => {
                             this.follow_edit(&details.file, cx);
+                            this.conversation.update(cx, |conversation, cx| {
+                                conversation.hear(Topic::File(id), &details.talk, cx);
+                            });
                             this.details = Loaded::Ready(details);
                             if std::mem::take(&mut this.wants_film) {
                                 this.begin_film(cx);
@@ -784,28 +783,11 @@ impl Viewer {
         self.pictures.update(cx, |pictures, cx| pictures.renew(id, cx));
     }
 
-    fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.comment.read(cx).value().trim().to_owned();
-        if !text.is_empty() && !self.busy {
-            self.comment.update(cx, |comment, cx| comment.set_value("", window, cx));
-            self.call(cx, async move |session: Session, id| session.add_comment(id, &text).await.map(drop));
-        }
-    }
-
     fn love(&mut self, cx: &mut Context<Self>) {
-        let me = cx.global::<Account>().me.person.clone();
-        let Loaded::Ready(details) = &mut self.details else { return };
-        if self.stale {
-            return;
+        // What is known is still about the photo before.
+        if !self.stale && self.details.ready().is_some() {
+            self.conversation.update(cx, Conversation::love);
         }
-        let loved = !details.hearts.iter().any(|person| person.id == me.id);
-        // It lights up at once. The hub is told in the meantime.
-        if loved {
-            details.hearts.push(me);
-        } else {
-            details.hearts.retain(|person| person.id != me.id);
-        }
-        self.call(cx, async move |session: Session, id| session.set_heart(id, loved).await);
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -1063,7 +1045,7 @@ impl Viewer {
             "right" | "space" => self.turn_to(self.index + 1, cx),
             "home" => self.turn_to(0, cx),
             "end" => self.turn_to(self.photos.len() - 1, cx),
-            "delete" | "l" | "e" if self.is_away() => return,
+            "delete" | "e" if self.is_away() => return,
             "delete" => self.trash(cx),
             "i" if !window.is_fullscreen() => self.toggle_sheet(cx),
             "l" => self.love(cx),
@@ -1191,10 +1173,11 @@ impl Viewer {
         let style = cx.style();
         let photo = &self.photos[self.index];
         let taken = photo.taken_at.to_zoned_datetime(TimeZone::system());
-        let me = cx.global::<Account>().me.person.id;
-        let details = self.details.ready().filter(|_| !self.stale);
-        let loved = details.is_some_and(|details| details.hearts.iter().any(|person| person.id == me));
-        let hearts = details.map_or(0, |details| details.hearts.len());
+        let conversation = self.conversation.read(cx);
+        let (loved, hearts, said) = match self.stale {
+            true => (false, 0, 0),
+            false => (conversation.is_loved(cx), conversation.hearts(cx).len(), conversation.count()),
+        };
         let heart = div()
             .id("love")
             .role(Role::Button)
@@ -1286,7 +1269,7 @@ impl Viewer {
                             });
                         this.child(edit)
                     })
-                    .when(!photo.away, |this| this.child(heart))
+                    .child(heart)
                     .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
                     .when(!photo.away, |this| {
                         this.child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
@@ -1302,7 +1285,6 @@ impl Viewer {
                     ))
                     .when(!window.is_fullscreen(), |this| {
                         let open = self.sheet.target() == 1.;
-                        let said = details.map_or(0, |details| details.comments.len());
                         let info = Self::glass_button("info", Icon::Info, self.about(), cx, |this, _, cx| {
                             this.toggle_sheet(cx);
                         });
@@ -1353,7 +1335,11 @@ impl Viewer {
         }))
     }
 
-    /// `covered` says how much of a zoomed photo may be behind it, from 0 to 1.
+    fn said(&self, style: &Style) -> impl IntoElement + use<> {
+        let title = div().text_caption(style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(4.));
+        div().child(title.child("What people say")).child(on_photo(self.conversation.clone()))
+    }
+
     /// What there is to know about a photo of another home.
     fn sheet_away(&self, file: &File, home: &str, style: &Style, cx: &Context<Self>) -> AnyElement {
         let facts = [
@@ -1373,6 +1359,7 @@ impl Viewer {
             .flex()
             .flex_col()
             .gap(px(26.))
+            .child(self.said(style))
             .child(
                 div().flex().flex_col().gap(px(8.)).children(
                     facts
@@ -1393,6 +1380,7 @@ impl Viewer {
             .into_any_element()
     }
 
+    /// `covered` says how much of a zoomed photo may be behind it, from 0 to 1.
     fn sheet(&self, covered: f32, cx: &mut Context<Self>) -> AnyElement {
         // It lies in the dark room of the photo, also by day.
         let style = style_on_photo(cx);
@@ -1492,40 +1480,7 @@ impl Viewer {
                         })))
                         .child(div().mt(px(6.)).ml(px(-10.)).flex().child(add_album)),
                 )
-                .child(
-                    div()
-                        .child(part("What people say"))
-                        .child(
-                            smooth("said")
-                                .children((!details.hearts.is_empty()).then(|| {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .pb(px(14.))
-                                        .text_body(&style)
-                                        .child(Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.75, 0.62, 1.)))
-                                        .child(div().flex_1().child(lovers(&details.hearts, me.id)))
-                                }))
-                                .children(details.comments.iter().map(|comment| self.comment(comment, me.id, cx))),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(
-                                    div().flex_1().child(
-                                        Field::new(&self.comment, "Comment").bare().on_photo("Say something nice"),
-                                    ),
-                                )
-                                .child(
-                                    Button::icon_only("say", Icon::Send, "Send")
-                                        .disabled(self.comment.read(cx).value().trim().is_empty())
-                                        .on_click(cx.listener(|this, _, window, cx| this.say(window, cx))),
-                                ),
-                        ),
-                )
+                .child(self.said(&style))
                 .child(
                     div()
                         .flex()
@@ -1647,51 +1602,6 @@ impl Viewer {
             )
             .into_any_element()
     }
-
-    fn comment(&self, comment: &Comment, me: Uuid, cx: &Context<Self>) -> AnyElement {
-        let style = style_on_photo(cx);
-        let id = comment.id;
-        div()
-            .id(id)
-            .group("comment")
-            .flex()
-            .gap(px(12.))
-            .pb(px(16.))
-            .child(Avatar::new(comment.author.name.clone()).of(comment.author.id).size(px(32.)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(8.))
-                            .child(div().text_strong(&style).child(comment.author.name.clone()))
-                            .child(div().text_caption(&style).child(words::ago(comment.at))),
-                    )
-                    .child(div().text_body(&style).child(comment.text.clone())),
-            )
-            .when(comment.author.id == me, |this| {
-                this.child(
-                    div()
-                        .id("take-back")
-                        .role(Role::Button)
-                        .aria_label("Take it back")
-                        .opacity(0.)
-                        .group_hover("comment", |this| this.opacity(1.))
-                        .p(px(6.))
-                        .h(px(28.))
-                        .rounded_full()
-                        .hover(|this| this.bg(style.colors.subtle_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.call(cx, async move |session: Session, file| session.remove_comment(file, id).await);
-                        }))
-                        .child(Icon::Delete.size(px(14.))),
-                )
-            })
-            .into_any_element()
-    }
 }
 
 /// How large the window of a photo is the first time.
@@ -1786,18 +1696,6 @@ impl Render for Late {
 
 fn faint(opacity: f32) -> Hsla {
     Hsla { a: opacity, ..white() }
-}
-
-fn lovers(hearts: &[Person], me: Uuid) -> String {
-    let mut names: Vec<&str> =
-        hearts.iter().map(|person| if person.id == me { "You" } else { person.name.as_str() }).collect();
-    names.sort_by_key(|name| *name != "You");
-    let love = if names.len() == 1 && names[0] != "You" { "loves it" } else { "love it" };
-    match names.split_last() {
-        Some((last, [])) => format!("{last} {love}"),
-        Some((last, others)) => format!("{} and {last} {love}", others.join(", ")),
-        None => String::new(),
-    }
 }
 
 /// How things look right on a photo, where the app is dark by day too.
