@@ -127,9 +127,12 @@ pub fn kind(mime: &str, name: &str) -> (FileKind, String) {
         "webm" => "video/webm",
         "3gp" => "video/3gpp",
         "avi" => "video/x-msvideo",
-        "pdf" => "application/pdf",
-        "txt" => "text/plain",
-        _ => "",
+        "svg" => "image/svg+xml",
+        // The list has programs and plans of houses among its videos and pictures.
+        ending => mime_guess::from_ext(ending)
+            .first_raw()
+            .filter(|mime| !mime.starts_with("image/") && !mime.starts_with("video/"))
+            .unwrap_or_default(),
     };
     let sane = mime.len() < 100 && mime.contains('/') && mime.bytes().all(|b| b.is_ascii_graphic());
     let mime = match (sane && mime != "application/octet-stream", guess) {
@@ -156,6 +159,9 @@ mod tests {
         let of = |mime, name| kind(mime, name);
         assert_eq!(of("", "IMG_1.HEIC"), (FileKind::Photo, "image/heic".into()));
         assert_eq!(of("application/octet-stream", "a.mov"), (FileKind::Video, "video/quicktime".into()));
+        assert_eq!(of("", "a.pdf"), (FileKind::File, "application/pdf".into()));
+        assert_eq!(of("", "main.ts"), (FileKind::File, "application/octet-stream".into()));
+        assert_eq!(of("", "a.what"), (FileKind::File, "application/octet-stream".into()));
         assert_eq!(of("image/svg+xml", "a.svg").0, FileKind::File);
         assert_eq!(of("text/html\r\nX: y", "noending"), (FileKind::File, "application/octet-stream".into()));
     }

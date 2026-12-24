@@ -7,12 +7,20 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 calamine.workspace = true
+# The files that Office made before 2007, and things in newer ones.
+cfb.workspace = true
+emf-core.workspace = true
 hayro.workspace = true
+htmd.workspace = true
 hub-media.workspace = true
+hub-protocol.workspace = true
 hub-vision.workspace = true
 image.workspace = true
 mail-parser.workspace = true
+percent-encoding.workspace = true
+resvg = { workspace = true, features = ["raster-images", "text"] }
 roxmltree.workspace = true
 thiserror.workspace = true
 zip.workspace = true
