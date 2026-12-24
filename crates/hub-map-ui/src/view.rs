@@ -335,31 +335,25 @@ impl MapView {
 
         // The rough map is quick to get, and better than nothing until the detailed one is there.
         let mut wanted: Vec<Tile> = tiles.clone();
-        if goal.zoom >= 12. {
-            wanted.extend(tiles.iter().map(|tile| tile.above(11)));
-        }
-        self.pieces.update(cx, |pieces, cx| pieces.want(wanted, cx));
-
-        let mut sharp = Vec::new();
-        let mut is_whole = true;
-        for tile in &tiles {
-            let cell = Cell { tile: *tile, pixels };
-            match self.cells.get(cell) {
-                Some(image) => sharp.push((*tile, image)),
-                None => {
-                    is_whole = false;
-                    self.cells.want(cell, scale, &map, cx);
-                    let is_here = |tile: &Tile| map.has(hub_map::Piece::with(tile.above(Tile::CLOSEST)));
-                    let rough = [11, 8, 4].map(|z| tile.above(z));
-                    if !is_here(tile)
-                        && let Some(rough) = rough.into_iter().find(is_here)
-                    {
-                        self.cells.want(Cell { tile: rough, pixels: (512. * scale) as u32 }, scale, &map, cx);
-                    }
-                }
+        for (from, z) in [(15., Tile::STREETS), (12., 11)] {
+            if goal.zoom >= from {
+                wanted.extend(tiles.iter().map(|tile| tile.above(z)));
             }
         }
-        if is_whole && self.flight.is_none() {
+        self.pieces.update(cx, |pieces, cx| {
+            pieces.want(wanted, cx);
+            if goal.zoom >= 15.5 && !self.is_still {
+                pieces.want_towns(tiles.iter().copied(), cx);
+            }
+        });
+
+        let mut sharp = Vec::new();
+        for tile in &tiles {
+            let cell = Cell { tile: *tile, pixels };
+            self.cells.want(cell, scale, &map, cx);
+            sharp.extend(self.cells.get(cell).map(|image| (*tile, image)));
+        }
+        if sharp.len() == tiles.len() && self.flight.is_none() {
             return sharp;
         }
         let is_sharp = |cell: &Cell| cell.pixels == pixels && tiles.contains(&cell.tile);
@@ -538,7 +532,7 @@ impl MapView {
                 cx.stop_propagation();
                 cx.open_url("https://www.openstreetmap.org/copyright");
             })
-            .child("© OpenStreetMap")
+            .child("© OpenStreetMap, Overture Maps")
             .into_any_element()
     }
 }
