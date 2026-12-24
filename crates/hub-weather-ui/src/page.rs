@@ -5,8 +5,8 @@ use std::{rc::Rc, time::Duration};
 use futures::future::join_all;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, MouseButton, ScrollStrategy, SharedString, Stateful, Task,
-    UniformListScrollHandle, Window, div, px,
+    Anchor, AnyElement, App, Context, Div, Entity, MouseButton, ScrollStrategy, SharedString, Stateful,
+    StyleRefinement, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
     Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, failure, go_to, gone, keep_in,
@@ -28,7 +28,7 @@ use hub_ui::{
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::json;
 
-use crate::{TOPICS, stage::Stage, table, words};
+use crate::{TOPICS, every_minute, stage::Stage, table, words};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -116,18 +116,6 @@ fn is_same(one: Option<&Location>, other: Option<&Location>) -> bool {
 fn short(place: &Location) -> SharedString {
     let is_words = |part: &&str| part.chars().any(char::is_alphabetic);
     place.address.split(", ").find(is_words).unwrap_or(&place.address).to_owned().into()
-}
-
-/// Draws a view again every minute, because time goes on.
-fn every_minute<V: 'static>(cx: &mut Context<V>) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        loop {
-            cx.background_executor().timer(Duration::from_secs(60)).await;
-            if this.update(cx, |_, cx| cx.notify()).is_err() {
-                return;
-            }
-        }
-    })
 }
 
 impl WeatherPage {
@@ -549,7 +537,8 @@ impl WeatherPage {
             .relative()
             .size_full()
             .bg(cx.style().colors.pane)
-            .child(div().absolute().inset_0().child(self.stage.clone()))
+            .child(div().absolute().inset_0().child(self.stage.read(cx).sky()))
+            .child(self.stage.clone().cached(StyleRefinement::default().absolute().inset_0()))
             .children(nothing)
             .child(div().absolute().top_0().left_0().right_0().child(toolbar))
             .into_any_element()

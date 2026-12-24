@@ -29,9 +29,11 @@ pub const HEIGHT: f32 = TOP + CURVE + 6. + BARS + WIND;
 /// A cloudburst fills a bar. Less rain is drawn so that a drizzle looks like one.
 const FULL: f64 = 4.;
 
-/// Where the moment that is shown is, from the left. What is before it is over.
-pub fn hand(width: f32) -> f32 {
-    (width * 0.25).min(210.)
+/// Where the strip begins, from the left. The moment that is shown stays in the same place and everything else moves,
+/// except close to both ends, because there is nothing beyond them.
+pub fn start(track: &Track, shown: f64, width: f32) -> f32 {
+    let hand = (width * 0.25).min(210.);
+    (hand - track.across(shown)).max(width - track.width()).min(0.)
 }
 
 pub fn draw(
@@ -44,8 +46,7 @@ pub fn draw(
 ) -> impl IntoElement + use<> {
     let style = cx.style();
     let c = &style.colors;
-    let hand = hand(width);
-    let start = hand - track.across(shown);
+    let start = start(track, shown, width);
     let (left, right) = (-start, width - start);
     let steps = track.between(left - HOUR, right + HOUR);
     let scale = Scale::of(track.steps.iter().map(|step| step.hour.temperature));
@@ -145,14 +146,18 @@ pub fn draw(
     let freezing = CURVE * (1. - scale.height(0.));
     let colors = [words::warmth(1., &style), words::warmth(-1., &style)];
     let curve = canvas(|_, _, _| (), move |bounds, (), window, _| curve(bounds, &points, freezing, colors, window));
+    // A light behind the moment that is shown, as wide as its hour.
+    let wide = track.step(shown).map_or(HOUR, |step| step.width);
     let hand = div()
         .absolute()
         .top(px(3.))
         .bottom(px(3.))
-        .left(px(hand - 1.))
-        .w(px(2.))
-        .rounded_full()
-        .bg(white().opacity(0.85));
+        .left(px(start + track.across(shown) - wide / 2.))
+        .w(px(wide))
+        .rounded(style.metrics.control_radius)
+        .bg(c.control)
+        .border_1()
+        .border_color(c.control_border);
 
     div()
         .relative()

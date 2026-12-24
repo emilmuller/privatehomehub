@@ -34,8 +34,14 @@ pub fn weather(hour: &WeatherHour) -> Weather {
         Sky::Sleet => (falls / 2., falls / 2.),
         _ => (falls, 0.),
     };
+    // Nothing falls out of a sky without clouds, whatever the numbers say. Showers let the sun through.
+    let least = match (hour.sky.is_wet(), hour.sky.showers) {
+        (true, true) => 0.62,
+        (true, false) => 1.,
+        (false, _) => 0.,
+    };
     Weather {
-        low: layers.low as f32,
+        low: layers.low.max(least) as f32,
         middle: layers.middle as f32,
         high: layers.high as f32,
         rain: rain as f32,

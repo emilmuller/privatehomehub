@@ -107,8 +107,10 @@ impl Shot {
     /// From where it comes up on one side to where it goes down on the other, and as high as it really is.
     fn place_of(&self, stand: Stand) -> [f32; 2] {
         let reach = stand.sets.clamp(20., 90.).to_radians().sin();
-        let aside = 0.40 * stand.past.to_radians().sin() / reach;
-        let x = 0.5 + if self.is_south() { -aside } else { aside };
+        // With words on the left, the sun and the moon keep more to the right.
+        let (middle, wide) = if self.words.is_some() { (0.60, 0.36) } else { (0.5, 0.40) };
+        let aside = wide * stand.past.to_radians().sin() / reach;
+        let x = middle + if self.is_south() { -aside } else { aside };
         let height = stand.height.to_radians();
         let up = (height.abs() / HIGHEST).powf(1. / 1.3).copysign(height);
         [x.clamp(-0.4, 1.4) as f32, self.horizon * (1. - up as f32 * 0.94)]
@@ -122,9 +124,7 @@ impl Shot {
         let night = 1. - smooth(-14., -5., height);
         let ([sun_x, sun_y], [moon_x, moon_y]) = (self.place_of(sun), self.place_of(moon.stand));
         let Weather { low, middle, high, rain, snow, fog, .. } = self.weather;
-        // Nothing falls out of a sky without clouds, whatever the numbers say.
-        let falls = (rain + snow).min(1.);
-        let low = low.max(0.72 * falls).clamp(0., 1.);
+        let low = low.clamp(0., 1.);
         let [aside, _] = self.wind();
         let (flash_at, flash) = lightning(self.life, self.weather.thunder);
         let heavy = (much(rain + snow * 0.4) * 0.8 + self.weather.thunder * 0.5 + low * middle * 0.25).min(1.);
@@ -144,7 +144,7 @@ impl Shot {
             flash: [flash_at, flash, 0., fog.clamp(0., 1.)],
             glass: [self.glass.left, self.glass.top, self.glass.right, self.glass.bottom],
             round: self.glass.round,
-            shade: if self.words.is_some() { 0.42 } else { 0. },
+            shade: if self.words.is_some() { 1. } else { 0. },
             words: self.words.unwrap_or_default(),
         };
         let sky = [turned(self.moment, longitude), latitude.to_radians() as f32, 0., 0.];

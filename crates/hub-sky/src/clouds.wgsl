@@ -114,7 +114,7 @@ fn clouds(in: Corner) -> @location(0) vec4f {
     // Through a closed cover the light comes from everywhere, and has lost its colour.
     let lost = closed();
     var shine = select(sun_low, moonlight, is_moon);
-    shine = mix(shine, dot(shine, vec3f(0.33)) * vec3f(0.92, 1.0, 1.10) * mix(0.62, 0.26, view.clouds.w), lost);
+    shine = mix(shine, dot(shine, vec3f(0.33)) * mix(vec3f(0.92, 1.0, 1.10), vec3f(0.60, 0.86, 1.45), view.night) * mix(0.62, 0.26, view.clouds.w), lost);
     let towards = dot(ray, from_);
     let glow = mix(mix(thrown(towards, 0.62), thrown(towards, -0.22), 0.45), 0.85, lost * 0.8);
 

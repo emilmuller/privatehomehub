@@ -26,11 +26,7 @@ pub fn svg(icon: &Icon, colors: &HashMap<&'static str, Color>, pixels: u32, laye
 }
 
 /// The painted version, for places where an icon is large.
-fn in_colors<'a>(
-    shapes: impl Iterator<Item = &'a Shape>,
-    colors: &HashMap<&'static str, Color>,
-    canvas: &mut Canvas,
-) {
+fn in_colors<'a>(shapes: impl Iterator<Item = &'a Shape>, colors: &HashMap<&'static str, Color>, canvas: &mut Canvas) {
     let pixels = canvas.pixels;
     let mut behind = String::new();
     for (number, shape) in shapes.enumerate() {

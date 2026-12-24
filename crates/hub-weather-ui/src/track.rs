@@ -64,6 +64,10 @@ impl Track {
         Some((first.from(), last.from() + last.long()))
     }
 
+    pub fn width(&self) -> f32 {
+        self.steps.last().map_or(0., |step| step.left + step.width)
+    }
+
     pub fn across(&self, at: f64) -> f32 {
         let Some(step) = self.step(at) else { return 0. };
         step.left + step.width * ((at - step.from()) / step.long()) as f32

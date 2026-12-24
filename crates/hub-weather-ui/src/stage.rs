@@ -6,14 +6,14 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Window, canvas, div, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Task, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
-    front,
+    every_minute, front,
     living::{ASIDE_GLASS, LivingSky, Look},
     strip,
     time::Time,
@@ -52,16 +52,19 @@ pub struct Stage {
     track: Track,
     time: Time,
     held: Option<Held>,
+    /// It lies behind this, as a view of its own, so that a new picture of it does not draw all the words again.
     sky: Entity<LivingSky>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where the strip is in the window.
     strip: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
+    _clock: Task<()>,
 }
 
 impl Stage {
     pub fn new(place: (f64, f64), window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let look = Look { place, moment: now(), weather: Default::default(), moves: false, glass: None };
+        let look =
+            Look { place, moment: seconds(Timestamp::now()), weather: Default::default(), moves: false, glass: None };
         Self {
             place,
             zone: TimeZone::system(),
@@ -73,7 +76,12 @@ impl Stage {
             bounds: Rc::default(),
             strip: Rc::default(),
             focus: cx.focus_handle(),
+            _clock: every_minute(cx),
         }
+    }
+
+    pub fn sky(&self) -> Entity<LivingSky> {
+        self.sky.clone()
     }
 
     /// Shows this place from now on. Another one is always shown as it is now.
@@ -92,6 +100,12 @@ impl Stage {
         }
     }
 
+    /// Now, as the middle of its hour, because that is where its place on the strip is.
+    fn now(&self) -> f64 {
+        let now = seconds(Timestamp::now());
+        self.track.step(now).map_or(now, |step| step.middle())
+    }
+
     fn end(&self) -> f64 {
         self.track.ends().map_or(0., |(_, end)| end)
     }
@@ -103,7 +117,7 @@ impl Stage {
     }
 
     fn go(&mut self, to: Option<f64>, cx: &mut Context<Self>) {
-        let now = now();
+        let now = self.now();
         // The hour that it is now is now.
         let to = to.filter(|to| self.track.index(*to) != self.track.index(now));
         self.time.go(to, now);
@@ -112,7 +126,7 @@ impl Stage {
 
     /// Goes on by so many steps of the forecast, or back.
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        let at = self.track.index(self.time.aim(now())).saturating_add_signed(by);
+        let at = self.track.index(self.time.aim(self.now())).saturating_add_signed(by);
         let step = self.track.steps.get(at.min(self.track.steps.len().saturating_sub(1)));
         if let Some(to) = step.map(|step| step.middle()) {
             self.go(Some(to), cx);
@@ -120,7 +134,7 @@ impl Stage {
     }
 
     fn go_to_day(&mut self, day: Date, cx: &mut Context<Self>) {
-        let now = now();
+        let now = self.now();
         if day == self.zone.to_datetime(timestamp(now)).date() {
             return self.go(None, cx);
         }
@@ -131,13 +145,13 @@ impl Stage {
 
     fn play(&mut self, cx: &mut Context<Self>) {
         if self.time.is_playing {
-            let at = self.time.aim(now());
+            let at = self.time.aim(self.now());
             self.go(self.track.step(at).map(|step| step.middle()), cx);
         } else {
-            if self.time.aim(now()) >= self.end() - 3600. {
-                self.time.hold(now());
+            if self.time.aim(self.now()) >= self.end() - 3600. {
+                self.time.hold(self.now());
             }
-            self.time.play(now());
+            self.time.play(self.now());
         }
         cx.notify();
     }
@@ -148,7 +162,7 @@ impl Stage {
             return;
         }
         let far = keys.modifiers.control || keys.modifiers.shift;
-        let day = self.zone.to_datetime(timestamp(self.time.aim(now()))).date();
+        let day = self.zone.to_datetime(timestamp(self.time.aim(self.now()))).date();
         match keys.key.as_str() {
             "left" if far => day.yesterday().map(|day| self.go_to_day(day, cx)).unwrap_or_default(),
             "right" if far => day.tomorrow().map(|day| self.go_to_day(day, cx)).unwrap_or_default(),
@@ -185,7 +199,7 @@ impl Stage {
 
     /// Moves the strip along with a hand.
     fn slide(&mut self, by: f32) {
-        let across = self.track.across(self.time.shown(now())) - by;
+        let across = self.track.across(self.time.shown(self.now())) - by;
         self.time.hold(self.track.moment(across));
     }
 
@@ -215,7 +229,8 @@ impl Stage {
 
     fn let_go(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(held) = self.held.take() else { return };
-        let across = self.track.across(self.time.shown(now()));
+        let shown = self.time.shown(self.now());
+        let across = self.track.across(shown);
         if held.is_drag {
             let rests = held.last.elapsed().as_secs_f32() > 0.08;
             let across = if rests { across } else { across - held.speed * SWING };
@@ -223,7 +238,8 @@ impl Stage {
             self.go(to, cx);
         } else if self.strip.get().contains(&at) {
             let strip = self.strip.get();
-            let across = across + (at.x - strip.left()).as_f32() - strip::hand(strip.size.width.as_f32());
+            let start = strip::start(&self.track, shown, strip.size.width.as_f32());
+            let across = (at.x - strip.left()).as_f32() - start;
             let to = self.track.step(self.track.moment(across)).map(|step| step.middle());
             self.go(to, cx);
         }
@@ -254,7 +270,7 @@ impl Stage {
     }
 
     fn front(&self, high: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let aim = self.time.aim(now());
+        let aim = self.time.aim(self.now());
         let hour = &self.track.step(aim)?.hour;
         let about = match (&self.forecast, self.time.is_now()) {
             (Some(forecast), true) => words::coming(forecast, Timestamp::now(), &self.zone).unwrap_or_default(),
@@ -273,12 +289,9 @@ impl Stage {
                     .then(|| Button::new("to-now", "Now").on_click(cx.listener(|this, _, _, cx| this.go(None, cx)))),
             )
             .child(
-                Button::icon_only(
-                    "time-lapse",
-                    if self.time.is_playing { Icon::Named("pause") } else { Icon::Play },
-                    if self.time.is_playing { "Pause" } else { "Play forecast" },
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
+                Button::new("time-lapse", if self.time.is_playing { "Pause" } else { "Play" })
+                    .icon(if self.time.is_playing { Icon::Named("pause") } else { Icon::Play })
+                    .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
             );
         let lower = div()
             .flex()
@@ -293,7 +306,7 @@ impl Stage {
     fn glass(&self, width: f32, has_days: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let forecast = self.forecast.as_ref()?;
         let style = cx.style();
-        let now = now();
+        let now = self.now();
         let zone = &self.zone;
         let day = |at: f64| zone.to_datetime(timestamp(at)).date();
         let inside = width - ASIDE_GLASS.as_f32() * 2.;
@@ -307,7 +320,8 @@ impl Stage {
             div().occlude().px(px(INSIDE)).pb(px(6.)).child(days)
         });
         let place = self.strip.clone();
-        let strip = strip::draw(&self.track, (now, self.time.shown(now)), zone, self.place, inside, cx);
+        let strip =
+            strip::draw(&self.track, (seconds(Timestamp::now()), self.time.shown(now)), zone, self.place, inside, cx);
         let strip = div()
             .relative()
             .border_t_1()
@@ -351,10 +365,6 @@ fn glass_height(has_days: bool) -> f32 {
     if has_days { GLASS } else { strip::HEIGHT + THANKS }
 }
 
-fn now() -> f64 {
-    seconds(Timestamp::now())
-}
-
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
@@ -366,7 +376,8 @@ impl Render for Stage {
         let (width, high) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
         let has_days = high >= LOWEST;
         let has_forecast = !self.track.steps.is_empty();
-        let moment = self.time.sky(now());
+        let is_resting = self.time.is_now() && !self.time.moves();
+        let moment = if is_resting { seconds(Timestamp::now()) } else { self.time.sky(self.now()) };
         let look = Look {
             place: self.place,
             moment,
@@ -424,7 +435,6 @@ impl Render for Stage {
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
                 this.sky.update(cx, |sky, _| sky.touch());
             }))
-            .child(div().absolute().inset_0().child(self.sky.clone()))
             .child(measure.absolute().inset_0().size_full())
             .child(div().absolute().inset_0().child(front))
     }

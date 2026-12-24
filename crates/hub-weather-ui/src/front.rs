@@ -19,7 +19,13 @@ pub fn weather(when: String, hour: &WeatherHour, about: String, size: f32, cx: &
         .flex()
         .flex_col()
         .child(div().text_strong(&style).child(when))
-        .child(div().heading(&style, px(size)).child(region().temperature(hour.temperature)))
+        .child(
+            div()
+                .heading(&style, px(size))
+                // Figures have nothing below the line.
+                .line_height(px(size * 1.12))
+                .child(region().temperature(hour.temperature)),
+        )
         .child(div().text_title(&style).child(hour.sky.words()))
         // There is always such a line, so that nothing below it moves.
         .child(div().pt(px(2.)).min_h(px(22.)).max_w(px(440.)).text_body(&style).child(about))
@@ -43,12 +49,13 @@ pub fn facts(hour: Option<&WeatherHour>, day: Date, zone: &TimeZone, place: (f64
     let mut facts = Vec::new();
     if let Some(hour) = hour {
         facts.push(Fact::new("Feels like", region().temperature(hour.feels_like())));
-        let wind = match hour.gusts.filter(|gusts| gusts - hour.wind >= 3.) {
-            Some(gusts) => format!("{:.0} m/s, gusts {:.0}", hour.wind.round(), gusts.round()),
-            None => format!("{:.0} m/s", hour.wind.round()),
+        let (name, gusts) = match hour.gusts {
+            Some(gusts) => ("Wind (gusts)", format!(" ({:.0})", gusts.round())),
+            None => ("Wind", String::new()),
         };
+        let wind = format!("{:.0}{gusts} m/s", hour.wind.round());
         let icon = hour.wind_from.map(|from| arrow(from, 14., style.colors.text).into_any_element());
-        facts.push(Fact { icon, ..Fact::new("Wind", wind) });
+        facts.push(Fact { icon, ..Fact::new(name, wind) });
         let falls = match (hour.precipitation >= 0.05, hour.chance) {
             (true, Some(chance)) => format!("{}, {chance:.0} %", words::millimetres(hour.precipitation)),
             (true, None) => words::millimetres(hour.precipitation),
@@ -67,7 +74,8 @@ pub fn facts(hour: Option<&WeatherHour>, day: Date, zone: &TimeZone, place: (f64
                 div().flex().items_center().gap(px(5.)).children(icon).child(div().text_strong(&style).child(value)),
             )
         });
-    div().flex().flex_wrap().gap_x(px(26.)).gap_y(px(8.)).children(facts)
+    // What does not fit goes to a second line, which is out of sight.
+    div().flex().flex_wrap().h(px(36.)).overflow_hidden().gap_x(px(24.)).children(facts)
 }
 
 fn sun(day: Date, zone: &TimeZone, (latitude, longitude): (f64, f64)) -> Vec<Fact> {

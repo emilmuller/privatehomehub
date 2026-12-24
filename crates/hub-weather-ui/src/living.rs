@@ -238,10 +238,12 @@ impl LivingSky {
         let is_watched = untouched < if is_active { PATIENCE } else { PATIENCE_ASIDE };
         let moves = !cx.reduce_motion() && !self.is_slow() && is_watched;
 
-        let hours = ((self.look.moment - self.moment) / 3600.) as f32;
-        self.moment = self.look.moment;
         // Going to another day is one change of the weather, and not all that is in between.
         let follow = if moves { 1. - (-passed * 6.).exp() } else { 1. };
+        let way = self.look.moment - self.moment;
+        let way = if moves && way.abs() < 7200. { way * f64::from(1. - (-passed * 16.).exp()) } else { way };
+        self.moment += way;
+        let hours = (way / 3600.) as f32;
         self.weather = self.weather.towards(self.look.weather, follow);
         let mut shot = Shot {
             size: (1, 1),
@@ -253,7 +255,7 @@ impl LivingSky {
             drift: self.drift,
             horizon: 0.92,
             glass: Glass::default(),
-            words: Some([0.62, 0.72]),
+            words: Some([0.6, 0.55]),
         };
         if moves {
             self.life += passed;

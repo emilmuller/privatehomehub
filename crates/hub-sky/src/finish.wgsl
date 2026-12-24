@@ -133,9 +133,12 @@ fn finish(in: Corner) -> @location(0) vec4f {
     light += vec3f(0.55, 0.65, 1.0) * view.flash.y * 0.05;
     var colour = eye(light);
     // Words are white, so it has to be dark enough behind them wherever the sky is bright.
-    let words = (1.0 - smoothstep(0.35, 1.0, in.at.x / max(view.words.x, 0.01))) * (1.0 - smoothstep(0.45, 1.0, in.at.y / max(view.words.y, 0.01)));
+    let left = (1.0 - smoothstep(0.5, 1.0, in.at.x / max(view.words.x, 0.01))) * (1.0 - smoothstep(0.5, 1.0, in.at.y / max(view.words.y, 0.01)));
+    // There are more of them at the very top and right over the glass.
+    let top = 0.7 * (1.0 - smoothstep(10.0, 130.0, in.position.y / view.dot));
+    let low = 1.0 - smoothstep(30.0, 170.0, (view.glass.y - in.position.y) / view.dot);
     let bright = dot(colour, vec3f(0.3, 0.59, 0.11));
-    colour *= 1.0 - view.shade * words * smoothstep(0.10, 0.75, bright);
+    colour *= 1.0 - 0.45 * view.shade * max(max(left, top), low) * smoothstep(0.22, 0.80, bright);
     if away < 1.0 {
         let glass = mix(colour, vec3f(dot(colour, vec3f(0.3, 0.59, 0.11))), 0.15) * 0.42 + vec3f(0.012, 0.018, 0.032);
         // Light catches on its upper edge.
