@@ -316,7 +316,7 @@ impl Feed {
             Loaded::Ready(posts) => posts,
             Loaded::Loading => return ring(cx),
             Loaded::Failed(words) => {
-                let notice = Notice::new(Tone::Critical, "The posts could not be loaded").text(words.clone());
+                let notice = Notice::new(Tone::Critical, "Couldn't load posts").text(words.clone());
                 return div().pt(GAP).child(notice).into_any_element();
             }
         };
@@ -328,7 +328,7 @@ impl Feed {
             return div().h(px(48.)).into_any_element();
         }
         let style = cx.style();
-        let words = "What you write here, everybody at home sees at once. You can show it to the homes of friends too.";
+        let words = "Everyone at home can see your posts. You can also share a post with connected homes.";
         div()
             .flex()
             .flex_col()
@@ -337,7 +337,7 @@ impl Feed {
             .pt(px(64.))
             .pb(px(48.))
             .child(SIGN.size(px(64.)).mb(px(10.)))
-            .child(div().text_subtitle(&style).child("Nobody has told anything yet"))
+            .child(div().text_subtitle(&style).child("No posts yet"))
             .child(
                 div()
                     .max_w(px(380.))
@@ -354,7 +354,7 @@ impl Feed {
     fn news(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let words = match self.above.as_slice() {
             [] => return None,
-            [(_, name)] => format!("New from {name}"),
+            [(_, name)] => format!("New post from {name}"),
             many => format!("{} new posts", many.len()),
         };
         let style = cx.style();

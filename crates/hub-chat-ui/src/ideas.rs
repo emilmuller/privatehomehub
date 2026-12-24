@@ -96,7 +96,7 @@ impl Noticed {
                 this.looked = Some(match answer {
                     // It stands below then.
                     Ok(looked) if looked.found => return cx.notify(),
-                    Ok(_) => "Nothing right now.".into(),
+                    Ok(_) => "No new suggestions.".into(),
                     Err(error) => failure(&error, cx),
                 });
                 cx.notify();
@@ -111,17 +111,16 @@ impl Noticed {
         let c = &style.colors;
         let selected = HOW_OFTEN.iter().position(|one| *one == ideas.initiative).unwrap_or(1);
         let this = cx.weak_entity();
-        let choice =
-            Segmented::new("initiative", &["Never", "Now and then", "Often"], selected, move |index, _, cx| {
-                let _ = this.update(cx, |this, cx| this.want(HOW_OFTEN[index], cx));
-            });
+        let choice = Segmented::new("initiative", &["Off", "Sometimes", "Often"], selected, move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| this.want(HOW_OFTEN[index], cx));
+        });
         let (icon, words) = match ideas.initiative {
-            Initiative::Never => (c.text_disabled, "I only do what you ask me for"),
-            Initiative::NowAndThen => (c.accent_text, "One suggestion a day at most, and none on most days"),
-            Initiative::Often => (c.accent_text, "A few a day, whenever there is something"),
+            Initiative::Never => (c.text_disabled, "No suggestions"),
+            Initiative::NowAndThen => (c.accent_text, "At most one a day"),
+            Initiative::Often => (c.accent_text, "A few a day"),
         };
         let icon = Icon::Idea.size(px(20.)).text_color(icon);
-        let head = row(icon, "Suggest what I notice", words, vec![choice.into_any_element()], true, cx);
+        let head = row(icon, "Suggestions", words, vec![choice.into_any_element()], true, cx);
 
         // What nobody has to know is only there for those who want to see everything.
         let matters = |idea: &&Idea| self.shows_all || idea.suggestion.is_some() || idea.outcome.is_none();
@@ -131,21 +130,20 @@ impl Noticed {
         let rows: Vec<_> = shown.iter().take(most).map(|idea| self.idea(idea, cx)).collect();
 
         let is_looking = self.is_looking || ideas.is_looking;
-        let said =
-            if is_looking { Some("I look at what is new and what is coming up.".into()) } else { self.looked.clone() };
+        let said = if is_looking { Some("Looking for suggestions…".into()) } else { self.looked.clone() };
         let bar =
             || div().flex().items_center().gap(px(12.)).px(px(16.)).py(px(10.)).border_t_1().border_color(c.divider);
         // Above what it finds, so that it stays where it is when something comes.
         let look = bar()
             .child(
-                Button::new("look", "Look now")
+                Button::new("look", "Check now")
                     .busy(is_looking)
                     .disabled(is_looking)
                     .on_click(cx.listener(|this, _, _, cx| this.look_now(cx))),
             )
             .child(div().flex_1().min_w_0().text_caption(&style).children(said));
         let more = (is_more || self.shows_all).then(|| {
-            let words = if self.shows_all { "Show less" } else { "Show everything" };
+            let words = if self.shows_all { "Show less" } else { "Show all" };
             bar().child(Button::new("everything", words).on_click(cx.listener(|this, _, _, cx| {
                 this.shows_all = !this.shows_all;
                 cx.notify();
@@ -161,14 +159,12 @@ impl Noticed {
         let number = idea.id.as_u64_pair().1;
         let open = idea.suggestion.as_ref().and_then(|suggestion| Some((suggestion, suggestion.call?)));
         let (icon, color, state): (Icon, Hsla, &str) = match (idea.outcome, open.is_some()) {
-            (None, true) => (Icon::Sparkle, c.accent_text, "Waits for you"),
-            (None, false) => (Icon::Search, c.accent_text, "I look into it"),
-            (Some(IdeaOutcome::Wanted), _) => (Icon::Success, c.accent_text, "You wanted it"),
-            (Some(IdeaOutcome::NotWanted), _) => (Icon::Close, c.text_tertiary, "You did not want it"),
-            (Some(IdeaOutcome::NoAnswer), _) => (Icon::Clock, c.text_tertiary, "It is too late for it now"),
-            (Some(IdeaOutcome::Nothing), _) => {
-                (Icon::Check, c.text_tertiary, "I looked into it, and there was nothing to do")
-            }
+            (None, true) => (Icon::Sparkle, c.accent_text, "New"),
+            (None, false) => (Icon::Search, c.accent_text, "Checking"),
+            (Some(IdeaOutcome::Wanted), _) => (Icon::Success, c.accent_text, "Accepted"),
+            (Some(IdeaOutcome::NotWanted), _) => (Icon::Close, c.text_tertiary, "Dismissed"),
+            (Some(IdeaOutcome::NoAnswer), _) => (Icon::Clock, c.text_tertiary, "Expired"),
+            (Some(IdeaOutcome::Nothing), _) => (Icon::Check, c.text_tertiary, "No action needed"),
         };
         let title = match &idea.suggestion {
             Some(Suggestion { title, .. }) => title.clone(),

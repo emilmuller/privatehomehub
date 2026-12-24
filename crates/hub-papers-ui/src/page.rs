@@ -157,7 +157,7 @@ impl Paperwork {
     }
 
     pub fn choose(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let chosen = ask_files("Hand in paperwork", None, window);
+        let chosen = ask_files("Add document", None, window);
         let handing_in = self.handing_in.clone();
         cx.spawn(async move |_, cx| {
             let paths = chosen.await;
@@ -263,13 +263,13 @@ impl Paperwork {
                     this.ask(vec![paper], async move |session| session.share_paper(paper).await, |_, _| {}, cx);
                 });
             });
-            let words = "Everyone at home can then open it, also from what you added to a calendar of the family.";
+            let words = "Everyone at home will be able to open it, including from events in a shared calendar.";
             div()
                 .w(px(300.))
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().text_strong(&style).child("Share this letter?"))
+                .child(div().text_strong(&style).child("Share this document?"))
                 .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
                 .child(div().flex().justify_end().pt(px(4.)).child(share))
         };
@@ -305,9 +305,9 @@ impl Paperwork {
             })
             .detach();
         };
-        let words = "What you added because of it stays. The original goes to the trash, unless you shared it or it was \
-            in your files before.";
-        Sure::ask("Remove this letter?", words, "Remove", "Cancel", remove, window, cx);
+        let words = "Events and tasks you added from it stay. The original moves to the trash, unless it's shared or \
+                     was already in your files.";
+        Sure::ask("Remove this document?", words, "Remove", "Cancel", remove, window, cx);
     }
 
     fn open_original(&mut self, paper: &Paper, cx: &mut Context<Self>) {
@@ -328,7 +328,7 @@ impl Paperwork {
     }
 
     fn list(&self, papers: &[Paper], window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let add = Button::icon_only("add-letter", Icon::Add, "Read a letter")
+        let add = Button::icon_only("add-letter", Icon::Add, "Add document")
             .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         let on_the_way = self.handing_in.read(cx).on_the_way;
         let (open, done): (Vec<_>, Vec<_>) =
@@ -338,7 +338,7 @@ impl Paperwork {
             let lines: Vec<_> = papers.into_iter().map(|paper| self.line(paper, cx)).collect();
             heading.into_iter().chain(lines).collect::<Vec<_>>()
         };
-        let (open, done) = (part("To look at", open, cx), part("Done", done, cx));
+        let (open, done) = (part("To review", open, cx), part("Done", done, cx));
         let style = cx.style();
         let sending = (on_the_way > 0).then(|| {
             div()
@@ -348,7 +348,7 @@ impl Paperwork {
                 .px(px(10.))
                 .py(px(10.))
                 .child(progress_ring("on-the-way", px(16.), cx))
-                .child(div().text_body(&style).child("On its way to the hub"))
+                .child(div().text_body(&style).child("Uploading"))
         });
         let content = div().size_full().flex().flex_col().child(side_title(PAPERWORK.name, add, window, cx)).child(
             div()
@@ -375,8 +375,8 @@ impl Paperwork {
         let is_here = self.selected == Some(id);
         let waiting = paper.proposals.iter().filter(|proposal| proposal.state == ProposalState::Waiting).count();
         let note = match &paper.state {
-            PaperState::Reading => "Being read".into(),
-            PaperState::Failed { .. } => "Could not be read".into(),
+            PaperState::Reading => "Processing".into(),
+            PaperState::Failed { .. } => "Couldn't be read".into(),
             PaperState::Read if paper.sender.is_empty() => capital(&ago(paper.added_at)),
             PaperState::Read => paper.sender.clone(),
         };
@@ -428,8 +428,8 @@ impl Paperwork {
             self.share_button(id, cx).into_any_element()
         };
         let options = vec![
-            Picked::from("Open the original").icon(Icon::File),
-            Picked::from("Read it again").icon(Icon::Refresh),
+            Picked::from("Open original").icon(Icon::File),
+            Picked::from("Process again").icon(Icon::Refresh),
             Picked::from("Remove").icon(Icon::Delete).divided(),
         ];
         let (this, original) = (cx.weak_entity(), paper.clone());
@@ -479,11 +479,11 @@ impl Paperwork {
                 .child(progress_ring("being-read", px(24.), cx))
                 .child(
                     div()
-                        .child(div().text_strong(&style).child("Reading it"))
-                        .child(div().text_caption(&style).child("You can go on with something else")),
+                        .child(div().text_strong(&style).child("Processing document"))
+                        .child(div().text_caption(&style).child("You can keep using the app")),
                 )
                 .into_any_element(),
-            PaperState::Failed { reason } => Notice::new(Tone::Caution, "This could not be read")
+            PaperState::Failed { reason } => Notice::new(Tone::Caution, "Couldn't read this document")
                 .text(reason.clone())
                 .child(
                     div().pt(px(8.)).flex().child(
@@ -495,7 +495,7 @@ impl Paperwork {
                 )
                 .into_any_element(),
             PaperState::Read if paper.proposals.is_empty() => {
-                Notice::new(Tone::Success, "Nothing to remember in this one").into_any_element()
+                Notice::new(Tone::Success, "Nothing to add").into_any_element()
             }
             PaperState::Read => {
                 let count = all.len();
@@ -533,7 +533,7 @@ impl Paperwork {
             .gap(px(18.))
             .child(head)
             .child(smooth(name("trouble")).in_gap(px(18.)).children(
-                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
             ))
             .child(smooth(name("below")).in_gap(px(18.)).child(below))
             .into_any_element()
@@ -568,7 +568,7 @@ impl Paperwork {
         let style = cx.style();
         let c = &style.colors;
         let on_the_way = self.handing_in.read(cx).on_the_way > 0;
-        let choose = Button::new("choose", "Choose a file")
+        let choose = Button::new("choose", "Choose file")
             .primary()
             .large()
             .busy(on_the_way)
@@ -588,13 +588,13 @@ impl Paperwork {
                     .max_w(px(460.))
                     .text_center()
                     .child(LETTER.size(px(72.)))
-                    .child(div().text_title(&style).child("Hand in a letter, and nothing gets forgotten"))
+                    .child(div().text_title(&style).child("Turn paperwork into events and tasks"))
                     .child(div().text_body(&style).text_color(c.text_secondary).child(
-                        "A photo of a note from school, an invoice, an invitation, an email. The hub finds what you \
-                         have to remember, and you decide what to add.",
+                        "Add a photo or file of a school note, invoice, invitation or email. The hub finds dates and \
+                         tasks, and you choose what to add.",
                     ))
                     .child(div().pt(px(6.)).child(choose))
-                    .child(div().text_caption(&style).child("Or drop it here, or paste it with Ctrl+V"))
+                    .child(div().text_caption(&style).child("You can also drag files here or paste with Ctrl+V"))
                     .rise("welcome", 0),
             )
             .into_any_element()
@@ -628,12 +628,12 @@ fn drop_here(cx: &App) -> impl IntoElement {
                     .justify_center()
                     .gap(px(8.))
                     .child(LETTER.size(px(56.)))
-                    .child(div().text_title(&style).child("Drop it here"))
+                    .child(div().text_title(&style).child("Drop files here"))
                     .child(
                         div()
                             .text_body(&style)
                             .text_color(c.text_secondary)
-                            .child("Photos that you drop together are the pages of one letter."),
+                            .child("Photos dropped together are treated as pages of one document."),
                     ),
             ),
         )
@@ -673,7 +673,7 @@ impl Render for Paperwork {
             .flex()
             .flex_col()
             .child(smooth("handing-in").children(trouble.map(|words| {
-                let notice = Notice::new(Tone::Critical, "This did not reach the hub").text(words);
+                let notice = Notice::new(Tone::Critical, "Couldn't upload this").text(words);
                 div().flex_none().px(px(28.)).py(px(8.)).child(notice)
             })))
             .child(div().flex_1().min_h_0().child(middle));

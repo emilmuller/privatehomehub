@@ -16,7 +16,7 @@ impl Weather {
     /// Such as `It is −3° and snowing.`
     pub(crate) fn words(self) -> String {
         let is = if self.thunder {
-            "there is thunder"
+            "there's thunder"
         } else if self.snow > 0.0 {
             "snowing"
         } else if self.rain > 0.3 {

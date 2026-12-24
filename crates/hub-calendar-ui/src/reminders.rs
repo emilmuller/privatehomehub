@@ -187,7 +187,7 @@ impl Reminders {
                 title: title.into(),
                 words: say(occurrence, Timestamp::now(), &TimeZone::system()).into(),
                 open,
-                or: Some(("Again in 10 minutes".into(), again)),
+                or: Some(("Snooze for 10 minutes".into(), again)),
             },
             cx,
         );

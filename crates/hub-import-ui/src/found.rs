@@ -21,15 +21,15 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                Notice::new(Tone::Caution, "There is nothing in there that can come along")
-                    .text("Photos, videos, calendar files and exported chats can. Did you choose the right files?"),
-            )
+            .child(Notice::new(Tone::Caution, "Nothing to import").text(
+                "You can import photos, videos, calendar files and exported chats. Check that you selected \
+                           the right files.",
+            ))
             .children(unreadable(&things.unreadable))
             .children(left_out(&things.left_out))
             .child(
                 div().flex().child(
-                    Button::new("back", "Choose something else")
+                    Button::new("back", "Choose other files")
                         .primary()
                         .on_click(move |_, _, cx| importer.update(cx, |importer, cx| importer.stop(cx))),
                 ),
@@ -80,7 +80,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                 .items_center()
                 .gap(px(8.))
                 .child(
-                    Button::new("bring", "Bring it along")
+                    Button::new("bring", "Import")
                         .primary()
                         .large()
                         .disabled(nothing)
@@ -88,14 +88,14 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                 )
                 .child(Button::new("more", "Add more files").large().on_click(|_, window, cx| ask(false, window, cx)))
                 .child(
-                    Button::new("not-now", "Not now")
+                    Button::new("not-now", "Cancel")
                         .large()
                         .kind(Kind::Subtle)
                         .on_click(move |_, _, cx| stop.update(cx, |importer, cx| importer.stop(cx))),
                 )
                 .child(div().flex_1())
                 .child(Icon::Lock.size(px(16.)).text_color(style.colors.text_secondary))
-                .child(div().text_caption(&style).child("Only you can see it, until you share it.")),
+                .child(div().text_caption(&style).child("Only you can see it until you share it.")),
         )
         .into_any_element()
 }
@@ -144,15 +144,15 @@ fn photos(found: &Found, choices: &Choices, albums: usize, rows: &mut Rows) {
         return;
     }
     let mut text = match albums {
-        0 => "With their dates and places".to_owned(),
-        _ => format!("With their dates, places and {}", words::many(albums, "album", "albums")),
+        0 => "Includes dates and places".to_owned(),
+        _ => format!("Includes dates, places and {}", words::many(albums, "album", "albums")),
     };
     if things.in_trash > 0 {
         text += &format!(
-            ". {} in the trash there, and stay behind",
+            ". {} in the trash and won't be imported",
             match things.in_trash {
-                1 => "1 more was".into(),
-                count => format!("{} were", words::many(count, "", "more").trim()),
+                1 => "1 is".into(),
+                count => format!("{} are", words::many(count, "", "more").trim()),
             }
         );
     }
@@ -167,8 +167,8 @@ fn photos(found: &Found, choices: &Choices, albums: usize, rows: &mut Rows) {
     if on {
         rows.add(
             Icon::Album,
-            "Make an album of each folder",
-            "Good for folders with names, such as Summer 2019.",
+            "Create an album from each folder",
+            "Best for folders with names, such as Summer 2019.",
             None,
             Some((choices.folders_as_albums, Box::new(|choices, on| choices.folders_as_albums = on))),
         );
@@ -189,7 +189,7 @@ fn who_am_i(chat: &Chat, choices: &Choices, importer: &Entity<Importer>) -> Opti
         people.iter().map(|who| Picked::from(who.clone())).collect(),
         picked,
     )
-    .placeholder("Which one is you?")
+    .placeholder("Which person is you?")
     .width(px(190.))
     .on_pick(move |index, _, cx| {
         let (title, name) = (title.clone(), people[index].clone());
@@ -211,30 +211,31 @@ fn missing(parts: &[u32]) -> Option<AnyElement> {
     let numbers: Vec<_> = parts.iter().map(u32::to_string).collect();
     let title = match numbers.as_slice() {
         [] => return None,
-        [one] => format!("Part {one} is not here"),
-        [some @ .., last] => format!("Parts {} and {last} are not here", some.join(", ")),
+        [one] => format!("Part {one} is missing"),
+        [some @ .., last] => format!("Parts {} and {last} are missing", some.join(", ")),
     };
-    let text =
-        "The export came in several files. Add the rest too, or some photos come without their dates and albums.";
+    let text = "The export has several parts. Without all of them, some photos will be missing dates and albums.";
     let add = Button::new("add-parts", "Add files").on_click(|_, window, cx| ask(false, window, cx));
     Some(Notice::new(Tone::Caution, title).text(text).child(div().flex().pt(px(6.)).child(add)).into_any_element())
 }
 
 fn unreadable(files: &[Unreadable]) -> Option<AnyElement> {
     let failed: Vec<_> = files.iter().map(|file| (file.name.clone(), file.why.clone())).collect();
-    trouble("cannot be read", &failed)
+    trouble("couldn't be read", &failed)
 }
 
 /// Nobody should have to wonder where something went.
 fn left_out(names: &[String]) -> Option<AnyElement> {
     let such_as = match names {
         [] => return None,
-        [one] => format!("It is {one}."),
-        [one, other] => format!("They are {one} and {other}."),
-        [one, other, ..] => format!("Such as {one} and {other}."),
+        [one] => format!("{one}."),
+        [one, other] => format!("{one} and {other}."),
+        [one, other, ..] => format!("For example {one} and {other}."),
     };
-    let title = format!("{} cannot come along here", words::many(names.len(), "file", "files"));
-    let text = format!("{such_as} Only photos, videos, calendars and chats can. Anything else has its place in Files.");
+    let title = format!("{} can't be imported here", words::many(names.len(), "file", "files"));
+    let text = format!(
+        "{such_as} Only photos, videos, calendars and chats can be imported here. Upload other files under Files."
+    );
     Some(Notice::new(Tone::Info, title).text(text).into_any_element())
 }
 

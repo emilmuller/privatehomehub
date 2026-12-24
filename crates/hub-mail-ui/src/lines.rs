@@ -110,7 +110,7 @@ pub fn draw(line: &ThreadLine, look: &Look, now: &ZonedDateTime, tools: impl Int
                                     .text_color(c.waiting_text)
                                     // The tools need the place.
                                     .group_hover(group.clone(), |this| this.invisible())
-                                    .child("To answer"),
+                                    .child("Needs reply"),
                             )
                         }),
                 )

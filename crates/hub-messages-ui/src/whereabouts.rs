@@ -98,7 +98,7 @@ impl Somebody {
     /// Where they are, the way people say it.
     pub fn words(&self, cx: &mut App) -> SharedString {
         let (Some(position), Some(spot)) = (self.position, self.spot()) else {
-            return "Waiting for the first position".into();
+            return "Waiting for location…".into();
         };
         let home =
             home(cx).is_some_and(|home| home.distance(spot) < AT_HOME + position.accuracy.unwrap_or(0.).min(100.));
@@ -112,11 +112,11 @@ impl Somebody {
         let speed = position.speed.filter(|speed| *speed > ON_THE_WAY && !self.is_old());
         let more = match speed {
             Some(speed) => Some(format!("{:.0} km/h", speed * 3.6)),
-            None => self.is_old().then(|| format!("seen {}", words::ago(position.at))),
+            None => self.is_old().then(|| format!("updated {}", words::ago(position.at))),
         };
         let within = (unsure >= SURE).then(|| match unsure {
-            ..950. => format!("within {:.0} m", (unsure / 100.).ceil() * 100.),
-            _ => format!("within {:.0} km", (unsure / 1000.).ceil()),
+            ..950. => format!("accurate to {:.0} m", (unsure / 100.).ceil() * 100.),
+            _ => format!("accurate to {:.0} km", (unsure / 1000.).ceil()),
         });
         let parts: Vec<String> = place.map(String::from).into_iter().chain(within).chain(more).collect();
         match parts.is_empty() {
@@ -170,7 +170,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         hits.push(Hit {
             icon: Icon::Named("place"),
             color: None,
-            title: format!("Where {} is", first_name(&somebody.name)).into(),
+            title: format!("{}'s location", first_name(&somebody.name)).into(),
             note: somebody.words(cx),
             open: std::rc::Rc::new(move |_, cx| show_on_map(Some(address), cx)),
         });
@@ -238,7 +238,7 @@ impl Whereabouts {
                 shared.iter().for_each(|sharing| this.chats.read(cx).stop_sharing_location(sharing));
             })),
             false => {
-                Button::icon_only(("write", id), Icon::Comment, format!("Write to {name}")).on_click(move |_, _, cx| {
+                Button::icon_only(("write", id), Icon::Comment, format!("Message {name}")).on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     show_chat(chat, cx);
                 })
@@ -294,14 +294,14 @@ impl Whereabouts {
             .flex_col()
             .gap(px(10.))
             .p(px(12.))
-            .child(div().text_strong(&style).child("Nobody shares where they are"))
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Open a chat and press the pin next to where you write. Those in the chat then see you here, for as \
-                 long as you like.",
-            ))
+            .child(div().text_strong(&style).child("Nobody is sharing their location"))
             .child(
-                div().flex().child(Button::new("chats", "Open the chats").on_click(|_, _, cx| go_to(MESSAGES.id, cx))),
+                div()
+                    .text_body(&style)
+                    .text_color(style.colors.text_secondary)
+                    .child("To share yours, open a chat and select the location button next to the message field."),
             )
+            .child(div().flex().child(Button::new("chats", "Open chats").on_click(|_, _, cx| go_to(MESSAGES.id, cx))))
             .into_any_element()
     }
 }
@@ -371,18 +371,18 @@ impl Render for SharingPill {
         let words = div()
             .id("see-sharing")
             .role(Role::Button)
-            .aria_label("You are sharing where you are. Show it on the map")
+            .aria_label("You're sharing your location. Show on map")
             .flex()
             .items_center()
             .gap(px(6.))
             .cursor_pointer()
             .on_click(move |_, _, cx| show_on_map(Some(me), cx))
             .child(Icon::Named("place").size(px(13.)))
-            .child(format!("Sharing where you are · {ends}"));
+            .child(format!("Sharing your location · {ends}"));
         let stop = div()
             .id("stop-sharing-everywhere")
             .role(Role::Button)
-            .aria_label("Stop sharing where you are")
+            .aria_label("Stop sharing location")
             .flex()
             .items_center()
             .h(px(20.))

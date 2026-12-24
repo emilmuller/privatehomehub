@@ -74,10 +74,8 @@ impl Render for Lend {
             switch(id, home.name.clone(), self.may_see(&home), cx, on_change)
         });
         let words = match nobody {
-            true => "Your home is not connected with another one yet. Once it is, you can share albums with it.",
-            false => {
-                "They see everything in the album, also what you add later. They do not see where a photo was taken."
-            }
+            true => "Connect with another home to share albums with it.",
+            false => "They can see all photos in the album, including ones you add later. Locations aren't shared.",
         };
         let done = if nobody {
             Button::new("connect", "Connect a home").icon(Icon::Named("homes")).kind(Kind::Primary).on_click(

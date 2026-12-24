@@ -63,6 +63,10 @@ impl Default for Weights {
 const BY_WORDS: usize = 200;
 const BY_MEANING: usize = 100;
 
+/// Whoever looks for “Road trip” wants the album and a few of its photos, but not hundreds of them before everything else
+/// that has to do with it. So many of what is only found because of where it belongs keep their place.
+const MOST_WITHIN: usize = 3;
+
 /// Something longer is a text and not a question. Its first words have to do.
 const MOST_WORDS: usize = 32;
 
@@ -150,8 +154,9 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
         for (card, close) in cards.into_iter().zip(close) {
             let meaning = close.map_or(0.0, |close| ((close - low) / (high - low)).clamp(0.0, 1.0));
             let meaning = seen.get(&card.key).map_or(meaning, |fits| meaning.max(*fits));
-            let words = how_well(weights, &card, &wanted, &worth);
-            let found = Found { shelf: n, score: together(weights, words, meaning, card.when()), words, meaning, card };
+            let (words, own) = how_well(weights, &card, &wanted, &worth);
+            let score = together(weights, words, meaning, card.when());
+            let found = Found { shelf: n, score, words, meaning, is_like_the_others: own < words / 2.0, card };
             match best.entry(format!("{n}/{}", found.card.key)) {
                 Entry::Vacant(place) => _ = place.insert(found),
                 Entry::Occupied(mut known) if known.get().score < found.score => _ = known.insert(found),
@@ -164,6 +169,16 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
     best.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.card.key.cmp(&b.card.key)));
     let least = best.first().map_or(0.0, |first| weights.least.max(first.score * weights.least_of_best));
     best.retain(|found| found.score >= least);
+    let mut many: HashMap<(usize, String), usize> = HashMap::new();
+    let (mut best, others): (Vec<Found>, Vec<Found>) = best.into_iter().partition(|found| {
+        if !found.is_like_the_others {
+            return true;
+        }
+        let count = many.entry((found.shelf, found.card.within.clone())).or_default();
+        *count += 1;
+        *count <= MOST_WITHIN
+    });
+    best.extend(others);
     Ok(page(best, question, &wanted, &worth))
 }
 
@@ -190,11 +205,13 @@ struct Found {
     score: f32,
     words: f32,
     meaning: f32,
+    /// The words are mostly in what goes for everything around it, and hardly in the thing itself.
+    is_like_the_others: bool,
 }
 
 impl Found {
     fn show(self, wanted: &[Wanted], worth: &[f32]) -> Option<Hit> {
-        let Self { shelf, card, score, words, meaning } = self;
+        let Self { shelf, card, score, words, meaning, .. } = self;
         let (text, marks) = around(&card.part.text, wanted, worth);
         Some(Hit {
             shelf,
@@ -213,23 +230,25 @@ impl Found {
     }
 }
 
-/// How much of the question the words of a piece answer, from 0 to 1.
-fn how_well(weights: &Weights, card: &Card, wanted: &[Wanted], worth: &[f32]) -> f32 {
+/// How much of the question the words of a piece answer, from 0 to 1, with and without where it belongs.
+fn how_well(weights: &Weights, card: &Card, wanted: &[Wanted], worth: &[f32]) -> (f32, f32) {
     let title = Text::new(&card.title);
     let in_title = title.fits(wanted);
     let within = Text::new(&card.within).fits(wanted);
     let name = Text::new(card.part.name.as_deref().unwrap_or_default()).fits(wanted);
     let text = Text::new(&card.part.text).fits(wanted);
-    let mut fits = 0.0;
+    let (mut fits, mut own) = (0.0, 0.0);
     for (n, worth) in worth.iter().enumerate() {
-        let around = within[n].fit.max(name[n].fit) * weights.within;
-        fits += worth * text[n].fit.max(around).max(in_title[n].fit * weights.title);
+        let fit = text[n].fit.max(name[n].fit * weights.within).max(in_title[n].fit * weights.title);
+        own += worth * fit;
+        fits += worth * fit.max(within[n].fit * weights.within);
     }
-    let fits = fits / worth.iter().sum::<f32>().max(f32::MIN_POSITIVE);
     // A title that says only what somebody looks for is about nothing else.
     let used: HashSet<usize> = in_title.iter().filter(|word| word.fit > 0.5).map(|word| word.at).collect();
     let whole = used.len() as f32 / title.count().max(1) as f32;
-    (fits * (1.0 - weights.whole_title + weights.whole_title * whole)).min(1.0)
+    let all = worth.iter().sum::<f32>().max(f32::MIN_POSITIVE);
+    let part = |fits: f32| (fits / all * (1.0 - weights.whole_title + weights.whole_title * whole)).min(1.0);
+    (part(fits), part(own))
 }
 
 /// One of the two is enough, and both are better.
@@ -395,7 +414,14 @@ fn newest(shelves: &[&Shelf], readers: &[Searcher], question: &Question) -> Resu
         for (_, address) in reader.search(&query, &most.order_by_fast_field::<i64>("at", Order::Desc))? {
             let card = shelf.card(reader, address)?;
             let key = format!("{n}/{}", card.key);
-            all.entry(key).or_insert(Found { shelf: n, card, score: 1.0, words: 0.0, meaning: 0.0 });
+            all.entry(key).or_insert(Found {
+                shelf: n,
+                card,
+                score: 1.0,
+                words: 0.0,
+                meaning: 0.0,
+                is_like_the_others: false,
+            });
         }
     }
     let mut all: Vec<Found> = all.into_values().collect();

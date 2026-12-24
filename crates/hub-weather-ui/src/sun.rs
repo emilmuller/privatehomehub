@@ -66,8 +66,8 @@ pub fn draw(now: Timestamp, zone: &TimeZone, (latitude, longitude): (f64, f64), 
         }
         always => {
             let (title, next) = match always {
-                SunDay::StaysUp => ("The sun stays up all day", "It sets again on"),
-                _ => ("The sun stays down all day", "It comes up again on"),
+                SunDay::StaysUp => ("No sunset today", "Next sunset"),
+                _ => ("No sunrise today", "Next sunrise"),
             };
             let back = today.series(jiff::Span::new().days(1)).take(HALF_A_YEAR).find(|day| sun(*day) != always);
             let back = back.map(|day| format!("{next} {}", day_words(day)));
@@ -80,7 +80,7 @@ pub fn draw(now: Timestamp, zone: &TimeZone, (latitude, longitude): (f64, f64), 
         }
     };
     Card::new()
-        .child(div().text_subtitle(&style).child("The sun"))
+        .child(div().text_subtitle(&style).child("Sun"))
         .child(arc.w_full().h(px(HEIGHT)))
         .child(below)
         .into_any_element()
@@ -96,7 +96,7 @@ fn day_words(day: Date) -> String {
 
 fn change(seconds: i64) -> String {
     let words = match seconds.abs() {
-        0..5 => return ", as long as yesterday".into(),
+        0..5 => return ", same as yesterday".into(),
         5..60 => format!("{} seconds", seconds.abs()),
         long => words::long(long),
     };

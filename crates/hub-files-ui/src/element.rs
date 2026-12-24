@@ -130,7 +130,7 @@ impl Shown {
         });
         let mut lines: Vec<AnyElement> = lines.collect();
         if left > 0 {
-            let more = format!("and {left} more");
+            let more = format!("{left} more");
             lines.push(div().px(px(10.)).py(px(6.)).text_caption(&style).child(more).into_any_element());
         }
         div().flex().flex_col().p(px(6.)).children(lines).into_any_element()

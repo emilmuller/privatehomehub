@@ -379,7 +379,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
 
 /// For a part that a newer hub made and this app cannot draw.
 fn too_new() -> AnyElement {
-    Notice::new(Tone::Info, "Update the app to see this part").into_any_element()
+    Notice::new(Tone::Info, "Update the app to see this").into_any_element()
 }
 
 fn kind_of(part: &Part) -> &'static str {

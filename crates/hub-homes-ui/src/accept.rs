@@ -64,7 +64,7 @@ impl Accept {
         self.link = text.parse().ok();
         // Nobody types it, so whatever is there now is all there will be.
         let is_wrong = self.link.is_none() && !text.trim().is_empty();
-        self.trouble = is_wrong.then(|| "There is no invitation in this. Copy the whole message and paste it.".into());
+        self.trouble = is_wrong.then(|| "No invitation found. Copy the whole message and paste it again.".into());
         cx.notify();
     }
 
@@ -131,12 +131,12 @@ impl Render for Accept {
                         ),
                 )
                 .children((!self.is_busy).then(|| {
-                    Button::icon_only("other", Icon::Close, "Use another invitation")
+                    Button::icon_only("other", Icon::Close, "Use a different invitation")
                         .on_click(cx.listener(|this, _, window, cx| this.forget(window, cx)))
                 }))
                 .into_any_element(),
-            None => Field::new(&self.text, "The message your friends sent you")
-                .hint("Copy all of it and paste it here.")
+            None => Field::new(&self.text, "Invitation message")
+                .hint("Paste the whole message here.")
                 .error(trouble.clone())
                 .into_any_element(),
         };
@@ -159,8 +159,8 @@ impl Render for Accept {
                 .gap(px(14.))
                 .pt(px(18.))
                 .child(heading(
-                    "Who can be found from there?",
-                    "They see the name and the picture, and nothing else. Everybody can change that later.",
+                    "Who can they find?",
+                    "They only see the name and picture. Everyone can change this for themselves later.",
                     cx,
                 ))
                 .child(who_is_found(&self.decides_for, &self.found, false, Rc::new(choose), cx))
@@ -177,7 +177,7 @@ impl Render for Accept {
             )
             .child(
                 div().pt(px(18.)).child(dialog_buttons(
-                    Button::new("connect", "Connect our homes")
+                    Button::new("connect", "Connect")
                         .primary()
                         .busy(self.is_busy)
                         .disabled(!has_link)
