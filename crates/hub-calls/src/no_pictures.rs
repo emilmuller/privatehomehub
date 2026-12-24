@@ -39,7 +39,7 @@ pub fn opens() -> Vec<Coding> {
 pub enum Source {
     Camera(Option<String>),
     Screen(String),
-    Pretend,
+    Pretend(Option<std::path::PathBuf>),
 }
 
 /// A whole picture is so many times as large as one that builds on others.
@@ -70,7 +70,7 @@ impl Sending {
         let trouble = match source {
             Source::Screen(_) => Some(Trouble::NoScreen),
             Source::Camera(_) => Some(Trouble::NoCamera),
-            Source::Pretend => None,
+            Source::Pretend(_) => None,
         };
         match trouble {
             Some(trouble) => _ = inputs.send(Input::NoPictures(call, kind, trouble)),

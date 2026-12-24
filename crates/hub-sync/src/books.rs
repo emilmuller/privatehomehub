@@ -48,6 +48,8 @@ type Result<T> = std::result::Result<T, BooksError>;
 struct Row {
     parent: String,
     name: String,
+    #[serde(default)]
+    key: u64,
     revision: u64,
     /// The whole tag, because it knows how to write a content.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,7 +116,8 @@ impl Books {
             let bad = |()| BooksError("a row makes no sense".into());
             let content = row.tag.map(|tag| tag.parse::<Tag>()).transpose().map_err(bad)?.and_then(|tag| tag.content);
             let spot = Spot { parent: row.parent.parse().map_err(bad)?, name: row.name };
-            placed.insert(node.value().parse().map_err(bad)?, Placed { spot, revision: row.revision, content });
+            let placed_here = Placed { spot, key: row.key, revision: row.revision, content };
+            placed.insert(node.value().parse().map_err(bad)?, placed_here);
         }
         let cursor = read.open_table(FACTS)?.get("cursor")?.map(|cursor| cursor.value().to_owned());
         Ok(Self { file, items, placed, cursor })
@@ -163,8 +166,13 @@ impl Books {
             for (node, placed) in &settled {
                 let tag = placed.content.map(|content| Tag { node: *node, content: Some(content) }.to_string());
                 let spot = &placed.spot;
-                let row =
-                    Row { parent: spot.parent.to_string(), name: spot.name.clone(), revision: placed.revision, tag };
+                let row = Row {
+                    parent: spot.parent.to_string(),
+                    name: spot.name.clone(),
+                    key: placed.key,
+                    revision: placed.revision,
+                    tag,
+                };
                 table.insert(node.to_string().as_str(), serde_json::to_vec(&row)?.as_slice())?;
             }
         }

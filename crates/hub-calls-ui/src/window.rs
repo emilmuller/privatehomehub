@@ -18,6 +18,7 @@ use hub_ui::{
 use crate::{
     Calls, Other,
     devices::{Connected, Part, system_settings, trouble_in_words},
+    effects::open_effects,
     grid::{beside_screen, grid},
     picture::{Fit, Moving},
     ringing::{GREEN, RED, round},
@@ -414,6 +415,8 @@ impl CallWindow {
         let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
         );
+        let effects = round("effects", Icon::Named("effects"), "Backgrounds and effects", glass, width)
+            .on_click(|_, window, cx| open_effects(window, cx));
         let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", RED, width).on_click(cx.listener(
             |this, _, window, _| {
                 this.hang_up();
@@ -432,7 +435,7 @@ impl CallWindow {
                 .border_color(hsla(0., 0., 1., 0.1))
                 .child(mic)
                 .child(camera)
-                .when(!self.is_small, |this| this.child(share).child(devices))
+                .when(!self.is_small, |this| this.child(effects).child(share).child(devices))
                 .child(hang_up),
         )
     }

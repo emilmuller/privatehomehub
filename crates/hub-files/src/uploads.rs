@@ -139,7 +139,8 @@ impl Files {
                  seconds = o.seconds,
                  taken_at = case when $3 in ('photo', 'video') then o.taken_at else coalesce($5, now()) end,
                  latitude = o.latitude, longitude = o.longitude,
-                 live_name = o.live_name, motion_at = o.motion_at, motion_len = o.motion_len
+                 live_name = o.live_name, motion_at = o.motion_at, motion_len = o.motion_len,
+                 edited_at = coalesce($5, now())
              from (select * from items where blob = $2 and kind <> 'enclosed' order by added_at limit 1) o where i.id = $1",
         )
         .bind(replaces.file)
@@ -286,12 +287,12 @@ impl Files {
             "update items set audience = $1, parent = $2, kind = $3, name = $4, mime = $5, blob = $6, width = $7, height = $8, seconds = $13,
                  taken_at = coalesce($9, case when $3 in ('photo', 'video') and kind = $3 then taken_at else now() end),
                  latitude = coalesce($10, latitude), longitude = coalesce($11, longitude),
-                 live_name = $14, motion_at = $15, motion_len = $16
+                 live_name = $14, motion_at = $15, motion_len = $16, edited_at = coalesce($17, now())
              where id = $12 returning id";
         if let Some(old) = instead_of {
             keep_version(&mut tx, old, blob).await?;
         }
-        let item: Uuid = sqlx::query_scalar(if instead_of.is_some() { REPLACE } else { ADD })
+        let sent = sqlx::query_scalar(if instead_of.is_some() { REPLACE } else { ADD })
             .bind(audience)
             .bind(parent)
             .bind(kind_name(kind))
@@ -308,9 +309,12 @@ impl Files {
             .bind(facts.seconds.map(|n| n as f32))
             .bind(facts.live_name)
             .bind(facts.motion.as_ref().map(|motion| motion.start as i64))
-            .bind(facts.motion.as_ref().map(|motion| (motion.end - motion.start) as i64))
-            .fetch_one(&mut *tx)
-            .await?;
+            .bind(facts.motion.as_ref().map(|motion| (motion.end - motion.start) as i64));
+        let sent = match instead_of {
+            Some(_) => sent.bind(request.modified_at.map(|time| time.to_sqlx())),
+            None => sent,
+        };
+        let item: Uuid = sent.fetch_one(&mut *tx).await?;
         if matches!(kind, FileKind::Photo | FileKind::Video) {
             sqlx::query("insert into preview_jobs (blob) values ($1) on conflict do nothing")
                 .bind(blob.as_bytes())
