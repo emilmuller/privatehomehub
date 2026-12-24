@@ -357,7 +357,7 @@ fn decide(messages: &[Value]) -> Say {
     if about("warranty") {
         return warranty(messages.last().map(text).filter(|_| turn > 0));
     }
-    if about("film") {
+    if about("film") || about("turn on movie night") {
         return film(question.contains("turn on"), turn);
     }
     if about("photos") {

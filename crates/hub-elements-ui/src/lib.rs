@@ -7,6 +7,7 @@
 //!   presses something.
 //! - `draw`, `items`, `chart`, `form` and `drawing` draw the parts.
 //! - [`with_figures`] lets any text show diagrams and formulas, which `larger` opens in a window of their own.
+//! - [`links`] keeps links from running programs.
 //! - [`written`] draws what people write to each other, and [`look`] says how text to read looks everywhere.
 //! - Events, photos and other things of the home are drawn by the crates they belong to, see [`draws`].
 
@@ -17,6 +18,7 @@ mod figures;
 mod form;
 mod items;
 mod larger;
+pub mod links;
 mod live;
 pub mod look;
 mod own;
