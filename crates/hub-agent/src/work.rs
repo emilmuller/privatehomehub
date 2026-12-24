@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::{
     account::Account,
     answer::Composer,
+    begun,
     books::{
         Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
     },
@@ -42,6 +43,8 @@ const STUCK: &str = "You have made exactly this call several times already with 
 
 const LONGEST_RESULT: usize = 30_000;
 
+const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
+                            smaller steps.";
 const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
 const SAID_NOTHING: &str = "Your last answer was empty. Finish what you were doing, then tell the person the result.";
 
@@ -410,7 +413,12 @@ impl Thread {
         Ok(Next::Again)
     }
 
-    async fn take_answer(&mut self, talk: &Talk, run: &Run, reply: Reply, made: Made) -> Result<()> {
+    async fn take_answer(&mut self, talk: &Talk, run: &Run, mut reply: Reply, made: Made) -> Result<()> {
+        let begun = reply.cut_off().and_then(|call| begun::usable(&call.name, call.input.as_str()?));
+        if let Some(input) = begun {
+            reply.complete(input);
+        }
+        let cut_off = reply.cut_off().map(|call| call.id.clone());
         let calls: Vec<_> = reply.calls().cloned().collect();
         let (stop, spent) = (reply.stop, spent(reply.usage));
         let is_empty = reply.text().trim().is_empty() && calls.is_empty();
@@ -430,13 +438,16 @@ impl Thread {
             for (position, call) in calls.iter().enumerate() {
                 Books::add_call(tx, id, position, call).await?;
             }
-            if stop == Stop::Length {
-                let output = "Your answer was too long, so this call was cut off and did not run. Use smaller steps.";
-                sqlx::query("update calls set state = 'done', failed = true, output = $2 where conversation_id = $1")
-                    .bind(id)
-                    .bind(output)
-                    .execute(&mut *tx)
-                    .await?;
+            if let Some(call) = cut_off {
+                sqlx::query(
+                    "update calls set state = 'done', failed = true, output = $3
+                     where conversation_id = $1 and call_id = $2",
+                )
+                .bind(id)
+                .bind(call)
+                .bind(CALL_CUT_OFF)
+                .execute(&mut *tx)
+                .await?;
             }
             sqlx::query(
                 "update runs set steps = steps + 1, tokens = tokens + $2, failures = 0, retry_at = null where id = $1",
