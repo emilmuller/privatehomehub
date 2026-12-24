@@ -25,8 +25,6 @@ pub struct AiStatus {
     /// Names of the models that step in when another one does not answer, in this order.
     #[serde(default)]
     pub standins: Vec<String>,
-    /// Whether search also finds things that mean the same in other words.
-    pub finds_by_meaning: bool,
 }
 
 /// A model that somebody can use, without what only the owner should know.
@@ -714,16 +712,6 @@ pub struct PageGoBack {
     #[serde(flatten)]
     pub page: PageName,
     pub version: Uuid,
-}
-
-/// A place in an earlier conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Found {
-    pub conversation: Uuid,
-    pub title: String,
-    pub entry: Uuid,
-    pub text: String,
-    pub created_at: Timestamp,
 }
 
 /// Something the person allowed for good.

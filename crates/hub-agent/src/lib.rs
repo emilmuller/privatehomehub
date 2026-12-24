@@ -11,12 +11,12 @@ mod chat;
 mod clock;
 mod context;
 mod deeds;
+mod finds;
 mod hidden;
 mod mcp;
 mod pages;
 mod post;
 mod routes;
-mod search;
 mod settings;
 mod show;
 mod spending;
@@ -53,7 +53,7 @@ use hub_index::Index;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
-use hub_postgres::AccountDatabases;
+use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::ai::{Absence, AiTrouble};
 use hub_safe::Safe;
 use tokio::sync::{OnceCell, broadcast, watch};
@@ -187,7 +187,7 @@ pub struct Agents(Arc<Inner>);
 
 struct Inner {
     shared: Arc<Shared>,
-    databases: AccountDatabases,
+    books: PerAccount<Books>,
     private_homes: PrivateHomes,
     live: Live,
     notices: Notices,
@@ -217,16 +217,18 @@ impl Agents {
             hands: Default::default(),
             stopping: AtomicBool::new(false),
         };
-        Ok(Self(Arc::new(Inner {
+        let agents = Self(Arc::new(Inner {
             shared: Arc::new(shared),
-            databases: setup.databases,
+            books: setup.databases.each("chats"),
             private_homes: setup.private_homes,
             live: setup.live,
             notices: setup.notices,
             accounts: Mutex::default(),
             spoken: broadcast::channel(256).0,
             closing: broadcast::channel(1).0,
-        })))
+        }));
+        finds::add_to(&agents.0.shared.index, &agents);
+        Ok(agents)
     }
 
     /// Goes on with everything that was planned or not finished when the hub was switched off. Takes the id of every
@@ -235,7 +237,7 @@ impl Agents {
         for (user, person) in accounts {
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
-                if self.0.databases.exists("chats", user).await? {
+                if self.0.books.is_there(user).await? {
                     self.account(user, person).await?;
                 }
                 anyhow::Ok(())
@@ -328,7 +330,7 @@ impl Agents {
         let cell = lock(&self.0.accounts).entry(user).or_default().clone();
         let account = cell
             .get_or_try_init(async || {
-                let books = Books::open(self.0.databases.open("chats", user).await?).await?;
+                let books = self.0.books.open(user, Books::open).await?;
                 let private = self.0.private_homes.open(user).await?;
                 let news = self.0.live.listen(user);
                 let person = WorksFor::Person { user, person };
@@ -373,6 +375,7 @@ impl Agents {
         *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = None;
         let accounts = self.opened();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
+        futures::future::join_all(self.0.books.opened().iter().map(|books| books.pool.close())).await;
         self.0.shared.browsers.stop().await;
     }
 }

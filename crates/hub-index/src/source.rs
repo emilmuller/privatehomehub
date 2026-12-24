@@ -46,6 +46,13 @@ pub trait Source: Send + Sync {
     /// Which of these are still there for these people. It is asked before anything is shown, whatever the index thinks.
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
 
+    /// Sends this id on the way that news of changes takes, if the source hears of them from somewhere else and only a little
+    /// later. When it arrives, so has everything from before it, and a search finds what was written a moment ago. `false` if
+    /// there is nothing to wait for.
+    fn send_mark(&self, _audience: Audience, _mark: Uuid) -> BoxFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// What says something about these, such as their name, and is out of date when they change. Nothing if the source calls
     /// [`Index::changed`](crate::Index::changed) for them anyway.
     fn mention<'a>(&'a self, _audience: Audience, _ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
@@ -61,20 +68,23 @@ pub trait Source: Send + Sync {
 
 /// A number for the version of a thing whose source has none. It is the same for as long as nothing about it changes.
 pub fn version_of(thing: &Thing) -> u64 {
+    let at = thing.at.map(|at| at.to_string()).unwrap_or_default();
+    let labels = thing.labels.iter().map(|label| label.to_string());
+    let parts = thing.parts.iter().flat_map(|part| {
+        let page = part.page.unwrap_or_default().to_string();
+        let id = part.id.map(|id| id.to_string()).unwrap_or_default();
+        [part.name.clone().unwrap_or_default(), page, id, part.text.clone()]
+    });
+    let about = [thing.kind.to_string(), thing.title.clone(), thing.within.clone(), at];
+    version_from(about.into_iter().chain(labels).chain(parts))
+}
+
+/// The same from the texts that make it another one.
+pub fn version_from<T: AsRef<[u8]>>(texts: impl IntoIterator<Item = T>) -> u64 {
     let mut hash = blake3::Hasher::new();
-    let mut add = |text: &str| {
-        hash.update(&text.len().to_le_bytes());
-        hash.update(text.as_bytes());
-    };
-    add(&thing.kind);
-    add(&thing.title);
-    add(&thing.within);
-    add(&thing.at.map(|at| at.to_string()).unwrap_or_default());
-    thing.labels.iter().for_each(|label| add(label));
-    for part in &thing.parts {
-        add(part.name.as_deref().unwrap_or_default());
-        add(&part.page.unwrap_or_default().to_string());
-        add(&part.text);
+    for text in texts {
+        hash.update(&text.as_ref().len().to_le_bytes());
+        hash.update(text.as_ref());
     }
     hash.finalize().as_bytes().first_chunk().map_or(0, |first| u64::from_le_bytes(*first))
 }

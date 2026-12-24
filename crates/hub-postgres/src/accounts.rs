@@ -1,9 +1,13 @@
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::Database;
@@ -32,13 +36,13 @@ impl AccountDatabases {
         Self { admin, password: Arc::new(password) }
     }
 
-    /// Makes sure the account's database for `purpose` exists and connects to it.
-    pub async fn open(&self, purpose: &str, user: Uuid) -> sqlx::Result<PgPool> {
-        self.with_database(purpose, user, async |database, admin| Ok(database.pool(admin))).await
+    /// The databases for one purpose, of which every account has its own. Ask for them once and pass them on, because
+    /// they know which ones are open.
+    pub fn each<T>(&self, purpose: &'static str) -> PerAccount<T> {
+        PerAccount { databases: self.clone(), purpose, places: Arc::default() }
     }
 
-    /// Whether the account has used its database for `purpose` before.
-    pub async fn exists(&self, purpose: &str, user: Uuid) -> sqlx::Result<bool> {
+    async fn exists(&self, purpose: &str, user: Uuid) -> sqlx::Result<bool> {
         let mut admin = PgConnection::connect_with(&self.admin).await?;
         let exists = sqlx::query_scalar("select exists (select from pg_database where datname = $1)")
             .bind(name(purpose, user))
@@ -48,33 +52,29 @@ impl AccountDatabases {
         Ok(exists)
     }
 
-    /// Deletes everything there is of an account for these purposes, copies included. This cannot be undone.
-    pub async fn remove(&self, purposes: &[&str], user: Uuid) -> sqlx::Result<()> {
+    async fn remove(&self, purpose: &str, user: Uuid) -> sqlx::Result<()> {
         let mut admin = PgConnection::connect_with(&self.admin).await?;
-        for purpose in purposes {
-            let name = name(purpose, user);
-            // Copies have the name of the original and something after it.
-            let databases: Vec<String> =
-                sqlx::query_scalar("select quote_ident(datname) from pg_database where starts_with(datname, $1)")
-                    .bind(&name)
-                    .fetch_all(&mut admin)
-                    .await?;
-            for database in databases {
-                let drop = format!("drop database if exists {database} with (force)");
-                sqlx::raw_sql(sqlx::AssertSqlSafe(drop)).execute(&mut admin).await?;
-            }
-            // The name consists of the purpose and a hexadecimal number.
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!("drop role if exists {name}"))).execute(&mut admin).await?;
+        let name = name(purpose, user);
+        // Copies have the name of the original and something after it.
+        let databases: Vec<String> =
+            sqlx::query_scalar("select quote_ident(datname) from pg_database where starts_with(datname, $1)")
+                .bind(&name)
+                .fetch_all(&mut admin)
+                .await?;
+        for database in databases {
+            let drop = format!("drop database if exists {database} with (force)");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(drop)).execute(&mut admin).await?;
         }
+        // The name consists of the purpose and a hexadecimal number.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("drop role if exists {name}"))).execute(&mut admin).await?;
         admin.close().await
     }
 
-    /// For parts of the hub that also make restore points. Never hand the second argument on.
-    pub async fn with_database<T, E: From<sqlx::Error>>(
+    async fn open<T, E: From<sqlx::Error>>(
         &self,
         purpose: &str,
         user: Uuid,
-        work: impl AsyncFnOnce(&Database<'_>, &PgConnectOptions) -> Result<T, E>,
+        make: impl AsyncFnOnce(&AccountDatabase<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let name = name(purpose, user);
         let password = (self.password)(&name)?;
@@ -82,7 +82,110 @@ impl AccountDatabases {
         let admin = PgPoolOptions::new().max_connections(1).connect_with(self.admin.clone()).await?;
         database.ensure(&admin).await?;
         admin.close().await;
-        work(&database, &self.admin).await
+        make(&AccountDatabase { database, admin: &self.admin }).await
+    }
+}
+
+/// One of them, which is there and waits for somebody to connect.
+pub struct AccountDatabase<'a> {
+    database: Database<'a>,
+    admin: &'a PgConnectOptions,
+}
+
+impl AccountDatabase<'_> {
+    /// Connections with the role of this database.
+    pub fn pool(&self) -> PgPool {
+        self.database.pool(self.admin)
+    }
+
+    /// For the part of the hub that also makes restore points. Never hand the settings of the administrator on.
+    pub fn with_admin(&self) -> (&Database<'_>, &PgConnectOptions) {
+        (&self.database, self.admin)
+    }
+}
+
+/// The databases for one purpose, as the part of the hub that uses them wants to have them. Cheap to clone.
+///
+/// Each is opened once, when somebody needs it, and stays open. Nobody can open one while it is being deleted. They would
+/// bring it back, or go on with a connection to something that is not there any more.
+pub struct PerAccount<T> {
+    databases: AccountDatabases,
+    purpose: &'static str,
+    places: Arc<Mutex<HashMap<Uuid, Place<T>>>>,
+}
+
+/// Whoever opens or deletes the database has the lock for writing.
+type Place<T> = Arc<RwLock<Option<T>>>;
+
+impl<T> Clone for PerAccount<T> {
+    fn clone(&self) -> Self {
+        Self { databases: self.databases.clone(), purpose: self.purpose, places: self.places.clone() }
+    }
+}
+
+impl<T: Clone> PerAccount<T> {
+    /// Opens the one of this account, creating it on first use.
+    pub async fn open<E: From<sqlx::Error>>(
+        &self,
+        user: Uuid,
+        make: impl AsyncFnOnce(&AccountDatabase<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let place = self.place(user);
+        if let Some(opened) = &*place.read().await {
+            return Ok(opened.clone());
+        }
+        let mut place = place.write().await;
+        if place.is_none() {
+            *place = Some(self.databases.open(self.purpose, user, make).await?);
+        }
+        Ok(place.clone().expect("it was opened just now"))
+    }
+
+    /// The same for whoever only wants to look: `None` if this account has never used it.
+    pub async fn open_if_there<E: From<sqlx::Error>>(
+        &self,
+        user: Uuid,
+        make: impl AsyncFnOnce(&AccountDatabase<'_>) -> Result<T, E>,
+    ) -> Result<Option<T>, E> {
+        let place = self.place(user);
+        if let Some(opened) = &*place.read().await {
+            return Ok(Some(opened.clone()));
+        }
+        let mut place = place.write().await;
+        if place.is_none() && self.databases.exists(self.purpose, user).await? {
+            *place = Some(self.databases.open(self.purpose, user, make).await?);
+        }
+        Ok(place.clone())
+    }
+
+    /// Only if somebody has used it since the hub started. Otherwise it cannot have changed.
+    pub fn if_open(&self, user: Uuid) -> Option<T> {
+        self.place(user).try_read().ok()?.clone()
+    }
+
+    /// Whether this account has ever used it.
+    pub async fn is_there(&self, user: Uuid) -> sqlx::Result<bool> {
+        let place = self.place(user);
+        let place = place.read().await;
+        Ok(place.is_some() || self.databases.exists(self.purpose, user).await?)
+    }
+
+    /// Deletes everything that this account has in it, copies included. This cannot be undone.
+    pub async fn remove(&self, user: Uuid) -> sqlx::Result<()> {
+        let place = self.place(user);
+        let mut place = place.write().await;
+        *place = None;
+        self.databases.remove(self.purpose, user).await
+    }
+
+    /// The ones that were used since the hub started. The others cannot have changed.
+    pub fn opened(&self) -> Vec<T> {
+        let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        places.values().filter_map(|place| place.try_read().ok()?.clone()).collect()
+    }
+
+    fn place(&self, user: Uuid) -> Place<T> {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner).entry(user).or_default().clone()
     }
 }
 

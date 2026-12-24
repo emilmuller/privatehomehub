@@ -503,7 +503,7 @@ fn weekend(turn: usize) -> Say {
                     "query",
                     json!({ "database": "home", "sql": "select e.name, p.birthday from people p join entities e using (id)" }),
                 ),
-                ("recall", json!({ "query": "things the family likes to do at the weekend" })),
+                ("search", json!({ "query": "things the family likes to do at the weekend" })),
             ],
             ..Say::default()
         },

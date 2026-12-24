@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Another one when what is written, or how, has changed. Older shelves are made again.
-const FORMAT: &str = "2";
+const FORMAT: &str = "3";
 
 /// What tantivy takes at least while it writes.
 const MEMORY_TO_WRITE: usize = 15_000_000;

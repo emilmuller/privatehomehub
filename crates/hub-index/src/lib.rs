@@ -28,14 +28,14 @@ use std::{
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::search::{Find, Finds, Found};
 use hub_search::{Hit, Model, Question, Shelf, search};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use uuid::Uuid;
 
 pub use home::HomeSource;
 pub use hub_search::{Key, Part, Thing};
 pub use reader::Reader;
 pub use routes::router;
-pub use source::{Audience, OPEN, Source, version_of};
+pub use source::{Audience, OPEN, Source, version_from, version_of};
 
 use source::PRIVATE;
 use work::Pending;
@@ -58,6 +58,8 @@ struct Inner {
     pending: Mutex<HashMap<Audience, Pending>>,
     /// Something has changed.
     news: Notify,
+    /// Who waits until the news from before has come in.
+    marks: Mutex<HashMap<Uuid, oneshot::Sender<()>>>,
     /// The model has something to read.
     unread: Notify,
 }
@@ -81,6 +83,7 @@ impl Index {
             places: Mutex::default(),
             pending: Mutex::default(),
             news: Notify::new(),
+            marks: Mutex::default(),
             unread: Notify::new(),
         }))
     }
@@ -291,6 +294,7 @@ fn found(hit: Hit) -> Found {
         at: hit.at,
         page: hit.part.page,
         part: hit.part.name,
+        part_id: hit.part.id,
         text: hit.part.text,
         marks: hit.marks.into_iter().map(|mark| (mark.start as u32, mark.end as u32)).collect(),
         private: hit.labels.iter().any(|label| label == PRIVATE),

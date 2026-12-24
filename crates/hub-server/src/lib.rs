@@ -478,7 +478,7 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
 async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
     let mut readers = Vec::new();
     for (user, person) in databases.vault.owners().await? {
-        if databases.accounts.exists("private", user).await? {
+        if databases.private_homes.is_there(user).await? {
             readers.push(Reader { user, person });
         }
     }

@@ -11,59 +11,8 @@ use super::{
 };
 use crate::{
     books::{Body, text_of},
-    clock, search,
+    clock,
 };
-
-#[derive(Deserialize, JsonSchema)]
-pub struct SearchInput {
-    /// What it was about, in a few words.
-    query: String,
-}
-
-pub struct SearchConversations;
-
-impl Job for SearchConversations {
-    type Input = SearchInput;
-    const NAME: &'static str = "search_conversations";
-    const ABOUT: &'static str = "Searches everything the person and you ever said to each other, in all \
-        conversations and also in what was summarised away in this one.";
-
-    fn title(input: &Self::Input) -> String {
-        format!("Looking for “{}” in earlier conversations", input.query)
-    }
-
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let here = work.talk.shown.id;
-        // What the AI still has in front of it does not have to be found.
-        let was_shortened: bool =
-            sqlx::query_scalar("select exists (select from entries where conversation_id = $1 and kind = 'summary')")
-                .bind(here)
-                .fetch_one(&work.account.books.pool)
-                .await?;
-        let except = (!was_shortened).then_some(here);
-        let found = search::conversations(&work.account, &input.query, except, 12).await?;
-        if found.is_empty() {
-            return Ok("Nothing found.".into());
-        }
-        let zone = clock::zone(&work.account.books.time_zone().await?);
-        let results = found.iter().map(|found| {
-            let at = clock::written(found.created_at, &zone);
-            format!(
-                "conversation {} “{}”, {at}, entry {}:\n{}",
-                found.conversation, found.title, found.entry, found.text
-            )
-        });
-        let elsewhere = found.iter().any(|found| found.conversation != here);
-        let mut text = results.collect::<Vec<_>>().join("\n\n");
-        if elsewhere {
-            text.push_str(
-                "\n\n[If you said there that you would remember something and you do not know it any more, it was \
-                 removed since. That may have been the person, so do not remember it again by yourself.]",
-            );
-        }
-        Ok(Output { text, private: elsewhere })
-    }
-}
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadInput {

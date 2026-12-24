@@ -101,6 +101,9 @@ pub struct Part {
     /// Which page it is, counted from 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
+    /// For whoever opens it at this part, such as the id of a comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     pub text: String,
 }
 

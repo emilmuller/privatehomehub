@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::{
     Agents, Inner,
     books::{Body, Books},
+    finds::CONVERSATIONS,
     show, tools,
 };
 
@@ -95,7 +96,7 @@ impl Post {
                 account.emit(AiEvent::Entry { conversation: talk.id, entry });
             }
         }
-        account.index_soon();
+        account.changed(CONVERSATIONS, talk.id);
         account.point_to(talk.id, &title, &tools::first_words(text, 240), true).await?;
         Ok(())
     }
