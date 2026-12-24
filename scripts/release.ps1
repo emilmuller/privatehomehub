@@ -37,10 +37,10 @@ try {
         $files = gh release view $tag --repo $repository --json assets --jq '.assets[].name'
         if ($files -notcontains 'release.json') { throw "Version $Version is not signed yet." }
         Invoke-Program 'gh' @('release', 'edit', $tag, '--repo', $repository, '--draft=false', '--latest')
-        Write-Host "Version $Version is out."
+        Write-Host "Version $Version was published."
         return
     }
-    if (-not $Key) { throw 'Say where your release key is, with -Key.' }
+    if (-not $Key) { throw 'Specify your release key with -Key.' }
 
     $folder = Join-Path 'target' "release-$Version"
     if (Test-Path $folder) { Remove-Item $folder -Recurse }
@@ -57,6 +57,6 @@ try {
     Copy-Item 'scripts\install.sh' $folder
     Invoke-Program 'gh' @('release', 'upload', $tag, (Join-Path $folder 'release.json'),
         (Join-Path $folder 'install.sh'), '--repo', $repository, '--clobber')
-    Write-Host "Version $Version is signed. Nobody sees it before you run this again with -Publish."
+    Write-Host "Version $Version is signed. To publish it, run this again with -Publish."
 }
 finally { Pop-Location }

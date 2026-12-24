@@ -243,6 +243,7 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
+| `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
 ### Adding a feature
 
@@ -489,7 +490,7 @@ What is written in documents, scans and photos is read once in the background (`
 
 ## The files as a folder of the computer
 
-With **Settings**, then **Files on this computer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
+With **Settings**, then **Files in Explorer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
 
 - `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
 - `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.
@@ -681,7 +682,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
-- A shared and a private screen with the same name are one place in the app, with a switch between “Everybody” and “Only you”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
+- A shared and a private screen with the same name are one place in the app, with a switch between “Everyone” and “Only me”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
 - Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and the family and the AI change them like any other. As long as nobody did, a newer hub brings its newer version. A packing list takes its dates and its place from the trip in the calendar, if it is there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
@@ -824,13 +825,13 @@ A connection carries files and calls, and they need opposite things. QUIC holds 
 
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
-## Away from home
+## Remote access
 
 An app looks for its hub in three ways, and takes the first where it answers: at the addresses it knows, around it on the network a moment later, and after 400 ms through the internet (`hub-client/src/road.rs`). When it went the long way it keeps looking for the short one, and it looks at once whenever the device comes to another network or wakes up. Everything else in the app does not notice.
 
 **The way** is that of other homes: both ends go out, meet at a relay, and look for a direct way through their routers. `hub-away` turns it into an address on the device itself, `127.0.0.1` with some port. What the app sends there is exactly what it sends at home, with the same TLS, the same proof of who the hub is and the same signed requests inside. So nothing about security depends on this part, and a relay sees which addresses talk to each other, when, and how much.
 
-**The door** is only there while the owner wants it (`Away from home` under **Your home**, off until then), and few get to it:
+**The door** is only there while the owner wants it (**Remote access** under **Your home**, off until then), and few get to it:
 
 - Devices that somebody signed in on. The network layer knows a device by an Ed25519 key, which follows from the key it signs requests with, so the device has nothing more to keep. The hub learns the public half when somebody signs in. A device that is signed out from another one is turned away, and so are all devices of somebody who chose a new password with a link. Whoever signed out on the device itself can sign in there again from anywhere.
 - People with an invitation, for as long as that is good. Their key follows from the secret in the link.

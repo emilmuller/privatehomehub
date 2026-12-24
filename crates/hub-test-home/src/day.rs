@@ -77,7 +77,7 @@ mod tests {
         );
         let facts =
             "Thursday, 7 January. That is today.\nTheir child Leo, without them: [1] 16:30 to 17:45: Football\n";
-        assert_eq!(line(facts), "Nothing today is for you alone. Only think of Leo: [Football](1) at 16:30.");
+        assert_eq!(line(facts), "Nothing planned for you today. Leo has [Football](1) at 16:30.");
         assert_eq!(natures("1 football with leo\n2 lunch\n3 leo's class trip"), "1 O\n2 -\n3 H\n");
     }
 }

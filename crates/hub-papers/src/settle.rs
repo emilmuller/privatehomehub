@@ -150,7 +150,7 @@ mod tests {
         let day = Day { day: Some(14), month: Some(1), weekday: Some(form::Weekday::Monday), ..Day::default() };
         let settled = settle(&day, LETTER).unwrap();
         assert_eq!(settled.date, date(2027, 1, 14));
-        assert_eq!(settled.doubt.unwrap(), "It says Monday, but 14 January 2027 is a Thursday");
+        assert_eq!(settled.doubt.unwrap(), "The document says Monday, but 14 January 2027 is a Thursday");
     }
 
     #[test]

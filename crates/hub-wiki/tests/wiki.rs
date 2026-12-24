@@ -309,7 +309,7 @@ async fn people_have_the_last_word() {
     let saved = wiki.save(&emil(), &by_hand("The house", text)).await.unwrap().page;
     assert_eq!((saved.version, saved.lines.len(), saved.lines[1].by.as_deref()), (1, 5, Some("Emil")));
     assert_eq!(saved.sources.len(), 1, "one change is one source");
-    refused(wiki.save(&anna(), &by_hand("the HOUSE", "Another one")).await, "There is a page");
+    refused(wiki.save(&anna(), &by_hand("the HOUSE", "Another one")).await, "already exists");
 
     // The keeper adds to it, and leaves what people wrote alone.
     let id = saved.card.id;

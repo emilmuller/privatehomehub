@@ -90,7 +90,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         name: "list_files".into(),
         input: json!({}),
     };
-    assert!(other.perform(call).await.unwrap_err().contains("not chosen"));
+    assert!(other.perform(call).await.unwrap_err().contains("hasn't selected this folder"));
 
     here.put("notes/a.md", "one\n");
     let secret = here.place.path().join("secret.txt");
@@ -307,7 +307,7 @@ async fn commands_end_with_everything_they_started() {
     };
     let slow = here.does("run_command", json!({ "command": slow, "seconds": 1 })).await.unwrap();
     assert!(slow.starts_with("started") && slow.contains("in the background as command 3"), "{slow}");
-    assert!(here.does("stop_command", json!({ "number": 3 })).await.unwrap().contains("stopped"));
+    assert!(here.does("stop_command", json!({ "number": 3 })).await.unwrap().contains("Stopped"));
     // Whoever stops waiting stops it as well.
     let command = if cfg!(windows) { "Start-Sleep 4; Set-Content late x" } else { "sleep 2; touch late" };
     let waiting = here.does("run_command", json!({ "command": command }));
@@ -385,7 +385,7 @@ async fn it_sees_what_it_makes() {
         "{}",
         seen.output
     );
-    assert!(seen.output.contains("wanted something from api.example.com"), "{}", seen.output);
+    assert!(seen.output.contains("tried to load something from api.example.com"), "{}", seen.output);
     assert_eq!(seen.pictures.len(), 1);
     // Its number is the only one.
     let seen = here.step("", "use_page", json!({ "steps": [{ "click": 1 }, { "click": 1 }] })).await.unwrap();
@@ -399,6 +399,6 @@ async fn it_sees_what_it_makes() {
     assert!(here.step("", "use_page", json!({ "open": "../secret.html" })).await.is_err());
     assert!(here.step("", "use_page", json!({ "open": "missing.html" })).await.is_err());
     let nobody = here.step("", "use_page", json!({ "open": "localhost:47999" })).await.unwrap();
-    assert!(nobody.output.contains("Nothing answers at localhost:47999"), "{}", nobody.output);
+    assert!(nobody.output.contains("Connection refused by localhost:47999"), "{}", nobody.output);
     here.tools.pages.stop().await;
 }

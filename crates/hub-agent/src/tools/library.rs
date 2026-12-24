@@ -49,10 +49,6 @@ fn lines(files: &[File], zone: &TimeZone) -> String {
     files.iter().map(|file| format!("- {}\n", about(file, zone))).collect()
 }
 
-fn were(count: usize) -> &'static str {
-    if count == 1 { "was" } else { "were" }
-}
-
 /// "1 photo" or "3 photos".
 fn many(count: usize, one: &str) -> String {
     format!("{count} {one}{}", if count == 1 { "" } else { "s" })

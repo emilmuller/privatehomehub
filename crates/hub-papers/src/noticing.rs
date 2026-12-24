@@ -175,6 +175,6 @@ mod tests {
         letters.push(letter(9, Some("2026-12-25"), None));
         let found = notices(&letters, &asked());
         let titles: Vec<&str> = found.iter().map(|notice| notice.title.as_str()).collect();
-        assert_eq!(titles, ["Letter 9", "4 letters wait for you"]);
+        assert_eq!(titles, ["Letter 9", "4 documents to review"]);
     }
 }

@@ -20,7 +20,7 @@ function view(state) {
 }
 const actions = {
     add({ name }) {
-        if (sql`select 1 from shopping where not bought and lower(name) = lower(${name})`.length) throw new Error("That is on the list already");
+        if (sql`select 1 from shopping where not bought and lower(name) = lower(${name})`.length) throw new Error("This is already on the list");
         sql`insert into shopping (name) values (${name})`;
     },
     rename({ id, name }) { sql`update shopping set name = ${name} where id = ${id}`; },
@@ -34,7 +34,7 @@ function glance() {
 ```
 
 - `view(state)` returns what is to be seen. It can only read. Return an array; `null` and `false` in it are left out, and plain text is fine.
-- `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("That is on the list already")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that someone was told. Never return one that says it worked.
+- `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("This is already on the list")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that someone was told. Never return one that says it worked.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
 - `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. Return only what is between the two days, both included.
 - `notices()` is optional, for what `me` should do something about: something is late, nobody has taken it on, a warranty ends soon. It appears in the overview of their day among what the rest of the hub noticed, so return only what really needs them and never what is merely new or going well. Usually that is nothing. Return objects with an `id` that stays the same while it is about the same, a `kind` such as "late", `title` and `text` in a few words, `weight` ("note" for most, such as a chore that is late, "matters" when something goes wrong if nobody does anything, "urgent" when that is today), and `day`, `time` and `person` if they apply. Up to two `buttons` take care of it with one press: `button("Done", act("tick", { id, done: true }), { undo: act("tick", { id, done: false }) })`. Say many of the same as one.

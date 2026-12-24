@@ -6,35 +6,35 @@
 const plugin = {
     name: 'Home Assistant',
     icon: 'home-assistant',
-    about: 'Lamps, heating, locks, sensors and everything else that your Home Assistant knows.',
+    about: 'Control the lights, heating, locks, sensors and other devices from Home Assistant.',
     settings: [
         field('address', 'Address', {
             kind: 'address',
             placeholder: 'homeassistant.local:8123',
-            hint: 'What you open in the browser to see your Home Assistant.',
+            hint: 'The address you use to open Home Assistant in a browser.',
         }),
-        field('username', 'Username', { optional: true, once: true, hint: 'The one you use in Home Assistant.' }),
+        field('username', 'Username', { optional: true, once: true, hint: 'Your Home Assistant username.' }),
         field('password', 'Password', { kind: 'secret', optional: true, once: true }),
-        field('code', 'Code', { optional: true, once: true, more: true, hint: 'From your authenticator app.' }),
-        field('token', 'Access token instead', {
+        field('code', 'Two-factor code', { optional: true, once: true, more: true, hint: 'From your authenticator app.' }),
+        field('token', 'Access token', {
             kind: 'secret',
             optional: true,
             more: true,
-            hint: 'Made in Home Assistant under your profile, Security. Then no username and password are needed.',
+            hint: 'Use this instead of a username and password. Create one in Home Assistant under Profile > Security.',
         }),
     ],
     actions: {
         history: {
-            about: 'How a device was over the last hours. entity is the key of the device in house_devices.',
+            about: 'The history of a device over the last hours. entity is the key of the device in house_devices.',
             input: '{ entity: string, hours?: number }',
         },
         states: {
-            about: 'What Home Assistant knows right now, also about things that are not devices in the hub, such as its '
+            about: 'The current states in Home Assistant, also of entities that are no devices in the hub, such as its '
                 + 'weather, calendars and updates. Without entity and domain, it only counts them.',
             input: '{ entity?: string, domain?: string }',
         },
         call: {
-            about: 'Runs any action (service) of Home Assistant. Only for what use_devices cannot do.',
+            about: 'Runs any action (service) of Home Assistant. Only if use_devices has no way to do it.',
             input: '{ domain: string, service: string, data?: object }',
             changes: true,
             careful: true,
@@ -46,13 +46,13 @@ const plugin = {
 
 function sign_in() {
     if (settings.username) sign_in_as_person();
-    else if (!settings.token) ask_for('username', 'Enter the username that you use in Home Assistant');
+    else if (!settings.token) ask_for('username', 'Enter your Home Assistant username');
     const answer = ask('GET', '/api/config');
     if (answer.status === 401) {
-        if (settings.username) throw new OutsideError('Home Assistant does not accept the sign-in');
-        ask_for('username', 'Home Assistant does not accept this any more. Sign in again');
+        if (settings.username) throw new OutsideError('Home Assistant rejected the access token');
+        ask_for('username', 'Your Home Assistant sign-in has expired. Sign in again');
     }
-    if (!answer.ok) throw new OutsideError('This is not a Home Assistant, or it is still starting');
+    if (!answer.ok) throw new OutsideError('No Home Assistant found at this address, or it is still starting');
     return answer.json().location_name || 'Home Assistant';
 }
 
@@ -60,15 +60,15 @@ function sign_in_as_person() {
     const client_id = `${settings.address}/`;
     const step = (path, value) => {
         const answer = request(`/auth/login_flow${path}`, { method: 'POST', json: { client_id, ...value } });
-        if (answer.status === 429) throw new OutsideError('There were too many tries. Wait for a while');
-        if (answer.status === 403) throw new OutsideError('Home Assistant does not let the hub in. It may be banned there');
-        if (!answer.ok) throw new OutsideError('There is no Home Assistant at this address');
+        if (answer.status === 429) throw new OutsideError('Too many attempts. Try again later');
+        if (answer.status === 403) throw new OutsideError('Home Assistant blocked the hub. Check its list of banned IP addresses');
+        if (!answer.ok) throw new OutsideError('No Home Assistant found at this address');
         return answer.json();
     };
     let flow = step('', { handler: ['homeassistant', null], redirect_uri: `${settings.address}/?auth_callback=1` });
-    if (!flow.flow_id) ask_for('token', 'This Home Assistant has no sign-in with a password. Enter an access token');
+    if (!flow.flow_id) ask_for('token', 'Password sign-in is turned off in this Home Assistant. Enter an access token');
     flow = step(`/${flow.flow_id}`, { username: settings.username, password: settings.password ?? '' });
-    if (flow.errors?.base === 'invalid_auth') throw new OutsideError('The username or the password is wrong');
+    if (flow.errors?.base === 'invalid_auth') throw new OutsideError('Wrong username or password');
     if (flow.type === 'form' && flow.step_id === 'select_mfa_module') {
         const options = flow.data_schema?.find(it => it.name === 'multi_factor_auth_module')?.options ?? [];
         const names = options.map(it => Array.isArray(it) ? it[0] : it);
@@ -77,9 +77,9 @@ function sign_in_as_person() {
     if (flow.type === 'form') {
         if (!settings.code) ask_for('code', 'Enter the code from your authenticator app');
         flow = step(`/${flow.flow_id}`, { code: String(settings.code).replace(/\s/g, '') });
-        if (flow.type === 'form') ask_for('code', 'This code is not right. Enter the newest one');
+        if (flow.type === 'form') ask_for('code', 'Wrong code. Enter the latest one');
     }
-    if (flow.type !== 'create_entry') throw new OutsideError('Home Assistant does not let you in');
+    if (flow.type !== 'create_entry') throw new OutsideError('Home Assistant rejected the sign-in');
 
     const form = { grant_type: 'authorization_code', code: flow.result, client_id };
     const { access_token } = post('/auth/token', undefined, { form });
@@ -99,12 +99,12 @@ const ask = (method, path, json) =>
 /// The answer, or what Home Assistant says is wrong.
 function answered(answer) {
     if (answer.ok) return answer.json();
-    if (answer.status === 401) throw new OutsideError('Home Assistant does not accept the sign-in any more. Sign in again');
+    if (answer.status === 401) throw new OutsideError('Your Home Assistant sign-in has expired. Sign in again');
     let words;
     try {
         words = answer.json().message;
     } catch {}
-    throw new OutsideError(words ? `Home Assistant says: ${words}` : 'Home Assistant could not do that');
+    throw new OutsideError(words ? `Home Assistant: ${words}` : 'Home Assistant returned an error');
 }
 
 function open_line() {
@@ -113,10 +113,10 @@ function open_line() {
     let last = 0;
     const next = seconds => waiting.shift() ?? line.receive(seconds);
 
-    if (line.receive(20)?.type !== 'auth_required') throw new OutsideError('This is not a Home Assistant');
+    if (line.receive(20)?.type !== 'auth_required') throw new OutsideError('No Home Assistant found at this address');
     line.send({ type: 'auth', access_token: settings.token });
     if (line.receive(20)?.type !== 'auth_ok') {
-        throw new OutsideError('Home Assistant does not accept the sign-in any more. Sign in again');
+        throw new OutsideError('Your Home Assistant sign-in has expired. Sign in again');
     }
     return {
         next,
@@ -126,10 +126,10 @@ function open_line() {
             line.send({ id, ...message });
             for (;;) {
                 const said = line.receive(30);
-                if (said === null) throw new OutsideError('Home Assistant does not answer');
+                if (said === null) throw new OutsideError("Home Assistant isn't responding");
                 if (said.id === id && said.type === 'result') {
                     if (said.success) return said.result;
-                    throw new OutsideError(`Home Assistant says: ${said.error?.message ?? 'no'}`);
+                    throw new OutsideError(`Home Assistant: ${said.error?.message ?? 'unknown error'}`);
                 }
                 waiting.push(said);
             }
@@ -520,7 +520,7 @@ function control({ key }, command, to) {
     const [domain] = key.split('.');
     const plain = { on: () => ['turn_on'], off: () => ['turn_off'] };
     const does = DOES[domain]?.[command] ?? plain[command];
-    if (!does) throw new Error('Home Assistant cannot do that with this device');
+    if (!does) throw new Error("This device doesn't support this action");
     const [service, data = {}] = does(to);
     answered(ask('POST', `/api/services/${domain}/${service}`, { entity_id: key, ...data }));
 }
@@ -547,7 +547,7 @@ const actions = {
     },
     call({ domain, service, data = {} }) {
         const name = /^[a-z0-9_]+$/;
-        if (!name.test(domain) || !name.test(service)) throw new Error('There is no such action');
+        if (!name.test(domain) || !name.test(service)) throw new Error('No such action');
         return answered(ask('POST', `/api/services/${domain}/${service}`, data)).map(it => [it.entity_id, it.state]);
     },
 };

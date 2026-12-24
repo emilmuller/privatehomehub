@@ -1754,7 +1754,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     assert_eq!(anna.glances().await.unwrap()[&id].big, "1 to buy");
     assert_eq!(refusal(anna.screen(id, &doing("nothing", json!({}))).await.unwrap_err()), ProblemCode::BadRequest);
     let no = anna.screen(id, &doing("add", json!({ "name": "Bread" }))).await.unwrap_err();
-    assert!(matches!(&no, Error::Refused(problem) if problem.title == "That is on the list already"), "{no:?}");
+    assert!(matches!(&no, Error::Refused(problem) if problem.title == "This is already on the list"), "{no:?}");
 
     // A private one can look at what the family shares, and nobody else has it.
     let chat = new_chat(&emil.ai()).await;

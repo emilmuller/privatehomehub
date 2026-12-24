@@ -219,7 +219,7 @@ async fn staying_connected_to_immich() {
         other => panic!("{other:?}"),
     };
     assert!(refused(emil.add_source(&new(address, "wrong")).await).contains("key"));
-    assert!(refused(emil.add_source(&new("127.0.0.1:1", KEY)).await).contains("does not answer"));
+    assert!(refused(emil.add_source(&new("127.0.0.1:1", KEY)).await).contains("isn't responding"));
     let source = emil.add_source(&new(format!("http://{address}/photos"), KEY)).await.unwrap();
     assert_eq!((source.address, source.account.as_str()), (format!("http://{address}"), "emil@example.com"));
     let id = source.id;

@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hub_wording::{Place, slips};
+use hub_wording::{Language, Place, slips};
 
 /// They name what must not be written, or belong to what a family of our tests says.
 const EXCEPT: [&str; 5] =
@@ -25,9 +25,12 @@ fn nothing_sounds_like_an_ai() {
             continue;
         }
         let owner = name.split('/').next().unwrap_or_default();
-        let is_app = owner.ends_with("-ui") || ["hub-ui", "hub-app", "hub-desktop", "hub-setup"].contains(&owner);
+        let language = if name.ends_with(".js") { Language::Script } else { Language::Rust };
+        let is_app = owner.ends_with("-ui")
+            || ["hub-ui", "hub-app", "hub-desktop", "hub-setup"].contains(&owner)
+            || language == Language::Script && ["hub-screens", "hub-plugins"].contains(&owner);
         let source = fs::read_to_string(&file).expect("a readable source file");
-        for slip in slips(&source, if is_app { Place::App } else { Place::Hub }) {
+        for slip in slips(&source, language, if is_app { Place::App } else { Place::Hub }) {
             if !RIGHT.iter().any(|right| slip.found.contains(right)) {
                 let _ =
                     writeln!(report, "crates/{name}:{}\n    “{}”\n    Write {}.", slip.line, slip.found, slip.instead);
@@ -47,7 +50,7 @@ fn sources(folder: &Path) -> Vec<PathBuf> {
             let path = entry.path();
             if path.is_dir() {
                 open.push(path);
-            } else if path.extension().is_some_and(|end| end == "rs") && !path.ends_with("tests.rs") {
+            } else if path.extension().is_some_and(|end| end == "rs" || end == "js") && !path.ends_with("tests.rs") {
                 found.push(path);
             }
         }

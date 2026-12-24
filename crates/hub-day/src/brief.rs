@@ -176,8 +176,8 @@ impl Facts {
             ([], None) => {
                 let more = if self.over > 0 { " more" } else { "" };
                 // Somebody else can still have to be somewhere.
-                let whom = if self.theirs.is_empty() { "" } else { "you " };
-                words.sentence(&format!("Nothing{more} planned for {whom}{day}."));
+                let whom = if self.theirs.is_empty() { "" } else { "for you " };
+                words.sentence(&format!("Nothing{more} planned {whom}{day}."));
             }
             ([only], _) if only.is_on => {
                 words.sentence("").link(only).say(&format!(" until {}, then nothing else.", only.until));

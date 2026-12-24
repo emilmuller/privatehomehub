@@ -140,7 +140,7 @@
                 case 'LI': say('- '); break;
                 case 'TD': case 'TH': for (const child of children(node)) walk(child, depth + 1); say(' | '); return;
             }
-            if (node.tagName === 'DIALOG' || node.getAttribute('aria-modal') === 'true') { end(); say('A window on top of the page:'); end(); }
+            if (node.tagName === 'DIALOG' || node.getAttribute('aria-modal') === 'true') { end(); say('Dialog:'); end(); }
             const before = lines.length;
             if (node.tagName === 'TR') {
                 // A row is one line, whatever its cells look like.
@@ -158,7 +158,7 @@
 
     const find = n => {
         const element = things[n - 1]?.deref();
-        if (!element?.isConnected) throw new Error(`Number ${n} is not on the page any more. Look at the page again`);
+        if (!element?.isConnected) throw new Error(`Number ${n} is no longer on the page. Look at the page again`);
         return element;
     };
 
@@ -217,7 +217,7 @@
             let spot = place(element);
             if (spot.width < 1 || spot.height < 1) {
                 const seen = [...element.labels ?? [], ...element.children].find(e => e.getBoundingClientRect().width > 1);
-                if (!seen) throw new Error(`Number ${n} cannot be seen`);
+                if (!seen) throw new Error(`Number ${n} is not visible`);
                 spot = place(seen);
             }
             if (element.ownerDocument === document) {
@@ -226,7 +226,7 @@
                 if (top && !its.some(e => inside(top, e) || inside(e, top))) {
                     let cover = top;
                     while (cover && !kind(cover) && !cover.innerText?.trim()) cover = cover.parentElement;
-                    throw new Error(`Something lies on top of number ${n}: ${short(clean(cover?.innerText) || cover?.tagName || '')}`);
+                    throw new Error(`Number ${n} is covered by: ${short(clean(cover?.innerText) || cover?.tagName || '')}`);
                 }
             }
             return spot;
@@ -238,9 +238,9 @@
             const element = find(n);
             const what = kind_of_field(element);
             if (what === 'secret' && !may_be_secret) {
-                throw new Error('Passwords, codes and card numbers are only for the person. Ask them to do this part themselves');
+                throw new Error('Passwords, codes and card numbers must be entered by the person. Ask them to do this step');
             }
-            if (what === 'file') throw new Error('Files cannot be handed to a website');
+            if (what === 'file') throw new Error("Files can't be uploaded to websites");
             element.scrollIntoView({ block: 'center', behavior: 'instant' });
             element.focus();
             const example = {
@@ -251,7 +251,7 @@
                 // The way of the browser itself, because some pages put their own in front of it.
                 Object.getOwnPropertyDescriptor(element.ownerDocument.defaultView.HTMLInputElement.prototype, 'value').set.call(element, text);
                 const same = element.type === 'range' ? Number(element.value) === Number(text) : element.value.toLowerCase() === text.toLowerCase();
-                if (!same) throw new Error(`Number ${n} does not take “${short(text)}”. Write it like ${example}`);
+                if (!same) throw new Error(`Number ${n} rejected “${short(text)}”. Use the format ${example}`);
                 element.dispatchEvent(new Event('input', { bubbles: true }));
                 element.dispatchEvent(new Event('change', { bubbles: true }));
                 return false;
@@ -263,12 +263,12 @@
 
         choose(n, option) {
             const element = find(n);
-            if (element.tagName !== 'SELECT') throw new Error(`Number ${n} is not a choice. Click it instead`);
+            if (element.tagName !== 'SELECT') throw new Error(`Number ${n} is not a dropdown. Click it instead`);
             const wanted = clean(option).toLowerCase();
             const all = [...element.options];
             const found = all.find(o => clean(o.label).toLowerCase() === wanted || o.value.toLowerCase() === wanted)
                 ?? all.find(o => clean(o.label).toLowerCase().includes(wanted));
-            if (!found) throw new Error(`There is no “${option}”. There is: ${short(all.map(o => clean(o.label)).join(' | '), 1500)}`);
+            if (!found) throw new Error(`No option “${option}”. Options: ${short(all.map(o => clean(o.label)).join(' | '), 1500)}`);
             element.focus();
             if (element.multiple) found.selected = true; else element.value = found.value;
             element.dispatchEvent(new Event('input', { bubbles: true }));

@@ -44,7 +44,7 @@ impl Printed {
         match self.start.get(from..) {
             Some(start) if self.left_out == 0 => readable(&[start, end].concat()),
             Some(start) if !start.is_empty() => {
-                format!("{}\n[… {} bytes were dropped …]\n{}", readable(start), self.left_out, readable(end))
+                format!("{}\n[… {} bytes omitted …]\n{}", readable(start), self.left_out, readable(end))
             }
             _ => readable(end),
         }
@@ -169,7 +169,7 @@ mod tests {
         (0..20).for_each(|_| printed.add(&block));
         assert_eq!(printed.count(), 20 * 1024 * 1024);
         assert!(printed.end.len() <= 2 * END);
-        assert!(printed.text(0).contains("were not kept"));
+        assert!(printed.text(0).contains("bytes omitted"));
         assert_eq!(printed.text(printed.count() - 3), "xxx");
     }
 }

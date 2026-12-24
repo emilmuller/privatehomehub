@@ -170,7 +170,7 @@ async fn invitations_and_chores_take_one_press() {
     act("change", json!({ "id": id, "name": "Take out the bins", "due": yesterday })).await;
     let late = day(&anna).await;
     let bins = find(&late, "late").expect("it is late");
-    assert_eq!((bins.title.as_str(), bins.text.as_str()), ("Take out the bins", "It was for yesterday"));
+    assert_eq!((bins.title.as_str(), bins.text.as_str()), ("Take out the bins", "Was due yesterday"));
     let taken = anna.press_notice(&touch(bins, "I'll do it")).await.unwrap();
     assert!(find(&day(&emil).await, "late").is_none(), "Anna does it, so it is off Emil's mind");
     anna.take_back_press(&TakeBack { id: bins.id.clone(), with: taken.back.unwrap() }).await.unwrap();

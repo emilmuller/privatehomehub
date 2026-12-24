@@ -15,6 +15,14 @@ pub enum Place {
     Hub,
 }
 
+/// What a text is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    Rust,
+    /// JavaScript, which screens and plugins are made of.
+    Script,
+}
+
 struct Rule {
     /// What gives it away.
     finds: Regex,
@@ -86,9 +94,9 @@ pub struct Slip {
 }
 
 /// Everything in this source code that people or the AI read, and that is worded in a way that gives an AI away.
-pub fn slips(source: &str, place: Place) -> Vec<Slip> {
+pub fn slips(source: &str, language: Language, place: Place) -> Vec<Slip> {
     let mut found = Vec::new();
-    for text in texts(source) {
+    for text in texts(source, language) {
         let rules = RULES.iter().filter(|rule| place == Place::App || !rule.only_in_apps);
         for rule in rules {
             if let Some(slip) = rule.finds.find(&text.words) {
@@ -114,7 +122,7 @@ struct Text {
 
 /// The texts of a source file that begin like a label or a sentence. What begins with a small letter is a name, a piece
 /// of a log or a cause that is put behind something else. Tests and logs are for us.
-fn texts(source: &str) -> Vec<Text> {
+fn texts(source: &str, language: Language) -> Vec<Text> {
     let code = source.split("#[cfg(test)]\nmod tests {").next().unwrap_or_default();
     let mut found = Vec::new();
     let mut rest = code;
@@ -123,10 +131,13 @@ fn texts(source: &str) -> Vec<Text> {
     while let Some(first) = rest.chars().next() {
         let (length, literal) = if rest.starts_with("//") {
             (rest.find('\n').unwrap_or(rest.len()), None)
+        } else if language == Language::Script && ['"', '\'', '`'].contains(&first) {
+            let (length, text) = quoted(rest, first);
+            (length, Some(text))
         } else if let Some((length, text)) = raw(rest).filter(|_| !before.ends_with(|c: char| c.is_alphanumeric())) {
             (length, Some(text.to_owned()))
         } else if first == '"' {
-            let (length, text) = quoted(rest);
+            let (length, text) = quoted(rest, first);
             (length, Some(text))
         } else if first == '\'' {
             (character(rest), None)
@@ -173,12 +184,12 @@ fn raw(rest: &str) -> Option<(usize, &str)> {
 }
 
 /// The length of a text in quotes, and what it says when lines that go on are put together.
-fn quoted(rest: &str) -> (usize, String) {
+fn quoted(rest: &str, quote: char) -> (usize, String) {
     let mut words = String::new();
     let mut letters = rest.char_indices().skip(1).peekable();
     while let Some((at, letter)) = letters.next() {
         match letter {
-            '"' => return (at + 1, words),
+            letter if letter == quote => return (at + 1, words),
             '\\' => match letters.next() {
                 Some((_, '\n')) => while letters.next_if(|(_, letter)| letter.is_whitespace()).is_some() {},
                 Some((_, 'n')) => words.push('\n'),
@@ -211,7 +222,7 @@ mod tests {
     use super::*;
 
     fn found(source: &str) -> Vec<(usize, &'static str)> {
-        slips(source, Place::App).into_iter().map(|slip| (slip.line, slip.instead)).collect()
+        slips(source, Language::Rust, Place::App).into_iter().map(|slip| (slip.line, slip.instead)).collect()
     }
 
     #[test]
@@ -229,6 +240,13 @@ mod tests {
         assert!(found("tracing::warn!(%error, \"Nothing can be kept by itself\");").is_empty());
         assert!(found("Err(\"the hub cannot be reached\")").is_empty());
         assert!(found("fn a() {}\n#[cfg(test)]\nmod tests {\n assert_eq!(a(), \"Everybody is here\");\n}").is_empty());
-        assert!(slips("PROMPT = \"You do not know what somebody else wrote\"", Place::Hub).len() == 1);
+        assert!(slips("PROMPT = \"You do not know what somebody else wrote\"", Language::Rust, Place::Hub).len() == 1);
+    }
+
+    #[test]
+    fn it_reads_scripts() {
+        let script = "const plain = 'What it did'; // What it made\nempty(`Everybody has ${n}`, \"It's sealed\")";
+        let found: Vec<_> = slips(script, Language::Script, Place::App).into_iter().map(|slip| slip.line).collect();
+        assert_eq!(found, [1, 2, 2]);
     }
 }

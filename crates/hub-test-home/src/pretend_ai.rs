@@ -529,7 +529,7 @@ fn piece(thinking: &'static str, text: &'static str, title: &str, code: &str) ->
 
 /// Shows the room with everything in it, or switches it.
 fn film(is_order: bool, turn: usize) -> Say {
-    let orders = json!([{ "devices": ["Film evening"], "do": "run" }]);
+    let orders = json!([{ "devices": ["Movie night"], "do": "run" }]);
     match (is_order, turn) {
         (false, _) => piece("They can set it up themselves if I show them the room.", FILM, "Living room", FILM_CODE),
         (true, 0) => Say {
@@ -823,7 +823,7 @@ const FILM: &str = "I can dim the lamps and close the blinds, or you can set eve
 
 const FILM_CODE: &str = r#"[
     devices({ room: "Living room" }),
-    row(button("Film evening", ask("Turn on Film evening"), { primary: true, icon: "tv" })),
+    row(button("Movie night", ask("Turn on Movie night"), { primary: true, icon: "tv" })),
 ]"#;
 
 const ELECTRICITY: &str = "Heating went up when it got cold, as every year. You can save most on the car, because it charges \

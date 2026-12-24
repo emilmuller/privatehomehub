@@ -162,7 +162,7 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(
             (found[0].title.as_str(), found[0].text.as_str()),
-            ("Kari waits for your answer", "Asks whether Friday works")
+            ("Kari is waiting for your reply", "Asks whether Friday works")
         );
         assert!(found[0].private);
     }
@@ -173,6 +173,6 @@ mod tests {
         let found = notices(&lines, &["bob@bergs.example".to_owned()], &asked());
         assert_eq!(found.len(), 1);
         let said = (found[0].title.as_str(), found[0].text.as_str());
-        assert_eq!(said, ("4 mails wait for your answer", "From Kari, Bo, Tove"));
+        assert_eq!(said, ("4 emails need your reply", "From Kari, Bo, Tove"));
     }
 }

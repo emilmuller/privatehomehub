@@ -432,7 +432,7 @@ pub fn is_wanted(output: &str) -> bool {
     output == THEY_WANT_IT
 }
 
-/// What the AI has to know when somebody wants what it suggested.
+/// What the AI has to know when someone wants what it suggested.
 pub fn plan(path: &[Entry], input: &Value) -> String {
     let lead = path.iter().find_map(|entry| match &entry.body {
         Body::Notice { text, .. } => Some(text.as_str()),
@@ -440,7 +440,7 @@ pub fn plan(path: &[Entry], input: &Value) -> String {
     });
     let part = |name: &str| input[name].as_str().unwrap_or_default();
     format!(
-        "You looked into something by yourself: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
+        "You looked into something on your own: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
          when they say yes:\n{}\n\n{GO_ON}",
         lead.unwrap_or_default(),
         part("title"),

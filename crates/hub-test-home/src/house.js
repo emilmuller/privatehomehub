@@ -1,9 +1,9 @@
 // A house with nothing real in it. Every device does what it is told, and it gets warmer where the heating is on.
 
 const plugin = {
-    name: 'Pretend house',
+    name: 'Demo house',
     icon: 'smart-home',
-    about: 'Lamps, heating, locks and sensors that are only made up, to try things out.',
+    about: 'Simulated lights, heating, locks and sensors for testing.',
 };
 
 const lamp = (key, room, name, more) => ({
@@ -30,8 +30,8 @@ const scene = (key, name) => ({ key, name, kind: 'scene', can: ['run'] });
 
 const EVERYTHING = [
     scene('good-night', 'Good night'),
-    scene('film', 'Film evening'),
-    scene('away', 'Everybody is out'),
+    scene('film', 'Movie night'),
+    scene('away', 'Everyone is out'),
     { key: 'alarm', name: 'Alarm', kind: 'alarm', state: 'disarmed', is_on: false, can: ['mode', 'disarm'],
       careful: ['disarm'], details: { modes: ['armed_home', 'armed_away', 'armed_night'] } },
     sensor('power', null, 'Electricity', 'power', 1240, 'W'),

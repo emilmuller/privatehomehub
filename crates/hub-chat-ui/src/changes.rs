@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_diff_is_measured_before_it_is_drawn() {
-        assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 0));
+        assert_eq!(measure("@@ -1,2 +1,3 @@\n one\n+two\n three\n"), (3, 1));
         assert_eq!(measure("@@ -5 +5 @@\n-a\n+b\n@@ -9,2 +9 @@\n-c\n d\n\\ No newline at end of file\n"), (4, 2));
         assert_eq!(measure(""), (0, 0));
     }

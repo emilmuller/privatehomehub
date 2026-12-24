@@ -70,7 +70,7 @@ async fn each_trip_has_a_list() {
         values: serde_json::from_value(add("PASSPORTS", None)).unwrap(),
     };
     let again = anna.screen(screen, &Touch { act: Some(again), ..Touch::default() }).await.unwrap_err();
-    assert!(matches!(&again, Error::Refused(problem) if problem.title == "That is on the list already"), "{again:?}");
+    assert!(matches!(&again, Error::Refused(problem) if problem.title == "This is already on the list"), "{again:?}");
     act(&anna, screen, &lisbon, "tick", with(items(&seen)[1].check.as_ref())).await;
     let glance = &emil.glances().await.unwrap()[&screen];
     assert_eq!((glance.big.as_str(), glance.small.as_str()), ("2 to pack", "Lisbon"));
@@ -127,7 +127,7 @@ async fn each_trip_has_a_list() {
     let own = act(&anna, hers, &nothing, "begin", begin).await.state;
     act(&anna, hers, &own, "add", json!({ "list": own["list"], "name": "A present for Emil" })).await;
     assert_eq!(titles(&look(&anna, hers).await)[0], "Skiing");
-    assert!(items(&look(&emil, his).await).iter().all(|item| item.end.as_deref() == Some("Make a list")));
+    assert!(items(&look(&emil, his).await).iter().all(|item| item.end.as_deref() == Some("Create list")));
     assert!(emil.screen(hers, &Touch::default()).await.is_err(), "nobody else gets there");
     let seen = act(&emil, screen, &own, "add", add("Umbrella", None)).await;
     assert!(!format!("{seen:?}").contains("present"));
@@ -165,7 +165,7 @@ async fn it_says_what_is_left_to_pack_the_day_before() {
     let hers = leaving(&anna).await;
     let [lisbon] = &hers[..] else { panic!("{hers:?}") };
     assert_eq!((lisbon.title.as_str(), lisbon.weight), ("Lisbon is tomorrow", Weight::Matters));
-    assert_eq!(lisbon.text, "5 things are not packed yet: Passports, Sun cream, Chargers and 2 more");
+    assert_eq!(lisbon.text, "5 items are not packed: Passports, Sun cream, Chargers and 2 more");
     let press = lisbon.presses.iter().find(|press| press.label == "All packed").unwrap();
     let Does::Touch(with) = &press.does else { panic!("{press:?}") };
     let press = PressNotice { id: lisbon.id.clone(), with: Some(with.clone()) };
@@ -179,7 +179,7 @@ async fn it_says_what_is_left_to_pack_the_day_before() {
     trip(packing.mine.unwrap(), "Secret trip", 0, "Ring").await;
     let his = leaving(&emil).await;
     assert_eq!((his.len(), his[0].title.as_str(), his[0].weight), (1, "Secret trip is today", Weight::Urgent));
-    assert_eq!(his[0].text, "1 thing on your own list is not packed yet: Ring");
+    assert_eq!(his[0].text, "1 item on your private list is not packed: Ring");
     assert_eq!(leaving(&anna).await, hers);
 }
 
@@ -206,6 +206,6 @@ async fn a_newer_hub_brings_better_screens_unless_somebody_changed_them() {
         format!("{:?}", look(&emil, same[0].id).await.parts)
     };
     assert!(shows("Chores").await.contains("ours"));
-    assert!(shows("Packing").await.contains("Where are you off to?"));
+    assert!(shows("Packing").await.contains("No packing lists"));
     drop(hub);
 }
