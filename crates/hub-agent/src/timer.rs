@@ -55,6 +55,11 @@ struct Row {
     last_at: Option<SqlTimestamp>,
     failures: i32,
     problem: Option<String>,
+    /// These two are only looked up for the list.
+    #[sqlx(default)]
+    model: Option<String>,
+    #[sqlx(default)]
+    dollars: Option<f64>,
 }
 
 impl From<Row> for Schedule {
@@ -71,15 +76,25 @@ impl From<Row> for Schedule {
             next_at: row.next_at.map(|at| at.to_jiff()),
             last_at: row.last_at.map(|at| at.to_jiff()),
             problem: row.problem,
+            model: row.model,
+            dollars: row.dollars,
         }
     }
 }
 
 /// All schedules, and whether their text says something private.
 pub async fn list(account: &Account) -> sqlx::Result<Vec<(Schedule, bool)>> {
-    let rows: Vec<Row> = sqlx::query_as("select * from schedules order by next_at nulls last, id")
-        .fetch_all(&account.books.pool)
-        .await?;
+    let rows: Vec<Row> = sqlx::query_as(
+        "select s.*, own.model, own.dollars
+         from schedules s left join lateral (
+             select c.model, (select coalesce(sum((e.body->'made'->>'dollars')::float8), 0) from entries e
+                 where e.conversation_id = c.id and e.kind = 'ai' and e.created_at > now() - interval '30 days') as dollars
+             from conversations c where c.id = s.conversation_id and c.kind = 'task'
+         ) own on true
+         order by s.next_at nulls last, s.id",
+    )
+    .fetch_all(&account.books.pool)
+    .await?;
     Ok(rows.into_iter().map(|row| (row.private, row)).map(|(private, row)| (row.into(), private)).collect())
 }
 

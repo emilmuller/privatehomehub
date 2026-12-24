@@ -7,7 +7,7 @@ use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
 use hub_protocol::{
     Location,
-    ai::{Content, PageKind},
+    ai::{Content, ConversationKind, PageKind},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
@@ -16,7 +16,7 @@ use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    clock,
+    clock, initiative,
     pages::{self, CHARACTER, Row},
     standins::Candidate,
     tools,
@@ -241,6 +241,9 @@ pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
              be switched on with the app open.",
             computer.folder, computer.name, computer.platform
         ));
+    }
+    if talk.shown.kind == ConversationKind::Idea {
+        system.push_str(&format!("\n\n{}", initiative::NOBODY_ASKED.replace("{person}", &person)));
     }
     let tools: Vec<ToolDefinition> = tools::offered(account, talk).map(|tool| tool.definition()).collect();
     Ok(Body::Setup { system, tools })

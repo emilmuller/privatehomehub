@@ -49,7 +49,11 @@ pub struct AskPerson;
 
 impl AskPerson {
     fn question(input: &AskInput) -> Option<WaitsFor> {
-        Some(WaitsFor::Question { question: input.question.clone(), choices: input.choices.clone() })
+        Some(WaitsFor::Question {
+            question: input.question.clone(),
+            details: String::new(),
+            choices: input.choices.clone(),
+        })
     }
 }
 

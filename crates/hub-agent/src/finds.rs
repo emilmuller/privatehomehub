@@ -65,7 +65,7 @@ struct Conversations(Library);
 
 /// Nobody looks for how the AI puts its pages in order, or for what a helper reported to it.
 fn can_be_found(kind: ConversationKind) -> bool {
-    matches!(kind, ConversationKind::Chat | ConversationKind::Task)
+    matches!(kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Idea)
 }
 
 fn version_of_talk(head: Option<Uuid>, title: &str) -> u64 {

@@ -24,7 +24,7 @@ use crate::{
     books::{Body, Books, CallState, Entry, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of},
     context::{self, Seen},
     finds::CONVERSATIONS,
-    show,
+    initiative, show,
     standins::{self, Candidate, Turn},
     tools::{self, AnswerFor, Failure, Work},
 };
@@ -319,6 +319,7 @@ impl Thread {
             ConversationKind::Task => "task",
             ConversationKind::Helper => "helper",
             ConversationKind::Tidying => "tidying",
+            ConversationKind::Idea => "idea",
         };
         let conversation = id.to_string();
         // In a chat others see what it thinks about, and nobody can open its thoughts.
@@ -556,6 +557,9 @@ impl Thread {
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
         let answer = context::answer(self.path());
         self.report(talk, run, &answer).await?;
+        if talk.shown.kind == ConversationKind::Idea {
+            initiative::finished(&account, talk.shown.id).await?;
+        }
 
         let is_chat = talk.shown.kind == ConversationKind::Chat;
         if let Some(chat) = account.chat() {
@@ -586,7 +590,11 @@ impl Thread {
         self.account.show(books.set_state(talk.shown.id, ConversationState::Failed, Some(problem)).await?.shown);
         self.report(talk, run, &format!("It failed: {problem}")).await?;
         // Nobody waits for helpers, and what could not be put in order now has time.
-        let matters = !matches!(talk.shown.kind, ConversationKind::Helper | ConversationKind::Tidying);
+        let is_idea = talk.shown.kind == ConversationKind::Idea;
+        if is_idea {
+            initiative::finished(&self.account, talk.shown.id).await?;
+        }
+        let matters = !is_idea && !matches!(talk.shown.kind, ConversationKind::Helper | ConversationKind::Tidying);
         // A chat between people is no place for problems of the hub.
         let matters = matters && self.account.chat().is_none();
         if matters && !self.account.is_watched() {
@@ -760,6 +768,9 @@ impl Thread {
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
+        if let Some(call) = calls.iter().find(|call| call.call.name == tools::SUGGEST) {
+            return initiative::suggested(account, talk.shown.id, &call.call.input).await;
+        }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
         if let Some(question) = question.filter(|_| !is_seen) {
@@ -806,6 +817,9 @@ impl Thread {
                     {
                         let text = if text.trim().is_empty() { "I'd rather not answer" } else { text.trim() };
                         AnswerFor::take(work, text).await
+                    }
+                    (WaitsFor::Question { .. }, answer) if call.call.name == tools::SUGGEST => {
+                        Ok(initiative::answered(&self.account, work.talk.shown.id, answer.as_ref()).await?.to_owned())
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("The person said no: {text}")))
@@ -875,6 +889,11 @@ impl Thread {
                 Ok(None) => {}
                 Ok(Some(_)) if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat => {
                     let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
+                    return Ok(Some(Err(Failure(text.into()))));
+                }
+                Ok(Some(_)) if work.talk.shown.kind == ConversationKind::Idea => {
+                    let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part \
+                                of what you suggest.";
                     return Ok(Some(Err(Failure(text.into()))));
                 }
                 Ok(Some(request)) => {

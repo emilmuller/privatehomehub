@@ -373,6 +373,13 @@ impl World {
         crate::dollars(&self.judge_price, self.judged)
     }
 
+    /// What the hub paid for every request it made, also for small jobs and for searches. None if it does not know the
+    /// prices.
+    pub async fn spent(&self) -> Option<f64> {
+        let spending = self.emil.ai().spending().await.ok()?;
+        Some(spending.dollars).filter(|dollars| *dollars > 0.0)
+    }
+
     /// All conversations as text, and what they cost.
     pub async fn conversations(&self, price: &Price) -> anyhow::Result<(String, Steps, f64)> {
         let (mut text, mut steps) = (String::new(), Steps::default());
