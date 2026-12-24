@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Place, Request, Work, page::Edit, page::edited, sharing};
+use super::{Failure, Job, Output, Place, Request, Work, sharing, skill::Edit, skill::edited};
 use crate::{
     account::{Account, WorksFor},
     clock,
@@ -30,7 +30,7 @@ pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
     let zone = clock::zone(&account.books.time_zone().await?);
     let person = match &account.works_for {
         WorksFor::Person { person: id, .. } => account.home.home.person(*id).await?,
-        WorksFor::Chat(_) => None,
+        WorksFor::Chat(_) | WorksFor::Home => None,
     };
     Ok(match person {
         Some(person) => Viewer { id: person.id, name: person.name, zone },

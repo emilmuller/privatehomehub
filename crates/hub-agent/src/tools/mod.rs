@@ -25,6 +25,7 @@ mod reading;
 mod schedule;
 mod screen;
 mod script;
+mod skill;
 mod suggest;
 mod web;
 mod whereabouts;
@@ -85,6 +86,16 @@ impl Work {
 
     pub fn is_private(&self) -> bool {
         self.private.load(Ordering::SeqCst)
+    }
+
+    /// Whether the AI puts a wiki in order.
+    pub fn is_tidying(&self) -> bool {
+        self.talk.shown.kind == ConversationKind::Tidying
+    }
+
+    /// Whether the conversation is in the app of somebody else, so that none of it is written down here.
+    pub fn is_elsewhere(&self) -> bool {
+        self.talk.shown.id.is_nil()
     }
 
     /// Written down before the AI sees the private data.
@@ -241,8 +252,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<memory::Remember>(),
         hidden::<memory::Forget>(),
         hidden::<page::ReadPage>(),
-        hidden::<page::SavePage>(),
-        hidden::<page::RemovePage>(),
+        hidden::<page::WritePage>(),
+        hidden::<skill::SaveSkill>(),
+        hidden::<skill::RemoveSkill>(),
         hidden::<piece::Show>(),
         hidden::<screen::OpenScreen>(),
         hidden::<screen::SaveScreen>(),
@@ -285,9 +297,25 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
     ]
 });
 
-/// Putting things in order needs nothing else, and nobody is there to give permissions.
-const FOR_TIDYING: &[&str] =
-    &["remember", "search", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
+/// Putting the wiki in order needs nothing else, and nobody is there to give permissions.
+const FOR_TIDYING: &[&str] = &[
+    <find::Search as Job>::NAME,
+    <reading::ReadDocument as Job>::NAME,
+    <memory::Remember as Job>::NAME,
+    <page::ReadPage as Job>::NAME,
+    <page::WritePage as Job>::NAME,
+    <past::ReadConversation as Job>::NAME,
+    <skill::SaveSkill as Job>::NAME,
+    <skill::RemoveSkill as Job>::NAME,
+];
+
+/// What the keeper of the wiki of the family does without. It has no conversations with anybody.
+const FOR_PEOPLE: &[&str] = &[
+    <memory::Remember as Job>::NAME,
+    <past::ReadConversation as Job>::NAME,
+    <skill::SaveSkill as Job>::NAME,
+    <skill::RemoveSkill as Job>::NAME,
+];
 
 /// What the AI may do for an idea of its own besides reading. Nobody has asked for it, so nothing can change before
 /// somebody says yes.
@@ -312,6 +340,8 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
 ];
+
+pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
@@ -356,6 +386,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_mail || has_mail(account))
         && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
+        && (!matches!(account.works_for, WorksFor::Home) || is_tidying && !FOR_PEOPLE.contains(&tool.name()))
         && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))

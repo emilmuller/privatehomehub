@@ -267,13 +267,14 @@ impl ChatAi {
         self.0.messenger.read(id, last)?;
 
         let new = chat.messages.iter().filter(|message| message.number.is_some_and(|number| number > after));
-        let said: Vec<Said> = new.filter_map(said).collect();
+        let home = self.0.messenger.me().home;
+        let said: Vec<Said> = new.filter_map(|message| said(message, home)).collect();
         if said.is_empty() || chat.me().is_none() {
             return Ok(());
         }
         self.pass_to_people(&chat, &said).await;
         let room = self.room(&chat, &known).await?;
-        let is_called = said.iter().any(|said| calls(&said.text, &room.ai_name));
+        let is_called = said.iter().any(|said| calls(&said.in_full(), &room.ai_name));
 
         // The message that comes of it. Everybody sees it grow under the same id.
         let letter = Uuid::now_v7();
@@ -316,8 +317,9 @@ impl ChatAi {
             let title = shared::title_for(chat, member.address);
             let words = said.iter().filter(|said| !said.is_deed).map(|said| Happening {
                 kind: "message".into(),
-                text: format!("{} wrote in the chat “{title}”: {}", said.name, said.text),
+                text: format!("{} wrote in the chat “{title}”: {}", said.name, said.in_full()),
                 chat: Some(chat.id),
+                thing: None,
                 private: true,
             });
             self.0.agents.happened(To::User(member.address.account), words.collect()).await;
@@ -427,6 +429,7 @@ impl ChatAi {
         let at_home: Vec<Uuid> = self.0.vault.owners().await?.into_iter().map(|(account, _)| account).collect();
         let is_in = |account: &Uuid| people(chat).any(|member| member.address == Address { account: *account, ..me });
         Ok(Room {
+            chat: chat.id,
             memory: known.memory,
             name: (chat.kind == ChatKind::Group).then(|| chat.title.clone()),
             ai_name: chat.me().map(|me| me.name.clone()).unwrap_or_default(),
@@ -434,6 +437,7 @@ impl ChatAi {
                 .map(|member| Member {
                     name: member.name.clone(),
                     person: member.person.filter(|_| member.address.home == me.home),
+                    account: (member.address.home == me.home).then_some(member.address.account),
                     is_guest: member.address.home != me.home,
                 })
                 .collect(),
@@ -457,35 +461,43 @@ fn last_number(chat: &ChatView) -> i64 {
 
 fn said_since(chat: &ChatView, number: i64) -> bool {
     let mut new = chat.messages.iter().filter(|message| message.number.is_some_and(|other| other > number));
-    new.any(|message| said(message).is_some())
+    new.any(is_said)
 }
 
 fn last_said(chat: &ChatView) -> Option<Uuid> {
-    chat.messages.iter().rfind(|message| said(message).is_some()).map(|message| message.id)
+    chat.messages.iter().rfind(|message| is_said(message)).map(|message| message.id)
 }
 
-fn said(message: &Message) -> Option<Said> {
-    if message.is_mine {
-        return None;
-    }
-    let (text, files, answers) = match &message.body {
-        Body::Text { text, files, answers, .. } => (text, files, answers),
+/// Whether somebody else than the AI did this.
+fn is_said(message: &Message) -> bool {
+    !message.is_mine && matches!(message.body, Body::Text { .. } | Body::Location { .. })
+}
+
+fn said(message: &Message, home: HubKey) -> Option<Said> {
+    let (text, note, is_deed) = match &message.body {
+        _ if message.is_mine => return None,
+        Body::Text { text, files, answers, .. } => {
+            let answers = answers.iter().map(|quote| {
+                let start: String = quote.text.chars().take(80).collect();
+                format!("(answers {}: “{}”)", quote.name, start.replace('\n', " "))
+            });
+            let files = files.iter().map(|file| format!("(sent a file: {})", file.name));
+            (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), false)
+        }
         Body::Location { .. } => {
-            let text = "(began to share where they are, live on the map in this chat)".into();
-            return Some(Said { name: message.name.clone(), at: message.at, text, is_deed: true });
+            (String::new(), "(began to share where they are, live on the map in this chat)".into(), true)
         }
         _ => return None,
     };
-    let mut parts = Vec::new();
-    if let Some(quote) = answers {
-        let start: String = quote.text.chars().take(80).collect();
-        parts.push(format!("(answers {}: “{}”)", quote.name, start.replace('\n', " ")));
-    }
-    parts.extend(files.iter().map(|file| format!("(sent a file: {})", file.name)));
-    if !text.is_empty() {
-        parts.push(text.clone());
-    }
-    Some(Said { name: message.name.clone(), at: message.at, text: parts.join("\n"), is_deed: false })
+    Some(Said {
+        message: message.id,
+        name: message.name.clone(),
+        account: (message.from.home == home).then_some(message.from.account),
+        at: message.at,
+        text,
+        note,
+        is_deed,
+    })
 }
 
 /// The AI has no account in the vault, so its key says who it is.

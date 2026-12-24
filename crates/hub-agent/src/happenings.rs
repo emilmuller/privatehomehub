@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::{
     Agents,
     account::{Account, WorksFor},
-    chat, tools,
+    chat, tidy, tools,
 };
 
 /// Things rarely happen alone. This is how long to wait for the others.
@@ -50,7 +50,7 @@ const LONGEST_TOGETHER: i32 = 20_000;
 const DAYS_KEPT: i32 = 3;
 
 /// What the AI made itself. Hearing of its own notes would only keep it busy with itself.
-const ITS_OWN: &[&str] = &["conversation", "memory", "page", "skill", "wiki"];
+const ITS_OWN: &[&str] = &["conversation", "memo", "skill", "wiki"];
 
 const WHAT_FITS: &str = "\
 The AI of a home hub waits for some things to happen. Below are what it waits for, each with a letter, and what has just \
@@ -74,6 +74,8 @@ pub struct Happening {
     pub text: String,
     /// The chat it was said in.
     pub chat: Option<Uuid>,
+    /// What the search knows it by, if it is still there.
+    pub thing: Option<Uuid>,
     /// Whether others in the household must not hear of it.
     pub private: bool,
 }
@@ -87,12 +89,13 @@ impl Agents {
         }
         for account in self.opened() {
             let may_know = match (to, &account.works_for) {
-                (To::Everyone, WorksFor::Person { .. }) => true,
+                (To::Everyone, WorksFor::Person { .. } | WorksFor::Home) => true,
                 (To::Everyone, WorksFor::Chat(chat)) => !chat.has_guests(),
                 (To::User(user), WorksFor::Person { user: own, .. }) => user == *own,
                 (To::User(memory), WorksFor::Chat(chat)) => chat.memory() == memory,
+                (To::User(_), WorksFor::Home) => false,
             };
-            if may_know && let Err(error) = note(&account, &what).await {
+            if may_know && let Err(error) = note(&account, &what, to != To::Everyone).await {
                 tracing::error!("The AI has missed that something happened: {error:#}");
             }
         }
@@ -151,25 +154,41 @@ fn in_words(change: &Change, audience: Audience) -> Happening {
         }
     }
     let is_open = thing.labels.iter().any(|label| label == hub_index::OPEN);
-    Happening { kind: thing.kind.to_string(), text: words, chat: None, private: audience != Audience::Home && !is_open }
+    Happening {
+        kind: thing.kind.to_string(),
+        text: words,
+        chat: None,
+        thing: (change.how != How::Gone).then_some(thing.key.id),
+        private: audience != Audience::Home && !is_open,
+    }
 }
 
-/// Writes it down, so that nothing is lost when the hub is switched off right now.
-async fn note(account: &Account, what: &[Happening]) -> sqlx::Result<()> {
-    // Only for a conversation that waits, or for what the AI does by itself, see [`crate::initiative`].
+/// Writes it down, so that nothing is lost when the hub is switched off right now. `is_own` says that only this account may
+/// know of it.
+async fn note(account: &Account, what: &[Happening], is_own: bool) -> sqlx::Result<()> {
+    // Only for a conversation that waits, for what the AI does by itself for a person, see [`crate::initiative`], and for
+    // whoever looks after the wiki that it belongs in, see [`crate::tidy`].
+    let (is_person, is_for_the_wiki) = match account.works_for {
+        WorksFor::Person { .. } => (true, is_own),
+        WorksFor::Chat(_) => (false, false),
+        WorksFor::Home => (false, true),
+    };
     let column = |text: fn(&Happening) -> String| what.iter().map(text).collect::<Vec<_>>();
     let done = sqlx::query(
-        "insert into happenings (kind, text, chat, private)
-         select * from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[])
+        "insert into happenings (kind, text, chat, private, thing, is_own)
+         select what.*, $6 from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[], $5::uuid[]) what (kind)
          where exists (select from schedules where enabled and watches::jsonb ?| array['happens', 'answer'])
-             or (select initiative <> 'never' from settings) and not $5",
+             or $7 and (select initiative <> 'never' from settings) or $8 and what.kind <> all($9)",
     )
     .bind(column(|one| one.kind.replace('\0', "")))
     .bind(column(|one| one.text.replace('\0', "")))
     .bind(what.iter().map(|one| one.chat).collect::<Vec<_>>())
     .bind(what.iter().map(|one| one.private).collect::<Vec<_>>())
-    // The AI only does something without being asked for people.
-    .bind(matches!(account.works_for, WorksFor::Chat(_)))
+    .bind(what.iter().map(|one| one.thing).collect::<Vec<_>>())
+    .bind(is_own)
+    .bind(is_person)
+    .bind(is_for_the_wiki)
+    .bind(tidy::LEFT_OUT)
     .execute(&account.books.pool)
     .await?;
     if done.rows_affected() > 0 {

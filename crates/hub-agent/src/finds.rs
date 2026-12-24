@@ -1,24 +1,22 @@
-//! What people and the AI said to each other, and what it remembered and wrote down, for the search.
+//! What people and the AI said to each other, and what it has learned to do, for the search.
 //!
-//! All of it stands on the shelf of one account, or of one chat. Only shared pages are for the whole family.
+//! All of it stands on the shelf of one account, or of one chat. Only shared skills are for the whole family.
 
 use std::sync::{Arc, Weak};
 
 use futures::future::BoxFuture;
 use hub_index::{Audience, Index, Key, OPEN, Part, Source, Thing, version_from, version_of};
-use hub_protocol::ai::{ConversationKind, PageKind};
-use jiff_sqlx::Timestamp as SqlTimestamp;
+use hub_protocol::ai::ConversationKind;
 use uuid::Uuid;
 
 use crate::{
     Agents, Inner,
     books::{Body, Books, said, text_of},
-    pages::{self, Row},
+    skills::{self, Row},
 };
 
 pub const CONVERSATIONS: &str = "conversations";
-pub const MEMORIES: &str = "memories";
-pub const PAGES: &str = "pages";
+pub const SKILLS: &str = "skills";
 
 /// Characters of one message. Nobody searches for the end of a very long text that somebody pasted.
 const LONGEST: usize = 40_000;
@@ -39,13 +37,13 @@ impl Library {
         Ok(sqlx::query_scalar(query).bind(ids).fetch_all(&books.pool).await?)
     }
 
-    /// The pages that count now.
-    async fn pages(&self, audience: Audience) -> anyhow::Result<Vec<Row>> {
+    /// The skills that count now.
+    async fn skills(&self, audience: Audience) -> anyhow::Result<Vec<Row>> {
         let Some(inner) = self.0.upgrade() else { return Ok(Vec::new()) };
         Ok(match audience {
-            Audience::Home => pages::shared(&inner.shared.home.home).await?,
+            Audience::Home => skills::shared(&inner.shared.home.home).await?,
             Audience::Own(_) => match self.books(audience).await? {
-                Some(books) => pages::own(&books).await?,
+                Some(books) => skills::own(&books).await?,
                 None => Vec::new(),
             },
         })
@@ -56,14 +54,13 @@ impl Library {
 pub(crate) fn add_to(index: &Index, agents: &Agents) {
     let library = Library(Arc::downgrade(&agents.0));
     index.add(Arc::new(Conversations(library.clone())));
-    index.add(Arc::new(Memories(library.clone())));
-    index.add(Arc::new(Pages(library)));
+    index.add(Arc::new(Skills(library)));
 }
 
 /// Every conversation is one thing, and each message with what the AI answered is a part of it.
 struct Conversations(Library);
 
-/// Nobody looks for how the AI puts its pages in order, or for what a helper reported to it.
+/// Nobody looks for how the AI puts the wiki in order, or for what a helper reported to it.
 fn can_be_found(kind: ConversationKind) -> bool {
     matches!(kind, ConversationKind::Chat | ConversationKind::Task | ConversationKind::Idea)
 }
@@ -139,76 +136,31 @@ async fn exchanges(books: &Books, head: Option<Uuid>) -> sqlx::Result<Vec<Part>>
     Ok(parts)
 }
 
-struct Memories(Library);
-
-impl Memories {
-    async fn all(&self, audience: Audience, only: Option<&[Uuid]>) -> anyhow::Result<Vec<Thing>> {
-        let Some(books) = self.0.books(audience).await? else { return Ok(Vec::new()) };
-        let query = "select id, text, private, created_at from memories where $1::uuid[] is null or id = any($1)
-                     order by id desc";
-        let rows: Vec<(Uuid, String, bool, SqlTimestamp)> =
-            sqlx::query_as(query).bind(only).fetch_all(&books.pool).await?;
-        let things = rows.into_iter().map(|(id, text, private, at)| {
-            let mut thing = Thing {
-                key: Key::new(MEMORIES, id),
-                version: 0,
-                kind: "memory".into(),
-                title: String::new(),
-                within: String::new(),
-                parts: vec![text.into()],
-                at: Some(at.to_jiff()),
-                labels: if private { Vec::new() } else { vec![OPEN.into()] },
-            };
-            thing.version = version_of(&thing);
-            thing
-        });
-        Ok(things.collect())
-    }
-}
-
-impl Source for Memories {
-    fn name(&self) -> &'static str {
-        MEMORIES
-    }
-
-    fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
-        Box::pin(async move { Ok(versions(self.all(audience, None).await?)) })
-    }
-
-    fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
-        Box::pin(self.all(audience, Some(ids)))
-    }
-
-    fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
-        Box::pin(self.0.there(audience, "select id from memories where id = any($1)", ids))
-    }
-}
-
 fn versions(things: Vec<Thing>) -> Vec<(Uuid, u64)> {
     things.into_iter().map(|thing| (thing.key.id, thing.version)).collect()
 }
 
-struct Pages(Library);
+struct Skills(Library);
 
-/// Every version of a page is another row, so the id comes from what does not change.
-pub fn page_id(name: &str, private: bool) -> Uuid {
+/// Every version of a skill is another row, so the id comes from what does not change.
+pub fn skill_id(name: &str, private: bool) -> Uuid {
     let hash = blake3::hash(format!("{private} {name}").as_bytes());
     Uuid::new_v8(hash.as_bytes().first_chunk().copied().unwrap_or_default())
 }
 
-impl Pages {
+impl Skills {
     async fn all(&self, audience: Audience) -> anyhow::Result<Vec<Thing>> {
-        let things = self.0.pages(audience).await?.into_iter().map(|page| {
+        let things = self.0.skills(audience).await?.into_iter().map(|skill| {
             let mut thing = Thing {
-                key: Key::new(PAGES, page_id(&page.name, page.private)),
+                key: Key::new(SKILLS, skill_id(&skill.name, skill.private)),
                 version: 0,
-                kind: if page.kind() == PageKind::Skill { "skill" } else { "page" }.into(),
-                title: page.name,
-                within: page.about,
-                parts: vec![page.text.into()],
+                kind: "skill".into(),
+                title: skill.name,
+                within: skill.about,
+                parts: vec![skill.text.into()],
                 // What it says holds now, whenever it was written.
                 at: None,
-                labels: if page.private { Vec::new() } else { vec![OPEN.into()] },
+                labels: if skill.private { Vec::new() } else { vec![OPEN.into()] },
             };
             thing.version = version_of(&thing);
             thing
@@ -217,10 +169,10 @@ impl Pages {
     }
 }
 
-/// There are few enough pages to read all of them every time.
-impl Source for Pages {
+/// There are few enough skills to read all of them every time.
+impl Source for Skills {
     fn name(&self) -> &'static str {
-        PAGES
+        SKILLS
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
@@ -229,13 +181,13 @@ impl Source for Pages {
 
     fn read<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Thing>>> {
         Box::pin(async move {
-            Ok(self.all(audience).await?.into_iter().filter(|page| ids.contains(&page.key.id)).collect())
+            Ok(self.all(audience).await?.into_iter().filter(|skill| ids.contains(&skill.key.id)).collect())
         })
     }
 
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
-            let there = self.0.pages(audience).await?.into_iter().map(|page| page_id(&page.name, page.private));
+            let there = self.0.skills(audience).await?.into_iter().map(|skill| skill_id(&skill.name, skill.private));
             Ok(there.filter(|id| ids.contains(id)).collect())
         })
     }

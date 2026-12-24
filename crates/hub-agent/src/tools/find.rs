@@ -1,10 +1,8 @@
 //! One search for everything the hub knows, as far as whoever the AI works for may see it.
 
 use hub_index::{Key, Reader};
-use hub_protocol::{
-    ai::ConversationKind,
-    search::{Find, Found},
-};
+use hub_protocol::search::{Find, Found};
+use hub_wiki::MEMOS;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -13,21 +11,18 @@ use super::{Failure, Job, Output, Work, first_words};
 use crate::{
     account::WorksFor,
     clock,
-    finds::{CONVERSATIONS, MEMORIES, PAGES, page_id},
-    pages,
+    finds::{CONVERSATIONS, SKILLS, skill_id},
+    skills,
 };
 
 /// What fits on one page. More of them would hide the good ones.
 const AT_ONCE: u32 = 8;
 
-/// All there is for putting notes in order.
-const LEARNED: [&str; 3] = ["page", "skill", "memory"];
-
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchInput {
     /// What you look for, as somebody would say or write it, such as: warranty of the dishwasher.
     query: String,
-    /// Only these kinds, such as event, person, conversation, memory, page, or any other kind or table. Usually left
+    /// Only these kinds, such as event, person, conversation, memo, page, or any other kind or table. Usually left
     /// out.
     #[serde(default)]
     kinds: Vec<String>,
@@ -50,8 +45,8 @@ impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
     const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in both databases, \
-        what was said in earlier conversations, what you remembered, and your pages. The best comes first, each with \
-        the passage that fits and its id. If nothing fits, nothing comes back, so try other words before you say that \
+        the pages of the wiki, what was kept from talks, what was said in earlier conversations, and your skills. The \
+        best comes first, each with the passage that fits and its id. If nothing fits, nothing comes back, so try other words before you say that \
         there is nothing. An empty query with kinds or days shows the newest. read_conversation and read_page \
         show the whole of it, and query the data.";
 
@@ -64,20 +59,18 @@ impl Job for Search {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let zone = clock::zone(&account.books.time_zone().await?);
-        let is_tidying = work.talk.shown.kind == ConversationKind::Tidying;
-        let kinds = if is_tidying { LEARNED.map(str::to_owned).to_vec() } else { input.kinds };
+        let zone = account.zone().await?;
         let midnight = |day: Date| Ok::<_, Failure>(zone.to_zoned_datetime(day.at(0, 0, 0, 0))?.timestamp());
         let find = Find {
             text: input.query,
-            kinds,
+            kinds: input.kinds,
             from: input.from.map(midnight).transpose()?,
             until: input.until.map(|day| midnight(day.checked_add(1.day())?)).transpose()?,
             skip: input.after,
             most: AT_ONCE,
             is_typing: false,
         };
-        let finds = account.hub.index.search(&reader(work, is_tidying).await?, &find).await?;
+        let finds = account.hub.index.search(&reader(work).await?, &find).await?;
 
         let mut text = String::new();
         for (n, found) in finds.finds.iter().enumerate() {
@@ -105,27 +98,26 @@ const FORGOTTEN: &str = "\n[If you said in a conversation that you would remembe
     more, it was removed since. That may have been the person, so do not remember it again by yourself.]";
 
 /// What is within reach of this piece of work.
-async fn reader(work: &Work, is_tidying: bool) -> Result<Reader, Failure> {
+async fn reader(work: &Work) -> Result<Reader, Failure> {
     let account = &work.account;
-    let reader = match &account.works_for {
-        _ if work.is_outside => return Ok(Reader::home()),
-        WorksFor::Person { user, .. } => Reader::who_lives_here(*user),
-        WorksFor::Chat(chat) => Reader::chat(chat.room().memory, !chat.has_guests()),
-    };
-    // Of several pages with the same name, the AI has one.
-    let pages = pages::list(account).await?;
-    let seen = pages::seen(&pages, work.is_private(), true);
-    let hidden = pages.iter().filter(|page| !seen.iter().any(|seen| seen.id == page.id));
-    let mut known: Vec<Key> = hidden.map(|page| Key::new(PAGES, page_id(&page.name, page.private))).collect();
+    if work.is_outside {
+        return Ok(Reader::home());
+    }
+    // Of several skills with the same name, the AI has one.
+    let skills = skills::list(account).await?;
+    let seen = skills::seen(&skills, work.is_private(), true);
+    let hidden = skills.iter().filter(|skill| !seen.iter().any(|seen| seen.id == skill.id));
+    let mut known: Vec<Key> = hidden.map(|skill| Key::new(SKILLS, skill_id(&skill.name, skill.private))).collect();
     // What it still has in front of it does not have to be found.
     let here = work.talk.shown.id;
     let was_shortened = "select exists (select from entries where conversation_id = $1 and kind = 'summary')";
     if !sqlx::query_scalar::<_, bool>(was_shortened).bind(here).fetch_one(&account.books.pool).await? {
         known.push(Key::new(CONVERSATIONS, here));
     }
-    let reader = reader.except(known);
-    // What was said openly is put in order apart from the rest, and must not get anything private onto its pages.
-    Ok(if is_tidying && !work.is_private() { reader.only_open() } else { reader })
+    let reader = account.reader().except(known);
+    // What was said openly is put in order apart from the rest, and must not get anything private onto the pages.
+    let is_of_a_person = matches!(account.works_for, WorksFor::Person { .. });
+    Ok(if is_of_a_person && work.is_tidying() && !work.is_private() { reader.only_open() } else { reader })
 }
 
 fn line(found: &Found, zone: &TimeZone) -> String {
@@ -146,11 +138,11 @@ fn line(found: &Found, zone: &TimeZone) -> String {
     if found.private {
         about.push("private".into());
     }
-    // Pages are read by their name.
-    if found.source != PAGES {
+    // Skills are read by their name.
+    if found.source != SKILLS {
         about.push(format!("id {}", found.id));
     }
-    match title.is_empty() || found.source == MEMORIES {
+    match title.is_empty() || found.source == MEMOS {
         true => about.join(", "),
         false => format!("“{title}” ({})", about.join(", ")),
     }

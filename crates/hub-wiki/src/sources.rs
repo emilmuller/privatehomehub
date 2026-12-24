@@ -78,6 +78,9 @@ impl Wikis {
         let on = Some(zone.to_datetime(memo.at).date());
         proven(&text, &[Ground { says: &memo.quote, quote: &memo.quote, on }]).map_err(refused)?;
         let kept = Kept { id: Uuid::now_v7(), memo: NewMemo { text, ..memo } };
+        if let Some(known) = self.known(&kept.memo, whose).await? {
+            return Ok(Kept { id: known, ..kept });
+        }
         for For { whose: audience, private } in whose {
             let wiki = match audience {
                 Audience::Home if *private => return Err(refused("What the family knows is not private")),
@@ -97,6 +100,33 @@ impl Wikis {
             self.changed(*audience, MEMOS, [kept.id]);
         }
         Ok(kept)
+    }
+
+    /// The memo that says the same, if all of them have one, because people repeat themselves. When somebody else says so, or
+    /// the same person at another time, that is worth more than the one there is.
+    async fn known(&self, memo: &NewMemo, whose: &[For]) -> Result<Option<Uuid>> {
+        let mut known = None;
+        for For { whose, private } in whose {
+            let Some(wiki) = self.if_there(*whose).await? else { return Ok(None) };
+            let query = "select id from sources
+                         where kind = 'memo' and lower(text) = lower($1) and (not private or $2)
+                             and said_by is not distinct from $3 and said_by_name = $4
+                             and said_at between $5 - interval '1 day' and $5 + interval '1 day'
+                         limit 1";
+            let there: Option<Uuid> = sqlx::query_scalar(query)
+                .bind(&memo.text)
+                .bind(private)
+                .bind(memo.by)
+                .bind(&memo.by_name)
+                .bind(memo.at.to_sqlx())
+                .fetch_optional(&wiki.pool)
+                .await?;
+            if there.is_none() {
+                return Ok(None);
+            }
+            known = known.or(there);
+        }
+        Ok(known)
     }
 
     /// Takes a memo back, wherever it was kept, with everything that rests on it. Whoever was there when it was said may do
@@ -241,6 +271,13 @@ impl Wiki {
             .execute(&self.all.0.home)
             .await?;
         Ok(())
+    }
+
+    /// One of them, if it is here.
+    pub async fn memo(&self, id: Uuid) -> Result<Option<WikiMemo>> {
+        let query = format!("select {SOURCE} from sources where kind = 'memo' and id = $1");
+        let memo = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(id).fetch_all(&self.pool).await?;
+        Ok(self.with_pages(memo).await?.pop())
     }
 
     /// Memos, the last first, with the pages that rest on them.

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -25,8 +23,7 @@ pub struct ReadInput {
 pub struct ReadConversation;
 
 /// Without this, reading an old conversation would bring back what people deleted on purpose.
-const REMOVED: &str = "\n[This memory was removed since, by the person or because it moved to a page. Do not remember it \
-    again by yourself.]";
+const REMOVED: &str = "\n[This was taken back since. Do not remember it again by yourself.]";
 
 impl Job for ReadConversation {
     type Input = ReadInput;
@@ -44,9 +41,10 @@ impl Job for ReadConversation {
         let Some(talk) = books.talk(input.conversation).await? else {
             return Err(Failure("There is no such conversation".into()));
         };
-        let zone = clock::zone(&books.time_zone().await?);
-        let memories: HashSet<Uuid> =
-            sqlx::query_scalar("select id from memories").fetch_all(&books.pool).await?.into_iter().collect();
+        if talk.private && work.is_tidying() && !work.is_private() {
+            return Err(Failure("That conversation is private and has its own turn".into()));
+        }
+        let zone = work.account.zone().await?;
         let mut pages = vec![String::new()];
         for entry in books.path(talk.head).await?.iter().rev() {
             let text = match &entry.body {
@@ -57,9 +55,10 @@ impl Job for ReadConversation {
                     format!("You: {}{}", reply.text(), calls.collect::<String>())
                 }
                 Body::Result { name, output, .. } => {
-                    let removed =
-                        memory::remembered(output).filter(|id| name == Remember::NAME && !memories.contains(id));
-                    let note = if removed.is_some() { REMOVED } else { "" };
+                    let note = match memory::remembered(output).filter(|_| name == Remember::NAME) {
+                        Some(memo) if work.account.memo(memo).await?.is_none() => REMOVED,
+                        _ => "",
+                    };
                     format!("Result of {name}: {}{note}", super::cut(output, 1000))
                 }
                 Body::Setup { .. } | Body::Background { .. } | Body::Summary { .. } | Body::Pause { .. } => continue,
@@ -76,6 +75,7 @@ impl Job for ReadConversation {
             return Err(Failure(format!("There are only {} pages", pages.len())));
         };
         let text = format!("“{}”, page {number} of {}\n\n{page}", talk.shown.title, pages.len());
-        Ok(Output { text, private: talk.shown.id != work.talk.shown.id })
+        let is_private = talk.shown.id != work.talk.shown.id && !work.is_tidying();
+        Ok(Output { text, private: is_private || talk.private })
     }
 }

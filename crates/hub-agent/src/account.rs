@@ -46,6 +46,8 @@ pub enum WorksFor {
         person: Uuid,
     },
     Chat(Arc<Chat>),
+    /// Everybody at home and nobody in particular, to keep the wiki of the family. It knows what everybody may know.
+    Home,
 }
 
 pub struct Account {
@@ -116,7 +118,7 @@ impl Account {
     pub fn chat(&self) -> Option<&Arc<Chat>> {
         match &self.works_for {
             WorksFor::Chat(chat) => Some(chat),
-            WorksFor::Person { .. } => None,
+            WorksFor::Person { .. } | WorksFor::Home => None,
         }
     }
 
@@ -294,10 +296,11 @@ impl Account {
 
     /// Whose shelf in the search has what this account keeps.
     pub fn audience(&self) -> Audience {
-        Audience::Own(match &self.works_for {
-            WorksFor::Person { user, .. } => *user,
-            WorksFor::Chat(chat) => chat.room().memory,
-        })
+        match &self.works_for {
+            WorksFor::Person { user, .. } => Audience::Own(*user),
+            WorksFor::Chat(chat) => Audience::Own(chat.memory()),
+            WorksFor::Home => Audience::Home,
+        }
     }
 
     /// Something that can be found is new, different or gone. `source` is one of those in [`crate::finds`].

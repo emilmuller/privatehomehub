@@ -13,9 +13,9 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, Memory, NewConversation, NewMemory,
-        NewMessage, Notification, Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule,
-        ScheduleChange, WaitsFor,
+        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, NewConversation,
+        NewMessage, Notification, Permission, Placed, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, WaitsFor,
     },
     screens,
 };
@@ -30,8 +30,8 @@ use crate::{
     account::{self, Account},
     books::{Body, Books, CallState, NewLetter, Origin, StoredCall, Talk, text_of},
     context,
-    finds::{CONVERSATIONS, MEMORIES},
-    initiative, mcp, pages, settings, show, tidy, timer, tools,
+    finds::CONVERSATIONS,
+    initiative, mcp, settings, show, skills, tidy, timer, tools,
     topics::{self, Place},
     work,
 };
@@ -74,13 +74,11 @@ where
         .route("/ideas/look", post(look_around))
         .route("/notifications", get(notifications))
         .route("/notifications/read", post(read_notifications))
-        .route("/memories", get(memories).post(add_memory))
-        .route("/memories/{id}", delete(forget))
-        .route("/pages", get(list_pages))
-        .route("/pages/history", post(page_history))
-        .route("/pages/go-back", post(page_go_back))
-        .route("/pages/tidy", post(tidy_pages))
-        .route("/pages/remove", post(remove_page))
+        .route("/skills", get(list_skills))
+        .route("/skills/history", post(skill_history))
+        .route("/skills/go-back", post(skill_go_back))
+        .route("/skills/remove", post(remove_skill))
+        .route("/tidy", post(tidy_now))
         .route("/permissions", get(permissions))
         .route("/permissions/remove", post(take_permission))
         .route("/restore-points", get(restore_points))
@@ -177,6 +175,7 @@ async fn forget_troubles(State(agents): State<Agents>, _: Owner) -> Reply<()> {
 
 async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
+    agents.start_keeper().await;
     agents.go_on_everywhere().await?;
     for account in agents.opened() {
         // Open apps may have a choice more now, or one less.
@@ -579,59 +578,30 @@ async fn read_notifications(mine: Mine, read: Sent<Read>) -> Reply<()> {
     Ok(Json(()))
 }
 
-// Memories, pages and permissions
+// Skills and permissions
 
-async fn memories(mine: Mine) -> Reply<Vec<Memory>> {
-    let rows: Vec<(Uuid, String, SqlTimestamp)> =
-        sqlx::query_as("select id, text, created_at from memories order by created_at desc")
-            .fetch_all(&mine.account.books.pool)
-            .await?;
-    Ok(Json(rows.into_iter().map(|(id, text, at)| Memory { id, text, created_at: at.to_jiff() }).collect()))
+async fn list_skills(mine: Mine) -> Reply<Vec<Skill>> {
+    Ok(Json(skills::list(&mine.account).await?.into_iter().map(Skill::from).collect()))
 }
 
-async fn add_memory(mine: Mine, new: Sent<NewMemory>) -> Reply<Memory> {
-    let text = new?.0.text;
-    if text.trim().is_empty() {
-        return Err(ApiError::bad_request("There is nothing to remember"));
-    }
-    let (id, at): (Uuid, SqlTimestamp) =
-        sqlx::query_as("insert into memories (text) values ($1) returning id, created_at")
-            .bind(&text)
-            .fetch_one(&mine.account.books.pool)
-            .await?;
-    mine.account.emit(AiEvent::MemoriesChanged);
-    mine.account.changed(MEMORIES, id);
-    Ok(Json(Memory { id, text, created_at: at.to_jiff() }))
+async fn skill_history(mine: Mine, skill: Sent<SkillName>) -> Reply<Vec<SkillVersion>> {
+    Ok(Json(skills::versions(&mine.account, &skill?.0).await?))
 }
 
-async fn forget(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
-    sqlx::query("delete from memories where id = $1").bind(id).execute(&mine.account.books.pool).await?;
-    mine.account.changed(MEMORIES, id);
-    mine.account.emit(AiEvent::MemoriesChanged);
-    Ok(Json(()))
+async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
+    let SkillGoBack { skill, version } = to?.0;
+    if skills::go_back(&mine.account, &skill, version).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 
-async fn list_pages(mine: Mine) -> Reply<Vec<Page>> {
-    Ok(Json(pages::list(&mine.account).await?.into_iter().map(Page::from).collect()))
-}
-
-async fn page_history(mine: Mine, page: Sent<PageName>) -> Reply<Vec<PageVersion>> {
-    Ok(Json(pages::versions(&mine.account, &page?.0).await?))
-}
-
-async fn page_go_back(mine: Mine, to: Sent<PageGoBack>) -> Reply<()> {
-    let PageGoBack { page, version } = to?.0;
-    if pages::go_back(&mine.account, &page, version).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
-}
-
-async fn tidy_pages(mine: Mine) -> Reply<()> {
-    tidy::tidy(&mine.account).await?;
-    Ok(Json(()))
-}
-
-async fn remove_page(mine: Mine, page: Sent<PageName>) -> Reply<()> {
+async fn remove_skill(mine: Mine, skill: Sent<SkillName>) -> Reply<()> {
     let why = "Removed by the person".to_owned();
-    if pages::remove(&mine.account, &page?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+    if skills::remove(&mine.account, &skill?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
+}
+
+async fn tidy_now(State(agents): State<Agents>, mine: Mine) -> Reply<()> {
+    tidy::tidy(&mine.account).await?;
+    tidy::tidy(&agents.keeper().await?).await?;
+    Ok(Json(()))
 }
 
 async fn permissions(mine: Mine) -> Reply<Vec<Permission>> {

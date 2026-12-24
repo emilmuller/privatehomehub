@@ -1,0 +1,285 @@
+//! Which wikis a piece of work may read and write, and what people said that is worth keeping.
+//!
+//! The pages themselves, and the rules for them, are in [`hub_wiki`].
+
+use hub_index::{Audience, Reader};
+use hub_protocol::wiki::{WikiCard, WikiMemo};
+use hub_wiki::{Evidence, For, InMind, NewMemo, Origin, Sight, Wiki, says};
+use jiff::tz::TimeZone;
+use jiff_sqlx::Timestamp as SqlTimestamp;
+use sqlx::types::Json;
+use uuid::Uuid;
+
+use crate::{
+    account::{Account, WorksFor},
+    books::{Body, text_of},
+    clock, tools,
+};
+
+/// The list of pages that are only looked up takes at most this many characters.
+const LONGEST_LIST: usize = 8000;
+
+/// How many of the last messages somebody may quote from.
+const MESSAGES: i64 = 1000;
+
+/// A wiki, and what this work may see and do there.
+pub struct Shelf {
+    pub wiki: Wiki,
+    pub sight: Sight,
+    /// What is written here comes from a private conversation, and others must not hear of it through the AI.
+    pub is_private: bool,
+    /// Everybody at home reads it.
+    pub is_of_the_home: bool,
+    /// Whose it is, for the AI.
+    whose: &'static str,
+}
+
+impl Account {
+    /// Whether everybody at home knows what is said here, and nobody else does.
+    pub fn is_the_whole_home(&self) -> bool {
+        match &self.works_for {
+            WorksFor::Person { .. } => false,
+            WorksFor::Chat(chat) => chat.is_whole_home() && !chat.has_guests(),
+            WorksFor::Home => true,
+        }
+    }
+
+    /// The wiki of whoever this is for. That of the family if everybody at home is there.
+    pub async fn own_shelf(&self, is_private: bool) -> hub_wiki::Result<Shelf> {
+        let wikis = &self.hub.wikis;
+        Ok(match &self.works_for {
+            _ if self.is_the_whole_home() => home_shelf(wikis.home()),
+            WorksFor::Person { user, .. } => Shelf {
+                wiki: wikis.mine(*user).await?,
+                sight: if is_private { Sight::All } else { Sight::Open },
+                is_private,
+                is_of_the_home: false,
+                whose: "only for this person",
+            },
+            // Everybody in a chat knows all of it.
+            WorksFor::Chat(chat) => Shelf {
+                wiki: wikis.chat(chat.memory(), !chat.has_guests()).await?,
+                sight: Sight::All,
+                is_private: false,
+                is_of_the_home: false,
+                whose: "of this chat",
+            },
+            WorksFor::Home => home_shelf(wikis.home()),
+        })
+    }
+
+    /// The one of the family, unless somebody is here who must not see it.
+    pub fn shelf_of_the_home(&self) -> Option<Shelf> {
+        let may_see = self.chat().is_none_or(|chat| !chat.has_guests());
+        may_see.then(|| home_shelf(self.hub.wikis.home()))
+    }
+
+    /// Both, the own one first.
+    pub async fn shelves(&self, is_private: bool) -> hub_wiki::Result<Vec<Shelf>> {
+        let own = self.own_shelf(is_private).await?;
+        let home = self.shelf_of_the_home().filter(|_| !own.is_of_the_home);
+        Ok([Some(own), home].into_iter().flatten().collect())
+    }
+
+    /// Something that was kept from a talk, in one of them.
+    pub async fn memo(&self, id: Uuid) -> hub_wiki::Result<Option<WikiMemo>> {
+        for shelf in self.shelves(true).await? {
+            if let Some(memo) = shelf.wiki.memo(id).await? {
+                return Ok(Some(memo));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Everything within reach of this account.
+    pub fn reader(&self) -> Reader {
+        match &self.works_for {
+            WorksFor::Person { user, .. } => Reader::who_lives_here(*user),
+            WorksFor::Chat(chat) => Reader::chat(chat.memory(), !chat.has_guests()),
+            WorksFor::Home => Reader::home(),
+        }
+    }
+
+    /// The wikis that keep what is said here: that of the family if everybody at home is there, and otherwise those of
+    /// everybody who is.
+    pub fn who_keeps_it(&self, is_private: bool) -> Vec<For> {
+        match &self.works_for {
+            _ if self.is_the_whole_home() => vec![FOR_THE_HOME],
+            WorksFor::Person { user, .. } => vec![For { whose: Audience::Own(*user), private: is_private }],
+            WorksFor::Chat(chat) => {
+                let room = chat.room();
+                let people = room.people.iter().filter_map(|member| member.account);
+                // Not everybody at home was there, so their AI keeps it to itself.
+                let people = people.map(|user| For { whose: Audience::Own(user), private: true });
+                std::iter::once(For { whose: Audience::Own(room.memory), private: false }).chain(people).collect()
+            }
+            WorksFor::Home => vec![FOR_THE_HOME],
+        }
+    }
+
+    pub async fn zone(&self) -> sqlx::Result<TimeZone> {
+        Ok(clock::zone(&self.books.time_zone().await?))
+    }
+}
+
+pub const FOR_THE_HOME: For = For { whose: Audience::Home, private: false };
+
+fn home_shelf(wiki: Wiki) -> Shelf {
+    Shelf { wiki, sight: Sight::All, is_private: false, is_of_the_home: true, whose: "for everybody at home" }
+}
+
+impl Shelf {
+    pub fn whose(&self) -> &'static str {
+        self.whose
+    }
+}
+
+/// Where the AI finds something that a line rests on, by the id that the search or a page shows.
+pub async fn evidence(account: &Account, shelf: &Shelf, id: Uuid) -> hub_wiki::Result<Option<Evidence>> {
+    if shelf.wiki.has_source(id).await? {
+        return Ok(Some(Evidence::Source(id)));
+    }
+    Ok(account.hub.index.named(&account.reader(), id).await.map(Evidence::Thing))
+}
+
+/// Finds who said these words here, and when. Only what a person said counts, and never the AI itself.
+pub async fn who_said(
+    account: &Account,
+    talk: Uuid,
+    is_private: bool,
+    quote: &str,
+) -> anyhow::Result<Option<NewMemo>> {
+    match &account.works_for {
+        WorksFor::Person { user, person } => {
+            // The answer to a question of the AI is something that they said, too.
+            let rows: Vec<(Uuid, Uuid, SqlTimestamp, Json<Body>)> = sqlx::query_as(
+                "select e.id, e.conversation_id, e.created_at, e.body
+                 from entries e join conversations c on c.id = e.conversation_id
+                 where (e.kind = 'person' or e.kind = 'result' and e.body->>'name' = $1) and ($2 or not c.private)
+                 order by e.conversation_id = $3 desc, e.id desc limit $4",
+            )
+            .bind(tools::ASK_PERSON)
+            .bind(is_private)
+            .bind(talk)
+            .bind(MESSAGES)
+            .fetch_all(&account.books.pool)
+            .await?;
+            let said = rows.into_iter().find(|(.., body)| match &body.0 {
+                Body::Person { content, .. } => says(&text_of(content), quote),
+                Body::Result { output, failed, .. } => !failed && says(output, quote),
+                _ => false,
+            });
+            let Some((message, talk, at, _)) = said else { return Ok(None) };
+            Ok(Some(NewMemo {
+                text: String::new(),
+                quote: quote.trim().to_owned(),
+                by: Some(*user),
+                by_name: name_of(account, *person).await?,
+                at: at.to_jiff(),
+                origin: Some(Origin { talk, message, is_chat: false }),
+                outside: false,
+            }))
+        }
+        WorksFor::Chat(chat) => {
+            type Heard = (String, String, SqlTimestamp, Option<Uuid>, Option<Uuid>);
+            let heard: Vec<Heard> = sqlx::query_as(
+                "select who, text, said_at, message, account from heard where who is not null order by id desc",
+            )
+            .fetch_all(&account.books.pool)
+            .await?;
+            let said = heard.into_iter().find(|(_, text, ..)| says(text, quote));
+            Ok(said.map(|(who, _, at, message, by)| NewMemo {
+                text: String::new(),
+                quote: quote.trim().to_owned(),
+                outside: by.is_none(),
+                by,
+                by_name: who,
+                at: at.to_jiff(),
+                origin: message.map(|message| Origin { talk: chat.room().chat, message, is_chat: true }),
+            }))
+        }
+        WorksFor::Home => Ok(None),
+    }
+}
+
+/// The name of this person, or nothing.
+pub async fn name_of(account: &Account, person: Uuid) -> anyhow::Result<String> {
+    Ok(account.home.home.person(person).await?.map(|person| person.name).unwrap_or_default())
+}
+
+/// What the AI has in mind about the family and whoever it works for, by topic, so that only what has changed is told
+/// again.
+pub async fn topics(account: &Account, is_private: bool) -> anyhow::Result<Vec<(String, String)>> {
+    let zone = account.zone().await?;
+    let mut topics = Vec::new();
+    for shelf in account.shelves(is_private).await? {
+        let InMind { always, memos, others, hidden } = shelf.wiki.in_mind(shelf.sight).await?;
+        let whose = shelf.whose();
+        for page in always {
+            topics.push((format!("{PAGE}{}” ({whose})", page.card.name), page.text));
+        }
+        topics.push((format!("Other pages of the wiki ({whose})"), list(&others)));
+        let memos: Vec<String> = memos.iter().map(|memo| format!("- {}", in_words(memo, &zone))).collect();
+        topics.push((format!("Kept lately and not on a page yet ({whose})"), short(memos)));
+        let questions = shelf.wiki.questions(shelf.sight).await?;
+        let questions = questions.iter().map(|open| format!("- {} (id {})", open.question, open.id)).collect();
+        topics.push((format!("What the wiki does not know yet ({whose})"), short(questions)));
+        if hidden > 0 {
+            let text = format!(
+                "There are {hidden} pages and memos from private conversations that are not shown here. search finds them \
+                 when you need them. That makes this conversation private."
+            );
+            topics.push(("Not shown".into(), text));
+        }
+    }
+    Ok(topics)
+}
+
+/// The same for a single question about somebody: the pages that are always in mind, and what was kept lately.
+pub async fn always_known(account: &Account) -> anyhow::Result<Vec<String>> {
+    let mut known = Vec::new();
+    for shelf in account.shelves(true).await? {
+        let InMind { always, memos, .. } = shelf.wiki.in_mind(shelf.sight).await?;
+        known.extend(always.into_iter().map(|page| page.text));
+        known.extend(memos.iter().map(|memo| format!("- {}", memo.text)));
+    }
+    Ok(known)
+}
+
+/// What the topic of a page that is always in mind begins with.
+pub const PAGE: &str = "Page “";
+
+/// A memo with who said it.
+pub fn in_words(memo: &WikiMemo, zone: &TimeZone) -> String {
+    let day = zone.to_datetime(memo.at).strftime("%-d %B %Y");
+    match &memo.by {
+        Some(by) => format!("{} ({by}, {day})", memo.text),
+        None => format!("{} ({day})", memo.text),
+    }
+}
+
+/// One line for each page.
+pub fn list(cards: &[WikiCard]) -> String {
+    short(cards.iter().map(|card| format!("- {}: {}", path(card), card.about)).collect())
+}
+
+/// Such as `House/Kitchen`.
+pub fn path(card: &WikiCard) -> String {
+    if card.folder.is_empty() { card.name.clone() } else { format!("{}/{}", card.folder, card.name) }
+}
+
+fn short(lines: Vec<String>) -> String {
+    if lines.is_empty() {
+        return "None yet.".into();
+    }
+    let mut text = String::new();
+    for (shown, line) in lines.iter().enumerate() {
+        if text.len() + line.len() > LONGEST_LIST {
+            text += &format!("[{} more. search finds them.]", lines.len() - shown);
+            break;
+        }
+        text += line;
+        text.push('\n');
+    }
+    text.trim_end().into()
+}

@@ -82,7 +82,7 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
     // The private space of a chat belongs to everybody in it, and not to one account.
     let viewer = match account.works_for {
         WorksFor::Person { user, person } => Some(Viewer { user, person }),
-        WorksFor::Chat(_) => None,
+        WorksFor::Chat(_) | WorksFor::Home => None,
     };
     let providers = account.hub.calendar_providers.clone();
     let own = Own { home: account.private.home.clone(), is_shown: with_own, viewer };

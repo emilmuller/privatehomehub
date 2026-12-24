@@ -6,7 +6,7 @@ use crate::{Result, Wiki, page::Sight, text::heading};
 
 /// The size of all pages that are always in mind, in characters. More would make every conversation slower and dearer, and
 /// the AI would not notice what matters.
-const MOST: usize = 24_000;
+const MOST: usize = 12_000;
 
 /// So many memos that no page has yet.
 const MOST_MEMOS: u32 = 60;

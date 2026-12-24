@@ -31,7 +31,9 @@ fn space(work: &Work, place: Place) -> Result<Space, Failure> {
     match (place, &work.account.works_for) {
         (Place::Home, _) => Ok(Space::Household),
         (Place::Private, WorksFor::Person { .. }) => Ok(Space::Private),
-        (Place::Private, WorksFor::Chat(_)) => Err(Failure("A chat has no private files. Use home.".into())),
+        (Place::Private, WorksFor::Chat(_) | WorksFor::Home) => {
+            Err(Failure("A chat has no private files. Use home.".into()))
+        }
     }
 }
 
@@ -234,7 +236,7 @@ impl Job for BrowseFiles {
                 let spaces = match input.folder {
                     Some(folder) => vec![files.file(&viewer, folder).await?.space],
                     // To a chat both are the same.
-                    None if matches!(work.account.works_for, WorksFor::Chat(_)) => vec![Space::Household],
+                    None if !matches!(work.account.works_for, WorksFor::Person { .. }) => vec![Space::Household],
                     None => [Space::Household, Space::Private].into_iter().filter(|space| fits(*space)).collect(),
                 };
                 for space in spaces {

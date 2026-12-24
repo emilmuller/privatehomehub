@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use super::{Failure, Job, Output, Request, Work, cut, page::Edit, page::edited};
+use super::{Failure, Job, Output, Request, Work, cut, skill::Edit, skill::edited};
 use crate::{
     account::{Account, WorksFor},
     deeds::HubRequest,

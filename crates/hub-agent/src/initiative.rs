@@ -29,7 +29,7 @@ use crate::{
     Agents, Inner,
     account::{Account, WorksFor},
     books::{Books, NewLetter, Origin, from_word, word},
-    chat, clock, pages, timer,
+    chat, clock, knowledge, timer,
     tools::{self, SUGGEST, SuggestInput},
 };
 
@@ -261,16 +261,7 @@ async fn facts(account: &Account, now: Timestamp) -> anyhow::Result<String> {
     let planned =
         planned.map(|schedule| format!("- {}: {}\n", schedule.title, tools::first_words(&schedule.instructions, 160)));
 
-    let pages = pages::list(account).await?;
-    let known = pages::seen(&pages, true, false);
-    let mut known: Vec<_> = known
-        .iter()
-        .filter(|page| page.always && page.name != pages::CHARACTER)
-        .map(|page| page.text.clone())
-        .collect();
-    let memories: Vec<String> =
-        sqlx::query_scalar("select text from memories order by created_at desc limit 100").fetch_all(pool).await?;
-    known.extend(memories.iter().map(|text| format!("- {text}")));
+    let known = knowledge::always_known(account).await?;
 
     let earlier: Vec<(SqlTimestamp, String, String, Option<String>)> =
         sqlx::query_as("select created_at, lead, title, outcome from ideas order by created_at desc limit 25")

@@ -18,7 +18,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::{Failure, Job, Output, Request, Work};
-use crate::{books::Body, clock};
+use crate::{
+    books::{Body, Entry},
+    clock,
+};
 
 const LARGEST: usize = 8 * 1024 * 1024;
 const PAGE: usize = 25_000;
@@ -199,6 +202,38 @@ fn mentions(body: &Body, address: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// What a page said that the AI has opened in this conversation, with its title.
+pub async fn opened(work: &Work, address: &str) -> Result<Option<(String, String)>, Failure> {
+    let books = &work.account.books;
+    let head = books.talk(work.talk.shown.id).await?.and_then(|talk| talk.head);
+    Ok(opened_on(&books.path(head).await?, address))
+}
+
+fn opened_on(path: &[Entry], address: &str) -> Option<(String, String)> {
+    let calls: Vec<&str> = path
+        .iter()
+        .filter_map(|entry| if let Body::Ai { reply, .. } = &entry.body { Some(reply) } else { None })
+        .flat_map(|reply| reply.calls())
+        .filter(|call| call.name == WebFetch::NAME && call.input["url"] == address)
+        .map(|call| call.id.as_str())
+        .collect();
+    let mut parts: Vec<&str> = Vec::new();
+    for entry in path {
+        if let Body::Result { call, output, failed: false, .. } = &entry.body
+            && calls.contains(&call.as_str())
+            && !parts.contains(&output.as_str())
+        {
+            parts.push(output);
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let text = parts.join("\n");
+    let heading = text.lines().find_map(|line| line.strip_prefix("# ")).unwrap_or(address);
+    Some((super::first_words(heading, 120), text))
 }
 
 /// Opens web pages on the public internet.

@@ -124,7 +124,8 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     let ai = owner.ai();
     for question in [
         "What can you do for us?",
-        "Can you keep an eye on a few things for me?",
+        "Can you keep an eye on a few things for me? I drink my coffee black, and please don't disturb me before 7. Emma is \
+         allergic to nuts.",
         "Make a shopping list for us",
         "How much electricity do we use?",
         "When is Leo's dentist appointment?",
@@ -273,6 +274,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if is_told("You write the one line that greets somebody") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
+    }
+    if is_told("and you look after the wiki of") {
+        return Say { text: "There is nothing that has to change.", ..Say::default() };
     }
     if is_told("Decide whether there is one thing it should get ready") {
         return ideas::noticed(&question);
@@ -622,37 +626,28 @@ fn keep_an_eye(turn: usize) -> Say {
     let plan = |title: &str, instructions: &str, time: Value| {
         ("create_schedule", json!({ "title": title, "instructions": instructions, "time": time }))
     };
-    let page = |name: &str, about: &str, kind: &str, shared: bool, text: &str| {
-        let page = json!({
-            "name": name, "about": about, "kind": kind, "shared": shared, "text": text, "why": "Learned while planning"
-        });
-        ("save_page", page)
-    };
     match turn {
         0 => Say {
             thinking: "They want me to look after things without being asked. I plan that and write down what I need.",
             calls: vec![
-                ("remember", json!({ "text": "Bob drinks his coffee black and is not to be disturbed before 7." })),
-                ("remember", json!({ "text": "Emma is allergic to nuts." })),
-                page(
-                    "garden",
-                    "What grows in the garden and what it needs",
-                    "knowledge",
-                    true,
-                    "The garden faces south. Alice looks after the beds, [[Bob Berg|Bob]] mows.\n\n\
-                     | Plant | Water | Good to know |\n| --- | --- | --- |\n\
-                     | Tomatoes | Every morning | In the greenhouse until June |\n\
-                     | Roses | Twice a week | Cut back in March |\n| Mint | When dry | Stays in its pot |\n\n\
-                     What to do each week is in [[weekly plan]].",
+                (
+                    "remember",
+                    json!({
+                        "text": "Bob drinks his coffee black and is not to be disturbed before 7.",
+                        "quote": "I drink my coffee black, and please don't disturb me before 7."
+                    }),
                 ),
-                page(
-                    "weekly plan",
-                    "How to put together the plan for the week",
-                    "skill",
-                    false,
-                    "1. Read the calendar of the coming week and look for days with little time.\n\
-                     2. Look at the weather before planning anything in the [[garden]].\n\
-                     3. Three lines are enough. Bob reads it with his first coffee.",
+                ("remember", json!({ "text": "Emma is allergic to nuts.", "quote": "Emma is allergic to nuts." })),
+                (
+                    "save_skill",
+                    json!({
+                        "name": "weekly plan",
+                        "about": "How to put together the plan for the week",
+                        "text": "1. Read the calendar of the coming week and look for days with little time.\n\
+                                 2. Look at the weather before planning anything in the garden.\n\
+                                 3. Three lines are enough. Bob reads it with his first coffee.",
+                        "why": "Learned while planning"
+                    }),
                 ),
             ],
             ..Say::default()

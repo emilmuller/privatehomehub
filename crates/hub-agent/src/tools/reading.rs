@@ -19,7 +19,7 @@ pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
         WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Somebody here is not at home here".into())),
-        WorksFor::Chat(_) => files.viewer_of_the_home().await?,
+        WorksFor::Chat(_) | WorksFor::Home => files.viewer_of_the_home().await?,
     })
 }
 

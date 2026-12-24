@@ -28,6 +28,12 @@ impl Index {
         Ok(things)
     }
 
+    /// The thing with this id, whatever part of the hub keeps it. The AI knows things by nothing but that.
+    pub async fn named(&self, reader: &Reader, id: Uuid) -> Option<Key> {
+        let keys: Vec<Key> = self.sources().iter().map(|source| Key::new(source.name(), id)).collect();
+        self.are_there(reader, &keys).await.into_iter().next()
+    }
+
     /// Which of these are still there for this reader. If nobody can say, they are not.
     pub async fn are_there(&self, reader: &Reader, keys: &[Key]) -> HashSet<Key> {
         let sources = by_source(keys).into_iter().filter_map(|(name, ids)| Some((self.source(&name)?, ids)));

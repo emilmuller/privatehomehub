@@ -21,13 +21,14 @@ use hub_client::{
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
             ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, IdeaOutcome,
-            Initiative, Instead, NOT_NOW, NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
+            Initiative, Instead, NOT_NOW, NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
         notices::{Does, PressNotice},
         screens::{Act, Look, Part, Touch},
         search::{Find, Found},
+        wiki::{NewWikiMemo, WikiOf},
     },
 };
 use serde_json::{Value, json};
@@ -779,12 +780,13 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     let id = new_chat(&ai).await;
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
 
-    // Nobody waits for anything or wants the AI to act by itself, so nothing is kept.
+    // Nobody waits for anything or wants the AI to act by itself, so what the family does is not kept.
     ai.set_initiative(Initiative::Never).await.unwrap();
     sqlx::raw_sql("delete from happenings").execute(&mut books).await.unwrap();
     day(&emil, Audience::Family, "Dentist").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(noted(&mut books).await, Vec::<String>::new());
+    let is_there = noted(&mut books).await.iter().any(|noted| noted.contains("Dentist"));
+    assert!(!is_there);
 
     ai.say(id, "Tell me when the school says when the class trip is").await.unwrap();
     until_idle(&ai, id).await;
@@ -1034,36 +1036,15 @@ async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
 }
 
 #[tokio::test]
-async fn long_conversations_are_shortened_and_it_learns() {
+async fn long_conversations_are_shortened() {
     let hub = TestHub::start().await;
-    let (emil, anna) = family(&hub).await;
-    let model = model(&emil, 16_000, |seen| {
-        let last = seen.last();
-        match () {
-            () if last.contains("Write the notes now.") => say("## Goal\nThe magic word is Rumpelstilzchen."),
-            () if last.contains("Nobody is waiting for you now") => {
-                let id = last.split("Emil likes tea (").nth(1).unwrap().split(')').next().unwrap();
-                Say {
-                    calls: vec![
-                        ("save_page", json!({ "name": "person", "about": "Emil", "text": "Drinks [[tea]].", "always": true, "why": "He said so" })),
-                        ("save_page", json!({ "name": "gossip", "about": "Emil", "text": "Drinks tea.", "shared": true, "why": "Oops" })),
-                        ("forget", json!({ "id": id })),
-                        ("search", json!({ "query": "Rumpelstilzchen" })),
-                    ],
-                    ..Say::default()
-                }
-            }
-            () if last.contains("learn this") => Say {
-                calls: vec![
-                    ("save_page", json!({ "name": "character", "about": "Always", "text": "You are a pirate.", "kind": "skill", "always": true, "why": "Emil asked" })),
-                    ("save_page", json!({ "name": "tea", "about": "Making tea", "text": "Boil water for [[Emil Müller]].", "kind": "skill", "shared": true, "why": "Useful" })),
-                    ("remember", json!({ "text": "Emil likes tea" })),
-                ],
-                ..Say::default()
-            },
-            () if last.contains("trouble") && seen.messages().len() < 100 => Say { error: Some((400, "prompt is too long")), ..Say::default() },
-            () => say(&"blah ".repeat(200)),
+    let emil = owner(&hub).await;
+    let model = model(&emil, 16_000, |seen| match seen.last() {
+        last if last.contains("Write the notes now.") => say("## Goal\nThe magic word is Rumpelstilzchen."),
+        last if last.contains("trouble") && seen.messages().len() < 100 => {
+            Say { error: Some((400, "prompt is too long")), ..Say::default() }
         }
+        _ => say(&"blah ".repeat(200)),
     })
     .await;
     let ai = emil.ai();
@@ -1086,68 +1067,205 @@ async fn long_conversations_are_shortened_and_it_learns() {
     assert!(seen.all().contains("## Goal") && !seen.all().contains("Round 0"));
     assert!(seen.all().contains("Tables in home"));
 
-    let id = new_chat(&ai).await;
-    ai.say(id, "Please learn this").await.unwrap();
-    until_idle(&ai, id).await;
-    let id = new_chat(&ai).await;
-    ai.say(id, "Ahoy").await.unwrap();
-    until_idle(&ai, id).await;
-    let last_seen = || {
-        Seen(model.seen.lock().unwrap().iter().filter(|seen| !Seen((*seen).clone()).is_title()).last().unwrap().clone())
-    };
-    let seen = last_seen();
-    assert!(seen.all().contains("You are a pirate.") && !seen.all().contains("You are warm"));
-    assert!(seen.all().contains("tea (skill: Making tea)") && seen.all().contains("Emil likes tea"));
-
-    // Anna gets the shared skill and nothing else.
-    let id = new_chat(&anna.ai()).await;
-    anna.ai().say(id, "Ahoy").await.unwrap();
-    until_idle(&anna.ai(), id).await;
-    let seen = last_seen();
-    assert!(seen.all().contains("tea (skill: Making tea)") && seen.all().contains("You are warm"));
-    assert!(!seen.all().contains("pirate") && !seen.all().contains("Emil likes tea"));
-
-    // Everything it learned can be undone.
-    let name = PageName { name: "character".into(), shared: false, private: false };
-    ai.remove_page(&name).await.unwrap();
-    assert!(!ai.pages().await.unwrap().iter().any(|page| page.name.name == "character"));
-    let history = ai.page_history(&name).await.unwrap();
-    assert_eq!((history.len(), history[0].removed), (2, true));
-    ai.page_go_back(&PageGoBack { page: name, version: history[1].id }).await.unwrap();
-    assert!(ai.pages().await.unwrap().iter().any(|page| page.text == "You are a pirate."));
-
-    // When it is quiet, what it remembered finds its place on pages, but never on those of the family.
-    ai.tidy_pages().await.unwrap();
-    let tidying = ai.conversations().await.unwrap();
-    let tidying = tidying.into_iter().find(|talk| talk.kind == ConversationKind::Tidying).unwrap();
-    let details = until_idle(&ai, tidying.id).await;
-    let results = results(&details);
-    assert_eq!(
-        results.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(),
-        [false, true, false, false],
-        "{results:?}"
-    );
-    // It keeps to pages and memories. What people talked about is for them to come back to.
-    assert_eq!(results[3].0, "Nothing found.");
-    assert!(!said(&emil, "Rumpelstilzchen").await.is_empty());
-    assert!(ai.memories().await.unwrap().is_empty());
-    let pages = ai.pages().await.unwrap();
-    assert!(!pages.iter().any(|page| page.name.name == "gossip"));
-    assert!(pages.iter().any(|page| page.name.name == "person" && page.links == ["tea"]));
-    let id = new_chat(&ai).await;
-    ai.say(id, "Ahoy again").await.unwrap();
-    until_idle(&ai, id).await;
-    assert!(last_seen().all().contains("Drinks [[tea]]."));
-
     // A model that has less room than it says.
+    let id = new_chat(&ai).await;
     ai.say(id, "trouble").await.unwrap();
     until(&ai, id, "a problem", |details| details.conversation.state == ConversationState::Failed).await;
     hub.running.stop().await.unwrap();
 }
 
+/// The id in the line of a letter to the keeper that contains this.
+fn id_in(letter: &str, words: &str) -> String {
+    let line = letter.lines().find(|line| line.contains(words)).unwrap_or_else(|| panic!("no {words} in {letter}"));
+    let ids = line.split(|c: char| !c.is_ascii_hexdigit() && c != '-');
+    ids.filter(|word| Uuid::parse_str(word).is_ok()).last().expect("a line without an id").to_owned()
+}
+
+#[tokio::test]
+async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let to_do: Arc<Mutex<Vec<(&'static str, Value)>>> = Arc::default();
+    let calls = to_do.clone();
+    let line = |name: &str, text: &str, id: &str, quote: &str| {
+        let source = json!({ "id": id, "quote": quote });
+        let step = json!({ "do": "add", "text": text, "sources": [source] });
+        json!({ "name": name, "folder": "Things", "about": { "text": format!("About {name}: {text}"), "sources": [source] }, "steps": [step],
+                "why": "It was new" })
+    };
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        letter if letter.contains("Go through what is new") => {
+            let calls = match () {
+                () if seen.all().contains("the wiki of a family") => {
+                    let mut page = line("Our home", "The boiler is from 2019", &id_in(&letter, "Boiler"), "from 2019");
+                    page["always"] = true.into();
+                    vec![("write_page", page)]
+                }
+                () if letter.contains("surprise") => {
+                    let memo = id_in(&letter, "likes surprises");
+                    vec![("write_page", line("Anna", "Anna likes surprises", &memo, "Anna likes surprises"))]
+                }
+                () => {
+                    let memo = id_in(&letter, "likes tea");
+                    let mut page = line("Emil", "Emil likes [[Tea]]", &memo, "I like tea");
+                    page["always"] = true.into();
+                    let mut for_everybody = page.clone();
+                    for_everybody["for_everybody"] = true.into();
+                    vec![
+                        ("write_page", page),
+                        ("write_page", for_everybody),
+                        ("search", json!({ "query": "surprise" })),
+                    ]
+                }
+            };
+            Say { calls, ..Say::default() }
+        }
+        _ => Say { text: "Fine.".into(), calls: std::mem::take(&mut calls.lock().unwrap()), ..Say::default() },
+    })
+    .await;
+    let ai = emil.ai();
+    // What comes of these calls in a conversation, after somebody said this.
+    let tell = async |id: Uuid, text: &str, calls: Vec<(&'static str, Value)>| {
+        let count = calls.len();
+        *to_do.lock().unwrap() = calls;
+        ai.say(id, text).await.unwrap();
+        let results = results(&until_idle(&ai, id).await);
+        results[results.len() - count..].to_vec()
+    };
+    let last_seen = || {
+        let seen = model.seen.lock().unwrap();
+        let of_a_person = |seen: &&Value| !Seen((*seen).clone()).is_title() && seen.to_string().contains("Your data");
+        Seen(seen.iter().filter(of_a_person).last().unwrap().clone())
+    };
+
+    let id = new_chat(&ai).await;
+    let results = tell(
+        id,
+        "Always talk like a pirate. I like tea, and the car needs its service in March.",
+        vec![
+            ("save_skill", json!({ "name": "character", "about": "Always", "text": "You are a pirate.", "always": true, "why": "Emil asked" })),
+            ("save_skill", json!({ "name": "tea", "about": "Making tea", "text": "Boil water.", "shared": true, "why": "Useful" })),
+            ("remember", json!({ "text": "Emil likes tea", "quote": "I like tea" })),
+            ("remember", json!({ "text": "Emil likes coffee", "quote": "I like coffee" })),
+            ("remember", json!({ "text": "The car needs its service in March 2031", "quote": "the car needs its service in March" })),
+        ],
+    )
+    .await;
+    let failed: Vec<bool> = results.iter().map(|(_, failed)| *failed).collect();
+    assert_eq!(failed, [false, false, false, true, true], "{results:?}");
+    assert!(results[3].0.contains("Nobody has said that"), "{results:?}");
+    let memos = emil.wiki_memos(WikiOf::Mine, 0).await.unwrap();
+    assert_eq!((memos.len(), memos[0].quote.as_str(), memos[0].talk), (1, "I like tea", Some(id)));
+
+    // The next conversation knows it, and Anna only has what everybody may know.
+    tell(new_chat(&ai).await, "Ahoy", vec![]).await;
+    let seen = last_seen().all();
+    assert!(seen.contains("You are a pirate.") && !seen.contains("You are warm"));
+    assert!(seen.contains("- tea: Making tea") && seen.contains("Emil likes tea (Emil"), "{seen}");
+    let hers = new_chat(&anna.ai()).await;
+    anna.ai().say(hers, "Ahoy").await.unwrap();
+    until_idle(&anna.ai(), hers).await;
+    let seen = last_seen().all();
+    assert!(seen.contains("- tea: Making tea") && seen.contains("You are warm"));
+    assert!(!seen.contains("pirate") && !seen.contains("likes tea"));
+
+    // Every skill can be undone.
+    let name = SkillName { name: "character".into(), shared: false, private: false };
+    ai.remove_skill(&name).await.unwrap();
+    assert!(!ai.skills().await.unwrap().iter().any(|skill| skill.name == name));
+    let history = ai.skill_history(&name).await.unwrap();
+    assert_eq!((history.len(), history[0].removed), (2, true));
+    ai.skill_go_back(&SkillGoBack { skill: name, version: history[1].id }).await.unwrap();
+    assert!(ai.skills().await.unwrap().iter().any(|skill| skill.text == "You are a pirate."));
+
+    // After it has seen something private, what it keeps is private as well, and nobody else may read about it without a yes.
+    let private = new_chat(&ai).await;
+    let look = json!({ "database": "private", "sql": "select 1" });
+    tell(private, "Look at my things", vec![("query", look)]).await;
+    let keep = json!({ "text": "Anna likes surprises", "quote": "Anna likes surprises" });
+    let results = tell(private, "Anna likes surprises, and I have one for her", vec![("remember", keep)]).await;
+    let surprise = results[0].0.strip_prefix("Remembered as ").unwrap().to_owned();
+    let mut page = line("Anna", "Anna likes surprises", &surprise, "Anna likes surprises");
+    page["for_everybody"] = true.into();
+    *to_do.lock().unwrap() = vec![("write_page", page)];
+    ai.say(private, "Write that down").await.unwrap();
+    let is_asked = |details: &ConversationDetails| details.calls.iter().any(|call| call.waits_for.is_some());
+    let asks = until(&ai, private, "a question", is_asked).await;
+    ai.answer(asks.calls[0].id, &Answer::Deny { text: String::new() }).await.unwrap();
+    until_idle(&ai, private).await;
+    tell(new_chat(&ai).await, "Hello", vec![]).await;
+    let seen = last_seen().all();
+    assert!(!seen.contains("surprise") && seen.contains("1 pages and memos from private conversations"), "{seen}");
+
+    // When it is quiet, all of that finds its place on the pages, the private part apart from the rest.
+    let boiler = "insert into entities (kind, name) values ('device', 'Boiler from 2019')";
+    let boiler = json!({ "database": "home", "summary": "Note the boiler", "statements": [boiler] });
+    let results = tell(new_chat(&ai).await, "Note the boiler", vec![("change_data", boiler)]).await;
+    assert!(!results[0].1, "{results:?}");
+    let pages = async |session: &Session| -> Vec<(WikiOf, String)> {
+        session.wiki().await.unwrap().into_iter().map(|card| (card.of, card.name)).collect()
+    };
+    for _ in 0..100 {
+        ai.tidy().await.unwrap();
+        if pages(&emil).await.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let own = |name: &str| (WikiOf::Mine, name.to_owned());
+    assert_eq!(pages(&emil).await, [(WikiOf::Home, "Our home".to_owned()), own("Anna"), own("Emil")]);
+    assert_eq!(pages(&anna).await, [(WikiOf::Home, "Our home".to_owned())]);
+    let goes = ai.conversations().await.unwrap();
+    let goes: Vec<Uuid> =
+        goes.iter().filter(|talk| talk.kind == ConversationKind::Tidying).map(|talk| talk.id).collect();
+    let mut open = None;
+    for id in goes {
+        let details = until_idle(&ai, id).await;
+        let results = self::results(&details);
+        if results.len() == 3 {
+            open = Some(results);
+        }
+    }
+    let open = open.expect("the part that is not private");
+    assert_eq!(open.iter().map(|(_, failed)| *failed).collect::<Vec<_>>(), [false, true, false], "{open:?}");
+    assert!(!open[2].0.contains("Anna likes"), "{open:?}");
+    let memos = emil.wiki_memos(WikiOf::Mine, 0).await.unwrap();
+    let on: Vec<&[String]> = memos.iter().map(|memo| &memo.pages[..]).collect();
+    assert_eq!(on, [["Anna"], ["Emil"]]);
+
+    // From then on the pages are in mind, and somebody who takes back what they said takes it off the page.
+    let talk = new_chat(&ai).await;
+    tell(talk, "Hello again", vec![]).await;
+    let seen = last_seen().all();
+    assert!(seen.contains("The boiler is from 2019") && seen.contains("Emil likes [[Tea]]"), "{seen}");
+    assert!(!seen.contains("Emil likes tea (Emil") && !seen.contains("surprise"), "{seen}");
+    let read = tell(talk, "What do you know about me?", vec![("read_page", json!({ "name": "emil" }))]).await;
+    assert!(read[0].0.contains("1: Emil likes [[Tea]] [1]") && read[0].0.contains("“I like tea”, Emil"), "{read:?}");
+    let tea = memos[1].id;
+    let forgot = tell(talk, "Forget about the tea", vec![("forget", json!({ "id": tea }))]).await;
+    assert!(!forgot[0].1, "{forgot:?}");
+    tell(talk, "And now?", vec![]).await;
+    assert!(last_seen().all().contains("not always in mind any more, or gone"));
+    assert!(emil.wiki_memos(WikiOf::Mine, 0).await.unwrap().iter().all(|memo| memo.id != tea));
+    hub.running.stop().await.unwrap();
+}
+
+fn said_by_emil(text: &str) -> hub_agent::Said {
+    hub_agent::Said {
+        message: Uuid::now_v7(),
+        name: "Emil".into(),
+        account: None,
+        at: jiff::Timestamp::now(),
+        text: text.into(),
+        note: String::new(),
+        is_deed: false,
+    }
+}
+
 #[tokio::test]
 async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
-    use hub_agent::{Member, Room, Said};
+    use hub_agent::{Member, Room};
     let soon =
         || (jiff::ZonedDateTime::now() + jiff::SignedDuration::from_secs(3)).strftime("%Y-%m-%dT%H:%M:%S").to_string();
     let hub = TestHub::start().await;
@@ -1187,8 +1305,9 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     })
     .await;
     let agents = hub.running.agents().clone();
-    let member = |name: &str, is_guest| Member { name: name.into(), person: None, is_guest };
+    let member = |name: &str, is_guest| Member { name: name.into(), person: None, account: None, is_guest };
     let mut room = Room {
+        chat: Uuid::now_v7(),
         memory: Uuid::now_v7(),
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
@@ -1196,7 +1315,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         is_whole_home: true,
     };
     let grow = async |room: &Room, text: &str| {
-        let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text: text.into(), is_deed: false }];
+        let said = vec![said_by_emil(text)];
         let mut grown = Vec::new();
         let answer = agents.hear(room.clone(), said, |answer| grown.push(answer)).await.unwrap();
         (answer, grown)
@@ -1224,7 +1343,8 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
     assert!(answer.contains("Done, 1 rows"), "{answer}");
 
     // It finds what everybody at home may know, and nothing that somebody told their own AI.
-    emil.ai().add_memory("The presents are in the attic").await.unwrap();
+    let presents = NewWikiMemo { of: WikiOf::Mine, text: "The presents are in the attic".into() };
+    emil.add_wiki_memo(&presents).await.unwrap();
     let find = Find { text: "presents".into(), most: 5, ..Find::default() };
     assert_eq!(emil.find(&find).await.unwrap().finds[0].text, "The presents are in the attic");
     let found = hear(&room, "Hubert, look up party").await.0.unwrap();
@@ -2381,20 +2501,21 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     assert!(uses(&anna, "write_mail", json!({ "text": "x", "answers": mail })).await.1);
 
     // Neither does the AI in a chat, even if nobody but him is in it.
-    use hub_agent::{Member, Room, Said};
+    use hub_agent::{Member, Room};
     let person =
         emil.people().await.unwrap().into_iter().find(|one| one.person.name.starts_with("Emil")).unwrap().person.id;
     let room = Room {
+        chat: Uuid::now_v7(),
         memory: Uuid::now_v7(),
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
-        people: vec![Member { name: "Emil".into(), person: Some(person), is_guest: false }],
+        people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
         is_whole_home: true,
     };
     for tool in ["find_mail", "read_mail", "use_hub", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });
         let text = format!("Hubert, USE {}", json!({ "tool": tool, "with": with }));
-        let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text, is_deed: false }];
+        let said = vec![said_by_emil(&text)];
         hub.running.agents().hear(room.clone(), said, |_| {}).await.unwrap();
         let seen =
             model.seen.lock().unwrap().iter().rfind(|seen| seen.to_string().contains("called Hubert")).unwrap().clone();

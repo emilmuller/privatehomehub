@@ -747,49 +747,23 @@ pub struct Notification {
 }
 
 /// Something the AI remembers about a person across conversations.
+/// How the AI does something, or how it behaves. It writes and improves its skills by itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Memory {
-    pub id: Uuid,
-    pub text: String,
-    pub created_at: Timestamp,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NewMemory {
-    pub text: String,
-}
-
-/// Something the AI wrote down for itself: what it knows, or how it does something. Pages link to each other like a
-/// small encyclopedia about the household. The AI writes and improves them itself.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Page {
+pub struct Skill {
     #[serde(flatten)]
-    pub name: PageName,
-    /// What it is about, in one sentence.
+    pub name: SkillName,
+    /// When it is useful, in one sentence.
     pub about: String,
-    /// Markdown. `[[name]]` or `[[name|other words]]` links to another page, or to something in the home by its name.
+    /// Markdown.
     pub text: String,
-    pub kind: PageKind,
     /// Always in the AI's mind instead of being looked up.
     pub always: bool,
-    /// The names the text links to.
-    pub links: Vec<String>,
     pub changed_at: Timestamp,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PageKind {
-    /// What the AI knows about something.
-    #[default]
-    Knowledge,
-    /// How the AI does something, or how it behaves.
-    Skill,
-}
-
-/// Which page is meant. Pages with the same name can exist beside each other.
+/// Which skill is meant. Skills with the same name can exist beside each other.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageName {
+pub struct SkillName {
     pub name: String,
     /// For everyone in the household. Otherwise only for this person.
     pub shared: bool,
@@ -799,19 +773,19 @@ pub struct PageName {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageVersion {
+pub struct SkillVersion {
     pub id: Uuid,
-    /// The page was removed at this point.
+    /// It was removed at this point.
     pub removed: bool,
     /// What was changed and where it comes from.
     pub why: String,
-    pub page: Page,
+    pub skill: Skill,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageGoBack {
+pub struct SkillGoBack {
     #[serde(flatten)]
-    pub page: PageName,
+    pub skill: SkillName,
     pub version: Uuid,
 }
 
@@ -882,8 +856,7 @@ pub enum AiEvent {
     },
     SchedulesChanged,
     IdeasChanged,
-    MemoriesChanged,
-    PagesChanged,
+    SkillsChanged,
     /// Only sent to the computer that should do it.
     ComputerCall {
         call: ComputerCall,

@@ -40,7 +40,7 @@ pub(crate) fn known_as(name: &str) -> String {
 
 impl PageRow {
     /// Whether a link to this name leads here.
-    fn is_called(&self, name: &str) -> bool {
+    pub fn is_called(&self, name: &str) -> bool {
         let name = known_as(name);
         self.known_as == name || self.former.contains(&name)
     }

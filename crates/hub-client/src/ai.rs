@@ -4,8 +4,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, ChatStep, ChooseModel,
         ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        Ideas, Initiative, LookedAround, Memory, NewConversation, NewMemory, NewMessage, Notification, Page,
-        PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange,
+        Ideas, Initiative, LookedAround, NewConversation, NewMessage, Notification,
+        Permission, Placed, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
     },
     screens::{Look, Touch},
 };
@@ -196,38 +196,28 @@ impl Ai {
         self.post("/notifications/read", &json!({ "ids": ids })).await
     }
 
-    pub async fn memories(&self) -> Result<Vec<Memory>, Error> {
-        self.get("/memories").await
-    }
-
-    pub async fn add_memory(&self, text: &str) -> Result<Memory, Error> {
-        self.post("/memories", &NewMemory { text: text.into() }).await
-    }
-
-    pub async fn forget(&self, memory: Uuid) -> Result<(), Error> {
-        self.with(Method::DELETE, &format!("/memories/{memory}"), &()).await
-    }
-
-    pub async fn pages(&self) -> Result<Vec<Page>, Error> {
-        self.get("/pages").await
+    /// How the AI does things, and how it behaves.
+    pub async fn skills(&self) -> Result<Vec<Skill>, Error> {
+        self.get("/skills").await
     }
 
     /// Every version there ever was, newest first.
-    pub async fn page_history(&self, page: &PageName) -> Result<Vec<PageVersion>, Error> {
-        self.post("/pages/history", page).await
+    pub async fn skill_history(&self, skill: &SkillName) -> Result<Vec<SkillVersion>, Error> {
+        self.post("/skills/history", skill).await
     }
 
-    pub async fn page_go_back(&self, to: &PageGoBack) -> Result<(), Error> {
-        self.post("/pages/go-back", to).await
+    pub async fn skill_go_back(&self, to: &SkillGoBack) -> Result<(), Error> {
+        self.post("/skills/go-back", to).await
     }
 
-    /// Lets the AI put in order what it learned, instead of waiting until it does that by itself.
-    pub async fn tidy_pages(&self) -> Result<(), Error> {
-        self.post("/pages/tidy", &()).await
+    pub async fn remove_skill(&self, skill: &SkillName) -> Result<(), Error> {
+        self.post("/skills/remove", skill).await
     }
 
-    pub async fn remove_page(&self, page: &PageName) -> Result<(), Error> {
-        self.post("/pages/remove", page).await
+    /// Lets the AI put the wikis in order now, the one of this person and the one of the family, instead of waiting until it
+    /// does that by itself.
+    pub async fn tidy(&self) -> Result<(), Error> {
+        self.post("/tidy", &()).await
     }
 
     /// What this person allowed the AI for good.

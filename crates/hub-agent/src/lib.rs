@@ -15,12 +15,13 @@ mod finds;
 mod happenings;
 mod hidden;
 mod initiative;
+mod knowledge;
 mod mcp;
-mod pages;
 mod post;
 mod routes;
 mod settings;
 mod show;
+mod skills;
 mod spending;
 mod standins;
 mod tidy;
@@ -53,13 +54,14 @@ use hub_browser::Browsers;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_index::Index;
-use hub_wiki::Wikis;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::ai::{Absence, AiTrouble};
 use hub_safe::Safe;
+use hub_wiki::Wikis;
+use jiff::tz::TimeZone;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
 
@@ -105,6 +107,9 @@ pub struct Setup {
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
 }
+
+/// Stands for everybody at home where an account would. It is not one, so nobody can sign in with it.
+const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
@@ -261,6 +266,16 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
+        self.start_keeper().await;
+    }
+
+    /// Lets the AI look after the wiki of the family, as soon as there is an AI.
+    async fn start_keeper(&self) {
+        if self.is_ready()
+            && let Err(error) = self.keeper().await
+        {
+            tracing::error!("Nobody looks after the wiki of the family: {error:#}");
+        }
     }
 
     /// Lets the AI do what people do in the app. For when the hub starts. They are let go when it stops.
@@ -377,18 +392,30 @@ impl Agents {
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {
         anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
         let cell = lock(&self.0.accounts).entry(user).or_default().clone();
-        let account = cell
-            .get_or_try_init(async || {
-                let books = self.0.books.open(user, Books::open).await?;
-                let private = self.0.private_homes.open(user).await?;
-                let news = self.0.live.listen(user);
-                let person = WorksFor::Person { user, person };
-                let account = Account::new(person, self.0.shared.clone(), books, private.into(), news);
-                account.resume().await?;
-                anyhow::Ok(account)
-            })
-            .await?;
+        Ok(cell.get_or_try_init(|| self.open(user, WorksFor::Person { user, person })).await?.clone())
+    }
+
+    /// The AI as the one who looks after the wiki of the family. It works for nobody in particular.
+    async fn keeper(&self) -> anyhow::Result<Arc<Account>> {
+        anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
+        let cell = lock(&self.0.accounts).entry(FAMILY).or_default().clone();
+        let account = cell.get_or_try_init(|| self.open(FAMILY, WorksFor::Home)).await?;
+        if let Some(zone) = TimeZone::system().iana_name() {
+            account.set_time_zone(zone).await?;
+        }
         Ok(account.clone())
+    }
+
+    async fn open(&self, id: Uuid, works_for: WorksFor) -> anyhow::Result<Arc<Account>> {
+        let books = self.0.books.open(id, Books::open).await?;
+        let private = match works_for {
+            // Whoever works for everybody has nothing that others may not see.
+            WorksFor::Home => self.0.shared.home.clone(),
+            _ => self.0.private_homes.open(id).await?.into(),
+        };
+        let account = Account::new(works_for, self.0.shared.clone(), books, private, self.0.live.listen(id));
+        account.resume().await?;
+        Ok(account)
     }
 
     /// Tells somebody something that no conversation is about.

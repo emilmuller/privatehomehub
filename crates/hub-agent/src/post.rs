@@ -201,7 +201,7 @@ async fn screen_name(account: &Account) -> anyhow::Result<String> {
         WorksFor::Person { person, .. } => {
             account.home.home.person(person).await?.map(|person| person.name).unwrap_or_default()
         }
-        WorksFor::Chat(_) => String::new(),
+        WorksFor::Chat(_) | WorksFor::Home => String::new(),
     })
 }
 

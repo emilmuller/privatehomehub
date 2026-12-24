@@ -19,6 +19,7 @@
 //! The search finds the pages and what was kept from talks. Who may change what is up to [`Wikis`], and who asks is up to
 //! whoever calls it.
 
+mod care;
 mod check;
 mod edit;
 mod finds;
@@ -47,6 +48,7 @@ use hub_protocol::wiki::WikiOf;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+pub use check::says;
 pub use finds::{MEMOS, PAGES, add_to};
 pub use keeper::{Cite, Due, Evidence, Step, Write, Written};
 pub use mind::{InMind, Open};

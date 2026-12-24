@@ -26,6 +26,7 @@ use crate::{
     finds::CONVERSATIONS,
     initiative, show,
     standins::{self, Candidate, Turn},
+    tidy,
     tools::{self, AnswerFor, Failure, Work},
 };
 
@@ -221,7 +222,7 @@ impl Thread {
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, private, self.path()).await?);
+        bodies.extend(context::news(&account, talk, private, self.path()).await?);
         let note = context::note(Timestamp::now(), &account.books.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -294,7 +295,7 @@ impl Thread {
         }
         if talk.private
             && !context::knows_private_background(self.path())
-            && let Some(news) = context::news(&account, true, self.path()).await?
+            && let Some(news) = context::news(&account, talk, true, self.path()).await?
         {
             self.append(talk, vec![news], async |_| Ok(())).await?;
         }
@@ -537,7 +538,7 @@ impl Thread {
         };
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
-        bodies.extend(context::news(&self.account, talk.private, &[]).await?);
+        bodies.extend(context::news(&self.account, talk, talk.private, &[]).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -559,6 +560,9 @@ impl Thread {
         self.report(talk, run, &answer).await?;
         if talk.shown.kind == ConversationKind::Idea {
             initiative::finished(&account, talk.shown.id).await?;
+        }
+        if talk.shown.kind == ConversationKind::Tidying {
+            tidy::finished(&account, talk.shown.id, true).await?;
         }
 
         let is_chat = talk.shown.kind == ConversationKind::Chat;
@@ -593,6 +597,9 @@ impl Thread {
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
             initiative::finished(&self.account, talk.shown.id).await?;
+        }
+        if talk.shown.kind == ConversationKind::Tidying {
+            tidy::finished(&self.account, talk.shown.id, false).await?;
         }
         let matters = !is_idea && !matches!(talk.shown.kind, ConversationKind::Helper | ConversationKind::Tidying);
         // A chat between people is no place for problems of the hub.

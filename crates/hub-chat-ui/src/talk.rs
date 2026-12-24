@@ -772,9 +772,8 @@ impl StepKind {
             "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" | "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
-            "read_page" | "save_page" | "remove_page" | "search" | "remember" | "forget" | "read_conversation" => {
-                Self::Knowledge
-            }
+            "read_page" | "write_page" | "save_skill" | "remove_skill" | "search" | "remember" | "forget"
+            | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "show" => Self::Showing,
