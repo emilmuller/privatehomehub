@@ -607,7 +607,8 @@ impl Mail {
             .take(100)
             .collect();
         let name = if name.trim().is_empty() { "Mail" } else { name.trim() };
-        let file = self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to, mail.is_mine).await?;
+        let file =
+            self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to, mail.is_mine).await?;
         let paper = papers.hand_in(reader_of_papers(reader), &[file.id]).await?;
         store.remembered(thread).await?;
         self.tell(reader.user, MAIL);
