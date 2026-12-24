@@ -57,10 +57,10 @@ pub use choose::{
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
-pub use drawer::{AfterClick, list_folds, list_room, with_list};
+pub use drawer::{AfterClick, Beside, list_folds, list_room, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
-pub use field::{Field, LongField};
+pub use field::{Field, LongField, is_searching};
 pub use file_icon::FileIcon;
 pub use frame::{
     Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,

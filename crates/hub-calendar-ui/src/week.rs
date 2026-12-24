@@ -269,7 +269,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
         .size(px(32.))
         .rounded_full()
         .text_subtitle(&style)
-        .text_size(px(18.))
+        .text_as_large_as(px(18.))
         .when(is_today, |this| this.bg(c.accent).text_color(c.on_accent))
         .child(day.day().to_string());
     let moon = light.moon.draw(px(13.), lit, unlit);

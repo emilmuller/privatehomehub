@@ -174,6 +174,7 @@ impl Colors {
             text: white(1.),
             text_secondary: white(0.86),
             text_tertiary: white(0.7),
+            accent_text: blend(self.accent, rgb(WHITE), 0.6),
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.1),

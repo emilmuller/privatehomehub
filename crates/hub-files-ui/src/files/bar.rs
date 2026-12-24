@@ -9,7 +9,8 @@ use gpui_kit::{
 use hub_app::{DraggedFiles, go_to, words};
 use hub_client::protocol::{File, FileKind};
 use hub_ui::{
-    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, list_folds, menu, open_menu, status_bar,
+    ActiveStyle, Button, Field, FileIcon, Icon, Picked, StyledText, Toolbar, is_searching, list_folds, menu, open_menu,
+    status_bar,
 };
 
 use super::{Explorer, habits::View, keys::keys, order::Column, places::Where, things};
@@ -22,6 +23,14 @@ pub struct Typing {
     offers: Vec<Where>,
     picked: Option<usize>,
     _changes: Subscription,
+}
+
+/// With less over the files, the search is only a button.
+const ROOM_FOR_SEARCH: f32 = 640.;
+
+/// What the search takes of the room over the files while nobody uses it.
+fn search_width(room: f32) -> f32 {
+    if room < ROOM_FOR_SEARCH { 40. } else { (room * 0.2).clamp(172., 220.) }
 }
 
 impl Explorer {
@@ -98,9 +107,19 @@ impl Explorer {
         )
         .on_click(cx.listener(|this, _, _, cx| this.turn_aside(cx)));
         let aside = gpui_kit::component::Selectable::selected(aside, self.habits.read(cx).aside());
+        // With little room the search is a button, and takes the place of the path while somebody uses it.
+        let (is_tight, is_searching) = (room < ROOM_FOR_SEARCH, is_searching(&self.search, window, cx));
+        let toolbar = Toolbar::new("").inner();
+        let toolbar = if is_tight && is_searching { toolbar } else { toolbar.lead(lead) };
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
-        let search = div().w(px((room * 0.2).clamp(120., 220.))).px(px(4.)).child(search);
-        let toolbar = Toolbar::new("").inner().lead(lead).right(search).right(view);
+        let toolbar = toolbar.right(match (is_tight, is_searching) {
+            (true, false) => div().child(Button::icon_only("search", Icon::Search, "Search in all files").on_click(
+                cx.listener(|this, _, window, cx| this.search.update(cx, |search, cx| search.focus(window, cx))),
+            )),
+            (true, true) => div().w(px((room - 290.).max(120.))).px(px(4.)).child(search),
+            (false, _) => div().w(px(search_width(room))).px(px(4.)).child(search),
+        });
+        let toolbar = toolbar.right(view);
         // It has no room there in a narrow window.
         let toolbar = if self.can_have_aside(window, cx) { toolbar.right(aside) } else { toolbar };
         let Some(target) = self.folders.read(cx).target(&self.here) else { return toolbar };
@@ -146,7 +165,7 @@ impl Explorer {
             steps.iter().map(|(_, name)| (name.chars().count() as f32 * 7. + 40.).min(200.)).sum()
         };
         // What the buttons and the search around it leave.
-        let room = room - (room * 0.2).clamp(120., 220.) - 370.;
+        let room = room - search_width(room) - 370.;
         let hidden = (0..last).find(|from| letters(&way[*from..]) < room).unwrap_or(last);
         let icon = way[0].0.icon();
         let more = (hidden > 0).then(|| {

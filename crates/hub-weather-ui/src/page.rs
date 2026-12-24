@@ -439,16 +439,13 @@ impl WeatherPage {
             let places: Vec<_> = all.iter().map(|spot| spot.place.clone()).collect();
             let names = all.iter().map(|spot| Picked::from(spot.name.clone())).collect();
             let this = cx.entity().downgrade();
-            let button = Button::new("places-button", "Places").icon(Icon::Place);
+            let button = Button::new("places-button", "Places").icon(Icon::Place).folds();
             bar = bar.right(menu("places", button, Anchor::TopRight, names, move |at, _, cx| {
                 let _ = this.update(cx, |this, cx| this.go(places.get(at).cloned().flatten(), cx));
             }));
         }
         if !spot.calendars.is_empty() {
-            let button = match has_list {
-                true => Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar),
-                false => Button::icon_only("in-calendar", Icon::Calendar, "In the calendar"),
-            };
+            let button = Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar).folds();
             let (options, on_pick) = Self::deeds(spot, cx);
             let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
             return bar.right(menu("in-calendar-menu", button, Anchor::TopRight, options, pick));
@@ -457,7 +454,7 @@ impl WeatherPage {
             return bar;
         }
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
-        let button = Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy);
+        let button = Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds();
         let who = vec![
             Picked::from("For the family").icon(Icon::People).note("Everyone sees it"),
             Picked::from("Only for me").icon(Icon::Lock).note("Nobody else sees it"),

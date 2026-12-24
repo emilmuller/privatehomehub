@@ -25,8 +25,8 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone,
-    Toolbar, begin_lasso, close_dialog, give_up_lasso, lasso, list_room, on_scrolled, open_menu, page_width,
-    progress_ring, screen, side, side_item, side_title, smooth, switch, with_list,
+    Toolbar, begin_lasso, close_dialog, give_up_lasso, is_searching, lasso, list_room, on_scrolled, open_menu,
+    page_width, progress_ring, screen, side, side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -75,6 +75,10 @@ type Does = Box<dyn Fn(&mut Photos, &mut Window, &mut Context<Photos>)>;
 const EDGE: f32 = 16.;
 /// Room for the years on the right.
 const RAIL: f32 = 56.;
+/// A narrower window has none for them.
+const ROOM_FOR_YEARS: f32 = 640.;
+/// A photo of earlier years is at least this wide, or its words do not fit.
+const MEMORY: f32 = 150.;
 /// How high rows can be.
 const ROWS: [f32; 6] = [96., 132., 176., 228., 300., 400.];
 const MEMORIES: f32 = 196.;
@@ -136,6 +140,8 @@ pub struct Photos {
     arrived: Rise,
     row: usize,
     scroll: ScrollHandle,
+    /// What is free on the right for the years.
+    rail: f32,
     dragging_rail: bool,
     chosen: Chosen,
     lasso: Option<Lasso<Uuid>>,
@@ -157,7 +163,7 @@ impl Photos {
         cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.search_soon(cx),
             InputEvent::PressEnter { .. } => window.focus(&this.focus, cx),
-            _ => {}
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
         })
         .detach();
         let uploads = Uploads::of(cx);
@@ -191,6 +197,7 @@ impl Photos {
             arrived: Rise::now(260),
             row: 3,
             scroll: ScrollHandle::new(),
+            rail: RAIL,
             dragging_rail: false,
             chosen: Chosen::default(),
             lasso: None,
@@ -793,9 +800,15 @@ impl Photos {
         side("photo-places-list", Edge::Left, 208., content, cx)
     }
 
-    fn toolbar(&self, room: Pixels, cx: &mut Context<Self>) -> Toolbar {
+    fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {
         let (title, detail) = self.heading();
-        let mut toolbar = Toolbar::new(title).detail(detail).inner();
+        // In a narrow window the search is a button, and takes the place of the title while somebody uses it.
+        let is_narrow = room < px(640.);
+        let is_searching = is_searching(&self.search, window, cx);
+        let mut toolbar = match is_narrow && is_searching {
+            true => Toolbar::new("").inner(),
+            false => Toolbar::new(title).detail(detail).inner(),
+        };
         if self.showing != Showing::Timeline {
             let back = self.back();
             let back = Button::icon_only("back", Icon::Back, "Back")
@@ -815,7 +828,8 @@ impl Photos {
             toolbar = toolbar.right(share);
         }
         // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
-        let searches = matches!(self.showing, Showing::Timeline | Showing::Found(_)) || room > px(1080.);
+        let has_room = if self.showing == Showing::Timeline { !is_narrow } else { room > px(1080.) };
+        let searches = is_searching || has_room;
         if self.is_wall() && room > px(720.) {
             let zoom = |id, icon, name, by| {
                 Button::icon_only(id, icon, name).on_click(cx.listener(move |this, _, _, cx| this.resize_rows(by, cx)))
@@ -834,7 +848,7 @@ impl Photos {
                 ));
             }
         }
-        let width = (room - px(560.)).clamp(px(110.), px(260.));
+        let width = if is_narrow { room - px(270.) } else { (room - px(560.)).clamp(px(180.), px(260.)) };
         let search = if searches {
             let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
             div().w(width).px(px(4.)).child(search)
@@ -847,7 +861,7 @@ impl Photos {
             ));
             div().child(search)
         };
-        toolbar.right(search).right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone(), room < px(640.))))
+        toolbar.right(search).right(div().pr(px(4.)).child(pick::upload_button(self.uploads.clone())))
     }
 
     /// Our own first, and then those of each home that shares some.
@@ -1018,16 +1032,18 @@ impl Photos {
                         .absolute()
                         .top(px(strip.top))
                         .left(px(EDGE))
-                        .right(px(RAIL))
+                        .right(px(self.rail))
                         .h(px(strip.height - 14.))
                         .flex()
                         .items_end()
                         .gap(px(10.))
-                        .child(div().text_title(&style).text_size(px(20.)).child(month.strftime("%B").to_string()))
+                        .child(
+                            div().text_title(&style).text_as_large_as(px(20.)).child(month.strftime("%B").to_string()),
+                        )
                         .child(
                             div()
                                 .text_title(&style)
-                                .text_size(px(20.))
+                                .text_as_large_as(px(20.))
                                 .font_weight(gpui_kit::FontWeight::LIGHT)
                                 .text_color(style.colors.text_tertiary)
                                 .child(month.strftime("%Y").to_string()),
@@ -1122,7 +1138,7 @@ impl Photos {
                 .absolute()
                 .top(px(24.))
                 .right_0()
-                .w(px(RAIL + 8.))
+                .w(px(self.rail + 8.))
                 .h(px(track))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -1131,7 +1147,7 @@ impl Photos {
                         jump(this, event.position.y, cx);
                     }),
                 )
-                .children(years.into_iter().map(|(year, y)| {
+                .children(years.into_iter().filter(|_| self.rail > EDGE).map(|(year, y)| {
                     div().absolute().right(px(16.)).top(px(y)).text_caption(&style).child(year.to_string())
                 }))
                 .child(
@@ -1303,7 +1319,8 @@ impl Photos {
             return self.nothing(cx);
         }
         let timeline = self.showing == Showing::Timeline;
-        let inner = width - 2. * EDGE - if timeline { RAIL - EDGE } else { 0. };
+        self.rail = if width < ROOM_FOR_YEARS { EDGE } else { RAIL };
+        let inner = width - EDGE - if timeline { self.rail } else { EDGE };
         let row = ROWS[self.row];
         if self.laid_out != Some((inner, row)) {
             self.layout = Rc::new(Wall::new(&shown, inner, row, timeline, &TimeZone::system()));
@@ -1313,10 +1330,11 @@ impl Photos {
         let lead = (!memories.is_empty()).then(|| {
             let cards: Vec<AnyElement> = memories
                 .into_iter()
+                .take((inner / MEMORY) as usize)
                 .enumerate()
                 .map(|(n, card)| self.card(n, card, px(MEMORIES - 12.), window, cx))
                 .collect();
-            div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(RAIL)).flex().gap(px(12.)).pt(px(12.)).children(cards)
+            div().h(px(MEMORIES)).pl(px(EDGE)).pr(px(self.rail)).flex().gap(px(12.)).pt(px(12.)).children(cards)
         });
         let strips = self.strips(&shown, window, cx);
         div().children(lead).child(div().relative().h(px(self.layout.height + 60.)).children(strips)).into_any_element()
@@ -1689,7 +1707,7 @@ impl Render for Photos {
             .children(self.actions(window, cx));
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
-        let screen = screen(self.toolbar(room, cx), page, cx);
+        let screen = screen(self.toolbar(room, window, cx), page, cx);
         let places = self.places(window, cx).into_any_element();
         with_list(places, screen, AfterClick::Goes, window, cx)
     }

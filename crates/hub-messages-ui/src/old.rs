@@ -240,7 +240,7 @@ impl OldTalk {
             .pt(px(36.))
             .pb(px(12.))
             .child(old_face(chat, px(84.)))
-            .child(div().mt(px(16.)).text_subtitle(&style).text_size(px(27.)).child(chat.title.clone()))
+            .child(div().mt(px(16.)).text_subtitle(&style).text_as_large_as(px(27.)).child(chat.title.clone()))
             .child(div().mt(px(6.)).text_body(&style).text_color(c.text_secondary).child(format!(
                 "{} from {}",
                 words::many(chat.count(), "message", "messages"),
