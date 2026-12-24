@@ -45,9 +45,9 @@ fn cell(cell: &Data) -> String {
     }
 }
 
-struct None;
+struct Plain;
 
-impl Styles for None {}
+impl Styles for Plain {}
 
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
     // The oldest kind is no archive, and has its pictures in a way of its own.
@@ -63,6 +63,7 @@ pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
     let document = parse(&xml)?;
     let all = document.descendants().filter(|node| node.tag_name().name() == "sheet");
     for (number, sheet) in (1..).zip(all) {
+        let name = attribute(sheet, "name").map(str::to_owned);
         let Some(sheet) = attribute(sheet, "id").and_then(|id| sheets.get(id)) else { continue };
         let on_sheet = archive.relations(sheet);
         let mut parts: Vec<&String> = on_sheet.values().filter(|part| part.contains("/drawings/drawing")).collect();
@@ -70,16 +71,16 @@ pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
         for part in parts {
             let xml = archive.text(part).unwrap_or_default();
             let relations = archive.relations(part);
-            let mut reader = Reader { archive: &mut archive, relations, styles: &None, flow: Flow::default() };
+            let mut reader = Reader { archive: &mut archive, relations, styles: &Plain, flow: Flow::default() };
             if let Some(document) = parse(&xml) {
                 reader.read(document.root(), "", 0);
             }
             let flow = reader.flow;
-            take_flow(flow, Some(number), &mut archive, taker);
+            take_flow(flow, Some(number), name.clone(), &mut archive, taker);
         }
         // Files that somebody put on the sheet.
         let files = files(&on_sheet);
-        take_flow(files, Some(number), &mut archive, taker);
+        take_flow(files, Some(number), name, &mut archive, taker);
     }
     Some(())
 }

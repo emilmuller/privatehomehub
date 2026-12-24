@@ -58,6 +58,7 @@ impl Row {
             moves: self.moves,
             alike: self.alike.max(0) as u32,
             away: false,
+            within: None,
         }
     }
 }

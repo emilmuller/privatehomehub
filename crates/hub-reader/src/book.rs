@@ -26,7 +26,8 @@ impl<'a> Book<'a> {
         let package = parse(&package)?;
         let all = |name: &'static str| package.descendants().filter(move |node| node.tag_name().name() == name);
         let mut parts: HashMap<&str, String> = HashMap::new();
-        let mut cover = all("meta").find(|meta| meta.attribute("name") == Some("cover")).and_then(|it| it.attribute("content"));
+        let mut cover =
+            all("meta").find(|meta| meta.attribute("name") == Some("cover")).and_then(|it| it.attribute("content"));
         for item in all("item") {
             if let (Some(id), Some(place)) = (item.attribute("id"), item.attribute("href")) {
                 parts.insert(id, beside(list, place));
@@ -59,7 +60,7 @@ pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
     }
     for (number, (place, flow)) in (1..).zip(book.chapters()) {
         let mut open = |at: &str| web::inline(at).or_else(|| book.archive.bytes(&beside(&place, at)));
-        flow.take(Some(number), &mut open, taker);
+        flow.take(Some(number), None, &mut open, taker);
     }
     Some(())
 }

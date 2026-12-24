@@ -27,7 +27,7 @@ impl Files {
                      where blob = (select j.blob from preview_jobs j where j.tries < $1 order by j.tries, j.blob limit 1)
                      returning blob
                  ) select b.id, b.audience, b.len,
-                          exists (select from items i where i.blob = b.id and i.kind = 'video')
+                          exists (select from items i where i.blob = b.id and (i.kind = 'video' or i.mime like 'video/%'))
                    from job join blobs b on b.id = job.blob",
             )
             .bind(TRIES)

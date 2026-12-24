@@ -3,7 +3,9 @@
 //! What the document says about a picture comes along: its description, its caption, and on which page it is. Lines,
 //! bullets and other decoration stay behind.
 
-use image::{DynamicImage, GenericImageView, ImageFormat, codecs::jpeg::JpegEncoder};
+use image::{
+    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, codecs::jpeg::JpegEncoder, metadata::Orientation,
+};
 
 use crate::{Kind, ReadError, book, mail, office, pdf, plain, web};
 
@@ -27,7 +29,7 @@ pub struct Enclosed<T> {
     pub mime: String,
     /// Where it is, counted from 1 like the pages of a [`Reading`](crate::Reading). It may be on several, such as a logo.
     pub pages: Vec<u32>,
-    /// The heading it stands under, if the document has no pages that everybody counts the same way.
+    /// The heading or the name of the sheet it stands under.
     pub under: Option<String>,
     /// Its description and caption.
     pub about: String,
@@ -49,6 +51,25 @@ pub struct Contents<T> {
 /// Whether there can be something in this kind of file.
 pub fn can_enclose(name: &str, mime: &str) -> bool {
     !matches!(Kind::of(name, mime), None | Some(Kind::Picture | Kind::Text))
+}
+
+/// Where something is in a document, in words, or nothing if nobody can tell.
+pub fn place(name: &str, mime: &str, pages: &[u32], under: Option<&str>) -> String {
+    let numbered = |what: &str| match pages {
+        [] => String::new(),
+        [page] => format!("{what} {page}"),
+        [one, two] => format!("{what}s {one} and {two}"),
+        [first, more @ ..] => format!("{what} {first} and {} more", more.len()),
+    };
+    let is_slides = name.to_lowercase().ends_with(".odp") || mime.ends_with("presentation");
+    match Kind::of(name, mime) {
+        Some(Kind::Pdf) => numbered("Page"),
+        Some(Kind::Slides) => numbered("Slide"),
+        Some(Kind::OpenDocument) if is_slides => numbered("Slide"),
+        Some(Kind::Book) if under.is_none() => numbered("Chapter"),
+        Some(Kind::Mail) => String::new(),
+        _ => under.unwrap_or_default().into(),
+    }
 }
 
 /// Takes a document apart. `keep` stores a content and says what to call it, equal for equal contents. Files come from
@@ -207,7 +228,18 @@ fn checked(content: Vec<u8>) -> Option<Picture> {
         _ => None,
     };
     let reader = image::ImageReader::new(std::io::Cursor::new(&content)).with_guessed_format().ok()?;
-    let size = reader.into_dimensions().ok();
+    let size = reader.into_decoder().ok().map(|mut decoder| {
+        let (width, height) = decoder.dimensions();
+        // Cameras lie on their side, and only note it.
+        let is_turned = matches!(
+            decoder.orientation(),
+            Ok(Orientation::Rotate90
+                | Orientation::Rotate270
+                | Orientation::Rotate90FlipH
+                | Orientation::Rotate270FlipH)
+        );
+        if is_turned { (height, width) } else { (width, height) }
+    });
     if size.is_some_and(is_small) {
         return None;
     }

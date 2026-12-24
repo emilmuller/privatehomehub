@@ -16,7 +16,9 @@ impl Styles for Titles {
     fn level(&self, paragraph: Node<'_, '_>) -> usize {
         let shape = paragraph.ancestors().find(|node| node.tag_name().name() == "sp");
         let place = shape.and_then(|shape| shape.descendants().find(|node| node.tag_name().name() == "ph"));
-        usize::from(place.and_then(|place| place.attribute("type")).is_some_and(|kind| matches!(kind, "title" | "ctrTitle")))
+        usize::from(
+            place.and_then(|place| place.attribute("type")).is_some_and(|kind| matches!(kind, "title" | "ctrTitle")),
+        )
     }
 }
 
@@ -80,7 +82,7 @@ pub fn texts(bytes: &[u8]) -> Option<Vec<String>> {
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
     let mut archive = Archive::open(bytes)?;
     for (number, flow) in (1..).zip(flows(&mut archive)?) {
-        take_flow(flow, Some(number), &mut archive, taker);
+        take_flow(flow, Some(number), None, &mut archive, taker);
     }
     Some(())
 }

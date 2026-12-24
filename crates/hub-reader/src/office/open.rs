@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// A document that is cut into slides or sheets has a page for each, and others are one.
-fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
+fn flows(archive: &mut Archive<'_>) -> Option<Vec<(Option<String>, Flow)>> {
     let xml = archive.text("content.xml")?;
     let document = parse(&xml)?;
     let body = document.descendants().find(|node| node.tag_name().name() == "body").unwrap_or(document.root());
@@ -35,7 +35,9 @@ fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
         let mut reader = Reader { archive, flow: Flow::default(), styles: &styles, is_table };
         reader.read(page, "", 0);
         reader.flow.end(0, false);
-        flows.push(reader.flow);
+        // Only sheets have names that people gave them.
+        let name = attribute(page, "name").filter(|_| is_table);
+        flows.push((name.map(str::to_owned), reader.flow));
     }
     Some(flows)
 }
@@ -82,7 +84,8 @@ impl Reader<'_, '_> {
                 }
                 let style = attribute(node, "style-name").unwrap_or_default();
                 let style = self.styles.get(style).copied().unwrap_or(style);
-                let is_title = style == "Title" || node.ancestors().any(|node| attribute(node, "class") == Some("title"));
+                let is_title =
+                    style == "Title" || node.ancestors().any(|node| attribute(node, "class") == Some("title"));
                 let is_caption = matches!(style, "Caption" | "Illustration" | "Figure" | "Drawing");
                 self.flow.end(if is_title { 1 } else { level }, is_caption);
                 return self.flow.resume(outer);
@@ -164,15 +167,15 @@ impl Reader<'_, '_> {
 }
 
 pub fn texts(bytes: &[u8]) -> Option<Vec<String>> {
-    Some(flows(&mut Archive::open(bytes)?)?.iter().map(Flow::text).collect())
+    Some(flows(&mut Archive::open(bytes)?)?.iter().map(|(_, flow)| flow.text()).collect())
 }
 
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
     let mut archive = Archive::open(bytes)?;
     let flows = flows(&mut archive)?;
     let is_cut = flows.len() > 1;
-    for (number, flow) in (1..).zip(flows) {
-        take_flow(flow, is_cut.then_some(number), &mut archive, taker);
+    for (number, (name, flow)) in (1..).zip(flows) {
+        take_flow(flow, is_cut.then_some(number), name, &mut archive, taker);
     }
     Some(())
 }

@@ -78,9 +78,11 @@ impl Session {
         self.get(&format!("/people/{person}/photos?after={after}")).await
     }
 
-    /// Finds files by name, folder, album, the people in them and what they show, in any language.
-    pub async fn search(&self, space: Option<Space>, text: &str) -> Result<Found, Error> {
-        let query = [("text", Some(text)), ("space", space.map(name))];
+    /// Finds files by name, folder, album, the people in them and what they show, in any language. Also what is in
+    /// documents, such as pictures. `photos` leaves out everything that is not in Photos, or everything that is.
+    pub async fn search(&self, space: Option<Space>, text: &str, photos: Option<bool>) -> Result<Found, Error> {
+        let photos = photos.map(|only| if only { "true" } else { "false" });
+        let query = [("text", Some(text)), ("space", space.map(name)), ("photos", photos)];
         read(self.send(Method::GET, "/search", |request| request.query(&query)).await?).await
     }
 

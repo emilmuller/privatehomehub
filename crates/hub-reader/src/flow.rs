@@ -13,7 +13,11 @@ pub const DEEPEST: usize = 200;
 #[derive(Debug, PartialEq)]
 pub enum Block {
     /// A paragraph, or a row of a table. A heading has a level from 1.
-    Words { text: String, level: usize, is_caption: bool },
+    Words {
+        text: String,
+        level: usize,
+        is_caption: bool,
+    },
     Thing(Thing),
 }
 
@@ -100,11 +104,17 @@ impl Flow {
         })
     }
 
-    /// Takes everything out that is no text. `open` gives the content of a place.
-    pub fn take(&self, page: Option<u32>, open: &mut dyn FnMut(&str) -> Option<Vec<u8>>, taker: &mut impl Take) {
+    /// Takes everything out that is no text. `under` is what stands over all of it, and `open` gives the content of a
+    /// place.
+    pub fn take(
+        &self,
+        page: Option<u32>,
+        mut under: Option<String>,
+        open: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+        taker: &mut impl Take,
+    ) {
         // A picture that is in the document many times is only opened once.
         let mut known: HashMap<&str, Option<usize>> = HashMap::new();
-        let mut under = None;
         for (nr, block) in self.blocks.iter().enumerate() {
             let thing = match block {
                 Block::Words { text, level: 1.., .. } => {
@@ -129,9 +139,8 @@ impl Flow {
                     (Some(caption), about) => format!("{caption}\n{about}"),
                     (None, about) => about,
                 };
-                // Pages that everybody counts the same way say more than headings.
-                let under = under.clone().filter(|_| page.is_none());
-                let mut found = Found { name: thing.name.clone(), page, under, about, ..Found::default() };
+                let mut found =
+                    Found { name: thing.name.clone(), page, under: under.clone(), about, ..Found::default() };
                 if thing.is_file {
                     let (kind, mime) = hub_media::kind("", found.name.as_deref().unwrap_or(&thing.at));
                     if kind == hub_protocol::FileKind::Photo {

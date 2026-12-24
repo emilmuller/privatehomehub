@@ -31,7 +31,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, Session,
-    protocol::{File, FileKind, Space, WallPhoto},
+    protocol::{File, FileKind, Space, WallPhoto, Within},
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Icon, Lasso, Notice, Tone, list_room, page_width, screen, side_width, smooth, with_list,
@@ -138,6 +138,9 @@ pub struct Explorer {
     opening: Option<Uuid>,
     /// The first lines of the file that is shown at the side.
     lines: Option<(Uuid, Option<SharedString>)>,
+    /// What is in the document that is shown at the side, and whether all of it is shown.
+    enclosed: Option<(Uuid, Arc<Vec<File>>)>,
+    all_enclosed: bool,
     viewer: Option<Entity<Viewer>>,
     search: Entity<InputState>,
     searching: Option<Task<()>>,
@@ -198,6 +201,8 @@ impl Explorer {
             typing: None,
             opening: None,
             lines: None,
+            enclosed: None,
+            all_enclosed: false,
             viewer: None,
             search,
             searching: None,
@@ -423,14 +428,15 @@ impl Explorer {
                 self.folders.update(cx, |folders, _| folders.learn(file));
                 self.go(Where::Folder(file.id), window, cx);
             }
-            FileKind::Photo if file.has_preview => self.look_at(file.id, window, cx),
+            _ if file.is_picture() && file.has_preview => self.look_at(self.files().to_vec(), file.id, window, cx),
             _ if open::is_program(&file.name) => self.save(vec![file.clone()], window, cx),
             _ => self.open(file, cx),
         }
     }
 
-    fn look_at(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let photos: Vec<WallPhoto> = self.files().iter().filter_map(as_photo).collect();
+    /// Shows one picture of these large. The others are next to it.
+    fn look_at(&mut self, files: Vec<File>, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let photos: Vec<WallPhoto> = files.iter().filter_map(as_photo).collect();
         let Some(index) = photos.iter().position(|photo| photo.id == id) else { return };
         let people = online(cx, {
             let session = Account::session(cx);
@@ -520,14 +526,15 @@ pub fn as_photo(file: &File) -> Option<WallPhoto> {
 /// For the search for everything: files, and photos by what is on them.
 fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.search(None, &words).await });
+    let answer = online(cx, async move { session.search(None, &words, None).await });
     cx.spawn(async move |_| {
         let Ok(found) = answer.await else { return Vec::new() };
         let hits = found.files.into_iter().take(8).map(|file| Hit {
             icon: icon_of(&file),
             color: None,
-            title: file.name.clone().into(),
+            title: file.title().to_owned().into(),
             note: match file.kind {
+                _ if let Some(within) = &file.within => within.written().into(),
                 FileKind::Folder => "Folder".into(),
                 FileKind::File => words::size(file.size as i64).into(),
                 _ => words::ago(file.taken_at).into(),
@@ -540,7 +547,7 @@ fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
 
 /// Opens a file from anywhere in the app.
 pub fn open_from_anywhere(file: &File, cx: &mut App) {
-    if file.kind == FileKind::Photo && file.has_preview {
+    if file.is_picture() && file.has_preview {
         return crate::viewer::reopen(&file.id.to_string(), cx);
     }
     if file.kind == FileKind::Folder {
@@ -551,7 +558,7 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     let around = thing_at(Where::around(&file), cx);
     let open = move |window: &mut Window, cx: &mut App| {
         keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
-            page.expected = vec![file.id];
+            page.expected = vec![file.within.as_ref().map_or(file.id, |within| within.file)];
             page.load(cx);
             page.click(&file, window, cx);
         });
@@ -559,12 +566,39 @@ pub fn open_from_anywhere(file: &File, cx: &mut App) {
     show_and(around, Some(Box::new(open)), cx);
 }
 
+/// Opens the document that something is in, in the program somebody likes to use for it.
+pub fn open_document(within: &Within, cx: &mut App) {
+    let (session, document) = (Account::session(cx), within.document);
+    let answer = online(cx, async move { session.file(document).await });
+    cx.spawn(async move |cx| {
+        if let Ok(document) = answer.await {
+            let _ = cx.update(|cx| open_file(&document, cx)).await;
+        }
+    })
+    .detach();
+}
+
+/// Shows where the document lies that something is in.
+pub fn show_document(space: Space, within: &Within, cx: &mut App) {
+    let file = within.file;
+    let around = thing_at(Where::of(space, within.folder), cx);
+    let choose = move |window: &mut Window, cx: &mut App| {
+        keep_in(window, cx, Explorer::new).update(cx, |page, cx| {
+            page.expected = vec![file];
+            page.load(cx);
+        });
+    };
+    show_and(around, Some(Box::new(choose)), cx);
+}
+
 pub fn icon_of(file: &File) -> Icon {
     match file.kind {
         FileKind::Folder => Icon::Folder,
         FileKind::Photo => Icon::Photos,
         FileKind::Video => Icon::Video,
-        FileKind::File | FileKind::Part => Icon::File,
+        FileKind::Enclosed if file.is_picture() => Icon::Photos,
+        FileKind::Enclosed if file.is_video() => Icon::Video,
+        FileKind::File | FileKind::Part | FileKind::Enclosed => Icon::File,
     }
 }
 
@@ -581,7 +615,7 @@ async fn fetch(session: Session, place: Where, space: Option<Space>) -> Result<V
     let (space, parent) = match (place, space) {
         (Where::Trash, _) => return session.trash().await,
         (Where::Recent, _) => return session.recent().await,
-        (Where::Found(text), _) => return Ok(session.search(None, &text).await?.files),
+        (Where::Found(text), _) => return Ok(session.search(None, &text, None).await?.files),
         (Where::Top(space), _) => (space, None),
         (Where::Folder(id), Some(space)) => (space, Some(id)),
         (Where::Folder(id), None) => (session.file(id).await?.space, Some(id)),

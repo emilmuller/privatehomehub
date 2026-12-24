@@ -54,5 +54,6 @@ pub fn open(content: &[u8]) -> Option<DynamicImage> {
     drawn.fill(Color::WHITE);
     let place = Transform::from_translate(-area.x(), -area.y()).post_scale(scale, scale);
     resvg::render(&tree, place, &mut drawn.as_mut());
-    RgbaImage::from_raw(size.width(), size.height(), drawn.data().to_vec()).map(|it| DynamicImage::from(it).to_rgb8().into())
+    RgbaImage::from_raw(size.width(), size.height(), drawn.data().to_vec())
+        .map(|it| DynamicImage::from(it).to_rgb8().into())
 }

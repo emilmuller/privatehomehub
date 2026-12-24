@@ -7778,6 +7778,7 @@ dependencies = [
  "futures",
  "hub-client",
  "hub-server",
+ "image",
  "jiff 1.1.1",
  "reqwest",
  "serde_json",
@@ -7785,6 +7786,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "zip",
 ]
 
 [[package]]

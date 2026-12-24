@@ -127,6 +127,7 @@ impl LentPhoto {
             keep_out_of_photos: false,
             moves: self.moves,
             motion: None,
+            within: None,
             uploaded_by: Uuid::nil(),
             added_at: self.added_at,
             trashed_at: None,

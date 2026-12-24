@@ -88,7 +88,8 @@ impl<S: Styles> Reader<'_, '_, S> {
                 });
                 described = words;
                 let size = find(node, "extent").or_else(|| find(node, "xfrm").and_then(|place| child(place, "ext")));
-                let length = |name| size.and_then(|size| size.attribute(name)?.parse::<f64>().ok()).map(|it| it / 12700.);
+                let length =
+                    |name| size.and_then(|size| size.attribute(name)?.parse::<f64>().ok()).map(|it| it / 12700.);
                 let is_small = length("cx").is_some_and(|x| x < SMALL) || length("cy").is_some_and(|y| y < SMALL);
                 if node.tag_name().name() == "pic" && is_small {
                     return;
@@ -185,7 +186,8 @@ fn chart(xml: &str, flow: &mut Flow) {
     let names: Vec<String> = series.iter().map(|one| words(child(*one, "tx")).join(" ")).collect();
     let values = |one: &Node<'_, '_>| words(child(*one, "val").or_else(|| child(*one, "yVal")));
     let columns: Vec<Vec<String>> = series.iter().map(values).collect();
-    let labels = series.first().map(|one| words(child(*one, "cat").or_else(|| child(*one, "xVal")))).unwrap_or_default();
+    let labels =
+        series.first().map(|one| words(child(*one, "cat").or_else(|| child(*one, "xVal")))).unwrap_or_default();
     if names.iter().any(|name| !name.is_empty()) {
         flow.say(&format!("\t{}", names.join("\t")));
         flow.end(0, false);

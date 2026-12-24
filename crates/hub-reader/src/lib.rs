@@ -12,7 +12,7 @@ mod office;
 mod pdf;
 mod web;
 
-pub use enclosed::{Contents, Enclosed, VERSION as TAKEN_WITH, can_enclose, enclosed};
+pub use enclosed::{Contents, Enclosed, VERSION as TAKEN_WITH, can_enclose, enclosed, place};
 
 use hub_vision::{Words, text_of};
 use image::DynamicImage;
@@ -244,7 +244,8 @@ mod tests {
 
     /// A photo of nothing in particular.
     fn photo() -> Vec<u8> {
-        let picture = image::RgbImage::from_fn(200, 100, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, 90]));
+        let picture =
+            image::RgbImage::from_fn(200, 100, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, 90]));
         let mut jpeg = Vec::new();
         DynamicImage::from(picture).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
         jpeg
@@ -290,7 +291,8 @@ mod tests {
         let container = b"<c><rootfile full-path='O/book.opf'/></c>";
         let package = b"<package><manifest><item id='a' href='Text/one.xhtml'/><item id='b' href='Text/two.xhtml'/>\
             </manifest><spine><itemref idref='a'/><itemref idref='b'/></spine></package>";
-        let one = b"<html><head><title>x</title></head><body><h1>The   sea</h1><p>It was&nbsp;<i>blue</i>.</p></body></html>";
+        let one =
+            b"<html><head><title>x</title></head><body><h1>The   sea</h1><p>It was&nbsp;<i>blue</i>.</p></body></html>";
         let two = b"<html><body><h2>Land</h2><figure><img src='../Images/a.jpg'/><figcaption>A field</figcaption>\
             </figure><img src='../Images/a.jpg'/></body></html>";
         let book = office::tests::archive(&[
@@ -301,9 +303,23 @@ mod tests {
             ("O/Images/a.jpg", &photo()),
         ]);
         let pages = text("Sea.epub", &book);
-        assert_eq!((pages[0].name.as_deref(), pages[0].text.as_str()), (Some("The sea"), "# The sea\nIt was\u{a0}blue."));
+        assert_eq!(
+            (pages[0].name.as_deref(), pages[0].text.as_str()),
+            (Some("The sea"), "# The sea\nIt was\u{a0}blue.")
+        );
         assert_eq!(pages[1].text, "## Land\nA field");
         assert_eq!(inside("Sea.epub", &book), [("Picture 1.jpg".into(), vec![2], "A field".into())]);
+    }
+
+    #[test]
+    fn says_where_something_is() {
+        assert_eq!(place("Manual.pdf", "", &[3], Some("Pipes")), "Page 3");
+        assert_eq!(place("Talk.pptx", "", &[2, 5], None), "Slides 2 and 5");
+        assert_eq!(place("Talk.odp", "", &[1, 2, 3], None), "Slide 1 and 2 more");
+        assert_eq!(place("Costs.xlsx", "", &[2], Some("Photos")), "Photos");
+        assert_eq!(place("Takst.docx", "", &[], Some("Kjøkken")), "Kjøkken");
+        assert_eq!(place("Sea.epub", "", &[2], None), "Chapter 2");
+        assert_eq!(place("Takst.docx", "", &[], None), "");
     }
 
     #[test]

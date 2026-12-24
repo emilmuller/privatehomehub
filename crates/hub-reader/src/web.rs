@@ -59,8 +59,28 @@ fn walk(node: &Node<'_>, flow: &mut Flow, is_written: bool, depth: usize) {
     let is_block = level > 0
         || matches!(
             tag,
-            "p" | "div" | "li" | "tr" | "blockquote" | "pre" | "figcaption" | "caption" | "section" | "article" | "table"
-                | "ul" | "ol" | "dl" | "dt" | "dd" | "figure" | "header" | "footer" | "main" | "aside" | "body" | "hr"
+            "p" | "div"
+                | "li"
+                | "tr"
+                | "blockquote"
+                | "pre"
+                | "figcaption"
+                | "caption"
+                | "section"
+                | "article"
+                | "table"
+                | "ul"
+                | "ol"
+                | "dl"
+                | "dt"
+                | "dd"
+                | "figure"
+                | "header"
+                | "footer"
+                | "main"
+                | "aside"
+                | "body"
+                | "hr"
         );
     // A row is a paragraph, and what is in a cell of it only words.
     let is_cell = matches!(tag, "td" | "th");
@@ -89,7 +109,7 @@ fn walk(node: &Node<'_>, flow: &mut Flow, is_written: bool, depth: usize) {
 pub fn take(page: &str, taker: &mut impl Take) -> Option<()> {
     let flow = flow(page)?;
     if flow.blocks.iter().any(|block| matches!(block, Block::Thing(_))) {
-        flow.take(None, &mut |at| inline(at), taker);
+        flow.take(None, None, &mut |at| inline(at), taker);
     }
     Some(())
 }

@@ -183,6 +183,7 @@ impl Row {
             moves: self.moves,
             alike: 0,
             away: false,
+            within: None,
         }
     }
 }

@@ -70,7 +70,8 @@ fn flows(archive: &mut Archive<'_>) -> Option<Vec<Flow>> {
     let mut parts = archive.names("word/");
     parts.retain(|name| {
         let name = name.trim_start_matches("word/");
-        name.ends_with(".xml") && ["header", "footer", "footnotes", "endnotes"].iter().any(|start| name.starts_with(start))
+        name.ends_with(".xml")
+            && ["header", "footer", "footnotes", "endnotes"].iter().any(|start| name.starts_with(start))
     });
     parts.sort();
     parts.insert(0, "word/document.xml".into());
@@ -107,13 +108,19 @@ pub fn text(bytes: &[u8]) -> Option<String> {
 pub fn take(bytes: &[u8], taker: &mut impl Take) -> Option<()> {
     let mut archive = Archive::open(bytes)?;
     for flow in flows(&mut archive)? {
-        take_flow(flow, None, &mut archive, taker);
+        take_flow(flow, None, None, &mut archive, taker);
     }
     Some(())
 }
 
 /// Takes everything out of a part. Things of other programs are unwrapped first.
-pub fn take_flow(mut flow: Flow, page: Option<u32>, archive: &mut Archive<'_>, taker: &mut impl Take) {
+pub fn take_flow(
+    mut flow: Flow,
+    page: Option<u32>,
+    under: Option<String>,
+    archive: &mut Archive<'_>,
+    taker: &mut impl Take,
+) {
     let mut unwrapped = HashMap::new();
     for block in &mut flow.blocks {
         if let Block::Thing(thing) = block
@@ -127,7 +134,7 @@ pub fn take_flow(mut flow: Flow, page: Option<u32>, archive: &mut Archive<'_>, t
     }
     // What nobody can open is of no use.
     flow.blocks.retain(|block| !matches!(block, Block::Thing(thing) if thing.is_file && thing.name.is_none()));
-    flow.take(page, &mut |at| unwrapped.remove(at).or_else(|| archive.bytes(at)), taker);
+    flow.take(page, under, &mut |at| unwrapped.remove(at).or_else(|| archive.bytes(at)), taker);
 }
 
 #[cfg(test)]

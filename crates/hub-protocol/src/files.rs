@@ -25,6 +25,31 @@ pub enum FileKind {
     /// Belongs to a photo, which is its `parent`: the original of an edited one, or how a live photo moves. It goes
     /// wherever the photo goes and only shows up in its details.
     Part,
+    /// A picture, a chart or a file in a document, which is its `parent`, see [`File::within`]. It goes wherever the
+    /// document goes. It can be found and copied, and changes only with the document.
+    Enclosed,
+}
+
+/// The document something is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Within {
+    /// What it is in. That can be in something itself, such as a presentation in an email.
+    pub document: Uuid,
+    /// Of the document.
+    pub name: String,
+    /// The file that all of it is in, and the folder where that lies.
+    pub file: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<Uuid>,
+    /// Where in it, such as `Page 3`, or the heading or the name of the sheet above it. Empty if nobody can tell.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub place: String,
+    /// Counted from 1, the same way as pages of its text. It may be on several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<u32>,
+    /// Its caption, and what else the document says about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,6 +94,9 @@ pub struct File {
     /// The file with that video, if it is not inside the photo. Whoever wants the whole photo takes it along.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<Uuid>,
+    /// Set for [`FileKind::Enclosed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Within>,
     pub uploaded_by: Uuid,
     pub added_at: Timestamp,
     pub trashed_at: Option<Timestamp>,
@@ -262,6 +290,9 @@ pub struct WallPhoto {
     /// It belongs to another home, see [`File::home`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
+    /// See [`File::within`]. Such a picture is not on the wall, but can be looked at like one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Box<Within>>,
 }
 
 fn is_none(count: &u32) -> bool {
@@ -340,6 +371,9 @@ pub struct FileDetails {
     pub edited: Option<Edited>,
     #[serde(default)]
     pub parts: Vec<File>,
+    /// The pictures, charts and files in a document, in its order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inside: Vec<File>,
     pub tags: Vec<Tag>,
     pub albums: Vec<Uuid>,
     pub talk: Talk,
@@ -348,18 +382,44 @@ pub struct FileDetails {
 impl FileDetails {
     /// For a file about which only this is known.
     pub fn only(file: File, talk: Talk) -> Self {
-        let (parts, tags, albums) = Default::default();
-        Self { file, edited: None, parts, tags, albums, talk }
+        let (parts, inside, tags, albums) = Default::default();
+        Self { file, edited: None, parts, inside, tags, albums, talk }
+    }
+}
+
+impl File {
+    /// A photo, or a picture in a document.
+    pub fn is_picture(&self) -> bool {
+        self.kind == FileKind::Photo || self.kind == FileKind::Enclosed && self.mime.starts_with("image/")
+    }
+
+    pub fn is_video(&self) -> bool {
+        self.kind == FileKind::Video || self.kind == FileKind::Enclosed && self.mime.starts_with("video/")
+    }
+
+    /// What to call it. Pictures in documents have a number, but their caption says more.
+    pub fn title(&self) -> &str {
+        match &self.within {
+            Some(within) if self.is_picture() && !within.about.is_empty() => &within.about,
+            _ => &self.name,
+        }
+    }
+}
+
+impl Within {
+    /// Such as `Manual.pdf · Page 3`.
+    pub fn written(&self) -> String {
+        if self.place.is_empty() { self.name.clone() } else { format!("{} · {}", self.name, self.place) }
     }
 }
 
 impl WallPhoto {
     /// `None` for what is neither a photo nor a video.
     pub fn of(file: &File) -> Option<Self> {
-        matches!(file.kind, FileKind::Photo | FileKind::Video).then(|| Self {
+        (file.is_picture() || file.is_video()).then(|| Self {
             id: file.id,
             space: file.space,
-            video: file.kind == FileKind::Video,
+            video: file.is_video(),
             seconds: file.seconds,
             width: file.width,
             height: file.height,
@@ -368,6 +428,7 @@ impl WallPhoto {
             moves: file.moves,
             alike: 0,
             away: file.home.is_some(),
+            within: file.within.clone().map(Box::new),
         })
     }
 }
