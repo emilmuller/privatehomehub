@@ -311,7 +311,7 @@ impl WindowsDisk {
             if entry.is_dir {
                 self.make_whole(&at)?;
             } else if entry.changed && !entry.whole {
-                Self::hydrate(&self.at(&at))?;
+                Self::hydrate(&self.at(&at), entry.key)?;
             }
         }
         Ok(())
@@ -325,10 +325,12 @@ impl WindowsDisk {
         as_file(&held, |file| file.dehydrate(..).map_err(plain))
     }
 
-    fn hydrate(path: &Path) -> io::Result<()> {
+    fn hydrate(path: &Path, key: u64) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options.access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-        Placeholder::from(options.open(path)?).hydrate(..).map_err(plain)
+        let file = options.open(path)?;
+        is_this(&file, key)?;
+        Placeholder::from(file).hydrate(..).map_err(plain)
     }
 }
 
@@ -482,7 +484,7 @@ impl Disk for WindowsDisk {
         let path = self.at(at);
         if !fs::symlink_metadata(&path)?.is_dir() {
             // Without the tag, nobody knows any more where the rest would come from.
-            Self::hydrate(&path)?;
+            Self::hydrate(&path, key)?;
         }
         let mut held = self.hold(&path, key)?;
         if held.info().map_err(plain)?.is_some() {
@@ -556,7 +558,7 @@ impl Disk for WindowsDisk {
             return false;
         };
         let result = match wish {
-            Wish::Keep => Self::hydrate(&self.at(&path)),
+            Wish::Keep => Self::hydrate(&self.at(&path), key),
             Wish::Free => self.free(&self.at(&path), key),
         };
         match result {
