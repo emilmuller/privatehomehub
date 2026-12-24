@@ -1,7 +1,7 @@
 use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::Context;
-use hub_app::{About, Account, Loaded, Nudge, go_to, nudge};
+use hub_app::{About, Account, Loaded, Nudge, Says, go_to, line, nudge};
 use hub_client::protocol::{
     Role,
     homes::{HomeState, Homes},
@@ -34,20 +34,23 @@ impl Tell {
             return;
         }
         let news = homes.homes.iter().filter_map(|home| {
-            let (title, words) = match (before.get(&home.id), has_ended(&home.state)) {
-                (None, false) => {
-                    (format!("{} is now connected with your home", home.name), "Choose what they can see.")
-                }
-                (Some(false), true) => {
-                    (format!("{} disconnected from your home", home.name), "Nothing is shared with them any more.")
-                }
+            let (title, words, nothing) = match (before.get(&home.id), has_ended(&home.state)) {
+                (None, false) => (
+                    format!("{} is now connected with your home", home.name),
+                    "Choose what they can see.",
+                    "Another home connected",
+                ),
+                (Some(false), true) => (
+                    format!("{} disconnected from your home", home.name),
+                    "Nothing is shared with them any more.",
+                    "Another home disconnected",
+                ),
                 _ => return None,
             };
             Some(Nudge {
                 id: format!("home-{}", home.id).into(),
                 about: About::Homes,
-                title: title.into(),
-                words: words.into(),
+                says: Says { nothing: line(nothing, ""), ..Says::openly(title, words) },
                 open: Rc::new(|cx| go_to(OTHER_HOMES.id, cx)),
                 or: None,
             })

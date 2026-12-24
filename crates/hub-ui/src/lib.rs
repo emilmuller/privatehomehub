@@ -57,7 +57,8 @@ mod window_icon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
+    Choice, DateField, Picked, Pictured, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options,
+    switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;

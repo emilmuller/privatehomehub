@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, FontWeight, SharedString, Window, div, px};
-use hub_app::{About, Account, Loaded, Nudge, go_to, keep, nudge, on_change, online, set_badge};
+use hub_app::{About, Account, Loaded, Nudge, Says, go_to, keep, nudge, on_change, online, set_badge};
 use hub_client::protocol::mail::{
     Counts, DRAFTS, Draft, DraftState, FindNews, FindThreads, Kind, Mailbox, NewMail, Place, ThreadLine,
 };
@@ -140,8 +140,7 @@ fn tell(mail: NewMail, cx: &mut App) {
     let new = Nudge {
         id: format!("mail-{thread}").into(),
         about: About::Mail,
-        title: mail.from.called().to_owned().into(),
-        words: words::subject(&mail.subject),
+        says: Says::from(mail.from.called().to_owned(), words::subject(&mail.subject), "New mail"),
         open: Rc::new(move |cx| show_thread(thread, cx)),
         or: None,
     };

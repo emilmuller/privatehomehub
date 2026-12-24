@@ -16,7 +16,8 @@
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
-//! - [`nudge`] gets somebody's attention, also when they are busy with something else.
+//! - [`nudge`] gets somebody's attention, also when they are busy with something else. Whatever comes up by itself asks
+//!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`open`] shows a file in the program somebody likes to use for it.
@@ -55,7 +56,10 @@ pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
 pub use kept::{keep, keep_in, let_go};
 pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
-pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
+pub use nudge::{
+    About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
+    others_watch, reveals, take_back, tell_about, tells_about,
+};
 pub use online::{Online, follow, online, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
