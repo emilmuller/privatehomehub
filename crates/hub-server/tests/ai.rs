@@ -2051,14 +2051,14 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
 }
 
 /// An app on somebody's computer with a small project in a folder.
-struct Workshop {
+struct TheirComputer {
     place: tempfile::TempDir,
     folder: std::path::PathBuf,
     computer: Computer,
     hands: Arc<hub_local::Hands>,
 }
 
-impl Workshop {
+impl TheirComputer {
     async fn new(owner: &Session) -> Self {
         let place = tempfile::tempdir().unwrap();
         let folder = place.path().join("notes");
@@ -2122,15 +2122,15 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     })
     .await;
     let ai = owner.ai();
-    let shop = Workshop::new(&owner).await;
+    let there = TheirComputer::new(&owner).await;
 
     // Nobody can offer a computer that is not theirs.
-    let elsewhere = Computer { device_id: Uuid::now_v7(), ..shop.computer.clone() };
+    let elsewhere = Computer { device_id: Uuid::now_v7(), ..there.computer.clone() };
     let new = NewProject { name: "Theirs".into(), computer: Some(elsewhere), ..Default::default() };
     assert_eq!(refusal(ai.make_project(&new).await.unwrap_err()), ProblemCode::BadRequest);
 
     // The app only comes when the AI is already waiting for it.
-    let (project, id) = shop.start(&ai, Freedom::Ask).await;
+    let (project, id) = there.start(&ai, Freedom::Ask).await;
     ai.say(id, "Tidy up").await.unwrap();
     let details = until(&ai, id, "a wait for the computer", |details| {
         matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Computer { .. }))
@@ -2138,16 +2138,16 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
     })
     .await;
     assert!(details.conversation.problem.unwrap().contains("Waiting for your computer"));
-    let app = tokio::spawn(shop.hands.clone().work());
+    let app = tokio::spawn(there.hands.clone().work());
 
     // Looking needs no yes, but it would come too early while the change before it still waits for one.
     let details = until(&ai, id, "a question", asks).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!((shop.list().as_str(), ai.conversation(id).await.unwrap().calls.len()), ("old\n", 2));
+    assert_eq!((there.list().as_str(), ai.conversation(id).await.unwrap().calls.len()), ("old\n", 2));
     assert!(details.calls[1].waits_for.is_none(), "{details:?}");
     ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
     let details = until(&ai, id, "the next question", |details| asks(details) && results(details).len() == 3).await;
-    assert_eq!(shop.list(), "tidy\n");
+    assert_eq!(there.list(), "tidy\n");
     let changes = details.entries.iter().find_map(|entry| match &entry.body {
         EntryBody::Result { changes, .. } if !changes.is_empty() => Some(changes.clone()),
         _ => None,
@@ -2183,17 +2183,17 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
 
     // Whoever signs in again on the same computer goes on there, also with what the AI already waits for.
     app.abort();
-    std::fs::write(shop.folder.join("list.txt"), "old\n").unwrap();
+    std::fs::write(there.folder.join("list.txt"), "old\n").unwrap();
     ai.say(id, "Tidy up").await.unwrap();
     until(&ai, id, "a wait for the computer", |details| details.conversation.state == ConversationState::Waiting).await;
     let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
     let owner = found.sign_in("emil", "correct horse").await.unwrap();
     let ai = owner.ai();
-    let (computer, hands) = Workshop::open(&owner, &shop.place, &shop.folder).await;
+    let (computer, hands) = TheirComputer::open(&owner, &there.place, &there.folder).await;
     let app = tokio::spawn(hands.work());
     until(&ai, id, "a question", asks).await;
     let now = ai.conversation(id).await.unwrap().conversation.computer.unwrap();
-    assert!(now.device_id == computer.device_id && now.device_id != shop.computer.device_id);
+    assert!(now.device_id == computer.device_id && now.device_id != there.computer.device_id);
     assert_eq!(now.freedom, Freedom::Ask);
 
     // Without the folder the AI no longer has the tools.
@@ -2220,12 +2220,12 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     })
     .await;
     let ai = owner.ai();
-    let shop = Workshop::new(&owner).await;
-    let app = tokio::spawn(shop.hands.clone().work());
-    let made = || std::fs::read_to_string(shop.folder.join("new.txt")).unwrap();
+    let there = TheirComputer::new(&owner).await;
+    let app = tokio::spawn(there.hands.clone().work());
+    let made = || std::fs::read_to_string(there.folder.join("new.txt")).unwrap();
 
     // Files need no yes here, but what leaves the computer always does.
-    let (project, id) = shop.start(&ai, Freedom::Everything).await;
+    let (project, id) = there.start(&ai, Freedom::Everything).await;
     ai.say(id, "Write one").await.unwrap();
     until_idle(&ai, id).await;
     assert_eq!(made(), "one");
@@ -2238,7 +2238,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
 
     // A plan first, then a question before each change, and nobody has to answer it once that is not wanted any more.
     let let_it = async |freedom| {
-        let computer = Some(Computer { freedom, ..shop.computer.clone() });
+        let computer = Some(Computer { freedom, ..there.computer.clone() });
         ai.change_project(project, &ProjectChange { computer, ..Default::default() }).await.unwrap()
     };
     let_it(Freedom::Look).await;
@@ -2256,7 +2256,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     // It sees pictures.
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png).unwrap();
-    std::fs::write(shop.folder.join("dot.png"), png).unwrap();
+    std::fs::write(there.folder.join("dot.png"), png).unwrap();
     ai.say(id, "Look").await.unwrap();
     until_idle(&ai, id).await;
     let last = model.seen.lock().unwrap().last().unwrap().to_string();
@@ -2270,7 +2270,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
     assert!(results(&details).last().unwrap().0.contains("Still running in the background"), "{details:?}");
-    shop.hands.stop_command(id, details.commands[0].number);
+    there.hands.stop_command(id, details.commands[0].number);
     until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
     // That is no reason to begin to work again.
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2297,13 +2297,13 @@ async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
     })
     .await;
     let ai = owner.ai();
-    let shop = Workshop::new(&owner).await;
-    let app = tokio::spawn(shop.hands.clone().work());
-    let (_, id) = shop.start(&ai, Freedom::Everything).await;
+    let there = TheirComputer::new(&owner).await;
+    let app = tokio::spawn(there.hands.clone().work());
+    let (_, id) = there.start(&ai, Freedom::Everything).await;
     ai.say(id, "Write both").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "I'll go on.", "{details:?}");
-    let text = |name: &str| std::fs::read_to_string(shop.folder.join(name)).ok();
+    let text = |name: &str| std::fs::read_to_string(there.folder.join(name)).ok();
     assert_eq!((text("whole.txt"), text("long.txt")), (Some("all\n".into()), Some("one\ntwo\n".into())));
     assert_eq!(text("wrong.txt"), None);
     app.abort();

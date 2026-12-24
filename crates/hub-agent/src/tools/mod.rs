@@ -217,11 +217,19 @@ pub trait Tool: Send + Sync {
 
 struct Hidden<J>(PhantomData<fn() -> J>);
 
+/// What stands where a text stops being JSON.
+fn near<'a>(text: &'a str, error: &serde_json::Error) -> &'a str {
+    let line: usize = text.split_inclusive('\n').take(error.line().saturating_sub(1)).map(str::len).sum();
+    let at = line + error.column();
+    &text[text.floor_char_boundary(at.saturating_sub(40))..text.ceil_char_boundary((at + 20).min(text.len()))]
+}
+
 fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
     if let Some(text) = input.as_str()
         && let Err(error) = serde_json::from_str::<Value>(text)
     {
-        return Err(Failure(format!("The input isn't valid JSON, so nothing was done: {error}")));
+        let place = near(text, &error);
+        return Err(Failure(format!("The input isn't valid JSON, so nothing was done. Near “{place}”: {error}")));
     }
     T::deserialize(input).map_err(|error| Failure(format!("The input is invalid: {error}")))
 }
@@ -622,5 +630,20 @@ pub fn first_words(text: &str, longest: usize) -> String {
     match line.char_indices().nth(longest) {
         None => line,
         Some((end, _)) => format!("{}…", line[..line[..end].rfind(' ').unwrap_or(end)].trim_end()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::read;
+
+    #[test]
+    fn broken_inputs_say_where() {
+        let broken = "{\"path\": \"æøå.md\", \"statements\": [\"insert into notes values ('He said \"hi\"')\"]}";
+        let failure = read::<Value>(&broken.into()).unwrap_err().0;
+        assert!(failure.contains("values ('He said \"hi\"')") && failure.contains("Near “"), "{failure}");
+        assert!(read::<Value>(&"{\"path\": \"æ".into()).unwrap_err().0.contains("“{\"path\": \"æ”"));
     }
 }

@@ -22,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{day, ideas, letters, mail, projects, workshop};
+use crate::{coding, day, ideas, letters, mail, projects};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -310,7 +310,7 @@ fn decide(messages: &[Value]) -> Say {
         let text = match () {
             () if about("can you do") => "What the assistant can do",
             () if about("this weekend") => "Ideas for the weekend",
-            () if about("birthday page") || about("pocket money") => workshop::title(&question),
+            () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
             () if about("shopping") => "A shopping list for everyone",
             () if about("pack") => "What to pack",
@@ -329,7 +329,7 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text, ..Say::default() };
     }
     if is_told("in one folder on their own computer")
-        && let Some(say) = workshop::turn(&question, turn)
+        && let Some(say) = coding::turn(&question, turn)
     {
         return say;
     }

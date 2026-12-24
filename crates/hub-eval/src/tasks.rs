@@ -48,8 +48,8 @@ pub enum Set {
     Library,
     HeldOutLibrary,
     /// Work in a folder on somebody's own computer.
-    Workshop,
-    HeldOutWorkshop,
+    Coding,
+    HeldOutCoding,
     /// What the AI does by itself, over time and without being asked.
     Alone,
     HeldOutAlone,
@@ -73,8 +73,8 @@ pub enum Place {
     Acts,
     /// The assistant, with photos and files to put in order.
     Library,
-    /// The workshop, with a project in a folder.
-    Workshop,
+    /// A project with a folder on a computer.
+    Folder,
     /// The assistant, when nobody talks to it.
     Alone,
     /// The assistant, when it knows better or should not say so.
@@ -96,8 +96,8 @@ impl Set {
             Self::HeldOutActs => place == Place::Acts && task.held_out,
             Self::Library => place == Place::Library && !task.held_out,
             Self::HeldOutLibrary => place == Place::Library && task.held_out,
-            Self::Workshop => place == Place::Workshop && !task.held_out,
-            Self::HeldOutWorkshop => place == Place::Workshop && task.held_out,
+            Self::Coding => place == Place::Folder && !task.held_out,
+            Self::HeldOutCoding => place == Place::Folder && task.held_out,
             Self::Alone => place == Place::Alone && !task.held_out,
             Self::HeldOutAlone => place == Place::Alone && task.held_out,
             Self::Opinion => place == Place::Opinion && !task.held_out,
