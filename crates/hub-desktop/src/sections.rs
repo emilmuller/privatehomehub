@@ -29,6 +29,7 @@ pub static SECTIONS: &[Section] = &[
     hub_import_ui::BRING,
     pages::NOTIFICATIONS,
     hub_chat_ui::MIND,
+    hub_chat_ui::MODELS,
     hub_house_ui::PLUGINS,
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,

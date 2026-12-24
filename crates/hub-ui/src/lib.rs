@@ -15,6 +15,7 @@
 mod busy;
 mod button;
 mod choose;
+mod code_field;
 mod colors;
 mod copyable;
 pub mod daylight;
@@ -57,6 +58,7 @@ pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
 };
+pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
 pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};

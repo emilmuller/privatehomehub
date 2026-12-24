@@ -1,0 +1,317 @@
+//! Choosing the AI of the home. Only the person who runs the hub can do that.
+//!
+//! - `source` is where an AI can come from, and `adding` connects it.
+//! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
+//! - `services` is where they run, with their keys, and `limits` what they may cost and do.
+
+mod adding;
+mod limits;
+mod models;
+mod services;
+mod source;
+
+use std::time::Duration;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, Section, failure, online, words};
+use hub_client::{
+    Error,
+    protocol::{
+        ProblemCode, Role,
+        ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
+    },
+};
+use hub_ui::{ActiveStyle, Icon, Light, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, smooth};
+
+use adding::Adding;
+use models::Details;
+use source::Source;
+
+/// Everything about the models, in the window with the settings.
+pub const MODELS: Section =
+    Section::new("ai-models", "AI models", Icon::Chip, |window, cx| cx.new(|cx| Setup::new(true, window, cx)).into())
+        .for_owners()
+        .setting();
+
+pub struct Setup {
+    /// Whether it is a page of the settings. Otherwise it stands where the first AI is still missing.
+    is_page: bool,
+    settings: Loaded<AiSettings>,
+    spending: Loaded<AiSpending>,
+    troubles: Vec<AiTrouble>,
+    /// Programs on the hub that run a model.
+    at_home: Vec<AiProvider>,
+    adding: Option<Adding>,
+    details: Option<Details>,
+    is_saving: bool,
+    problem: Option<SharedString>,
+}
+
+/// The hub now uses something else.
+pub struct Changed;
+
+impl EventEmitter<Changed> for Setup {}
+
+fn explain(error: &Error, cx: &mut App) -> SharedString {
+    match error {
+        // The hub passes on what the provider said, and nobody can say it better.
+        Error::Refused(problem) if problem.code == ProblemCode::BadRequest => words::capital(&problem.title).into(),
+        error => failure(error, cx),
+    }
+}
+
+fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
+    let style = cx.style();
+    div()
+        .pt(px(12.))
+        .child(div().text_subtitle(&style).child(title))
+        .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+}
+
+impl Setup {
+    pub fn new(is_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        if cx.global::<Account>().me.role == Role::Owner {
+            let ai = Account::session(cx).ai();
+            let (look, costs) = (ai.clone(), ai.clone());
+            Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
+            Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
+            let found = online(cx, async move { look.at_home().await });
+            cx.spawn(async move |this, cx| {
+                if let Ok(found) = found.await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.at_home = found;
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+            if is_page {
+                cx.spawn(async move |this, cx| {
+                    while this.update(cx, Self::look_after).is_ok() {
+                        cx.background_executor().timer(Duration::from_secs(15)).await;
+                    }
+                })
+                .detach();
+            }
+        }
+        Self {
+            is_page,
+            settings: Loaded::Loading,
+            spending: Loaded::Loading,
+            troubles: Vec::new(),
+            at_home: Vec::new(),
+            adding: None,
+            details: None,
+            is_saving: false,
+            problem: None,
+        }
+    }
+
+    /// Asks the hub whether a model does not answer.
+    fn look_after(&mut self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let answer = online(cx, async move { ai.troubles().await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(troubles) = answer.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.troubles != troubles {
+                        this.troubles = troubles;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn save(&mut self, settings: AiSettings, cx: &mut Context<Self>) {
+        self.is_saving = true;
+        self.problem = None;
+        let ai = Account::session(cx).ai();
+        let answer = online(cx, async move { ai.change_settings(&settings).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.is_saving = false;
+                match answer {
+                    Ok(settings) => {
+                        this.settings = Loaded::Ready(settings);
+                        this.adding = None;
+                        // Everybody gets a new chance.
+                        this.troubles.clear();
+                        cx.emit(Changed);
+                    }
+                    Err(error) => this.problem = Some(explain(&error, cx)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut AiSettings), cx: &mut Context<Self>) {
+        if let Some(mut settings) = self.settings.ready().cloned() {
+            change(&mut settings);
+            self.save(settings, cx);
+        }
+    }
+
+    /// The places an AI can come from.
+    fn sources(&self, turn: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let c = &style.colors;
+        div().flex().flex_wrap().w_full().gap(px(16.)).children(Source::ALL.into_iter().enumerate().map(
+            |(index, source)| {
+                let found = match (source, self.at_home.as_slice()) {
+                    (Source::Home, [first, ..]) => Some(format!("{} is running on your hub", first.name)),
+                    _ => None,
+                };
+                let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(200.))
+                    .child(
+                        Tile::new(source.name(), format!("Use {}", source.name()), open)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(40.))
+                                    .mb(px(16.))
+                                    .rounded(px(13.))
+                                    .bg(c.selected)
+                                    .border_1()
+                                    .border_color(c.selected_border)
+                                    .child(source.icon().size(px(20.)).text_color(c.accent_text)),
+                            )
+                            .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
+                            .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
+                            .children(found.map(|found| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .pt(px(12.))
+                                    .text_caption(&style)
+                                    .text_color(c.text_secondary)
+                                    .child(Icon::Success.size(px(14.)))
+                                    .child(found)
+                            })),
+                    )
+                    .rise(("source", index), turn + index)
+            },
+        ))
+    }
+
+    fn trouble(&self) -> impl IntoElement + use<> {
+        let problem = self.problem.clone().map(|problem| Notice::new(Tone::Critical, problem));
+        smooth("problem").in_gap(px(16.)).children(problem)
+    }
+
+    fn waiting(&self, cx: &Context<Self>) -> AnyElement {
+        match &self.settings {
+            Loaded::Failed(problem) => Notice::new(Tone::Critical, problem.clone()).into_any_element(),
+            _ => progress_ring("waiting", px(22.), cx).into_any_element(),
+        }
+    }
+
+    fn as_a_page(&self, cx: &Context<Self>) -> AnyElement {
+        let body = div().flex().flex_col().gap(px(16.)).child(self.trouble());
+        let body = match (&self.adding, self.settings.ready()) {
+            (Some(adding), _) => body.child(div().max_w(px(520.)).child(self.adding(adding, cx)).rise("adding", 0)),
+            (None, None) => body.child(self.waiting(cx)),
+            (None, Some(settings)) if settings.models.is_empty() => body.child(self.sources(0, cx)),
+            (None, Some(settings)) => body
+                .child(self.models(settings, cx))
+                .child(self.standins(settings, cx))
+                .child(self.services(settings, cx))
+                .child(heading("Add another one", "From a service, or from a computer of your own.", cx))
+                .child(self.sources(0, cx))
+                .child(heading("How much it may cost and do", "It stops by itself before it gets expensive.", cx))
+                .children(self.limit(settings, cx))
+                .child(self.allowance(settings, cx)),
+        };
+        page(
+            "ai-models",
+            "AI models",
+            "Which AI answers at your home, and who steps in when it can't. Everybody at home talks to the same ones.",
+            body,
+            cx,
+        )
+        .into_any_element()
+    }
+
+    /// Where the first one is still missing.
+    fn as_a_welcome(&self, cx: &Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let (title, words) = match is_owner {
+            true => ("Choose your AI", "It works on your hub for everybody at home. You can change this at any time."),
+            false => ("No AI yet", "Whoever runs the hub can choose one here."),
+        };
+        let below = match &self.adding {
+            _ if !is_owner => None,
+            Some(adding) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .w(px(460.))
+                    .max_w_full()
+                    .child(self.adding(adding, cx))
+                    .child(self.trouble())
+                    .rise("adding", 0)
+                    .into_any_element(),
+            ),
+            None if self.settings.ready().is_none() => Some(self.waiting(cx)),
+            None => Some(div().w_full().max_w(px(920.)).child(self.sources(3, cx)).into_any_element()),
+        };
+        let is_asking = self.adding.as_ref().is_some_and(Adding::is_asking) || self.is_saving;
+        div()
+            .id("setup")
+            .size_full()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .min_h_full()
+                    .gap(px(28.))
+                    .p(px(32.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().pb(px(16.)).child(Light::new("setup", px(60.)).working(is_asking)))
+                            .child(div().text_title(&style).child(title))
+                            .child(
+                                div()
+                                    .text_body(&style)
+                                    .text_size(px(15.))
+                                    .text_center()
+                                    .text_color(c.text_secondary)
+                                    .child(words),
+                            )
+                            .rise("title", 0),
+                    )
+                    .children(below),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for Setup {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.is_page { self.as_a_page(cx) } else { self.as_a_welcome(cx) }
+    }
+}

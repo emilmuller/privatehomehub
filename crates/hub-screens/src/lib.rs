@@ -135,8 +135,14 @@ const PACKING: First = First {
     code: include_str!("packing.js"),
 };
 
-/// What every home has from the first day, and every person for themselves. From then on it belongs to them and the AI,
-/// who may change it or throw it out like any other screen, so it is never put back.
+/// Why there is a version that came with the hub. Whatever else is written there was done by the family or the AI.
+const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Every home begins with it"];
+const BEGINNING: &str = "It is there from the beginning";
+const BETTER: &str = "A newer hub came with a better one";
+
+/// What every home has from the first day, and every person for themselves. It belongs to them and the AI, who may change
+/// it or throw it out like any other screen. Then it stays the way they want it. As long as nobody did, it gets better
+/// with every version of the hub.
 pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
     let all: &[First] = match whose {
@@ -146,15 +152,23 @@ pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     for first in all {
         let mut connection = home.connection().await?;
         let query = "select exists (select 1 from screens where name = $1)";
-        if sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await? {
-            continue;
-        }
+        let is_known: bool = sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await?;
+        let (screen, why) = if is_known {
+            let query = "select screen from (
+                    select distinct on (screen) * from screens where screen is not null order by screen, id desc
+                ) newest where name = $1 and not removed and why = any($2) and (icon, about, code) <> ($3, $4, $5)";
+            let query = sqlx::query_scalar(query).bind(first.name).bind(&FROM_THE_HUB[..]);
+            let query = query.bind(first.icon).bind(first.about).bind(first.code);
+            let Some(older) = query.fetch_optional(&mut *connection).await? else { continue };
+            (older, BETTER)
+        } else {
+            (Uuid::now_v7(), BEGINNING)
+        };
         sqlx::raw_sql(first.tables).execute(&mut *connection).await?;
         home.announce_new_tables(&mut connection).await?;
         drop(connection);
         let First { name, icon, about, code, .. } = *first;
-        let why = "It is there from the beginning";
-        save(home, &Change { screen: Uuid::now_v7(), name, icon, about, code, why }).await?;
+        save(home, &Change { screen, name, icon, about, code, why }).await?;
     }
     Ok(())
 }

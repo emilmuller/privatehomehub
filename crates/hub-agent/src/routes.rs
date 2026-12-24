@@ -11,10 +11,10 @@ use futures::StreamExt;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, Answer, ChooseModel, Computer,
-        ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification, Page, PageGoBack,
-        PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
+        AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
+        ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
+        ConversationDetails, ConversationKind, Found, Memory, NewConversation, NewMemory, NewMessage, Notification,
+        Page, PageGoBack, PageName, PageVersion, Permission, Placed, Queued, Schedule, ScheduleChange, WaitsFor,
     },
     screens,
 };
@@ -51,6 +51,7 @@ where
         .route("/spending", get(spending))
         .route("/settings", get(settings).put(change_settings))
         .route("/models", post(models))
+        .route("/troubles", get(troubles).delete(forget_troubles))
         .route("/at-home", get(at_home))
         .route("/events", get(events))
         .route("/conversations", get(conversations).post(start))
@@ -134,6 +135,7 @@ async fn status(State(agents): State<Agents>, mine: Mine) -> Reply<AiStatus> {
         ready: !models.is_empty(),
         model: settings.choice(mine.account.books.model().await?.as_deref()).map(|choice| choice.name),
         models,
+        standins: settings.get().standins.clone(),
         finds_by_meaning: settings.get().embeddings.is_some(),
     }))
 }
@@ -158,11 +160,21 @@ async fn spending(State(agents): State<Agents>, _: Owner) -> Json<AiSpending> {
     Json(agents.0.shared.spending.this_month())
 }
 
+/// What is wrong with the models right now.
+async fn troubles(State(agents): State<Agents>, _: Owner) -> Json<Vec<AiTrouble>> {
+    Json(agents.0.shared.standins.troubles())
+}
+
+/// The owner has done something about them, so everybody is asked again.
+async fn forget_troubles(State(agents): State<Agents>, _: Owner) -> Reply<()> {
+    agents.go_on_everywhere().await?;
+    Ok(Json(()))
+}
+
 async fn change_settings(State(agents): State<Agents>, _: Owner, new: Sent<AiSettings>) -> Reply<AiSettings> {
     agents.0.shared.settings.change(new?.0).map_err(ApiError::bad_request)?;
-    let accounts: Vec<_> =
-        crate::account::lock(&agents.0.accounts).values().filter_map(|cell| cell.get().cloned()).collect();
-    for account in accounts {
+    agents.go_on_everywhere().await?;
+    for account in agents.opened() {
         account.index_soon();
         // Open apps may have a choice more now, or one less.
         account.emit(AiEvent::Reload);
@@ -184,6 +196,11 @@ async fn models(State(agents): State<Agents>, _: Owner, provider: Sent<AiProvide
                 title: model.title,
                 context_window: model.context_window,
                 max_output: model.max_output,
+                price: model.price.map(|price| AiPrice {
+                    input: price.input,
+                    cached: price.cached,
+                    output: price.output,
+                }),
             })
             .collect(),
     ))

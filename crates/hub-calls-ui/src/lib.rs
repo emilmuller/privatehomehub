@@ -16,7 +16,7 @@ use std::{sync::Arc, time::Duration};
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
-use hub_app::{Account, HubIs, Loaded, Online, follow};
+use hub_app::{Account, HubIs, Loaded, Online, StaysOn, follow, stay_on};
 use hub_call_in::{Phone, others};
 use hub_calls::{CallView, Caller, Devices, Ending, Setup, Stage};
 use hub_client::{
@@ -47,6 +47,8 @@ pub struct Calls {
     devices: Devices,
     /// How the last call that began here ended.
     ending: Option<Ending>,
+    /// The computer does not go to sleep in the middle of a call.
+    stays_on: Option<StaysOn>,
     /// The calls that go on in groups, also those that nobody joined on this device.
     going: Loaded<Vec<GoingCall>>,
 }
@@ -133,6 +135,7 @@ impl Calls {
             is_opening: false,
             devices: chosen::load(),
             ending: None,
+            stays_on: None,
             going: Loaded::Loading,
         }
     }
@@ -160,6 +163,10 @@ impl Calls {
         if active.is_none() {
             // It says how the call ended, and closes itself.
             self.window = None;
+        }
+        if active.is_some() != self.stays_on.is_some() {
+            let video = active.as_ref().is_some_and(|call| call.video);
+            self.stays_on = active.is_some().then(|| stay_on("A call goes on", video, cx));
         }
         self.seen.retain(|seen| self.calls.iter().any(|call| call.id == *seen));
         for window in gone {

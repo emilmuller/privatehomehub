@@ -13,7 +13,7 @@ use gpui_kit::{
     Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image, Pixels,
     Role, SharedString, Subscription, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, Offer, ask_files, ask_folder};
+use hub_app::{Account, DraggedFiles, Offer, ask_files, ask_folder, half_written, keep_half_written};
 use hub_client::protocol::ai::{Computer, Content};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, smooth, well};
 
@@ -43,16 +43,25 @@ impl EventEmitter<Said> for Composer {}
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(25.);
+/// Where what somebody has begun to write waits for them.
+const PLACE: &str = "assistant";
 
 /// What the largest models accept. Pictures beyond that would be refused after a long wait.
 const LARGEST_PICTURE: usize = 5_000_000;
 
 impl Composer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true));
+        let begun = half_written(PLACE, cx).unwrap_or_default();
+        let text =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).default_value(begun));
         let typing = cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
             InputEvent::PressEnter { .. } => {}
+            InputEvent::Change => {
+                let text = this.text.read(cx).value();
+                keep_half_written(PLACE, text, cx);
+                cx.notify();
+            }
             _ => cx.notify(),
         });
         Self {
@@ -86,6 +95,7 @@ impl Composer {
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(pictures.chain(words).collect()));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
+        keep_half_written(PLACE, "".into(), cx);
         cx.notify();
     }
 

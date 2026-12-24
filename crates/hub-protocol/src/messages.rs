@@ -134,6 +134,9 @@ pub struct LoginFinish {
 pub struct SignedIn {
     pub token: String,
     pub wrapped_account_key: Bytes,
+    /// Whether this user still has a code on this device.
+    #[serde(default)]
+    pub has_code: bool,
     pub me: Me,
 }
 

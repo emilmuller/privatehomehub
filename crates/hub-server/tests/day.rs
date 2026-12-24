@@ -228,6 +228,7 @@ async fn an_ai_finds_better_words_once() {
         max_output: 4000,
         effort: Default::default(),
         web_search: false,
+        price: None,
     };
     let settings = AiSettings { providers: vec![provider], models: vec![model], ..AiSettings::default() };
     emil.ai().change_settings(&settings).await.unwrap();
