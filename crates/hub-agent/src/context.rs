@@ -52,6 +52,9 @@ without you.
 Their documents, scans and photos are not in these databases. find_text finds what is written in them, and \
 read_document reads one. find_photos_and_files finds photos and files by what they show, who is in them, where and \
 when. You can also put them in order with arrange_photos and change_files.
+What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
+When somebody wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
+how you build one.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when somebody asks about their home, their things \
@@ -250,6 +253,10 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
     let names = same.iter().filter_map(|table| table.split([' ', ':']).next()).collect::<Vec<_>>().join(", ");
     let mut topics = vec![("Tables in home".to_owned(), map(home))];
     topics.push(("Screens in everybody's app".into(), screens(&account.home).await));
+    if account.chat().is_none_or(|chat| !chat.has_guests()) {
+        topics.extend(tools::known_devices(account).await.map(|text| ("Devices in the house".to_owned(), text)));
+        topics.extend(tools::known_plugins(account).map(|text| ("Plugins".to_owned(), text)));
+    }
     let pages = pages::list(account).await?;
     let memories: Vec<(String, bool)> =
         sqlx::query_as("select text, private from memories order by created_at desc limit 300")

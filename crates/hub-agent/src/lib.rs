@@ -45,6 +45,7 @@ use std::{
 
 use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
+use hub_plugins::Plugins;
 use hub_browser::Browsers;
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
@@ -84,6 +85,8 @@ pub struct Setup {
     pub files: Files,
     /// Says in words where something is.
     pub atlas: Atlas,
+    /// The devices of the house, and whatever else plugins can do.
+    pub plugins: Plugins,
 }
 
 /// What the work for all accounts has in common.
@@ -96,6 +99,7 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     atlas: Atlas,
+    plugins: Plugins,
     whereabouts: Whereabouts,
     post: Post,
     hands: deeds::Held,
@@ -159,6 +163,7 @@ impl Agents {
             calendar_providers: setup.calendar_providers,
             files: setup.files,
             atlas: setup.atlas,
+            plugins: setup.plugins,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),

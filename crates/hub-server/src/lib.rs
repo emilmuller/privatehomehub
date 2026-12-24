@@ -39,6 +39,7 @@ use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::{Papers, Reader};
+use hub_plugins::Plugins;
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
@@ -91,6 +92,7 @@ pub struct Hub {
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
+    plugins: Plugins,
     homes: Homes,
     home_work: JoinHandle<()>,
     away: Away,
@@ -167,6 +169,16 @@ impl Hub {
             databases.vault.clone(),
             live.clone(),
         )?;
+        // Only one, because each writes all of it.
+        let safe = secrets.safe()?;
+        let plugins = Plugins::open(
+            databases.plugins.clone(),
+            safe.clone(),
+            databases.home.clone(),
+            live.clone(),
+            !config.allow_local_web,
+        )
+        .await?;
         let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
@@ -174,8 +186,6 @@ impl Hub {
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
-        // Only one, because each writes all of it.
-        let safe = secrets.safe()?;
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: safe.clone(),
@@ -189,6 +199,7 @@ impl Hub {
             calendar_providers: calendar_providers.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
+            plugins: plugins.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
@@ -273,6 +284,7 @@ impl Hub {
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
             sources: sources.clone(),
+            plugins: plugins.clone(),
             homes: homes.clone(),
             away: away.clone(),
             apps: Apps::new(databases.vault.clone(), door, app::AREAS.to_vec(), !config.allow_local_web)?,
@@ -299,6 +311,7 @@ impl Hub {
         server.http_builder().http2().initial_connection_window_size(8 << 20);
         let server = server.serve(service);
 
+        plugins.start();
         let sign = if config.unlisted || address.ip().is_loopback() {
             None
         } else {
@@ -333,6 +346,7 @@ impl Hub {
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             homes,
+            plugins,
             away,
             chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
@@ -375,6 +389,7 @@ impl Hub {
         self.source_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
+        self.plugins.stop().await;
         self.away.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);

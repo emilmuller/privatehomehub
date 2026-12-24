@@ -6080,6 +6080,7 @@ dependencies = [
  "hub-internet",
  "hub-live",
  "hub-map",
+ "hub-plugins",
  "hub-postgres",
  "hub-protocol",
  "hub-safe",
@@ -7069,6 +7070,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-plugins"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "hub-home",
+ "hub-icons",
+ "hub-internet",
+ "hub-live",
+ "hub-postgres",
+ "hub-protocol",
+ "hub-safe",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "reqwest",
+ "rquickjs",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "hub-position"
 version = "0.1.0"
 dependencies = [
@@ -7253,6 +7289,7 @@ dependencies = [
  "hub-media",
  "hub-messages",
  "hub-papers",
+ "hub-plugins",
  "hub-postgres",
  "hub-protocol",
  "hub-safe",

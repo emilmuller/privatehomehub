@@ -26,6 +26,7 @@ mod road;
 mod screens;
 mod session;
 mod sign_in;
+mod plugins;
 mod sources;
 
 pub use ai::Ai;
