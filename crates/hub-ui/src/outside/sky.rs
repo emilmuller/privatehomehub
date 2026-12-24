@@ -44,10 +44,10 @@ impl Sky {
             let edge = (-0.833_f64).to_radians().sin() - latitude.sin() * declination.sin();
             let half_day = edge / (latitude.cos() * declination.cos());
             if half_day >= 1.0 {
-                return "The sun stays below the horizon today.".to_owned();
+                return "The sun doesn't rise today.".to_owned();
             }
             if half_day <= -1.0 {
-                return "The sun does not set today.".to_owned();
+                return "The sun doesn't set today.".to_owned();
             }
             let half_day = half_day.acos() / TAU * 24.0;
             let (rise, set) = (12.0 - half_day, 12.0 + half_day);
@@ -170,8 +170,8 @@ mod tests {
         assert!([18, 19].iter().any(|minute| oslo("2026-12-22T05:00[Europe/Oslo]").contains(&clock(9, *minute))));
         assert!(oslo("2026-12-22T05:00[Europe/Oslo]").starts_with("The sun rises at "));
         assert!(oslo("2026-12-22T17:00[Europe/Oslo]").starts_with("The sun rises tomorrow at "));
-        assert_eq!(words("2026-12-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun stays below the horizon today.");
-        assert_eq!(words("2026-06-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun does not set today.");
+        assert_eq!(words("2026-12-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun doesn't rise today.");
+        assert_eq!(words("2026-06-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun doesn't set today.");
     }
 
     #[test]

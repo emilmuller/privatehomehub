@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::{bubble::WIDTH, ideas::Noticed, page::Assistant};
 
-pub const NAME: &str = "What I do for you";
+pub const NAME: &str = "Tasks";
 
 pub struct Jobs {
     noticed: Entity<Noticed>,
@@ -101,7 +101,7 @@ impl Jobs {
 
     fn trouble(&self) -> Option<AnyElement> {
         let words = self.trouble.clone()?;
-        Some(Notice::new(Tone::Caution, "That did not work").text(words).into_any_element())
+        Some(Notice::new(Tone::Caution, "Something went wrong").text(words).into_any_element())
     }
 
     fn all(&self, cx: &Context<Self>) -> AnyElement {
@@ -109,9 +109,8 @@ impl Jobs {
             if all.is_empty() {
                 return nothing(
                     Icon::Clock,
-                    "Nothing yet",
-                    "Ask me to remind you of something, to look at a website every day, or to tell you when something \
-                     changes.",
+                    "No tasks yet",
+                    "Ask for a reminder, a daily website check, or an alert when something changes.",
                     cx,
                 );
             }
@@ -172,7 +171,7 @@ impl Jobs {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            Button::new(("conversation", number), "What I found")
+                            Button::new(("conversation", number), "Results")
                                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowTopic(conversation)))),
                         )
                         .child(
@@ -205,10 +204,10 @@ impl Jobs {
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let words = "I look at what is new and what is coming up, and get ready what helps. Nothing changes before you \
-                     say yes.";
-        let asked = "I do these by myself, also when you are away and your computer is off. When I find something, I \
-                     write to you here. Ask me in the chat for a new one, or to change one.";
+        let words = "Your assistant looks at what's new and what's coming up, and suggests things it can do for you. \
+                     Nothing happens until you accept.";
+        let asked = "Tasks run on your hub, even when your computer is off. Results show up in your chat. To add or \
+                     change a task, ask your assistant.";
         let section = |title: &'static str, words: &'static str| {
             div()
                 .flex()
@@ -225,9 +224,9 @@ impl Render for Jobs {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .child(section("Without being asked", words))
+                    .child(section("Suggestions", words))
                     .child(self.noticed.clone())
-                    .child(section("What you asked for", asked).pt(px(16.)))
+                    .child(section("Your tasks", asked).pt(px(16.)))
                     .children(self.trouble())
                     .child(self.all(cx)),
             ),
@@ -257,10 +256,10 @@ pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) ->
 fn when(schedule: &Schedule, now: Timestamp) -> String {
     let zone = TimeZone::get(&schedule.time_zone).unwrap_or(TimeZone::system());
     let looks = match (&schedule.watches, &schedule.when) {
-        (Some(Watch::Happens(_)), When::EveryMinutes(_)) => "Each time it happens".into(),
+        (Some(Watch::Happens(_)), When::EveryMinutes(_)) => "Every time it happens".into(),
         (Some(Watch::Happens(_) | Watch::Answer(_)), When::Once(at)) => format!("Until {}", soon(*at, now, &zone)),
         (Some(Watch::Home(_) | Watch::Private(_) | Watch::Person(_)), When::EveryMinutes(_))
-        | (Some(_), When::EveryMinutes(..=10)) => "As soon as it changes".into(),
+        | (Some(_), When::EveryMinutes(..=10)) => "When it changes".into(),
         (_, when) => often(when),
     };
     let watches = schedule.watches.as_ref().map(|watch| match watch {
@@ -268,14 +267,14 @@ fn when(schedule: &Schedule, now: Timestamp) -> String {
             let host = address.split("//").nth(1).unwrap_or(address).split('/').next().unwrap_or_default();
             format!("Watches {}", host.trim_start_matches("www."))
         }
-        Watch::Home(_) => "Watches your home".into(),
-        Watch::Private(_) => "Watches something of yours".into(),
+        Watch::Home(_) => "Watches shared data".into(),
+        Watch::Private(_) => "Watches your private data".into(),
         Watch::Person(PersonWatch { name, place, when, .. }) => match when {
-            Passing::Comes => format!("When {name} comes near {place}"),
+            Passing::Comes => format!("When {name} arrives at {place}"),
             Passing::Leaves => format!("When {name} leaves {place}"),
         },
         Watch::Happens(what) => format!("Waits until {}", what.trim_end_matches('.')),
-        Watch::Answer(AnswerWatch { from, .. }) => format!("Waits for an answer from {from}"),
+        Watch::Answer(AnswerWatch { from, .. }) => format!("Waits for a reply from {from}"),
     });
     let next = if !schedule.enabled {
         Some("Paused".into())
@@ -294,10 +293,10 @@ fn when(schedule: &Schedule, now: Timestamp) -> String {
 
 /// Who works on it, since when, and what that costs, such as `Last worked on it an hour ago · Haiku · $0.12 in 30 days`.
 fn worked(schedule: &Schedule) -> String {
-    let last = schedule.last_at.map(|at| format!("Last worked on it {}", ago(at)));
+    let last = schedule.last_at.map(|at| format!("Last run {}", ago(at)));
     let cost = schedule.dollars.filter(|dollars| *dollars > 0.).map(|dollars| match dollars {
-        ..0.01 => "less than a cent in 30 days".into(),
-        _ => format!("${dollars:.2} in 30 days"),
+        ..0.01 => "less than $0.01 in the last 30 days".into(),
+        _ => format!("${dollars:.2} in the last 30 days"),
     });
     [last, schedule.model.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }

@@ -308,7 +308,7 @@ impl Welcome {
             Start::SignIn(hub) => self.show_sign_in(hub, window, cx),
             Start::SignedOut(hub) => {
                 self.show_sign_in(hub, window, cx);
-                self.trouble = Some("You were signed out on this device.".into());
+                self.trouble = Some("You've been signed out on this device.".into());
             }
             Start::Unreachable(again, error) => {
                 if !matches!(self.step, Step::Unreachable(_)) {
@@ -605,7 +605,7 @@ impl Welcome {
     fn submit_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let place = self.form.text(Ask::Place, cx).trim().to_owned();
         if place.is_empty() {
-            return self.complain(Ask::Place, "Paste the link you got, or type the address of the hub.", window, cx);
+            return self.complain(Ask::Place, "Paste your invitation link or enter the hub's address.", window, cx);
         }
         if let Ok(link) = place.parse::<HubLink>() {
             let look = async move {
@@ -617,14 +617,14 @@ impl Welcome {
                 this.open_link(hub, link, details, window, cx);
             });
         } else if place.starts_with("homehub:") {
-            self.complain(Ask::Place, "Part of this link is missing. Copy all of it and paste it again.", window, cx);
+            self.complain(Ask::Place, "This link is incomplete. Copy the whole link and paste it again.", window, cx);
         } else {
             self.wait_for(async move { Hub::find(&place).await }, window, cx, |this, hub, window, cx| {
                 if hub.info().claimed {
                     this.show_sign_in(hub, window, cx);
                 } else {
-                    let words = "This hub is new. Open the app on the computer the hub runs on to set it up, or paste \
-                                 the link it shows there.";
+                    let words = "This hub hasn't been set up yet. Open the app on the computer it runs on, or paste \
+                                 the link shown there.";
                     this.complain(Ask::Place, words, window, cx);
                 }
             });
@@ -633,10 +633,10 @@ impl Welcome {
 
     fn submit_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.form.is_empty(Ask::HubName, cx) {
-            return self.complain(Ask::HubName, "Give your home a name. You can change it later.", window, cx);
+            return self.complain(Ask::HubName, "Enter a name for your home.", window, cx);
         }
         if clean_name(&self.form.text(Ask::Name, cx)).is_err() {
-            return self.complain(Ask::Name, "Type your name, so the others know who you are.", window, cx);
+            return self.complain(Ask::Name, "Enter your name.", window, cx);
         }
         self.suggest_username(window, cx);
         if let Step::SetUp { hub, link } = &self.step {
@@ -651,7 +651,7 @@ impl Welcome {
         let asks = self.asks();
         let password = self.form.text(Ask::Password, cx);
         if asks.contains(&Ask::Name) && clean_name(&self.form.text(Ask::Name, cx)).is_err() {
-            return self.complain(Ask::Name, "Type your name, so the others know who you are.", window, cx);
+            return self.complain(Ask::Name, "Enter your name.", window, cx);
         }
         if asks.contains(&Ask::Username)
             && let Err(error) = normalize_username(&self.form.text(Ask::Username, cx))
@@ -663,7 +663,7 @@ impl Welcome {
             return self.complain(Ask::Password, words, window, cx);
         }
         if self.strength == Some(Strength::Weak) {
-            let words = "This is one of the first passwords somebody would try. A few random words work well.";
+            let words = "This password is too common. Try a few random words.";
             return self.complain(Ask::Password, words, window, cx);
         }
         let Step::Account { hub, link, details } = &self.step else { return };
@@ -697,7 +697,7 @@ impl Welcome {
             return cx.emit(Going::Inside(account));
         }
         let Ok(name) = clean_name(&self.form.text(Ask::Assistant, cx)) else {
-            return self.complain(Ask::Assistant, "Something shorter is easier to call.", window, cx);
+            return self.complain(Ask::Assistant, "Use a shorter name.", window, cx);
         };
         let session = account.session.clone();
         let call = async move { session.name_assistant(&name).await };
@@ -711,10 +711,10 @@ impl Welcome {
         };
         let password = self.form.text(Ask::Password, cx).to_string();
         if username.is_empty() {
-            return self.complain(Ask::Username, "Type your username.", window, cx);
+            return self.complain(Ask::Username, "Enter your username.", window, cx);
         }
         if password.is_empty() {
-            return self.complain(Ask::Password, "Type your password.", window, cx);
+            return self.complain(Ask::Password, "Enter your password.", window, cx);
         }
         let known = self.people.iter().find(|known| known.person.is(&hub, &username));
         let saved = known.and_then(|known| known.saved.clone());
@@ -782,7 +782,7 @@ impl Welcome {
                 self.complain(Ask::Place, words, window, cx);
             }
             (Error::Unreachable, Step::Find) => {
-                let words = "No hub answers there. Check the address, and that you are on the same network.";
+                let words = "No hub found at this address. Check the address and that you're on the same network.";
                 self.complain(Ask::Place, words, window, cx);
             }
             _ => self.trouble = Some(words.into()),

@@ -783,6 +783,16 @@ impl StepKind {
         }
     }
 
+    /// What went into such a step, in the words that people know from other apps.
+    pub fn input_name(self) -> &'static str {
+        if self == Self::Data { "Query" } else { "Input" }
+    }
+
+    /// What came out of it.
+    pub fn output_name(self) -> &'static str {
+        if self == Self::Data { "Result" } else { "Output" }
+    }
+
     pub fn icon(self) -> hub_ui::Icon {
         use hub_ui::Icon;
         match self {

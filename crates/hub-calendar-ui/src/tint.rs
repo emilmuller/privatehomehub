@@ -47,7 +47,7 @@ pub fn color_dots(current: &str, on_pick: impl Fn(String, &mut Window, &mut App)
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().text_label(&style).child("Colour"))
+        .child(div().text_label(&style).child("Color"))
         .child(div().flex().gap(px(6.)).children(dots.collect::<Vec<_>>()))
         .into_any_element()
 }

@@ -127,10 +127,10 @@ fn group_name(group: Group) -> (&'static str, &'static str) {
         Group::PeopleAndBody => ("People", "👋"),
         Group::AnimalsAndNature => ("Nature", "🦊"),
         Group::FoodAndDrink => ("Food", "🍓"),
-        Group::TravelAndPlaces => ("Places", "🏡"),
-        Group::Activities => ("Fun", "⚽"),
-        Group::Objects => ("Things", "💡"),
-        Group::Symbols => ("Signs", "💛"),
+        Group::TravelAndPlaces => ("Travel and places", "🏡"),
+        Group::Activities => ("Activities", "⚽"),
+        Group::Objects => ("Objects", "💡"),
+        Group::Symbols => ("Symbols", "💛"),
         Group::Flags => ("Flags", "🏁"),
     }
 }
@@ -207,7 +207,7 @@ impl EmojiPicker {
         } else {
             let mut lines = Vec::new();
             if !self.suggested.is_empty() {
-                lines.push(Line::Name("Fits the name"));
+                lines.push(Line::Name("Suggested"));
                 lines.extend(lines_of(self.suggested.iter().copied().take(COLUMNS).collect()));
             }
             lines.extend(ALL.0.iter().cloned());
@@ -380,7 +380,7 @@ impl Render for EmojiPicker {
                     .items_center()
                     .justify_center()
                     .text_caption(&style)
-                    .child("There is none for that")
+                    .child("No emoji found")
                     .into_any_element(),
                 _ => list.into_any_element(),
             })

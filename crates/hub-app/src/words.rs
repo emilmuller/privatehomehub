@@ -7,42 +7,37 @@ use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 pub fn explain(error: &Error) -> SharedString {
     match error {
         Error::Unreachable => {
-            "Your hub doesn't answer. Check that it is switched on and that this device is online. Away from home it \
-             only answers if its owner allowed that."
+            "Can't connect to your hub. Check that it's turned on and that this device is online. If you're not at \
+             home, the hub's owner has to turn on remote access."
         }
         Error::NotTheHub => {
-            "Another computer answered instead of your hub, so the app stopped. If somebody reinstalled the hub, ask \
-             them for a new link."
+            "Blocked: this isn't the hub you signed in to. If someone reinstalled the hub, ask them for a new link."
         }
-        Error::WrongPassword => "That username and password don't match. Try again.",
-        Error::NoCode => "Only your password gets you in now.",
-        Error::WrongCode { left: 0 } => "Only your password gets you in now. After that, the code works again.",
-        Error::WrongCode { left: 1 } => "That is not your code. You have one more try.",
-        Error::WrongCode { left } => return format!("That is not your code. You have {left} more tries.").into(),
-        Error::Disk(_) => "A file on this device could not be read or saved. Check that there is room for it.",
-        Error::NewVersion(_) => {
-            "The new version of the app was not what it should be, so this one stays. Your hub tries again later."
-        }
-        Error::Protocol => "The hub and this app don't understand each other. Update both and try again.",
+        Error::WrongPassword => "Wrong username or password. Try again.",
+        Error::NoCode => "Enter your password.",
+        Error::WrongCode { left: 0 } => "Enter your password. After that, you can use your PIN again.",
+        Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
+        Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left.").into(),
+        Error::Disk(_) => "Couldn't read or save a file on this device. Check that there's enough free space.",
+        Error::NewVersion(_) => "The app update was damaged and wasn't installed. Your hub will try again later.",
+        Error::Protocol => "The app and the hub have incompatible versions. Update both and try again.",
         Error::Refused(problem) => match problem.code {
-            ProblemCode::WrongPassword => "That username and password don't match. Try again.",
-            ProblemCode::NoCode => "Only your password gets you in now.",
-            ProblemCode::SlowDown => "Too many tries. Wait a minute, then try again.",
-            ProblemCode::LinkNotValid => {
-                "This link doesn't work any more. Links can be used once and only for a while. Ask for a new one."
-            }
-            ProblemCode::UsernameTaken => "Somebody at home already uses that name. Pick another one.",
-            ProblemCode::SignedOut => "You were signed out on this device. Sign in again.",
+            ProblemCode::WrongPassword => "Wrong username or password. Try again.",
+            ProblemCode::NoCode => "Enter your password.",
+            ProblemCode::SlowDown => "Too many attempts. Wait a minute and try again.",
+            ProblemCode::LinkNotValid => "This link has expired or was already used. Ask for a new one.",
+            ProblemCode::UsernameTaken => "This username is taken. Choose another one.",
+            ProblemCode::SignedOut => "You've been signed out on this device. Sign in again.",
             // The hub says why, in words for people.
             ProblemCode::NotAllowed | ProblemCode::BadRequest => {
                 let why = capital(problem.title.trim_end_matches('.'));
                 return format!("{why}.").into();
             }
-            ProblemCode::Conflict => "Somebody changed this at the same time. Look at it again, then try once more.",
-            ProblemCode::NotFound => "That isn't there any more.",
+            ProblemCode::Conflict => "Someone else changed this at the same time. Check it and try again.",
+            ProblemCode::NotFound => "This no longer exists.",
             ProblemCode::Refused => return problem.title.clone().into(),
-            ProblemCode::Away => "The other home does not answer at the moment. Try again later.",
-            ProblemCode::NewNonce | ProblemCode::Internal => "Something went wrong on the hub. Try again.",
+            ProblemCode::Away => "The other home isn't available right now. Try again later.",
+            ProblemCode::NewNonce | ProblemCode::Internal => "Something went wrong on your hub. Try again.",
         },
     }
     .into()

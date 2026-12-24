@@ -113,7 +113,7 @@ pub fn rows(chat: &ChatView, writers: Vec<Writer>, new_after: Option<i64>, now: 
         // Only the newest one says how far it has come, unless something is wrong with an earlier one.
         let word = match delivery {
             Some(Delivery::Failed) => Some("Not sent"),
-            Some(Delivery::OnItsWay) if chat.waits_for.is_some() => Some("Waiting"),
+            Some(Delivery::OnItsWay) if chat.waits_for.is_some() => Some("Pending"),
             Some(Delivery::OnItsWay) => Some("Sending"),
             Some(Delivery::Sent) if Some(index) == last_mine => Some("Sent"),
             Some(Delivery::Read) if Some(index) == last_mine => Some("Seen"),
@@ -158,18 +158,18 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
     let who = if message.is_mine { "You".to_owned() } else { first_name(&message.name).to_owned() };
     let is = |person: &str| if person == "you" { "are" } else { "is" };
     Some(match event {
-        Event::Renamed { title } if title.is_empty() => format!("{who} took the name of this chat away"),
-        Event::Renamed { title } => format!("{who} called this chat “{title}”"),
+        Event::Renamed { title } if title.is_empty() => format!("{who} removed the chat name"),
+        Event::Renamed { title } => format!("{who} named this chat “{title}”"),
         Event::Added { who: added, name } => format!("{who} added {}", call(added, name)),
         Event::Removed { who: gone, name } => {
             let gone = call(gone, name);
-            capital(&format!("{gone} {} not in this chat any more", is(&gone)))
+            capital(&format!("{gone} {} no longer in this chat", is(&gone)))
         }
-        Event::AiCame => format!("{who} let the AI in"),
-        Event::AiWent => format!("{who} sent the AI away"),
+        Event::AiCame => format!("{who} added the assistant"),
+        Event::AiWent => format!("{who} removed the assistant"),
         Event::NewKeys { who: changed, name } => {
             let person = call(changed, name);
-            capital(&format!("{person} {} here with new keys, after choosing a new password", is(&person)))
+            capital(&format!("{person} {} using a new safety number after a password reset", is(&person)))
         }
         Event::Unknown(_) => return None,
     })
@@ -199,8 +199,8 @@ pub fn in_short(message: &Message) -> String {
         Body::Text { text, .. } => in_words(text),
         Body::Location { .. } => "📍 Live location".into(),
         Body::Call { .. } => call_in_words(message).map(|(_, words)| words).unwrap_or_default(),
-        Body::TakenBack => "Took a message back".into(),
-        Body::Unreadable => "A message this app cannot read".into(),
+        Body::TakenBack => "Deleted message".into(),
+        Body::Unreadable => "Unsupported message".into(),
         Body::Event(_) => String::new(),
     }
 }
@@ -223,9 +223,9 @@ pub fn call_in_words(message: &Message) -> Option<(bool, String)> {
         }
         (CallEnd::Missed, false) => format!("Missed {kind}"),
         (CallEnd::Missed, true) => "No answer".into(),
-        (CallEnd::Declined, false) => format!("You said no to a {kind}"),
-        (CallEnd::Declined, true) => format!("Your {kind} was declined"),
-        (CallEnd::Failed, _) => format!("The {kind} did not get through"),
+        (CallEnd::Declined, false) => format!("Declined {kind}"),
+        (CallEnd::Declined, true) => format!("{} declined", capital(kind)),
+        (CallEnd::Failed, _) => format!("{} failed", capital(kind)),
     };
     Some((video, words))
 }

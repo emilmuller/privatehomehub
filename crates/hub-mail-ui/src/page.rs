@@ -104,7 +104,7 @@ impl MailPage {
         })
         .detach();
         on_change(cx, &[hub_client::protocol::mail::MAIL], |this, cx| this.load(cx));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search all your mail"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search mail"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if let InputEvent::Change = event {
                 this.searches = Some(cx.spawn(async move |this, cx| {
@@ -591,7 +591,7 @@ impl MailPage {
         let is_drafts = self.here == Here::Drafts && !is_searching;
         let drafts = side_item("Drafts", Icon::Edit, "Drafts", number(drafts as u32), is_drafts, cx)
             .on_click(cx.listener(move |this, _, window, cx| this.go_to(Here::Drafts, mailbox, window, cx)));
-        let write = Button::icon_only("write", Icon::Compose, "Write a mail")
+        let write = Button::icon_only("write", Icon::Compose, "New email")
             .on_click(cx.listener(|this, _, window, cx| this.write_new(window, cx)));
         let main = [
             item(Place::Inbox(Some(Kind::ForYou)), number(counts.for_you), cx),
@@ -614,7 +614,7 @@ impl MailPage {
             own.map(|folder| self.folder(folder, is_searching, cx)).collect::<Vec<_>>()
         });
         let folders = folders.filter(|folders| !folders.is_empty());
-        let add = side_item("add-mailbox", Icon::Add, "Add a mailbox", None, false, cx)
+        let add = side_item("add-mailbox", Icon::Add, "Add mailbox", None, false, cx)
             .on_click(|_, window, cx| Connect::ask(window, cx));
         let content = div().size_full().flex().flex_col().child(side_title(MAIL.name, write, window, cx)).child(
             div()
@@ -668,7 +668,7 @@ impl MailPage {
         };
         let front = div().flex_none().child(service_tile(&mailbox.service, px(16.), cx));
         let settings = mailbox.clone();
-        let look = Button::icon_only(("mailbox", id.as_u64_pair().1), Icon::More, "About this mailbox").on_click(
+        let look = Button::icon_only(("mailbox", id.as_u64_pair().1), Icon::More, "Mailbox settings").on_click(
             move |_, window, cx| {
                 cx.stop_propagation();
                 Connect::look_at(settings.clone(), false, window, cx);
@@ -698,8 +698,8 @@ impl MailPage {
     fn needs(&self, mailboxes: &[Mailbox], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let needs = mailboxes.iter().filter_map(|mailbox| {
             let (title, reason, signs_in) = match &mailbox.state {
-                MailboxState::SignIn { reason } => ("does not let your hub in any more", reason, true),
-                MailboxState::Trouble { reason } => ("cannot be reached at the moment", reason, false),
+                MailboxState::SignIn { reason } => ("needs you to sign in again", reason, true),
+                MailboxState::Trouble { reason } => ("can't be reached right now", reason, false),
                 _ => return None,
             };
             let about = mailbox.clone();
@@ -719,7 +719,7 @@ impl MailPage {
         let trouble = self
             .trouble
             .clone()
-            .map(|words| Notice::new(Tone::Critical, "That did not work").text(words).into_any_element());
+            .map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words).into_any_element());
         let _ = cx;
         needs.chain(trouble).collect()
     }
@@ -742,7 +742,7 @@ impl MailPage {
         let filter = Button::icon_only(
             "only-unread",
             Icon::Named("filter"),
-            if self.only_unread { "Show all of them" } else { "Only what is new" },
+            if self.only_unread { "Show all" } else { "Show unread" },
         )
         .kind(if self.only_unread { Look::Primary } else { Look::Subtle })
         .on_click(cx.listener(|this, _, _, cx| {
@@ -776,7 +776,7 @@ impl MailPage {
             self.drafts(cx)
         } else {
             match self.list.ready().map(Vec::len) {
-                Some(0) if self.only_unread => nothing(("Nothing new", "You have seen all of it."), cx),
+                Some(0) if self.only_unread => nothing(("No unread mail", "You're all caught up."), cx),
                 Some(0) => nothing(words::nothing(place), cx),
                 Some(count) => self.lines(count, cx),
                 None => self.list.show(cx, |_| div().into_any_element()),
@@ -795,7 +795,7 @@ impl MailPage {
                     .gap(px(10.))
                     .px(px(12.))
                     .pb(px(8.))
-                    .child(Field::new(&self.search, "Search all your mail").bare().icon(Icon::Search))
+                    .child(Field::new(&self.search, "Search mail").bare().icon(Icon::Search))
                     .children(kinds)
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
@@ -915,14 +915,14 @@ impl MailPage {
             )
         };
         let archive = match is_there(FolderRole::Archive) || is_there(FolderRole::Trash) {
-            true => tool("inbox", ENVELOPE, "Back to the inbox", Change::Move(FolderRole::Inbox), cx),
+            true => tool("inbox", ENVELOPE, "Move to inbox", Change::Move(FolderRole::Inbox), cx),
             false => tool("archive", Icon::Archive, "Archive", Change::Move(FolderRole::Archive), cx),
         };
         let trash = (!is_there(FolderRole::Trash))
-            .then(|| tool("trash", Icon::Delete, "To the trash", Change::Move(FolderRole::Trash), cx));
+            .then(|| tool("trash", Icon::Delete, "Move to trash", Change::Move(FolderRole::Trash), cx));
         let read = match line.unread {
             true => tool("read", Icon::Check, "Mark as read", Change::Read(true), cx),
-            false => tool("unread", Icon::Named("bell"), "Mark as new", Change::Read(false), cx),
+            false => tool("unread", Icon::Named("bell"), "Mark as unread", Change::Read(false), cx),
         };
         let tools = div()
             .flex()
@@ -965,17 +965,17 @@ impl MailPage {
         let mut add = |picked: Picked, change: Change| deeds.push((picked, change));
         let (is_new, is_flagged, waits) =
             (all(|line| line.unread), all(|line| line.flagged), all(|line| line.to_answer));
-        let words = if is_new { "Mark as read" } else { "Mark as new" };
+        let words = if is_new { "Mark as read" } else { "Mark as unread" };
         add(Picked::from(words).icon(if is_new { Icon::Check } else { Icon::Bell }).keys("U"), Change::Read(is_new));
-        let words = if is_flagged { "Take the flag away" } else { "Flag" };
+        let words = if is_flagged { "Remove flag" } else { "Flag" };
         add(Picked::from(words).icon(Icon::Named("flag")).keys("S"), Change::Flag(!is_flagged));
-        let words = if waits { "Needs no answer" } else { "Needs an answer" };
+        let words = if waits { "Doesn't need a reply" } else { "Needs a reply" };
         add(Picked::from(words).icon(Icon::Reply), Change::ToAnswer(!waits));
         let moves = [
-            (FolderRole::Inbox, "Back to the inbox", ENVELOPE, None),
+            (FolderRole::Inbox, "Move to inbox", ENVELOPE, None),
             (FolderRole::Archive, "Archive", Icon::Archive, Some("E")),
-            (FolderRole::Trash, "To the trash", Icon::Delete, Some("Del")),
-            (FolderRole::Spam, "This is spam", Icon::Named("not-allowed"), None),
+            (FolderRole::Trash, "Move to trash", Icon::Delete, Some("Del")),
+            (FolderRole::Spam, "Report spam", Icon::Named("not-allowed"), None),
         ];
         let mut is_first = true;
         for (role, words, icon, keys) in moves {
@@ -995,7 +995,8 @@ impl MailPage {
             let others = words::KINDS.into_iter().filter(|kind| !known.iter().all(|line| line.kind == *kind));
             for (index, kind) in others.enumerate() {
                 let picked = Picked::from(words::kind(kind));
-                let picked = if index == 0 { picked.heading("Mail from there belongs to").divided() } else { picked };
+                let picked =
+                    if index == 0 { picked.heading("Show mail from this sender in").divided() } else { picked };
                 add(picked, Change::Sort(kind));
             }
         }
@@ -1018,13 +1019,13 @@ impl MailPage {
         let c = &style.colors;
         let drafts: Vec<Draft> = self.post.read(cx).open_drafts().cloned().collect();
         if drafts.is_empty() {
-            return nothing(("No drafts", "What you begin to write waits here until you send it."), cx);
+            return nothing(("No drafts", "Unsent emails are saved here."), cx);
         }
         let now = ZonedDateTime::now();
         let open = self.writing.as_ref().map(|writing| writing.read(cx).draft.id);
         let rows = drafts.into_iter().enumerate().map(|(turn, draft)| {
             let to = match draft.content.to.is_empty() {
-                true => "To nobody yet".to_owned(),
+                true => "No recipient".to_owned(),
                 false => format!("To {}", words::people(&draft.content.to, &[])),
             };
             let failed = matches!(draft.state, DraftState::Failed { .. });
@@ -1054,7 +1055,7 @@ impl MailPage {
                 )
                 .child(div().truncate().text_body(&style).child(subject))
                 .child(match failed {
-                    true => div().truncate().text_body(&style).text_color(c.critical).child("It could not be sent"),
+                    true => div().truncate().text_body(&style).text_color(c.critical).child("Not sent"),
                     false => div().truncate().text_body(&style).text_color(c.text_secondary).child(beginning),
                 });
             let is_open = open == Some(draft.id);
@@ -1079,8 +1080,7 @@ impl MailPage {
     /// The tools of what is open.
     fn toolbar(&self, is_alone: bool, cx: &mut Context<Self>) -> Toolbar {
         let back = || {
-            Button::icon_only("back-to-list", Icon::Back, "Back to the list")
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+            Button::icon_only("back-to-list", Icon::Back, "Back").on_click(cx.listener(|this, _, _, cx| this.close(cx)))
         };
         let toolbar = match &self.writing {
             Some(_) => Toolbar::new("New mail").inner().bare(),
@@ -1101,14 +1101,14 @@ impl MailPage {
         let is_flagged = self.chosen.is_empty() && line.is_some_and(|line| line.flagged);
         let archive = match place {
             Place::Archive | Place::Spam | Place::Trash => {
-                tool("to-inbox", ENVELOPE, "Back to the inbox", Change::Move(FolderRole::Inbox), cx)
+                tool("to-inbox", ENVELOPE, "Move to inbox", Change::Move(FolderRole::Inbox), cx)
             }
             _ => tool("to-archive", Icon::Archive, "Archive (E)", Change::Move(FolderRole::Archive), cx),
         };
         let trash = (place != Place::Trash)
-            .then(|| tool("to-trash", Icon::Delete, "To the trash (Del)", Change::Move(FolderRole::Trash), cx));
+            .then(|| tool("to-trash", Icon::Delete, "Move to trash (Del)", Change::Move(FolderRole::Trash), cx));
         let flag = match is_flagged {
-            true => tool("no-flag", Icon::Named("flag"), "Take the flag away (S)", Change::Flag(false), cx),
+            true => tool("no-flag", Icon::Named("flag"), "Remove flag (S)", Change::Flag(false), cx),
             false => tool("flag", Icon::Named("flag-it"), "Flag (S)", Change::Flag(true), cx),
         };
         let (options, deeds) = self.deeds(&meant, cx);
@@ -1145,10 +1145,7 @@ impl MailPage {
                 .child(ENVELOPE.size(px(56.)))
                 .child(div().text_title(&style).child(words))
                 .child(
-                    div()
-                        .text_body(&style)
-                        .text_color(c.text_secondary)
-                        .child("The buttons above are for all of them."),
+                    div().text_body(&style).text_color(c.text_secondary).child("Use the buttons above to manage them."),
                 )
                 .into_any_element()
         } else if let Some(open) = &self.open {
@@ -1165,19 +1162,19 @@ impl MailPage {
         let c = &style.colors;
         let counts = self.post.read(cx).counts;
         let title = match (counts.for_you, counts.to_answer) {
-            (0, 0) => "All done".to_owned(),
-            (0, _) => "Nothing new".into(),
-            (1, _) => "1 new mail for you".into(),
-            (count, _) => format!("{count} new mails for you"),
+            (0, 0) => "You're all caught up".to_owned(),
+            (0, _) => "No new mail".into(),
+            (1, _) => "1 new email".into(),
+            (count, _) => format!("{count} new emails"),
         };
         let note = match counts.to_answer {
-            0 => "Nobody waits for an answer.".to_owned(),
-            1 => "Somebody waits for your answer.".into(),
-            count => format!("{count} people wait for your answer."),
+            0 => "No emails need a reply.".to_owned(),
+            1 => "1 email needs a reply.".into(),
+            count => format!("{count} emails need a reply."),
         };
         let answer = (counts.to_answer > 0 && self.here != Here::In(Place::ToAnswer)).then(|| {
             let mailbox = self.mailbox;
-            Button::new("see-to-answer", "Show me").icon(Icon::Reply).on_click(
+            Button::new("see-to-answer", "Show").icon(Icon::Reply).on_click(
                 cx.listener(move |this, _, window, cx| this.go_to(Here::In(Place::ToAnswer), mailbox, window, cx)),
             )
         });
@@ -1231,15 +1228,15 @@ impl Render for Welcome {
                 .max_w(px(500.))
                 .text_center()
                 .child(ENVELOPE.size(px(76.)))
-                .child(div().text_title(&style).child("Your mail, sorted before you look"))
+                .child(div().text_title(&style).child("Your email, sorted for you"))
                 .child(div().text_body(&style).text_color(c.text_secondary).child(
-                    "Add the mailbox you have. Your assistant puts newsletters aside, says in a line what a mail is \
-                         about, and writes answers with you.",
+                    "Add your mailbox. Your assistant moves newsletters out of the way, summarizes messages and helps \
+                     you write replies.",
                 ))
                 .child(div().pt(px(10.)).w(px(470.)).child(service_tiles(&services, pick, cx)))
                 .child(
                     div().pt(px(6.)).child(
-                        Button::new("add", "Add your mail")
+                        Button::new("add", "Add mailbox")
                             .primary()
                             .large()
                             .on_click(|_, window, cx| Connect::ask(window, cx)),
@@ -1249,7 +1246,7 @@ impl Render for Welcome {
                     div().flex().items_center().gap(px(8.)).child(Icon::Lock.size(px(14.))).child(
                         div()
                             .text_caption(&style)
-                            .child("Nobody else at home can see it, not even by asking the assistant."),
+                            .child("Nobody else at home can see your mail, not even through the assistant."),
                     ),
                 )
                 .rise("welcome", 0),

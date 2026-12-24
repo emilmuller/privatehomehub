@@ -654,14 +654,14 @@ impl Assistant {
                             .text_size(look::text_size(&style))
                             .line_height(look::line_height(&style))
                             .text_color(style.colors.text_secondary)
-                            .child("What can I do for you?"),
+                            .child("How can I help?"),
                     ),
             )
     }
 
     fn ideas(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         const IDEAS: [(Icon, &str, &str); 4] = [
-            (Icon::Table, "Make a shopping list", "Make a shopping list that everybody at home can add to"),
+            (Icon::Table, "Make a shopping list", "Make a shopping list that everyone at home can add to"),
             (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
             (Icon::Bell, "Remind me of something", "I want you to remind me of something"),
             (Icon::Idea, "What can you do?", "What can you do for us?"),
@@ -757,8 +757,8 @@ impl Assistant {
         // The chats with people say here who can read them.
         toolbar = match (self.shows_jobs, &self.open) {
             (true, _) => toolbar,
-            (_, Some(_)) => toolbar.detail(format!("Topic with {}", HomeAssistant::called(cx))),
-            _ => toolbar.detail("Read by the hub and its AI, by nobody else at home"),
+            (_, Some(_)) => toolbar.detail(format!("Chat with {}", HomeAssistant::called(cx))),
+            _ => toolbar.detail("Only you and your assistant can see this chat"),
         };
         if self.is_inner {
             toolbar = toolbar.inner();
@@ -766,7 +766,7 @@ impl Assistant {
         if self.only.is_none() {
             let back = |name| Button::icon_only("back", Icon::Back, name);
             toolbar = match (self.shows_jobs || self.open.is_some(), self.back.clone()) {
-                (true, _) => toolbar.lead(div().ml(px(-6.)).occlude().child(back("Back to the whole chat").on_click(
+                (true, _) => toolbar.lead(div().ml(px(-6.)).occlude().child(back("Back to all messages").on_click(
                     cx.listener(|this, _, window, cx| {
                         this.show_all(cx);
                         this.write(window, cx);
@@ -790,11 +790,11 @@ impl Assistant {
         }
         if let Some(id) = topic.map(|topic| topic.id) {
             toolbar = toolbar.right(
-                Button::icon_only("apart", Icon::Apart, "Open in its own window")
+                Button::icon_only("apart", Icon::Apart, "Open in new window")
                     .on_click(cx.listener(move |this, _, _, cx| this.open_apart(id, cx))),
             );
         }
-        let name = if self.shows_about { "Hide the topics" } else { "Topics, and what I do for you" };
+        let name = if self.shows_about { "Hide topics" } else { "Topics and tasks" };
         let about = Button::icon_only("about", Icon::Named("properties"), name).selected(self.shows_about);
         toolbar.right(about.on_click(cx.listener(|this, _, _, cx| {
             this.shows_about = !this.shows_about;

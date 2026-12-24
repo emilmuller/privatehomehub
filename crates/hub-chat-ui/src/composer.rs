@@ -147,7 +147,7 @@ impl Composer {
     }
 
     fn choose_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let chosen = ask_folder("Choose a folder to work in", window);
+        let chosen = ask_folder("Choose a folder", window);
         cx.spawn(async move |this, cx| {
             if let Some(folder) = chosen.await {
                 let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(Some(folder))));
@@ -170,7 +170,7 @@ impl Composer {
         known.retain(|folder| folder.is_dir());
         known.truncate(5);
         let mut options = vec![Picked::from("Add pictures").icon(Icon::Attach)];
-        let work = "Work in a folder on this computer";
+        let work = "Work in a folder";
         options.extend(known.iter().enumerate().map(|(place, folder)| {
             let one = Picked::from(format!("Work in {}", name(folder))).icon(Icon::Folder);
             let one = one.note(folder.to_string_lossy().into_owned());
@@ -178,10 +178,10 @@ impl Composer {
         }));
         options.push(match known.is_empty() {
             true => Picked::from(work).icon(Icon::Folder),
-            false => Picked::from("Work in another folder").icon(Icon::Add),
+            false => Picked::from("Choose another folder").icon(Icon::Add),
         });
         let this = cx.weak_entity();
-        let trigger = Button::icon_only("more", Icon::Add, "Add pictures, or a folder to work in");
+        let trigger = Button::icon_only("more", Icon::Add, "Add pictures or a folder");
         menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| match index.checked_sub(1).map(|index| known.get(index)) {
                 None => this.choose_pictures(window, cx),
@@ -223,7 +223,7 @@ impl Composer {
                 div()
                     .id("leave")
                     .role(Role::Button)
-                    .aria_label("Stop working in this folder")
+                    .aria_label("Stop using this folder")
                     .flex_none()
                     .size(px(24.))
                     .flex()
@@ -309,7 +309,7 @@ impl Render for Composer {
         let lit = transition("lit", if focused { 1.0_f32 } else { 0. }, quick(), window, cx);
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
-            (_, true) => "Add something, or change its course".into(),
+            (_, true) => "Send a follow-up".into(),
             _ => "Ask anything".into(),
         };
         if self.hint != hint {
@@ -328,7 +328,7 @@ impl Render for Composer {
                     div()
                         .id(("remove", index))
                         .role(Role::Button)
-                        .aria_label("Remove this picture")
+                        .aria_label("Remove picture")
                         .absolute()
                         .top(px(4.))
                         .right(px(4.))
@@ -355,7 +355,7 @@ impl Render for Composer {
         let text = Textarea::new(&self.text)
             .appearance(false)
             .bordered(false)
-            .aria_label("Message to the AI")
+            .aria_label("Message")
             .on_paste(move |item, _, cx| this.update(cx, |this, cx| this.paste(item, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))

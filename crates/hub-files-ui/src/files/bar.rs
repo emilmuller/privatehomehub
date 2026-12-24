@@ -71,12 +71,12 @@ impl Explorer {
 
         let look = self.look(cx);
         let views = [
-            ("Huge pictures", "Ctrl+Shift+1", Icon::Named("large-icons")),
-            ("Large pictures", "Ctrl+Shift+2", Icon::Named("large-icons")),
-            ("Small pictures", "Ctrl+Shift+3", Icon::Named("small-icons")),
+            ("Extra large icons", "Ctrl+Shift+1", Icon::Named("large-icons")),
+            ("Large icons", "Ctrl+Shift+2", Icon::Named("large-icons")),
+            ("Small icons", "Ctrl+Shift+3", Icon::Named("small-icons")),
             ("Details", "Ctrl+Shift+4", Icon::Named("details")),
         ];
-        let sorts = [("Name", Column::Name), ("Added", Column::Added), ("Kind", Column::Kind), ("Size", Column::Size)];
+        let sorts = [("Name", Column::Name), ("Added", Column::Added), ("Type", Column::Kind), ("Size", Column::Size)];
         let now = View::ALL.iter().position(|view| *view == look.view).unwrap_or(1);
         let mut options: Vec<Picked> = Vec::new();
         for (index, (name, shortcut, icon)) in views.into_iter().enumerate() {
@@ -93,19 +93,16 @@ impl Explorer {
             options.push(if index == 0 { picked.divided() } else { picked });
         }
         let page = cx.weak_entity();
-        let trigger = Button::icon_only("view", views[now].2, "View and order");
+        let trigger = Button::icon_only("view", views[now].2, "View and sort");
         let view = menu("view-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
             let _ = page.update(cx, |page, cx| match index.checked_sub(View::ALL.len()) {
                 None => page.look_as(View::ALL[index], cx),
                 Some(sort) => page.sort_by(sorts[sort].1, cx),
             });
         });
-        let aside = Button::icon_only(
-            "aside-button",
-            Icon::Named("preview-pane"),
-            format!("Details at the side ({})", keys("Alt+P")),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.turn_aside(cx)));
+        let aside =
+            Button::icon_only("aside-button", Icon::Named("preview-pane"), format!("Details pane ({})", keys("Alt+P")))
+                .on_click(cx.listener(|this, _, _, cx| this.turn_aside(cx)));
         let aside = gpui_kit::component::Selectable::selected(aside, self.habits.read(cx).aside());
         // With little room the search is a button, and takes the place of the path while somebody uses it.
         let (is_tight, is_searching) = (room < ROOM_FOR_SEARCH, is_searching(&self.search, window, cx));
@@ -113,7 +110,7 @@ impl Explorer {
         let toolbar = if is_tight && is_searching { toolbar } else { toolbar.lead(lead) };
         let search = Field::new(&self.search, "Search").bare().icon(Icon::Search);
         let toolbar = toolbar.right(match (is_tight, is_searching) {
-            (true, false) => div().child(Button::icon_only("search", Icon::Search, "Search in all files").on_click(
+            (true, false) => div().child(Button::icon_only("search", Icon::Search, "Search all files").on_click(
                 cx.listener(|this, _, window, cx| this.search.update(cx, |search, cx| search.focus(window, cx))),
             )),
             (true, true) => div().w(px((room - 290.).max(120.))).px(px(4.)).child(search),
@@ -127,8 +124,8 @@ impl Explorer {
         let page = cx.entity().downgrade();
         let options = vec![
             Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
-            Picked::from("Files from this computer").icon(Icon::File).divided(),
-            Picked::from("A folder with everything in it").icon(Icon::Upload),
+            Picked::from("Upload files").icon(Icon::File).divided(),
+            Picked::from("Upload folder").icon(Icon::Upload),
         ];
         let trigger = match list_folds(window, cx) {
             true => Button::icon_only("add", Icon::Add, "Add"),
@@ -172,7 +169,7 @@ impl Explorer {
             let hidden = way[..hidden].to_vec();
             let options = hidden.iter().rev().map(|(_, name)| Picked::from(name.clone()).icon(Icon::Folder)).collect();
             let page = cx.weak_entity();
-            let trigger = Button::icon_only("more-steps", Icon::More, "More of the path");
+            let trigger = Button::icon_only("more-steps", Icon::More, "More folders");
             menu("more-steps-menu", trigger, Anchor::TopLeft, options, move |index, window, cx| {
                 let place = hidden[hidden.len() - 1 - index].0.clone();
                 let _ = page.update(cx, |page, cx| page.go(place, window, cx));
@@ -279,7 +276,7 @@ impl Explorer {
             Where::Found(_) => String::new(),
             here => self.folders.read(cx).written(here),
         };
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type where to go, such as Trips/Italy"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Enter a path, such as Trips/Italy"));
         input.update(cx, |input, cx| {
             let all = path.len();
             input.set_value(path, window, cx);
@@ -317,7 +314,7 @@ impl Explorer {
         match place {
             Some(place) => self.go(place, window, cx),
             None => {
-                self.trouble = Some(format!("There is no folder “{}”.", text.trim()).into());
+                self.trouble = Some(format!("Folder “{}” not found.", text.trim()).into());
                 cx.notify();
             }
         }
@@ -413,7 +410,7 @@ impl Explorer {
                 cx.stop_propagation();
                 this.complete(window, cx);
             }))
-            .child(Field::new(&typing.input, "Where to go").bare().icon(Icon::Folder))
+            .child(Field::new(&typing.input, "Path").bare().icon(Icon::Folder))
             .children(list)
             .into_any_element()
     }
@@ -441,16 +438,23 @@ impl Explorer {
             let bytes = size(&mut files.iter().filter(|file| self.chosen.contains(&file.id)));
             // Nobody knows how large folders are.
             match files.iter().any(|file| file.kind == FileKind::Folder && self.chosen.contains(&file.id)) {
-                true => format!("{} chosen", self.chosen.len()),
-                false => format!("{} chosen, {bytes}", self.chosen.len()),
+                true => format!("{} selected", self.chosen.len()),
+                false => format!("{} selected, {bytes}", self.chosen.len()),
             }
         });
         let said = self.said.clone().map(|words| div().min_w_0().truncate().child(words));
         let more = match self.here {
-            Where::Trash => Some(div().child("Things stay here for 30 days.").into_any_element()),
+            Where::Trash => Some(div().child("Items are deleted after 30 days.").into_any_element()),
             Where::Top(_) => {
                 let link = word("to-photos", "Photos", |_, _, cx| go_to("photos", cx), cx);
-                Some(div().flex().gap(px(4.)).child("Photos in no folder are in").child(link).into_any_element())
+                Some(
+                    div()
+                        .flex()
+                        .gap(px(4.))
+                        .child("Photos that aren't in a folder are in")
+                        .child(link)
+                        .into_any_element(),
+                )
             }
             _ => None,
         };

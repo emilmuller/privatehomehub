@@ -404,19 +404,22 @@ impl Conversation {
         let Some(chat) = &self.chat else { return div().into_any_element() };
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
         let who = match (chat.kind, names.as_slice()) {
-            (_, []) => "Notes to yourself. They are on all your devices.".to_owned(),
+            (_, []) => "Notes to yourself, synced to all your devices.".to_owned(),
             (ChatKind::Direct, [name, ..]) => match others(chat).find_map(|member| member.home.as_ref()) {
-                Some(home) => format!("This is where you and {name} from {home} talk."),
-                None => format!("This is where you and {name} talk."),
+                Some(home) => format!("This is the start of your chat with {name} from {home}."),
+                None => format!("This is the start of your chat with {name}."),
             },
             (_, [names @ .., last]) if !names.is_empty() => format!("With {} and {last}.", names.join(", ")),
             (_, [name, ..]) => format!("With {name}."),
         };
         let secret = match chat.has_ai() {
             true => {
-                format!("Sealed on your devices. Only the people here and {} can read it.", HomeAssistant::called(cx))
+                format!(
+                    "Messages are end-to-end encrypted. Only the people in this chat and {} can read them.",
+                    HomeAssistant::called(cx)
+                )
             }
-            false => "Sealed on your devices. Only the people here can read it, not even the hub.".to_owned(),
+            false => "Messages are end-to-end encrypted. Only the people in this chat can read them.".to_owned(),
         };
         div()
             .w_full()
@@ -675,8 +678,8 @@ impl Conversation {
             }
             body => {
                 let words = match body {
-                    Body::TakenBack if message.is_mine => "You took this back",
-                    Body::TakenBack => "Taken back",
+                    Body::TakenBack if message.is_mine => "You deleted this message",
+                    Body::TakenBack => "This message was deleted",
                     _ => "Update the app to read this message",
                 };
                 let radius = px(18.);
@@ -738,7 +741,7 @@ impl Conversation {
         div()
             .id(("quote", id))
             .role(Role::Button)
-            .aria_label("Go to the message this one answers")
+            .aria_label("Go to the original message")
             .m(px(6.))
             .mb(px(-2.))
             .flex()
@@ -798,7 +801,7 @@ impl Conversation {
             // The menu has both of them, too.
             .when(self.room >= px(560.), |this| {
                 this.child(Button::icon_only(("react", id), Icon::Named("react"), "React").on_click(popup(true)))
-                    .child(Button::icon_only(("answer", id), Icon::Reply, "Answer").on_click(answer))
+                    .child(Button::icon_only(("answer", id), Icon::Reply, "Reply").on_click(answer))
             })
             .child(Button::icon_only(("more", id), Icon::More, "More").on_click(popup(false)))
             .into_any_element()
@@ -860,8 +863,8 @@ impl Conversation {
         let side = if is_ai { Side::Ai } else { Side::Theirs };
         let names: Vec<&str> = writers.iter().map(|writer| first_name(&writer.name)).collect();
         let words = match names.as_slice() {
-            [name] => format!("{name} is writing"),
-            [names @ .., last] => format!("{} and {last} are writing", names.join(", ")),
+            [name] => format!("{name} is typing…"),
+            [names @ .., last] => format!("{} and {last} are typing…", names.join(", ")),
             [] => String::new(),
         };
         let front = match writers {
@@ -944,7 +947,7 @@ impl Conversation {
 
         type Act = fn(&mut Conversation, &Message, &mut Window, &mut Context<Conversation>);
         let mut acts: Vec<(Icon, &str, bool, Act)> =
-            vec![(Icon::Reply, "Answer", false, |this, message, window, cx| this.answer(message, window, cx))];
+            vec![(Icon::Reply, "Reply", false, |this, message, window, cx| this.answer(message, window, cx))];
         if let Body::Text { text, files, .. } = &message.body {
             if !text.is_empty() {
                 acts.push((Icon::Copy, "Copy", false, |this, message, _, cx| {
@@ -963,11 +966,11 @@ impl Conversation {
                 }));
             }
             if message.is_mine && !text.is_empty() {
-                acts.push((Icon::Edit, "Change", false, |this, message, window, cx| this.edit(message, window, cx)));
+                acts.push((Icon::Edit, "Edit", false, |this, message, window, cx| this.edit(message, window, cx)));
             }
         }
         if message.is_mine {
-            acts.push((Icon::Undo, "Take back", true, |this, message, _, cx| this.take_back(message, cx)));
+            acts.push((Icon::Undo, "Delete for everyone", true, |this, message, _, cx| this.take_back(message, cx)));
         }
         let acts = acts.into_iter().map(|(icon, name, is_critical, act)| {
             let message = message.clone();
@@ -1070,9 +1073,11 @@ impl Render for Conversation {
         let ended = match self.chat.as_deref() {
             Some(chat) if chat.kind == ChatKind::Direct && (chat.gone || cut_off(chat).is_some()) => {
                 let home = others(chat).next().and_then(|other| other.home.as_deref()).unwrap_or("the other home");
-                Some(format!("Your home is not connected with {home} any more. You can still look back."))
+                Some(format!("Your home is no longer connected with {home}. You can still read old messages."))
             }
-            Some(chat) if chat.gone => Some("You are not in this chat any more. You can still look back.".to_owned()),
+            Some(chat) if chat.gone => {
+                Some("You're no longer in this chat. You can still read old messages.".to_owned())
+            }
             _ => None,
         };
         let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
@@ -1132,7 +1137,7 @@ impl Render for Conversation {
                         this.update(cx, |this, cx| this.row(index, window, cx))
                     })
                     .with_row_style(StyleRefinement::default().pb(px(0.)).px(px(0.)))
-                    .with_jump_button_label("Go to the newest")
+                    .with_jump_button_label("Jump to latest")
                     .with_jump_button_style(hub_chat_ui::look::jump(&style))
                     .size_full(),
                 ),

@@ -109,21 +109,21 @@ impl YourHome {
                     )
                 })
         } else {
-            row(front(Icon::Home), me.hub.name, "Only the owner can change the name.", Vec::new(), true, cx)
+            row(front(Icon::Home), me.hub.name, "Only the owner can change this.", Vec::new(), true, cx)
         };
         let location = HomeLocation::get(cx).map(|location| location.address.clone());
-        let action = if location.is_some() { "Change" } else { "Say where" };
+        let action = if location.is_some() { "Change" } else { "Set location" };
         let actions = owner.then(|| {
             Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
         });
-        let words = "The assistant, the calendar and the light in the picture go by it. It stays on your hub.";
+        let words = "Used for the calendar, weather, theme and assistant. Stored on your hub.";
         let known = location.is_some();
         Card::new()
             .flush()
             .child(name)
             .child(row(
                 front(Icon::Place),
-                location.unwrap_or_else(|| "Nobody has said where it is yet".into()),
+                location.unwrap_or_else(|| "No location set".into()),
                 words,
                 actions.into_iter().collect(),
                 false,
@@ -141,17 +141,16 @@ impl YourHome {
         });
         // Both take as much room, so that nothing moves when it is switched.
         let words = if on {
-            "Devices that somebody signed in on find your hub from anywhere, and so does whoever you invite. Nobody else \
-             gets to its door, and no relay on the way can read anything."
+            "Signed-in devices and people you invite can connect from anywhere. The connection is end-to-end encrypted."
         } else {
-            "Use the app from anywhere, and invite people who live elsewhere. Only devices that somebody signed in on get \
-             to your hub's door, and no relay on the way can read anything."
+            "Use the app from anywhere and invite people outside your home. Only signed-in devices can connect, and \
+             the connection is end-to-end encrypted."
         };
         let pick =
             switch("from-anywhere", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
         row(
             Icon::Globe.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Away from home",
+            "Remote access",
             words,
             vec![pick.into_any_element()],
             false,
@@ -168,7 +167,7 @@ impl YourHome {
         row(
             Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
             "Start with the computer",
-            "Your hub is there as soon as you sign in to the computer it runs on.",
+            "The hub starts when you sign in to the computer it runs on.",
             vec![pick.into_any_element()],
             false,
             cx,
@@ -193,10 +192,10 @@ impl YourHome {
         let style = cx.style();
         let outside = cx.global::<HomeWeather>().get();
         let words = if outside.allowed && outside.weather.is_none() {
-            "Yr doesn't answer right now. Your hub keeps trying."
+            "Yr isn't available right now. Your hub will keep trying."
         } else {
-            "The forecast, weather calendars, and the sky as it is outside. Your hub asks Yr, the Norwegian weather service, \
-             about the area to about a kilometre, never with your address or name."
+            "Forecasts from Yr, the Norwegian weather service. Your hub sends an approximate location (about 1 km), \
+             never your address or name."
         };
         let allow = cx.listener(|this, allowed: &bool, _, cx| {
             let (session, allowed) = (Account::session(cx), *allowed);
@@ -211,7 +210,7 @@ impl YourHome {
         );
         row(
             Icon::Cloud.size(px(24.)).text_color(style.colors.text_secondary),
-            "The weather",
+            "Weather",
             words,
             vec![pick.into_any_element()],
             false,
@@ -224,21 +223,21 @@ impl YourHome {
         let style = cx.style();
         let current = *cx.global::<Appearance>();
         let words = match current {
-            Appearance::System => "Light or dark, like the rest of this computer.",
-            Appearance::Sky => "Light by day, and dark once the sun is down where you live.",
-            Appearance::Light => "Always light, whatever the sun does.",
-            Appearance::Dark => "Always dark, whatever the sun does.",
+            Appearance::System => "Follows your system setting.",
+            Appearance::Sky => "Light during the day, dark after sunset.",
+            Appearance::Light => "Always light.",
+            Appearance::Dark => "Always dark.",
         };
         let selected = LOOKS.iter().position(|look| *look == current).unwrap_or(0);
         let pick =
-            Segmented::new("look", &["Like the system", "With the sun", "Light", "Dark"], selected, |index, _, cx| {
+            Segmented::new("look", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
                 look::set_appearance(LOOKS[index], cx);
             });
         Card::new()
             .flush()
             .child(row(
                 Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-                "Look on this computer",
+                "Theme",
                 words,
                 vec![pick.into_any_element()],
                 true,
@@ -251,8 +250,12 @@ impl YourHome {
 impl YourHome {
     fn photo_on_home(&self, cx: &App) -> Vec<AnyElement> {
         const ROWS: [(Icon, &str, &str); 2] = [
-            (Icon::Photos, "The photo on Home", "Everybody has their own. Private ones only show up if you pick them."),
-            (Icon::Clock, "How long it stays", "Right on the photo you can always say “Not this one”."),
+            (
+                Icon::Photos,
+                "Photo on Home",
+                "Only you see your choice. Private photos aren't used unless you select them.",
+            ),
+            (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
         ];
         PhotoOfTheDay::choices(&self.photo, cx)
             .into_iter()
@@ -270,7 +273,7 @@ impl Render for YourHome {
         page(
             "your-home",
             "Your home",
-            "What it is called, where it is, and how the app looks.",
+            "Name, location and appearance.",
             div()
                 .flex()
                 .flex_col()

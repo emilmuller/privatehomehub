@@ -196,7 +196,7 @@ fn clocks(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
             .child(div().text_caption(&style).text_color(c.text).child(region().time(there.time())))
     });
     let places: Vec<_> = places.collect();
-    let world = Button::icon_only("world", Icon::Globe, "Show the time and daylight in other places")
+    let world = Button::icon_only("world", Icon::Globe, "World clock")
         .on_click(cx.listener(|this, _, window, cx| WorldPlaces::open(this.weather_places(), window, cx)));
     div()
         .flex()

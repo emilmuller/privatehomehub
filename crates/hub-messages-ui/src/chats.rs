@@ -83,7 +83,9 @@ impl Chats {
                 Ok(client) => client,
                 Err(error) => {
                     let words = cx.update(|cx| match &error {
-                        Error::Protocol => "Another window of this app has them open. Close it and try again.".into(),
+                        Error::Protocol => {
+                            "Your chats are open in another window of this app. Close it and try again.".into()
+                        }
                         error => hub_app::failure(error, cx),
                     });
                     return this.update(cx, |this, cx| {

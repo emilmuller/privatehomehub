@@ -38,9 +38,9 @@ impl ModelInUse {
 
 fn place(choice: &AiChoice) -> (Icon, String) {
     if choice.at_home {
-        (Icon::Home, "Runs at home".into())
+        (Icon::Home, "Runs on your hub".into())
     } else {
-        (Icon::Cloud, format!("Runs outside your home ({})", choice.provider))
+        (Icon::Cloud, format!("Runs at {}", choice.provider))
     }
 }
 
@@ -61,7 +61,7 @@ impl Render for ModelInUse {
             })
             .collect();
         if cx.global::<Account>().me.role == Role::Owner {
-            options.push(Picked::from("Choose others").icon(Icon::Chip).divided());
+            options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
         }
         let names: Vec<String> = status.models.iter().map(|choice| choice.name.clone()).collect();
         let trigger = Button::new("model", now.name.clone()).icon(icon).kind(Kind::Subtle).opens_menu();

@@ -107,7 +107,7 @@ impl Choices {
                 Choice::new(name, names, selected)
                     .label(option.name.clone())
                     // It is gone, or belongs to somebody else.
-                    .placeholder("Not there any more")
+                    .placeholder("No longer available")
                     .on_pick(move |index, _, cx| {
                         change(index.checked_sub(1).map(|index| Value::String(ids[index].clone())), cx);
                     })
@@ -118,7 +118,7 @@ impl Choices {
             }
             OptionKind::Day => {
                 let state = &self.days.iter().find(|(id, _)| *id == option.id)?.1;
-                DateField::new(state, option.name.clone()).optional("Always").into_any_element()
+                DateField::new(state, option.name.clone()).optional("All").into_any_element()
             }
             OptionKind::Unknown => return None,
         })

@@ -132,9 +132,9 @@ pub fn bar(
         .border_color(style.colors.flyout_border)
         .bg(style.colors.flyout)
         .shadow_xl()
-        .child(div().text_strong(&style).pr(px(10.)).child(format!("{count} chosen")))
+        .child(div().text_strong(&style).pr(px(10.)).child(format!("{count} selected")))
         .children(actions)
-        .child(Button::icon_only("chosen-none", Icon::Close, "Choose nothing").on_click(on_none));
+        .child(Button::icon_only("chosen-none", Icon::Close, "Clear selection").on_click(on_none));
     let place = div().absolute().left_0().right_0().bottom(px(38. - 90. * (1. - up)));
     Some(place.flex().justify_center().child(bar).into_any_element())
 }
@@ -153,7 +153,7 @@ pub fn choose_button(
     div()
         .id((id, "choose"))
         .role(Role::CheckBox)
-        .aria_label("Choose")
+        .aria_label("Select")
         .aria_selected(chosen)
         .absolute()
         .top_0()

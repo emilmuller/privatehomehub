@@ -139,7 +139,7 @@ fn plot(
     let cells = labels.iter().enumerate().map(|(at, label)| {
         let mut words = label.0.clone();
         for line in &lines {
-            let value = line.values[at].map_or("nothing known".into(), |value| number(value, unit));
+            let value = line.values[at].map_or("no data".into(), |value| number(value, unit));
             words.push_str(&if line.name.is_empty() {
                 format!(": {value}")
             } else {

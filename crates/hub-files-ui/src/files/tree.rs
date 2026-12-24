@@ -167,18 +167,18 @@ impl Explorer {
         }
         let mut all = vec![
             (Picked::from("Open").icon(Icon::Eye), Act::Open),
-            (Picked::from("Open in a new tab").icon(Icon::Named("tab-add")), Act::Tab),
-            (Picked::from("Open in a new window").icon(Icon::Apart), Act::Window),
+            (Picked::from("Open in new tab").icon(Icon::Named("tab-add")), Act::Tab),
+            (Picked::from("Open in new window").icon(Icon::Apart), Act::Window),
         ];
         if let Some(target) = self.folders.read(cx).target(&place) {
-            all.push((Picked::from("New folder in it").icon(Icon::Named("folder-add")).divided(), Act::NewFolder));
+            all.push((Picked::from("New folder").icon(Icon::Named("folder-add")).divided(), Act::NewFolder));
             if self.can_paste(cx) {
-                all.push((Picked::from("Paste into it").icon(Icon::Named("paste")), Act::Paste(target)));
+                all.push((Picked::from("Paste").icon(Icon::Named("paste")), Act::Paste(target)));
             }
         }
         if let Where::Folder(id) = place {
             let pinned = self.habits.read(cx).pinned().contains(&id);
-            let words = if pinned { "Unpin from the side" } else { "Pin to the side" };
+            let words = if pinned { "Unpin from sidebar" } else { "Pin to sidebar" };
             all.push((Picked::from(words).icon(Icon::Named("pin")).divided(), Act::Pin(id, !pinned)));
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();

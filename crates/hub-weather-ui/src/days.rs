@@ -31,7 +31,7 @@ pub fn draw(
     Some(
         Card::new()
             .flush()
-            .child(div().px(px(18.)).pt(px(16.)).pb(px(8.)).text_subtitle(&style).child("The coming days"))
+            .child(div().px(px(18.)).pt(px(16.)).pb(px(8.)).text_subtitle(&style).child("Next days"))
             .child(div().flex().flex_col().pb(px(6.)).children(rows.collect::<Vec<_>>()))
             .into_any_element(),
     )

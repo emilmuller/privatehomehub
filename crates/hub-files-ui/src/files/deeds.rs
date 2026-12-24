@@ -58,26 +58,26 @@ impl Deed {
     pub fn looks(self) -> (Icon, &'static str, &'static str) {
         match self {
             Self::Open => (Icon::Eye, "Open", "Enter"),
-            Self::Document => (Icon::File, "Open the document it is in", ""),
-            Self::Find => (Icon::Folder, "Show in its folder", ""),
-            Self::Tab => (Icon::Named("tab-add"), "Open in a new tab", "Ctrl+Enter"),
-            Self::Apart => (Icon::Apart, "Open in a new window", ""),
-            Self::Save => (Icon::Download, "Save on this computer", "Ctrl+S"),
+            Self::Document => (Icon::File, "Open document", ""),
+            Self::Find => (Icon::Folder, "Show in folder", ""),
+            Self::Tab => (Icon::Named("tab-add"), "Open in new tab", "Ctrl+Enter"),
+            Self::Apart => (Icon::Apart, "Open in new window", ""),
+            Self::Save => (Icon::Download, "Download", "Ctrl+S"),
             Self::Cut => (Icon::Named("cut"), "Cut", "Ctrl+X"),
             Self::Copy => (Icon::Copy, "Copy", "Ctrl+C"),
-            Self::Paste => (Icon::Named("paste"), "Paste into it", ""),
-            Self::Pin => (Icon::Named("pin"), "Pin to the side", ""),
-            Self::Unpin => (Icon::Named("pin"), "Unpin from the side", ""),
+            Self::Paste => (Icon::Named("paste"), "Paste into folder", ""),
+            Self::Pin => (Icon::Named("pin"), "Pin to sidebar", ""),
+            Self::Unpin => (Icon::Named("pin"), "Unpin from sidebar", ""),
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
             Self::Share => (Icon::People, "Share with everyone at home", ""),
-            Self::Hide => (Icon::Lock, "Only for me", ""),
-            Self::OnHome => (Icon::Home, "Show on Home", ""),
-            Self::OutOfPhotos => (Icon::Named("eye-off"), "Keep out of Photos", ""),
+            Self::Hide => (Icon::Lock, "Make private", ""),
+            Self::OnHome => (Icon::Home, "Use on Home", ""),
+            Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
             Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
             Self::About => (Icon::Named("properties"), "Details", "Alt+Enter"),
-            Self::Trash => (Icon::Delete, "Move to the trash", "Delete"),
-            Self::BringBack => (Icon::Named("restore"), "Put it back", ""),
-            Self::Erase => (Icon::Named("delete-forever"), "Delete for good", "Shift+Delete"),
+            Self::Trash => (Icon::Delete, "Move to trash", "Delete"),
+            Self::BringBack => (Icon::Named("restore"), "Restore", ""),
+            Self::Erase => (Icon::Named("delete-forever"), "Delete permanently", "Shift+Delete"),
         }
     }
 
@@ -238,7 +238,7 @@ impl Explorer {
         let deed = match deed {
             Deed::Cut if files.iter().any(|file| file.within.is_some()) => Deed::Copy,
             Deed::Rename | Deed::Trash if files.iter().any(|file| file.within.is_some()) => {
-                return self.say("It belongs to its document, and changes only with it", cx);
+                return self.say("This image is part of a document and can't be changed separately", cx);
             }
             deed => deed,
         };
@@ -438,7 +438,7 @@ impl Explorer {
             if done.is_empty() {
                 return Done { error, ..Default::default() };
             }
-            let said = Some(format!("Moved {} to the trash", named(&done)));
+            let said = Some(format!("Moved {} to trash", named(&done)));
             let undo = Some(Undo::BringBack(done.iter().map(|file| file.id).collect()));
             Done { error, undo, said, ..Default::default() }
         });
@@ -471,7 +471,7 @@ impl Explorer {
     }
 
     fn ask_to_erase(&mut self, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
-        let title = format!("Delete {} for good?", named(files));
+        let title = format!("Permanently delete {}?", named(files));
         let (page, files) = (cx.entity().downgrade(), files.to_vec());
         open_dialog(title, px(440.), |_, cx| cx.new(|_| Sure { page, files }), window, cx);
     }
@@ -505,7 +505,7 @@ impl Explorer {
         };
         let home = std::env::home_dir().unwrap_or_default();
         let as_one = one.as_ref().map(|file| cx.prompt_for_new_path(&home, Some(&open::safe_name(&file.name))));
-        let as_many = one.is_none().then(|| ask_folder(&format!("Where to save {}", named(&files)), window));
+        let as_many = one.is_none().then(|| ask_folder(&format!("Save {}", named(&files)), window));
         cx.spawn(async move |this, cx| {
             let path = match (as_one, as_many) {
                 (Some(asked), _) => asked.await.ok().and_then(Result::ok).flatten(),
@@ -515,14 +515,14 @@ impl Explorer {
             let Some(path) = path else { return };
             let _ = this.update(cx, |this, cx| {
                 // Stays there until it is done.
-                (this.said, this.saying) = (Some(format!("Saving {}…", named(&files)).into()), None);
+                (this.said, this.saying) = (Some(format!("Downloading {}…", named(&files)).into()), None);
                 this.run(cx, async move {
                     let saved = match one {
                         Some(file) => session.download(file.id, &path).await,
                         None => save_all(&session, files.clone(), path).await,
                     };
                     // Nothing in the app shows that it is there now.
-                    let said = saved.is_ok().then(|| format!("Saved {}", named(&files)));
+                    let said = saved.is_ok().then(|| format!("Downloaded {}", named(&files)));
                     Done { error: saved.err(), said, ..Default::default() }
                 });
                 cx.notify();
@@ -599,7 +599,7 @@ impl Explorer {
         self.run(cx, async move {
             let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
             let folder = std::env::temp_dir().join(format!("homehub-paste-{}", Uuid::new_v4()));
-            let path = folder.join(format!("Picture {now}.{ending}"));
+            let path = folder.join(format!("Image {now}.{ending}"));
             let kept = async {
                 let mut private = tokio::fs::DirBuilder::new();
                 #[cfg(unix)]
@@ -738,13 +738,13 @@ struct Sure {
 impl Render for Sure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (page, files) = (self.page.clone(), self.files.clone());
-        let words = "Nobody can bring it back after this, and it also leaves your backups.";
+        let words = "This can't be undone. The files are also deleted from your backups.";
         div().flex().flex_col().gap(px(18.)).child(div().text_body(&cx.style()).child(words)).child(dialog_buttons(
             Button::new("erase", "Delete").kind(Kind::Primary).on_click(move |_, window, cx| {
                 close_dialog(window, cx);
                 let _ = page.update(cx, |page, cx| page.erase(files.clone(), cx));
             }),
-            Button::new("keep", "Keep it").on_click(|_, window, cx| close_dialog(window, cx)),
+            Button::new("keep", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
             None,
             cx,
         ))
