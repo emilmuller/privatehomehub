@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Content, Endpoint, Error, Message, Model, OfferedModel, Original, Part, Piece, Protocol, Reply, Request, Result,
-    Stop, ToolCall, Usage, http, types::plain_schema,
+    Stop, ToolCall, ToolDefinition, Usage, http, types::plain_schema,
 };
 
 /// From the first word to the last.
@@ -163,6 +163,8 @@ struct Features {
     titles: bool,
     /// Another Claude may take over when this one refuses by mistake.
     fallback: bool,
+    /// Tools can be kept back until the result of another one refers to them.
+    opens_tools: bool,
 }
 
 impl Features {
@@ -190,6 +192,7 @@ impl Features {
             adaptive: original && !old,
             bound_thinking: original && !before_binding,
             titles: false,
+            opens_tools: original && !old,
             fallback: is(&["fable-5-1", "fable-5-2", "opus-5", "sonnet-5-5", "sonnet-5-6"]),
         }
     }
@@ -205,21 +208,23 @@ impl Features {
 fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
     let remember = json!({ "type": "ephemeral" });
     let mut system = json!({ "type": "text", "text": request.system });
-    let mut tools: Vec<_> = request
-        .tools
-        .iter()
-        .map(|tool| {
-            let mut definition = json!({
-                "name": tool.name,
-                "description": tool.description,
-                "input_schema": plain_schema(&tool.input),
-            });
-            if features.original {
-                definition["eager_input_streaming"] = json!(true);
-            }
-            definition
-        })
-        .collect();
+    let define = |tool: &ToolDefinition| {
+        let mut definition = json!({
+            "name": tool.name,
+            "description": tool.description,
+            "input_schema": plain_schema(&tool.input),
+        });
+        if features.original {
+            definition["eager_input_streaming"] = json!(true);
+        }
+        definition
+    };
+    let is_later = |tool: &&ToolDefinition| features.opens_tools && tool.on_request;
+    let mut tools: Vec<_> = if features.opens_tools {
+        request.tools.iter().filter(|tool| !is_later(tool)).map(define).collect()
+    } else {
+        request.known_tools().map(define).collect()
+    };
     if model.web_search && features.adaptive {
         let mut search = json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 8 });
         if model.name.starts_with("claude-haiku") {
@@ -236,11 +241,18 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         }
         system["cache_control"] = remember.clone();
     }
+    // These do not count until they are opened, and what was remembered stays valid when they are.
+    tools.extend(request.tools.iter().filter(is_later).map(|tool| {
+        let mut definition = define(tool);
+        definition["defer_loading"] = json!(true);
+        definition
+    }));
+    let later: Vec<_> = request.tools.iter().filter(is_later).map(|tool| tool.name.as_str()).collect();
     let mut body = json!({
         "model": model.name,
         "max_tokens": request.longest(model),
         "system": [system],
-        "messages": messages(model, request.messages),
+        "messages": messages(model, request.messages, &later),
     });
     if let Some(container) = container(model, request.messages) {
         body["container"] = json!(container);
@@ -267,8 +279,9 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
     body
 }
 
-/// Claude wants all results of one round of calls in a single message, followed by what people said meanwhile.
-fn messages(model: &Model, messages: &[Message]) -> Vec<Value> {
+/// Claude wants all results of one round of calls in a single message, followed by what people said meanwhile. `later` are
+/// the tools that Claude only knows once a result refers to them.
+fn messages(model: &Model, messages: &[Message], later: &[&str]) -> Vec<Value> {
     let mut result: Vec<Value> = Vec::new();
     let mut add = |role: &str, content: Vec<Value>| {
         if content.is_empty() {
@@ -320,10 +333,18 @@ fn messages(model: &Model, messages: &[Message]) -> Vec<Value> {
                         .collect(),
                 },
             ),
-            Message::Tool { call_id, output, is_error, .. } => add(
-                "user",
-                vec![json!({ "type": "tool_result", "tool_use_id": call_id, "content": output, "is_error": is_error })],
-            ),
+            Message::Tool { call_id, output, is_error, opens, .. } => {
+                let opens: Vec<_> = opens
+                    .iter()
+                    .filter(|name| later.contains(&name.as_str()))
+                    .map(|name| json!({ "type": "tool_reference", "tool_name": name }))
+                    .collect();
+                // Claude reads the whole definitions there, which says more than any text.
+                let content = if opens.is_empty() { json!(output) } else { json!(opens) };
+                let result =
+                    json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
+                add("user", vec![result]);
+            }
         }
     }
     give_up_unfinished(&mut result);
@@ -437,15 +458,20 @@ mod tests {
             json!({ "type": "server_tool_use", "id": "s", "name": "web_search", "input": {}, "caller": caller });
         let found = json!({ "type": "web_search_tool_result", "tool_use_id": "s", "content": [], "caller": caller });
         let call = json!({ "type": "tool_use", "id": "c", "name": "delegate", "input": {} });
-        let result =
-            Message::Tool { call_id: "c".into(), name: "delegate".into(), output: "Begun".into(), is_error: false };
+        let result = Message::Tool {
+            call_id: "c".into(),
+            name: "delegate".into(),
+            output: "Begun".into(),
+            is_error: false,
+            opens: vec![],
+        };
         let mut said = vec![Message::user("Hi"), answer(vec![program, search, found, call]), result];
         let types = |said: &[Message]| -> Vec<Vec<String>> {
             let types = |message: &Value| {
                 let content = message["content"].as_array().unwrap().iter();
                 content.map(|block| block["type"].as_str().unwrap().to_owned()).collect()
             };
-            messages(&model, said).iter().map(types).collect()
+            messages(&model, said, &[]).iter().map(types).collect()
         };
         assert_eq!(types(&said)[1], ["server_tool_use", "server_tool_use", "web_search_tool_result", "tool_use"]);
         assert_eq!(container(&model, &said), Some("box"));
@@ -461,15 +487,33 @@ mod tests {
         said.push(Message::user("Thanks"));
         assert_eq!(types(&said)[1].len(), 4);
         let without = Model { web_search: false, ..model.clone() };
-        assert_eq!(messages(&without, &said)[1]["content"].as_array().unwrap().len(), 1);
+        assert_eq!(messages(&without, &said, &[])[1]["content"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn asks_for_titles_and_lets_the_tools_be_remembered() {
         let model = model();
-        let tools =
-            [ToolDefinition { name: "query".into(), description: "Asks".into(), input: json!({ "type": "object" }) }];
-        let messages = [Message::user("Hello")];
+        let tool = |name: &str, on_request| ToolDefinition {
+            name: name.into(),
+            description: "Asks".into(),
+            input: json!({ "type": "object" }),
+            on_request,
+        };
+        let tools = [tool("send_mail", true), tool("query", false), tool("browse", true)];
+        let call = ToolCall { id: "c".into(), name: "open_tools".into(), input: json!({ "groups": ["mail"] }) };
+        let opened =
+            Reply { parts: vec![Part::Call(call)], stop: Stop::Calls, usage: Usage::default(), original: None };
+        let messages = [
+            Message::user("Hello"),
+            Message::Assistant(opened),
+            Message::Tool {
+                call_id: "c".into(),
+                name: "open_tools".into(),
+                output: "send_mail and one that is gone".into(),
+                is_error: false,
+                opens: vec!["send_mail".into(), "gone".into()],
+            },
+        ];
         let request = Request {
             system: "Help",
             tools: &tools,
@@ -488,5 +532,21 @@ mod tests {
         assert_eq!(sent["tools"][0].get("cache_control"), None);
         assert_eq!(sent["tools"][1]["cache_control"]["type"], "ephemeral");
         assert_eq!(sent["system"][0]["cache_control"]["type"], "ephemeral");
+        // What is only there on request comes last and is not known before a result names it.
+        assert_eq!(
+            (&sent["tools"][2]["name"], &sent["tools"][2]["defer_loading"]),
+            (&json!("send_mail"), &json!(true))
+        );
+        let result = &sent["messages"][2]["content"][0]["content"];
+        assert_eq!(result, &json!([{ "type": "tool_reference", "tool_name": "send_mail" }]));
+
+        // Other servers get to see them when they are open.
+        let elsewhere = Endpoint { base_url: Some("http://localhost:11434".into()), ..model.endpoint.clone() };
+        let model = Model { endpoint: elsewhere, ..model };
+        let sent = body(&model, &request, Features::of(&model));
+        let names: Vec<_> =
+            sent["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["send_mail", "query"]);
+        assert_eq!(sent["messages"][2]["content"][0]["content"], "send_mail and one that is gone");
     }
 }

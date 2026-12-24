@@ -117,7 +117,7 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         "max_tokens": limit,
     });
     if !request.tools.is_empty() {
-        let tools = request.tools.iter().map(|tool| {
+        let tools = request.known_tools().map(|tool| {
             let function =
                 json!({ "name": tool.name, "description": tool.description, "parameters": plain_schema(&tool.input) });
             json!({ "type": "function", "function": function })

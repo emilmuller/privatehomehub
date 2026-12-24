@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -97,6 +99,9 @@ pub struct ToolDefinition {
     pub description: String,
     /// JSON Schema of the input object.
     pub input: Value,
+    /// The model only gets to see it once the result of another tool [opens](Message::Tool) it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_request: bool,
 }
 
 impl ToolDefinition {
@@ -126,6 +131,12 @@ pub struct Request<'a> {
 }
 
 impl Request<'_> {
+    /// The tools that the model knows by now, in the order in which they were given.
+    pub fn known_tools(&self) -> impl Iterator<Item = &ToolDefinition> {
+        let opened: HashSet<_> = opened(self.messages).collect();
+        self.tools.iter().filter(move |tool| !tool.on_request || opened.contains(tool.name.as_str()))
+    }
+
     pub(crate) fn longest(&self, model: &Model) -> u32 {
         self.max_output.map_or(model.max_output, |most| most.min(model.max_output))
     }
@@ -134,9 +145,28 @@ impl Request<'_> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum Message {
-    User { content: Vec<Content> },
+    User {
+        content: Vec<Content>,
+    },
     Assistant(Reply),
-    Tool { call_id: String, name: String, output: String, is_error: bool },
+    Tool {
+        call_id: String,
+        name: String,
+        output: String,
+        is_error: bool,
+        /// Tools that the model can use from here on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        opens: Vec<String>,
+    },
+}
+
+/// The names of all tools that were opened in these messages.
+pub fn opened(messages: &[Message]) -> impl Iterator<Item = &str> {
+    let opened = messages.iter().filter_map(|message| match message {
+        Message::Tool { opens, .. } => Some(opens),
+        _ => None,
+    });
+    opened.flatten().map(String::as_str)
 }
 
 impl Message {
