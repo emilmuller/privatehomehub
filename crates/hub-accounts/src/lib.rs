@@ -20,7 +20,20 @@ use serde_json::Value;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-pub use services::{OTHER, places_for_calendars};
+pub use services::{OTHER, places_for_calendars, servers_for_mail};
+
+/// What an account is wanted for. Many services have a way of their own for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Calendars,
+    Mail,
+}
+
+/// What proves to a service who asks, for protocols other than the one of the web.
+pub enum Proof {
+    Password(Zeroizing<String>),
+    Token(Zeroizing<String>),
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -113,22 +126,22 @@ impl Accounts {
     }
 
     /// The services that people can choose from.
-    pub fn services(&self) -> Vec<Service> {
-        services::all(&self.registered())
+    pub fn services(&self, part: Part) -> Vec<Service> {
+        services::all(part, &self.registered())
     }
 
-    pub fn service(&self, id: &str) -> Option<Service> {
-        self.services().into_iter().find(|service| service.id == id)
+    pub fn service(&self, id: &str, part: Part) -> Option<Service> {
+        self.services(part).into_iter().find(|service| service.id == id)
     }
 
     /// Where an email address belongs. `None` if it is not one.
-    pub fn service_of(&self, email: &str) -> Option<Service> {
-        services::of(email, &self.registered())
+    pub fn service_of(&self, email: &str, part: Part) -> Option<Service> {
+        services::of(email, part, &self.registered())
     }
 
     /// For the person it belongs to.
-    pub fn about(&self, account: &Account) -> accounts::Account {
-        let service = self.service(&account.service).or_else(|| self.service(OTHER)).expect("there are always others");
+    pub fn about(&self, account: &Account, part: Part) -> accounts::Account {
+        let service = self.service(&account.service, part).or_else(|| self.service(OTHER, part)).expect("there are always others");
         accounts::Account { id: account.id, service, username: account.username.clone() }
     }
 
@@ -145,6 +158,14 @@ impl Accounts {
             .map_err(|_| Error::SignIn("The hub has to sign in there again".into()))?;
         key.set_sensitive(true);
         Ok(key)
+    }
+
+    /// The same for a service that does not speak the language of the web.
+    pub async fn proof(&self, account: &Account) -> Result<Proof> {
+        Ok(match &account.login {
+            Login::Password { password } => Proof::Password(Zeroizing::new(password.clone())),
+            Login::Tokens(tokens) => Proof::Token(self.access(account, tokens).await?),
+        })
     }
 
     fn read(&self, name: &str) -> Result<Option<Account>> {

@@ -1,0 +1,395 @@
+//! Makes text to read out of what mail programs send.
+//!
+//! Most mails are pages for a browser, with tables that only say where things go, pictures that tell the sender when
+//! they are looked at, and the whole conversation so far once more below. What people want to read is a small part of
+//! that. It comes out as Markdown.
+
+use htmd::{
+    Element, HtmlToMarkdown,
+    element_handler::{HandlerResult, Handlers},
+    options::{BrStyle, BulletListMarker, HrStyle, Options},
+};
+
+/// Stand in the text where a page repeats earlier mails. Nobody writes these characters.
+const BEGIN: char = '\u{e000}';
+const END: char = '\u{e001}';
+
+/// The text of a mail, before what it repeats was taken out.
+#[derive(Debug, Default)]
+pub struct Whole(String);
+
+impl Whole {
+    pub fn is_empty(&self) -> bool {
+        self.0.chars().all(|c| c.is_whitespace() || [BEGIN, END].contains(&c))
+    }
+
+    /// What this mail says, and what it repeats below that.
+    pub fn split(self) -> (String, String) {
+        let tidy = |text: &str| tidy(&text.replace([BEGIN, END], ""));
+        if let Some(begin) = self.0.find(BEGIN) {
+            let after = self.0.rfind(END).filter(|end| *end > begin);
+            let rest = after.map_or("", |end| self.0[end + END.len_utf8()..].trim());
+            // Somebody who answers between the lines needs the lines. A name below is no answer.
+            if rest.chars().count() < 200 {
+                let own = tidy(&format!("{}\n\n{rest}", without_introduction(&self.0[..begin])));
+                return (own, tidy(&self.0[begin..self.0.len() - rest.len()]));
+            }
+            return (tidy(&self.0), String::new());
+        }
+        let text = tidy(&self.0);
+        match quotes_at_the_end(&text) {
+            Some(at) => (without_introduction(&text[..at]).trim().to_owned(), text[at..].trim().to_owned()),
+            None => (text, String::new()),
+        }
+    }
+}
+
+/// Without a last line like "On Monday, Kim wrote:", in whatever language.
+fn without_introduction(text: &str) -> &str {
+    let text = text.trim_end();
+    let line = text.rfind('\n').map_or(0, |at| at + 1);
+    let last = text[line..].trim();
+    // The line can be broken in two, when the address in it is long.
+    let is_one = |line: &str| {
+        line.ends_with(':') && line.chars().count() < 250 && line.chars().any(|c| c.is_ascii_digit())
+    };
+    if is_one(last) {
+        return text[..line].trim_end();
+    }
+    let before = text[..line].trim_end();
+    let begin = before.rfind('\n').map_or(0, |at| at + 1);
+    let both = format!("{} {last}", &before[begin..]);
+    if last.ends_with(':') && last.contains('@') && is_one(&both) { before[..begin].trim_end() } else { text }
+}
+
+/// Where the lines begin that only repeat something, if nothing else follows.
+fn quotes_at_the_end(text: &str) -> Option<usize> {
+    const OLD_WAY: &str = "-----Original Message-----";
+    if let Some(at) = text.find(OLD_WAY) {
+        return Some(at);
+    }
+    let mut begin = None;
+    let mut at = text.len();
+    for line in text.lines().rev() {
+        at = text[..at].trim_end_matches('\n').len() - line.len();
+        match line.trim() {
+            "" => {}
+            quote if quote.starts_with('>') => begin = Some(at),
+            _ => break,
+        }
+    }
+    begin.filter(|at| *at > 0)
+}
+
+/// Without the invisible characters that newsletters are full of, and with one empty line at most.
+fn tidy(text: &str) -> String {
+    let mut tidy = String::with_capacity(text.len());
+    let mut empty = 0;
+    let text = text.replace(['\0', '\r', '\u{200b}', '\u{feff}', '\u{34f}', '\u{ad}', '\u{2007}'], "").replace('\u{a0}', " ");
+    for line in text.lines() {
+        // These hold letters apart in some languages, but not where there are none.
+        let is_filler = line.chars().all(|c| c.is_whitespace() || ['\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}'].contains(&c));
+        if is_filler {
+            empty += 1;
+            continue;
+        }
+        if !tidy.is_empty() {
+            tidy.push_str(if empty > 0 { "\n\n" } else { "\n" });
+        }
+        empty = 0;
+        tidy.push_str(line.trim_end_matches(['\t', '\u{200c}']));
+    }
+    tidy.trim().to_owned()
+}
+
+/// From the text that programs send along for those who do not show pages.
+pub fn from_plain(text: &str, is_flowed: bool) -> Whole {
+    let text = text.replace("\r\n", "\n");
+    let mut lines: Vec<String> = vec![];
+    let mut goes_on = false;
+    for line in text.lines() {
+        // A space in front keeps servers from taking the line for something else.
+        let line = if is_flowed { line.strip_prefix(' ').unwrap_or(line) } else { line };
+        let continues = is_flowed && line.ends_with(' ') && line != "-- ";
+        match lines.last_mut().filter(|_| goes_on && !line.starts_with('>')) {
+            Some(last) => last.push_str(line),
+            None => lines.push(line.to_owned()),
+        }
+        goes_on = continues;
+    }
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in lines.iter().enumerate() {
+        let is_followed = lines.get(index + 1).is_some_and(|next| !next.trim().is_empty());
+        out.push_str(&escaped(line.trim_end()));
+        // Two spaces keep the line where it ends.
+        out.push_str(if is_followed && !line.trim().is_empty() && !line.starts_with('>') { "  \n" } else { "\n" });
+    }
+    Whole(out)
+}
+
+/// So that nothing in a line of plain text turns into something else. Lists and quotes may stay what they are.
+fn escaped(line: &str) -> String {
+    let start = line.trim_start();
+    // Four spaces would make it a program.
+    let (front, rest) = match start.chars().next() {
+        Some('>') => {
+            let marks = start.find(|c| c != '>' && c != ' ').unwrap_or(start.len());
+            start.split_at(marks)
+        }
+        Some('-' | '*' | '•') if start.chars().nth(1) == Some(' ') => ("- ", start[start.chars().next().map_or(0, char::len_utf8)..].trim_start()),
+        _ => ("", start),
+    };
+    let mut out = front.to_owned();
+    for (index, word) in rest.split(' ').enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        if let Some(at) = word.find("https://").or_else(|| word.find("http://")) {
+            let end = word[at..].find(['<', '>', '"', ')', ']']).map_or(word.len(), |end| at + end);
+            let end = at + word[at..end].trim_end_matches(['.', ',', ';', ':', '!', '?']).len();
+            out.push_str(&plain_words(word[..at].trim_end_matches('<')));
+            out.push_str(&format!("<{}>", &word[at..end]));
+            out.push_str(&plain_words(word[end..].trim_start_matches('>')));
+        } else {
+            out.push_str(&plain_words(word));
+        }
+    }
+    out
+}
+
+fn plain_words(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    for (index, c) in word.char_indices() {
+        let is_special = matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '$' | '~' | '|')
+            // A line of these makes the one above a heading.
+            || index == 0 && matches!(c, '#' | '=' | '+' | '-') && word.len() > 1;
+        if is_special {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn attribute(element: &Element, name: &str) -> String {
+    element.node.attr(name).map(|value| value.to_string()).unwrap_or_default()
+}
+
+/// Most newsletters begin with a line that only shows in lists.
+fn is_hidden(element: &Element) -> bool {
+    let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
+    let hides = ["display:none", "visibility:hidden", "max-height:0", "font-size:0", "mso-hide:all"];
+    // `font-size:0.9em` is small and not gone.
+    let is_zero = |rule: &str| {
+        style.find(rule).is_some_and(|at| !style[at + rule.len()..].starts_with(['.', '1', '2', '3', '4', '5', '6', '7', '8', '9']))
+    };
+    hides.iter().any(|rule| is_zero(rule)) || element.node.attr("hidden").is_some()
+}
+
+/// Where programs put the mails that they repeat.
+fn repeats(element: &Element) -> bool {
+    let (class, id) = (attribute(element, "class"), attribute(element, "id"));
+    let has = |names: &[&str]| class.split(' ').any(|class| names.contains(&class));
+    has(&["gmail_quote", "gmail_quote_container", "yahoo_quoted", "moz-cite-prefix", "protonmail_quote", "tutanota_quote"])
+        || ["divRplyFwdMsg", "appendonsend", "isReplyContent", "OLK_SRC_BODY_SECTION"].contains(&id.as_str())
+        || id.starts_with("mail-editor-reference-message")
+        || element.tag == "blockquote" && attribute(element, "type").eq_ignore_ascii_case("cite")
+        || is_line_of_outlook(element)
+}
+
+/// Outlook only draws a line above the names of who wrote what is below.
+fn is_line_of_outlook(element: &Element) -> bool {
+    let style: String = attribute(element, "style").to_lowercase().split_whitespace().collect();
+    element.tag == "div" && ["border-top:solid#e1e1e1", "border-top:solid#b5c4df"].iter().any(|line| style.contains(line))
+}
+
+/// Everything after these belongs to what is repeated, not only what is in them.
+fn is_only_the_beginning(element: &Element) -> bool {
+    let (class, id) = (attribute(element, "class"), attribute(element, "id"));
+    is_line_of_outlook(element)
+        || class.contains("moz-cite-prefix")
+        || ["divRplyFwdMsg", "appendonsend"].contains(&id.as_str())
+}
+
+fn inside(handlers: &dyn Handlers, element: &Element) -> String {
+    handlers.walk_children_content(element.node, element.context)
+}
+
+fn block(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    if is_hidden(element) {
+        return Some("".into());
+    }
+    let content = inside(handlers, element);
+    let content = content.trim_matches('\n');
+    if repeats(element) {
+        // The end is found by the last one of these. Without one, everything below is repeated.
+        let end = if is_only_the_beginning(element) { String::new() } else { END.to_string() };
+        return Some(format!("\n\n{BEGIN}{content}{end}\n\n").into());
+    }
+    Some(if content.trim().is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
+}
+
+/// A row that says something by itself, such as a line of a receipt, stays one line.
+fn row(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    if is_hidden(element) {
+        return Some("".into());
+    }
+    let mut cells = vec![];
+    for child in element.node.children().iter() {
+        if matches!(child.tag_name(), Some("td" | "th")) {
+            let cell = handlers.handle(&child, element.context).map(|cell| cell.content).unwrap_or_default();
+            let cell = cell.trim();
+            if !cell.is_empty() {
+                cells.push(cell.to_owned());
+            }
+        }
+    }
+    let is_line = cells.len() > 1
+        && cells.iter().all(|cell| !cell.contains('\n') && !cell.starts_with(['#', '*', '>']))
+        && cells.iter().map(|cell| cell.chars().count()).sum::<usize>() < 160;
+    let content = cells.join(if is_line { " · " } else { "\n\n" });
+    Some(if content.is_empty() { "".into() } else { format!("\n\n{content}\n\n").into() })
+}
+
+/// What a link says. Many newsletters have only a picture in it.
+fn link(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
+    let content = inside(handlers, element);
+    let words = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let address = attribute(element, "href").trim().replace([' ', '\n', '\t'], "");
+    let is_page = ["https://", "http://", "mailto:", "tel:"].iter().any(|kind| address.starts_with(kind));
+    if words.is_empty() {
+        let picture = element.node.find(|node| node.tag_name() == Some("img") && node.attr("alt").is_some());
+        let says = picture.and_then(|picture| picture.attr("alt").map(|alt| plain_words(alt.trim())));
+        let says = says.filter(|says| is_page && says.chars().count() > 2);
+        return Some(says.map_or_else(|| "".into(), |says| format!("[{says}](<{address}>)").into()));
+    }
+    if !is_page || address.contains(['<', '>']) {
+        return Some(content.into());
+    }
+    // A heading or several paragraphs cannot be in a link.
+    if content.trim().contains("\n\n") || words.starts_with('#') || words.contains("](") {
+        return Some(format!("{content}\n\n[{}](<{address}>)\n\n", plain_words(host(&address))).into());
+    }
+    Some(format!("[{words}](<{address}>)").into())
+}
+
+fn host(address: &str) -> &str {
+    address.split("://").last().and_then(|rest| rest.split(['/', '?']).next()).unwrap_or(address)
+}
+
+/// From a page.
+pub fn from_page(html: &str) -> Whole {
+    let options = Options {
+        br_style: BrStyle::TwoSpaces,
+        bullet_list_marker: BulletListMarker::Dash,
+        hr_style: HrStyle::Dashes,
+        ul_bullet_spacing: 1,
+        ol_number_spacing: 1,
+        ..Options::default()
+    };
+    let blocks = vec![
+        "div", "table", "tbody", "thead", "tfoot", "td", "th", "section", "article", "header", "footer", "main",
+        "center",
+    ];
+    let quote = |handlers: &dyn Handlers, element: &Element| match repeats(element) {
+        true => block(handlers, element),
+        false => handlers.fallback(element),
+    };
+    let unless_hidden = |handlers: &dyn Handlers, element: &Element| match is_hidden(element) {
+        true => Some("".into()),
+        false => handlers.fallback(element),
+    };
+    let converter = HtmlToMarkdown::builder()
+        .options(options)
+        .skip_tags(vec!["head", "title", "style", "script", "noscript", "template", "svg", "form", "iframe", "object", "video", "audio"])
+        .add_handler(blocks, block)
+        .add_handler(vec!["tr"], row)
+        .add_handler(vec!["a"], link)
+        .add_handler(vec!["blockquote"], quote)
+        .add_handler(vec!["span", "p"], unless_hidden)
+        .add_handler(vec!["img"], |_: &dyn Handlers, _: &Element| Some("".into()))
+        .build();
+    let html = html.replace([BEGIN, END], "");
+    // A page that cannot be read is no reason to lose the mail. The plain text is taken then.
+    let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| converter.convert(html.as_str())));
+    Whole(text.ok().and_then(Result::ok).unwrap_or_default())
+}
+
+/// The beginning of a text on one line, without any marks.
+pub fn beginning(text: &str, longest: usize) -> String {
+    let mut line = String::new();
+    let mut chars = text.chars().peekable();
+    let mut is_in_address = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => line.extend(chars.next()),
+            '(' if line.ends_with(']') => {
+                line.pop();
+                is_in_address = true;
+            }
+            ')' if is_in_address => is_in_address = false,
+            _ if is_in_address => {}
+            '[' | '*' | '#' | '`' | '>' => {}
+            _ if c.is_whitespace() => {
+                if !line.ends_with(' ') && !line.is_empty() {
+                    line.push(' ');
+                }
+            }
+            _ => line.push(c),
+        }
+        if line.chars().count() > longest {
+            line.push('…');
+            break;
+        }
+    }
+    line.replace(']', "").trim().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earlier_mails_are_taken_out() {
+        let html = "<div dir=ltr>Yes, <b>gladly</b>!<br>Kim</div><br><div class=\"gmail_quote\"><div class=gmail_attr>On \
+            Mon, 4 Jan 2027, Bo wrote:<br></div><blockquote class=\"gmail_quote\">Will you come?</blockquote></div>";
+        let (own, quoted) = from_page(html).split();
+        assert_eq!(own, "Yes, **gladly**!  \nKim");
+        assert!(quoted.contains("Will you come?") && quoted.contains("Bo wrote"), "{quoted}");
+
+        let plain = "Yes!\n\nKim\n\nDen man. 4. jan. 2027 kl. 09:12 skrev Bo\n<bo@example.com>:\n\n> Will you come?\n> Bo\n";
+        let (own, quoted) = from_plain(plain, false).split();
+        assert_eq!((own.as_str(), quoted.as_str()), ("Yes!\n\nKim", "> Will you come?\n> Bo"));
+    }
+
+    #[test]
+    fn answers_between_the_lines_stay() {
+        let plain = "> Will you come?\nYes!\n> Bring a cake?\nOf course.";
+        assert_eq!(from_plain(plain, false).split().1, "");
+    }
+
+    #[test]
+    fn outlook_only_draws_a_line() {
+        let html = "<p>Fine with me.</p><div style='border:none;border-top:solid #E1E1E1 1.0pt'><p><b>From:</b> Bo</p></div><p>Is noon fine?</p>";
+        let (own, quoted) = from_page(html).split();
+        assert_eq!(own, "Fine with me.");
+        assert!(quoted.contains("Is noon fine?"), "{quoted}");
+    }
+
+    #[test]
+    fn newsletters_become_readable() {
+        let html = "<style>p{}</style><div style='display:none; max-height:0px'>Peek &#847; &zwnj;</div><table><tr><td><h1>Sale</h1>\
+            </td></tr><tr><td>Shoes</td><td>2</td><td>$ 59</td></tr><tr><td><a href='https://shop.example/x'><img alt='Our shop' src=x></a>\
+            <img src='https://spy.example/1.gif' width=1></td></tr></table><p style='font-size:0.9em'>Bye</p>";
+        let (own, _) = from_page(html).split();
+        assert_eq!(own, "# Sale\n\nShoes · 2 · \\$ 59\n\n[Our shop](<https://shop.example/x>)\n\nBye");
+        assert_eq!(beginning(&own, 40), "Sale Shoes · 2 · $ 59 Our shop Bye");
+    }
+
+    #[test]
+    fn plain_text_stays_what_it_is() {
+        let (own, _) = from_plain("Costs *5* $ or 10_000\nSee https://a.example/b_c.\n- one\n- two", false).split();
+        assert_eq!(own, "Costs \\*5\\* \\$ or 10\\_000  \nSee <https://a.example/b_c>.  \n- one  \n- two");
+        assert_eq!(from_plain("one long \nline", true).split().0, "one long line");
+    }
+}

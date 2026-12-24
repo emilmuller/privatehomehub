@@ -17,6 +17,7 @@ use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_live::Live;
+use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_papers::Papers;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
@@ -50,6 +51,7 @@ pub struct App {
     pub messages: Messages,
     pub chat_ai: ChatAi,
     pub papers: Papers,
+    pub mail: Mail,
     pub sources: Sources,
     pub homes: Homes,
     pub away: Away,
@@ -137,7 +139,8 @@ pub fn router(app: App) -> Router {
                 .merge(hub_agent::router())
                 .merge(hub_screens::router())
                 .merge(hub_messages::router())
-                .merge(hub_chat_ai::router()),
+                .merge(hub_chat_ai::router())
+                .merge(hub_mail::router()),
         )
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))

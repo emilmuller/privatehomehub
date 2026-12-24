@@ -213,8 +213,29 @@ impl Agents {
         messages: &[Message],
     ) -> Result<Reply, AskError> {
         let model = self.0.shared.settings.model(None).ok_or(AskError::NoModel)?;
+        self.ask_model(Model { effort, ..model }, system, tools, messages).await
+    }
+
+    /// The same for something easy that comes up often.
+    pub async fn ask_small(
+        &self,
+        system: &str,
+        tools: &[ToolDefinition],
+        messages: &[Message],
+    ) -> Result<Reply, AskError> {
+        let model = self.0.shared.settings.small_model().ok_or(AskError::NoModel)?;
+        self.ask_model(model, system, tools, messages).await
+    }
+
+    async fn ask_model(
+        &self,
+        model: Model,
+        system: &str,
+        tools: &[ToolDefinition],
+        messages: &[Message],
+    ) -> Result<Reply, AskError> {
         // Searching the web would tell others what is in the request.
-        let model = Model { web_search: false, effort, ..model };
+        let model = Model { web_search: false, ..model };
         let request = Request {
             system,
             tools,

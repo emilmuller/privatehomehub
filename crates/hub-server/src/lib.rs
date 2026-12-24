@@ -37,6 +37,7 @@ use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_internet::Internet;
 use hub_live::Live;
+use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_papers::{Papers, Reader};
 use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
@@ -90,6 +91,7 @@ pub struct Hub {
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    mail_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
@@ -228,12 +230,14 @@ impl Hub {
         )?;
 
         let internet = Internet::new(!config.allow_local_web)?;
+        // Only one, because somebody may be signing in to one of them.
+        let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),
             internet.clone(),
             calendar_providers,
-            Accounts::new(safe.clone(), internet, config.sign_in_service.clone()),
+            outside_accounts.clone(),
             live.clone(),
         );
 
@@ -244,6 +248,18 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let mail = Mail::new(hub_mail::Setup {
+            databases: databases.accounts.clone(),
+            accounts: outside_accounts,
+            internet,
+            home: databases.home.clone(),
+            files: files.clone(),
+            papers: papers.clone(),
+            live: live.clone(),
+            sorter: mail_sorter(agents.clone()),
+            writer: letter_reader(agents.clone()),
+            pretend: config.mail_service.clone(),
+        })?;
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
@@ -272,6 +288,7 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            mail: mail.clone(),
             sources: sources.clone(),
             homes: homes.clone(),
             away: away.clone(),
@@ -330,6 +347,7 @@ impl Hub {
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
             paper_work: tokio::spawn(papers.work(readers)),
+            mail_work: tokio::spawn(mail.work()),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             homes,
@@ -372,6 +390,7 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.mail_work.abort();
         self.source_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
@@ -390,6 +409,19 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
         let agents = agents.clone();
         Box::pin(async move {
             match agents.ask(Effort::Low, system, tools, messages).await {
+                Err(AskError::Ai(error)) => Err(error.into()),
+                other => Ok(other?),
+            }
+        })
+    })
+}
+
+/// Sorting mail is a small job that comes up many times a day, so the small model does it.
+fn mail_sorter(agents: Agents) -> Box<hub_mail::Ask> {
+    Box::new(move |system, tools, messages| {
+        let agents = agents.clone();
+        Box::pin(async move {
+            match agents.ask_small(system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }

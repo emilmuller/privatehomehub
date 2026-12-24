@@ -94,6 +94,7 @@ impl World {
             allow_local_web: true,
             weather_service: None,
             sign_in_service: None,
+            mail_service: None,
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
         })

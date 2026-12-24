@@ -1,0 +1,254 @@
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, FromRef, Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post, put},
+};
+use hub_protocol::{
+    Destination, File,
+    accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
+    mail::{
+        ChangeThreads, Counts, Draft, DraftContent, FindThreads, FoundService, LARGEST_MAIL, MailPage, Mailbox,
+        MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
+    },
+    papers::Paper,
+};
+use hub_web::{ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{Mail, MailError, Reader};
+
+/// Every request opens only the mail of whoever makes it.
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Mail: FromRef<S>,
+{
+    Router::new()
+        .route("/mail/services", get(services))
+        .route("/mail/services/find", post(find_service))
+        .route("/mail/accounts/begin", post(begin_sign_in))
+        .route("/mail/accounts/finish", post(finish_sign_in))
+        .route("/mail/mailboxes", get(mailboxes).post(add_mailbox))
+        .route("/mail/mailboxes/{id}", put(change_mailbox).delete(remove_mailbox))
+        .route("/mail/look", post(look_now))
+        .route("/mail/counts", get(counts))
+        .route("/mail/threads/find", post(find))
+        .route("/mail/threads/change", post(change))
+        .route("/mail/threads/{id}", get(thread))
+        .route("/mail/threads/{id}/unsubscribe", post(unsubscribe))
+        .route("/mail/threads/{id}/remember", post(remember))
+        .route("/mail/mails/{id}/page", get(page))
+        .route("/mail/mails/{id}/files/{index}", get(file))
+        .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
+        .route("/mail/people", get(people))
+        .route("/mail/drafts", get(drafts).post(begin_draft))
+        .route("/mail/drafts/{id}", get(draft).put(change_draft).delete(remove_draft))
+        .route("/mail/drafts/{id}/write", post(write))
+        .route("/mail/drafts/{id}/send", post(send))
+        .route("/mail/drafts/{id}/stop", post(stop_sending))
+        .route("/mail/drafts/{id}/files/hub/{file}", post(attach_from_hub))
+        .route("/mail/drafts/{id}/files/{index}", delete(detach))
+        .route(
+            "/mail/drafts/{id}/files",
+            post(attach).layer(DefaultBodyLimit::max(LARGEST_MAIL as usize)),
+        )
+}
+
+impl From<MailError> for ApiError {
+    fn from(error: MailError) -> Self {
+        match error {
+            MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound) => Self::not_found(),
+            MailError::Invalid(why) | MailError::Service(why) => Self::bad_request(why),
+            MailError::Accounts(hub_accounts::Error::SignIn(why) | hub_accounts::Error::Later(why)) => {
+                Self::bad_request(why)
+            }
+            MailError::Accounts(error) => Self::internal(error),
+            MailError::Files(error) => error.into(),
+            MailError::Papers(error) => error.into(),
+            MailError::Home(error) => error.into(),
+            MailError::Database(error) => error.into(),
+        }
+    }
+}
+
+type Reply<T> = Result<Json<T>, ApiError>;
+type Done = Result<StatusCode, ApiError>;
+
+fn reader(me: &SignedIn) -> Reader {
+    Reader { user: me.user_id, person: me.person_id }
+}
+
+async fn services(State(mail): State<Mail>, _: SignedIn) -> Json<Vec<Service>> {
+    Json(mail.services())
+}
+
+async fn find_service(State(mail): State<Mail>, _: SignedIn, Body(email): Body<String>) -> Reply<FoundService> {
+    Ok(Json(mail.find_service(&email).await?))
+}
+
+async fn begin_sign_in(State(mail): State<Mail>, me: SignedIn, Body(wanted): Body<BeginSignIn>) -> Reply<SignInPage> {
+    Ok(Json(mail.begin_sign_in(reader(&me), &wanted)?))
+}
+
+async fn finish_sign_in(State(mail): State<Mail>, me: SignedIn, Body(finish): Body<FinishSignIn>) -> Reply<Mailbox> {
+    Ok(Json(mail.finish_sign_in(reader(&me), &finish).await?))
+}
+
+async fn mailboxes(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Mailbox>> {
+    Ok(Json(mail.mailboxes(reader(&me)).await?))
+}
+
+async fn add_mailbox(State(mail): State<Mail>, me: SignedIn, Body(new): Body<NewMailbox>) -> Reply<Mailbox> {
+    Ok(Json(mail.add_mailbox(reader(&me), new).await?))
+}
+
+async fn change_mailbox(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(details): Body<MailboxDetails>,
+) -> Reply<Mailbox> {
+    Ok(Json(mail.change_mailbox(reader(&me), id, &details).await?))
+}
+
+async fn remove_mailbox(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
+    mail.remove_mailbox(reader(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn look_now(State(mail): State<Mail>, me: SignedIn) -> Done {
+    mail.look_now(reader(&me))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn counts(State(mail): State<Mail>, me: SignedIn) -> Reply<Counts> {
+    Ok(Json(mail.counts(reader(&me)).await?))
+}
+
+async fn find(State(mail): State<Mail>, me: SignedIn, Body(find): Body<FindThreads>) -> Reply<Threads> {
+    Ok(Json(mail.find(reader(&me), &find).await?))
+}
+
+async fn change(State(mail): State<Mail>, me: SignedIn, Body(change): Body<ChangeThreads>) -> Done {
+    mail.change(reader(&me), &change).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn thread(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Thread> {
+    Ok(Json(mail.thread(reader(&me), id).await?))
+}
+
+async fn unsubscribe(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
+    mail.unsubscribe(reader(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remember(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {
+    Ok(Json(mail.remember(reader(&me), id).await?))
+}
+
+async fn page(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<MailPage> {
+    let html = mail.page(reader(&me), id).await?;
+    Ok(Json(MailPage { html: hub_protocol::Bytes(html.into_bytes()) }))
+}
+
+async fn file(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, index)): Path<(Uuid, u32)>,
+) -> Result<Response, ApiError> {
+    let (_, content) = mail.file(reader(&me), id, index).await?;
+    // Never as what the sender says it is, so that nothing shows it as a page of the hub.
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], content).into_response())
+}
+
+async fn keep_file(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, index)): Path<(Uuid, u32)>,
+    Body(to): Body<Destination>,
+) -> Reply<File> {
+    Ok(Json(mail.keep_file(reader(&me), id, index, to).await?))
+}
+
+#[derive(Deserialize)]
+struct Beginning {
+    beginning: String,
+}
+
+async fn people(State(mail): State<Mail>, me: SignedIn, Query(query): Query<Beginning>) -> Reply<Vec<Party>> {
+    Ok(Json(mail.people(reader(&me), &query.beginning).await?))
+}
+
+async fn drafts(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Draft>> {
+    Ok(Json(mail.drafts(reader(&me)).await?))
+}
+
+async fn draft(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {
+    Ok(Json(mail.draft(reader(&me), id).await?))
+}
+
+async fn begin_draft(State(mail): State<Mail>, me: SignedIn, Body(new): Body<NewDraft>) -> Reply<Draft> {
+    Ok(Json(mail.begin_draft(reader(&me), new).await?))
+}
+
+async fn change_draft(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(content): Body<DraftContent>,
+) -> Reply<Draft> {
+    Ok(Json(mail.change_draft(reader(&me), id, content).await?))
+}
+
+async fn remove_draft(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
+    mail.remove_draft(reader(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn write(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>, Body(wish): Body<Wish>) -> Reply<Draft> {
+    Ok(Json(mail.write(reader(&me), id, &wish).await?))
+}
+
+async fn send(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {
+    Ok(Json(mail.send(reader(&me), id).await?))
+}
+
+async fn stop_sending(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {
+    Ok(Json(mail.stop_sending(reader(&me), id).await?))
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+async fn attach(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(named): Query<Named>,
+    headers: HeaderMap,
+    content: Bytes,
+) -> Reply<Draft> {
+    let mime = headers.get(header::CONTENT_TYPE).and_then(|mime| mime.to_str().ok());
+    let mime = mime.unwrap_or("application/octet-stream");
+    Ok(Json(mail.attach(reader(&me), id, &named.name, mime, &content).await?))
+}
+
+async fn attach_from_hub(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, file)): Path<(Uuid, Uuid)>,
+) -> Reply<Draft> {
+    Ok(Json(mail.attach_from_hub(reader(&me), id, file).await?))
+}
+
+async fn detach(State(mail): State<Mail>, me: SignedIn, Path((id, index)): Path<(Uuid, u32)>) -> Reply<Draft> {
+    Ok(Json(mail.detach(reader(&me), id, index).await?))
+}

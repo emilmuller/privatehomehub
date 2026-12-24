@@ -2,7 +2,7 @@
 
 use hub_protocol::accounts::{Service, Setup, SignIn};
 
-use crate::web::Web;
+use crate::{Part, web::{Scopes, Web}};
 
 /// A service the hub has never heard of. The person says where it is, or their email address does.
 pub const OTHER: &str = "other";
@@ -16,8 +16,19 @@ struct Known {
     calendars: Option<&'static str>,
     about: &'static str,
     link: &'static str,
+    /// Where mail is, for whoever takes it from there and brings it there.
+    mail: Mail,
     /// For the ones that want people to sign in on a page of their own.
     web: Option<Web>,
+}
+
+/// How a service lets other programs work with mail.
+struct Mail {
+    imap: &'static str,
+    /// With the port, because some want 465 and others 587.
+    smtp: &'static str,
+    /// How to get a password that works for this. `None` if none does.
+    password: Option<(&'static str, &'static str)>,
 }
 
 /// Google, Microsoft and Apple have many people who do not use an address from there. They choose by name.
@@ -30,6 +41,15 @@ const KNOWN: &[Known] = &[
         about: "Apple wants a password made just for this. On your Apple Account page, open Sign-In and Security, then \
                 App-Specific Passwords, and make one for your hub.",
         link: "https://account.apple.com/",
+        mail: Mail {
+            imap: "imap.mail.me.com",
+            smtp: "smtp.mail.me.com:587",
+            password: Some((
+                "Apple wants a password made just for this. On your Apple Account page, open Sign-In and Security, then \
+                 App-Specific Passwords, and make one for your hub.",
+                "https://account.apple.com/",
+            )),
+        },
         web: None,
     },
     Known {
@@ -40,13 +60,26 @@ const KNOWN: &[Known] = &[
         about: "In Google Calendar, open the settings of your calendar and copy the secret address in iCal format. \
                 Whoever has it can read the calendar, so give it to nobody else.",
         link: "https://calendar.google.com/calendar/r/settings",
+        mail: Mail {
+            imap: "imap.gmail.com",
+            smtp: "smtp.gmail.com:465",
+            password: Some((
+                "Google wants a password made just for this, which takes a minute. It has 16 letters, and you get it on the \
+                 page below. If the page says that this is not possible, turn on 2-Step Verification first.",
+                "https://myaccount.google.com/apppasswords",
+            )),
+        },
         web: Some(Web {
             authorize: "https://accounts.google.com/o/oauth2/v2/auth",
             token: "https://oauth2.googleapis.com/token",
             revoke: Some("https://oauth2.googleapis.com/revoke"),
             this_device: "127.0.0.1",
             who: "openid email",
-            calendars: "https://www.googleapis.com/auth/calendar",
+            calendars: Some(Scopes {
+                wanted: "https://www.googleapis.com/auth/calendar",
+                needed: "https://www.googleapis.com/auth/calendar",
+            }),
+            mail: Scopes { wanted: "https://mail.google.com/", needed: "https://mail.google.com/" },
             place: "https://apidata.googleusercontent.com/caldav/v2/{email}/user",
             notice: "Google may say that it has not checked this app. That is your own hub, so choose Advanced and go on.",
             about: "Google only lets programs in that it knows, so your hub needs a name there. It costs nothing.",
@@ -66,7 +99,33 @@ const KNOWN: &[Known] = &[
         about: "In Outlook, open the calendar settings, then Shared calendars. Publish your calendar and copy the ICS \
                 link. Whoever has it can read the calendar, so give it to nobody else.",
         link: "https://outlook.live.com/calendar/0/options/calendar/SharedCalendars",
-        web: None,
+        mail: Mail {
+            imap: "outlook.office365.com",
+            smtp: "smtp-mail.outlook.com:587",
+            password: None,
+        },
+        web: Some(Web {
+            authorize: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            token: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            revoke: None,
+            this_device: "localhost",
+            who: "openid email profile offline_access",
+            calendars: None,
+            mail: Scopes {
+                wanted: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
+                needed: "https://outlook.office.com/IMAP.AccessAsUser.All",
+            },
+            place: "",
+            notice: "Microsoft asks whether this app may read and send your mail. That app is your own hub.",
+            about: "Microsoft only lets programs in that it knows, so your hub needs a name there. It costs nothing.",
+            steps: &[
+                "Open App registrations in Microsoft Entra and make a new one, for personal accounts as well.",
+                "Under Authentication, add the platform Mobile and desktop applications with the address \
+                 http://localhost, and allow public client flows.",
+                "Copy the Application (client) ID here. It needs no secret.",
+            ],
+            link: "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+        }),
     },
     Known {
         id: "fastmail",
@@ -76,6 +135,15 @@ const KNOWN: &[Known] = &[
         about: "Fastmail wants a password made just for this. In its settings, open Privacy & Security, then App \
                 passwords, and make one for your hub.",
         link: "https://app.fastmail.com/settings/security",
+        mail: Mail {
+            imap: "imap.fastmail.com",
+            smtp: "smtp.fastmail.com:465",
+            password: Some((
+                "Fastmail wants a password made just for this. In its settings, open Privacy & Security, then App \
+                 passwords, and make one for your hub.",
+                "https://app.fastmail.com/settings/security",
+            )),
+        },
         web: None,
     },
     Known {
@@ -85,6 +153,14 @@ const KNOWN: &[Known] = &[
         calendars: Some("https://caldav.calendar.yahoo.com/"),
         about: "Yahoo wants a password made just for this. On your account page, open Security, then App passwords.",
         link: "https://login.yahoo.com/account/security",
+        mail: Mail {
+            imap: "imap.mail.yahoo.com",
+            smtp: "smtp.mail.yahoo.com:465",
+            password: Some((
+                "Yahoo wants a password made just for this. On your account page, open Security, then App passwords.",
+                "https://login.yahoo.com/account/security",
+            )),
+        },
         web: None,
     },
     Known {
@@ -94,25 +170,44 @@ const KNOWN: &[Known] = &[
         calendars: Some("https://calendar.zoho.com/"),
         about: "If you sign in to Zoho in two steps, make an application-specific password for your hub first.",
         link: "https://accounts.zoho.com/home#security/app_password",
+        mail: Mail {
+            imap: "imap.zoho.com",
+            smtp: "smtp.zoho.com:465",
+            password: Some((
+                "Turn on IMAP in the settings of Zoho Mail. If you sign in to Zoho in two steps, also make an \
+                 application-specific password for your hub.",
+                "https://accounts.zoho.com/home#security/app_password",
+            )),
+        },
         web: None,
     },
 ];
 
-fn service(known: &Known, registered: &[String]) -> Service {
-    let (about, link) = (known.about.to_owned(), Some(known.link.to_owned()));
+fn service(known: &Known, part: Part, registered: &[String]) -> Service {
     let is_registered = registered.iter().any(|id| id == known.id);
-    let sign_in = match (known.calendars, &known.web) {
-        (_, Some(web)) if is_registered => SignIn::Page { about: Some(web.notice.into()) },
-        (Some(_), _) => SignIn::Password { about: Some(about), link },
-        (None, _) => SignIn::OnlyLink { about, link },
-    };
-    let setup = known.web.as_ref().map(|web| Setup {
+    let setup = known.web.as_ref().filter(|web| web.scopes(part).is_some()).map(|web| Setup {
         about: web.about.into(),
         steps: web.steps.iter().map(|step| (*step).into()).collect(),
         link: web.link.into(),
         is_done: is_registered,
     });
+    let sign_in = match (part, &known.web) {
+        (_, Some(web)) if is_registered && setup.is_some() => SignIn::Page { about: Some(web.notice.into()) },
+        (Part::Calendars, _) => calendar_sign_in(known),
+        (Part::Mail, _) => match known.mail.password {
+            Some((about, link)) => SignIn::Password { about: Some(about.into()), link: Some(link.into()) },
+            None => SignIn::Page { about: known.web.as_ref().map(|web| web.about.into()) },
+        },
+    };
     Service { id: known.id.into(), name: known.name.into(), sign_in, setup }
+}
+
+fn calendar_sign_in(known: &Known) -> SignIn {
+    let (about, link) = (known.about.to_owned(), Some(known.link.to_owned()));
+    match known.calendars {
+        Some(_) => SignIn::Password { about: Some(about), link },
+        None => SignIn::OnlyLink { about, link },
+    }
 }
 
 fn other() -> Service {
@@ -128,8 +223,8 @@ fn other() -> Service {
 }
 
 /// All of them, the best known first and whatever else there is last. `registered` are the ones that know this hub.
-pub fn all(registered: &[String]) -> Vec<Service> {
-    KNOWN.iter().map(|known| service(known, registered)).chain([other()]).collect()
+pub fn all(part: Part, registered: &[String]) -> Vec<Service> {
+    KNOWN.iter().map(|known| service(known, part, registered)).chain([other()]).collect()
 }
 
 pub fn web(id: &str) -> Option<&'static Web> {
@@ -143,7 +238,7 @@ fn domain(email: &str) -> Option<String> {
 }
 
 /// Where an email address belongs. `None` if it is not one.
-pub fn of(email: &str, registered: &[String]) -> Option<Service> {
+pub fn of(email: &str, part: Part, registered: &[String]) -> Option<Service> {
     let domain = domain(email)?;
     // Some have an address for each country, such as `yahoo.co.uk`.
     let matches = |known: &&Known| {
@@ -151,7 +246,12 @@ pub fn of(email: &str, registered: &[String]) -> Option<Service> {
             || (["yahoo", "hotmail", "live", "outlook"].iter().any(|name| domain.starts_with(&format!("{name}.")))
                 && known.domains.iter().any(|one| one.split('.').next() == domain.split('.').next()))
     };
-    Some(KNOWN.iter().find(matches).map_or_else(other, |known| service(known, registered)))
+    Some(KNOWN.iter().find(matches).map_or_else(other, |known| service(known, part, registered)))
+}
+
+/// The servers for the mail of a known service: the one that has it and the one that sends it.
+pub fn servers_for_mail(service: &str) -> Option<(&'static str, &'static str)> {
+    KNOWN.iter().find(|known| known.id == service).map(|known| (known.mail.imap, known.mail.smtp))
 }
 
 /// Where to look for the calendars of an account, the most likely place first.
@@ -179,8 +279,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mail_and_calendars_have_ways_of_their_own() {
+        let way = |part, registered: &[String]| of("me@gmail.com", part, registered).unwrap().sign_in;
+        assert!(matches!(way(Part::Calendars, &[]), SignIn::OnlyLink { .. }));
+        assert!(matches!(way(Part::Mail, &[]), SignIn::Password { .. }));
+        assert!(matches!(way(Part::Mail, &["google".into()]), SignIn::Page { .. }));
+        // Microsoft has no calendars that the hub could change.
+        let outlook = of("me@outlook.com", Part::Calendars, &["microsoft".into()]).unwrap();
+        assert!(matches!(outlook.sign_in, SignIn::OnlyLink { .. }) && outlook.setup.is_none());
+    }
+
+    #[test]
     fn an_email_address_says_where_the_calendars_are() {
-        let id = |email| of(email, &[]).map(|service| service.id);
+        let id = |email| of(email, Part::Calendars, &[]).map(|service| service.id);
         assert_eq!(id("mum@icloud.com").as_deref(), Some("icloud"));
         assert_eq!(id("Dad@Yahoo.co.uk").as_deref(), Some("yahoo"));
         assert_eq!(id("me@mailbox.org").as_deref(), Some(OTHER));

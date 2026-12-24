@@ -1,0 +1,314 @@
+//! Mailboxes at a mail service that is only made up.
+
+mod common;
+
+use std::time::Duration;
+
+use common::{TestHub, family, owner, refusal};
+use futures::future::BoxFuture;
+use hub_client::{
+    Error, Session,
+    protocol::{ProblemCode, Space, Destination, accounts::NewAccount, mail::*},
+};
+use hub_pretend_mail::{PretendMail, Skills};
+use jiff::{Timestamp, ToSpan};
+
+const EMIL: &str = "emil@post.example";
+const ANNA: &str = "anna@post.example";
+
+fn letter(from: &str, subject: &str, id: &str, more: &str, text: &str) -> String {
+    format!(
+        "From: {from}\nTo: {EMIL}\nSubject: {subject}\nMessage-ID: <{id}@friends.example>\nDate: {}\n{more}\
+         Content-Type: text/plain; charset=utf-8\n\n{text}\n",
+        Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000")
+    )
+}
+
+async fn hub(skills: Skills) -> (PretendMail, TestHub) {
+    let service = PretendMail::start(skills).await.unwrap();
+    service.add_mailbox(EMIL, "abcd efgh");
+    let address = service.address().to_owned();
+    let hub = TestHub::start_with(|config| config.mail_service = Some(address)).await;
+    (service, hub)
+}
+
+fn mailbox(email: &str, password: &str) -> NewMailbox {
+    let account = NewAccount { service: "other".into(), address: None, username: email.into(), password: password.into() };
+    NewMailbox { account, sends: None }
+}
+
+async fn within<T>(what: &str, mut look: impl FnMut() -> BoxFuture<'static, Option<T>>) -> T {
+    for _ in 0..200 {
+        if let Some(found) = look().await {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what} did not happen");
+}
+
+/// Waits until the conversations at a place are like this.
+async fn threads(session: &Session, place: Place, fits: fn(&[ThreadLine]) -> bool) -> Vec<ThreadLine> {
+    let session = session.clone();
+    within("what should be in the list", move || {
+        let session = session.clone();
+        Box::pin(async move {
+            let find = FindThreads { place, ..Default::default() };
+            let found = session.mail_threads(&find).await.unwrap().threads;
+            fits(&found).then_some(found)
+        })
+    })
+    .await
+}
+
+const INBOX: Place = Place::Inbox(None);
+
+#[tokio::test]
+async fn mail_arrives_and_what_somebody_does_with_it_reaches_the_service() {
+    for skills in [Skills::ALL, Skills::NONE] {
+        let (service, hub) = hub(skills).await;
+        let emil = owner(&hub).await;
+        service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", "", "Friday at six?"));
+        let wrong = emil.add_mailbox(&mailbox(EMIL, "wrong")).await.unwrap_err();
+        assert_eq!(refusal(wrong), ProblemCode::BadRequest);
+        assert!(emil.mailboxes().await.unwrap().is_empty());
+        let added = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+        assert_eq!((added.address.as_str(), added.details.name.as_str()), (EMIL, "Emil Müller"));
+
+        let found = threads(&emil, INBOX, |found| found.len() == 1).await;
+        assert_eq!((found[0].subject.as_str(), found[0].beginning.as_str()), ("Dinner", "Friday at six?"));
+        assert!(found[0].unread && found[0].kind == Kind::ForYou);
+        assert_eq!(emil.mail_counts().await.unwrap().for_you, 1);
+
+        // Another one of the same conversation, while the hub listens.
+        let answers = "References: <one@friends.example>\n";
+        service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Re: Dinner", "two", answers, "Or seven?"));
+        if !skills.idle {
+            emil.look_for_mail().await.unwrap();
+        }
+        let found = threads(&emil, INBOX, |found| found.len() == 1 && found[0].mails == 2).await;
+        let id = found[0].id;
+        let whole = emil.mail_thread(id).await.unwrap();
+        assert_eq!(whole.mails.iter().map(|mail| mail.text.as_str()).collect::<Vec<_>>(), ["Friday at six?", "Or seven?"]);
+
+        // Reading, flagging and archiving count here at once and there a moment later.
+        emil.change_mail(vec![id], Change::Read(true)).await.unwrap();
+        emil.change_mail(vec![id], Change::Flag(true)).await.unwrap();
+        emil.change_mail(vec![id], Change::Move(FolderRole::Archive)).await.unwrap();
+        assert!(threads(&emil, INBOX, |_| true).await.is_empty());
+        let archived = threads(&emil, Place::Archive, |_| true).await;
+        assert!(!archived[0].unread && archived[0].flagged);
+        let there = service.clone();
+        within("moving it there", move || {
+            let archive = there.letters(EMIL, "Archive");
+            let is_done = archive.len() == 2
+                && archive.iter().all(|letter| letter.is("\\Seen"))
+                && archive.iter().filter(|letter| letter.is("\\Flagged")).count() == 1;
+            // One that does not know better only marks what is to go.
+            let is_gone = there.letters(EMIL, "INBOX").iter().all(|letter| letter.is("\\Deleted"));
+            Box::pin(async move { (is_done && is_gone).then_some(()) })
+        })
+        .await;
+
+        // And back, before the hub can have learned the new numbers.
+        emil.change_mail(vec![id], Change::Move(FolderRole::Inbox)).await.unwrap();
+        assert_eq!(threads(&emil, INBOX, |_| true).await.len(), 1);
+        let there = service.clone();
+        within("moving it back", move || {
+            let is_back = there.letters(EMIL, "INBOX").iter().filter(|letter| !letter.is("\\Deleted")).count() == 2;
+            Box::pin(async move { is_back.then_some(()) })
+        })
+        .await;
+        hub.running.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn what_happens_in_another_program_shows_up() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    let old = Timestamp::now() - 900.hours();
+    for number in 0..130 {
+        let id = format!("many-{number}");
+        service.put(EMIL, "INBOX", &letter("Bo <bo@friends.example>", &id, &id, "", "Hello"), &["\\Seen"], old);
+    }
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let all = {
+        let session = emil.clone();
+        within("fetching all", move || {
+            let emil = session.clone();
+            Box::pin(async move {
+                let mailbox = emil.mailboxes().await.unwrap().remove(0);
+                (mailbox.state == MailboxState::Current).then_some(())
+            })
+        })
+        .await;
+        emil.mail_threads(&FindThreads { place: INBOX, ..Default::default() }).await.unwrap()
+    };
+    assert!(all.has_more);
+    let after = all.threads.last().map(|last| Last { at: last.at, id: last.id });
+    let next = emil.mail_threads(&FindThreads { place: INBOX, after, ..Default::default() }).await.unwrap();
+    assert!(!next.threads.is_empty() && !next.threads.iter().any(|one| all.threads.iter().any(|known| known.id == one.id)));
+
+    let search = FindThreads { words: "many-7 bo".into(), ..Default::default() };
+    assert_eq!(emil.mail_threads(&search).await.unwrap().threads.len(), 1 + 10);
+
+    let uid = service.put(EMIL, "INBOX", &letter("Bo <bo@friends.example>", "New", "new", "", "Hi"), &[], Timestamp::now()).unwrap();
+    threads(&emil, INBOX, |found| found[0].subject == "New" && found[0].unread).await;
+    service.flag(EMIL, "INBOX", uid, "\\Seen", true);
+    threads(&emil, INBOX, |found| !found[0].unread).await;
+    service.remove(EMIL, "INBOX", uid);
+    threads(&emil, Place::Everywhere, |found| found[0].subject != "New").await;
+
+    // A new password there locks the hub out, until somebody says what it is.
+    service.set_password(EMIL, "new");
+    let hub = hub.restart().await;
+    let is_locked_out = emil.clone();
+    within("noticing the password", move || {
+        let emil = is_locked_out.clone();
+        Box::pin(async move {
+            let state = emil.mailboxes().await.ok()?.remove(0).state;
+            matches!(state, MailboxState::SignIn { .. }).then_some(())
+        })
+    })
+    .await;
+    let again = emil.add_mailbox(&mailbox(EMIL, "new")).await.unwrap();
+    assert_eq!(emil.mailboxes().await.unwrap().len(), 1);
+    emil.remove_mailbox(again.id).await.unwrap();
+    assert!(emil.mailboxes().await.unwrap().is_empty());
+    assert!(emil.mail_threads(&FindThreads::default()).await.unwrap().threads.is_empty());
+    assert_eq!(service.letters(EMIL, "INBOX").len(), 130);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn answers_go_out_after_a_moment_and_can_be_stopped() {
+    let (service, hub) = hub(Skills::ALL).await;
+    service.add_mailbox("kari@friends.example", "x");
+    let emil = owner(&hub).await;
+    let more = "Cc: Bo <bo@friends.example>\n";
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "one", more, "Friday at six?"));
+    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let details = MailboxDetails { signature: "Emil\nOslo".into(), ..mailbox.details };
+    emil.change_mailbox(mailbox.id, &details).await.unwrap();
+    let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
+    let mail = emil.mail_thread(id).await.unwrap().mails.remove(0).id;
+
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::AnswerAll(mail)) }).await.unwrap();
+    let mut content = draft.content.clone();
+    assert_eq!((content.subject.as_str(), content.to[0].address.as_str()), ("Re: Dinner", "kari@friends.example"));
+    assert_eq!((content.cc.len(), content.cc[0].address.as_str()), (1, "bo@friends.example"));
+    assert_eq!(draft.thread, Some(id));
+    content.text = "Gladly!\n\nShould we bring <something>?".into();
+    content.bcc = vec![Party { name: String::new(), address: "rose@friends.example".into() }];
+    emil.change_mail_draft(draft.id, &content).await.unwrap();
+    emil.attach_to_mail(draft.id, "way.txt", "text/plain", b"left, then right".to_vec()).await.unwrap();
+
+    let waiting = emil.send_mail(draft.id).await.unwrap();
+    assert!(matches!(waiting.state, DraftState::Waiting { .. }));
+    assert!(emil.change_mail_draft(draft.id, &content).await.is_err());
+    assert_eq!(emil.stop_mail(draft.id).await.unwrap().state, DraftState::Writing);
+    assert!(service.sent().is_empty());
+    emil.send_mail(draft.id).await.unwrap();
+    let there = service.clone();
+    within("sending", move || {
+        let sent = there.sent();
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            (!sent.is_empty()).then_some(())
+        })
+    })
+    .await;
+
+    let sent = service.sent().remove(0);
+    let raw = String::from_utf8(sent.raw).unwrap();
+    assert_eq!(sent.to, ["kari@friends.example", "bo@friends.example", "rose@friends.example"]);
+    assert!(!raw.contains("rose@") && raw.contains("In-Reply-To: <one@friends.example>"), "{raw}");
+    assert!(raw.contains("> Friday at six?") && raw.contains("way.txt") && raw.contains("Oslo"), "{raw}");
+
+    let whole = {
+        let emil = emil.clone();
+        within("showing what was sent", move || {
+            let emil = emil.clone();
+            Box::pin(async move {
+                let whole = emil.mail_thread(id).await.unwrap();
+                (whole.mails.len() == 2).then_some(whole)
+            })
+        })
+        .await
+    };
+    assert!(whole.mails[1].is_mine && whole.mails[1].text.starts_with("Gladly!"));
+    assert!(emil.mail_drafts().await.unwrap().is_empty());
+    let there = service.clone();
+    within("keeping it among the sent ones", move || {
+        let is_there = there.letters(EMIL, "Sent").len() == 1;
+        Box::pin(async move { is_there.then_some(()) })
+    })
+    .await;
+    assert_eq!(emil.mail_people("kar").await.unwrap()[0].address, "kari@friends.example");
+    // Its files come from the service again.
+    assert_eq!(emil.mail_file(whole.mails[1].id, whole.mails[1].files[0].index).await.unwrap(), b"left, then right");
+    let to = Destination { space: Space::Private, parent: None };
+    assert_eq!(emil.keep_mail_file(whole.mails[1].id, 0, &to).await.unwrap().name, "way.txt");
+
+    // What the service refuses waits for the person.
+    service.refuse_to_send(Some("SmtpClientAuthentication is disabled for the Mailbox"));
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::PassOn(mail)) }).await.unwrap();
+    assert!(refusal(emil.send_mail(draft.id).await.unwrap_err()) == ProblemCode::BadRequest);
+    let content = DraftContent { to: whole.mails[0].cc.clone(), ..draft.content };
+    emil.change_mail_draft(draft.id, &content).await.unwrap();
+    emil.send_mail(draft.id).await.unwrap();
+    let reason = {
+        let emil = emil.clone();
+        within("failing", move || {
+            let emil = emil.clone();
+            Box::pin(async move {
+                match emil.mail_draft(draft.id).await.unwrap().state {
+                    DraftState::Failed { reason } => Some(reason),
+                    _ => None,
+                }
+            })
+        })
+        .await
+    };
+    assert!(reason.contains("Outlook does not let"), "{reason}");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn nobody_else_at_home_gets_to_it() {
+    let (service, hub) = hub(Skills::ALL).await;
+    service.add_mailbox(ANNA, "hers");
+    let (emil, anna) = family(&hub).await;
+    service.deliver(EMIL, &letter("Doctor <post@doctor.example>", "Your results", "secret", "", "All is well"));
+    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    anna.add_mailbox(&self::mailbox(ANNA, "hers")).await.unwrap();
+    let id = threads(&emil, INBOX, |found| found.len() == 1).await[0].id;
+    let mail = emil.mail_thread(id).await.unwrap().mails.remove(0).id;
+    emil.mail_page(mail).await.unwrap_err();
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::Answer(mail)) }).await.unwrap();
+
+    let not_found = |error: Error| refusal(error) == ProblemCode::NotFound;
+    assert_eq!(anna.mailboxes().await.unwrap().len(), 1);
+    assert!(anna.mail_threads(&FindThreads::default()).await.unwrap().threads.is_empty());
+    let there = FindThreads { mailbox: Some(mailbox.id), ..Default::default() };
+    assert!(anna.mail_threads(&there).await.unwrap().threads.is_empty());
+    assert!(anna.mail_people("doctor").await.unwrap().is_empty());
+    assert!(anna.mail_drafts().await.unwrap().is_empty());
+    assert!(not_found(anna.mail_thread(id).await.unwrap_err()));
+    assert!(not_found(anna.mail_file(mail, 0).await.unwrap_err()));
+    assert!(not_found(anna.mail_page(mail).await.unwrap_err()));
+    assert!(not_found(anna.mail_draft(draft.id).await.unwrap_err()));
+    assert!(not_found(anna.send_mail(draft.id).await.unwrap_err()));
+    assert!(not_found(anna.remember_mail(id).await.unwrap_err()));
+    assert!(not_found(anna.remove_mailbox(mailbox.id).await.unwrap_err()));
+    let from_his = NewDraft { mailbox: Some(mailbox.id), begins: None };
+    assert!(not_found(anna.begin_mail(&from_his).await.unwrap_err()));
+    let answers_his = NewDraft { mailbox: None, begins: Some(Begins::Answer(mail)) };
+    assert!(not_found(anna.begin_mail(&answers_his).await.unwrap_err()));
+    // Not an error, but nothing happens either.
+    anna.change_mail(vec![id], Change::Move(FolderRole::Trash)).await.unwrap();
+    assert_eq!(emil.mail_thread(id).await.unwrap().mails.len(), 1);
+    assert_eq!(service.letters(EMIL, "INBOX").len(), 1);
+    hub.running.stop().await.unwrap();
+}

@@ -7,7 +7,7 @@ use gpui_kit::{
     Window, div, linear_color_stop, linear_gradient, px, rgb, white,
 };
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::PageSignIn;
+use hub_client::{PageSignIn, SignInFor};
 use hub_client::protocol::{
     Role,
     accounts::{NewAccount, Registration, Service, SignIn},
@@ -275,7 +275,7 @@ impl Elsewhere {
         let (session, id) = (Account::session(cx), service.id.clone());
         let begin = {
             let session = session.clone();
-            async move { PageSignIn::begin(&session, &id, username).await }
+            async move { PageSignIn::begin(&session, SignInFor::Calendars, &id, username).await }
         };
         let done = move |this: &mut Self, page: PageSignIn, window: &mut Window, cx: &mut Context<Self>| {
             cx.open_url(page.address());
