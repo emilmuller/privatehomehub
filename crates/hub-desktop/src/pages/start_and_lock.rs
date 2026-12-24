@@ -4,11 +4,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Section, failure, online};
 use hub_client::protocol::{Role, StartByItself};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Segmented, Tone, on_off, page, row, smooth};
+use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, Notice, Picked, Tone, on_off, page, row, smooth};
 
+use super::PASSKEYS;
 use crate::{
     code::ChooseCode,
-    drives,
+    desk, drives, passkeys,
     remember::{self, LocksAfter, WayIn},
     start_by_itself,
 };
@@ -27,7 +28,11 @@ struct StartAndLock {
     locks_after: LocksAfter,
     /// Asks for a new code.
     choose: Option<Entity<ChooseCode>>,
+    /// The system asks for a new passkey.
+    is_asked: bool,
 }
+
+const WRONG_PIN: &str = "After five wrong attempts, you'll need your password.";
 
 const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "the computer" };
 
@@ -50,6 +55,7 @@ impl StartAndLock {
             way_in: known.as_ref().map(|known| known.way_in).unwrap_or_default(),
             locks_after: known.map(|known| known.locks_after).unwrap_or_default(),
             choose: None,
+            is_asked: false,
         }
     }
 
@@ -111,14 +117,47 @@ impl StartAndLock {
         Card::new().flush().child(line).children(hub)
     }
     fn pick_way_in(&mut self, way_in: WayIn, window: &mut Window, cx: &mut Context<Self>) {
-        self.choose = None;
-        self.way_in = way_in;
-        let session = Account::session(cx);
-        if way_in == WayIn::Code && !session.has_code() {
-            return self.choose_code(window, cx);
+        if self.is_asked {
+            return;
         }
+        self.choose = None;
+        self.trouble = None;
+        let before = std::mem::replace(&mut self.way_in, way_in);
+        let session = Account::session(cx);
+        match way_in {
+            WayIn::Code if !session.has_code() => return self.choose_code(window, cx),
+            WayIn::Passkey if !way_in.is_ready(&session) => return self.create_passkey(before, window, cx),
+            _ => {}
+        }
+        self.use_way_in(cx);
+    }
+
+    fn use_way_in(&mut self, cx: &mut Context<Self>) {
+        let (session, way_in) = (Account::session(cx), self.way_in);
         remember::set_way_in(&session, way_in, cx).detach();
         drives::settle(&session, cx);
+        cx.notify();
+    }
+
+    /// Nothing changes before there is a passkey.
+    fn create_passkey(&mut self, before: WayIn, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_asked = true;
+        let call = passkeys::have_one(&Account::session(cx), window, cx);
+        cx.spawn(async move |this, cx| {
+            let answer = call.await;
+            this.update(cx, |this, cx| {
+                this.is_asked = false;
+                match answer {
+                    Ok(()) => this.use_way_in(cx),
+                    Err(error) => {
+                        this.way_in = before;
+                        this.trouble = (!passkeys::is_cancelled(&error)).then(|| failure(&error, cx));
+                    }
+                }
+                cx.notify();
+            })
+        })
+        .detach();
         cx.notify();
     }
 
@@ -135,28 +174,32 @@ impl StartAndLock {
     fn way_in(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let color = cx.style().colors.text_secondary;
         let front = |icon: Icon| icon.size(px(24.)).text_color(color);
-        let pick = cx.listener(|this, index: &usize, window, cx| this.pick_way_in(WayIn::ALL[*index], window, cx));
-        let ways = Segmented::new("way-in", WayIn::NAMES, self.way_in.position(), move |index, window, cx| {
-            pick(&index, window, cx);
-        });
+        let pick = cx.listener(|this, way_in: &WayIn, window, cx| this.pick_way_in(*way_in, window, cx));
+        let ways = self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx));
         let ways = vec![ways.into_any_element()];
         let choose = self.choose.clone().map(|choose| div().pl(px(56.)).pr(px(16.)).pb(px(8.)).child(choose));
         let choose = smooth("choose").children(choose);
         let words = self.way_in.words();
         let card = Card::new().flush().child(row(front(Icon::Lock), "Sign-in on this computer", words, ways, true, cx));
-        if self.way_in != WayIn::Code || !Account::session(cx).has_code() {
+        if self.is_asked || !self.way_in.locks() || !self.way_in.is_ready(&Account::session(cx)) {
             return card.child(choose);
         }
-        let new = if self.choose.is_some() {
-            Button::new("no-new-code", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+        let (name, about, change) = if self.way_in == WayIn::Passkey {
+            let manage = Button::new("passkeys", "Manage passkeys")
+                .on_click(|_, _, cx| desk::open_settings(Some(&PASSKEYS), cx));
+            ("Passkey", "If it doesn't work, you can use your password.", manage)
+        } else if self.choose.is_some() {
+            let cancel = Button::new("no-new-code", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                 this.choose = None;
                 cx.notify();
-            }))
+            }));
+            ("PIN", WRONG_PIN, cancel)
         } else {
-            Button::new("new-code", "Change PIN")
-                .on_click(cx.listener(|this, _, window, cx| this.choose_code(window, cx)))
+            let change = Button::new("new-code", "Change PIN")
+                .on_click(cx.listener(|this, _, window, cx| this.choose_code(window, cx)));
+            ("PIN", WRONG_PIN, change)
         };
-        let new = vec![new.into_any_element()];
+        let change = vec![change.into_any_element()];
         let pick = cx.listener(|this, index: &usize, _, cx| {
             this.locks_after = LocksAfter::ALL[*index];
             remember::set_locks_after(&Account::session(cx), this.locks_after);
@@ -168,16 +211,14 @@ impl StartAndLock {
             .width(px(200.))
             .on_pick(move |index, window, cx| pick(&index, window, cx));
         let locks = "When the app is idle. Never during a video or call.";
-        card.child(row(
-            front(Icon::Key),
-            "PIN",
-            "After five wrong attempts, you'll need your password.",
-            new,
+        card.child(row(front(Icon::Key), name, about, change, false, cx)).child(choose).child(row(
+            front(Icon::Clock),
+            "Auto-lock",
+            locks,
+            vec![times.into_any_element()],
             false,
             cx,
         ))
-        .child(choose)
-        .child(row(front(Icon::Clock), "Auto-lock", locks, vec![times.into_any_element()], false, cx))
     }
 }
 

@@ -119,6 +119,15 @@ pub static DEEDS: &[Deed] = &[
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
+    // Projects
+    deed(
+        "projects.remove",
+        "DELETE",
+        "/ai/projects/{id}",
+        Final,
+        "{ id }",
+        "Deletes a project. Its conversations stay, and so does everything that belongs to it.",
+    ),
     // Calendars
     deed(
         "calendars.list",

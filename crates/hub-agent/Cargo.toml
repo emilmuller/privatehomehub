@@ -19,6 +19,7 @@ hub-browser.workspace = true
 hub-calendar.workspace = true
 hub-files.workspace = true
 hub-home.workspace = true
+hub-emoji = { workspace = true, features = ["pictures"] }
 hub-index.workspace = true
 hub-internet.workspace = true
 hub-live.workspace = true
@@ -26,6 +27,7 @@ hub-plugins.workspace = true
 hub-map.workspace = true
 hub-postgres.workspace = true
 hub-notice.workspace = true
+hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true

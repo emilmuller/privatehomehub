@@ -15,6 +15,7 @@ mod lock;
 mod look;
 mod menus;
 mod pages;
+mod passkeys;
 mod remember;
 mod search;
 mod sections;

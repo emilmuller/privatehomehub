@@ -1,4 +1,4 @@
-//! What the pretend AI makes in the Workshop: a page for a birthday out of nothing, and a program with a mistake in it
+//! What the pretend AI makes in a folder on somebody's computer: a page for a birthday out of nothing, and a program with a mistake in it
 //! that it first has to write itself.
 
 use serde_json::{Value, json};

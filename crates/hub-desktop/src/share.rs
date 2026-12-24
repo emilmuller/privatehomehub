@@ -1,12 +1,14 @@
 //! Asks what should happen to the user's own things when somebody else starts to use this computer too.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable, Window, div, px};
-use hub_app::Account;
-use hub_ui::{ActiveStyle, Button, Segmented, StyledText, close_dialog, dialog_buttons, open_dialog, smooth};
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
+use hub_app::{Account, words::explain};
+use hub_client::Session;
+use hub_ui::{ActiveStyle, Button, Notice, StyledText, Tone, close_dialog, dialog_buttons, open_dialog, smooth};
 
 use crate::{
     code::ChooseCode,
+    passkeys,
     remember::{self, WayIn},
 };
 
@@ -14,26 +16,55 @@ struct Share {
     way_in: WayIn,
     /// Asks for the code, once they want one.
     choose: Option<Entity<ChooseCode>>,
+    /// The system asks for a new passkey.
+    busy: bool,
+    trouble: Option<SharedString>,
     done: Option<Box<dyn FnOnce(&mut App)>>,
 }
 
 /// `done` runs once the user has decided to go on.
 pub fn ask(done: impl FnOnce(&mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let share = |_: &mut Window, cx: &mut App| {
-        cx.new(|_| Share { way_in: WayIn::Code, choose: None, done: Some(Box::new(done)) })
+    let now = remember::way_in(&Account::session(cx)).filter(|way_in| *way_in != WayIn::Open);
+    let way_in = now.unwrap_or(WayIn::Code);
+    let share = move |_: &mut Window, cx: &mut App| {
+        cx.new(|_| Share { way_in, choose: None, busy: false, trouble: None, done: Some(Box::new(done)) })
     };
     open_dialog("Share this computer", px(440.), share, window, cx);
 }
 
 impl Share {
     fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.way_in != WayIn::Code || Account::session(cx).has_code() {
+        let session = Account::session(cx);
+        if self.way_in.is_ready(&session) {
             return self.finish(window, cx);
+        }
+        if self.way_in == WayIn::Passkey {
+            return self.create_passkey(&session, window, cx);
         }
         let choose = cx.new(|cx| ChooseCode::new(Account::session(cx), window, cx));
         cx.subscribe_in(&choose, window, |this, _, _, window, cx| this.finish(window, cx)).detach();
         choose.focus_handle(cx).focus(window, cx);
         self.choose = Some(choose);
+        cx.notify();
+    }
+
+    fn create_passkey(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = true;
+        self.trouble = None;
+        let call = passkeys::have_one(session, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match answer {
+                    Ok(()) => this.finish(window, cx),
+                    Err(error) if passkeys::is_cancelled(&error) => {}
+                    Err(error) => this.trouble = Some(explain(&error)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
         cx.notify();
     }
 
@@ -59,8 +90,9 @@ impl Render for Share {
                  corner."
             }
         };
-        let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.way_in = WayIn::ALL[*index];
+        let pick = cx.listener(|this, way_in: &WayIn, _, cx| {
+            this.way_in = *way_in;
+            this.trouble = None;
             cx.notify();
         });
         let question = match &self.choose {
@@ -70,17 +102,14 @@ impl Render for Share {
                 .flex_col()
                 .gap(px(6.))
                 .child(div().text_label(&style).child("Sign in with"))
-                .child(div().flex().child(Segmented::new(
-                    "way-in",
-                    WayIn::NAMES,
-                    self.way_in.position(),
-                    move |index, window, cx| pick(&index, window, cx),
-                )))
-                .child(div().text_caption(&style).child(self.way_in.words())),
+                .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
+                .child(div().text_caption(&style).child(self.way_in.words()))
+                .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
         };
         let go_on = self.choose.is_none().then(|| {
             Button::new("go-on", "Continue")
                 .primary()
+                .busy(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx)))
         });
         let cancel = Button::new("cancel", "Cancel").on_click(|_, window, cx| close_dialog(window, cx));

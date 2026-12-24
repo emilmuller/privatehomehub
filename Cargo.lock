@@ -6654,6 +6654,7 @@ dependencies = [
  "hub-blobs",
  "hub-browser",
  "hub-calendar",
+ "hub-emoji",
  "hub-files",
  "hub-home",
  "hub-index",
@@ -6663,6 +6664,7 @@ dependencies = [
  "hub-notice",
  "hub-plugins",
  "hub-postgres",
+ "hub-projects",
  "hub-protocol",
  "hub-safe",
  "hub-screens",
@@ -7263,6 +7265,7 @@ dependencies = [
  "hub-weather-ui",
  "interprocess",
  "jiff 1.1.1",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
@@ -8203,6 +8206,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-projects"
+version = "0.1.0"
+dependencies = [
+ "hub-home",
+ "hub-protocol",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "sqlx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "hub-protocol"
 version = "0.1.0"
 dependencies = [
@@ -8451,6 +8467,7 @@ dependencies = [
  "hub-postgres",
  "hub-posts",
  "hub-pretend-mail",
+ "hub-projects",
  "hub-protocol",
  "hub-release",
  "hub-safe",

@@ -51,6 +51,7 @@ hub-papers.workspace = true
 hub-plugins.workspace = true
 hub-posts.workspace = true
 hub-postgres.workspace = true
+hub-projects.workspace = true
 hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
