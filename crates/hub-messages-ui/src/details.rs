@@ -25,8 +25,8 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
 
     let members = chat.members.iter().enumerate().map(|(index, member)| {
         let words = match (member.role, member.is_me) {
-            (MemberRole::Ai, _) => "Reads along and helps",
-            (MemberRole::Admin, _) if is_group => "Looks after this chat",
+            (MemberRole::Ai, _) => "AI assistant",
+            (MemberRole::Admin, _) if is_group => "Admin",
             _ => "",
         };
         let words = match &member.home {
@@ -36,21 +36,21 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
         };
         let is_out_of_reach = member.reach != Reach::Here;
         let name = if member.is_me { format!("{} (you)", member.name) } else { member.name.clone() };
-        let mut options = vec![Picked::from("Check that it is them").icon(Icon::Shield)];
+        let mut options = vec![Picked::from("Verify safety number").icon(Icon::Shield)];
         let mut acts = vec![Act::Check];
         if is_group && is_admin && member.role != MemberRole::Ai {
             if member.role == MemberRole::Member {
-                options.push(Picked::from("Let them look after the chat").icon(Icon::Key));
+                options.push(Picked::from("Make admin").icon(Icon::Key));
                 acts.push(Act::MakeAdmin);
             }
-            options.push(Picked::from("Take out of the chat").icon(Icon::Close).divided());
+            options.push(Picked::from("Remove from chat").icon(Icon::Close).divided());
             acts.push(Act::Remove);
         }
         let (address, full_name) = (member.address, member.name.clone());
         let more = (!member.is_me && member.role != MemberRole::Ai && can_change).then(|| {
             menu(
                 ("member-menu", index),
-                Button::icon_only(("member", index), Icon::More, format!("More about {}", member.name)),
+                Button::icon_only(("member", index), Icon::More, format!("Options for {}", member.name)),
                 gpui_kit::Anchor::TopRight,
                 options,
                 move |picked, window, cx| {
@@ -128,7 +128,7 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
                         .child(div().flex_1().text_caption(&style).text_color(c.text_tertiary).child(
                             match chat.members.len() {
                                 1 => "Only you".to_owned(),
-                                count => format!("{count} in this chat"),
+                                count => format!("{count} members"),
                             },
                         ))
                         .when(is_group && can_change, |this| {
@@ -141,13 +141,13 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
                 .children(members.collect::<Vec<_>>()),
         )
         .when(is_group && can_change, |this| {
-            this.child(Button::new("leave", "Leave this chat").icon(Icon::SignOut).on_click(cx.listener(
+            this.child(Button::new("leave", "Leave chat").icon(Icon::SignOut).on_click(cx.listener(
                 move |this, _, window, cx| {
                     let chats = this.chats().clone();
                     let leave = move |cx: &mut App| chats.read(cx).say(id, Content::Leave);
-                    let words = "The others see that you left, and only they can add you again. You can still \
-                                         look back at what was said until then.";
-                    Sure::ask("Leave this chat?", words, "Leave", "Stay", leave, window, cx);
+                    let words = "The others will see that you left. You can still read old messages, and someone in \
+                                 the chat has to add you to join again.";
+                    Sure::ask("Leave this chat?", words, "Leave", "Cancel", leave, window, cx);
                 },
             )))
         })
@@ -179,9 +179,9 @@ impl Act {
             Self::MakeAdmin => chats.read(cx).change(chat, Wish::MakeAdmin(who)),
             Self::Remove => {
                 let remove = move |cx: &mut App| chats.read(cx).change(chat, Wish::Remove(who));
-                let words = "What was said before stays on their devices, but nothing new gets there.";
-                let title = format!("Take {name} out of the chat?");
-                Sure::ask(title, words, "Take out", "Cancel", remove, window, cx);
+                let words = "They keep the messages they've already received, but won't get new ones.";
+                let title = format!("Remove {name} from this chat?");
+                Sure::ask(title, words, "Remove", "Cancel", remove, window, cx);
             }
         }
     }

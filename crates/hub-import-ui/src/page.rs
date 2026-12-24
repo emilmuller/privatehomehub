@@ -88,11 +88,15 @@ impl Bring {
                         importer.update(cx, |importer, cx| importer.add(paths, cx));
                     })
                     .child(BRING.icon.size(px(48.)))
-                    .child(div().pt(px(6.)).text_title(&style).child("Drop it here"))
-                    .child(div().max_w(px(500.)).text_center().text_body(&style).text_color(c.text_secondary).child(
-                        "Folders full of photos, zip files just as you downloaded them, calendars and chats. \
-                                 The hub finds out what is what, and nothing comes twice.",
-                    ))
+                    .child(div().pt(px(6.)).text_title(&style).child("Drop files here"))
+                    .child(
+                        div()
+                            .max_w(px(500.))
+                            .text_center()
+                            .text_body(&style)
+                            .text_color(c.text_secondary)
+                            .child("Photo folders, downloaded zip files, calendars and chats. Duplicates are skipped."),
+                    )
                     .child(buttons),
             )
             .into_any_element()
@@ -101,13 +105,12 @@ impl Bring {
     fn services(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let guides = GUIDES.iter().filter(|guide| guide.id != ANYTHING).map(|guide: &'static Guide| {
-            let open =
-                Button::new(guide.id, "Show me how").on_click(move |_, window, cx| guide::show(guide, window, cx));
+            let open = Button::new(guide.id, "Show instructions")
+                .on_click(move |_, window, cx| guide::show(guide, window, cx));
             (icon(guide.id), guide.name, guide.brings, open)
         });
         let immich = Button::new("immich", "Connect").on_click(|_, window, cx| connect::ask(window, cx));
-        let immich =
-            (Icon::Server, "Immich", "Everything comes over by itself, and new photos can keep coming", immich);
+        let immich = (Icon::Server, "Immich", "Import your library and keep new photos in sync", immich);
         let rows = guides.chain([immich]).enumerate().map(|(index, (icon, name, brings, open))| {
             let front = icon.size(px(24.)).text_color(style.colors.accent_text);
             row(front, name, brings, vec![open.into_any_element()], index == 0, cx)
@@ -117,7 +120,7 @@ impl Bring {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(div().pt(px(8.)).text_subtitle(&style).child("Where are your things now?"))
+            .child(div().pt(px(8.)).text_subtitle(&style).child("Import from"))
             .child(Card::new().flush().children(rows))
             .into_any_element()
     }
@@ -163,7 +166,8 @@ impl Bring {
                     .child(bar.w(relative(share(progress).clamp(0.01, 1.)))),
             )
             .child(div().text_caption(&style).child(
-                "You can do other things in the meantime. If the computer is turned off, it goes on the next time.",
+                "You can keep using your computer. If you turn it off, the import continues the next time you open \
+                 the app.",
             ))
             .into_any_element()
     }
@@ -174,25 +178,24 @@ impl Bring {
         let mut places = Vec::new();
         if outcome.photos > 0 {
             let photos = photos.clone();
-            let open = Button::new("photos", "See your photos").primary();
+            let open = Button::new("photos", "View photos").primary();
             // The newest ones may be others.
-            places.push(open.on_click(move |_, _, cx| show_only("What you brought along", photos.clone(), cx)));
+            places.push(open.on_click(move |_, _, cx| show_only("Imported", photos.clone(), cx)));
         }
-        for (has, name, section) in [
-            (outcome.events > 0, "See your calendar", "calendar"),
-            (outcome.messages > 0, "See your chats", "messages"),
-        ] {
+        for (has, name, section) in
+            [(outcome.events > 0, "Open calendar", "calendar"), (outcome.messages > 0, "Open chats", "messages")]
+        {
             if has {
                 let open = Button::new(section, name).on_click(move |_, _, cx| go_to(section, cx));
                 places.push(if places.is_empty() { open.primary() } else { open });
             }
         }
         let deleted = (outcome.deleted > 0).then(|| {
-            let count = words::many(outcome.deleted, "photo that you deleted", "photos that you deleted");
-            div().text_caption(&style).child(format!("{count} here before stay deleted."))
+            let count = words::many(outcome.deleted, "photo you deleted earlier", "photos you deleted earlier");
+            div().text_caption(&style).child(format!("{count} won't be imported again."))
         });
         let importer = self.importer.clone();
-        let again = Button::new("again", "Bring something else")
+        let again = Button::new("again", "Import more")
             .kind(Kind::Subtle)
             .on_click(move |_, _, cx| importer.update(cx, |importer, cx| importer.stop(cx)));
         div()
@@ -213,7 +216,7 @@ impl Bring {
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .child(div().text_subtitle(&style).child("Everything is here"))
+                                            .child(div().text_subtitle(&style).child("Import complete"))
                                             .child(
                                                 div()
                                                     .text_body(&style)
@@ -227,7 +230,7 @@ impl Bring {
                     )
                     .rise("done", 0),
             )
-            .children(found::trouble("did not make it", &outcome.failed))
+            .children(found::trouble("couldn't be imported", &outcome.failed))
             .into_any_element()
     }
 }
@@ -254,7 +257,7 @@ impl Render for Bring {
                         .items_center()
                         .gap(px(14.))
                         .child(progress_ring("looking", px(22.), cx))
-                        .child(div().text_subtitle(&style).child("Looking at what is inside")),
+                        .child(div().text_subtitle(&style).child("Checking files…")),
                 );
                 (looking.into_any_element(), false)
             }
@@ -264,21 +267,24 @@ impl Render for Bring {
             Now::Lost(paths) => {
                 let names: Vec<_> = paths.iter().take(3).map(|path| path.display().to_string()).collect();
                 let forget = self.importer.clone();
-                let notice = Notice::new(Tone::Caution, "Something was not finished")
+                let notice = Notice::new(Tone::Caution, "Import interrupted")
                     .text(format!(
-                        "What you chose is not there any more: {}. If it is on a disk, connect it and open the app again.",
+                        "These files are no longer available: {}. If they're on an external disk, connect it and \
+                         reopen the app.",
                         names.join(", ")
                     ))
-                    .child(div().flex().pt(px(6.)).child(
-                        Button::new("forget", "Forget about it")
-                            .on_click(move |_, _, cx| forget.update(cx, |importer, cx| importer.stop(cx))),
-                    ));
+                    .child(
+                        div().flex().pt(px(6.)).child(
+                            Button::new("forget", "Cancel import")
+                                .on_click(move |_, _, cx| forget.update(cx, |importer, cx| importer.stop(cx))),
+                        ),
+                    );
                 let both = div().flex().flex_col().gap(px(16.)).child(notice).child(self.drop_here(cx));
                 (both.into_any_element(), true)
             }
         };
         let trouble =
-            importer.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words));
+            importer.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
         let connections = self.connections(cx);
         let body = div()
             .flex()
@@ -292,7 +298,7 @@ impl Render for Bring {
         page(
             "bring",
             BRING.name,
-            "Photos, calendars and chats from where you kept them until now. They are only yours, until you share them.",
+            "Import photos, calendars and chats from other apps. Only you can see them until you share them.",
             body,
             cx,
         )

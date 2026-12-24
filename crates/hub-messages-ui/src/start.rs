@@ -20,9 +20,9 @@ use uuid::Uuid;
 use crate::{chats::Chats, faces::emblem, rows::first_name};
 
 /// What the AI does in a chat, in words everybody understands.
-pub const WITH_AI: &str = "It reads along on your hub, answers when it can help, and stays quiet otherwise. What will matter again, it keeps for \
-     those who are here. Everybody sees that, and can take it back.";
-pub const WITHOUT_AI: &str = "Nobody but the people in the chat can read it, not even the hub.";
+pub const WITH_AI: &str = "It can read this chat on your hub, replies when it can help, and remembers what's worth keeping \
+     for the people in it. Everyone can see and delete what it remembers.";
+pub const WITHOUT_AI: &str = "Only the people in the chat can read the messages.";
 
 pub struct NewChat {
     chats: Entity<Chats>,
@@ -131,15 +131,15 @@ impl Render for NewChat {
                     move |_, _| picker.clone(),
                     cx,
                 ))
-                .child(div().flex_1().child(Field::new(&self.name, "What is the group called?")))
+                .child(div().flex_1().child(Field::new(&self.name, "New group")))
         });
         let label = match self.chosen.as_slice() {
             [one] => {
                 let name = contacts.iter().find(|contact| contact.address == *one).map(|contact| contact.name.clone());
-                format!("Write to {}", first_name(&name.unwrap_or_default()))
+                format!("Message {}", first_name(&name.unwrap_or_default()))
             }
-            [] => "Write".into(),
-            _ => "Start the group".into(),
+            [] => "Start chat".into(),
+            _ => "Create group".into(),
         };
         let nobody = people.is_empty();
         let content = div()
@@ -152,7 +152,7 @@ impl Render for NewChat {
                     div()
                         .text_body(&style)
                         .text_color(c.text_secondary)
-                        .child("There is nobody else at home yet. Invite somebody under People."),
+                        .child("There's no one else at home yet. Invite people under People."),
                 )
             })
             .children(group)
@@ -199,15 +199,9 @@ pub fn ai_switch<V: 'static, F: Fn(&mut V, bool, &mut Context<V>) + 'static>(
                 .flex()
                 .flex_col()
                 .gap(px(5.))
-                .child(switch(
-                    "with-ai",
-                    format!("{} takes part", HomeAssistant::begins(cx)),
-                    on,
-                    cx,
-                    move |on, _, cx| {
-                        let _ = this.update(cx, |this, cx| change(this, on, cx));
-                    },
-                ))
+                .child(switch("with-ai", format!("Add {}", HomeAssistant::begins(cx)), on, cx, move |on, _, cx| {
+                    let _ = this.update(cx, |this, cx| change(this, on, cx));
+                }))
                 .child(div().text_caption(&style).child(if on { WITH_AI } else { WITHOUT_AI })),
         )
 }
@@ -291,7 +285,7 @@ fn person(contact: &Contact, is_chosen: bool, cx: &App) -> gpui_kit::Stateful<gp
                 .flex_1()
                 .min_w_0()
                 .child(div().text_strong(&style).truncate().child(contact.name.clone()))
-                .when(!can_read, |this| this.child(div().text_caption(&style).child("Has not opened the app yet"))),
+                .when(!can_read, |this| this.child(div().text_caption(&style).child("Hasn't opened the app yet"))),
         )
         .child(
             div()
@@ -336,8 +330,8 @@ impl Render for AddPeople {
         });
         let people = to_choose(others, me, &self.chosen, cx, |this: &mut Self| &mut this.chosen);
         let words = match people.is_empty() {
-            true => "Everybody you can add is in this chat already.",
-            false => "They see what is written from now on, not what was said before.",
+            true => "Everyone is already in this chat.",
+            false => "New members can't see earlier messages.",
         };
         let content = div()
             .flex()
@@ -374,7 +368,7 @@ impl Describe {
     pub fn ask(chat: Uuid, title: String, emoji: String, window: &mut Window, cx: &mut App) {
         let make = move |window: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
-            let name = cx.new(|cx| InputState::new(window, cx).placeholder("No name").default_value(title));
+            let name = cx.new(|cx| InputState::new(window, cx).placeholder("(No name)").default_value(title));
             let picker = cx.new(|cx| EmojiPicker::new(window, cx));
             let changes = [
                 cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
@@ -427,7 +421,7 @@ impl Render for Describe {
                         move |_, _| picker.clone(),
                         cx,
                     ))
-                    .child(div().flex_1().child(Field::new(&self.name, "What is it called?"))),
+                    .child(div().flex_1().child(Field::new(&self.name, "Group name"))),
             )
             .child(dialog_buttons(
                 Button::new("save", "Save")
@@ -449,7 +443,7 @@ pub struct SafetyNumber {
 impl SafetyNumber {
     pub fn show(name: &str, number: String, window: &mut Window, cx: &mut App) {
         let view = Self { name: first_name(name).to_owned().into(), number: number.into() };
-        open_dialog("Check that it is them", px(460.), |_, cx| cx.new(|_| view), window, cx);
+        open_dialog("Verify safety number", px(460.), |_, cx| cx.new(|_| view), window, cx);
     }
 }
 
@@ -467,8 +461,8 @@ impl Render for SafetyNumber {
         });
         let name = &self.name;
         let words = format!(
-            "{name} finds the same number under your name. Read it to each other when you meet or on the phone. If it \
-             matches, nobody can listen in, not even somebody who took over the hub."
+            "Compare this number with the one {name} sees for you, in person or on a call. If they match, your chat \
+             is secure and nobody else can read it, even if the hub is compromised."
         );
         div()
             .flex()

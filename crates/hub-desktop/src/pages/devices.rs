@@ -103,7 +103,7 @@ impl Devices {
         let seen = if device.current {
             format!("{system}, this device")
         } else {
-            format!("{system}, last used {}", ago(device.last_seen_at))
+            format!("{system}, last active {}", ago(device.last_seen_at))
         };
         let id = device.id;
         let actions = if device.current {
@@ -131,8 +131,7 @@ impl Devices {
         let choose = self.choose.clone().map(|choose| div().pl(px(56.)).pr(px(16.)).pb(px(8.)).child(choose));
         let choose = smooth("choose").children(choose);
         let words = self.way_in.words();
-        let card =
-            Card::new().flush().child(row(front(Icon::Lock), "Getting in on this computer", words, ways, true, cx));
+        let card = Card::new().flush().child(row(front(Icon::Lock), "Sign-in on this computer", words, ways, true, cx));
         if self.way_in != WayIn::Code || !Account::session(cx).has_code() {
             return card.child(choose);
         }
@@ -142,7 +141,7 @@ impl Devices {
                 cx.notify();
             }))
         } else {
-            Button::new("new-code", "Choose a new code")
+            Button::new("new-code", "Change PIN")
                 .on_click(cx.listener(|this, _, window, cx| this.choose_code(window, cx)))
         };
         let new = vec![new.into_any_element()];
@@ -156,17 +155,17 @@ impl Devices {
         let times = Choice::new("locks-after", times, now)
             .width(px(200.))
             .on_pick(move |index, window, cx| pick(&index, window, cx));
-        let locks = "When nobody uses the app. Never during a film or a call.";
+        let locks = "When the app is idle. Never during a video or call.";
         card.child(row(
             front(Icon::Key),
-            "Your code",
-            "After five wrong ones, only your password gets you in.",
+            "PIN",
+            "After five wrong attempts, you'll need your password.",
             new,
             false,
             cx,
         ))
         .child(choose)
-        .child(row(front(Icon::Clock), "Locks by itself", locks, vec![times.into_any_element()], false, cx))
+        .child(row(front(Icon::Clock), "Auto-lock", locks, vec![times.into_any_element()], false, cx))
     }
 
     /// What all these devices are connected to.
@@ -184,7 +183,7 @@ impl Devices {
             .child(row(
                 Icon::Shield.size(px(24.)).text_color(style.colors.text_secondary),
                 format!("Connected to {}", me.hub.name),
-                "Your data stays on your own hub, and everything between it and this device is encrypted.",
+                "Your data is stored on your hub. The connection is encrypted.",
                 vec![details.into_any_element()],
                 true,
                 cx,
@@ -211,7 +210,7 @@ impl Render for Devices {
         page(
             "devices",
             "Your devices",
-            "Where you are signed in. Sign out anything you don't use or recognise.",
+            "Devices you're signed in on. Sign out any you don't recognize or no longer use.",
             div()
                 .flex()
                 .flex_col()

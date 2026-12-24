@@ -68,10 +68,10 @@ mod windows {
         let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
         let menu = Menu::with_items(&[
             &item("open", "Open"),
-            &item("search", "Search everything"),
+            &item("search", "Search"),
             &item("settings", "Settings"),
             &PredefinedMenuItem::separator(),
-            &item("quit", "Close completely"),
+            &item("quit", "Quit"),
         ])?;
         let icon = TrayIconBuilder::new()
             .with_tooltip(NAME)
@@ -122,10 +122,10 @@ mod windows {
                     Nudge {
                         id: "still-here".into(),
                         about: About::App,
-                        title: "Still here, by the clock".into(),
-                        words: "Reminders and messages keep coming.".into(),
+                        title: "Still running in the system tray".into(),
+                        words: "You'll keep getting messages and reminders.".into(),
                         open: Rc::new(desk::show_home),
-                        or: Some(("Close completely".into(), Rc::new(commands::quit))),
+                        or: Some(("Quit".into(), Rc::new(commands::quit))),
                     },
                     cx,
                 );

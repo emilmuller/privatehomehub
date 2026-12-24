@@ -59,9 +59,14 @@ impl Render for Glance {
         let lines: Vec<AnyElement> = lines.collect();
         glance(if is_new { "New posts" } else { "Posts" }, cx).children(lines).when(is_empty, |this| {
             this.child(
-                Tile::new("tell", "Tell the others something", |_, _, cx| write_one(cx))
-                    .child(div().text_body(&style).child("Tell the others something"))
-                    .child(div().text_body(&style).text_color(c.text_secondary).child("With photos, if you like")),
+                Tile::new("tell", "Write a post", |_, _, cx| write_one(cx))
+                    .child(div().text_body(&style).child("Write a post"))
+                    .child(
+                        div()
+                            .text_body(&style)
+                            .text_color(c.text_secondary)
+                            .child("Share news or photos with your family"),
+                    ),
             )
         })
     }

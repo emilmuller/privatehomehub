@@ -196,7 +196,7 @@ impl Outbox {
     pub fn try_again(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let work = cx.spawn(async move |this, cx| {
             loop {
-                let awake = cx.update(|cx| stay_on("Sending a post", false, cx));
+                let awake = cx.update(|cx| stay_on("Posting", false, cx));
                 let Ok(Some(photos)) = this.update(cx, |this, cx| this.bring_photos(id, cx)) else { return };
                 let answer = match photos.await {
                     Ok(()) => {

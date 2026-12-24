@@ -57,7 +57,7 @@ impl Decide {
     ) {
         let (title, mut allowed) = match &about {
             About::New => ("Connect an app".to_owned(), Allowed::default()),
-            About::Asking { request, .. } => (format!("Let {} in?", request.name), request.wants.clone()),
+            About::Asking { request, .. } => (format!("Allow {} to connect?", request.name), request.wants.clone()),
             About::Known(app) => (app.name.clone(), app.allowed.clone()),
         };
         // With a single thing to choose, that is what they came for.
@@ -167,7 +167,7 @@ impl Decide {
             // Areas come from the hub, so the ids of the controls are their places in the list.
             div()
                 .id(("access", index))
-                .child(Segmented::new("access", &["Off", "Look", "Change"], selected, move |picked, window, cx| {
+                .child(Segmented::new("access", &["Off", "Read", "Edit"], selected, move |picked, window, cx| {
                     pick(&picked, window, cx)
                 }))
                 .into_any_element()
@@ -193,8 +193,8 @@ impl Decide {
         });
         let private = choice(
             Icon::Lock,
-            "What only you can see",
-            "Without this, it sees what everybody at home sees",
+            "Private items",
+            "If this is off, the app only sees what everyone at home can see",
             private.into_any_element(),
             false,
             cx,
@@ -203,7 +203,7 @@ impl Decide {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(div().text_strong(&style).child("What may it use?"))
+            .child(div().text_strong(&style).child("Permissions"))
             .child(frame(cx).children(areas).child(private))
     }
 
@@ -217,9 +217,10 @@ impl Decide {
         };
         let words = match website {
             Some(website) => format!("From {website}"),
-            None => "Signs in with its own password".into(),
+            None => "Signs in with an app password".into(),
         };
-        let elsewhere = goes_to.filter(|to| Some(*to) != website).map(|to| format!("Access goes to {to}"));
+        let elsewhere =
+            goes_to.filter(|to| Some(*to) != website).map(|to| format!("After you allow it, you're sent to {to}"));
         let icon = if website.is_some() { Icon::Shield } else { Icon::Key };
         Some(
             div()
@@ -252,8 +253,8 @@ impl Decide {
 
     fn ask(&self, cx: &mut Context<Self>) -> AnyElement {
         let (yes, no) = match self.about {
-            About::New => ("Make a password", "Cancel"),
-            About::Asking { .. } => ("Let it in", "Turn away"),
+            About::New => ("Create password", "Cancel"),
+            About::Asking { .. } => ("Allow", "Deny"),
             About::Known(_) => ("Save", "Cancel"),
         };
         let asks = matches!(self.about, About::Asking { .. });
@@ -278,17 +279,14 @@ impl Decide {
             .children(self.who(cx))
             .when(matches!(self.about, About::New), |this| {
                 this.child(
-                    Field::new(&self.name, "Which app is it?")
-                        .hint("Only for you, so that you recognise it later.")
-                        .disabled(self.busy),
+                    Field::new(&self.name, "App name").hint("To help you recognize it later.").disabled(self.busy),
                 )
             })
             .child(self.questions(cx))
             .when(asks, |this| {
-                this.child(
-                    Notice::new(Tone::Caution, "Did you start this yourself?")
-                        .text("If somebody sent you the code, turn it away. They would get in, not you."),
-                )
+                this.child(Notice::new(Tone::Caution, "Did you start this?").text(
+                    "If someone else sent you this code, choose Deny. Otherwise they get access to your account.",
+                ))
             })
             .child(dialog_buttons(main, other, None, cx))
             .into_any_element()
@@ -341,15 +339,15 @@ impl Decide {
                         .child(
                             div()
                                 .text_caption(&style)
-                                .child("The password is shown only now. You can always make a new one."),
+                                .child("This password is only shown once. You can create a new one at any time."),
                         ),
                 ),
             )
             .child(frame(cx).children(rows))
             .when(only_here, |this| {
                 this.child(
-                    Notice::new(Tone::Info, "For programs on the computer that runs your hub")
-                        .text("Other devices need a secure address first. Whoever runs the hub can add one."),
+                    Notice::new(Tone::Info, "Only works on the hub's computer")
+                        .text("Other devices need an HTTPS address. The hub's owner can add one."),
                 )
             })
             .child(div().flex().justify_end().child(close))

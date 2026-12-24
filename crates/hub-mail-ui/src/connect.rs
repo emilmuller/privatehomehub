@@ -25,18 +25,18 @@ impl Purpose for ForMail {
 
     const WHAT: SignInFor = SignInFor::Mail;
     const NAME: &str = "Your email address";
-    const WITH_PASSWORD: &str = "Only you can read this mail here. Your hub keeps the password in its safe.";
-    const ON_PAGE: &str = "Only you can read this mail here.";
+    const WITH_PASSWORD: &str = "Only you can see this mailbox. Your password is stored encrypted on your hub.";
+    const ON_PAGE: &str = "Only you can see this mailbox.";
     const PLACES: &[PlaceField] = &[
         PlaceField {
-            label: "Where mail arrives",
+            label: "Incoming mail server",
             example: "imap.example.com",
-            hint: "Its help pages call this the IMAP server.",
+            hint: "Your provider's help pages list this as the IMAP server.",
         },
         PlaceField {
-            label: "Where mail leaves",
+            label: "Outgoing mail server",
             example: "smtp.example.com",
-            hint: "Its help pages call this the SMTP server.",
+            hint: "Your provider's help pages list this as the SMTP server.",
         },
     ];
 
@@ -81,7 +81,7 @@ pub struct Connect {
 
 impl Connect {
     pub fn ask(window: &mut Window, cx: &mut App) {
-        Self::open("Add your mail", None, window, cx);
+        Self::open("Add mailbox", None, window, cx);
     }
 
     /// Goes to the service somebody clicked.
@@ -89,7 +89,7 @@ impl Connect {
         let begin = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.sign_in(service, "", false, window, cx);
         };
-        Self::open("Add your mail", Some(Box::new(begin)), window, cx);
+        Self::open("Add mailbox", Some(Box::new(begin)), window, cx);
     }
 
     /// Shows a mailbox, or signs in again if the hub does not get into it any more.
@@ -98,10 +98,10 @@ impl Connect {
             true => this.sign_in(mailbox.service, &mailbox.address, false, window, cx),
             false => this.show_details(mailbox, false, window, cx),
         };
-        Self::open("Your mailbox", Some(Box::new(begin)), window, cx);
+        Self::open("Mailbox", Some(Box::new(begin)), window, cx);
     }
 
-    #[expect(clippy::type_complexity, reason = "It is used once")]
+    #[expect(clippy::type_complexity, reason = "For one-time setup")]
     fn open(
         title: &'static str,
         begin: Option<Box<dyn FnOnce(&mut Self, &mut Window, &mut Context<Self>)>>,
@@ -145,7 +145,7 @@ impl Connect {
             services: Loaded::Loading,
             email: field("you@example.com", window, cx),
             name: field("Your name", window, cx),
-            signature: cx.new(|cx| TextareaState::new(window, cx).placeholder("Nothing, or a few words")),
+            signature: cx.new(|cx| TextareaState::new(window, cx).placeholder("Optional")),
             sorts: true,
             is_leaving: false,
             busy: false,
@@ -207,7 +207,7 @@ impl Connect {
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let email = self.email.read(cx).value().trim().to_owned();
         if !email.contains('@') {
-            self.trouble = Some("Type your email address first.".into());
+            self.trouble = Some("Enter your email address.".into());
             cx.notify();
             return;
         }
@@ -284,7 +284,7 @@ impl Connect {
         });
         let field = Field::new(&self.email, "Your email address")
             .icon(Icon::Named("mail"))
-            .hint("The hub finds out where your mail is. It stays there, too.");
+            .hint("The hub finds the server settings for you.");
         div()
             .flex()
             .flex_col()
@@ -295,7 +295,7 @@ impl Connect {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(div().text_caption(&style).child("Or choose where your mail is"))
+                    .child(div().text_caption(&style).child("Or choose your provider"))
                     .child(service_tiles(&services, pick, cx)),
             )
             .into_any_element()
@@ -304,7 +304,7 @@ impl Connect {
     fn details(&self, mailbox: &Mailbox, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let caption = match is_new {
-            true => "Your mail is on its way. The newest comes first.".to_owned(),
+            true => "Your mail is syncing, newest first.".to_owned(),
             false => mailbox.service.name.clone(),
         };
         let change = cx.listener(|this, on: &bool, _, cx| {
@@ -312,19 +312,18 @@ impl Connect {
             cx.notify();
         });
         let assistant = HomeAssistant::begins(cx);
-        let sorts =
-            switch("sorts", "Sort what comes in", self.sorts, cx, move |on, window, cx| change(&on, window, cx));
+        let sorts = switch("sorts", "Sort new mail", self.sorts, cx, move |on, window, cx| change(&on, window, cx));
         let about = format!(
-            "{assistant} reads new mail for you: it puts newsletters aside, says in a line what a mail is about, and \
-             finds what needs an answer. Nobody else at home sees any of it."
+            "{assistant} reads new mail, moves newsletters out of your inbox, summarizes messages and flags what \
+             needs a reply. Nobody else at home can see it."
         );
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .child(service_head(&mailbox.service, mailbox.address.clone(), caption, cx))
-            .child(Field::new(&self.name, "Your name").hint("Whoever gets mail from you sees it."))
-            .child(LongField::new(&self.signature, "Below every mail"))
+            .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
+            .child(LongField::new(&self.signature, "Signature"))
             .child(
                 div()
                     .flex()
@@ -355,7 +354,7 @@ impl Connect {
                     .kind(Kind::Danger)
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-                let no = Button::new("stay", "Keep it").on_click(cx.listener(|this, _, _, cx| {
+                let no = Button::new("stay", "Cancel").on_click(cx.listener(|this, _, _, cx| {
                     this.is_leaving = false;
                     cx.notify();
                 }));
@@ -381,9 +380,9 @@ impl Render for Connect {
             Step::Details { mailbox, is_new } => self.details(mailbox, *is_new, cx),
         };
         let content = div().child(content).rise(("step", self.turn), 0);
-        let leaving = self
-            .is_leaving
-            .then(|| Notice::new(Tone::Caution, "Its mail disappears here. Nothing changes in the mailbox itself."));
+        let leaving = self.is_leaving.then(|| {
+            Notice::new(Tone::Caution, "Its mail is removed from the hub. Nothing changes in the mailbox itself.")
+        });
         div()
             .flex()
             .flex_col()

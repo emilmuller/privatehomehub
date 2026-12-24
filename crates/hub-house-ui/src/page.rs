@@ -109,7 +109,7 @@ impl HousePage {
     }
 
     fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let all = side_item("everything", Icon::Named("smart-home"), "Everything", None, self.room.is_none(), cx)
+        let all = side_item("everything", Icon::Named("smart-home"), "All devices", None, self.room.is_none(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
         let items =
             rooms.iter().filter_map(|room| Some((room.name?, room))).enumerate().map(|(index, (name, room))| {
@@ -123,7 +123,7 @@ impl HousePage {
         let has_rooms = !items.is_empty();
         let show = (hidden > 0).then(|| {
             let (icon, words) = match self.with_hidden {
-                true => (Icon::Named("eye-off"), "Hide them again".to_owned()),
+                true => (Icon::Named("eye-off"), "Hide hidden devices".to_owned()),
                 false => (Icon::Eye, format!("Show {hidden} hidden")),
             };
             side_item("hidden", icon, words, None, false, cx).on_click(cx.listener(|this, _, _, cx| {
@@ -176,14 +176,14 @@ impl HousePage {
         let sorts = (room.name.is_none() && room.tiles.len() >= MANY).then(|| {
             let ask = |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 let words =
-                    "Some devices of our house are in no room. Put them where they belong, as far as their names tell.";
+                    "Some of our smart home devices aren't assigned to a room. Assign them based on their names.";
                 hub_chat_ui::ask(words.into(), cx);
             };
-            Button::new("sort", "Let the AI find their rooms").icon(Icon::Sparkle).kind(Kind::Subtle).on_click(ask)
+            Button::new("sort", "Assign rooms with AI").icon(Icon::Sparkle).kind(Kind::Subtle).on_click(ask)
         });
         // In the room itself, the page has its name.
         let name = (!is_alone).then(|| {
-            let words = room.name.map_or_else(|| "Elsewhere".to_owned(), str::to_owned);
+            let words = room.name.map_or_else(|| "Other devices".to_owned(), str::to_owned);
             let to = owned.clone();
             let name = div().text_subtitle(&style).truncate().child(words);
             match to {
@@ -219,7 +219,7 @@ impl HousePage {
         let (usable, others): (Vec<&Device>, Vec<&Device>) =
             room.more.iter().partition(|device| !device.can.is_empty());
         let more = (!room.more.is_empty()).then(|| {
-            let words = if is_open { "Less".to_owned() } else { format!("{} more", room.more.len()) };
+            let words = if is_open { "Show less".to_owned() } else { format!("{} more", room.more.len()) };
             let icon = if is_open { Icon::ChevronUp } else { Icon::ChevronDown };
             Button::new(SharedString::from(format!("{key} more")), words).icon(icon).kind(Kind::Subtle).on_click(
                 cx.listener(move |this, _, _, cx| {
@@ -370,8 +370,8 @@ fn nothing(cx: &App) -> AnyElement {
     let style = cx.style();
     let is_owner = cx.global::<Account>().me.role == Role::Owner;
     let words = match is_owner {
-        true => "Connect your lamps, heating, locks and sensors, and everybody at home can use them here.",
-        false => "Whoever takes care of the hub can connect lamps, heating, locks and sensors.",
+        true => "Connect your lights, heating, locks and sensors to control them here.",
+        false => "The hub's owner can connect lights, heating, locks and sensors.",
     };
     div()
         .size_full()
@@ -382,12 +382,12 @@ fn nothing(cx: &App) -> AnyElement {
         .gap(px(8.))
         .px(px(28.))
         .child(Icon::Named("smart-home").size(px(72.)))
-        .child(div().pt(px(8.)).text_title(&style).child("Your house, in here"))
+        .child(div().pt(px(8.)).text_title(&style).child("Set up your smart home"))
         .child(
             div().max_w(px(400.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(words),
         )
         .when(is_owner, |this| {
-            let connect = Button::new("connect", "Connect something").primary().large();
+            let connect = Button::new("connect", "Add devices").primary().large();
             this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(PLUGINS.id, cx))))
         })
         .rise("nothing", 0)
@@ -400,7 +400,7 @@ impl Render for HousePage {
         let Some(all) = house.devices().map(Rc::new) else {
             let shown = match house.loaded() {
                 Loaded::Failed(words) => {
-                    Notice::new(Tone::Critical, "This could not be loaded").text(words.clone()).into_any_element()
+                    Notice::new(Tone::Critical, "Couldn't load your devices").text(words.clone()).into_any_element()
                 }
                 _ => progress_ring("loading", px(28.), cx).into_any_element(),
             };
@@ -424,7 +424,7 @@ impl Render for HousePage {
             .iter()
             .filter(|room| if is_alone { room.name == here } else { room.name.is_some() || has_any(room) })
             .collect();
-        let title: SharedString = here.unwrap_or("Everything").to_owned().into();
+        let title: SharedString = here.unwrap_or("All devices").to_owned().into();
         let detail = shown.first().filter(|_| is_alone).and_then(|room| room.warmth.as_ref());
         let detail = detail.map(|(value, unit)| words::measure(*value, Some(unit))).unwrap_or_default();
         let scenes = rooms.iter().find(|room| room.name.is_none() && !is_alone).and_then(|room| scenes(&room.scenes));

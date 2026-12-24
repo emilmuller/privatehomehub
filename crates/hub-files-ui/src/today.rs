@@ -30,11 +30,11 @@ pub struct PhotoOfTheDay {
     _hours: Task<()>,
 }
 
-const MIX: &str = "The best of our photos";
+const MIX: &str = "Best photos";
 const CHANGES: [(HomeChanges, &str); 3] = [
-    (HomeChanges::Daily, "A new one every day"),
-    (HomeChanges::Hourly, "A new one every hour"),
-    (HomeChanges::EveryTime, "A new one whenever Home opens"),
+    (HomeChanges::Daily, "New photo every day"),
+    (HomeChanges::Hourly, "New photo every hour"),
+    (HomeChanges::EveryTime, "New photo every time you open Home"),
 ];
 
 impl PhotoOfTheDay {
@@ -136,8 +136,8 @@ impl PhotoOfTheDay {
         let chosen = self.chosen.as_ref()?;
         let taken = chosen.photo.taken_at.to_zoned_datetime(TimeZone::system()).date();
         Some(match chosen.reason {
-            Some(HomeReason::YearsAgo(1)) => "A year ago around this day".into(),
-            Some(HomeReason::YearsAgo(years)) => format!("{years} years ago around this day").into(),
+            Some(HomeReason::YearsAgo(1)) => "1 year ago".into(),
+            Some(HomeReason::YearsAgo(years)) => format!("{years} years ago").into(),
             _ if taken == self.day => "Today".into(),
             _ => taken.strftime("%B %Y").to_string().into(),
         })
@@ -174,7 +174,7 @@ impl PhotoOfTheDay {
                 Ok(()) => {
                     let back =
                         move |session: hub_client::Session| async move { session.never_on_home(id, false).await };
-                    gone("That photo stays away from your Home", back, cx);
+                    gone("This photo won't be shown on Home again", back, cx);
                 }
                 Err(error) => drop(failure(&error, cx)),
             });
@@ -227,13 +227,13 @@ impl PhotoOfTheDay {
         let mut options = Vec::new();
         if known.chosen.is_some() && !kept {
             options.push((Picked::from("Not this one").icon(Icon::Close), Do::Never));
-            options.push((Picked::from("Always this one").icon(Icon::Named("pin")), Do::Keep));
+            options.push((Picked::from("Always show this photo").icon(Icon::Named("pin")), Do::Keep));
         }
         options.push((Picked::from(MIX).chosen(choice.shows == HomeShows::Mix).divided(), Do::Mix));
         let albums = known.albums();
         if !albums.is_empty() {
             let from = albums.iter().find(|album| choice.shows == HomeShows::Album(album.id));
-            let words = from.map_or("From an album…".to_owned(), |album| format!("From “{}”", album.name));
+            let words = from.map_or("Choose album…".to_owned(), |album| format!("From “{}”", album.name));
             options.push((Picked::from(words).chosen(from.is_some()), Do::Album));
         }
         if !kept {
@@ -244,7 +244,7 @@ impl PhotoOfTheDay {
         }
         let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
         let photo = this.clone();
-        let trigger = Button::icon_only("home-photo", Icon::More, "The photo on Home");
+        let trigger = Button::icon_only("home-photo", Icon::More, "Photo on Home");
         menu("home-photo-menu", trigger, Anchor::BottomRight, options, move |index, window, cx| match deeds[index] {
             Do::Album => Self::ask_album(&photo, window.mouse_position(), window, cx),
             deed => photo.update(cx, |photo, cx| {
@@ -289,7 +289,7 @@ impl PhotoOfTheDay {
             (HomeShows::Album(album.id), if index == 0 { option.divided() } else { option })
         }));
         if let HomeShows::Photo(_) = choice.shows {
-            shows.push((choice.shows, Picked::from("One photo, always").icon(Icon::Named("pin")).divided()));
+            shows.push((choice.shows, Picked::from("1 selected photo").icon(Icon::Named("pin")).divided()));
         }
         let selected = shows.iter().position(|(shows, _)| *shows == choice.shows);
         let (shows, options): (Vec<_>, Vec<_>) = shows.into_iter().unzip();

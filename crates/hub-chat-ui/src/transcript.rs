@@ -679,7 +679,7 @@ impl Transcript {
             Row::Wait(call) => div().max_w(px(WIDTH)).child(self.wait(call, cx)).into_any_element(),
             Row::Beginning => status("Thinking", cx).into_any_element(),
             Row::Notice(text) => aside(Icon::Clock, text, cx).into_any_element(),
-            Row::Interrupted => aside(Icon::Info, "Stopped here".into(), cx).into_any_element(),
+            Row::Interrupted => aside(Icon::Info, "Stopped".into(), cx).into_any_element(),
             Row::Shortened => shortened(cx).into_any_element(),
             Row::Problem(problem) => div().max_w(px(WIDTH)).child(self.problem(problem, cx)).into_any_element(),
         };
@@ -733,7 +733,7 @@ impl Transcript {
             }
         };
         let program = Program {
-            name: format!("What you showed as “{}”", shown.title).into(),
+            name: format!("Output of “{}”", shown.title).into(),
             room: Room::Between,
             is_live: shown.is_live,
             touch,
@@ -788,8 +788,8 @@ impl Transcript {
         let note = match waits {
             Some(queued) => {
                 let take_back = cx.listener(move |this, _, _, cx| this.take_back(queued, cx));
-                let back = Button::icon_only(("take-back", index), Icon::Undo, "Take back").on_click(take_back);
-                let words = div().flex().items_center().gap(px(4.)).child("Not read yet").child(back);
+                let back = Button::icon_only(("take-back", index), Icon::Undo, "Cancel message").on_click(take_back);
+                let words = div().flex().items_center().gap(px(4.)).child("Queued").child(back);
                 Some(words.into_any_element())
             }
             None => time.filter(|_| shape.ends).map(IntoElement::into_any_element),
@@ -1066,7 +1066,7 @@ impl Transcript {
                 });
                 match found {
                     Ok(Some(helper)) => Beside::open(helper.id, title, window, cx),
-                    Ok(None) => this.show_trouble("The helper's work is not there any more.".into(), cx),
+                    Ok(None) => this.show_trouble("These steps are no longer available.".into(), cx),
                     Err(error) => this.show_trouble(failure(&error, cx), cx),
                 }
             })
@@ -1085,8 +1085,8 @@ impl Transcript {
         let style = cx.style();
         let c = &style.colors;
         if matches!(self.behind.get(&step.call), Some(Behind::OutOfReach)) {
-            let words = "Only people of the home that this assistant belongs to can look into it, and only if they were \
-                         in this chat from the start.";
+            let words =
+                "Only people from the assistant's home who were in this chat from the start can see the details.";
             return Some(div().text_caption(&style).text_color(c.text_tertiary).child(words));
         }
         if step.input.is_empty() && step.output.is_empty() {
@@ -1110,13 +1110,13 @@ impl Transcript {
         };
         let exactly = {
             let step = step.clone();
-            Button::new(("exactly", place), "Show everything")
+            Button::new(("exactly", place), "Show all")
                 .kind(Kind::Subtle)
                 .on_click(move |_, window, cx| exactly::open(&step, window, cx))
         };
         let helper = (step.kind == StepKind::Helper && !step.call.is_empty() && self.id.is_some()).then(|| {
             let (call, title) = (step.call.clone(), step.title.clone());
-            Button::new(("helper", place), "What the helper did").kind(Kind::Subtle).on_click(
+            Button::new(("helper", place), "Show helper steps").kind(Kind::Subtle).on_click(
                 cx.listener(move |this, _, window, cx| this.show_helper(call.clone(), title.clone(), window, cx)),
             )
         });
@@ -1128,7 +1128,7 @@ impl Transcript {
             // The lines say all there is to say.
             None if !step.changes.is_empty() => {}
             None => {
-                let shown = [exact("What it did", &step.input), exact("What came back", &step.output)];
+                let shown = [exact(step.kind.input_name(), &step.input), exact(step.kind.output_name(), &step.output)];
                 parts.extend(shown.into_iter().flatten().map(Div::into_any_element));
             }
         }
@@ -1332,7 +1332,7 @@ impl Transcript {
                             .child(div().flex_1().text_body(&style).child(words))
                     })
                     .collect();
-                let hint = if choices.is_empty() { "Write your answer below" } else { "Or write something else below" };
+                let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
                 let details = (!details.is_empty())
                     .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(px(21.)).child(details));
                 card.child(head(Icon::Sparkle, question))
@@ -1352,14 +1352,14 @@ impl Transcript {
         }
         let (others, leaves) = self.others(cx);
         let words = match leaves {
-            true => format!("{problem}. Whoever goes on gets to read what was said here, and it leaves your home."),
+            true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
         let others = others.into_iter().enumerate().map(|(place, name)| {
-            Button::new(("other", place), format!("Let {name} answer"))
+            Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
         });
-        Notice::new(Tone::Caution, "The AI could not go on")
+        Notice::new(Tone::Caution, "The assistant couldn't finish")
             .text(words)
             .child(
                 div()
@@ -1490,9 +1490,9 @@ fn screen_card(index: usize, built: Built, cx: &App) -> impl IntoElement + use<>
     let style = cx.style();
     let c = &style.colors;
     let note = match (built.is_changed, built.is_for_all) {
-        (true, _) => "Changed just now",
-        (_, true) => "New in everybody's app",
-        (_, false) => "New in your app, only for you",
+        (true, _) => "Updated",
+        (_, true) => "Added for everyone at home",
+        (_, false) => "Added for you",
     };
     let (name, radius) = (built.name.clone(), px(18.));
     div()
@@ -1546,7 +1546,7 @@ fn shortened(cx: &App) -> impl IntoElement + use<> {
         .text_caption(&style)
         .text_color(style.colors.text_tertiary)
         .child(line())
-        .child("From here on the AI remembers the essence of the above")
+        .child("Earlier messages were summarized")
         .child(line())
 }
 
@@ -1570,9 +1570,9 @@ fn in_short(made: &[Made]) -> Option<SharedString> {
     if names.is_empty() {
         return None;
     }
-    let place = if made.iter().all(|one| one.by.at_home) { " at home" } else { "" };
+    let place = if made.iter().all(|one| one.by.at_home) { " (local)" } else { "" };
     let who = match made.iter().rev().find_map(|one| Some((&one.by.name, one.instead.as_ref()?))) {
-        Some((standin, instead)) => format!("{standin}{place} stepped in for {}", instead.of),
+        Some((standin, instead)) => format!("{standin}{place}, fallback for {}", instead.of),
         None => format!("{}{place}", names.join(" and ")),
     };
     let seconds = made.iter().map(|one| one.milliseconds).sum::<u64>().div_ceil(1000);
@@ -1586,7 +1586,7 @@ fn in_short(made: &[Made]) -> Option<SharedString> {
 }
 
 fn price(dollars: f64) -> String {
-    if dollars < 0.01 { "under 1 cent".into() } else { format!("${dollars:.2}") }
+    if dollars < 0.01 { "less than $0.01".into() } else { format!("${dollars:.2}") }
 }
 
 /// The same for each model, with everything there is to know.
@@ -1606,9 +1606,9 @@ fn in_full(made: &[Made]) -> Vec<SharedString> {
         }
     }
     let words = |(sum, times): (Made, usize)| {
-        let place = if sum.by.at_home { "at home" } else { "outside your home" };
-        let times = if times == 1 { "once".to_owned() } else { format!("{times} times") };
-        let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "nothing".into() };
+        let place = if sum.by.at_home { "local" } else { "cloud" };
+        let times = if times == 1 { "1 request".to_owned() } else { format!("{times} requests") };
+        let cost = if sum.dollars > 0. { format!("${:.4}", sum.dollars) } else { "free".into() };
         let thousands = |count: u64| {
             let digits = count.to_string();
             let parts: Vec<&str> =
@@ -1616,8 +1616,13 @@ fn in_full(made: &[Made]) -> Vec<SharedString> {
             parts.join("\u{202f}")
         };
         format!(
-            "{} ({}) from {}, {place}. Asked {times}. It read {} tokens, {} of them remembered, and wrote {}. Cost: {cost}.",
-            sum.by.name, sum.by.model, sum.by.provider, thousands(sum.read), thousands(sum.remembered), thousands(sum.written),
+            "{} ({}), {}, {place}. {times}. Input: {} tokens ({} cached). Output: {} tokens. Cost: {cost}.",
+            sum.by.name,
+            sum.by.model,
+            sum.by.provider,
+            thousands(sum.read),
+            thousands(sum.remembered),
+            thousands(sum.written),
         )
         .into()
     };
@@ -1633,11 +1638,11 @@ fn in_full(made: &[Made]) -> Vec<SharedString> {
 
 fn why_absent(Instead { of, why }: &Instead) -> SharedString {
     match why {
-        Absence::Unreachable => format!("{of} did not answer."),
-        Absence::NoCredit => format!("The account that {of} belongs to had no credit left."),
-        Absence::KeyRefused => format!("The provider of {of} did not accept the hub's key."),
-        Absence::LimitReached => format!("This month's limit was used up, so {of} had to rest."),
-        Absence::Failed => format!("{of} could not go on with this conversation."),
+        Absence::Unreachable => format!("{of} didn't respond."),
+        Absence::NoCredit => format!("The account for {of} is out of credit."),
+        Absence::KeyRefused => format!("The provider of {of} rejected the API key."),
+        Absence::LimitReached => format!("{of} is paused because you've reached this month's limit."),
+        Absence::Failed => format!("{of} couldn't continue this chat."),
     }
     .into()
 }

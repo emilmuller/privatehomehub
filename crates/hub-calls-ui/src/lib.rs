@@ -159,7 +159,7 @@ impl Calls {
         }
         if active.is_some() != self.stays_on.is_some() {
             let video = active.as_ref().is_some_and(|call| call.video);
-            self.stays_on = active.is_some().then(|| stay_on("A call goes on", video, cx));
+            self.stays_on = active.is_some().then(|| stay_on("Call in progress", video, cx));
         }
         self.seen.retain(|seen| self.calls.iter().any(|call| call.id == *seen));
         for window in gone {

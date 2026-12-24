@@ -115,22 +115,21 @@ impl Invite {
             .gap(px(18.))
             .child(
                 div().text_body(&style).text_color(style.colors.text_secondary).child(
-                    "You get a message to send to your friends. As soon as they use it, your homes are connected.",
+                    "Create an invitation to send to your friends. Your homes are connected when they accept it.",
                 ),
             )
             .child(heading(
-                "Who can be found from there?",
-                "They see the name and the picture, and nothing else. Everybody can change that later.",
+                "Who can they find?",
+                "They only see the name and picture. Everyone can change this for themselves later.",
                 cx,
             ))
             .child(who_is_found(&self.decides_for, &self.found, false, Rc::new(choose), cx))
-            .child(
-                Notice::new(Tone::Info, "Connected homes reach your hub over the internet").text(
-                    "What you send each other is sealed, and nobody on the way can read it. The way is closed again when the last connection ends.",
-                ),
-            )
+            .child(Notice::new(Tone::Info, "Connected homes reach your hub over the internet").text(
+                "Everything you send each other is encrypted. When you disconnect the last home, this access is \
+                     turned off.",
+            ))
             .child(dialog_buttons(
-                Button::new("make", "Make an invitation")
+                Button::new("make", "Create invitation")
                     .primary()
                     .busy(self.is_busy)
                     .on_click(cx.listener(|this, _, _, cx| this.make(cx))),
@@ -144,31 +143,31 @@ impl Invite {
     fn send(&self, invitation: &HomeInvitation, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let message = format!(
-            "Let us connect our homes! Open Homes in Private Home Hub, choose “Use an invitation” and paste this message:\n\n{}",
+            "Let's connect our homes! In Private Home Hub, open Homes, choose “Use an invitation” and paste this \
+             message:\n\n{}",
             invitation.link
         );
         let copy = if self.was_copied {
             Button::new("copy", "Copied").icon(Icon::Check)
         } else {
-            Button::new("copy", "Copy the message").icon(Icon::Copy)
+            Button::new("copy", "Copy message").icon(Icon::Copy)
         };
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(div().text_body(&style).child("Send this message to your friends, the way you usually write to them."))
+            .child(div().text_body(&style).child("Send this message to your friends."))
             .child(
                 div()
                     .rounded(style.metrics.control_radius + px(2.))
                     .bg(style.colors.subtle_hover)
-                    .child(Copyable::new("link", "Only the link", invitation.link.clone())),
+                    .child(Copyable::new("link", "Copy link only", invitation.link.clone())),
             )
-            .child(
-                div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
-                    "It works once, until {}. Whoever uses it first is connected, so send it to nobody else. Leave your hub switched on until then.",
-                    until(invitation.expires_at)
-                )),
-            )
+            .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
+                "Works once and expires {}. Send it only to the home you want to connect with, and keep your hub \
+                     on until then.",
+                until(invitation.expires_at)
+            )))
             .child(dialog_buttons(
                 copy.primary().on_click(cx.listener(move |this, _, _, cx| this.copy(message.clone(), cx))),
                 Button::new("done", "Done").on_click(|_, window, cx| close_dialog(window, cx)),
@@ -194,10 +193,14 @@ pub fn connected(home: &OtherHome, ours: &str, cx: &App) -> AnyElement {
                 .gap(px(10.))
                 .py(px(10.))
                 .child(sign(&home.name, px(64.)))
-                .child(div().text_title(&style).text_center().child(format!("{} and you are connected", home.name)))
-                .child(div().text_body(&style).text_center().text_color(style.colors.text_secondary).child(
-                    "They see nothing but the people you chose, until somebody here shares something with them.",
-                )),
+                .child(div().text_title(&style).text_center().child(format!("Connected with {}", home.name)))
+                .child(
+                    div()
+                        .text_body(&style)
+                        .text_center()
+                        .text_color(style.colors.text_secondary)
+                        .child("They only see the people you chose, and what you share with them."),
+                ),
         )
         .child(numbers(&home.name, &home.number, ours, cx))
         .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(COMPARE))

@@ -95,7 +95,7 @@ impl Importer {
                         tracing::error!(%crashed, "files could not be looked at");
                         this.now = Now::Nothing;
                         this.trouble =
-                            Some("Something in these files cannot be read. Please try them one by one.".into());
+                            Some("Some of these files couldn't be read. Try importing them one at a time.".into());
                     }
                     Ok(found) if goes_on && found.things.is_empty() => this.now = Now::Lost(chosen),
                     Ok(found) if goes_on => this.go(found, choices, cx),
@@ -135,7 +135,8 @@ impl Importer {
             Err(error) => {
                 tracing::error!(%error, "an import cannot begin");
                 self.now = Now::Nothing;
-                self.trouble = Some("This computer has no room to remember how far it came.".into());
+                self.trouble =
+                    Some("Couldn't save the import progress. Check that this computer has enough free space.".into());
                 return;
             }
         };
@@ -148,7 +149,7 @@ impl Importer {
                         Step::Now(progress) => this.tell(progress, cx),
                         Step::Ended(Ok((outcome, photos))) => {
                             let words = summary(&outcome).into();
-                            done_doing(DOING, Some(("Everything is here".into(), words)), cx);
+                            done_doing(DOING, Some(("Import complete".into(), words)), cx);
                             this.now = Now::Done { outcome, photos: Arc::new(photos) };
                         }
                         Step::Ended(Err(error)) => {
@@ -233,7 +234,7 @@ fn hints(cx: &App) -> Hints {
 
 /// Asks for files, or for folders, and looks at them.
 pub fn ask(folders: bool, window: &Window, cx: &mut App) {
-    let title = "What do you want to bring along?";
+    let title = "Choose what to import";
     let asked = match folders {
         true => ask_folders(title, window).boxed_local(),
         false => ask_files(title, None, window).boxed_local(),
@@ -258,15 +259,15 @@ pub fn share(progress: &Progress) -> f32 {
 
 pub fn how_far(progress: &Progress) -> String {
     if progress.state == State::Waiting {
-        return "The hub is out of reach. It goes on by itself".into();
+        return "Can't connect to your hub. The import will continue automatically".into();
     }
     let (photos, messages) = (progress.photos, progress.messages);
     if messages.done < messages.of {
-        format!("{} to go", words::many(messages.of - messages.done, "message", "messages"))
+        format!("{} remaining", words::many(messages.of - messages.done, "message", "messages"))
     } else if photos.done < photos.of {
-        format!("{} to go", words::many(photos.of - photos.done, "photo or video", "photos and videos"))
+        format!("{} remaining", words::many(photos.of - photos.done, "photo or video", "photos and videos"))
     } else {
-        "Almost there".into()
+        "Finishing up".into()
     }
 }
 
@@ -283,7 +284,7 @@ pub fn summary(outcome: &Outcome) -> String {
         .map(|(count, one, more)| words::many(*count, one, more))
         .collect();
     match parts.as_slice() {
-        [] => "Everything was here already".into(),
+        [] => "No new items. Everything was already imported".into(),
         [one] => one.clone(),
         [parts @ .., last] => format!("{} and {last}", parts.join(", ")),
     }

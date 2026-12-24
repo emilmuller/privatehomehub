@@ -33,7 +33,7 @@ pub fn looked_after_by(person: &PersonSummary, people: &[PersonSummary], cx: &Ap
     let names: Vec<_> = names.collect();
     let (last, before) = names.split_last()?;
     let names = if before.is_empty() { (*last).to_owned() } else { format!("{} and {last}", before.join(", ")) };
-    Some(format!("Looked after by {names}"))
+    Some(format!("Managed by {names}"))
 }
 
 /// Asks for the day somebody was born.
@@ -46,11 +46,11 @@ pub fn birthday(person: Uuid, window: &mut Window, cx: &mut Context<OneLine>) ->
             Err(error) => Err(cx.update(|cx| failure(&error, cx))),
         })
     };
-    OneLine::new("Born on", A_DAY, save, window, cx)
+    OneLine::new("Birthday", A_DAY, save, window, cx)
 }
 
 pub const A_DAY: &str = "3 May 2014";
-pub const NO_DAY: &str = "Write the whole date, with the year, such as 3 May 2014.";
+pub const NO_DAY: &str = "Enter the full date, such as 3 May 2014.";
 
 fn name(person: Uuid, window: &mut Window, cx: &mut Context<OneLine>) -> OneLine {
     let save = move |text: String, cx: &mut App| {
@@ -174,11 +174,11 @@ impl Care {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(div().text_strong(&style).child(format!("Who looks after {name}?")))
+            .child(div().text_strong(&style).child(format!("Who manages {name}?")))
             .child(options(&rows, turn, cx))
             .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
-                "They can change the name, picture and birthday of {name}, until {name} has an account. Whoever runs the \
-                 hub always can."
+                "They can change the name, picture and birthday until {name} has an account. The hub's owner always \
+                 can."
             )))
     }
 
@@ -202,8 +202,8 @@ impl Care {
             .gap(px(12.))
             .child(div().text_strong(&style).child(format!("Remove {name}?")))
             .child(div().text_body(&style).child(format!(
-                "The picture and the birthday of {name} go, and photos do not say any more that {name} is on them. The \
-                 photos and events themselves stay."
+                "This deletes the picture and birthday of {name} and removes them from photo tags. The photos and \
+                 events stay."
             )))
             .child(div().flex().gap(px(8.)).child(remove).child(keep))
     }
@@ -220,14 +220,9 @@ impl Care {
         let name = first_name(&person.person.name).to_owned();
         let whose = |mine: &str, theirs: String| if is_me { mine.to_owned() } else { theirs };
         let can = [
-            (true, Change::Name, Icon::Edit, whose("Change your name", "Change the name".into())),
-            (
-                has_birthday,
-                Change::Birthday,
-                Icon::Named("birthday"),
-                whose("Change your birthday", "Change the birthday".into()),
-            ),
-            (!is_me, Change::Carers, Icon::Heart, format!("Who looks after {name}")),
+            (true, Change::Name, Icon::Edit, whose("Edit name", "Edit name".into())),
+            (has_birthday, Change::Birthday, Icon::Named("birthday"), whose("Edit birthday", "Edit birthday".into())),
+            (!is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
             (!is_me, Change::Remove, Icon::Delete, format!("Remove {name}")),
         ];
         let can: Vec<_> = can.into_iter().filter(|(can, ..)| *can).collect();
@@ -264,8 +259,7 @@ impl Care {
                 .child(smooth("asks").child(asks))
                 .child(smooth("trouble").in_gap(px(12.)).children(trouble))
         };
-        let label =
-            if is_me { "Change something about you".to_owned() } else { format!("Change something about {name}") };
+        let label = if is_me { "Edit your profile".to_owned() } else { format!("Edit {name}") };
         let trigger = Button::icon_only("care", Icon::More, label);
         let changed = this.clone();
         flyout("care-sheet", trigger, Anchor::TopLeft, content, cx).open(this.read(cx).is_open).on_open_change(

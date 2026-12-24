@@ -36,7 +36,7 @@ impl RestorePoints {
             |this: &mut Self| &mut this.points,
             |session| async move { session.restore_points().await },
         );
-        let label = cx.new(|cx| InputState::new(window, cx).placeholder("Before the big clean-up"));
+        let label = cx.new(|cx| InputState::new(window, cx).placeholder("Name (optional)"));
         cx.subscribe_in(&label, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.create(window, cx);
@@ -48,7 +48,7 @@ impl RestorePoints {
 
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let label = self.label.read(cx).value().trim().to_owned();
-        let label = if label.is_empty() { "Made by hand".to_owned() } else { label };
+        let label = if label.is_empty() { "Manual restore point".to_owned() } else { label };
         self.label.update(cx, |state, cx| state.set_value("", window, cx));
         // It shows up in the list.
         self.run(cx, None, async move |session| session.create_restore_point(&label).await);
@@ -56,7 +56,7 @@ impl RestorePoints {
 
     fn go_back(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.asking = None;
-        let done = "Done. How things were a moment ago is now a restore point too, so you can undo this.";
+        let done = "Restored. The previous state was saved as a restore point.";
         self.run(cx, Some(done), async move |session| session.go_back_to(id).await);
     }
 
@@ -89,13 +89,13 @@ impl RestorePoints {
         let style = cx.style();
         let id = point.id;
         let (icon, title) = match point.reason {
-            RestorePointReason::Automatic => (Icon::Refresh, "Made automatically".to_owned()),
+            RestorePointReason::Automatic => (Icon::Refresh, "Automatic".to_owned()),
             _ => (Icon::History, point.label.clone()),
         };
         let text = format!("{}, {}", capital(&ago(point.created_at)), size(point.size_bytes));
         let front = icon.size(px(20.)).text_color(style.colors.text_secondary);
         if self.asking != Some(id) {
-            let button = Button::new(SharedString::from(id.to_string()), "Go back to this")
+            let button = Button::new(SharedString::from(id.to_string()), "Restore")
                 .icon(Icon::Undo)
                 .disabled(self.busy)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -109,11 +109,11 @@ impl RestorePoints {
             cx.notify();
         }));
         let sure =
-            Button::new("sure", "Go back").primary().on_click(cx.listener(move |this, _, _, cx| this.go_back(id, cx)));
-        let question = "What was saved after this moment goes away. You can undo it.";
+            Button::new("sure", "Restore").primary().on_click(cx.listener(move |this, _, _, cx| this.go_back(id, cx)));
+        let question = "Changes made since then will be lost. You can undo this.";
         row(
             front,
-            format!("Go back to how it was {}?", ago(point.created_at)),
+            format!("Restore the version from {}?", ago(point.created_at)),
             question,
             vec![cancel.into_any_element(), sure.into_any_element()],
             first,
@@ -127,7 +127,7 @@ impl Render for RestorePoints {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = match &self.points {
             Loaded::Ready(points) if points.is_empty() => {
-                Card::new().child(div().text_body(&cx.style()).child("There are none yet.")).into_any_element()
+                Card::new().child(div().text_body(&cx.style()).child("No restore points yet.")).into_any_element()
             }
             Loaded::Ready(points) => {
                 let mut card = Card::new().flush();
@@ -138,7 +138,7 @@ impl Render for RestorePoints {
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
-        let text = "The hub makes one every day. If the AI ever messes something up, go back to how it was.";
+        let text = "Created automatically every day. Use one to undo unwanted changes, for example by the AI.";
         page(
             "restore-points",
             "Restore points",
@@ -154,11 +154,9 @@ impl Render for RestorePoints {
                             .flex()
                             .items_end()
                             .gap(px(12.))
-                            .child(
-                                div().flex_1().max_w(px(360.)).child(
-                                    Field::new(&self.label, "Make one now").icon(Icon::History).disabled(self.busy),
-                                ),
-                            )
+                            .child(div().flex_1().max_w(px(360.)).child(
+                                Field::new(&self.label, "New restore point").icon(Icon::History).disabled(self.busy),
+                            ))
                             .child(
                                 Button::new("create", "Create")
                                     .icon(Icon::Add)

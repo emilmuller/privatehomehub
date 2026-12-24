@@ -124,7 +124,7 @@ impl Quick {
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(details) = self.details().filter(|_| !self.saving) else { return };
         if details.title.is_empty() {
-            self.trouble = Some("What is it called?".into());
+            self.trouble = Some("Add a title.".into());
             cx.notify();
             return;
         }
@@ -212,7 +212,7 @@ impl Quick {
         let calendars: Vec<_> = calendars.collect();
         let icon = self.details().and_then(|details| details.icon);
         let icon = icon.or_else(|| self.target()?.details.icon.clone());
-        let title = if draft.title.is_empty() { "What is it called?".to_owned() } else { draft.title.clone() };
+        let title = if draft.title.is_empty() { "Add a title.".to_owned() } else { draft.title.clone() };
 
         div()
             .id("understood")
@@ -251,7 +251,7 @@ impl Quick {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
-                    .child(Button::new("more", "More details").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
+                    .child(Button::new("more", "More options").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
                         |this, _, window, cx| {
                             if let Some(details) = this.details() {
                                 this.clear(window, cx);
@@ -304,7 +304,7 @@ impl Render for Quick {
                                 .appearance(false)
                                 .bordered(false)
                                 .focus_bordered(false)
-                                .aria_label("Add an event in your own words")
+                                .aria_label("Add event")
                                 .px(px(0.))
                                 .text_size(style.metrics.body),
                         ),

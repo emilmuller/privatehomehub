@@ -132,7 +132,7 @@ impl Welcome {
             Step::Account { hub, details, .. } => {
                 let (title, text) = match details.purpose {
                     LinkPurpose::Claim => {
-                        ("Choose how you sign in".to_owned(), "You use this on every device you add later.".to_owned())
+                        ("Create your account".to_owned(), "You'll use it to sign in on all your devices.".to_owned())
                     }
                     LinkPurpose::Join => {
                         let home = &details.hub_name;
@@ -141,7 +141,7 @@ impl Welcome {
                             Some(name) => format!("Welcome, {name}"),
                             None => "Welcome".to_owned(),
                         };
-                        (title, format!("You are invited to {home}. Choose how you want to sign in."))
+                        (title, format!("You've been invited to {home}. Create your account to join."))
                     }
                     LinkPurpose::Recover => {
                         let who = details.username.as_deref().unwrap_or("your account");
@@ -189,7 +189,7 @@ impl Welcome {
             })
             .into_any_element()
         });
-        let somebody = Portrait::empty("somebody", "Somebody else").on_click(cx.listener(|this, _, window, cx| {
+        let somebody = Portrait::empty("somebody", "Add account").on_click(cx.listener(|this, _, window, cx| {
             if !this.busy {
                 this.let_somebody_in(window, cx);
             }
@@ -197,9 +197,9 @@ impl Welcome {
         let portraits: Vec<_> =
             portraits.chain((!self.tidying).then(|| somebody.into_any_element())).enumerate().collect();
         let (title, text) = if self.tidying {
-            ("Who left?", "Click somebody to take them off this computer. Their account stays on the hub.")
+            ("Remove an account", "Select an account to remove it from this computer. It isn't deleted from the hub.")
         } else {
-            ("Who's here?", "Everybody has their own place at home.")
+            ("Who's signing in?", "Select your account.")
         };
         column()
             .child(heading(title, text, cx))
@@ -209,7 +209,7 @@ impl Welcome {
             ))
             .child(Link::new(
                 "tidy",
-                if self.tidying { "Done" } else { "Remove somebody" },
+                if self.tidying { "Done" } else { "Remove an account" },
                 cx.listener(|this, _, _, cx| {
                     this.tidying = !this.tidying;
                     cx.notify();
@@ -226,7 +226,7 @@ impl Welcome {
         }
         let words = self.trouble.as_ref().map(|trouble| trouble.words.clone()).unwrap_or_default();
         column()
-            .child(heading("Looking for your hub", words, cx))
+            .child(heading("Can't connect to your hub", words, cx))
             .child(self.failure(cx))
             .child(
                 div()
@@ -235,12 +235,7 @@ impl Welcome {
                     .gap(px(12.))
                     .text_body(&cx.style())
                     .child(progress_ring("trying", px(18.), cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child("The app keeps trying and lets you in as soon as the hub answers."),
-                    ),
+                    .child(div().flex_1().min_w_0().child("Retrying. You'll be signed in when the hub responds.")),
             )
             .child(div().pt(px(4.)).child(another))
     }
@@ -251,16 +246,16 @@ impl Welcome {
             let door = if info.claimed {
                 let hub = hub.clone();
                 let go_in = cx.listener(move |this, _, window, cx| this.show_sign_in(hub.clone(), window, cx));
-                Door::new(("door", index), info.name.clone(), "Here on your network").on_click(go_in)
+                Door::new(("door", index), info.name.clone(), "On your network").on_click(go_in)
             } else if self.left_new_hub().is_some_and(|new| new.key() == hub.key()) {
                 let go_back = cx.listener(|this, _, window, cx| this.go_back(window, cx));
-                Door::new(("door", index), "A new hub", "Here on this computer").on_click(go_back)
+                Door::new(("door", index), "New hub", "On this computer").on_click(go_back)
             } else if let Some(address) = hub.address().filter(|_| Self::can_make_hub()) {
                 // Whoever can sign in to its computer owns it, so that works as well as the link.
                 let take = cx.listener(move |this, _, window, cx| this.take_over(&address, window, cx));
-                Door::new(("door", index), "A new hub", "Nobody has moved in yet").on_click(take)
+                Door::new(("door", index), "New hub", "Not set up yet").on_click(take)
             } else {
-                Door::new(("door", index), "A new hub", "Paste the link that it shows, and it is yours")
+                Door::new(("door", index), "New hub", "Paste the link it shows to set it up")
             };
             div().child(door).rise(("door", index), index)
         });
@@ -271,9 +266,9 @@ impl Welcome {
             .h(px(20.))
             .text_caption(&cx.style())
             .child(Light::new("searching", px(12.)).working(true))
-            .child("Looking around on your network");
+            .child("Searching your network…");
         let page = column()
-            .child(heading("Come on in", "Connect this device to the hub in your home.", cx))
+            .child(heading("Connect to your hub", "Choose a hub on your network.", cx))
             .child(self.notice(cx))
             .child(self.failure(cx))
             .child(self.sleeper(cx));
@@ -294,34 +289,33 @@ impl Welcome {
                 div()
                     .flex()
                     .justify_between()
-                    .child(Link::new("link", "I have a link or an address", use_link))
-                    .children(Self::can_make_hub().then(|| Link::new("no-hub", "I have no hub yet", no_hub))),
+                    .child(Link::new("link", "Enter a link or address", use_link))
+                    .children(Self::can_make_hub().then(|| Link::new("no-hub", "Set up a new hub", no_hub))),
             );
         }
         page.child(
-            self.field(Ask::Place, "Invitation or address").icon(Icon::Link).hint(
-                "Got an invitation? Paste all of it here. The address of the hub works too, such as 192.168.1.20.",
-            ),
+            self.field(Ask::Place, "Invitation or address")
+                .icon(Icon::Link)
+                .hint("Paste your invitation, or enter the hub's address, such as 192.168.1.20."),
         )
         .child(self.go_on("Continue", cx))
-        .children((self.nearby.is_empty() && Self::can_make_hub()).then(|| {
-            Door::new("no-hub", "No hub yet?", "The app sets one up for you").icon(Icon::Add).on_click(no_hub)
-        }))
+        .children(
+            (self.nearby.is_empty() && Self::can_make_hub())
+                .then(|| Door::new("no-hub", "No hub yet?", "Set up a new one").icon(Icon::Add).on_click(no_hub)),
+        )
     }
 
     fn set_up(&self, cx: &mut Context<Self>) -> Div {
         column()
-            .child(heading("Welcome home", "Your new hub is ready. Two names, and it is yours.", cx))
+            .child(heading("Set up your home", "Choose a name for your home and enter yours.", cx))
             .child(self.notice(cx))
-            .child(
-                self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Everybody you invite sees this."),
-            )
+            .child(self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Shown to everyone you invite."))
             .child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             .child(self.go_on("Next", cx))
             .children((!self.has_made_hub).then(|| {
                 Link::new(
                     "another",
-                    "We have a hub already",
+                    "Connect to an existing hub",
                     cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
                 )
             }))
@@ -359,34 +353,27 @@ impl Welcome {
             )
             .children(self.next_time(cx))
             .child(self.go_on(action, cx))
-            .child(
-                div()
-                    .text_caption(&cx.style())
-                    .child("Your password never leaves this device, so nobody can look it up for you. Keep it safe."),
-            )
+            .child(div().text_caption(&cx.style()).child("Nobody can recover your password for you, so keep it safe."))
     }
 
     fn assistant(&self, cx: &mut Context<Self>) -> Div {
         let has_name = !self.form.is_empty(Ask::Assistant, cx);
-        let text =
-            "Your home has an assistant. It answers questions, helps out in your chats and remembers what matters.";
+        let text = "Your home has an AI assistant that answers questions and helps in your chats.";
         column()
             .child(Light::new("assistant", px(56.)).working(has_name))
-            .child(heading("One more at home", text, cx))
+            .child(heading("Name your assistant", text, cx))
             .child(self.notice(cx))
-            .child(
-                self.field(Ask::Assistant, "What do you want to call it?")
-                    .icon(Icon::Sparkle)
-                    .hint("You can change it whenever you like."),
-            )
-            .child(self.go_on("Go inside", cx))
+            .child(self.field(Ask::Assistant, "Name").icon(Icon::Sparkle).hint("You can change this later."))
+            .child(self.go_on("Finish", cx))
     }
 
     fn sign_in(&self, home: String, who: Option<&Known>, cx: &mut Context<Self>) -> Div {
         let top = match who {
-            Some(Known { person, .. }) => welcome_back(person, format!("Your password opens {home}."), cx),
+            Some(Known { person, .. }) => {
+                welcome_back(person, format!("Enter your password to sign in to {home}."), cx)
+            }
             None if self.people.is_empty() => heading("Welcome back", format!("Sign in to {home}."), cx),
-            None => heading("Hello there", format!("Sign in to {home}."), cx),
+            None => heading("Sign in", format!("Sign in to {home}."), cx),
         };
         let other = match who {
             Some(_) => self.somebody_else(cx),
@@ -428,8 +415,8 @@ impl Welcome {
             )
             .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
                 let command = "homehub-server recover USERNAME";
-                Notice::new(Tone::Info, "You need a new link")
-                    .text("Whoever runs the hub can make one on the computer it runs on, with this command:")
+                Notice::new(Tone::Info, "You need a reset link")
+                    .text("The hub's owner can create one by running this command on the hub's computer:")
                     .child(
                         div()
                             .pt(px(6.))
@@ -444,9 +431,9 @@ impl Welcome {
     fn ask_code(&self, home: &str, person: &Person, cx: &mut Context<Self>) -> Div {
         let password = cx.listener(|this, _, window, cx| this.use_password(window, cx));
         column()
-            .child(welcome_back(person, format!("Your code opens {home}."), cx))
+            .child(welcome_back(person, format!("Enter your PIN to open {home}."), cx))
             .child(
-                CodeField::new(&self.code, "Your code")
+                CodeField::new(&self.code, "PIN")
                     .error(self.trouble.as_ref().map(|trouble| trouble.words.clone()), self.wrong)
                     .busy(self.busy),
             )
@@ -454,25 +441,24 @@ impl Welcome {
                 div()
                     .flex()
                     .justify_between()
-                    .child(Link::new("password", "Use your password", password))
+                    .child(Link::new("password", "Use password instead", password))
                     .children(self.somebody_else(cx)),
             )
     }
 
     fn new_code(&self, choose: &Entity<ChooseCode>, cx: &mut Context<Self>) -> Div {
-        let text = "Four digits get you in on this computer from now on. Your password stays as it is.";
+        let text = "Use a 4-digit PIN to sign in on this computer. Your password stays the same.";
         let not_now = cx.listener(|this, _, _, cx| this.go_inside(WayIn::Password, cx));
-        column().child(heading("Choose a code", text, cx)).child(choose.clone()).child(div().flex().child(Link::new(
-            "not-now",
-            "Keep using my password",
-            not_now,
-        )))
+        column()
+            .child(heading("Create a PIN", text, cx))
+            .child(choose.clone())
+            .child(div().flex().child(Link::new("not-now", "Not now", not_now)))
     }
 
     /// Whoever shares this computer finds this on the page before.
     fn somebody_else(&self, cx: &mut Context<Self>) -> Option<Link> {
         let go = cx.listener(|this, _, window, cx| this.let_somebody_in(window, cx));
-        (!self.is_shared()).then(|| Link::new("somebody", "Somebody else", go))
+        (!self.is_shared()).then(|| Link::new("somebody", "Use another account", go))
     }
 
     /// A question that only comes up when somebody else uses this computer too.
@@ -487,7 +473,7 @@ impl Welcome {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_label(&style).child("Next time I get in with"))
+                .child(div().text_label(&style).child("Next time, sign in with"))
                 .child(div().flex().child(Segmented::new(
                     "way-in",
                     WayIn::NAMES,
@@ -514,7 +500,7 @@ impl Welcome {
 
     /// The hub on this computer could not start.
     pub(super) fn failure(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let words = "The hub on this computer could not start";
+        let words = "Couldn't start the hub on this computer";
         smooth("failure")
             .in_gap(GAP)
             .children(self.failure_here.clone().map(|reason| self.caution(words.into(), Some(reason), cx)))
@@ -526,7 +512,7 @@ impl Welcome {
         let Some(reason) = reason else { return notice };
         let more = Link::new(
             "why",
-            if self.shows_help { "Hide the reason" } else { "Show the reason" },
+            if self.shows_help { "Hide details" } else { "Show details" },
             cx.listener(|this, _, _, cx| {
                 this.shows_help = !this.shows_help;
                 cx.notify();

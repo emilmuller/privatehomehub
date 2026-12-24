@@ -266,7 +266,7 @@ impl Draw<'_, '_, '_> {
                         .border_dashed()
                         .border_color(c.control_border)
                         .text_caption(&style)
-                        .child("Nothing here"),
+                        .child("No items"),
                 )
             });
         let inside = match column.drop.clone() {

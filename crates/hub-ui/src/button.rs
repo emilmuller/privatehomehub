@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui_kit::component::Selectable;
+use gpui_kit::component::{Selectable, tooltip::Tooltip};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ClickEvent, Div, ElementId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
@@ -258,6 +258,10 @@ impl RenderOnce for Button {
             .child(words)
             .children(ring)
             .children(focus.as_ref().and_then(|focus| focus.ring(radius, &style)))
+            // An icon alone does not say to everybody what it does. While its menu is open, that says it.
+            .when_some(self.name.filter(|_| only_icon && !self.held), |this, name| {
+                this.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            })
             .warm(&id, lit, move |this, light| surface(this, kind, disabled, light, &style.colors))
     }
 }

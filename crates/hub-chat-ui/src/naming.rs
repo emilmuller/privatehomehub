@@ -70,7 +70,7 @@ impl Render for Naming {
         let style = cx.style();
         let is_changed = self.new_name(cx).is_some() || self.is_saving;
         let face = HomeAssistant::face("naming-face", FACE, cx).working(self.is_saving);
-        let face = Changeable::around("change-face", "Choose a picture for it", face, FACE, |_, window, cx| {
+        let face = Changeable::around("change-face", "Choose a picture", face, FACE, |_, window, cx| {
             if let Some(person) = HomeAssistant::person(cx).cloned() {
                 choose_picture(person, None, window, cx);
             }
@@ -80,7 +80,7 @@ impl Render for Naming {
             .items_end()
             .gap(px(14.))
             .child(face)
-            .child(div().flex_1().min_w_0().child(Field::new(&self.name, "What do you call it?")))
+            .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
             .when(is_changed, |this| {
                 let save = Button::new("save-name", "Save")
                     .primary()
@@ -88,7 +88,7 @@ impl Render for Naming {
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
                 this.child(div().flex_none().pb(px(4.)).child(save))
             });
-        let words = "The same for everybody at home. In a chat with others it answers when somebody calls it.";
+        let words = "Everyone at home sees this name. In group chats, say the name to ask the assistant.";
         let card = div()
             .flex()
             .flex_col()
@@ -96,7 +96,7 @@ impl Render for Naming {
             .child(field)
             .child(div().pl(FACE + px(14.)).text_caption(&style).child(words))
             .children(
-                self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, "That did not work").text(trouble)),
+                self.trouble.clone().map(|trouble| Notice::new(Tone::Caution, "Something went wrong").text(trouble)),
             );
         Card::new().child(card)
     }

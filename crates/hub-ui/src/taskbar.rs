@@ -96,9 +96,9 @@ fn dot(picture: &mut RgbaImage, color: Rgba) {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub use elsewhere::{set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
+pub use elsewhere::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
 #[cfg(target_os = "windows")]
-pub use on_windows::{set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
+pub use on_windows::{icon_file_changed, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks};
 
 #[cfg(not(target_os = "windows"))]
 use elsewhere::clock_icon_size;
@@ -107,6 +107,8 @@ use on_windows::clock_icon_size;
 
 #[cfg(not(target_os = "windows"))]
 mod elsewhere {
+    use std::path::Path;
+
     use gpui_kit::{App, Window};
 
     use super::{TaskbarGroup, TaskbarMarks, TaskbarTask};
@@ -114,6 +116,8 @@ mod elsewhere {
     pub fn set_taskbar_group(_: &TaskbarGroup, _: &Window) {}
 
     pub fn set_taskbar_tasks(_: Vec<(String, Vec<TaskbarTask>)>) {}
+
+    pub fn icon_file_changed(_: &Path) {}
 
     pub fn set_taskbar_marks(_: TaskbarMarks, _: &Window, _: &App) {}
 
@@ -127,6 +131,7 @@ mod on_windows {
     use std::{
         cell::{OnceCell, RefCell},
         collections::HashMap,
+        path::Path,
         thread,
     };
 
@@ -148,8 +153,8 @@ mod on_windows {
                     DefSubclassProc, DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW,
                     ITaskbarList3,
                     PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
-                    RemoveWindowSubclass, SetWindowSubclass, ShellLink, TBPF_INDETERMINATE, TBPF_NOPROGRESS,
-                    TBPF_NORMAL, TaskbarList,
+                    RemoveWindowSubclass, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify, SetWindowSubclass, ShellLink,
+                    TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TaskbarList,
                 },
                 WindowsAndMessaging::{
                     DestroyIcon, GetSystemMetrics, HICON, RegisterWindowMessageW, SM_CXSMICON, WM_NCDESTROY,
@@ -191,6 +196,17 @@ mod on_windows {
         };
         if let Err(error) = set() {
             tracing::warn!(%error, "a window stays with the others on the taskbar");
+        }
+    }
+
+    /// Has Windows look at an `.ico` file again. It remembers what was in it, and would go on showing that.
+    pub fn icon_file_changed(path: &Path) {
+        let path = HSTRING::from(path.as_os_str());
+        // SAFETY: with this flag the first thing is a path that ends with a zero, as `HSTRING` does, and Windows copies it
+        // during the call.
+        #[allow(unsafe_code)]
+        unsafe {
+            SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None);
         }
     }
 

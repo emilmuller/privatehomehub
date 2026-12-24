@@ -164,7 +164,7 @@ impl Live {
                     Err(error) if this.is_picture && is_out_of_reach(&error) => {
                         this.ticked.clear();
                         if acts {
-                            this.say("This can't be used any more, only looked at.".into(), Tone::Caution, cx);
+                            this.say("This is an old version and is read-only.".into(), Tone::Caution, cx);
                         }
                     }
                     Err(error) => {
@@ -310,15 +310,15 @@ impl Live {
         let problem = self.broken.clone()?;
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-            ask(format!("{name} does not work. Please repair it. It says: {problem}"), cx);
+            ask(format!("{name} has an error. Please fix it. The error is: {problem}"), cx);
         };
         let what = match self.program.room {
-            Room::Page => "Something on this screen does not work",
-            Room::Between => "This does not work any more",
+            Room::Page => "Part of this screen has an error",
+            Room::Between => "This has an error",
         };
         let notice = Notice::new(Tone::Caution, what)
-            .text("The AI that made it can repair it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Repair it").icon(Icon::Sparkle).on_click(fix)));
+            .text("The assistant can fix it.")
+            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Sparkle).on_click(fix)));
         Some(div().pb(px(18.)).child(notice).rise(("broken", self.sayings), 0))
     }
 

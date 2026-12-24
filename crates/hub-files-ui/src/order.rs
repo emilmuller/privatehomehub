@@ -94,8 +94,8 @@ impl Order {
         let keeps = self.keeps.ready().into_iter().flatten().map(|keeps| {
             let space = keeps.space;
             let (id, words) = match space {
-                Space::Household => ("order-household", "The photos of everybody at home"),
-                Space::Private => ("order-private", "Your private photos"),
+                Space::Household => ("order-household", "Shared photos"),
+                Space::Private => ("order-private", "Private photos"),
             };
             let this = cx.entity().downgrade();
             switch(id, words, keeps.on, cx, move |on, _, cx| {
@@ -118,14 +118,14 @@ impl Order {
         let (icon, title) = told(deed);
         let id = deed.id;
         let undone = deed.undone;
-        let private = if deed.space == Space::Private { ", only you see this" } else { "" };
-        let (words, sign) = if undone { ("Do it after all", Icon::Repeat) } else { ("Undo", Icon::Undo) };
+        let private = if deed.space == Space::Private { ", private" } else { "" };
+        let (words, sign) = if undone { ("Redo", Icon::Repeat) } else { ("Undo", Icon::Undo) };
         let button = Button::new(SharedString::from(format!("undo-{id}")), words)
             .icon(sign)
             .kind(Kind::Subtle)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.undo(id, !undone, cx)));
         let clear = (deed.what == DeedKind::Copies && !undone && deed.count > 0).then(|| {
-            let words = if deed.count == 1 { "Move the copy to the trash" } else { "Move the copies to the trash" };
+            let words = if deed.count == 1 { "Move duplicate to trash" } else { "Move duplicates to trash" };
             Button::new(SharedString::from(format!("clear-{id}")), words)
                 .icon(Icon::Delete)
                 .kind(Kind::Subtle)
@@ -213,14 +213,14 @@ impl Order {
             .pt(px(14.))
             .pb(px(48.))
             .child(div().text_body(&style).text_color(style.colors.text_secondary).child(
-                "Your hub makes albums of trips and parties, puts the best of many equal photos in front and copies \
-                 behind the original, and sets screenshots and papers apart. It looks at them at home, never deletes anything, and leaves alone what you \
-                 did yourself. To find a good name for an album it asks the AI of your home, which gets the days, places \
-                 and names, but no photo.",
+                "Your hub creates albums for trips and events, groups similar photos and duplicates, and moves \
+                 screenshots and photos of documents out of the main view. It never deletes anything or changes what \
+                 you've organized yourself. Photos are analyzed on your hub. To name an album, it sends dates, places \
+                 and people's names to your AI, but never photos.",
             ))
             .child(self.switches(cx).pt(px(16.)).pb(px(6.)))
             .child(smooth("trouble").children(
-                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "That did not work").text(words)),
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words)),
             ))
             .children(deeds)
             .when(nothing, |this| {
@@ -229,7 +229,7 @@ impl Order {
                         .pt(px(28.))
                         .text_body(&style)
                         .text_color(style.colors.text_tertiary)
-                        .child("There was nothing to put in order yet."),
+                        .child("Nothing organized yet."),
                 )
             })
             .child(
@@ -237,7 +237,7 @@ impl Order {
                     .pt(px(28.))
                     .text_caption(&style)
                     .text_color(style.colors.text_tertiary)
-                    .child("The names of towns are from GeoNames, CC BY 4.0."),
+                    .child("City names from GeoNames, CC BY 4.0."),
             )
     }
 }
@@ -253,19 +253,20 @@ fn told(deed: &Deed) -> (Icon, SharedString) {
     let (icon, title) = match deed.what {
         DeedKind::Album => {
             let name = deed.name.as_deref().unwrap_or("Album");
-            (Icon::Album, format!("Made the album “{name}” with {count} photos"))
+            (Icon::Album, format!("Created album “{name}” with {count} photos"))
         }
-        DeedKind::Screenshots if count == 1 => (Icon::Phone, "Set a screenshot apart".into()),
-        DeedKind::Screenshots => (Icon::Phone, format!("Set {count} screenshots apart")),
-        DeedKind::Papers if count == 1 => (Icon::Notes, "Set a photo of a paper apart".into()),
-        DeedKind::Papers => (Icon::Notes, format!("Set {count} photos of papers apart")),
-        DeedKind::Copies if deed.undone => (Icon::Copy, "Found copies of photos".into()),
+        DeedKind::Screenshots if count == 1 => (Icon::Phone, "Moved 1 screenshot to Screenshots".into()),
+        DeedKind::Screenshots => (Icon::Phone, format!("Moved {count} screenshots to Screenshots")),
+        DeedKind::Papers if count == 1 => (Icon::Notes, "Moved 1 photo to Documents".into()),
+        DeedKind::Papers => (Icon::Notes, format!("Moved {count} photos to Documents")),
+        DeedKind::Copies if deed.undone => (Icon::Copy, "Found duplicates".into()),
         DeedKind::Copies => {
-            let copies = if count == 1 { "a copy".to_owned() } else { format!("{} copies", words::count(count)) };
+            let copies =
+                if count == 1 { "1 duplicate".to_owned() } else { format!("{} duplicates", words::count(count)) };
             let room = if deed.bytes > 0 { format!(", {}", words::size(deed.bytes as i64)) } else { String::new() };
-            (Icon::Copy, format!("Put {copies} behind the original{room}"))
+            (Icon::Copy, format!("Grouped {copies}{room}"))
         }
-        DeedKind::Alike => (Icon::Copy, format!("Put the best of {count} photos that are alike in front")),
+        DeedKind::Alike => (Icon::Copy, format!("Grouped {count} similar photos")),
     };
     (icon, title.into())
 }

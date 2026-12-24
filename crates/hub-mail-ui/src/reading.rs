@@ -258,10 +258,10 @@ impl Reading {
         let who = thread.mails.last().map(|mail| mail.from.called().to_owned()).unwrap_or_default();
         match thread.unsubscribe.clone() {
             Some(Unsubscribe::OnPage { address }) => {
-                let words = "They only let you stop it on a page of theirs. It learns that somebody reads mail at this \
-                     address, so only open it if you know who they are.";
+                let words = "To unsubscribe, you have to visit their website. This confirms that your address is \
+                             active, so only continue if you trust the sender.";
                 let open = move |cx: &mut App| cx.open_url(&address);
-                Sure::ask(format!("Stop mail from {who}?"), words, "Open the page", "Cancel", open, window, cx);
+                Sure::ask(format!("Unsubscribe from {who}?"), words, "Open website", "Cancel", open, window, cx);
             }
             Some(Unsubscribe::ByHub) => {
                 let (this, handle) = (cx.weak_entity(), window.window_handle());
@@ -269,8 +269,8 @@ impl Reading {
                     let this = this.clone();
                     let _ = handle.update(cx, |_, window, cx| this.update(cx, |this, cx| this.stop_them(window, cx)));
                 };
-                let words = "Your hub tells them that you do not want it any more. What came already stays.";
-                Sure::ask(format!("Stop mail from {who}?"), words, "Stop it", "Cancel", stop, window, cx);
+                let words = "Your hub sends them an unsubscribe request. Emails you've already received stay.";
+                Sure::ask(format!("Unsubscribe from {who}?"), words, "Unsubscribe", "Cancel", stop, window, cx);
             }
             None => {}
         }
@@ -279,7 +279,7 @@ impl Reading {
     fn stop_them(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
         let done = |this: &mut Self, (): (), _: &mut Window, _: &mut Context<Self>| {
-            this.said = Some((Tone::Success, "They know now that you do not want this any more.".into()));
+            this.said = Some((Tone::Success, "Unsubscribe request sent.".into()));
         };
         self.ask(Busy::Stopping, async move |session| session.unsubscribe_mail(id).await, done, window, cx);
     }
@@ -353,7 +353,7 @@ impl Reading {
             let saved = saved.await;
             let _ = this.update(cx, |this, cx| {
                 this.said = Some(match saved {
-                    Ok(()) => (Tone::Success, format!("Saved {name}").into()),
+                    Ok(()) => (Tone::Success, format!("Downloaded {name}").into()),
                     Err(error) => (Tone::Critical, failure(&error, cx)),
                 });
                 cx.notify();
@@ -366,7 +366,7 @@ impl Reading {
         let index = file.index;
         let to = Destination { space: Space::Private, parent: None };
         let done = |this: &mut Self, file: hub_client::protocol::File, _: &mut Window, _: &mut Context<Self>| {
-            this.said = Some((Tone::Success, format!("“{}” is among your files now.", file.name).into()));
+            this.said = Some((Tone::Success, format!("Saved “{}” to your files.", file.name).into()));
         };
         self.ask(Busy::Opening, async move |session| session.keep_mail_file(mail, index, &to).await, done, window, cx);
     }
@@ -401,24 +401,24 @@ impl Reading {
         let is_busy = |what| self.busy == Some(what);
         let mut deeds: Vec<AnyElement> = Vec::new();
         if line.to_answer && self.answer.is_none() {
-            let answer = Button::new("answer", "Answer")
+            let answer = Button::new("answer", "Reply")
                 .icon(Icon::Reply)
                 .busy(is_busy(Busy::Answering))
                 .on_click(cx.listener(|this, _, window, cx| this.begin_answer(false, window, cx)));
-            let done = Button::new("no-answer", "Needs no answer")
+            let done = Button::new("no-answer", "Doesn't need a reply")
                 .kind(Kind::Subtle)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::ToAnswer(false)))));
             deeds.extend([answer.into_any_element(), done.into_any_element()]);
         }
         if line.to_remember {
-            let remember = Button::new("remember", "Put it in the calendar")
+            let remember = Button::new("remember", "Add to calendar")
                 .icon(Icon::Calendar)
                 .busy(is_busy(Busy::Remembering))
                 .on_click(cx.listener(|this, _, window, cx| this.remember(window, cx)));
             deeds.push(remember.into_any_element());
         }
         if thread.unsubscribe.is_some() && line.kind == hub_client::protocol::mail::Kind::News {
-            let stop = Button::new("stop", "Stop these")
+            let stop = Button::new("stop", "Unsubscribe")
                 .icon(Icon::Named("not-allowed"))
                 .busy(is_busy(Busy::Stopping))
                 .on_click(cx.listener(|this, _, window, cx| this.unsubscribe(window, cx)));
@@ -508,7 +508,7 @@ impl Reading {
                                 .gap(px(8.))
                                 .child(div().flex_1().text_strong(&style).child("You"))
                                 .child(progress_ring(("leaving", draft.id.as_u64_pair().1), px(12.), cx))
-                                .child(div().text_caption(&style).child("On its way")),
+                                .child(div().text_caption(&style).child("Sending")),
                         )
                         .child(
                             div()
@@ -536,9 +536,9 @@ impl Reading {
         let shows_address = !mail.is_mine && !mail.from.name.is_empty();
         let more = {
             let options = vec![
-                Picked::from("Answer").icon(Icon::Reply),
-                Picked::from("Answer everybody").icon(Icon::People),
-                Picked::from("Pass on").icon(Icon::Forward),
+                Picked::from("Reply").icon(Icon::Reply),
+                Picked::from("Reply all").icon(Icon::People),
+                Picked::from("Forward").icon(Icon::Forward),
             ];
             let this = cx.weak_entity();
             let button = Button::icon_only(("mail-more", turn), Icon::More, "More");
@@ -548,7 +548,7 @@ impl Reading {
             })
         };
         let page = mail.has_page.then(|| {
-            Button::icon_only(("page", turn), Icon::Globe, "See it as they designed it")
+            Button::icon_only(("page", turn), Icon::Globe, "Show original formatting")
                 .on_click(cx.listener(move |this, _, _, cx| this.open_page(id, cx)))
         });
         let head = div()
@@ -598,7 +598,7 @@ impl Reading {
             div().pl(px(14.)).border_l_2().border_color(c.divider).child(quoted)
         });
         let quote_button = (!mail.quoted.is_empty()).then(|| {
-            let name = if shows_quote { "Hide the earlier mails" } else { "Show the earlier mails it repeats" };
+            let name = if shows_quote { "Hide quoted text" } else { "Show quoted text" };
             let button =
                 Button::icon_only(("quote", turn), Icon::More, name).on_click(cx.listener(move |this, _, _, cx| {
                     if !this.quotes.remove(&id) {
@@ -626,9 +626,7 @@ impl Reading {
                     .pl(px(50.))
                     .children(text)
                     .when(is_empty, |this| {
-                        this.child(
-                            div().text_body(&style).text_color(c.text_tertiary).child("There are no words in it."),
-                        )
+                        this.child(div().text_body(&style).text_color(c.text_tertiary).child("This email has no text."))
                     })
                     .children(files)
                     .children(quote_button)
@@ -643,12 +641,10 @@ impl Reading {
         let c = &style.colors;
         let id = SharedString::from(format!("file-{turn}-{}", file.index));
         let is_program = open::is_program(&file.name);
-        let options = vec![
-            Picked::from("Keep it in your files").icon(Icon::Folder),
-            Picked::from("Save it on this computer").icon(Icon::Download),
-        ];
+        let options =
+            vec![Picked::from("Save to your files").icon(Icon::Folder), Picked::from("Download").icon(Icon::Download)];
         let (this, this_file) = (cx.weak_entity(), file.clone());
-        let more = Button::icon_only(SharedString::from(format!("{id}-more")), Icon::ChevronDown, "Keep it");
+        let more = Button::icon_only(SharedString::from(format!("{id}-more")), Icon::ChevronDown, "Save");
         let more = menu(
             SharedString::from(format!("{id}-menu")),
             more,
@@ -663,7 +659,7 @@ impl Reading {
         );
         let opens = file.clone();
         let note = match is_program {
-            true => format!("A program, {}. Only save it if you know them", size(file.size.cast_signed())),
+            true => format!("Program, {}. Only download it if you trust the sender", size(file.size.cast_signed())),
             false => size(file.size.cast_signed()),
         };
         div()
@@ -713,7 +709,7 @@ impl Reading {
         for (at, mail) in thread.mails.iter().enumerate() {
             if hidden.contains(&at) {
                 if at == hidden.start {
-                    let label = format!("{} earlier mails", hidden.len());
+                    let label = format!("{} earlier emails", hidden.len());
                     let show = Button::new("earlier", label).kind(Kind::Subtle).icon(Icon::MoreUpDown).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.shows_earlier = true;
@@ -762,20 +758,20 @@ impl Reading {
             .gap(px(8.))
             .pl(px(50.))
             .child(
-                Button::new("reply", "Answer")
+                Button::new("reply", "Reply")
                     .icon(Icon::Reply)
                     .busy(is_busy)
                     .on_click(cx.listener(|this, _, window, cx| this.begin_answer(false, window, cx))),
             )
             .when(among > 0, |this| {
                 this.child(
-                    Button::new("reply-all", "Answer everybody")
+                    Button::new("reply-all", "Reply all")
                         .icon(Icon::People)
                         .on_click(cx.listener(|this, _, window, cx| this.begin_answer(true, window, cx))),
                 )
             })
             .child(
-                Button::new("pass-on", "Pass on")
+                Button::new("pass-on", "Forward")
                     .icon(Icon::Forward)
                     .on_click(cx.listener(|this, _, window, cx| this.pass_on(window, cx))),
             )
@@ -805,7 +801,7 @@ impl Render for Reading {
                 .text_body(&style)
                 .text_color(c.text_secondary)
                 .child(ring)
-                .child("One moment")
+                .child("Loading…")
         });
         div().size_full().child(
             div()

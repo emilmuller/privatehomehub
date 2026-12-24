@@ -19,12 +19,12 @@ struct Notifications {
 }
 
 const KINDS: [(About, Icon, &str, &str); 6] = [
-    (About::Messages, Icon::Named("messages"), "Messages", "When somebody writes to you in a chat that is not open."),
-    (About::Mail, Icon::Named("mail"), "Mail", "When somebody writes to you. Newsletters and receipts stay quiet."),
-    (About::Reminders, Icon::Calendar, "Reminders", "Before an event, when you asked for it."),
-    (About::Assistant, Icon::Sparkle, "Your assistant", "When it found something you should know, or needs an answer."),
-    (About::Posts, Icon::Named("posts"), "Posts and comments", "When there is news, or somebody comments on yours."),
-    (About::Homes, Icon::Named("homes"), "Other homes", "When one connects with yours, or ends that."),
+    (About::Messages, Icon::Named("messages"), "Messages", "New messages in chats that aren't open."),
+    (About::Mail, Icon::Named("mail"), "Mail", "Mail from people. Newsletters and receipts don't notify you."),
+    (About::Reminders, Icon::Calendar, "Reminders", "Reminders for calendar events."),
+    (About::Assistant, Icon::Sparkle, "Your assistant", "When it has something to tell you or needs an answer."),
+    (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
+    (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
 ];
 
 const SYSTEM: &str = if cfg!(windows) { "Windows" } else { "the computer" };
@@ -50,7 +50,7 @@ impl Notifications {
             Ok(()) => self.starts = Some(on),
             Err(error) => {
                 tracing::warn!(%error, "the app cannot start by itself");
-                self.trouble = Some(format!("This did not work. The settings of {SYSTEM} may not allow it.").into());
+                self.trouble = Some(format!("Couldn't change this. Check the startup settings of {SYSTEM}.").into());
             }
         }
         cx.notify();
@@ -74,11 +74,11 @@ impl Notifications {
     fn starting(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
         let pick = switch("starts", if on { "On" } else { "Off" }, on, cx, move |on, window, cx| turn(&on, window, cx));
-        let place = if cfg!(windows) { "It waits by the clock" } else { "It waits in the Dock" };
+        let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
         let line = row(
             Icon::Power.size(px(24.)).text_color(cx.style().colors.text_secondary),
             format!("Start with {SYSTEM}"),
-            format!("Messages and reminders come before you open the app. {place}, without a window."),
+            format!("Get notifications without opening the app. {place}."),
             vec![pick.into_any_element()],
             true,
             cx,
@@ -87,9 +87,11 @@ impl Notifications {
         let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
         let hub = is_alone.then(|| {
             div().px(px(16.)).pb(px(16.)).child(
-                Notice::new(Tone::Info, "Your hub is on this computer too")
-                    .text(format!("Nothing can come before it runs, and it does not start with {SYSTEM} yet."))
-                    .child(div().pt(px(10.)).flex().child(Button::new("hub", "Start the hub as well").on_click(
+                Notice::new(Tone::Info, "Your hub is on this computer")
+                    .text(format!(
+                        "It doesn't start with {SYSTEM} yet, so you won't get notifications until you start it."
+                    ))
+                    .child(div().pt(px(10.)).flex().child(Button::new("hub", "Start the hub automatically").on_click(
                         cx.listener(|this, _, _, cx| {
                             this.start_hub(cx);
                         }),
@@ -123,7 +125,7 @@ impl Render for Notifications {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(Card::new().flush().children(rows))
             .children(self.starts.map(|on| self.starting(on, cx)));
-        let words = "What this computer tells you about, also when no window is open.";
+        let words = "Choose what this computer notifies you about.";
         page("notifications", "Notifications", words, body, cx)
     }
 }
