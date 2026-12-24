@@ -103,7 +103,9 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
         last.clone_from(&wrong);
         messages.push(Message::Assistant(reply));
         messages.push(match call {
-            Some(call) => Message::Tool { call_id: call.id, name: call.name, output: wrong, is_error: true },
+            Some(call) => {
+                Message::Tool { call_id: call.id, name: call.name, output: wrong, is_error: true, opens: vec![] }
+            }
             None => Message::user(wrong),
         });
     }

@@ -59,6 +59,7 @@ fn tool() -> ToolDefinition {
     ToolDefinition {
         name: "sort_mail".into(),
         description: "Writes down what each mail is.".into(),
+        on_request: false,
         input: json!({
             "type": "object",
             "properties": { "mails": { "type": "array", "items": {

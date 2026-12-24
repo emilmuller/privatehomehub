@@ -442,6 +442,7 @@ impl Mail {
         let tool = ToolDefinition {
             name: "write_mail".into(),
             description: "Writes the mail. The person reads it before it goes out.".into(),
+            on_request: false,
             input: json!({
                 "type": "object",
                 "properties": {

@@ -113,8 +113,7 @@ fn texts(list: &Value) -> String {
 
 fn body(model: &Model, request: &Request<'_>) -> Value {
     let mut tools: Vec<_> = request
-        .tools
-        .iter()
+        .known_tools()
         .map(|tool| {
             json!({
                 "type": "function",

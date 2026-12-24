@@ -147,6 +147,40 @@ async fn homes_find_each_other_again() {
     .await;
 }
 
+/// A computer that went off says no goodbye.
+#[test]
+fn nobody_waits_for_a_home_that_has_started_again() {
+    let runtime = || tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (here, there) = (runtime(), runtime());
+    let (a, b) = (here.block_on(Home::new()), there.block_on(Home::new()));
+    a.knows.add(b.key);
+    b.knows.add(a.key);
+    here.block_on(async {
+        a.bridge.keep(b.key, b.bridge.place());
+        a.reaches(&b).await;
+        a.ask(&b, "/who").await.unwrap();
+    });
+    there.shutdown_background();
+    here.block_on(async {
+        let waits = a.ask(&b, "/who");
+        tokio::pin!(waits);
+        // Nobody can know yet.
+        assert!(tokio::time::timeout(Duration::from_millis(500), &mut waits).await.is_err());
+        assert!(a.bridge.is_here(b.key));
+        let bridge = open(&b.secret, b.knows.clone(), 0).await;
+        bridge.keep(a.key, a.bridge.place());
+        within(async {
+            while !bridge.is_here(a.key) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let answer = tokio::time::timeout(Duration::from_secs(1), waits).await.expect("it is known now");
+        assert!(matches!(answer, Err(BridgeError::Lost(_))), "{answer:?}");
+        assert_eq!(a.ask(&b, "/who").await.unwrap(), a.key.to_string().into_bytes());
+    });
+}
+
 /// People turn it off and on, and invitations that were sent before still lead here.
 #[tokio::test]
 async fn a_bridge_opens_again_where_it_was() {

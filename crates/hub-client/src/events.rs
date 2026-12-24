@@ -13,6 +13,16 @@ const SOON: Duration = Duration::from_millis(1500);
 /// The hub says something at least every 20 seconds. After this much silence it is out of reach.
 const SILENCE: Duration = Duration::from_secs(45);
 
+const FIRST_PAUSE: Duration = Duration::from_millis(300);
+const LONGEST_PAUSE: Duration = Duration::from_secs(16);
+
+/// How long to wait before the next attempt. Grows slowly, so that a hub that comes back is found after about a quarter
+/// of the time that it was gone.
+fn pause(failures: u32) -> Duration {
+    let grown = 1.25f32.powi(failures.saturating_sub(1).min(50) as i32);
+    FIRST_PAUSE.mul_f32(grown).min(LONGEST_PAUSE)
+}
+
 impl Session {
     /// Hears of every change on the hub the moment it happens, for as long as the stream is read. It connects again by
     /// itself, and says that everything may have changed whenever it could have missed something. It ends when this
@@ -51,7 +61,7 @@ impl Session {
     ) -> impl Stream<Item = Result<T, Error>> + Send + use<T> {
         let connect = move |session: Session, failures: u32| async move {
             if failures > 0 {
-                tokio::time::sleep(Duration::from_millis(250 << failures.min(6))).await;
+                tokio::time::sleep(pause(failures)).await;
             }
             let turned = session.hub().road.turned();
             match session.send(Method::GET, path, |request| request).await {
