@@ -74,6 +74,7 @@ impl Calendars {
                     description: String::new(),
                     color: COLORS[there % COLORS.len()].into(),
                     icon: None,
+                    people: vec![],
                     content: CalendarContent::Events,
                 };
                 store.add_calendar(check_calendar(details)?).await?.id

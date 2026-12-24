@@ -28,8 +28,14 @@ use uuid::Uuid;
 const HOME: &str = "Europe/Copenhagen";
 
 fn calendar(name: &str, audience: Audience, content: CalendarContent) -> NewCalendar {
-    let details =
-        CalendarDetails { name: name.into(), description: String::new(), color: "#3F7AE0".into(), icon: None, content };
+    let details = CalendarDetails {
+        name: name.into(),
+        description: String::new(),
+        color: "#3F7AE0".into(),
+        icon: None,
+        people: vec![],
+        content,
+    };
     NewCalendar { audience, details }
 }
 

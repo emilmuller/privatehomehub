@@ -246,7 +246,9 @@ async fn a_program_with_mistakes_says_what_they_are() {
     assert!(program.log[0].contains("nothing is not defined"), "{:?}", program.log);
 
     // A new version takes its place.
-    let code = format!("{begins} {{ save('devices', {{ key: 'a', name: 'Bell', kind: 'sensor', state: 'quiet' }}); wait(99) }}");
+    let code = format!(
+        "{begins} {{ save('devices', {{ key: 'a', name: 'Bell', kind: 'sensor', state: 'quiet' }}); wait(99) }}"
+    );
     let mended = BuildPlugin { id: Some(broken.id), ..built(code) };
     done(emil.build_plugin(&mended).await.unwrap());
     let bell = eventually("the bell", || named(&emil, "Bell")).await;

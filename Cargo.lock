@@ -6192,6 +6192,7 @@ dependencies = [
  "hub-internet",
  "hub-live",
  "hub-map",
+ "hub-notice",
  "hub-plugins",
  "hub-postgres",
  "hub-protocol",
@@ -6462,6 +6463,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-dates",
  "hub-elements-ui",
  "hub-files-ui",
  "hub-protocol",
@@ -6665,6 +6667,33 @@ dependencies = [
  "percent-encoding",
  "roxmltree",
  "url",
+]
+
+[[package]]
+name = "hub-day"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "hub-calendar",
+ "hub-dates",
+ "hub-home",
+ "hub-live",
+ "hub-notice",
+ "hub-protocol",
+ "hub-vault",
+ "hub-weather",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -7154,6 +7183,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-notice"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "hub-dates",
+ "hub-home",
+ "hub-live",
+ "hub-protocol",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-papers"
 version = "0.1.0"
 dependencies = [
@@ -7170,6 +7220,7 @@ dependencies = [
  "hub-files",
  "hub-home",
  "hub-media",
+ "hub-notice",
  "hub-protocol",
  "hub-web",
  "image",
@@ -7413,9 +7464,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "hub-calendar",
+ "hub-dates",
  "hub-emoji",
  "hub-home",
  "hub-icons",
+ "hub-notice",
  "hub-plugins",
  "hub-protocol",
  "hub-web",
@@ -7494,6 +7547,7 @@ dependencies = [
  "hub-chat-ai",
  "hub-client",
  "hub-crypto",
+ "hub-day",
  "hub-files",
  "hub-home",
  "hub-homes",
@@ -7505,6 +7559,7 @@ dependencies = [
  "hub-local",
  "hub-media",
  "hub-messages",
+ "hub-notice",
  "hub-papers",
  "hub-plugins",
  "hub-postgres",

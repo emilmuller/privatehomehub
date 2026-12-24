@@ -5,7 +5,7 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence, When};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, region};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, daylight::Daylight, region};
 use jiff::{
     SpanRelativeTo, Unit,
     civil::{Date, Time},
@@ -18,7 +18,6 @@ use crate::{
     month::{ROOM_FOR_FACES, event},
     page::{CalendarPage, Tints, View},
     pull::{self, Pull},
-    sky::Daylight,
     tasks::{circle, done, faces},
     words,
     world::WorldPlaces,

@@ -40,7 +40,9 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let glance = glance.map_err(|error| ScreenError::Broken(format!("glance: {error}")))?;
     let dated = seen.dated.map(serde_json::from_value).transpose();
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
-    Ok(Result { looks, glance, dated, doubts })
+    let noticed = seen.noticed.map(serde_json::from_value).transpose();
+    let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
+    Ok(Result { looks, glance, dated, noticed, doubts })
 }
 
 /// A drawing is lines and shapes. Whatever would make an app fetch or run something is not one.

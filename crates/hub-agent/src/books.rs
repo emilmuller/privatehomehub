@@ -566,6 +566,16 @@ impl Books {
         Ok(())
     }
 
+    /// Everything that waits for a model tries again now. Returns the conversations.
+    pub async fn stop_waiting(&self) -> Result<Vec<Uuid>> {
+        sqlx::query_scalar(
+            "update runs set retry_at = null, failures = 0 where state = 'working' and retry_at is not null
+             returning conversation_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+    }
+
     /// How many tokens the AI used on its own during the last day.
     pub async fn tokens_today(&self) -> Result<u64> {
         let tokens: i64 = sqlx::query_scalar(

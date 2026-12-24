@@ -48,6 +48,8 @@ fn features(family: &Home) -> Vec<Furnish> {
         Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) })),
         Arc::new(|home| Box::pin(async move { Ok(hub_screens::move_in(&home, Audience::OnlyMe).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
+        Arc::new(|home| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
+        Arc::new(|home| Box::pin(hub_day::furnish(home, Audience::OnlyMe))),
     ]
 }
 
@@ -140,6 +142,7 @@ impl Databases {
         home.ensure_assistant().await?;
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         hub_screens::furnish(&home).await?;
+        hub_day::furnish(home.clone(), Audience::Family).await?;
         let pools = [files, messages, sources, homes, posts, plugins].map(|database| database.pool(admin));
         Ok((vault, home, restore_points, pools))
     }

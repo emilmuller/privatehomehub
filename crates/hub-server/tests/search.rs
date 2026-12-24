@@ -24,6 +24,7 @@ fn calendar(name: &str, audience: Audience) -> NewCalendar {
         description: String::new(),
         color: "#3F7AE0".into(),
         icon: None,
+        people: vec![],
         content: CalendarContent::Events,
     };
     NewCalendar { audience, details }

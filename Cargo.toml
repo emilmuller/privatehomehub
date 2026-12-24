@@ -20,6 +20,7 @@ hub-line = { path = "crates/hub-line" }
 hub-call = { path = "crates/hub-call" }
 hub-calendar = { path = "crates/hub-calendar" }
 hub-calendar-ui = { path = "crates/hub-calendar-ui" }
+hub-day = { path = "crates/hub-day" }
 hub-dates = { path = "crates/hub-dates" }
 hub-dav = { path = "crates/hub-dav" }
 hub-earth = { path = "crates/hub-earth" }
@@ -65,6 +66,7 @@ hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
 hub-chat-ai = { path = "crates/hub-chat-ai" }
+hub-notice = { path = "crates/hub-notice" }
 hub-messenger = { path = "crates/hub-messenger" }
 hub-messages-ui = { path = "crates/hub-messages-ui" }
 hub-messages = { path = "crates/hub-messages" }

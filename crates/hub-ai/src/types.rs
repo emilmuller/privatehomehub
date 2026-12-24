@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::Price;
+
 /// The language a server speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -61,7 +63,7 @@ impl Effort {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Model {
     pub endpoint: Endpoint,
     pub name: String,
@@ -74,15 +76,19 @@ pub struct Model {
     /// Whether to offer the provider's own web search. Only the providers' own services have one.
     #[serde(default)]
     pub web_search: bool,
+    /// What the provider charges, when the owner or the provider said so.
+    #[serde(default)]
+    pub price: Option<Price>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OfferedModel {
     pub name: String,
     /// How the provider writes the name for people.
     pub title: Option<String>,
     pub context_window: Option<u32>,
     pub max_output: Option<u32>,
+    pub price: Option<Price>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,8 +121,14 @@ pub struct Request<'a> {
     pub conversation: Option<&'a str>,
     /// Only short titles of what the model thinks about, but while it thinks. Summaries come when a thought is over.
     pub titles: bool,
-    /// Overrides the longest answer of the model.
+    /// Less than the longest answer of the model, for jobs that need few words.
     pub max_output: Option<u32>,
+}
+
+impl Request<'_> {
+    pub(crate) fn longest(&self, model: &Model) -> u32 {
+        self.max_output.map_or(model.max_output, |most| most.min(model.max_output))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -8,21 +8,39 @@ use serde_json::Value;
 
 use crate::{Endpoint, Error, Result};
 
-/// A local model may need minutes to read a long conversation before it says the first word.
+/// A model at home may need minutes to read a long conversation before it says the first word.
 const LONGEST_SILENCE: Duration = Duration::from_secs(15 * 60);
+
+/// The services of Claude and OpenAI say something all the time, also while the model thinks. When they stop, nothing
+/// comes any more, and somebody else can take over.
+const LONGEST_SILENCE_OF_A_SERVICE: Duration = Duration::from_secs(2 * 60);
+
+/// Whoever does not even say hello by then is not there.
+pub const LONGEST_KNOCK: Duration = Duration::from_secs(10);
+
+/// How long to wait for the next sign of life.
+pub fn patience(endpoint: &Endpoint) -> Duration {
+    if endpoint.is_original() { LONGEST_SILENCE_OF_A_SERVICE } else { LONGEST_SILENCE }
+}
 
 /// For everything that speaks one of OpenAI's protocols.
 #[derive(Clone)]
-pub struct Http(reqwest::Client);
+pub struct Http {
+    patient: reqwest::Client,
+    of_a_service: reqwest::Client,
+}
 
 impl Default for Http {
     fn default() -> Self {
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(20))
-            .read_timeout(LONGEST_SILENCE)
-            .redirect(reqwest::redirect::Policy::none())
-            .build();
-        Self(client.expect("the settings above are valid"))
+        let client = |silence| {
+            let client = reqwest::Client::builder()
+                .connect_timeout(LONGEST_KNOCK)
+                .read_timeout(silence)
+                .redirect(reqwest::redirect::Policy::none())
+                .build();
+            client.expect("the settings above are valid")
+        };
+        Self { patient: client(LONGEST_SILENCE), of_a_service: client(LONGEST_SILENCE_OF_A_SERVICE) }
     }
 }
 
@@ -39,13 +57,18 @@ fn authorized(request: RequestBuilder, endpoint: &Endpoint) -> RequestBuilder {
 }
 
 impl Http {
+    fn client(&self, endpoint: &Endpoint) -> &reqwest::Client {
+        if patience(endpoint) == LONGEST_SILENCE { &self.patient } else { &self.of_a_service }
+    }
+
     pub async fn get(&self, endpoint: &Endpoint, path: &str) -> Result<Value> {
-        let request = authorized(self.0.get(url(endpoint, path)), endpoint).timeout(Duration::from_secs(30));
+        let request =
+            authorized(self.client(endpoint).get(url(endpoint, path)), endpoint).timeout(Duration::from_secs(30));
         checked(request).await?.json().await.map_err(Error::unavailable)
     }
 
     pub async fn post(&self, endpoint: &Endpoint, path: &str, body: &impl Serialize) -> Result<Response> {
-        checked(authorized(self.0.post(url(endpoint, path)), endpoint).json(body)).await
+        checked(authorized(self.client(endpoint).post(url(endpoint, path)), endpoint).json(body)).await
     }
 
     /// Sends a request and reads the JSON events of the reply.
@@ -74,7 +97,8 @@ async fn checked(request: RequestBuilder) -> Result<Response> {
         // The address can hold a key.
         let error = error.without_url();
         let cause = std::error::Error::source(&error).map(|cause| format!(": {cause}")).unwrap_or_default();
-        Error::unavailable(format!("{error}{cause}"))
+        let message = format!("{error}{cause}");
+        if error.is_connect() { Error::Unreachable(message) } else { Error::unavailable(message) }
     })?;
     if response.status().is_success() {
         return Ok(response);
@@ -90,8 +114,27 @@ pub fn message_in(text: &str) -> String {
     let Ok(body) = serde_json::from_str::<Value>(text) else { return text.trim().into() };
     let error = body.get("error").unwrap_or(&body);
     let message = error.get("message").and_then(Value::as_str).or(error.as_str()).unwrap_or(text);
-    match error.get("code").and_then(Value::as_str) {
+    // Claude has the code further down, and says only there that an account has reached its limit.
+    let code = [&error["code"], &error["details"]["error_code"]].into_iter().find_map(Value::as_str);
+    match code {
         Some(code) => format!("{message} ({code})"),
         None => message.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_in;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        let limit = r#"{"type":"error","error":{"type":"rate_limit_error","message":"Limit reached","details":{"error_code":"enforced_spend_limit_reached"}}}"#;
+        assert_eq!(message_in(limit), "Limit reached (enforced_spend_limit_reached)");
+        assert_eq!(
+            message_in(r#"{"error":{"message":"No credit","code":"insufficient_quota"}}"#),
+            "No credit (insufficient_quota)"
+        );
+        assert_eq!(message_in(r#"{"error":"model not found"}"#), "model not found");
+        assert_eq!(message_in("Bad gateway\n"), "Bad gateway");
     }
 }

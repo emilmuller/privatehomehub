@@ -6,7 +6,7 @@
 //! - `jobs` is what the AI does by itself, `news` what it says without being asked, and `mind` what it knows and may do.
 //! - `glance` is what Home says about it.
 //! - `hands` is how the AI works in folders on this computer.
-//! - `setup` is where the owner chooses the AI of the home.
+//! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
 pub mod bubble;
@@ -39,6 +39,7 @@ pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
 pub use page::{Assistant, Back, ComeForward};
+pub use setup::MODELS;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// One of the chats in Messages, so it has no window of its own. Only its topics can have one.

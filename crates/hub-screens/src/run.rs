@@ -19,7 +19,7 @@ use hub_home::{
 use hub_plugins::Plugins;
 use hub_protocol::{
     house::Command,
-    screens::{Dated, Doing, Glance, Look},
+    screens::{Dated, Doing, Glance, Look, Noticed},
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
@@ -66,6 +66,8 @@ pub enum Task {
     Glance,
     /// What it puts into the calendar from the first to the last day, both included.
     Calendar(Date, Date),
+    /// What it points out to whoever looks.
+    Notices,
     Act(Doing),
     /// Does these one after another, looks after each of them, and takes everything back.
     Try(Vec<Attempt>),
@@ -83,6 +85,7 @@ pub struct Result {
     pub looks: Vec<Look>,
     pub glance: Option<Glance>,
     pub dated: Vec<Dated>,
+    pub noticed: Vec<Noticed>,
     /// What the apps would leave out without a word. Only [`Task::Try`] looks for it.
     pub doubts: Vec<String>,
 }
@@ -139,6 +142,7 @@ pub struct Seen {
     pub looks: Vec<Value>,
     pub glance: Option<Value>,
     pub dated: Option<Value>,
+    pub noticed: Option<Value>,
     pub said: Option<String>,
     /// Why the program did not do what somebody asked for, in its own words for them.
     pub refused: Option<String>,
@@ -413,9 +417,14 @@ fn start<'js>(
         let dated: String = evaluate(ctx, "hub", &ask)?;
         Ok(serde_json::from_str(&dated).ok().filter(|dated: &Value| !dated.is_null()))
     };
+    let notices = || -> rquickjs::Result<Option<Value>> {
+        let noticed: String = evaluate(ctx, "hub", "typeof notices === 'function' ? __hub.notices(notices) : 'null'")?;
+        Ok(serde_json::from_str(&noticed).ok().filter(|noticed: &Value| !noticed.is_null()))
+    };
     let mut seen = Seen::default();
     match task {
         Task::Calendar(from, to) => seen.dated = calendar(*from, *to)?,
+        Task::Notices => seen.noticed = notices()?,
         Task::Look => seen.looks.push(look()?),
         Task::Glance => {
             let glance: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
@@ -458,6 +467,7 @@ fn start<'js>(
             // Only to see that it works, with days that have something in them.
             let today = ZonedDateTime::now().date();
             seen.dated = calendar(today.saturating_sub(1.year()), today.saturating_add(1.year()))?;
+            seen.noticed = notices()?;
             let _: String = evaluate(ctx, "hub", "typeof glance === 'function' ? __hub.glance(glance) : 'null'")?;
         }
     }

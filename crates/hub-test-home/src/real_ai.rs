@@ -62,13 +62,9 @@ impl RealAi {
         if self.ai_limit.is_some() {
             settings.monthly_dollars = self.ai_limit;
         }
-        settings.providers.retain(|provider| provider.name != pretend_ai::NAME);
-        settings.models.retain(|model| model.provider != pretend_ai::NAME);
+        pretend_ai::take_out(&mut settings);
         if settings.models.is_empty() {
             return Ok(());
-        }
-        if settings.small_model.as_deref() == Some(pretend_ai::NAME) {
-            settings.small_model = None;
         }
         // What the pretend one has begun would go on with the real one, which costs money for nothing.
         pretend_ai::rest(owner).await?;
@@ -89,6 +85,7 @@ impl RealAi {
             max_output: 32_000,
             effort: Default::default(),
             web_search: true,
+            price: None,
         };
         let mut models = vec![model(&title(&self.ai_model), &self.ai_model)];
         if self.ai_small != self.ai_model {
