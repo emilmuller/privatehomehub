@@ -4,7 +4,7 @@
 
 use std::ptr::NonNull;
 
-use hub_sound::{FRAME, RATE};
+use hub_sound::{FRAME, RATE, Wanted};
 use opusic_sys as sys;
 
 use crate::{CallError, Result};
@@ -23,13 +23,19 @@ pub struct Encoder(NonNull<sys::OpusEncoder>);
 unsafe impl Send for Encoder {}
 
 impl Encoder {
-    pub fn new() -> Result<Self> {
+    pub fn new(wanted: Wanted) -> Result<Self> {
+        let (purpose, signal) = match wanted {
+            Wanted::Voices => (sys::OPUS_APPLICATION_VOIP, sys::OPUS_AUTO),
+            // Keeps the deep notes, which are only noise around a voice.
+            Wanted::Everything => (sys::OPUS_APPLICATION_AUDIO, sys::OPUS_SIGNAL_MUSIC),
+        };
         let mut error = 0;
         // SAFETY: the rate and number of channels are ones libopus knows, and `error` lives until the call is over.
-        let encoder = unsafe { sys::opus_encoder_create(RATE as i32, 1, sys::OPUS_APPLICATION_VOIP, &raw mut error) };
+        let encoder = unsafe { sys::opus_encoder_create(RATE as i32, 1, purpose, &raw mut error) };
         check(error)?;
         let mut this = Self(NonNull::new(encoder).ok_or(CallError::Opus(error))?);
         this.set(sys::OPUS_SET_COMPLEXITY_REQUEST, 10)?;
+        this.set(sys::OPUS_SET_SIGNAL_REQUEST, signal)?;
         // Every packet is equally large. If they were smaller for some sounds than for others, whoever sees them pass could
         // guess what is said, although they are sealed.
         this.set(sys::OPUS_SET_VBR_REQUEST, 0)?;

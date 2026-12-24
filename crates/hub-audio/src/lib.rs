@@ -78,6 +78,25 @@ fn device(id: Option<&str>, input: bool) -> Result<Device> {
     chosen.or_else(usual).ok_or(AudioError::None)
 }
 
+/// The device that [`device`] finds, by its id.
+fn in_use(id: Option<&str>, input: bool) -> Option<String> {
+    Some(device(id, input).ok()?.id().ok()?.to_string())
+}
+
+/// A microphone and speakers, by their ids. `None` if there are none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pair {
+    pub microphone: Option<String>,
+    pub speakers: Option<String>,
+}
+
+impl Pair {
+    /// What would open now for these choices. That changes when somebody connects something or turns it off.
+    pub fn now(microphone: Option<&str>, speakers: Option<&str>) -> Self {
+        Self { microphone: in_use(microphone, true), speakers: in_use(speakers, false) }
+    }
+}
+
 /// A stream says so when something is wrong with it. Most of it passes.
 fn failed(broken: &AtomicBool, error: &cpal::Error) {
     match error.kind() {

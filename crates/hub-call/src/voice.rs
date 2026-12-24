@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-use hub_sound::{FRAME, Frame, RATE, SILENCE};
+use hub_sound::{FRAME, Frame, RATE, SILENCE, Wanted};
 use neteq::{
     AudioFrame, Config, NetEq, RtpHeader, RtpPacketInfo, SdpAudioFormat,
     api::audio_decoder::{AudioDecoder, AudioDecoderFactory, DecodeResult, EncodedAudioFrame, ParseResult, SpeechType},
@@ -51,6 +51,7 @@ pub struct Packet {
 
 pub struct Speaker {
     encoder: Encoder,
+    wanted: Wanted,
     way: Way,
     /// How many pieces the packet gets that is being filled.
     pieces: usize,
@@ -61,8 +62,9 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn new(way: Way) -> Result<Self> {
-        let mut this =
-            Self { encoder: Encoder::new()?, way, pieces: way.pieces, waiting: Vec::new(), number: 0, time: 0 };
+        let wanted = Wanted::default();
+        let encoder = Encoder::new(wanted)?;
+        let mut this = Self { encoder, wanted, way, pieces: way.pieces, waiting: Vec::new(), number: 0, time: 0 };
         this.tune(way)?;
         Ok(this)
     }
@@ -71,6 +73,19 @@ impl Speaker {
     pub fn after(mut self, samples: u32) -> Self {
         self.time = samples;
         self
+    }
+
+    /// Whether voices come through best, or everything there is to hear.
+    pub fn want(&mut self, wanted: Wanted) -> Result<()> {
+        if wanted != self.wanted {
+            (self.encoder, self.wanted) = (Encoder::new(wanted)?, wanted);
+            self.tune(self.way)?;
+        }
+        Ok(())
+    }
+
+    pub fn wanted(&self) -> Wanted {
+        self.wanted
     }
 
     /// Changes how sound is sent, from the next packet on.

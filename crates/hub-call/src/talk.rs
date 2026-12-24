@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_sound::{Frame, SILENCE};
+use hub_sound::{Frame, SILENCE, Wanted};
 
 use crate::{
     Result,
@@ -208,6 +208,7 @@ impl Talk {
         talk.joined = self.joined;
         let said = (now - self.joined).as_millis() as u64 * hub_sound::RATE as u64 / 1000;
         talk.speaker = talk.speaker.after(said as u32);
+        talk.speaker.want(self.speaker.wanted())?;
         Ok(talk)
     }
 
@@ -323,6 +324,11 @@ impl Talk {
             self.showing.values_mut().for_each(|showed| showed.sealer.renew(&key));
             self.key = key;
         }
+    }
+
+    /// Whether voices come through best, or everything there is to hear, such as an instrument.
+    pub fn want(&mut self, wanted: Wanted) -> Result<()> {
+        self.speaker.want(wanted)
     }
 
     /// Says 10 ms. Has to be called for silence as well, or the clocks of sound and pictures drift apart.

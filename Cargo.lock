@@ -7079,6 +7079,7 @@ dependencies = [
  "hub-app",
  "hub-apps-ui",
  "hub-calendar-ui",
+ "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
  "hub-day-ui",

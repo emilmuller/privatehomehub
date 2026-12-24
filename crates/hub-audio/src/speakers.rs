@@ -85,12 +85,15 @@ pub struct Speakers {
     voices: mpsc::Sender<Voice>,
     broken: Arc<AtomicBool>,
     waker: Arc<Mutex<Option<Thread>>>,
+    /// Which ones they are.
+    pub id: Option<String>,
 }
 
 impl Speakers {
     /// Opens the speakers with this id, or those the person uses for everything else.
     pub fn open(id: Option<&str>) -> Result<Self> {
         let speakers = device(id, false)?;
+        let id = speakers.id().ok().map(|id| id.to_string());
         let channels = speakers.default_output_config()?.channels();
         let config = StreamConfig { channels, sample_rate: RATE as u32, buffer_size: BufferSize::Default };
         let (voices, new) = mpsc::channel::<Voice>();
@@ -114,7 +117,7 @@ impl Speakers {
         debug_assert_eq!(SampleFormat::F32.sample_size(), size_of::<f32>());
         let stream = speakers.build_output_stream(config, play, failed, None)?;
         stream.play()?;
-        Ok(Self { _stream: stream, voices, broken, waker })
+        Ok(Self { _stream: stream, voices, broken, waker, id })
     }
 
     pub fn player(&self) -> Player {

@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hub_audio::Pair;
 use hub_call::{
     budget::Showing,
     keys::{CallKey, Kind, Part, new_part},
@@ -14,14 +15,14 @@ use hub_call::{
     talk::{Event, Picture, Talk},
 };
 use hub_sockets::{Punctual, Sockets};
-use hub_sound::{Frame, SILENCE};
+use hub_sound::{Frame, SILENCE, Wanted};
 use hub_video::Coding;
 use uuid::Uuid;
 
 use crate::{
     CallView, Chats, Devices, Entered, Entering, Person, Quality, Setup, Trouble, Views,
     pictures::{self, Opening, Sending, Source},
-    sound::{Opened, Playing, Saying},
+    sound::{Looking, Opened, Playing, Saying},
     tones::Tone,
 };
 
@@ -63,6 +64,8 @@ pub enum Input {
         data: Box<[u8]>,
     },
     Opened(Opened),
+    /// The microphone and the speakers that should be in use.
+    Connected(Pair),
     Said(Uuid, Box<Frame>),
     Shown(Uuid, Kind, Picture),
     /// How many bits a second a camera or screen would use if it could.
@@ -140,6 +143,14 @@ struct Group {
 }
 
 impl Going {
+    /// Whether the others hear only voices or everything.
+    fn want(&mut self, wanted: Wanted) {
+        self.saying.want(wanted);
+        if let Err(error) = self.talk.want(wanted) {
+            tracing::warn!("Sound goes on as it was: {error}");
+        }
+    }
+
     fn giving(&self) -> Giving {
         Giving { voice: self.speaks, camera: self.camera.is_some(), screen: self.screen.is_some() }
     }
@@ -179,6 +190,7 @@ pub struct Engine {
     next_tell: Instant,
     /// Asks the system to wake this thread in time, while there is a call.
     punctual: Option<Punctual>,
+    looking: Option<Looking>,
 }
 
 impl Engine {
@@ -197,6 +209,7 @@ impl Engine {
             no_speakers: false,
             next_tell,
             punctual: None,
+            looking: None,
         }
     }
 
@@ -269,6 +282,7 @@ impl Engine {
                     self.show(now);
                 }
             }
+            Input::Connected(pair) => self.follow_devices(&pair),
             Input::Close => {}
             input => {
                 if let Some(going) = &mut self.going
@@ -311,7 +325,10 @@ impl Engine {
         let showing = Showing { camera: if video { EXPECTED } else { 0 }, screen: 0 };
         talk.show(showing);
         let joining = Joining { part, terms: talk.terms(), opens: pictures::opens() };
-        let mut saying = Saying::new(now, call, self.setup.pretend);
+        if let Err(error) = talk.want(self.setup.devices.wanted()) {
+            tracing::warn!("Only voices will be heard well: {error}");
+        }
+        let mut saying = Saying::new(now, call, self.setup.devices.wanted(), self.setup.pretend);
         saying.open(&self.setup.devices, &self.inputs);
         let going = Going {
             token: call,
@@ -609,8 +626,10 @@ impl Engine {
         let now = &self.setup.devices;
         if before.speakers != now.speakers {
             self.playing.close();
+            self.no_speakers = false;
         }
         if let Some(going) = &mut self.going {
+            going.want(now.wanted());
             if (&before.microphone, &before.speakers) != (&now.microphone, &now.speakers) {
                 going.saying.open(now, &self.inputs);
             }
@@ -619,6 +638,26 @@ impl Engine {
             }
         }
         self.start_pictures();
+        self.look_at_devices();
+    }
+
+    fn look_at_devices(&mut self) {
+        let looks = self.going.is_some() && !self.setup.pretend;
+        self.looking = looks.then(|| Looking::start(&self.setup.devices, &self.inputs));
+    }
+
+    /// Moves the sound to where it should be, if it is somewhere else.
+    fn follow_devices(&mut self, pair: &Pair) {
+        let Some(going) = &mut self.going else { return };
+        if self.playing.is_elsewhere(pair.speakers.as_ref()) {
+            tracing::info!("The call moves to other speakers");
+            self.playing.close();
+            self.no_speakers = false;
+        }
+        if going.saying.is_elsewhere(pair) {
+            tracing::info!("The call moves to another microphone");
+            going.saying.open(&self.setup.devices, &self.inputs);
+        }
     }
 
     /// Turns on what the person wants the other side to see.
@@ -664,6 +703,7 @@ impl Engine {
         let is_active = self.going.is_some();
         if is_active != self.punctual.is_some() {
             self.punctual = is_active.then(Punctual::new);
+            self.look_at_devices();
         }
         if now >= self.next_tell && !self.rings.calls().is_empty() {
             self.next_tell = now + TELL;
