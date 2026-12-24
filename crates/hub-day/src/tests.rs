@@ -155,6 +155,7 @@ impl Known {
                 gusts: None,
                 wind_from: None,
                 clouds: 1.,
+                layers: None,
                 humidity: None,
                 uv: None,
                 range: None,
@@ -206,7 +207,7 @@ fn it_also_counts_when_nobody_can_fetch_them() {
         &[BOB, ALICE],
     );
     let notices = known.notices();
-    assert_eq!(notices[0].title, "Nobody can fetch Leo at 17:00");
+    assert_eq!(notices[0].title, "Nobody can pick up Leo at 17:00");
     assert_eq!(notices[0].weight, Weight::Urgent);
 }
 
@@ -243,8 +244,8 @@ fn two_things_at_once_are_noticed_unless_one_is_the_frame_of_the_other() {
     let clash =
         known(ALICE, "08:00").with(WORK, "Night shift", 1, "21:30-23:59", &[]).with(OWN, "Yoga", 1, "20:30-22:00", &[]);
     let notices = clash.notices();
-    assert_eq!(notices[0].title, "You have two things at once tomorrow");
-    assert_eq!(notices[0].text, "Yoga is until 22:00, and Night shift begins at 21:30.");
+    assert_eq!(notices[0].title, "You have a schedule conflict tomorrow");
+    assert_eq!(notices[0].text, "Yoga ends at 22:00, and Night shift starts at 21:30.");
     assert!(notices[0].private, "one of them is nobody else's business");
 
     let fine = known(ALICE, "08:00")
@@ -286,7 +287,7 @@ fn the_first_frost_is_worth_a_word() {
     let notices = known.notices();
     assert_eq!(
         (notices[0].title.as_str(), notices[0].text.as_str()),
-        ("It freezes from 22:00", "Until 06:00. Mind the roads.")
+        ("Freezing temperatures from 22:00", "Until 06:00. Roads may be slippery.")
     );
     let cold = super::tests::known(BOB, "08:00").weather(|_| (Sky::Clear, 0., -2.));
     assert!(cold.notices().is_empty(), "in the cold it is nothing new");
@@ -317,7 +318,7 @@ fn birthdays_come_early_enough_for_a_present() {
     let notices = known.notices();
     let titles: Vec<_> = notices.iter().map(|notice| (notice.title.as_str(), notice.text.as_str())).collect();
     assert_eq!(titles, [("Rose turns 69", "Today."), ("Leo turns 8", "Thursday.")]);
-    assert_eq!(notices[0].presses[0].label, "Congratulate");
+    assert_eq!(notices[0].presses[0].label, "Send a message");
 }
 
 #[test]
@@ -325,38 +326,38 @@ fn the_night_the_clocks_change_is_an_hour_longer() {
     let mut known = known(BOB, "08:00");
     known.asked.now = "2026-10-24T18:00:00Z".parse().unwrap();
     let notices = known.notices();
-    assert_eq!(notices[0].title, "The clocks go back an hour");
-    assert_eq!(notices[0].text, "Tomorrow, so there is an hour more to sleep.");
+    assert_eq!(notices[0].title, "Clocks go back an hour");
+    assert_eq!(notices[0].text, "Tomorrow. You get an hour more sleep.");
 }
 
 #[test]
 fn a_day_fits_into_a_sentence() {
-    assert_eq!(known(BOB, "08:00").brief(), "Nothing is planned for today.");
+    assert_eq!(known(BOB, "08:00").brief(), "Nothing planned today.");
     let one = || known(BOB, "08:00").with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[BOB, LEO]);
-    assert_eq!(one().brief(), "Football with Leo at 16:30 is all that is planned today.");
+    assert_eq!(one().brief(), "Football with Leo at 16:30 is the only event today.");
     let two = one().with(OWN, "Run", 0, "09:00-09:45", &[]);
     assert_eq!(two.brief(), "Run at 09:00, then Football with Leo at 16:30.");
     let three = two.with(FAMILY, "Movie night", 0, "19:30-22:00", &[]);
-    assert_eq!(three.brief(), "Three things today, from Run at 09:00 to Movie night at 19:30.");
+    assert_eq!(three.brief(), "Three events today, from Run at 09:00 to Movie night at 19:30.");
     let without = known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO]);
-    assert_eq!(without.brief(), "Nothing is planned for you today. Leo has Swimming at 15:00.");
+    assert_eq!(without.brief(), "Nothing planned for you today. Leo has Swimming at 15:00.");
     let late = known(BOB, "17:05").with(OWN, "Run", 0, "09:00-09:45", &[]);
     let late = late.with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[LEO]);
-    assert_eq!(late.brief(), "Nothing more is planned for you today. Football with Leo is on until 17:45.");
+    assert_eq!(late.brief(), "Nothing more planned for you today. Football with Leo is on until 17:45.");
     let feast = Mark { title: "Saint Nicholas Day".into(), day: TODAY, person: None };
     let known = Known { marks: vec![feast], ..known(BOB, "08:00") };
-    assert_eq!(known.brief(), "Saint Nicholas Day. Nothing is planned for today.");
+    assert_eq!(known.brief(), "Saint Nicholas Day. Nothing planned today.");
 }
 
 #[test]
 fn in_the_evening_it_is_about_tomorrow() {
     let known =
         |now| known(BOB, now).with(FAMILY, "Movie night", 0, "20:30-22:00", &[]).with(OWN, "Run", 1, "7:00-7:45", &[]);
-    assert_eq!(known("20:10").brief(), "Movie night at 20:30 is all that is planned today.");
-    assert_eq!(known("20:40").brief(), "Run at 07:00 is all that is planned tomorrow.");
+    assert_eq!(known("20:10").brief(), "Movie night at 20:30 is the only event today.");
+    assert_eq!(known("20:40").brief(), "Run at 07:00 is the only event tomorrow.");
     assert_eq!(
         known("12:00").with(OWN, "Lunch", 0, "11:00-11:30", &[]).brief(),
-        "Movie night at 20:30 is the last thing today."
+        "Movie night at 20:30 is the last event today."
     );
 }
 
@@ -364,8 +365,8 @@ fn in_the_evening_it_is_about_tomorrow() {
 fn the_words_of_the_ai_have_to_be_true() {
     let known = known(BOB, "08:00").with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[BOB, LEO]);
     let facts = Facts::new(&known, TODAY);
-    let brief = facts.read("A quiet day until [football with Leo](1) at 16:30.").unwrap();
-    assert_eq!(brief.text(), "A quiet day until football with Leo at 16:30.");
+    let brief = facts.read("Nothing before [football with Leo](1) at 16:30.").unwrap();
+    assert_eq!(brief.text(), "Nothing before football with Leo at 16:30.");
     assert_eq!(brief.pieces.len(), 3);
     assert_eq!(brief.pieces[1].opens, known.plans[0].thing());
     for wrong in

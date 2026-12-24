@@ -245,7 +245,7 @@ async fn posts_for_friends() {
     let late = late.await;
     assert!(late.talk.comments.is_empty() && late.talk.hearts.is_empty());
     nils.add_comment(Topic::Post(late.id), "Hello from us").await.unwrap();
-    let who = until("words of somebody Kari does not know", || async {
+    let who = until("words of someone Kari does not know", || async {
         let talk = kari.one_post(there.id).await.unwrap().talk;
         talk.comments.into_iter().find(|comment| comment.text == "Hello from us").map(|comment| comment.author)
     })

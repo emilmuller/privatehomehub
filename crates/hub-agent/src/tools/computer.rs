@@ -16,8 +16,8 @@ use super::{
 };
 use crate::books::Talk;
 
-const ONLY_LOOKING: &str = "The person wants you to look and to plan here, and to change nothing yet. Tell them what \
-    you would do. They can let you begin with the switch below the conversation";
+const ONLY_LOOKING: &str = "This folder is read-only: look and plan, but change nothing. Tell the person what you \
+                            would do. They can allow changes with the menu below the conversation";
 
 fn device(work: &Work) -> Option<WaitsFor> {
     work.talk.shown.computer.as_ref().map(|computer| WaitsFor::Computer { device_id: computer.device_id })
@@ -70,7 +70,7 @@ fn to_see(work: &Work, input: &PageUse) -> Asked {
     Ok(Some(Request {
         keys: hosts.iter().map(|host| format!("web:{host}")).collect(),
         question: format!("May the page reach {}?", hosts.join(" and ")),
-        details: "It can get something from there, and also tell it something about your files.".into(),
+        details: "The page can load data from there and send information about your files.".into(),
         can_always: true,
         always: None,
     }))
@@ -105,7 +105,7 @@ fn to_run(work: &Work, input: &Program) -> Asked {
     }
     let purpose = input.purpose.trim();
     let question = match judged.reach {
-        Reach::Far => format!("Run this on {}? It reaches further than the folder. {purpose}", place(work)),
+        Reach::Far => format!("Run this on {}? It affects more than this folder. {purpose}", place(work)),
         _ => format!("Run this on {}? {purpose}", place(work)),
     };
     let can_always = judged.reach != Reach::Far;
@@ -164,9 +164,9 @@ on_the_computer!(
     false,
     "Lists files and folders, or finds files by their name. Leaves out what .gitignore leaves out.",
     |input| match (&input.files, input.path.as_str()) {
-        (Some(files), _) => format!("Looking for {files}"),
-        (None, "") => "Looking at the folder".into(),
-        (None, path) => format!("Looking into {path}"),
+        (Some(files), _) => format!("Searching for {files}"),
+        (None, "") => "Listing files".into(),
+        (None, path) => format!("Listing files in {path}"),
     },
     |_, _| Ok(None)
 );
@@ -189,7 +189,7 @@ on_the_computer!(
     false,
     "Searches the contents of files with a regular expression, quickly even in large folders. Leaves out what \
      .gitignore leaves out.",
-    |input| format!("Searching files for “{}”", input.pattern),
+    |input| format!("Searching for “{}” in files", input.pattern),
     |_, _| Ok(None)
 );
 
@@ -213,16 +213,16 @@ on_the_computer!(
     "Replaces lines of a file that you have read. Name them by their numbers, and repeat what the first and the last of \
      them say, so that nothing else can be hit by mistake. Put all changes to one file into one call. You get the \
      changed places back with their new numbers.",
-    |input| format!("Changing {}", input.path),
+    |input| format!("Editing {}", input.path),
     |work, input| {
         let changes = input.changes.iter().map(|change| match (change.from == change.to, change.text.is_empty()) {
-            (true, true) => format!("Line {} goes away.", change.from),
-            (false, true) => format!("Lines {} to {} go away.", change.from, change.to),
-            (true, false) => format!("Instead of line {}:\n{}", change.from, change.text),
-            (false, false) => format!("Instead of lines {} to {}:\n{}", change.from, change.to, change.text),
+            (true, true) => format!("Deletes line {}.", change.from),
+            (false, true) => format!("Deletes lines {} to {}.", change.from, change.to),
+            (true, false) => format!("Replaces line {} with:\n{}", change.from, change.text),
+            (false, false) => format!("Replaces lines {} to {} with:\n{}", change.from, change.to, change.text),
         });
         let details = changes.collect::<Vec<_>>().join("\n\n");
-        to_change(work, &input.path, format!("Change {} on {}?", input.path, place(work)), details)
+        to_change(work, &input.path, format!("Edit {} on {}?", input.path, place(work)), details)
     }
 );
 
@@ -249,7 +249,7 @@ on_the_computer!(
      something into it. You hear by yourself when a command in the background ends, so do not look again and again.",
     |input| match &input.type_in {
         Some(text) => format!("Typing “{}” into command {}", text.trim_end(), input.number),
-        None => format!("Looking at command {}", input.number),
+        None => format!("Checking command {}", input.number),
     },
     |_, _| Ok(None)
 );
@@ -271,12 +271,11 @@ on_the_computer!(
     true,
     "Opens a page that you make in a browser, clicks and types on it, and shows you how it looks: as a picture, as text \
      in which everything that can be used has a number, such as [13 button: Play], and with what is in its console. The \
-     person sees the same page beside the conversation. Files of the folder need no server. They are loaded again by \
-     themselves when you change something, so only open a page once. Look at everything you make that has a page, also \
-     on a phone, and use it like somebody who sees it for the first time.",
+     person sees the same page beside the conversation. Files of the folder need no server. They reload automatically when you change something, so only open a page once. Look at everything you make that has a page, also \
+     on a phone, and use it like someone who sees it for the first time.",
     |input| match (input.purpose.trim().trim_end_matches('.'), &input.open) {
         ("", Some(open)) => format!("Opening {open}"),
-        ("", None) => "Looking at the page".into(),
+        ("", None) => "Checking the page".into(),
         (purpose, _) => purpose.into(),
     },
     to_see

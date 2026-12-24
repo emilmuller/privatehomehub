@@ -88,6 +88,7 @@ mod tests {
             gusts: None,
             wind_from: None,
             clouds: 0.5,
+            layers: None,
             humidity: None,
             uv: None,
             range: (hours == 6).then_some((temperature - 2.0, temperature + 2.0)),

@@ -47,11 +47,11 @@ pub(crate) struct Content {
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Trouble {
     /// It is off, or the network is. Trying again later helps.
-    #[error("It does not answer. Is it switched on, and is the address right?")]
+    #[error("It isn't responding. Check that it's running and that the address is correct")]
     Unreachable,
-    #[error("It does not accept the key. Please make a new one there")]
+    #[error("It rejected the API key. Create a new one there")]
     Key,
-    #[error("The key is not allowed to do this. It needs the permission {0}")]
+    #[error("The API key has no permission to do this. It needs the permission {0}")]
     Permission(String),
     /// Trying the others makes sense.
     #[error("{0}")]
@@ -72,11 +72,7 @@ impl Trouble {
 impl From<reqwest::Error> for Trouble {
     fn from(error: reqwest::Error) -> Self {
         tracing::debug!("Another system does not answer: {error:?}");
-        if error.is_decode() {
-            Self::Other("It said something that the hub does not understand".into())
-        } else {
-            Self::Unreachable
-        }
+        if error.is_decode() { Self::Other("It sent an invalid response".into()) } else { Self::Unreachable }
     }
 }
 
@@ -119,7 +115,7 @@ pub(crate) async fn find(
 ) -> Result<(String, String), SourcesError> {
     let typed = address.trim().trim_end_matches('/');
     if typed.is_empty() || key.is_empty() {
-        return Err(SourcesError::Refused("Please fill in the address and the key".into()));
+        return Err(SourcesError::Refused("Enter the address and the API key".into()));
     }
     let candidates: Vec<String> = if typed.contains("://") {
         vec![typed.into()]
@@ -148,7 +144,7 @@ pub(crate) async fn find(
             return Ok((address, account));
         }
     }
-    Err(SourcesError::Refused(format!("{} does not answer at this address. Is it switched on?", kind.name())))
+    Err(SourcesError::Refused(format!("{} isn't responding at this address. Check that it's running", kind.name())))
 }
 
 /// The same everywhere: what the number of an answer means.
@@ -160,6 +156,6 @@ pub(crate) fn check(status: StatusCode, permission: &str) -> Answer<()> {
         StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT => {
             Err(Trouble::Unreachable)
         }
-        status => Err(Trouble::Other(format!("It answered with {status}"))),
+        status => Err(Trouble::Other(format!("It responded with {status}"))),
     }
 }

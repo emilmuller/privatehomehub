@@ -84,7 +84,7 @@ fn problem(error: Error) -> ApiError {
         Error::Nothing | Error::NothingForThisSystem | Error::NotGenuine => ApiError::not_found(),
         Error::Web(error) => {
             tracing::warn!(%error, "the hub cannot get the app for a device");
-            ApiError::new(ProblemCode::Away, "The hub cannot get the new version right now")
+            ApiError::new(ProblemCode::Away, "The hub can't download the update right now")
         }
         other => ApiError::internal(other),
     }

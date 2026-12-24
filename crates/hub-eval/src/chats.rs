@@ -214,7 +214,7 @@ async fn chat_of_a_day(world: &mut World) -> anyhow::Result<()> {
     quiet(world, &anna, chat, "Great, thanks").await?;
     quiet(world, &emil, chat, "What do you feel like for dinner, pasta or fish?").await?;
     quiet(world, &anna, chat, "Fish! But you're cooking 😄").await?;
-    let answer = emil.says(chat, "Deal. Can somebody put matches on the shopping list?").await?;
+    let answer = emil.says(chat, "Deal. Can someone put matches on the shopping list?").await?;
     let listed = world.home_tables().await?.get("public.shopping").cloned().unwrap_or_default();
     let listed = listed.iter().any(|row| row.to_string().to_lowercase().contains("match"));
     world.check_saw("puts it on the list that is there", listed, answer.unwrap_or_default());

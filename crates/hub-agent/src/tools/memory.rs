@@ -38,12 +38,12 @@ impl Job for Remember {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Remembering: {}", input.text)
+        format!("Saving to memory: {}", input.text)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let needs_it = input.for_everybody && !work.account.is_the_whole_home();
-        Ok(needs_it.then(|| sharing(work, "Let everybody at home know this?", input.text.clone())).flatten())
+        Ok(needs_it.then(|| sharing(work, "Share this with everyone at home?", input.text.clone())).flatten())
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -106,17 +106,17 @@ pub struct Forget;
 impl Job for Forget {
     type Input = ForgetInput;
     const NAME: &'static str = "forget";
-    const ABOUT: &'static str = "Takes a memo back, with everything in the wiki that rests on it, because the person asked \
+    const ABOUT: &'static str = "Removes a memo, with everything in the wiki that rests on it, because the person asked \
         for that or it was never true. When something has changed, remember what is true now instead.";
     const CHANGES: bool = true;
 
     fn title(_: &Self::Input) -> String {
-        "Forgetting something".into()
+        "Removing something from memory".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let memo = work.account.memo(input.id).await?.ok_or_else(|| Failure("There is no such memo".into()))?;
         work.account.hub.wikis.forget_memo(memo.id).await?;
-        Ok(Output { text: "Forgotten.".into(), private: memo.private })
+        Ok(Output { text: "Removed from memory.".into(), private: memo.private })
     }
 }

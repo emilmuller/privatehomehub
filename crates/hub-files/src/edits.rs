@@ -57,7 +57,7 @@ impl Files {
             return Err(FilesError::BadRequest("Only photos can be edited".into()));
         }
         if !edit.is_valid() {
-            return Err(FilesError::BadRequest("Such an edit is not possible".into()));
+            return Err(FilesError::BadRequest("This edit isn't possible".into()));
         }
         let taken = self.taken(&photo).await?;
         if edit.is_nothing() {
@@ -77,8 +77,8 @@ impl Files {
         });
         let (made, previews) = made
             .await
-            .map_err(|_| FilesError::BadRequest("This photo cannot be edited".into()))?
-            .map_err(|error| FilesError::BadRequest(format!("This photo cannot be edited: {error}")))?;
+            .map_err(|_| FilesError::BadRequest("This photo can't be edited".into()))?
+            .map_err(|error| FilesError::BadRequest(format!("This photo can't be edited: {error}")))?;
         let name = match photo.name.rsplit_once('.') {
             Some((stem, _)) if photo.mime != made.mime => format!("{stem}.{}", made.ending),
             _ => photo.name.clone(),
@@ -198,7 +198,7 @@ impl Files {
         let len: i64 =
             sqlx::query_scalar("select len from blobs where id = $1").bind(blob).fetch_one(&self.0.pool).await?;
         if len as u64 > hub_media::MAX_PICTURE {
-            return Err(FilesError::BadRequest("This photo is too large to be edited".into()));
+            return Err(FilesError::BadRequest("This photo is too large to edit".into()));
         }
         let content = self.0.store.read(&blob_id(blob)?, key, 0..len as u64).await?;
         Ok(content.map_ok(|bytes| bytes.to_vec()).try_concat().await?)

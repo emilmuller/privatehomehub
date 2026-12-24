@@ -2,7 +2,11 @@ use std::path::Path;
 
 use futures::StreamExt;
 use hub_messenger::{Address, Messenger, Post, PostError};
-use hub_protocol::{ProblemCode, chats::*};
+use hub_protocol::{
+    Bytes, ProblemCode,
+    chats::*,
+    meet::{Decision, Guest, GuestDoor, NewGuestLink},
+};
 use reqwest::Method;
 use serde::Serialize;
 use uuid::Uuid;
@@ -61,6 +65,37 @@ impl Session {
     /// The calls that go on in the groups of this person.
     pub async fn going_calls(&self) -> Result<Vec<GoingCall>, Error> {
         self.get("/chats/calls").await
+    }
+
+    /// Everybody who wants to join a chat of this person with a link, or did.
+    pub async fn guests(&self) -> Result<Vec<Guest>, Error> {
+        self.get("/chats/guests").await
+    }
+
+    /// What it takes to make a link for a chat.
+    pub async fn guest_door(&self, chat: Uuid) -> Result<GuestDoor, Error> {
+        self.get(&format!("/chats/{chat}/guests/door")).await
+    }
+
+    /// Lets people knock with a link.
+    pub async fn keep_guest_link(&self, chat: Uuid, link: &NewGuestLink) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/chats/{chat}/guests/links"), |request| request.json(link)).await.map(drop)
+    }
+
+    pub async fn revoke_guest_link(&self, chat: Uuid, link: Uuid) -> Result<(), Error> {
+        let path = format!("/chats/{chat}/guests/links/{link}");
+        self.send(Method::DELETE, &path, |request| request).await.map(drop)
+    }
+
+    pub async fn decide_guest(&self, chat: Uuid, guest: Uuid, decision: Decision) -> Result<(), Error> {
+        let path = format!("/chats/{chat}/guests/{guest}");
+        self.send(Method::PUT, &path, |request| request.json(&decision)).await.map(drop)
+    }
+
+    /// Gives a guest something that only they can open.
+    pub async fn tell_guest(&self, chat: Uuid, guest: Uuid, sealed: &Bytes) -> Result<(), Error> {
+        let path = format!("/chats/{chat}/guests/{guest}/room");
+        self.send(Method::PUT, &path, |request| request.json(sealed)).await.map(drop)
     }
 
     async fn tell(&self, method: Method, path: &str, body: &(impl Serialize + Sync)) -> Result<(), PostError> {

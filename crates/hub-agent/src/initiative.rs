@@ -70,7 +70,7 @@ everything the hub knows, compare, work out, write drafts, and put things into c
 anything now. Decide whether there is one thing it should get ready for them by itself.
 
 It has to be something that
-- helps this person soon, and that they would be glad somebody thought of: something to arrange, book, buy, decide, \
+- helps this person soon, and that they would be glad someone thought of: something to arrange, book, buy, decide, \
 prepare or find out in time, or two things that do not go together,
 - comes from what stands below, with names and dates, and not from what people in general need,
 - takes work that the assistant can do. Only telling them about something that is in their calendar, or that the hub tells \
@@ -106,8 +106,9 @@ const GO_ON: &str = "\
 They want it. You can do everything now that you can do in other conversations. Do exactly what you suggested, \
 completely, then tell them with notify what there is now.";
 
-/// So many times it may look something up on the web for one idea. A page costs as much as a long answer.
-const MOST_LOOKUPS: usize = 6;
+/// How much it may look up on the web for one idea. A page counts once and a search twice. Reading a page costs as much
+/// as writing a long answer.
+const MOST_LOOKUPS: usize = 8;
 
 pub const ENOUGH: &str = "\
 Nobody has asked for this, so that was enough looking up. Finish with what you know. What is still uncertain, say so or \
@@ -432,7 +433,7 @@ pub fn is_wanted(output: &str) -> bool {
     output == THEY_WANT_IT
 }
 
-/// What the AI has to know when somebody wants what it suggested.
+/// What the AI has to know when someone wants what it suggested.
 pub fn plan(path: &[Entry], input: &Value) -> String {
     let lead = path.iter().find_map(|entry| match &entry.body {
         Body::Notice { text, .. } => Some(text.as_str()),
@@ -440,7 +441,7 @@ pub fn plan(path: &[Entry], input: &Value) -> String {
     });
     let part = |name: &str| input[name].as_str().unwrap_or_default();
     format!(
-        "You looked into something by yourself: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
+        "You looked into something on your own: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
          when they say yes:\n{}\n\n{GO_ON}",
         lead.unwrap_or_default(),
         part("title"),
@@ -450,11 +451,16 @@ pub fn plan(path: &[Entry], input: &Value) -> String {
     )
 }
 
-/// Whether it has looked up enough on the web for something that nobody has asked for.
-pub fn has_seen_enough(path: &[Entry], tool: &str) -> bool {
-    let is_web = |name: &str| name.contains("web") || name.starts_with("browser_");
-    let lookups = path.iter().filter(|entry| matches!(&entry.body, Body::Result { name, .. } if is_web(name)));
-    is_web(tool) && lookups.count() >= MOST_LOOKUPS
+/// Whether one more call would be too much looking up on the web for something nobody asked for. `earlier` are the tools
+/// used so far, including those of the same step.
+pub fn has_seen_enough<'a>(earlier: impl Iterator<Item = &'a str>, tool: &str) -> bool {
+    let cost = |tool: &str| match tool {
+        // A search reads several pages.
+        tools::SEARCH_WEB => 2,
+        _ if tool.contains("web") || tool.starts_with("browser_") => 1,
+        _ => 0,
+    };
+    cost(tool) > 0 && earlier.map(cost).sum::<usize>() + cost(tool) > MOST_LOOKUPS
 }
 
 /// The AI has stopped working on it. Without a suggestion, there was nothing worth telling.
@@ -616,14 +622,14 @@ impl Lookout for Suggestions {
 
     fn press<'a>(&'a self, asked: &'a Asked, notice: &'a Notice, with: &'a Value) -> Noticed<'a, Pressed> {
         Box::pin(async {
-            let gone = || "This is no longer open".to_owned();
+            let gone = || "This is no longer available".to_owned();
             let account = self.account(asked).await?.ok_or_else(gone)?;
             let call: Uuid = serde_json::from_value(with["yes"].clone()).map_err(|_| gone())?;
             let button = notice.presses.first().map(|press| press.label.clone()).unwrap_or_default();
             let answer = serde_json::to_value(Answer::Text { text: button }).map_err(|error| error.to_string())?;
             let talk = account.books.answer_call(call, &answer).await.map_err(|error| error.to_string())?;
             account.nudge(talk.ok_or_else(gone)?);
-            Ok(Pressed { said: Some("I'm on it".into()), back: None })
+            Ok(Pressed { said: Some("I'll do it".into()), back: None })
         })
     }
 
@@ -712,6 +718,15 @@ mod tests {
         assert!(now.is_right());
         now.earlier = (20..23).map(|day| earlier(&format!("2026-12-{day}T08:00Z"), None)).collect();
         assert!(!now.is_right(), "three are open");
+    }
+
+    #[test]
+    fn it_does_not_look_up_too_much_for_an_idea() {
+        let used = |tools: &[&'static str], next: &str| has_seen_enough(tools.iter().copied(), next);
+        assert!(!used(&["search_web", "search_web", "query", "web_fetch", "web_fetch", "web_fetch"], "web_fetch"));
+        assert!(used(&["search_web", "search_web", "web_fetch", "web_fetch", "web_fetch", "web_fetch"], "web_fetch"));
+        assert!(used(&["search_web", "search_web", "search_web", "web_fetch"], "search_web"));
+        assert!(!used(&["search_web"; 9], "query"), "the home costs nothing");
     }
 
     #[test]

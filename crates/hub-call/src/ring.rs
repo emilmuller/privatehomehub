@@ -7,6 +7,9 @@
 //! In a group, everybody talks through the hub, so nobody has to know how to reach the others. Whoever comes in says who
 //! they are, and the ones who are there already say it back.
 //!
+//! A meeting is such a call that does not ring. People come when it is time, some of them with a link and without an
+//! account, see [`crate::guests`].
+//!
 //! This part only decides. It sends nothing and draws nothing: [`Rings::hear`] and the others return what to do.
 
 use std::{
@@ -19,7 +22,11 @@ use uuid::Uuid;
 
 use hub_video::Coding;
 
-use crate::{keys::Part, line::Terms};
+use crate::{
+    guests::{Admitted, Guest},
+    keys::Part,
+    line::Terms,
+};
 
 /// Somebody's device in a call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +81,11 @@ pub enum Says {
     HangUp,
     /// Said again whenever it changes.
     Giving(Giving),
+    /// Somebody let a guest in, or removed them.
+    Guest {
+        guest: Uuid,
+        is_in: bool,
+    },
     /// From a newer app.
     #[serde(other)]
     Unknown,
@@ -86,6 +98,9 @@ pub struct Here {
     pub part: Part,
     pub giving: Giving,
     pub opens: Vec<Coding>,
+    /// Whom somebody let in, for those who came later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guests: Vec<Uuid>,
 }
 
 /// Who a signal comes from. The chat has checked that.
@@ -142,8 +157,13 @@ pub struct Call {
     pub group: bool,
     /// Whether this person called the only other one in the chat. Then it is over when that one does not want to.
     pub only_two: bool,
-    /// Both know of it already, so the hub does not have to let it ring.
+    /// Nobody has to hear it ring: both know of it already, or it is a meeting.
     met: bool,
+    /// It rang nowhere, because everybody knew when it begins.
+    pub is_meeting: bool,
+    /// People can join with a link, so somebody who is alone waits for them.
+    pub is_open: bool,
+    pub admitted: Admitted,
     /// The line to the other device or to the hub works.
     connected: bool,
     /// The devices of the others. Between two people there is one, once it is clear which.
@@ -155,6 +175,8 @@ pub struct Call {
 pub struct Other {
     pub account: Uuid,
     pub device: Uuid,
+    /// What a guest calls themselves. Their account and their device are both [`Guest::id`].
+    pub guest: Option<String>,
     /// `None` until it said so.
     pub part: Option<Part>,
     /// What it lets this device hear and see.
@@ -168,6 +190,7 @@ impl Other {
         Self {
             account: from.account,
             device: from.device,
+            guest: None,
             part: joining.map(|joining| joining.part),
             giving: Giving::default(),
             opens: joining.map(|joining| joining.opens.clone()).unwrap_or_default(),
@@ -227,6 +250,8 @@ pub struct Rings {
     over: HashMap<Uuid, Instant>,
     /// How this device rings at the others.
     ringing: Option<Ringing>,
+    /// By chat: who came with a link, as the hub says.
+    guests: HashMap<Uuid, Vec<Guest>>,
 }
 
 struct Ringing {
@@ -237,7 +262,7 @@ struct Ringing {
 
 impl Rings {
     pub fn new(account: Uuid, device: Uuid) -> Self {
-        Self { account, device, calls: Vec::new(), over: HashMap::new(), ringing: None }
+        Self { account, device, calls: Vec::new(), over: HashMap::new(), ringing: None, guests: HashMap::new() }
     }
 
     /// The calls of this moment. Only one of them can be past ringing here.
@@ -279,6 +304,72 @@ impl Rings {
         acts
     }
 
+    /// Begins a meeting, or joins the one that goes on. It rings nowhere.
+    pub fn meet(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool) -> Vec<Act> {
+        let acts = self.begin(now, id, chat, video, true);
+        for call in self.calls.iter_mut().filter(|call| call.id == id) {
+            (call.stage, call.met, call.is_meeting) = (Stage::Connecting, true, true);
+        }
+        acts
+    }
+
+    /// Says whether people can join the calls of a chat with a link.
+    pub fn open(&mut self, chat: Uuid, is_open: bool) {
+        self.calls.iter_mut().filter(|call| call.chat == chat).for_each(|call| call.is_open = is_open);
+    }
+
+    /// Whoever came with a link to this chat, as the hub says.
+    pub fn guests(&self, chat: Uuid) -> &[Guest] {
+        self.guests.get(&chat).map_or(&[], Vec::as_slice)
+    }
+
+    /// The hub says who came with a link to a chat.
+    pub fn at_door(&mut self, now: Instant, chat: Uuid, guests: Vec<Guest>) {
+        if guests.is_empty() {
+            self.guests.remove(&chat)
+        } else {
+            self.guests.insert(chat, guests)
+        };
+        self.seat_guests(now, chat);
+    }
+
+    /// The person lets a guest into the call of this moment, or removes them.
+    pub fn decide(&mut self, now: Instant, guest: Uuid, is_in: bool) -> Vec<Act> {
+        let call = self.calls.iter_mut().find(|call| !matches!(call.stage, Stage::Ringing | Stage::Calling));
+        let Some(call) = call else { return Vec::new() };
+        call.admitted.decide(guest, is_in);
+        let (chat, signal) = (call.chat, Signal { call: call.id, says: Says::Guest { guest, is_in } });
+        self.seat_guests(now, chat);
+        vec![Act::Send { chat, signal }]
+    }
+
+    /// Those whom somebody let in are in the call like everybody else, as soon as they connect.
+    fn seat_guests(&mut self, now: Instant, chat: Uuid) {
+        let known = self.guests.get(&chat).map_or(&[][..], Vec::as_slice);
+        for call in self.calls.iter_mut().filter(|call| call.chat == chat && call.group) {
+            let mut others = std::mem::take(&mut call.others);
+            others.retain(|other| other.guest.is_none());
+            for guest in known.iter().filter(|guest| call.admitted.has(guest.id)) {
+                // Nobody can pass for somebody else.
+                if guest.part.is_some() && others.iter().all(|other| other.part != guest.part) {
+                    others.push(Other {
+                        account: guest.id,
+                        device: guest.id,
+                        guest: Some(guest.name.clone()),
+                        part: guest.part,
+                        giving: guest.giving,
+                        opens: guest.opens.clone(),
+                    });
+                }
+            }
+            call.video |= others.iter().any(|other| other.guest.is_some() && other.giving.camera);
+            call.others = others;
+            if call.others.iter().any(|other| other.guest.is_some()) {
+                call.talk(now);
+            }
+        }
+    }
+
     /// The hub does not let this device in.
     pub fn not_joined(&mut self, now: Instant, id: Uuid) -> Vec<Act> {
         self.end(now, id, Ending::NoWay).into_iter().collect()
@@ -304,6 +395,7 @@ impl Rings {
             (call.stage, call.since, call.mine) = (Stage::Connecting, now, false);
         }
         acts.push(Act::Introduce { call: really, answers: false });
+        self.seat_guests(now, chat);
         acts
     }
 
@@ -364,6 +456,9 @@ impl Rings {
             group,
             only_two: false,
             met: false,
+            is_meeting: false,
+            is_open: false,
+            admitted: Admitted::default(),
             connected: false,
             others: Vec::new(),
         });
@@ -489,6 +584,9 @@ impl Rings {
                     group: joining.is_none(),
                     only_two: false,
                     met: false,
+                    is_meeting: false,
+                    is_open: false,
+                    admitted: Admitted::default(),
                     connected: false,
                     others: vec![Other::new(from, joining.as_ref())],
                     caller: joining,
@@ -556,9 +654,16 @@ impl Rings {
                 Ending::Elsewhere
             }
             Says::Decline if call.only_two && call.stage == Stage::Calling => Ending::Declined,
-            Says::Here { here: Here { part, giving, opens }, answers } => {
-                let other = Other { account: from.account, device: from.device, part: Some(part), giving, opens };
+            Says::Guest { guest, is_in } if !rings_here => {
+                call.admitted.decide(guest, is_in);
+                self.seat_guests(now, from.chat);
+                return Vec::new();
+            }
+            Says::Here { here: Here { part, giving, opens, guests }, answers } => {
+                let (account, device) = (from.account, from.device);
+                let other = Other { account, device, guest: None, part: Some(part), giving, opens };
                 call.video |= giving.camera;
+                call.admitted.learn(guests);
                 let is_new = match call.others.iter_mut().find(|known| known.device == from.device) {
                     // The caller is known before it said this.
                     Some(known) => std::mem::replace(known, other).part != Some(part),
@@ -569,6 +674,7 @@ impl Rings {
                 };
                 call.talk(now);
                 let should_answer = is_new && !answers && !rings_here;
+                self.seat_guests(now, from.chat);
                 return should_answer.then_some(Act::Introduce { call: id, answers: true }).into_iter().collect();
             }
             Says::HangUp => {
@@ -580,8 +686,8 @@ impl Rings {
                     return Vec::new();
                 }
                 if !rings_here {
-                    // Nobody is left to talk to.
-                    return self.hang_up(now, id);
+                    // Nobody is left to talk to, unless somebody can still come.
+                    return if call.is_open { Vec::new() } else { self.hang_up(now, id) };
                 }
                 Ending::Missed
             }
@@ -658,6 +764,10 @@ mod tests {
         Joining { part: crate::keys::new_part(), terms: line.terms(), opens: vec![Coding::H264] }
     }
 
+    fn here(n: usize) -> Here {
+        Here { part: [n as u8; 16], giving: Giving::default(), opens: Vec::new(), guests: Vec::new() }
+    }
+
     fn signals(acts: &[Act]) -> Vec<Signal> {
         let signal = |act: &Act| match act {
             Act::Send { signal, .. } => Some(signal.clone()),
@@ -684,8 +794,7 @@ mod tests {
             let mut next = Vec::new();
             for (n, act) in spread(devices, who, std::mem::take(&mut acts)) {
                 if let Act::Introduce { call, answers } = act {
-                    let here = Here { part: [n as u8; 16], giving: Giving::default(), opens: Vec::new() };
-                    let signal = Signal { call, says: Says::Here { here, answers } };
+                    let signal = Signal { call, says: Says::Here { here: here(n), answers } };
                     let chat = devices[n].from.chat;
                     next.extend(spread(devices, n, vec![Act::Send { chat, signal }]));
                 } else {
@@ -694,8 +803,7 @@ mod tests {
             }
             for (n, act) in next {
                 if let Act::Introduce { call, answers } = act {
-                    let here = Here { part: [n as u8; 16], giving: Giving::default(), opens: Vec::new() };
-                    let signal = Signal { call, says: Says::Here { here, answers } };
+                    let signal = Signal { call, says: Says::Here { here: here(n), answers } };
                     let chat = devices[n].from.chat;
                     let more = spread(devices, n, vec![Act::Send { chat, signal }]);
                     assert!(!more.iter().any(|(_, act)| matches!(act, Act::Introduce { .. })), "it never ends");
@@ -780,6 +888,60 @@ mod tests {
         }
         devices[0].rings.gone(id, [2; 16]);
         assert_eq!(known(&devices[0]), 1);
+    }
+
+    #[test]
+    fn a_meeting_waits_and_only_takes_in_guests_whom_somebody_admits() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        let mut devices: Vec<Device> = (0..3).map(|_| device(chat, Uuid::new_v4())).collect();
+        assert!(signals(&devices[0].rings.meet(now, id, chat, true)).is_empty());
+        devices[0].rings.open(chat, true);
+        let acts = enter(&mut devices, 0, id, id, true);
+        assert!(acts.is_empty() && devices[1].rings.calls().is_empty(), "it rings nowhere");
+        let known = |device: &Device| {
+            let call = device.rings.active().unwrap();
+            assert!(matches!(call.stage, Stage::Talking { .. }));
+            call.others.iter().map(|other| other.guest.clone().unwrap_or_default()).collect::<Vec<_>>()
+        };
+        assert!(known(&devices[0]).is_empty());
+
+        // The hub says that somebody has let Maria in, but nobody has.
+        let maria = Guest {
+            id: Uuid::new_v4(),
+            name: "Maria".into(),
+            part: Some([9; 16]),
+            giving: Giving::default(),
+            opens: vec![Coding::H264],
+            is_admitted: true,
+        };
+        devices.iter_mut().for_each(|it| it.rings.at_door(now, chat, vec![maria.clone()]));
+        assert!(known(&devices[0]).is_empty());
+        let mine = Uuid::new_v4();
+        devices[1].rings.meet(now, mine, chat, false);
+        enter(&mut devices, 1, mine, id, false);
+        let acts = devices[1].rings.decide(now, maria.id, true);
+        spread(&mut devices, 1, acts);
+        assert_eq!([known(&devices[0]), known(&devices[1])], [["", "Maria"], ["", "Maria"]]);
+
+        // Whoever comes later hears of her from the others, once they are told so themselves.
+        let guests = devices[0].rings.active().unwrap().admitted.all();
+        assert_eq!(guests, [maria.id]);
+        let acts = devices[0].rings.decide(now, maria.id, false);
+        spread(&mut devices, 0, acts);
+        assert_eq!([known(&devices[0]), known(&devices[1])], [[""], [""]]);
+
+        // The last one still waits for others, because the link works.
+        let acts = devices[1].rings.hang_up(now, id);
+        spread(&mut devices, 1, acts);
+        assert!(known(&devices[0]).is_empty());
+        let as_anna = Guest { part: Some([1; 16]), ..maria };
+        let mine = Uuid::new_v4();
+        devices[1].rings.meet(now, mine, chat, false);
+        enter(&mut devices, 1, mine, id, false);
+        let acts = devices[1].rings.decide(now, as_anna.id, true);
+        spread(&mut devices, 1, acts);
+        devices[0].rings.at_door(now, chat, vec![as_anna]);
+        assert_eq!(known(&devices[0]), [""], "nobody can pass for somebody else");
     }
 
     #[test]

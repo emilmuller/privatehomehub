@@ -80,17 +80,17 @@ const LARGEST_ANSWER: usize = 8 * 1024 * 1024;
 pub enum HomesError {
     #[error("not found")]
     NotFound,
-    #[error("somebody else decides that")]
+    #[error("only someone else can change that")]
     NotAllowed,
-    #[error("the invitation is not valid any more")]
+    #[error("the invitation is no longer valid")]
     LinkNotValid,
     /// Words for people.
     #[error("{0}")]
     Refused(String),
     /// What the other hub answered instead.
-    #[error("the other home says: {0}")]
+    #[error("the other home responded: {0}")]
     Answered(Problem),
-    #[error("the other home answered something strange")]
+    #[error("the other home sent an invalid response")]
     Nonsense,
     #[error(transparent)]
     Bridge(#[from] BridgeError),
@@ -555,7 +555,7 @@ impl Homes {
             place.addresses.clear();
         } else if matches!(self.0.reach, Reach::Internet { .. }) {
             let why =
-                "Your hub does not get into the internet at the moment, so nobody could find it. Try it again later";
+                "Your hub isn't connected to the internet right now, so other homes can't find it. Try again later";
             return Err(HomesError::Refused(why.into()));
         }
         let link = HomeLink {
@@ -580,15 +580,15 @@ impl Homes {
     /// Accepts the invitation of another home.
     pub(crate) async fn connect(&self, by: Uuid, new: ConnectHome) -> Result<OtherHome> {
         let refused = |words: &str| HomesError::Refused(words.into());
-        let link: HomeLink = new.link.parse().map_err(|_| refused("This is not an invitation from another home"))?;
+        let link: HomeLink = new.link.parse().map_err(|_| refused("This isn't an invitation from another home"))?;
         if link.hub_key == self.0.identity.key() {
             return Err(refused("This invitation is from your own home. Send it to the other family"));
         }
         if link.is_expired() {
             return Err(HomesError::LinkNotValid);
         }
-        let place: Place =
-            serde_json::from_value(link.place).map_err(|_| refused("This invitation is damaged. Ask for a new one"))?;
+        let place: Place = serde_json::from_value(link.place)
+            .map_err(|_| refused("This invitation is incomplete. Ask for a new one"))?;
         let _needs = self.needs_bridge();
         let bridge = self.open_bridge().await?;
         let id = self.meet(&bridge, by, link.hub_key, link.secret, place, &new.find).await?;
@@ -605,7 +605,7 @@ impl Homes {
         place: Place,
         find: &[Uuid],
     ) -> Result<Uuid> {
-        let not_there = "Their hub does not answer. It has to be switched on while you connect";
+        let not_there = "Their hub isn't responding. It has to be online while you connect";
         let visit = tokio::time::timeout(PATIENCE, bridge.visit(hub, &place)).await;
         match visit {
             Ok(Ok(_)) => {}

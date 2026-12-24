@@ -280,7 +280,7 @@ impl PretendDisk {
 }
 
 fn changed() -> io::Error {
-    io::Error::other("somebody changed it")
+    io::Error::other("someone changed it")
 }
 
 impl Disk for PretendDisk {

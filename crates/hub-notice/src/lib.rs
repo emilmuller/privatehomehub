@@ -50,13 +50,13 @@ pub trait Lookout: Send + Sync + 'static {
 
     /// Somebody pressed one of the buttons. It is always one that is on the notice at this moment.
     fn press<'a>(&'a self, _: &'a Asked, _: &'a Notice, _with: &'a Value) -> Answer<'a, Pressed> {
-        Box::pin(async { Err("This cannot be done here".into()) })
+        Box::pin(async { Err("This isn't available here".into()) })
     }
 
     /// Takes back what a press did. `with` is [`Pressed::back`], but it has been on a computer of theirs, so anything can
     /// be in it.
     fn take_back<'a>(&'a self, _: &'a Asked, _with: &'a Value) -> Answer<'a, ()> {
-        Box::pin(async { Err("This cannot be taken back here".into()) })
+        Box::pin(async { Err("This can't be undone here".into()) })
     }
 
     /// Says what somebody did with a notice, for a part that learns from it.
@@ -283,7 +283,7 @@ async fn tell(lookout: &dyn Lookout, asked: &Asked, notice: &Notice, reaction: R
 }
 
 async fn in_time<T>(answer: Answer<'_, T>) -> Result<T, String> {
-    let late = |_| Err("This takes too long at the moment".into());
+    let late = |_| Err("This is taking too long right now".into());
     tokio::time::timeout(PATIENCE, answer).await.unwrap_or_else(late)
 }
 

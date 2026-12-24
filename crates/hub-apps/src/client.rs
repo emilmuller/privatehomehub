@@ -55,13 +55,13 @@ impl Clients {
     /// The error is for the person who looks at the page.
     pub async fn find(&self, client_id: &str) -> Result<Client, String> {
         let url = self.address(client_id).ok_or(
-            "This app does not say who it is in a way the hub understands. It needs the address of its description \
-             as its client id. You can connect it with a password instead: make one in Private Home Hub.",
+            "This app doesn't identify itself in a supported way. Its client ID has to be the URL of its metadata. \
+             You can connect it with an app password instead, which you create in Private Home Hub.",
         )?;
         let website = url.host_str().unwrap_or_default().to_owned();
         let text = self.fetch(url).await.map_err(|error| {
             tracing::info!("The description of the app {client_id} cannot be read: {error}");
-            format!("The hub could not ask {website} about this app. Try again in a moment.")
+            format!("The hub couldn't load the details of this app from {website}. Try again in a moment.")
         })?;
         describe(client_id, website, &text)
     }
@@ -77,7 +77,7 @@ impl Clients {
     async fn fetch(&self, url: Url) -> anyhow::Result<String> {
         let _turn = self.at_once.acquire().await?;
         let response = self.http.get(url).header(ACCEPT, "application/json").send().await?;
-        anyhow::ensure!(response.status() == 200, "the website answered {}", response.status());
+        anyhow::ensure!(response.status() == 200, "the website responded with {}", response.status());
         let mut text = Vec::new();
         let mut pieces = response.bytes_stream();
         while let Some(piece) = pieces.next().await {
@@ -89,7 +89,7 @@ impl Clients {
 }
 
 fn describe(client_id: &str, website: String, text: &str) -> Result<Client, String> {
-    let wrong = || format!("What {website} says about this app does not make sense.");
+    let wrong = || format!("The details of this app from {website} are invalid.");
     let description: Description = serde_json::from_str(text).map_err(|_| wrong())?;
     if description.client_id != client_id || description.client_secret.is_some() {
         return Err(wrong());
@@ -98,7 +98,7 @@ fn describe(client_id: &str, website: String, text: &str) -> Result<Client, Stri
     let without_proof = description.token_endpoint_auth_method.is_none_or(|method| method == "none")
         || description.token_endpoint_auth_methods_supported.iter().any(|method| method == "none");
     if !without_proof {
-        return Err(format!("{website} wants this app to sign in in a way the hub does not know yet."));
+        return Err(format!("{website} uses a sign-in method that the hub doesn't support."));
     }
     let name = description.client_name.and_then(|name| clean_name(&name).ok()).unwrap_or_else(|| website.clone());
     Ok(Client { name, website, redirect_uris: description.redirect_uris })

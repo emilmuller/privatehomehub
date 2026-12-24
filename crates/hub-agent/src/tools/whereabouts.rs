@@ -48,19 +48,19 @@ impl Job for WhereAreThey {
     const NAME: &'static str = "whereabouts";
     const ABOUT: &'static str = "Shows where people are who share it live at this moment with whoever you work for. \
         Others may be anywhere: say that they do not share it, and never guess. It changes all the time, so look again \
-        instead of repeating what you saw earlier. People share it only for a while: never write where somebody is or \
-        was into your memory, your pages or a table. To hear when somebody comes or leaves, use create_schedule with \
+        instead of repeating what you saw earlier. People share it only for a while: never write where someone is or \
+        was into your memory, your pages or a table. To hear when someone comes or leaves, use create_schedule with \
         only_when_changed.";
 
     fn title(_: &Self::Input) -> String {
-        "Looking who shares where they are".into()
+        "Checking shared locations".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let all = account.hub.whereabouts.seen_by(account);
         if all.is_empty() {
-            return Ok("Nobody shares where they are at the moment.".into());
+            return Ok("Nobody is sharing their location right now.".into());
         }
         let from = place_or_home(work, input.from).await?;
         let zone = clock::zone(&account.time_zone().await?);

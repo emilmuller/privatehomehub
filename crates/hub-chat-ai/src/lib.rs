@@ -50,7 +50,7 @@ const PAUSE: Duration = Duration::from_millis(900);
 const LONGEST_PAUSE: Duration = Duration::from_secs(12);
 const STILL_WRITING: Duration = Duration::from_secs(2);
 
-const NO_ANSWER: &str = "Sorry, I can't answer right now. Something is wrong on my side.";
+const NO_ANSWER: &str = "Sorry, I can't answer right now. Something went wrong.";
 
 /// Cheap to clone.
 #[derive(Clone)]
@@ -548,14 +548,12 @@ fn said(message: &Message, home: HubKey) -> Option<Said> {
         Body::Text { text, files, answers, .. } => {
             let answers = answers.iter().map(|quote| {
                 let start: String = quote.text.chars().take(80).collect();
-                format!("(answers {}: “{}”)", quote.name, start.replace('\n', " "))
+                format!("(replies to {}: “{}”)", quote.name, start.replace('\n', " "))
             });
             let files = files.iter().map(|file| format!("(sent a file: {})", file.name));
             (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), false)
         }
-        Body::Location { .. } => {
-            (String::new(), "(began to share where they are, live on the map in this chat)".into(), true)
-        }
+        Body::Location { .. } => (String::new(), "(started sharing their live location in this chat)".into(), true),
         _ => return None,
     };
     Some(Said {

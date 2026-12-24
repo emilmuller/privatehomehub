@@ -52,7 +52,7 @@ impl Provider for Screens {
     fn touch<'a>(&'a self, touched: &'a Touched) -> Answer<'a, ()> {
         Box::pin(async move {
             let mut doing: Doing =
-                serde_json::from_value(touched.with.clone()).map_err(|_| "This cannot be changed here".to_owned())?;
+                serde_json::from_value(touched.with.clone()).map_err(|_| "This can't be changed here".to_owned())?;
             match &touched.when {
                 Some(When::Days { first, .. }) => {
                     doing.values.insert("day".into(), first.to_string().into());
@@ -72,16 +72,16 @@ impl Provider for Screens {
 
 fn screen(by: &str) -> Result<Uuid, String> {
     let id = by.split_once(':').and_then(|(_, id)| id.parse().ok());
-    id.ok_or_else(|| "What fills this calendar is not there any more".into())
+    id.ok_or_else(|| "The source of this calendar no longer exists".into())
 }
 
 fn in_words(error: ScreenError) -> String {
     match error {
         ScreenError::Broken(words) | ScreenError::Refused(words) => words,
-        ScreenError::NotFound => "What fills this calendar is not there any more".into(),
+        ScreenError::NotFound => "The source of this calendar no longer exists".into(),
         error => {
             tracing::warn!(%error, "a screen cannot fill its calendar");
-            "This cannot be read at the moment".into()
+            "This can't be read right now".into()
         }
     }
 }

@@ -25,20 +25,21 @@ impl Files {
         if self.0.busy.lock().unwrap_or_else(|e| e.into_inner()).insert(upload) {
             Ok(Busy(self, upload))
         } else {
-            Err(FilesError::BadRequest("Another request is still sending this file".into()))
+            Err(FilesError::BadRequest("This file is already being uploaded".into()))
         }
     }
 
     pub async fn begin_upload(&self, viewer: &Viewer, mut new: NewUpload) -> Result<UploadState> {
         new.name = clean_file_name(&new.name)?;
         if new.history.is_some() && new.replaces.is_some() {
-            return Err(FilesError::BadRequest("What comes along does not replace anything".into()));
+            return Err(FilesError::BadRequest("Imported files can't replace existing ones".into()));
         }
         if let Some(replaces) = &new.replaces {
             let mut tx = self.0.pool.begin().await?;
             unchanged(&mut tx, viewer.audience(new.space), replaces).await?;
         }
-        let content = blob_id(&new.content.0).map_err(|_| FilesError::BadRequest("The fingerprint is wrong".into()))?;
+        let content =
+            blob_id(&new.content.0).map_err(|_| FilesError::BadRequest("The checksum doesn't match".into()))?;
         if let Some(answer) = self.brought_before(viewer, &mut new, content).await? {
             return Ok(answer);
         }

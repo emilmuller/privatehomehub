@@ -31,7 +31,7 @@ pub trait Provider: Send + Sync + 'static {
 
     /// Somebody ticked something off or moved it.
     fn touch<'a>(&'a self, _: &'a Touched) -> Answer<'a, ()> {
-        Box::pin(async { Err("This cannot be changed here".into()) })
+        Box::pin(async { Err("This can't be changed here".into()) })
     }
 }
 
@@ -114,7 +114,7 @@ impl Providers {
 
     pub(crate) fn check(&self, id: &str, options: &Value) -> Result<()> {
         if self.get(id).is_none() {
-            return invalid(format!("Nothing here fills a calendar with {id}"));
+            return invalid(format!("No calendar source has the ID {id}"));
         }
         if options.is_null() || options.is_object() { Ok(()) } else { invalid("The options have to be an object") }
     }
@@ -142,12 +142,12 @@ impl Providers {
     pub(crate) async fn days(&self, asked: &Asked) -> std::result::Result<Vec<Provided>, String> {
         match self.get(&asked.by) {
             Some(provider) => in_time(provider.days(asked)).await,
-            None => Err("What fills this calendar is not there any more".into()),
+            None => Err("The source of this calendar no longer exists".into()),
         }
     }
 }
 
 async fn in_time<T>(answer: Answer<'_, T>) -> std::result::Result<T, String> {
-    let late = |_| Err("This takes too long at the moment".into());
+    let late = |_| Err("This is taking too long right now".into());
     tokio::time::timeout(PATIENCE, answer).await.unwrap_or_else(late)
 }

@@ -23,7 +23,7 @@ use crate::{
     growing,
     identity::{Address, Certificate},
     signals::{Heard, Signals},
-    state::{ChatKind, ChatState, Member, MemberRole},
+    state::{ChatKind, ChatState, MeetingLink, Member, MemberRole},
     store::Store,
     view::{self, ChatView, Names, View},
     whereabouts::{self, Following, ForAi, Position, Positions, Share, Shares, Sharing},
@@ -89,6 +89,10 @@ pub enum Wish {
     MakeAdmin(Address),
     /// Lets the AI of the home in, or sends it away.
     Ai(bool),
+    /// Lets people without an account join calls with this link and no other, or nobody any more.
+    Link(Option<MeetingLink>),
+    /// Makes a new key for calls and signals, if this is still the newest epoch.
+    NewKey(u64),
 }
 
 /// A message for one person rather than for their devices, signed by the device that sends it.
@@ -465,6 +469,7 @@ impl Core {
                     title: String::new(),
                     emoji: String::new(),
                     members: Vec::new(),
+                    link: None,
                 },
                 cursor: 0,
                 hub: None,
@@ -670,6 +675,10 @@ impl Core {
         if (&before.title, &before.emoji) != (&after.title, &after.emoji) {
             events.push(Event::Renamed { title: after.title.clone() });
         }
+        let link = |state: &ChatState| state.link.as_ref().map(|link| link.link.clone());
+        if link(before) != link(&after) {
+            events.push(if after.link.is_some() { Event::LinkCreated } else { Event::LinkTurnedOff });
+        }
         let is_me = by == self.me();
         let row = self.row_mut(chat)?;
         row.leaving.retain(|address| after.member(*address).is_some());
@@ -770,6 +779,12 @@ impl Core {
             }
             Wish::Ai(true) => {}
             Wish::Ai(false) => after.members.retain(|member| member.role != MemberRole::Ai),
+            Wish::Link(link) => after.link.clone_from(link),
+            Wish::NewKey(epoch) if self.device.epoch(chat)? == *epoch => {
+                self.change(chat, &before)?;
+                return Ok(true);
+            }
+            Wish::NewKey(_) => {}
         }
         if before == after {
             return Ok(false);
@@ -821,7 +836,7 @@ impl Core {
         {
             members.push(self.new_member(ai.address, MemberRole::Ai)?);
         }
-        let state = ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members };
+        let state = ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members, link: None };
         self.device.forget(id)?;
         let change = self.device.create(id, &state)?;
         let now = Timestamp::now();

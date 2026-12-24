@@ -107,7 +107,7 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
     assert!(find(&hers, "nobody-free").is_none(), "as far as Anna knows, Emil is free");
     let open = find(&hers, "who-goes").expect("nobody has said that they take Leo");
     let all = serde_json::to_string(&hers).unwrap();
-    assert!(!all.contains("Surprise"), "nobody hears of somebody else's private plans: {all}");
+    assert!(!all.contains("Surprise"), "nobody hears of someone else's private plans: {all}");
 
     // Anna cannot either, so she can ask Emil. She takes him herself with one press, and Emil has nothing left to worry
     // about.
@@ -170,7 +170,7 @@ async fn invitations_and_chores_take_one_press() {
     act("change", json!({ "id": id, "name": "Take out the bins", "due": yesterday })).await;
     let late = day(&anna).await;
     let bins = find(&late, "late").expect("it is late");
-    assert_eq!((bins.title.as_str(), bins.text.as_str()), ("Take out the bins", "It was for yesterday"));
+    assert_eq!((bins.title.as_str(), bins.text.as_str()), ("Take out the bins", "Was due yesterday"));
     let taken = anna.press_notice(&touch(bins, "I'll do it")).await.unwrap();
     assert!(find(&day(&emil).await, "late").is_none(), "Anna does it, so it is off Emil's mind");
     anna.take_back_press(&TakeBack { id: bins.id.clone(), with: taken.back.unwrap() }).await.unwrap();

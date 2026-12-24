@@ -108,11 +108,11 @@ impl Program {
                 break;
             }
             if let Ok(Some(status)) = child.try_wait() {
-                return Err(BrowserError::Start(format!("It ended at once with {status}")));
+                return Err(BrowserError::Start(format!("It stopped immediately with {status}")));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        let address = address.ok_or_else(|| BrowserError::Start("It takes too long".into()))?;
+        let address = address.ok_or_else(|| BrowserError::Start("It took too long to start".into()))?;
         Ok(Self { connection: Connection::open(&address).await?, child, folder, _gate: gate })
     }
 

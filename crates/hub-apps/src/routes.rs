@@ -44,10 +44,10 @@ impl Apps {
     /// What a person decided, as long as it makes sense.
     fn check(&self, allowed: Allowed) -> Result<Allowed> {
         if allowed.areas.is_empty() {
-            return Err(ApiError::bad_request("Choose at least one thing this app may use"));
+            return Err(ApiError::bad_request("Select at least one permission"));
         }
         if self.within_reach(allowed.clone()) != allowed {
-            return Err(ApiError::bad_request("This hub cannot allow that"));
+            return Err(ApiError::bad_request("This hub can't allow that"));
         }
         Ok(allowed)
     }
@@ -87,7 +87,7 @@ async fn disconnect(State(apps): State<Apps>, me: SignedIn, Path(id): Path<Uuid>
 }
 
 fn no_such_code() -> ApiError {
-    ApiError::new(ProblemCode::NotFound, "No app is waiting with this code")
+    ApiError::new(ProblemCode::NotFound, "This code is invalid or expired")
 }
 
 async fn look(State(apps): State<Apps>, _: SignedIn, Body(typed): Body<ConnectCode>) -> Result<Json<AppRequest>> {
