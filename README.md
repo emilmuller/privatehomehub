@@ -71,6 +71,12 @@ An AI app that speaks MCP only needs the address ending in `/mcp`. It opens a pa
 
 These addresses work on the computer that runs the hub. To use them on other devices, let something with a certificate lead there, for example `tailscale serve 7480`, and start the hub with `--apps-address https://<name>.ts.net`. An AI app that runs on somebody else's servers, such as Claude or ChatGPT on the web, can only reach an address that is open to the whole internet, for example with `tailscale funnel 7480`.
 
+## Connect your smart home, and anything else
+
+Open **Settings**, then **Plugins**, and connect your Home Assistant with its address and the username and password you use there. Its lamps, heating, locks and sensors are then under **House**, for everybody at home, and you can ask the AI to use them. Opening a lock or a garage always needs a click from a person.
+
+For anything else, say on the same page what you want to have. The AI writes the plugin, and you see what it may reach before it starts.
+
 ## Use the app away from home
 
 Open **Settings**, then **Your home**, and switch on **Away from home**. Nobody has to change a router or make an account anywhere. From then on the app finds the hub from everywhere, on every device that somebody signed in on, and people who live elsewhere can use an invitation. Nobody else gets as far as the sign-in. It is off until the owner switches it on.

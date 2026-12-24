@@ -17,7 +17,10 @@ use hub_client::{Error, Session};
 use tokio::{runtime::Handle, sync::mpsc::UnboundedSender, task::AbortHandle};
 
 use super::{Label, lock};
-use crate::place::{Node, Tag};
+use crate::{
+    drive::News,
+    place::{Node, Tag},
+};
 
 /// Windows takes content in pieces that begin at multiples of this.
 const PAGE: usize = 4096;
@@ -35,8 +38,7 @@ pub struct Answers {
     pub session: Session,
     pub runtime: Handle,
     pub root: PathBuf,
-    /// Folders in which something happened. `None` if everything has to be looked at.
-    pub news: UnboundedSender<Option<String>>,
+    pub news: UnboundedSender<News>,
     pub fetching: Arc<Mutex<Fetching>>,
 }
 
@@ -49,7 +51,7 @@ impl Answers {
     fn happened(&self, path: &Path) {
         let folder = path.parent().and_then(|folder| self.rel(folder));
         // It was the folder itself if there is none.
-        let _ = self.news.send(Some(folder.unwrap_or_default()));
+        let _ = self.news.send(News::In(folder.unwrap_or_default()));
     }
 }
 
@@ -173,7 +175,7 @@ impl SyncFilter for Answers {
             }
             StateWatchEvent::Stopped(error) => {
                 tracing::warn!(%error, "Windows does not say any more what happens in the folder");
-                let _ = self.news.send(None);
+                let _ = self.news.send(News::Silence);
             }
         }
     }

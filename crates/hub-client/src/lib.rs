@@ -23,6 +23,7 @@ mod hub;
 mod nearby;
 mod old_chats;
 mod papers;
+mod plugins;
 mod posts;
 mod road;
 mod screens;

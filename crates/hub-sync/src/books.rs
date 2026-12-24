@@ -2,11 +2,12 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    fs, io,
     path::Path,
 };
 
 use hub_client::protocol::{Tree, TreeItem};
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, DatabaseError, ReadableDatabase, ReadableTable, StorageError, TableDefinition};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -61,15 +62,44 @@ pub struct Books {
 }
 
 impl Books {
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::read(Database::create(path)?)
+    /// The books about the folder with this key. If they are about another one, or make no sense, they begin anew:
+    /// what is missing in a folder that they are not about was not deleted by anybody.
+    pub fn open(path: &Path, folder: u64) -> Result<Self> {
+        let error = match Database::create(path) {
+            Ok(file) => match Self::read(file, folder) {
+                Ok(books) => return Ok(books),
+                Err(error) => error,
+            },
+            // Somebody else is still writing in them, or the disk does not work. They may be fine.
+            Err(error) if !is_nonsense(&error) => return Err(error.into()),
+            Err(error) => error.into(),
+        };
+        tracing::warn!(%error, "what was remembered about the files makes no sense, so everything is compared anew");
+        let aside = path.with_extension("broken");
+        fs::rename(path, aside).map_err(|error| BooksError(error.to_string()))?;
+        Self::read(Database::create(path)?, folder)
     }
 
-    fn read(file: Database) -> Result<Self> {
+    /// Before the folder goes away, so that nobody takes what is missing in it for deleted.
+    pub fn burn(path: &Path) -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    fn read(file: Database, folder: u64) -> Result<Self> {
+        let folder = folder.to_string();
         let write = file.begin_write()?;
+        let is_ours = write.open_table(FACTS)?.get("folder")?.is_some_and(|it| it.value() == folder);
+        if !is_ours {
+            write.delete_table(ITEMS)?;
+            write.delete_table(PLACED)?;
+            write.delete_table(FACTS)?;
+            write.open_table(FACTS)?.insert("folder", folder.as_str())?;
+        }
         write.open_table(ITEMS)?;
         write.open_table(PLACED)?;
-        write.open_table(FACTS)?;
         write.commit()?;
         let read = file.begin_read()?;
         let mut items = HashMap::new();
@@ -147,8 +177,18 @@ impl Books {
     }
 
     #[cfg(feature = "pretend")]
-    pub fn in_memory(bytes: std::sync::Arc<redb::backends::InMemoryBackend>) -> Result<Self> {
-        Self::read(Database::builder().create_with_backend(Shared(bytes))?)
+    pub fn in_memory(bytes: std::sync::Arc<redb::backends::InMemoryBackend>, folder: u64) -> Result<Self> {
+        Self::read(Database::builder().create_with_backend(Shared(bytes))?, folder)
+    }
+}
+
+/// Whether what is in the file cannot be books.
+fn is_nonsense(error: &DatabaseError) -> bool {
+    match error {
+        DatabaseError::UpgradeRequired(_) | DatabaseError::RepairAborted => true,
+        DatabaseError::Storage(StorageError::Corrupted(_)) => true,
+        DatabaseError::Storage(StorageError::Io(error)) => error.kind() == io::ErrorKind::InvalidData,
+        _ => false,
     }
 }
 

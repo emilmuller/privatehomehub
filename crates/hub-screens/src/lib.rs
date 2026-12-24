@@ -20,6 +20,7 @@ pub use routes::router;
 pub use run::{Attempt, Reach, Result as Ran, Task, Viewer, run};
 
 use hub_home::{Home, HomeError, PrivateHomes};
+use hub_plugins::Plugins;
 use hub_protocol::{
     calendar::Audience,
     screens::{Dated, Doing, Glances, Look, Screen, Touch},
@@ -208,6 +209,7 @@ pub async fn code_of(home: &Home, screen: Uuid, version: Uuid) -> Result<Option<
 pub struct Screens {
     family: Home,
     private: PrivateHomes,
+    plugins: Plugins,
 }
 
 /// The account and the person who looks.
@@ -218,8 +220,8 @@ struct Asking {
 }
 
 impl Screens {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, plugins: Plugins) -> Self {
+        Self { family, private, plugins }
     }
 
     async fn list(&self, asking: Asking) -> Result<Vec<Screen>, ScreenError> {
@@ -285,8 +287,8 @@ impl Screens {
         let viewer = self.viewer(asking, zone).await?;
         let mut glances = Glances::new();
         for (reach, rows) in [
-            (Reach { own: &self.family, family: None }, list(&self.family).await?),
-            (Reach { own: &own, family: Some(&self.family) }, list(&own).await?),
+            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, list(&self.family).await?),
+            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, list(&own).await?),
         ] {
             for row in rows.into_iter().filter(|row| row.code.contains("glance")) {
                 match run(reach, &row.code, &viewer, Map::new(), Task::Glance).await {
@@ -313,10 +315,10 @@ impl Screens {
 
     async fn find<'a>(&'a self, own: &'a Home, id: Uuid) -> Result<(Reach<'a>, Row), ScreenError> {
         if let Some(row) = list(&self.family).await?.into_iter().find(|row| row.screen == id) {
-            return Ok((Reach { own: &self.family, family: None }, row));
+            return Ok((Reach { own: &self.family, family: None, house: Some(&self.plugins) }, row));
         }
         let row = list(own).await?.into_iter().find(|row| row.screen == id).ok_or(ScreenError::NotFound)?;
-        Ok((Reach { own, family: Some(&self.family) }, row))
+        Ok((Reach { own, family: Some(&self.family), house: Some(&self.plugins) }, row))
     }
 
     async fn viewer(&self, asking: Asking, zone: Option<&str>) -> Result<Viewer, ScreenError> {

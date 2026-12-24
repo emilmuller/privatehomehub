@@ -73,6 +73,11 @@ flowchart LR
     files --> blobs[hub-blobs]
     server --> calendar[hub-calendar]
     server --> weather[hub-weather]
+    server --> plugins[hub-plugins]
+    agent --> plugins
+    plugins --> internet
+    plugins --> safe
+    plugins --> home
     server --> sources[hub-sources]
     sources --> files
     weather --> calendar
@@ -126,7 +131,7 @@ flowchart LR
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-player` | Plays videos of any length, reading only what it needs of them. |
-| `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading dates in plain English. No I/O. |
+| `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it |
 | `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
@@ -138,6 +143,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-plugins` | Programs that connect the hub with something else, such as Home Assistant, and the devices in the house |
 | `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
@@ -175,12 +181,13 @@ flowchart LR
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The page with the weather |
+| `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
 | `hub-posts-ui` | The page with posts, and the place to write one |
 | `hub-chat-ui` | The screens for talking to the AI and for choosing it |
 | `hub-messages-ui` | The screens for chats between people, and the map with those who share where they are. `rows` works out what stands where and draws nothing. |
-| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos and files come from the crates they belong to. Also puts diagrams and formulas into any text. |
+| `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
 | `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
@@ -354,7 +361,8 @@ With **Settings**, then **Files on this computer**, everything from Files is a f
 
 - `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
 - `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.
-- What changed on one side goes to the other. If both changed, both stay, one with the name of the person in its own. Something is only deleted for everybody if it still is what this computer knew. If more than a hundred things disappear at once, the hub keeps them until somebody says that it was meant. What is deleted goes to the trash of the hub.
+- What changed on one side goes to the other. If both changed, both stay, one with the name of the person in its own. Something is only deleted for everybody if it still is what this computer knew. If more than a hundred things disappear with less than a minute between them, the hub keeps the rest until somebody says that it was meant. What is deleted goes to the trash of the hub.
+- **The folder as a whole** is nobody's way to delete things. The books are about one folder, by the number that the disk gave it: if somebody deletes the folder itself, it is made again with everything in it. Before a folder is taken away the books go first, so a power cut halfway leaves nothing that looks deleted. Only one `Drive` at a time looks after a folder, and the next one waits until it is done, such as when somebody signs out and right back in (`Turn`). If a file is only partly here and somebody wrote to it, the folder stays until the rest could be fetched, because Windows would delete that file.
 - What a thing is stands in the file system next to it (`Tag`), so it stays known however it is renamed or moved.
 - `drive.rs` listens to the hub and the disk. A system takes part with three traits: `Show` puts the folder where people look for it, `Shown` is a folder that is there, and `Disk` reads and changes it. Windows is in `windows/`. macOS (File Provider) and Linux (FUSE) would be two more.
 - `cargo test -p hub-sync --features pretend` lets several computers with a disk in memory go through storms of edits, lost connections and power cuts, and looks for anything that was lost. `STORM=<seed>` runs a single one again, and `STORMS=<count>` says how many. `cargo test -p hub-server --test folder` uses a real hub, and on Windows a real folder.
@@ -416,11 +424,11 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 
 **How events repeat.** Either an iCalendar rule, also in other calendars (RFC 7529), or a `DayRule`: an anchor such as Easter, a full moon or a Hebrew date, and steps from there, such as two days before. Rules are worked out in the time that clocks show and only then placed in a time zone, so a lesson at four stays at four when clocks change.
 
-**What people see.** The month, the week, the day and the agenda are four ways to draw the same occurrences. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader of plain English as everything else, `hub_dates::read_event`.
+**What people see.** The month, the week, the day and the agenda are four ways to draw the same occurrences. Behind the hours is the sky of that day where the home is, from `hub_ui::Sky`, so nobody has to look up when it gets dark. The typing bar and the test home use the same reader as everything else, `hub_dates::read_event`.
 
 **One occurrence that differs** is an event of its own that remembers which one it replaces (`series_id`, `original`). Changing this and later ones ends the series and starts a new one. Every edit names the version it was made to, and an outdated one is refused.
 
-**Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one.
+**Typed events** go through `hub_dates::read`. How well it understands them is a score: `tests/phrases` has everyday phrases with the right answers, and the test fails if the score drops. Before improving it, add new phrases to `held_back.txt` and see how many are right at first sight. That number is the honest one. The place is found and taken out of the text first, because the library that reads the time takes small words such as `from` and `during` for a part of it. Other languages are put into English before that, and every word remembers where it came from, so titles and places stay as they were written. A language is one text file in `src/languages`, with its own phrases in `tests/phrases`; Norwegian is the first.
 
 **Dates are checked against published ones** in the tests of `hub-dates`. Feasts that depend on somebody seeing the moon are marked as approximate. `tools/update_holidays.py` renews the holidays of all countries, which reach to 2036.
 
@@ -500,6 +508,28 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Every version stays, so each change can be undone.
 
 **In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works.
+
+## Plugins
+
+A plugin connects the hub with something else (`hub-plugins`). It is one program in JavaScript, and it runs on the hub, in QuickJS, like the screens that the AI builds. Home Assistant comes with the hub (`home_assistant.js`). Everything else the AI writes when somebody wants it, with `guide.md` in its hands. Both are the same thing: a plugin that comes with the hub can do nothing that a written one cannot.
+
+**What it brings are rows in the home**, and that is all. So nothing else in the hub has to know about plugins: the AI queries those rows, screens show them, schedules watch them, and apps hear of every change. A plugin can have tables of its own, which it declares and the hub makes. Devices go into `house_devices`, whatever plugin they come from.
+
+**A plugin says what it is** before it does anything: its settings, the services it talks to, its tables and its actions. Apps make the form out of the settings (`form.rs` in `hub-house-ui`), and the plugin may ask for one more on the way, such as a code from somebody's phone. Nobody ever has to open a browser.
+
+**What it may do** is little, because nobody has read most of these programs:
+
+- It has no files, no database and no other access to the hub. It writes to its own tables and reads what it wrote.
+- It reaches the addresses that the owner entered, and what it named in `reaches`, which has to be on the public internet. The owner sees that before agreeing (`outside.rs`).
+- It never sees a password or a key. What it gets is a mark that becomes the real one on its way out, and only on the way to where the plugin may go. Secrets are in the safe, not in the home.
+- Time and memory are limited. If it breaks, the hub says so, tries again more and more rarely, and the AI can repair it with its log.
+- Only the owner adds, changes and removes plugins. Everybody at home sees what they bring.
+
+**Devices** (`hub_protocol::house`) have a kind, a state and a list of commands that they understand, and the apps make their controls out of that list. Commands that open the house, such as `unlock`, are marked as careful: a person says yes every time, in the app and to the AI. A schedule of the AI and a screen it built cannot give them at all.
+
+**In the app** (`hub-house-ui`), a lamp is on the moment somebody clicks it (`state.rs`), and what the lamp says afterwards counts. While somebody drags, only the newest of what they want is sent. The rows are the truth: when a switch on the wall is pressed, every app shows it.
+
+`cargo test-home` has a pretend house (`house.js`), and is an example of a plugin without anything outside. To test with a real Home Assistant, set `HUB_TEST_HOME_ASSISTANT` to its address and run `cargo test -p hub-server --test plugins -- --ignored`.
 
 ## Chats
 
@@ -761,4 +791,5 @@ What this does not protect against yet: somebody with full access to the hub's c
 - **Passkeys**, once the hub has a public name.
 - **Keys in secure hardware.** Device keys are P-256 because the hardware of every platform supports that.
 - **A browser that is signed in.** People sign in themselves, in a live view of the browser in the app, and the AI never sees the password. Each person has a browser of their own, everything read in it is private, and every website needs permission before the AI does anything there in their name.
-- **Plugins** can bring screens the same way the AI builds them, so they appear in every app without an update.
+- **Sharing plugins.** One that the AI wrote for this home may be just what another home needs.
+- **Finding things at home by itself**, so that nobody has to type the address of their Home Assistant.
