@@ -91,7 +91,8 @@ light mode), accent: \"#rrggbb\" (buttons, selection, icons) } | null (colors of
 ridges? (2 to 9), far?: color, near?: color, ground?: color, trees?: { kind: \"fir\" | \"round\", colors: [color, color], size }, \
 water?: height (-1 to 0.5) | null, falls?: { kind: \"snow\" | \"petals\" | \"leaves\" | \"fireflies\", colors: [color, color], \
 amount } | null, lamps?: color, bright?: [color, color] (northern lights, fireworks and flowers), \
-stands?: \"town\" | \"palace\" | \"decorated_tree\" | null, floating_lamps?: boolean, lanterns?: boolean } }
+stands?: \"town\" | \"palace\" | \"decorated_tree\" | null, floating_lamps?: boolean, lanterns?: boolean, \
+shape?: 0 to 255 (another number, another skyline) } }
     (behind the sign-in and Home. Words lie on the left, so keep the light on the right and the sky rather dark),
   when?: { holiday: { day: id of a special day such as \"diwali\", or \"MM-DD\", before: days, after: days } } | null }";
 

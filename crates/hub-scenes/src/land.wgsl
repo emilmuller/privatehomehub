@@ -30,7 +30,7 @@ struct Land {
     bright_too: vec4f,
     // What stands there: a town, a palace, a decorated tree. Then fireworks.
     built: vec4f,
-    // Small lamps on the water, lanterns in the air, flowers in front.
+    // Small lamps on the water, lanterns in the air, flowers in front. The last one gives every land its own shape.
     small: vec4f,
     // The width of the picture by its height, seconds, and where the pointer pulls it.
     frame: vec4f,
@@ -183,7 +183,7 @@ fn sky(p: vec2f, time: f32) -> vec3f {
 
     if land.low.w > 0.0 {
         // Long thin clouds that catch the light from below.
-        let q = vec2f(p.x * 0.75 + time * 0.0045, p.y * 3.1);
+        let q = vec2f(p.x * 0.75 + time * 0.0045 + land.small.w * 3.7, p.y * 3.1);
         let shape = cloudy(q * 1.25 + vec2f(cloudy(q * 0.7) * 1.3, 0.0));
         let cover = smoothstep(0.48, 0.80, shape) * land.low.w * smoothstep(0.02, 0.25, up);
         let lit = exp(-away * 1.3) + 0.22;
@@ -217,7 +217,7 @@ fn woods(p: vec2f, foot: f32, size: f32, seed: f32, is_round: bool) -> Wood {
     var all = Wood(vec3f(0.0), 0.0);
     let toward = side_of(p.x);
     let apart = size * select(0.27, 0.62, is_round);
-    let step = size * 0.31;
+    let step = size * select(0.31, 0.44, is_round);
     let first = max(ceil((foot - p.y) / step) - 1.0, 0.0);
     for (var next_row = 0; next_row < 5; next_row++) {
         // Only the rows that can reach up to here.
@@ -231,7 +231,7 @@ fn woods(p: vec2f, foot: f32, size: f32, seed: f32, is_round: bool) -> Wood {
             let from_ = (q - cell - 0.5 - (luck.y - 0.5) * 0.7) * apart;
             let paint = mix(land.trees.rgb, land.leaves.rgb, own);
             if is_round {
-                let wide = size * (0.34 + 0.26 * luck.x);
+                let wide = size * (0.27 + 0.42 * luck.x * luck.x);
                 let to = vec2f(from_, p.y - ground - wide * 0.75) / wide;
                 if dot(to, to) > 1.9 { continue; }
                 // The crown is made of smaller balls, and each has its own light side.
@@ -241,8 +241,9 @@ fn woods(p: vec2f, foot: f32, size: f32, seed: f32, is_round: bool) -> Wood {
                 if cover <= 0.0 { continue; }
                 let bump = noise(to * 3.1 + luck * 40.0 + vec2f(-0.35 * toward, -0.45)) * 0.6
                     + noise(to * 7.5 + luck * 70.0 + vec2f(-0.35 * toward, -0.45)) * 0.4;
-                let lit = clamp(0.50 + 0.34 * to.y + 0.20 * to.x * toward + (leaf - bump) * 1.5, 0.12, 1.25);
-                let bright = paint * (0.40 + 0.85 * lit) + land.shine.rgb * 0.10 * smoothstep(0.7, 1.2, lit) * land.orb.w;
+                // The lower half is in the shade of its own crown.
+                let lit = clamp(0.40 + 0.52 * to.y + 0.30 * to.x * toward + (leaf - bump) * 1.4, 0.04, 1.25);
+                let bright = paint * (0.20 + 1.05 * lit) + land.shine.rgb * 0.10 * smoothstep(0.7, 1.2, lit) * land.orb.w;
                 all = Wood(mix(all.color, bright, cover), max(all.cover, cover));
             } else {
                 let tree = size * (0.42 + 0.80 * luck.x * luck.x);
@@ -640,7 +641,7 @@ fn flowers(back: vec3f, p: vec2f, top: f32, time: f32) -> vec3f {
 }
 
 fn ground_at(x: f32) -> f32 {
-    return -0.62 + land.mist.z * 5.0 * 0.0 + (wave(x * 0.8 + 2.0) - 0.5) * 0.16 + (wave(x * 2.3 + 8.0) - 0.5) * 0.03;
+    return -0.62 + (wave(x * 0.8 + 2.0) - 0.5) * 0.16 + (wave(x * 2.3 + 8.0) - 0.5) * 0.03;
 }
 
 fn place(p_: vec2f, time: f32) -> vec3f {
@@ -670,7 +671,7 @@ fn place(p_: vec2f, time: f32) -> vec3f {
         let near = pow(t, 1.4);
         let x = (p.x - land.way.w) / (1.0 + 0.26 * near * land.way.y - 0.05 * near * (1.0 - land.way.x)) + land.way.w
             + land.frame.z * 0.045 * near + (1.0 - land.way.x) * 0.10 * near;
-        let seed = f32(i) * 19.7 + land.built.z * 3.0 + land.way.w * 0.0;
+        let seed = f32(i) * 19.7 + land.small.w * 7.31;
         let often = mix(0.80, 1.7, t) * mix(0.75, 1.0, steep);
         let tall = mix(mix(0.36, 0.98, steep), mix(0.20, 0.26, steep), pow(t, 0.7));
         let base = horizon - near * (horizon + 0.60) - 0.02 - (1.0 - land.way.x) * 0.05 * near;
@@ -701,7 +702,9 @@ fn place(p_: vec2f, time: f32) -> vec3f {
             if deep > -size * 1.3 {
                 own = mix(own, mix(land.trees.rgb, land.near.rgb, 0.4) * 0.6, smoothstep(0.0, size, deep));
                 let wood = woods(vec2f(x, p.y), top + size * 0.02, size, f32(i) + 1.0, is_round);
-                own = mix(own, wood.color, wood.cover);
+                // The further away, the more air is in between.
+                let air = land.mist.x * pow(1.0 - t, 0.8) * 0.72;
+                own = mix(own, mix(wood.color, land.low.rgb * 0.72 + land.shine.rgb * 0.10 * land.orb.w, air), wood.cover);
                 cover = max(cover, wood.cover);
             }
         }

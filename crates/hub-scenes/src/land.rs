@@ -76,7 +76,7 @@ pub(crate) fn numbers(land: &Land, shot: &Shot) -> Numbers {
         with(land.bright[0], 0.),
         with(land.bright[1], 0.),
         [stands(Stands::Town), stands(Stands::Palace), stands(Stands::DecoratedTree), part(land.fireworks)],
-        [yes(land.floating_lamps), yes(land.lanterns), part(land.flowers), 0.],
+        [yes(land.floating_lamps), yes(land.lanterns), part(land.flowers), f32::from(land.shape)],
         frame,
         way,
     ])

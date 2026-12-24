@@ -135,6 +135,7 @@ fn winter() -> Scene {
         mist: 0.75,
         snow: 1.,
         falls: Some(Falls { kind: Falling::Snow, colors: pair([0xe8f0fa, 0xe8f0fa]), amount: 0.6 }),
+        shape: 0,
         ..Land::default()
     })
 }
@@ -153,6 +154,7 @@ fn spring() -> Scene {
         trees: Some(Trees { kind: Tree::Round, colors: pair([0xb8587f, 0xf0a9bf]), size: 1. }),
         mist: 0.85,
         falls: Some(Falls { kind: Falling::Petals, colors: pair([0xf7b7cb, 0xffe1e8]), amount: 0.45 }),
+        shape: 3,
         ..Land::default()
     })
 }
@@ -173,6 +175,7 @@ fn summer() -> Scene {
         mist: 0.55,
         water: Some(-0.30),
         falls: Some(Falls { kind: Falling::Fireflies, colors: pair([0xffe08a, 0xffe08a]), amount: 0.55 }),
+        shape: 5,
         ..Land::default()
     })
 }
@@ -191,6 +194,7 @@ fn autumn() -> Scene {
         trees: Some(Trees { kind: Tree::Round, colors: pair([0x8c2f1c, 0xd9862e]), size: 0.95 }),
         mist: 0.9,
         falls: Some(Falls { kind: Falling::Leaves, colors: pair([0xb5401f, 0xe39a35]), amount: 0.4 }),
+        shape: 8,
         ..Land::default()
     })
 }
@@ -213,6 +217,7 @@ fn christmas() -> Scene {
         falls: Some(Falls { kind: Falling::Snow, colors: pair([0xe6eefa, 0xe6eefa]), amount: 0.65 }),
         lamps: Color(0xffb35a),
         stands: Some(Stands::DecoratedTree),
+        shape: 14,
         ..Land::default()
     })
 }
@@ -236,6 +241,7 @@ fn new_year() -> Scene {
         bright: pair([0xff6fa0, 0x6fb7ff]),
         stands: Some(Stands::Town),
         fireworks: 1.,
+        shape: 17,
         ..Land::default()
     })
 }
@@ -256,6 +262,7 @@ fn easter() -> Scene {
         falls: None,
         bright: pair([0xf6c945, 0xb48be0]),
         flowers: 0.75,
+        shape: 11,
         ..Land::default()
     })
 }
@@ -284,6 +291,7 @@ fn diwali() -> Scene {
         fireworks: 0.6,
         floating_lamps: true,
         lanterns: true,
+        shape: 20,
         ..Land::default()
     })
 }

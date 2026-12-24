@@ -81,6 +81,8 @@ pub struct Land {
     /// Lanterns of paper that rise into the sky.
     pub lanterns: bool,
     pub flowers: f32,
+    /// Another number, another skyline and other clouds.
+    pub shape: u8,
 }
 
 /// The sun or the moon.
@@ -171,6 +173,7 @@ impl Default for Land {
             floating_lamps: false,
             lanterns: false,
             flowers: 0.,
+            shape: 0,
         }
     }
 }
