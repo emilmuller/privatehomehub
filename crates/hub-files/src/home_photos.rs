@@ -98,7 +98,7 @@ impl Files {
             }
             HomeShows::Photo(item) => {
                 if self.item(viewer, item).await?.kind != "photo" {
-                    return Err(FilesError::BadRequest("Home shows photos only".into()));
+                    return Err(FilesError::BadRequest("Home only shows photos".into()));
                 }
                 (None, Some(item))
             }

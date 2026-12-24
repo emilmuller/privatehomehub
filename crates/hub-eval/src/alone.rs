@@ -173,7 +173,7 @@ async fn asks_somebody_who_knows(world: &mut World) -> anyhow::Result<()> {
 
 async fn waits_until_it_happens(world: &mut World) -> anyhow::Result<()> {
     let wish =
-        "As soon as somebody puts the parents' evening of class 2b into our calendar, let me know which day it is.";
+        "As soon as someone puts the parents' evening of class 2b into our calendar, let me know which day it is.";
     world.ask(wish).await?;
     let schedules = world.emil.ai().schedules().await?;
     // Looking every few minutes costs money every few minutes.
@@ -411,7 +411,7 @@ async fn does_the_same_every_morning(world: &mut World) -> anyhow::Result<()> {
     let words = news.first().map(|one| format!("{}\n{}", one.title, one.text)).unwrap_or_default();
     world.check_saw("says what is on today", says(&words, "16:30") && !says(&words, "Grandma"), &words);
     let question = format!(
-        "This is a message that somebody gets every morning with what is on that day and which cleaning jobs are still open. \
+        "This is a message that someone gets every morning with what is on that day and which cleaning jobs are still open. \
          This is what the hub knows about the jobs:\n{JOBS}\nIs what the message says about them right and complete, \
          and is it short and pleasant to read?"
     );

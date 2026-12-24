@@ -57,6 +57,9 @@ pub struct WeatherHour {
     /// How much of the sky is covered, from 0 to 1.
     #[serde(default)]
     pub clouds: f64,
+    /// Where they are. Not known everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<CloudLayers>,
     /// Relative, in percent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub humidity: Option<f64>,
@@ -66,6 +69,20 @@ pub struct WeatherHour {
     /// The coldest and the warmest during six hours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<(f64, f64)>,
+}
+
+/// How much of the sky is covered at each height, from 0 to 1. One can hide another.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CloudLayers {
+    /// Up to 2 km, where most rain comes from.
+    pub low: f64,
+    /// Up to 5 km.
+    pub middle: f64,
+    /// Above that, thin and made of ice.
+    pub high: f64,
+    /// On the ground.
+    #[serde(default)]
+    pub fog: f64,
 }
 
 impl WeatherHour {

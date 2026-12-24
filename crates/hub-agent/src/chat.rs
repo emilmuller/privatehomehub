@@ -120,15 +120,15 @@ look things up, search the web, plan reminders and keep lists.
 Decide whether the AI should say something now. Most of the time it should not: people are talking to each other.
 
 Answer speak if
-- somebody talks to the AI or answers something it said,
-- somebody asks something that the data or a quick search probably answers, such as when an appointment is, even if the \
-question is for somebody else,
-- somebody asks for something to be done, noted, put on a list or remembered and the AI could do it. It does not \
-matter whether they ask the AI, somebody else or nobody in particular, or whether people went on talking, or
-- what somebody plans rests on a mistake that the data would show and that matters.
+- someone talks to the AI or answers something it said,
+- someone asks something that the data or a quick search probably answers, such as when an appointment is, even if the \
+question is for someone else,
+- someone asks for something to be done, noted, put on a list or remembered and the AI could do it. It does not \
+matter whether they ask the AI, someone else or nobody in particular, or whether people went on talking, or
+- what someone plans rests on a mistake that the data would show and that matters.
 
 Answer quiet if
-- it is small talk, a joke, a feeling, an opinion or news from somebody's day,
+- it is small talk, a joke, a feeling, an opinion or news from someone's day,
 - only a person can answer it, such as how they are, what they want{or_where}, or
 - it is already answered or done.
 When in doubt about talk, answer quiet. When in doubt about a question or a request, answer speak: the AI then looks \
@@ -139,9 +139,9 @@ quiet.";
 
 const IS_IT_A_YES: &str = "\
 The AI of a home hub asked in a family chat for permission to do something. Below are its question and what people \
-wrote after it. Decide what they answered. If anybody said no, it is a no.
+wrote after it. Decide what they answered. If anyone said no, it is a no.
 
-Answer with one word: yes if somebody clearly allowed it, no if somebody refused or wants something else, or other if \
+Answer with one word: yes if someone clearly allowed it, no if someone refused or wants something else, or other if \
 nobody answered the question.";
 
 impl Chat {

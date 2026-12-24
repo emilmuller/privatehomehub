@@ -21,7 +21,7 @@ pub fn read(bytes: &[u8]) -> Option<Result<(Picture, u32, u32), String>> {
     let reader = ImageReader::with_format(Cursor::new(bytes), format);
     let (width, height) = match reader.into_dimensions() {
         Ok(size) => size,
-        Err(error) => return Some(Err(format!("The picture cannot be opened: {error}"))),
+        Err(error) => return Some(Err(format!("The picture can't be opened: {error}"))),
     };
     if is_known && width.max(height) <= LONGEST_SIDE && bytes.len() <= LARGEST {
         let data = BASE64_STANDARD.encode(bytes);

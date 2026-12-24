@@ -278,13 +278,13 @@ impl Thread {
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
-            return self.fail(talk, run, "The owner of the hub has not chosen an AI model yet").await;
+            return self.fail(talk, run, "The hub's owner hasn't set up an AI model yet").await;
         };
         if run.steps >= MOST_STEPS {
-            return self.fail(talk, run, "This took more steps than expected, so I stopped to be safe").await;
+            return self.fail(talk, run, "This took too many steps, so I stopped").await;
         }
         if self.is_going_in_circles() {
-            return self.fail(talk, run, "I kept trying the same thing without getting further, so I stopped").await;
+            return self.fail(talk, run, "I got stuck repeating the same step, so I stopped").await;
         }
         // When nobody is there, the chosen one says what is wrong.
         let Turn { who, instead } = self.turn(run, &line).unwrap_or(Turn { who: chosen, instead: None });
@@ -451,7 +451,7 @@ impl Thread {
         // The finished entry has replaced it in the apps.
         self.account.forget_draft(id);
         if stop == Stop::Refused {
-            self.fail(talk, run, "The AI's provider declined to answer this").await?;
+            self.fail(talk, run, "The AI provider declined to answer this").await?;
         }
         Ok(())
     }
@@ -465,7 +465,7 @@ impl Thread {
         who: &Candidate,
         error: Error,
     ) -> Result<Next> {
-        tracing::warn!(model = who.1.name, "The model did not answer: {error}");
+        tracing::warn!(model = who.1.name, "The model didn't respond: {error}");
         if matches!(error, Error::TooLong)
             && !context::is_just_shortened(self.path())
             && self.shorten(talk, run, who).await?
@@ -481,13 +481,13 @@ impl Thread {
         }
         let provider = &who.1.provider;
         let (problem, pause) = match error {
-            Error::TooLong => return self.fail(talk, run, "The last message is too long for this AI model").await,
+            Error::TooLong => return self.fail(talk, run, "The message is too long for this AI model").await,
             Error::Rejected(_) | Error::LimitReached => return self.fail(talk, run, &error.to_string()).await,
-            Error::NoCredit(_) => (format!("The account with {provider} has no credit left"), None),
-            Error::NotAllowed(_) => (format!("{provider} does not accept the key any more"), None),
-            Error::Unreachable(_) => (format!("{provider} cannot be reached"), Some(None)),
+            Error::NoCredit(_) => (format!("{provider} is out of credit"), None),
+            Error::NotAllowed(_) => (format!("{provider} rejected the API key"), None),
+            Error::Unreachable(_) => (format!("{provider} can't be reached"), Some(None)),
             Error::Unavailable { message, retry_after } => {
-                (format!("{} does not answer: {message}", who.1.name), Some(retry_after))
+                (format!("{} isn't responding: {message}", who.1.name), Some(retry_after))
             }
         };
         let is_awaited = run.origin() == Origin::Person;
@@ -521,7 +521,8 @@ impl Thread {
         let problem = limit.problem;
         self.account.show(books.set_state(talk.shown.id, ConversationState::Working, Some(problem)).await?.shown);
         let first_time = sqlx::query(
-            "update settings set limit_told_at = now() where limit_told_at is null or limit_told_at < now() - interval '1 day'",
+            "update settings set limit_told_at = now() where limit_told_at is null or limit_told_at < now() - \
+             interval '1 day'",
         )
         .execute(&books.pool)
         .await?;
@@ -650,7 +651,7 @@ impl Thread {
         let (books, id) = (&account.books, talk.shown.id);
         for call in books.calls(id).await?.iter().filter(|call| call.state != CallState::Done) {
             self.cancel(call);
-            books.call_done(call.id, "The person stopped this.", true, &Extras::default()).await?;
+            books.call_done(call.id, "Stopped by the person.", true, &Extras::default()).await?;
         }
         self.file_results(talk).await?;
         books.set_run_state(run.id, RunState::Stopped).await?;
@@ -809,7 +810,7 @@ impl Thread {
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
-                    problem = Some("Waits until your computer is on and the app is open there");
+                    problem = Some("Waiting for your computer. Open the app there");
                 }
                 WaitsFor::Computer { .. } => {}
                 WaitsFor::Approval { question: text, .. } | WaitsFor::Question { question: text, .. } => {
@@ -876,7 +877,7 @@ impl Thread {
                     (WaitsFor::Question { .. }, Some(Answer::Text { text } | Answer::Deny { text }))
                         if call.call.name == tools::ANSWER_FOR =>
                     {
-                        let text = if text.trim().is_empty() { "I'd rather not answer" } else { text.trim() };
+                        let text = if text.trim().is_empty() { "No answer" } else { text.trim() };
                         AnswerFor::take(work, text).await
                     }
                     (WaitsFor::Question { .. }, answer) if call.call.name == tools::SUGGEST => {
@@ -977,8 +978,16 @@ impl Thread {
         if input.is_string() {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
-        if work.talk.shown.kind == ConversationKind::Idea && initiative::has_seen_enough(self.path(), tool.name()) {
-            return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
+        if work.talk.shown.kind == ConversationKind::Idea {
+            let calls = self.account.books.calls(call.conversation).await?;
+            let same_step = calls.iter().take_while(|one| one.id != call.id).map(|one| one.call.name.as_str());
+            let before = self.path().iter().filter_map(|entry| match &entry.body {
+                Body::Result { name, .. } => Some(name.as_str()),
+                _ => None,
+            });
+            if initiative::has_seen_enough(before.chain(same_step), tool.name()) {
+                return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
+            }
         }
         if !is_allowed {
             match self.question(work, call).await {
@@ -1126,20 +1135,18 @@ struct Limit {
 }
 
 const DAY: Limit = Limit {
-    problem: "Waits until tomorrow, because today's limit for work on my own is used up",
-    title: "I have used up today's limit for work on my own",
-    text: "Planned work goes on when there is room again. The owner of the hub can raise the limit in the settings for \
-           the AI. Chatting works as always.",
+    problem: "Paused until tomorrow: the daily limit for tasks is used up",
+    title: "The daily limit for tasks is used up",
+    text: "Tasks continue tomorrow. The hub's owner can raise the limit in the AI settings. You can still chat.",
 };
 
 const MONTH: Limit = Limit {
-    problem: "Waits, because this month's limit for the AI is used up",
-    title: "This month's limit for the AI is used up",
-    text: "I go on next month, or as soon as the owner of the hub raises the limit in the settings for the AI.",
+    problem: "Paused: this month's AI budget is used up",
+    title: "This month's AI budget is used up",
+    text: "The assistant is paused until next month, or until the hub's owner raises the budget in the AI settings.",
 };
 
-const MONTH_IS_USED_UP: &str =
-    "This month's limit for the AI is used up. The owner of the hub can raise it in the settings for the AI";
+const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. The hub's owner can raise it in the AI settings";
 
 /// What a day's limit counts. Providers charge about a tenth for what they remembered.
 fn spent(usage: Usage) -> i64 {
@@ -1156,8 +1163,7 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     let Ok(line) = account.small_line(&talk.shown).await else { return };
     let messages = [hub_ai::Message::user(format!("<conversation>\n{beginning}\n</conversation>\n\nWrite its title."))];
     let request = hub_ai::Request {
-        system: "You name conversations. Answer with a title of two to six words, without quotes or a full stop, that \
-                 will help people find it again. Write it in the language they wrote in: an English message gets an \
+        system: "You name conversations. Answer with a title of two to six words that says plainly what it is about, such as “Dentist appointment for Leo”, without quotes, a colon or a full stop. Write it in the language they wrote in: an English message gets an \
                  English title, whatever the names in it.",
         tools: &[],
         messages: &messages,

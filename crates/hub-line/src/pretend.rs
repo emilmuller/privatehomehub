@@ -13,7 +13,9 @@ pub struct Weather {
     pub room: u64,
     /// How long everything takes at least.
     pub delay: Duration,
-    /// How much longer some things take, on average.
+    /// How restless it is. A tenth of the time nothing gets through, as when somebody else uses the same Wi-Fi, for this
+    /// long on average. What came meanwhile arrives all at once afterwards. A few packets take that much longer alone, so
+    /// that others overtake them.
     pub jitter: Duration,
     /// The share that gets lost, from 0 to 1.
     pub loss: f64,
@@ -34,6 +36,9 @@ impl Weather {
     };
 }
 
+/// The share of packets that are overtaken by others.
+const OVERTAKEN: f64 = 0.005;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {
     pub from: SocketAddr,
@@ -46,6 +51,8 @@ pub struct Network {
     chance: fastrand::Rng,
     losing: bool,
     free_at: Option<Instant>,
+    /// When it stood still the last time, and until when.
+    pause: Option<(Instant, Instant)>,
     on_the_way: BTreeMap<(Instant, u64), Packet>,
     count: u64,
 }
@@ -53,7 +60,7 @@ pub struct Network {
 impl Network {
     pub fn new(weather: Weather, seed: u64) -> Self {
         let chance = fastrand::Rng::with_seed(seed);
-        Self { weather, chance, losing: false, free_at: None, on_the_way: BTreeMap::new(), count: 0 }
+        Self { weather, chance, losing: false, free_at: None, pause: None, on_the_way: BTreeMap::new(), count: 0 }
     }
 
     pub fn send(&mut self, now: Instant, packet: Packet) {
@@ -68,9 +75,21 @@ impl Network {
         // Addresses and the like need 28 bytes.
         let through = begins + Duration::from_secs_f64((packet.data.len() + 28) as f64 * 8. / room as f64);
         self.free_at = Some(through);
-        let late = jitter.mul_f64(-self.chance.f64().max(1e-6).ln());
+        let mut some = || -self.chance.f64().max(1e-6).ln();
+        let late = jitter.mul_f64(some());
+        while self.pause.is_none_or(|(_, until)| until <= through) && !jitter.is_zero() {
+            let after = self.pause.map_or(through, |(_, until)| until) + jitter.mul_f64(9. * some());
+            self.pause = Some((after, after + jitter.mul_f64(some())));
+        }
+        let through = self.pause.map_or(through, |(from, until)| if from <= through { until } else { through });
+        let late = if self.chance.f64() < OVERTAKEN { late } else { Duration::ZERO };
         self.count += 1;
         self.on_the_way.insert((through + delay + late, self.count), packet);
+    }
+
+    /// How long something that is sent now waits in the router before it leaves.
+    pub fn waits(&self, now: Instant) -> Duration {
+        self.free_at.map_or(Duration::ZERO, |at| at.saturating_duration_since(now))
     }
 
     /// When the next one arrives.

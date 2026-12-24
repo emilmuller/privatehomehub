@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use hub_protocol::weather::{Conditions, Sky, Strength, WeatherHour};
+use hub_protocol::weather::{CloudLayers, Conditions, Sky, Strength, WeatherHour};
 use jiff::{SignedDuration, Timestamp, fmt::rfc2822};
 use reqwest::{
     Client, Response, StatusCode,
@@ -110,6 +110,10 @@ struct Instant {
 struct Now {
     air_temperature: f64,
     cloud_area_fraction: Option<f64>,
+    cloud_area_fraction_low: Option<f64>,
+    cloud_area_fraction_medium: Option<f64>,
+    cloud_area_fraction_high: Option<f64>,
+    fog_area_fraction: Option<f64>,
     relative_humidity: Option<f64>,
     ultraviolet_index_clear_sky: Option<f64>,
     wind_from_direction: Option<f64>,
@@ -135,6 +139,23 @@ struct Fallen {
     air_temperature_min: Option<f64>,
     precipitation_amount: Option<f64>,
     probability_of_precipitation: Option<f64>,
+}
+
+/// From percent.
+fn part(percent: Option<f64>) -> f64 {
+    (percent.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0)
+}
+
+impl Now {
+    fn layers(&self) -> Option<CloudLayers> {
+        let any = self.cloud_area_fraction_low.or(self.cloud_area_fraction_medium).or(self.cloud_area_fraction_high);
+        any.map(|_| CloudLayers {
+            low: part(self.cloud_area_fraction_low),
+            middle: part(self.cloud_area_fraction_medium),
+            high: part(self.cloud_area_fraction_high),
+            fog: part(self.fog_area_fraction),
+        })
+    }
 }
 
 impl Properties {
@@ -168,7 +189,8 @@ impl Properties {
                 wind: now.wind_speed.unwrap_or(0.0),
                 gusts: now.wind_speed_of_gust,
                 wind_from: now.wind_from_direction,
-                clouds: (now.cloud_area_fraction.unwrap_or(0.0) / 100.0).clamp(0.0, 1.0),
+                clouds: part(now.cloud_area_fraction),
+                layers: now.layers(),
                 humidity: now.relative_humidity,
                 uv: now.ultraviolet_index_clear_sky,
                 range: (hours == 6).then_some(fallen.air_temperature_min.zip(fallen.air_temperature_max)).flatten(),
@@ -252,7 +274,8 @@ mod tests {
         let answer = r#"{"type":"Feature","geometry":{"type":"Point","coordinates":[10.75,59.91,14]},"properties":{
             "meta":{"updated_at":"2026-12-23T09:21:33Z","units":{"air_temperature":"celsius"}},"timeseries":[
             {"time":"2026-12-23T10:00:00Z","data":{
-                "instant":{"details":{"air_temperature":-3.2,"cloud_area_fraction":100.0,"relative_humidity":88.1,
+                "instant":{"details":{"air_temperature":-3.2,"cloud_area_fraction":100.0,"cloud_area_fraction_low":95.0,
+                    "cloud_area_fraction_high":40.0,"relative_humidity":88.1,
                     "wind_from_direction":20.5,"wind_speed":2.4,"wind_speed_of_gust":6.0,"fog_area_fraction":0.0}},
                 "next_12_hours":{"summary":{"symbol_code":"snow","symbol_confidence":"certain"},"details":{}},
                 "next_1_hours":{"summary":{"symbol_code":"lightsnow"},
@@ -269,6 +292,8 @@ mod tests {
         assert_eq!(hours.iter().map(|hour| hour.hours).collect::<Vec<_>>(), [1, 1, 6]);
         assert_eq!((hours[0].temperature, hours[0].precipitation, hours[0].chance), (-3.2, 0.4, Some(71.0)));
         assert_eq!((hours[0].sky.kind, hours[0].sky.strength, hours[0].clouds), (Sky::Snow, Strength::Light, 1.0));
+        let layers = CloudLayers { low: 0.95, middle: 0.0, high: 0.4, fog: 0.0 };
+        assert_eq!((hours[0].layers, hours[1].layers), (Some(layers), None));
         assert_eq!((hours[2].range, hours[2].night), (Some((-6.0, -1.0)), true));
     }
 

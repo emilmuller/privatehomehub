@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{KEEPER, SERVER, Update, file_name, files::remove};
+use crate::{KEEPER, SERVER, Update, file_name, files::remove, no_messages_from_windows, why_not_started};
 
 /// Tells the hub that somebody keeps it running. It then writes its log into files, stops when the keeper is gone, and
 /// can ask for an update.
@@ -55,6 +55,7 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
     let stop = stop_file(&update);
     remove(&stop)?;
     update.sort_out()?;
+    no_messages_from_windows();
 
     let keeper = file_name(KEEPER);
     let (mut crashes, mut is_followed) = (0, false);
@@ -64,7 +65,7 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
         }
         let is_new = update.begin(Some(&keeper)).unwrap_or_else(|error| {
             tracing::error!(%error, "the new version could not be put in place");
-            put_back(&update, "Its programs could not be put in place");
+            put_back(&update, "Couldn't install the program files");
             false
         });
         // A copy of much data takes a while. What was begun is taken back at the next start.
@@ -101,16 +102,16 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
                 }
             }
             Err(error) if is_new => {
-                put_back(&update, &format!("The new version could not be started: {error}"));
+                put_back(&update, &why_not_started(&error));
                 continue;
             }
-            Err(error) => format!("The hub could not be started: {error}"),
+            Err(error) => format!("Couldn't start the hub: {error}"),
         };
         crashes = if since.elapsed() > RAN_WELL { 1 } else { crashes + 1 };
         tracing::error!("{ended}");
         if crashes >= TOO_OFTEN && update.can_go_back_alone() {
             tracing::error!("The old version comes back, because the new one keeps ending");
-            put_back(&update, "It ended again and again");
+            put_back(&update, "The new version kept crashing");
             (crashes, is_followed) = (0, false);
             continue;
         }
@@ -320,7 +321,7 @@ mod tests {
         assert_eq!(programs.log(), "old\n");
         let state = update.state().unwrap();
         assert!(state.step == Step::Over && state.interrupted, "this version may still come another time");
-        assert!(state.reason.unwrap().contains("copy"));
+        assert!(state.reason.unwrap().contains("back up"));
         assert!(update.new_programs().join(SERVER).exists());
     }
 
@@ -343,6 +344,8 @@ mod tests {
         fs::write(update.new_programs().join(SERVER), [0, 1, 2]).unwrap();
         assert_eq!(programs.keep(), Asked::Stop);
         assert_eq!(programs.log(), "old\n");
+        let reason = update.state().unwrap().reason.unwrap();
+        assert_eq!(reason, "The new version isn't compatible with this computer");
     }
 
     #[test]

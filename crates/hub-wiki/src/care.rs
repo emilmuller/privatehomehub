@@ -53,30 +53,27 @@ impl Wiki {
                 lines.iter().flat_map(|line| links(&line.text)).filter(is_missing).collect();
             if !missing.is_empty() {
                 let missing = missing.into_iter().collect::<Vec<_>>().join(", ");
-                faults.push(format!("“{name}” links to what does not exist: {missing}"));
+                faults.push(format!("“{name}” links to a page that doesn't exist: {missing}"));
             }
             if !lines.iter().any(|line| line.about) {
-                faults.push(format!("“{name}” does not say what it is about"));
+                faults.push(format!("“{name}” has no summary"));
             }
             if !page.always && !linked.contains(&page.id) && rows.len() > FEW {
                 faults.push(format!("No page links to “{name}”"));
             }
             if lines.len() > LONG {
-                faults.push(format!("“{name}” is getting long, with {} lines. Make several pages of it", lines.len()));
+                faults.push(format!("“{name}” is long, with {} lines. Split it into several pages", lines.len()));
             }
             for line in lines {
                 let number = line.number;
                 if let Some(other) = lines.iter().find(|other| Some(other.id) == line.against) {
                     faults.push(format!(
-                        "On “{name}”, line {number} (“{}”) and line {} (“{}”) say different things",
+                        "On “{name}”, line {number} (“{}”) and line {} (“{}”) contradict each other",
                         line.text, other.number, other.text
                     ));
                 }
                 if line.cites.iter().any(|cite| seen.changed.contains(&(line.id, cite.source))) {
-                    faults.push(format!(
-                        "On “{name}”, line {number} (“{}”) rests on something that says something else by now",
-                        line.text
-                    ));
+                    faults.push(format!("On “{name}”, the source of line {number} (“{}”) has changed", line.text));
                 }
             }
         }

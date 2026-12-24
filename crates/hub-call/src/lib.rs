@@ -4,6 +4,7 @@
 //! - [`keys`] seals both on one device, to be opened on the others.
 //! - [`budget`] splits what fits through between the voice and the pictures.
 //! - [`ring`] is how a call begins and ends.
+//! - [`guests`] is about people without an account, who join with a link.
 //! - [`talk`] is a call between two people, made of all of these.
 //!
 //! The way through the network itself is in `hub-line`, because the hub needs that too.
@@ -14,6 +15,7 @@
 pub use hub_line::{line, pieces, pretend, relay};
 
 pub mod budget;
+pub mod guests;
 pub mod keys;
 mod opus;
 pub mod ring;

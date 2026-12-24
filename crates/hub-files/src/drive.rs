@@ -370,7 +370,7 @@ impl Drive {
         let name = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
         match self.find(&path.parent()).await? {
             Place::Folder(folder, _) => Ok((folder, name)),
-            Place::Top => Err(FilesError::NotAllowed("There is no room for more here")),
+            Place::Top => Err(FilesError::NotAllowed("There isn't enough space here")),
             _ => Err(FilesError::NotFound),
         }
     }
@@ -384,7 +384,7 @@ impl Drive {
         let is_photo = !is_folder && matches!(hub_media::kind("", name).0, FileKind::Photo | FileKind::Video);
         match folder.inside {
             Inside::Photos | Inside::Month(_) if !is_photo => {
-                Err(FilesError::NotAllowed("Only photos and videos go here"))
+                Err(FilesError::NotAllowed("Only photos and videos can be added here"))
             }
             _ => Ok(()),
         }
@@ -405,7 +405,7 @@ impl Drive {
             Err(error) => return Err(error),
         };
         if options.create_new && old.is_some() {
-            return Err(FilesError::BadRequest("It exists already".into()));
+            return Err(FilesError::BadRequest("It already exists".into()));
         }
         let to = self.destination(folder);
         let new = NewUpload {
@@ -453,7 +453,7 @@ impl Drive {
         match self.find(path).await? {
             Place::File(item) => Ok(item.id),
             Place::Folder(Folder { inside: Inside::Folder(id), .. }, _) => Ok(id),
-            _ => Err(FilesError::NotAllowed("This always stays where it is")),
+            _ => Err(FilesError::NotAllowed("This folder can't be changed")),
         }
     }
 
@@ -470,7 +470,7 @@ impl Drive {
         let source = self.find(from).await?;
         if let Place::Clutter(old_folder, old_name, clutter) = source {
             if !is_clutter(&name) {
-                return Err(FilesError::NotAllowed("This is only remembered and cannot become a file"));
+                return Err(FilesError::NotAllowed("This is only a placeholder and can't become a file"));
             }
             let mut all = self.files.0.drive.clutter();
             all.remove(&(old_folder, old_name));
@@ -539,7 +539,7 @@ impl Drive {
 
     async fn set_modified(&self, path: &DavPath, time: SystemTime) -> Result<()> {
         let Place::File(item) = self.find(path).await? else { return Ok(()) };
-        let time = Timestamp::try_from(time).map_err(|_| FilesError::BadRequest("There is no such time".into()))?;
+        let time = Timestamp::try_from(time).map_err(|_| FilesError::BadRequest("This time is invalid".into()))?;
         // For a photo it only counts if the camera did not write down when it was taken, which shows as the moment it
         // arrived.
         sqlx::query(

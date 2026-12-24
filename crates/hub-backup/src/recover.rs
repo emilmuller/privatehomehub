@@ -17,7 +17,7 @@ use crate::{
 /// that they are missing. If they were kept with a service, they are still there.
 pub async fn recover(data: &Path, place: PlaceConfig, key: Key) -> anyhow::Result<String> {
     for name in ["secrets", "postgres"] {
-        ensure!(!data.join(name).exists(), "{} already holds a hub", data.display());
+        ensure!(!data.join(name).exists(), "{} already contains a hub", data.display());
     }
     if let PlaceConfig::Folder(folder) = &place {
         ensure!(mark(&folder.path).is_some(), "there is no backup in {}", folder.path.display());

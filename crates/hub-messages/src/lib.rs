@@ -11,6 +11,7 @@ mod calls;
 mod chats;
 mod error;
 mod files;
+mod guests;
 mod now;
 mod old_chats;
 mod positions;
@@ -23,10 +24,11 @@ use std::{
     time::Duration,
 };
 
+use hub_guests::Guests;
 use hub_home::Home;
 use hub_homes::Homes;
 use hub_live::{Live, To};
-use hub_protocol::{HubKey, chats::*};
+use hub_protocol::{HubKey, chats::*, meet::Guest};
 use hub_vault::Vault;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
@@ -38,6 +40,8 @@ pub use ai_rooms::AiRoom;
 pub use between::between_homes;
 pub use error::{MessagesError, Result};
 pub use files::Files;
+pub use guests::GuestWish;
+pub use hub_guests::{RELAYS, SERVERS};
 pub use positions::PositionForAi;
 pub use routes::router;
 
@@ -65,8 +69,26 @@ struct Inner {
     between: between::Between,
     calls: hub_relay::Calls,
     far_calls: calls::FarCalls,
-    /// Taken by [`Messages::work`].
-    changed_calls: Mutex<Option<UnboundedReceiver<Uuid>>>,
+    guests: Guests,
+    /// Who is at the door of other homes, as each of them said it last.
+    far_guests: Mutex<HashMap<Uuid, Vec<Guest>>>,
+    /// The page that guests open, if it is not the usual one.
+    guest_page: Option<String>,
+    renewing_links: tokio::sync::Mutex<()>,
+    /// Which chats have a change in their calls, or among their guests. Taken by [`Messages::work`].
+    changed: Mutex<Option<[UnboundedReceiver<Uuid>; 2]>>,
+}
+
+/// How people without an account reach this hub.
+pub struct ForGuests {
+    /// The key by which relays know this hub.
+    pub key: [u8; 32],
+    /// The relays where they can meet the hub.
+    pub relays: Vec<String>,
+    /// Servers that say how a device looks from outside, as `host:port`.
+    pub servers: Vec<String>,
+    /// The page they open, if it is not the usual one.
+    pub page: Option<String>,
 }
 
 /// The device that asks, of this home or another one.
@@ -90,10 +112,14 @@ impl Messages {
         key: HubKey,
         live: Live,
         files: Files,
+        for_guests: ForGuests,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
         let (changed, changed_calls) = unbounded_channel();
         let calls = hub_relay::Calls::start(changed, None)?;
+        let (changed, changed_guests) = unbounded_channel();
+        let ForGuests { key: secret, relays, servers, page } = for_guests;
+        let guests = Guests::start(hub_guests::Setup { secret, relays, servers, calls: calls.clone(), changed });
         Ok(Self(Arc::new(Inner {
             pool,
             vault,
@@ -107,17 +133,22 @@ impl Messages {
             between: Default::default(),
             calls,
             far_calls: Default::default(),
-            changed_calls: Mutex::new(Some(changed_calls)),
+            guests,
+            far_guests: Default::default(),
+            guest_page: page,
+            renewing_links: Default::default(),
+            changed: Mutex::new(Some([changed_calls, changed_guests])),
         })))
     }
 
-    /// Keeps up with other homes, throws away what everybody has, and tells people about calls, for as long as the hub
-    /// runs.
+    /// Keeps up with other homes, throws away what everybody has, and tells people about calls and guests, for as long
+    /// as the hub runs.
     pub async fn work(self) {
-        let changed = self.0.changed_calls.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(changed) = changed {
+        let changed = self.0.changed.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some([calls, guests]) = changed {
             tokio::join!(
-                self.clone().follow_calls(changed),
+                self.clone().follow_calls(calls),
+                self.clone().follow_guests(guests),
                 self.clone().follow_homes(),
                 self.clone().fetch_files(),
                 self.throw_away()
@@ -131,6 +162,9 @@ impl Messages {
             hours.tick().await;
             if let Err(error) = self.sweep().await {
                 tracing::error!("Old letters could not be thrown away: {error}");
+            }
+            if let Err(error) = self.renew_links().await {
+                tracing::error!("Guests cannot join with links: {error}");
             }
         }
     }

@@ -329,7 +329,7 @@ impl History {
                 None => None,
                 Some(hash) => match self.content(&hash)? {
                     Some(content) => Some(content),
-                    None => return Err(Trouble(format!("{path} is too large, so it was not kept"))),
+                    None => return Err(Trouble(format!("{path} is too large, so it wasn't backed up"))),
                 },
             };
             plan.push((path.to_owned(), place, content));

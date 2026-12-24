@@ -23,7 +23,12 @@ use axum::{
 use futures::{StreamExt, stream};
 use hub_homes::{FromHome, HomeNews, Homes};
 use hub_live::{Changed, To};
-use hub_protocol::{Bytes, chats::*, homes::PEOPLE};
+use hub_protocol::{
+    Bytes,
+    chats::*,
+    homes::PEOPLE,
+    meet::{GUESTS, Guest, GuestDoor},
+};
 use hub_web::{ApiError, Body};
 use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
@@ -31,7 +36,7 @@ use tokio::sync::{Notify, broadcast::error::RecvError};
 use uuid::Uuid;
 
 use crate::{
-    Messages, MessagesError, PAGE, Result, Sender,
+    GuestWish, Messages, MessagesError, PAGE, Result, Sender,
     calls::FarJoin,
     chats::{Copied, LetterRow, MEMBERS, MemberRow, members_of, put_copy, put_letter, touch},
     hub_key,
@@ -153,11 +158,13 @@ impl Messages {
                     Ok(HomeNews::Went(home)) => {
                         self.0.live.tell(To::Everyone, CHATS);
                         self.keep_going(home, Vec::new()).await;
+                        self.keep_guests(home, Vec::new()).await;
                     }
                     Ok(HomeNews::Changed(home, topic)) => self.hear(home, &topic),
                     Ok(HomeNews::Ended(home)) => {
                         self.forget_ended().await;
                         self.keep_going(home, Vec::new()).await;
+                        self.keep_guests(home, Vec::new()).await;
                     }
                     Err(RecvError::Lagged(_)) => {
                         self.forget_ended().await;
@@ -191,6 +198,7 @@ impl Messages {
     fn greet_soon(&self, home: Uuid) {
         self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
         self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
+        self.learn(home, GUESTS, move |this| async move { this.learn_guests(home).await });
         self.learn(home, CHATS, move |this| async move {
             let greeted = this.greet(home).await;
             // What waits in the apps can go out now.
@@ -250,6 +258,8 @@ impl Messages {
             });
         } else if topic == CALLS {
             self.learn(home, CALLS, move |this| async move { this.learn_calls(home).await });
+        } else if topic == GUESTS {
+            self.learn(home, GUESTS, move |this| async move { this.learn_guests(home).await });
         } else if topic == CONTACTS || topic == PEOPLE {
             self.learn(home, CONTACTS, move |this| async move { this.meet_people(home).await });
         }
@@ -459,7 +469,7 @@ impl Messages {
     async fn take_over(&self, keeper: Uuid, chat: Uuid, kept: Kept) -> Result<bool> {
         let home = self.connected(keeper).ok_or(MessagesError::NotFound)?;
         if NewChat::id_of(home.key, &kept.seed.0) != chat {
-            return Err(MessagesError::bad("Another hub keeps this chat"));
+            return Err(MessagesError::bad("This chat is on another hub"));
         }
         let here = &self.0.key.0[..];
         let mut tx = self.0.pool.begin().await?;
@@ -912,6 +922,9 @@ where
         .route("/chats/calls", get(going_calls))
         .route("/chats/{id}/call", post(join_call))
         .route("/chats/{id}/call/left", post(leave_call))
+        .route("/chats/guests", get(guests))
+        .route("/chats/{id}/guests", post(with_guests))
+        .route("/chats/{id}/guests/door", post(guest_door))
         .route("/chats/{id}/visit", post(visit))
         .route("/chats/{id}/letters", post(letter))
         .route("/chats/{id}/now", post(now))
@@ -925,7 +938,7 @@ type Answer<T> = std::result::Result<T, ApiError>;
 
 /// A hub only speaks for its own people.
 fn speaks_for(home: &FromHome, who: Address) -> Result<()> {
-    if home.key == who.home { Ok(()) } else { Err(MessagesError::bad("This is somebody of another home")) }
+    if home.key == who.home { Ok(()) } else { Err(MessagesError::bad("This person belongs to another home")) }
 }
 
 async fn visited(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<(Uuid, i64)>>> {
@@ -943,7 +956,7 @@ async fn start(
 ) -> Answer<StatusCode> {
     speaks_for(&home, by.address)?;
     if messages.home_with(what.keeper)?.is_some() {
-        return Err(ApiError::bad_request("Another hub keeps this chat"));
+        return Err(ApiError::bad_request("This chat is on another hub"));
     }
     messages.start(by, &what).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -987,6 +1000,10 @@ async fn now(
 
 async fn going_calls(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<GoingCall>>> {
     Ok(Json(messages.going_for(&home).await?))
+}
+
+async fn guests(State(messages): State<Messages>, home: FromHome) -> Answer<Json<Vec<Guest>>> {
+    Ok(Json(messages.guests_for(&home).await?))
 }
 
 async fn join_call(
@@ -1039,4 +1056,26 @@ async fn taken_back(
     }
     messages.take_back(chat, file, by).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn with_guests(
+    State(messages): State<Messages>,
+    home: FromHome,
+    Path(chat): Path<Uuid>,
+    Body(By { by, what }): Body<By<GuestWish>>,
+) -> Answer<Json<()>> {
+    speaks_for(&home, by.address)?;
+    messages.require_kept_here(chat).await?;
+    Ok(Json(messages.with_guests(by, chat, what).await?))
+}
+
+async fn guest_door(
+    State(messages): State<Messages>,
+    home: FromHome,
+    Path(chat): Path<Uuid>,
+    Body(By { by, .. }): Body<By<()>>,
+) -> Answer<Json<GuestDoor>> {
+    speaks_for(&home, by.address)?;
+    messages.require_kept_here(chat).await?;
+    Ok(Json(messages.guest_door(by, chat).await?))
 }

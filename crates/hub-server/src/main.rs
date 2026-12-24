@@ -22,36 +22,38 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the hub. This is what happens without a command.
+    /// Run the hub. This is the default.
     Run,
-    /// Put the hub onto this computer to stay. It starts by itself from then on, and gets new versions.
+    /// Install the hub on this computer. It starts automatically and updates itself.
     Install {
-        /// Do not start the hub when the computer starts.
+        /// Don't start the hub when the computer starts.
         #[arg(long)]
         no_automatic_start: bool,
-        /// Say how it goes in a way that the app understands, which does this for people.
+        /// Write the progress as JSON, for the app.
         #[arg(long, hide = true)]
         for_app: bool,
     },
-    /// Stop the hub that is running, and wait until it has.
+    /// Stop the running hub.
     Stop,
-    /// Start the hub without a window whenever you sign in to this computer, or no longer.
+    /// Turn on or off that the hub starts automatically.
+    #[command(name = "autostart")]
     StartByItself {
         #[arg(value_parser = clap::builder::BoolishValueParser::new(), action = clap::ArgAction::Set, value_name = "on|off")]
         on: bool,
     },
-    /// Make a link to choose a new password for someone who forgot theirs.
+    /// Create a link to reset someone's password.
     Recover { username: String },
-    /// Bring back a whole hub from a backup, into an empty data folder. Asks for the recovery key.
+    /// Restore a hub from a backup into an empty data folder. Asks for the recovery key.
+    #[command(name = "restore")]
     BringBack {
         /// The folder of the backup.
         #[arg(long, conflicts_with = "place", required_unless_present = "place")]
         folder: Option<PathBuf>,
-        /// A file that describes another kind of place, the way "place" does when it is added as a backup.
+        /// A JSON file with the settings of another storage, the same as "place" when a backup is added.
         #[arg(long)]
         place: Option<PathBuf>,
     },
-    /// List, make or go back to restore points of the home database.
+    /// List, create or restore the restore points of the home database.
     RestorePoints {
         #[command(subcommand)]
         action: Option<RestorePointAction>,
@@ -60,11 +62,11 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RestorePointAction {
-    /// Show all restore points, newest first.
+    /// List all restore points, newest first.
     List,
-    /// Make one now.
+    /// Create one now.
     Create { label: String },
-    /// Go back to one. The current version is kept as a new restore point.
+    /// Restore one. The current version is saved as a new restore point.
     Restore { id: Uuid },
 }
 
@@ -129,7 +131,7 @@ async fn run(config: &Config) -> anyhow::Result<End> {
     hub_server::run(config, |hub| {
         if let Some(link) = &hub.setup_link {
             println!(
-                "\nThis hub has no owner yet. Open Private Home Hub on this computer, or paste this link into it:\n\n\
+                "\nThis hub has no owner yet. Open Private Home Hub on this computer, or paste this link into the app:\n\n\
                  {link}\n"
             );
         }
@@ -138,15 +140,15 @@ async fn run(config: &Config) -> anyhow::Result<End> {
 }
 
 async fn install(config: &Config, by_itself: bool) -> anyhow::Result<()> {
-    let installed = hub_server::install(config, by_itself, |words| println!("{words} …")).await?;
+    let installed = hub_server::install(config, by_itself, |words| println!("{words}…")).await?;
     let name = gethostname::gethostname().to_string_lossy().into_owned();
     match installed {
         Installed::New { setup_link } => println!(
             "\nYour hub is running on {name}.\n\n\
-             It has no owner yet. Open Private Home Hub on your computer and paste this link into it. Whoever does that \
-             first owns the hub, so keep it to yourself:\n\n{setup_link}\n"
+             To finish setup, open Private Home Hub on your computer and paste this link. Don't share it: the first \
+             person to use it becomes the owner.\n\n{setup_link}\n"
         ),
-        Installed::Known => println!("\nYour hub is running on {name}, with everything that was in it."),
+        Installed::Known => println!("\nYour hub is running on {name}."),
     }
     Ok(())
 }
@@ -168,21 +170,15 @@ async fn install_for_app(config: &Config, by_itself: bool) -> anyhow::Result<()>
 async fn stop(config: &Config) -> anyhow::Result<()> {
     let programs = std::env::current_exe()?.parent().context("this program is in no folder")?.to_owned();
     let stopped = hub_server::stop_kept(&programs, &config.data()?).await?;
-    println!("{}", if stopped { "The hub has stopped." } else { "The hub was not running." });
+    println!("{}", if stopped { "Hub stopped." } else { "The hub isn't running." });
     Ok(())
 }
 
 fn start_by_itself(config: &Config, on: bool) -> anyhow::Result<()> {
-    let hub = StartByItself::of(config)?.context("homehub-background is missing, or the hub uses another database")?;
+    let hub = StartByItself::of(config)?
+        .context("Autostart isn't available: homehub-background is missing, or the hub uses an external database")?;
     hub.set(on)?;
-    println!(
-        "{}",
-        if on {
-            "The hub now starts when you sign in to this computer."
-        } else {
-            "The hub no longer starts by itself."
-        }
-    );
+    println!("{}", if on { "Autostart is on." } else { "Autostart is off." });
     Ok(())
 }
 
@@ -196,7 +192,7 @@ async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<Path
     let mut key = String::new();
     std::io::stdin().read_line(&mut key)?;
     let made = hub_server::bring_back(config, place, &key).await?;
-    println!("Brought back the hub as it was at {made} UTC. Start it, and it fetches the files.");
+    println!("Restored the backup from {made} UTC. Start the hub to download the files.");
     Ok(())
 }
 

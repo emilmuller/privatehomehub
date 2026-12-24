@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui_kit::component::{
-    highlighter::HighlightTheme,
-    text::{TextView, TextViewStyle},
-};
+use gpui_kit::component::text::{TextView, TextViewStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnimationExt, AnyElement, BoxShadow, Context, Div, FontWeight, Hsla, SharedString, SpringAnimation, Window, div,
@@ -13,7 +10,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tile, Tone,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tile, Tone, code_colors,
     motion::{GLIDE, Rise},
     paper,
 };
@@ -73,11 +70,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             Part::Text { text, size, color } => words(text, *size, *color, &style).into_any_element(),
             Part::Markdown { text } => {
                 let look = TextViewStyle {
-                    highlight_theme: if style.dark {
-                        HighlightTheme::default_dark()
-                    } else {
-                        HighlightTheme::default_light()
-                    },
+                    highlight_theme: code_colors(style.dark),
                     is_dark: style.dark,
                     ..TextViewStyle::default()
                 };

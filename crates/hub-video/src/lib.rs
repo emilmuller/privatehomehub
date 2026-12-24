@@ -25,6 +25,9 @@ pub enum VideoError {
     None,
     #[error("the system does not allow it")]
     NotAllowed,
+    /// Some editions of Windows for Europe and Korea come without the parts for films and cameras.
+    #[error("this Windows needs its Media Feature Pack for video")]
+    NoMedia,
     /// The graphics card did not answer in time.
     #[error("it took too long")]
     TooSlow,

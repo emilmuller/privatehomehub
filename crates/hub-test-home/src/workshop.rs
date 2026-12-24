@@ -169,7 +169,7 @@ fn look(input: Value) -> (&'static str, Value) {
 pub fn title(question: &str) -> &'static str {
     match question {
         words if words.contains("birthday") => "A page for Emma's birthday",
-        words if words.contains("pocket money") => "Pocket money that is right",
+        words if words.contains("pocket money") => "Fix the pocket money",
         _ => "Notes from the folder",
     }
 }
@@ -186,24 +186,24 @@ pub fn turn(question: &str, turn: usize) -> Option<Say> {
 fn birthday(turn: usize) -> Say {
     match turn {
         0 => Say {
-            thinking: "An empty folder, so I can begin from nothing. A page, how it looks, and the candles.",
-            text: "I'll make a page that counts the days, with a cake whose candles Emma can blow out.",
+            thinking: "The folder is empty. I need a page, its styles and the candles.",
+            text: "I'll create a page with a countdown and a cake with candles that Emma can blow out.",
             calls: vec![write("index.html", PAGE), write("style.css", STYLE), write("party.js", PARTY)],
             ..Say::default()
         },
-        1 => Say {
-            calls: vec![look(json!({ "open": "index.html", "purpose": "Looking at the page" }))],
-            ..Say::default()
-        },
+        1 => {
+            Say { calls: vec![look(json!({ "open": "index.html", "purpose": "Checking the page" }))], ..Say::default() }
+        }
         2 => {
             let change = json!({
                 "from": 14,
                 "to": 14,
                 "first": "  font-size: 2rem;",
-                "text": "  font-size: clamp(3rem, 11vw, 6rem);\n  line-height: 1.1;\n  background: linear-gradient(90deg, #ffd166, #ff8fab);\n  background-clip: text;\n  color: transparent;"
+                "text": "  font-size: clamp(3rem, 11vw, 6rem);\n  line-height: 1.1;\n  background: \
+                         linear-gradient(90deg, #ffd166, #ff8fab);\n  background-clip: text;\n  color: transparent;"
             });
             Say {
-                thinking: "The title is far too small for a party.",
+                thinking: "The title is too small.",
                 calls: vec![("edit_file", json!({ "path": "style.css", "changes": [change] }))],
                 ..Say::default()
             }
@@ -216,18 +216,17 @@ fn birthday(turn: usize) -> Say {
             }
         }
         4 => {
-            let phone = json!({ "device": "phone", "purpose": "Looking at it on a phone" });
+            let phone = json!({ "device": "phone", "purpose": "Checking the page on a phone" });
             Say { calls: vec![look(phone)], ..Say::default() }
         }
         5 => {
-            let computer = json!({ "device": "computer", "purpose": "Looking at it on a computer again" });
+            let computer = json!({ "device": "computer", "purpose": "Checking the page on a computer" });
             Say { calls: vec![look(computer)], ..Say::default() }
         }
         _ => Say {
-            text: "The page is ready, and you can use it right here beside our conversation.\n\n- It counts the days \
-                   until the party on January 16\n- The cake has eight candles, and each click blows one out\n- It \
-                   works on phones too, so you can send it to the guests\n\nShall I add a list where they can say that \
-                   they come?",
+            text: "The page is ready. You can try it next to this chat.\n\n- It counts down the days until the party \
+                   on January 16\n- The cake has eight candles, and each click blows one out\n- It also works on \
+                   phones, so you can send it to the guests\n\nShould I add a list where guests can reply?",
             ..Say::default()
         },
     }
@@ -236,25 +235,24 @@ fn birthday(turn: usize) -> Say {
 fn pocket_money(turn: usize) -> Say {
     match turn {
         0 => Say {
-            text: "I'll write the program and a few checks for it first.",
+            text: "I'll write the program and a few tests first.",
             calls: vec![write("money.py", MONEY), write("test_money.py", MONEY_TEST)],
             ..Say::default()
         },
-        1 => Say { calls: vec![run("sleep 2; python3 test_money.py -v", "Runs the checks.")], ..Say::default() },
+        1 => Say { calls: vec![run("sleep 2; python3 test_money.py -v", "Runs the tests.")], ..Say::default() },
         2 => {
             let change = json!({ "from": 7, "to": 7, "first": "        if age > from_age:", "text": "        if age >= from_age:" });
             Say {
-                thinking: "Somebody who turns 10 still gets the money of a child of 8. It has to count from the \
-                           birthday itself.",
-                text: "One check fails: whoever turns 10 has to wait another year for more money. That is easy to fix.",
+                thinking: "At 10, a child still gets the amount for 8. It has to change on the birthday.",
+                text: "One test fails: the higher amount starts a year too late at 10. I'll fix it.",
                 calls: vec![("edit_file", json!({ "path": "money.py", "changes": [change] }))],
                 ..Say::default()
             }
         }
-        3 => Say { calls: vec![run("python3 test_money.py -v", "Runs the checks again.")], ..Say::default() },
+        3 => Say { calls: vec![run("python3 test_money.py -v", "Runs the tests again.")], ..Say::default() },
         _ => Say {
-            text: "All three checks pass now. The mistake was in `money.py`, line 7: `>` had to be `>=`, so that the \
-                   new amount begins on the birthday.",
+            text: "All three tests pass now. The bug was in `money.py`, line 7: `>` has to be `>=`, so that the new \
+                   amount starts on the birthday.",
             ..Say::default()
         },
     }

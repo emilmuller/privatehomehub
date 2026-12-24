@@ -34,7 +34,7 @@ pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
     };
     Ok(match person {
         Some(person) => Viewer { id: person.id, name: person.name, zone },
-        None => Viewer { id: Uuid::nil(), name: "Somebody".into(), zone },
+        None => Viewer { id: Uuid::nil(), name: "Someone".into(), zone },
     })
 }
 
@@ -58,8 +58,8 @@ impl Job for OpenScreen {
 
     fn title(input: &Self::Input) -> String {
         match &input.name {
-            Some(name) => format!("Looking at the screen “{name}”"),
-            None => "Getting ready to build a screen".into(),
+            Some(name) => format!("Checking the screen “{name}”"),
+            None => "Reading the guide for screens".into(),
         }
     }
 
@@ -73,7 +73,7 @@ impl Job for OpenScreen {
         let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Look).await;
         let look = match look {
             Ok(ran) => ran.looks.first().map(outline).unwrap_or_default(),
-            Err(problem) => format!("It does not work: {problem}"),
+            Err(problem) => format!("Error: {problem}"),
         };
         let versions = hub_screens::history(reach.own, row.screen).await?;
         let versions = versions.iter().map(|version| {
@@ -142,9 +142,9 @@ pub struct SaveScreen;
 impl Job for SaveScreen {
     type Input = SaveInput;
     const NAME: &'static str = "save_screen";
-    const ABOUT: &'static str = "Makes or changes a screen that appears at once in the apps of everybody it is for: \
+    const ABOUT: &'static str = "Makes or changes a screen that appears at once in the apps of everyone it is for: \
         lists, trackers, plans, overviews, whatever people want to look at and change by themselves. Offer one when \
-        somebody wants to keep track of something, and make it right away when they ask for something like that. First \
+        someone wants to keep track of something, and make it right away when they ask for something like that. First \
         make the tables with change_data and read open_screen. Nothing is saved if the program does not work.";
     const CHANGES: bool = true;
 
@@ -156,7 +156,7 @@ impl Job for SaveScreen {
         if input.place == Place::Private {
             return Ok(None);
         }
-        let question = format!("Put the screen “{}” into everybody's app?", input.name);
+        let question = format!("Add the screen “{}” for everyone at home?", input.name);
         let details = [input.about.as_deref(), Some(&input.why), input.code.as_deref()];
         Ok(sharing(work, &question, details.into_iter().flatten().collect::<Vec<_>>().join("\n\n")))
     }

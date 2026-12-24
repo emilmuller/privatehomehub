@@ -26,7 +26,7 @@ impl Files {
                 return Err(FilesError::NotFound);
             }
             if !matches!(item.kind.as_str(), "photo" | "video") {
-                return Err(FilesError::BadRequest("Only photos and videos can be in here".into()));
+                return Err(FilesError::BadRequest("Only photos and videos can be added here".into()));
             }
             if viewer.space(item.audience) == Space::Private {
                 private.push(item.id);

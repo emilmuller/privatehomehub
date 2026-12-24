@@ -392,7 +392,7 @@ fn privileges(can_write: bool) -> Element {
 }
 
 fn read_xml(text: &str) -> Result<Document<'_>> {
-    Document::parse(text).map_err(|error| ApiError::bad_request(format!("This cannot be read: {error}")))
+    Document::parse(text).map_err(|error| ApiError::bad_request(format!("This can't be read: {error}")))
 }
 
 /// Such as `20270105T000000Z`.

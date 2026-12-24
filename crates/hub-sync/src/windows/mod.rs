@@ -5,8 +5,10 @@
 //! stays known however often it is renamed or moved.
 
 mod answers;
+mod previews;
 mod root;
 mod scan;
+mod tell;
 
 use std::{
     collections::HashMap,
@@ -50,6 +52,8 @@ use crate::{
     place::{Tag, is_litter},
 };
 
+use self::tell::{Told, tell, tell_new_name};
+
 pub use root::Explorer;
 
 /// What Windows is asked to do with the content of a file, by the menu in Explorer.
@@ -64,6 +68,8 @@ enum Wish {
 pub struct WindowsDisk {
     /// With `\\?\` in front, so that paths can be longer than 260 letters.
     root: PathBuf,
+    /// The way Explorer knows it.
+    called: PathBuf,
     /// What is known about files that have not changed since, by key. Opening each one takes a while.
     known: Mutex<HashMap<u64, (i64, Entry)>>,
     /// By folder.
@@ -80,8 +86,14 @@ fn plain(error: windows::core::Error) -> io::Error {
     if code >> 16 == 0x8007 { io::Error::from_raw_os_error((code & 0xFFFF) as i32) } else { io::Error::other(error) }
 }
 
+fn below(root: &Path, path: &Rel) -> PathBuf {
+    let mut all = root.to_path_buf();
+    all.extend(path.split('/').filter(|name| !name.is_empty()));
+    all
+}
+
 fn changed() -> io::Error {
-    io::Error::other("somebody changed it")
+    io::Error::other("someone changed it")
 }
 
 fn time(time: SystemTime) -> FileTime {
@@ -138,8 +150,8 @@ fn version_of(file: &File) -> io::Result<Version> {
 impl WindowsDisk {
     pub fn new(root: &Path) -> io::Result<Self> {
         // Gives it the prefix, too.
-        let root = fs::canonicalize(root)?;
-        Ok(Self { root, known: Mutex::default(), wishes: Mutex::default() })
+        let path = fs::canonicalize(root)?;
+        Ok(Self { root: path, called: root.into(), known: Mutex::default(), wishes: Mutex::default() })
     }
 
     pub fn root(&self) -> &Path {
@@ -147,9 +159,12 @@ impl WindowsDisk {
     }
 
     fn at(&self, path: &Rel) -> PathBuf {
-        let mut all = self.root.clone();
-        all.extend(path.split('/').filter(|name| !name.is_empty()));
-        all
+        below(&self.root, path)
+    }
+
+    /// Windows that show it should show that something about it is different.
+    fn tell(&self, what: Told, path: &Rel) {
+        tell(what, &below(&self.called, path));
     }
 
     /// Only to look at what Windows knows about it. Neither fetches anything nor is in the way of anybody.
@@ -190,7 +205,7 @@ impl WindowsDisk {
         Ok(fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
     }
 
-    fn look(&self, folder: &Path, seen: &scan::Seen) -> io::Result<Entry> {
+    fn look(&self, at: &Rel, folder: &Path, seen: &scan::Seen) -> io::Result<Entry> {
         if let Some((changed, entry)) = lock(&self.known).get(&seen.key)
             && *changed == seen.changed
         {
@@ -205,13 +220,15 @@ impl WindowsDisk {
         if is_dir && tag.is_some() && !in_sync {
             // Windows forgets it when something in a folder changes, and then Explorer says that it waits for us.
             let held = Placeholder::options().write_access().open(&path);
-            if let Err(error) = held.and_then(|mut held| held.mark_in_sync(true, None).map(drop)) {
-                tracing::debug!(%error, "a folder looks as if it waits");
+            match held.and_then(|mut held| held.mark_in_sync(true, None).map(drop)) {
+                Ok(()) => self.tell(Told::Changed, &join(at, &seen.name)),
+                Err(error) => tracing::debug!(%error, "a folder looks as if it waits"),
             }
         } else if !is_dir && !in_sync && !changed {
             // While somebody has it open it waits a little longer.
-            if let Err(error) = self.settle(&path) {
-                tracing::debug!(%error, "a file looks as if it waits");
+            match self.settle(&path) {
+                Ok(()) => self.tell(Told::Changed, &join(at, &seen.name)),
+                Err(error) => tracing::debug!(%error, "a file looks as if it waits"),
             }
         }
         let entry = Entry {
@@ -285,7 +302,7 @@ impl Disk for WindowsDisk {
                 // It leads to somewhere else, and what is there is not ours.
                 continue;
             }
-            let entry = match self.look(&path, &seen) {
+            let entry = match self.look(folder, &path, &seen) {
                 Ok(entry) => entry,
                 // Gone since. Whoever took it away will be heard of.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -316,7 +333,9 @@ impl Disk for WindowsDisk {
             .has_no_children()
             .mark_in_sync()
             .blob(Label { tag: *tag, size: 0 }.write());
-        new.create(folder).map(drop).map_err(plain)
+        new.create(folder).map_err(plain)?;
+        self.tell(Told::NewFolder, at);
+        Ok(())
     }
 
     fn make_files(&self, folder: &Rel, files: &[(String, Tag, Facts)]) -> Vec<io::Result<()>> {
@@ -330,6 +349,14 @@ impl Disk for WindowsDisk {
         let mut new: Vec<_> = files.iter().map(new).collect();
         // Each one says for itself whether it worked.
         let _ = new.create(self.at(folder));
+        // One by one it would take Explorer long, and all at once it reads the folder again.
+        if files.len() > 50 {
+            self.tell(Told::ChangedInside, folder);
+        } else {
+            for (name, ..) in files {
+                self.tell(Told::NewFile, &join(folder, name));
+            }
+        }
         new.iter().map(|new| new.result().map(drop).map_err(plain)).collect()
     }
 
@@ -362,6 +389,8 @@ impl Disk for WindowsDisk {
         if kept {
             held.mark_pin(PinState::Pinned, PinOptions::default()).map_err(plain)?;
         }
+        drop(held);
+        self.tell(Told::Changed, at);
         done
     }
 
@@ -392,6 +421,8 @@ impl Disk for WindowsDisk {
             };
             held.update(new, None).map_err(plain)?;
         }
+        drop(held);
+        self.tell(Told::Changed, at);
         Ok(())
     }
 
@@ -406,15 +437,21 @@ impl Disk for WindowsDisk {
         if held.info().map_err(plain)?.is_some() {
             held.update(UpdateOptions::default().remove_blob().mark_not_in_sync(), None).map_err(plain)?;
         }
+        drop(held);
+        self.tell(Told::Changed, at);
         Ok(())
     }
 
     fn rename(&self, from: &Rel, to: &Rel) -> io::Result<()> {
-        let (from, to) = (HSTRING::from(self.at(from).as_os_str()), HSTRING::from(self.at(to).as_os_str()));
+        let (old, new) = (self.at(from), self.at(to));
+        let is_dir = Self::is_dir(&old)?;
         // The one of the standard library replaces what is there.
         // SAFETY: Both are paths that end with a zero.
         #[allow(unsafe_code)]
-        unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(plain)
+        unsafe { MoveFileExW(&HSTRING::from(old.as_os_str()), &HSTRING::from(new.as_os_str()), MOVE_FILE_FLAGS(0)) }
+            .map_err(plain)?;
+        tell_new_name(&below(&self.called, from), &below(&self.called, to), is_dir);
+        Ok(())
     }
 
     fn remove_file(&self, at: &Rel) -> io::Result<()> {
@@ -446,7 +483,10 @@ impl Disk for WindowsDisk {
                 size_of_val(&how) as u32,
             )
         }
-        .map_err(plain)
+        .map_err(plain)?;
+        drop(file);
+        self.tell(Told::NoFile, at);
+        Ok(())
     }
 
     fn remove_folder(&self, at: &Rel) -> io::Result<()> {
@@ -458,7 +498,9 @@ impl Disk for WindowsDisk {
         for entry in inside {
             fs::remove_file(entry.path())?;
         }
-        fs::remove_dir(path)
+        fs::remove_dir(path)?;
+        self.tell(Told::NoFolder, at);
+        Ok(())
     }
 
     fn open(&self, at: &Rel) -> io::Result<(File, Version)> {
@@ -491,7 +533,10 @@ impl Disk for WindowsDisk {
             Wish::Free => self.free(&self.at(&path)),
         };
         match result {
-            Ok(()) => tracing::debug!(path, ?wish, "done as they wish"),
+            Ok(()) => {
+                self.tell(Told::Changed, &path);
+                tracing::debug!(path, ?wish, "done as they wish");
+            }
             // It is wished for again when the folder is looked at the next time.
             Err(error) => tracing::debug!(path, ?wish, %error, "a wish has to wait"),
         }

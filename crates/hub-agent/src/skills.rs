@@ -190,7 +190,7 @@ async fn insert(connection: &mut PgConnection, change: &Change) -> sqlx::Result<
 pub async fn go_back(account: &Account, name: &SkillName, version: Uuid) -> anyhow::Result<bool> {
     let known = versions(account, name).await?;
     let Some(earlier) = known.into_iter().find(|known| known.id == version) else { return Ok(false) };
-    let why = format!("Went back to the version of {}", earlier.skill.changed_at);
+    let why = format!("Restored the version from {}", earlier.skill.changed_at);
     let Skill { name, about, text, always, .. } = earlier.skill;
     save(account, Change { name, about, text, always, why, removed: earlier.removed }).await?;
     Ok(true)

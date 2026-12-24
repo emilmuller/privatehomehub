@@ -72,7 +72,7 @@ async fn work(plugins: &Plugins, added: &Arc<Added>) {
                 tracing::warn!("The tables of {} cannot be opened: {error}", manifest.about.name);
                 match error {
                     crate::tables::TableError::Wrong(why) => Outcome::Broken(why),
-                    crate::tables::TableError::Home(_) => Outcome::Refused("The hub cannot get at its database".into()),
+                    crate::tables::TableError::Home(_) => Outcome::Refused("The hub can't access its database".into()),
                 }
             }
             Ok(()) if !manifest.has.keep_up => {
@@ -102,7 +102,7 @@ async fn work(plugins: &Plugins, added: &Arc<Added>) {
             Outcome::Refused(why) | Outcome::Asks { why, .. } => (why, false),
             Outcome::Broken(why) => (why, true),
         };
-        added.log.note(&if broken { format!("Mistake in the program: {why}") } else { why.clone() });
+        added.log.note(&if broken { format!("Error in the program: {why}") } else { why.clone() });
         if !broken && started.elapsed() > WORKED && added.state() == PluginState::Working {
             failures = 0;
             tokio::time::sleep(Duration::from_secs(1)).await;

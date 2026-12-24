@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use crate::{line::Health, voice::Way};
+use crate::{line::Health, relay::REPORTS, voice::Way};
 
 /// What is being shown besides the voice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -35,13 +35,35 @@ const LEAST: u32 = 60_000;
 /// What the small picture of a camera gets. More would hardly look better.
 const SMALL: u32 = 180_000;
 
+/// Up to how much room there is for a voice, and how it is sent then. Addresses and seals need as many bits for a short
+/// packet as for a long one, so it is said in longer pieces when there is little room. That makes it later, but on a
+/// line this slow everything else would be later still.
+const VOICES: [(u32, u32, usize); 7] = [
+    (30_000, 12_000, 6),
+    (45_000, 16_000, 6),
+    (70_000, 24_000, 4),
+    (130_000, 32_000, 2),
+    (400_000, 48_000, 2),
+    (1_500_000, 64_000, 2),
+    // Half as long in a packet means 10 ms less delay, for 16 kbit/s more.
+    (u32::MAX, 96_000, 1),
+];
+/// Addresses and seals, in bytes a packet.
+const AROUND: u32 = 80;
+
+/// How much gets lost in a jam, in percent.
+const JAM: f32 = 25.;
+
 /// What others in a group can take.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Most {
+    /// Of each voice, with everything around it.
+    pub voice: u32,
     pub camera: u32,
     pub screen: u32,
     /// What gets lost between the hub and the one with the worst line, in percent.
     pub loss: f32,
+    pub jammed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -49,15 +71,23 @@ pub struct Budget {
     room: u32,
     /// What gets lost, in percent. Rises at once and falls slowly, because trouble comes back.
     loss: f32,
+    jammed: bool,
     round_trip: Duration,
     pub showing: Showing,
     /// Only in a group.
     pub most: Option<Most>,
 }
 
+impl Way {
+    /// What it needs on the line, in bits per second.
+    pub fn needs(self) -> u32 {
+        self.bits + 100 * AROUND * 8 / self.pieces as u32
+    }
+}
+
 impl Budget {
     pub fn new(room: u32) -> Self {
-        Self { room, loss: 0., round_trip: Duration::ZERO, showing: Showing::default(), most: None }
+        Self { room, loss: 0., jammed: false, round_trip: Duration::ZERO, showing: Showing::default(), most: None }
     }
 
     pub fn room(&mut self, room: u32) {
@@ -67,7 +97,7 @@ impl Budget {
     /// Called once a second.
     pub fn health(&mut self, health: Health) {
         let loss = health.loss * 100.;
-        self.loss = loss.max(self.loss * 0.9);
+        (self.loss, self.jammed) = (loss.max(self.loss * 0.9), health.jammed);
         self.round_trip = health.round_trip.unwrap_or(self.round_trip);
     }
 
@@ -81,33 +111,32 @@ impl Budget {
     }
 
     pub fn split(&self) -> Split {
-        let (bits, pieces) = match self.room {
-            ..70_000 => (20_000, 2),
-            70_000..150_000 => (32_000, 2),
-            150_000..400_000 => (48_000, 2),
-            400_000..1_500_000 => (64_000, 2),
-            // Half as long in a packet means 10 ms less delay, for 16 kbit/s more.
-            _ => (96_000, 1),
-        };
+        let for_voice = self.room.saturating_sub(REPORTS);
+        let for_voice = self.most.map_or(for_voice, |most| for_voice.min(most.voice));
+        let (_, bits, pieces) = VOICES[VOICES.partition_point(|(up_to, ..)| *up_to <= for_voice).min(VOICES.len() - 1)];
         // What gets lost is sent again, which is in time when the way is short. Repeating the past costs bits that would
         // make the voice clearer, so it only happens when there is a reason.
         let loss = self.most.map_or(self.loss, |most| self.loss.max(most.loss));
+        // What was said during a jam comes once more afterwards.
+        let loss = if self.jammed || self.most.is_some_and(|most| most.jammed) { loss.max(JAM) } else { loss };
         let past = match (loss, self.round_trip.as_millis()) {
             (..0.5, _) => 0,
-            (..5., ..30) => 10,
-            (..5., _) => 20,
-            (..15., _) => 40,
+            (..2., ..30) => 10,
+            (..2., _) => 20,
+            (..10., _) => 40,
             _ => 80,
         };
         let voice = Way { bits, loss: loss.min(60.) as u8, past, pieces };
-        // Addresses and seals need about 80 bytes a packet. The rest is kept free, or everything would be late.
-        let for_voice = bits + 100 / pieces as u32 * 80 * 8;
-        let left = (self.room / 10 * 9).saturating_sub(for_voice);
+        // A tenth is kept free, or everything would be late.
+        let left = (self.room / 10 * 9).saturating_sub(voice.needs() + REPORTS);
         let Showing { mut camera, mut screen } = self.showing;
         let mut small = 0;
         if let Some(most) = self.most {
-            small = SMALL.min(camera).min(left);
+            let wanted = SMALL.min(camera).min(left);
             (camera, screen) = (camera.min(most.camera), screen.min(most.screen));
+            // Where there is hardly room for one picture, it is better to send a single one that looks good. The hub passes
+            // that on to those as well who draw it small.
+            small = if left < SMALL * 3 && camera >= LEAST && screen == 0 { 0 } else { wanted };
         }
         let left = left - small;
         let (camera, screen) = if screen == 0 {
@@ -151,9 +180,9 @@ mod tests {
     fn repeats_the_past_when_things_get_lost_and_for_a_while_after() {
         let mut budget = Budget::new(1_000_000);
         assert_eq!(budget.split().voice.past, 0);
-        budget.health(Health { round_trip: Some(Duration::from_millis(50)), loss: 0.2 });
+        budget.health(Health { round_trip: Some(Duration::from_millis(50)), loss: 0.2, jammed: false });
         assert_eq!(budget.split().voice.past, 80);
-        for _ in 0..5 {
+        for _ in 0..8 {
             budget.health(Health::default());
         }
         assert_eq!(budget.split().voice.past, 40);

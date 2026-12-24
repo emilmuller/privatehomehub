@@ -54,7 +54,7 @@ impl ApiError {
 
     /// An app from elsewhere was not allowed this by its person.
     pub fn app_may_not(missing: Permission) -> Self {
-        let title = format!("This app is not allowed to do that. Its owner can allow it: {missing}");
+        let title = format!("This app doesn't have permission to do that. Its owner can allow it: {missing}");
         Self { missing: Some(missing), ..Self::new(ProblemCode::NotAllowed, title) }
     }
 
@@ -80,7 +80,7 @@ impl From<VaultError> for ApiError {
     fn from(error: VaultError) -> Self {
         match error {
             VaultError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This link is no longer valid"),
-            VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is taken"),
+            VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is already taken"),
             VaultError::NotFound => Self::not_found(),
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),
         }

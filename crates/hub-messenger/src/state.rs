@@ -1,7 +1,10 @@
 //! What everybody in a chat agrees on. It is part of the group itself, so all devices always have the same version and
 //! nobody outside can change it, not even the hub that passes it on.
 
+use std::fmt;
+
 use hub_protocol::chats::PublicIdentity;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, identity::Address};
@@ -16,6 +19,30 @@ pub struct ChatState {
     #[serde(default)]
     pub emoji: String,
     pub members: Vec<Member>,
+    /// With this, people without an account can ask to join the calls of the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<MeetingLink>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingLink {
+    /// The whole link. It has keys in it, which the hub must not see.
+    pub link: String,
+    /// When it stops working. `None` if that depends on an event in the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+}
+
+impl MeetingLink {
+    pub fn is_over(&self, now: Timestamp) -> bool {
+        self.until.is_some_and(|until| until <= now)
+    }
+}
+
+impl fmt::Debug for MeetingLink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MeetingLink").field("until", &self.until).finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +107,7 @@ impl ChatState {
     /// and should not. `leaving` are members who said that they want to go.
     pub(crate) fn may_become(&self, next: &Self, by: Address, leaving: &[Address]) -> Result<(), Error> {
         let refuse = |why| Err(Error::Forged(why));
-        let Some(author) = self.member(by) else { return refuse("a change by somebody who is not in the chat") };
+        let Some(author) = self.member(by) else { return refuse("a change by someone who is not in the chat") };
         if author.role == MemberRole::Ai && self != next {
             return refuse("a change by the AI");
         }
@@ -92,7 +119,7 @@ impl ChatState {
         let heir = left.heir();
         for (at, member) in next.members.iter().enumerate() {
             if next.members[..at].iter().any(|other| other.address == member.address) {
-                return refuse("somebody who is there twice");
+                return refuse("someone who is there twice");
             }
             match self.member(member.address) {
                 Some(_) if heir == Some(member.address) && member.role == MemberRole::Admin => {}
@@ -120,7 +147,7 @@ impl ChatState {
                 || leaving.contains(&member.address)
                 || (author.role == MemberRole::Admin && self.kind == ChatKind::Group);
             if !may {
-                return refuse("somebody removed by a member who may not do that");
+                return refuse("someone removed by a member who may not do that");
             }
         }
         Ok(())

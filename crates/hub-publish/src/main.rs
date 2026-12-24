@@ -87,11 +87,10 @@ fn new_key(file: &Path) -> anyhow::Result<()> {
     let key = Key::generate()?;
     let fingerprint = ReleaseKey::new(key.as_bytes())?.fingerprint();
     let text = format!(
-        "The release key of Private Home Hub\n\n{}\n\n\
-         Whoever has this key can put programs on the computer of everybody who uses this Private Home Hub. Keep it to\n\
-         yourself, and keep a second copy somewhere else, such as on paper or in a password manager. Without it, nobody\n\
-         can make new versions that the hubs out there accept.\n\n\
-         It is known by this fingerprint, which is not a secret:\n{fingerprint}\n",
+        "The release key of Private Home Hub\n\n{}\n\nAnyone with this key can install programs on the computers of \
+         everyone who uses this Private Home Hub. Keep it private,\nand store a second copy somewhere safe, such as \
+         on paper or in a password manager. Without it, nobody can publish\nupdates that existing hubs accept.\n\nIts \
+         fingerprint, which isn't secret:\n{fingerprint}\n",
         key.reveal().as_str()
     );
     // Never writes over a key, which could not be brought back.
@@ -143,7 +142,7 @@ fn read_package(path: &Path) -> anyhow::Result<Option<Package>> {
 
 fn sign(folder: &Path, version: Version, news: &Path, key: &ReleaseKey) -> anyhow::Result<()> {
     let news = news::of(&version, &fs::read_to_string(news).with_context(|| format!("{}", news.display()))?);
-    ensure!(!news.is_empty(), "nothing says what is new in version {version}");
+    ensure!(!news.is_empty(), "the release notes for version {version} are missing");
     let mut packages = Vec::new();
     for file in fs::read_dir(folder)? {
         packages.extend(read_package(&file?.path())?);

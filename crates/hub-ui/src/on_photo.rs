@@ -23,6 +23,14 @@ pub fn on_photo(content: impl IntoElement) -> OnPhoto {
     })
 }
 
+/// The same for a view that draws all of it by itself, and asks for the style on the way.
+pub fn over_photo<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
+    let mut photo = on_photo(gpui_kit::Empty);
+    let style = photo.1(cx);
+    photo.0 = lend(&style, cx, |cx| draw(cx).into_any_element());
+    photo
+}
+
 /// Draws something the way the app looks when it is dark, whatever it looks like otherwise. For what lies on a
 /// [`sheet`](crate::sheet) in front of the night sky. Text fields only follow with [`set_night`](crate::set_night).
 pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {

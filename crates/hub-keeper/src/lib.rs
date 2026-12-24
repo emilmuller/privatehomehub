@@ -29,7 +29,7 @@ use std::{
 pub use aside::Aside;
 pub use files::{remove, rename};
 pub use keep::{Asked, KEPT, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
-pub use update::{State, Step, Update};
+pub use update::{State, Step, Update, why_not_started};
 
 /// The program that keeps the hub running. It is replaced last, by itself.
 pub const KEEPER: &str = "homehub-background";
@@ -97,6 +97,21 @@ fn keep_output() {
         // is none, and Windows says so.
         #[allow(unsafe_code)]
         let _ = unsafe { SetHandleInformation(HANDLE(ours), HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+    }
+}
+
+/// From now on, a program that this one starts and that Windows cannot load ends with an error. Otherwise Windows shows a
+/// message about it, such as about a missing library, and the program that is broken waits there until somebody comes.
+pub fn no_messages_from_windows() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
+
+        // SAFETY: only sets a flag of this program, which the ones it starts get as well.
+        #[allow(unsafe_code)]
+        unsafe {
+            SetErrorMode(SEM_FAILCRITICALERRORS)
+        };
     }
 }
 

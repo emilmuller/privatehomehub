@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Setup, Stage};
+use hub_calls::{CallView, Caller, Chats, Ending, Entered, Entering, From, Giving, Guest, Setup, Stage, ToGuest};
 use hub_protocol::{HubKey, chats::Address};
 use hub_relay::{Joining, Left, Passing, Way};
 use tokio::{
@@ -31,6 +31,9 @@ struct Room {
     /// Those who are in another home, and what their hub does for them.
     away: Mutex<HashMap<Uuid, Option<Arc<Passing>>>>,
     only_two: bool,
+    /// What the hub heard about guests: whom it should let in, and what to tell them.
+    decided: Mutex<Vec<(Uuid, bool)>>,
+    told: Mutex<Vec<ToGuest>>,
 }
 
 fn address(account: Uuid) -> Address {
@@ -126,7 +129,26 @@ impl Chats for Chat {
         });
     }
 
-    fn leave(&self, chat: Uuid, _: bool) {
+    fn decide(&self, _: Uuid, guest: Uuid, is_in: bool) {
+        self.room.decided.lock().unwrap().push((guest, is_in));
+    }
+
+    fn tell_guest(&self, told: ToGuest, answer: Box<dyn FnOnce(bool) + Send>) {
+        let mut all = self.room.told.lock().unwrap();
+        // The first one gets lost.
+        answer(!all.is_empty());
+        all.push(told);
+    }
+
+    fn new_key(&self, _: Uuid, epoch: u64) {
+        let mut now = self.room.epoch.lock().unwrap();
+        assert_eq!(*now, epoch);
+        *now += 1;
+        drop(now);
+        self.room.devices.lock().unwrap().iter().for_each(|it| it.2.look_at_keys());
+    }
+
+    fn leave(&self, chat: Uuid, _: bool, _: bool) {
         let (calls, runtime) = self.room.hub.as_ref().unwrap();
         let (calls, account, device, room) = (calls.clone(), self.account, self.device, self.room.clone());
         runtime.spawn(async move {
@@ -328,6 +350,59 @@ fn two_homes_talk_through_both_hubs() {
     assert!(far >= BETWEEN * 2 && far < BETWEEN * 4, "{far:?}");
     let ports = room.away.lock().unwrap().values().filter(|passing| passing.is_some()).count();
     assert_eq!(ports, 2);
+}
+
+#[test]
+fn guests_get_a_new_key_once_somebody_admits_them() {
+    let room = Arc::new(Room::group());
+    let chat = Uuid::new_v4();
+    let [anna, bob, carla] = [(); 3].map(|()| device(&room, Uuid::new_v4()));
+    for caller in [&anna, &bob] {
+        caller.meet(chat, false);
+        sees(caller, "that they are in the meeting", is_talking);
+    }
+    sees(&anna, "Bob", |calls| calls[0].others.len() == 1);
+    assert!(carla.calls().borrow().is_empty(), "it rings nowhere");
+
+    let everybody =
+        |guests: Vec<Guest>| [&anna, &bob, &carla].into_iter().for_each(|it| it.guests(chat, guests.clone()));
+    let mut maria = Guest {
+        id: Uuid::new_v4(),
+        name: "Maria".into(),
+        part: Some([7; 16]),
+        giving: Giving::default(),
+        opens: Vec::new(),
+        is_admitted: true,
+    };
+    let waits = |what: &str, is_so: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !is_so() {
+            assert!(start.elapsed() < Duration::from_secs(8), "never happened: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // The hub alone cannot let anybody in.
+    everybody(vec![maria.clone()]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(room.told.lock().unwrap().is_empty() && *room.epoch.lock().unwrap() == 0);
+
+    maria.is_admitted = false;
+    everybody(vec![maria.clone()]);
+    bob.admit(maria.id);
+    waits("the hub hears of it", &|| room.decided.lock().unwrap().contains(&(maria.id, true)));
+    maria.is_admitted = true;
+    everybody(vec![maria.clone()]);
+    for caller in [&anna, &bob] {
+        sees(caller, "Maria", |calls| calls[0].others.iter().any(|other| other.guest.as_deref() == Some("Maria")));
+    }
+    waits("she gets it again", &|| room.told.lock().unwrap().len() >= 2);
+    let told = room.told.lock().unwrap().pop().unwrap();
+    assert_eq!((told.guest, told.epoch, told.people.len(), told.key[31]), (maria.id, 1, 3, 1));
+
+    anna.remove(maria.id);
+    waits("the hub hears of it", &|| room.decided.lock().unwrap().contains(&(maria.id, false)));
+    waits("nobody uses a key she knows", &|| *room.epoch.lock().unwrap() == 2);
+    sees(&bob, "that she is gone", |calls| calls[0].others.len() == 1);
 }
 
 fn hears_one(calls: &[CallView]) -> bool {

@@ -11,6 +11,7 @@ flowchart LR
     app --> ui[hub-ui]
     ui --> icons[hub-icons]
     ui --> earth[hub-earth]
+    earth --> gpu[hub-gpu]
     app --> client[hub-client]
     import[hub-import] --> client
     client --> tls[hub-tls]
@@ -222,13 +223,15 @@ flowchart LR
 | `hub-sync` | The files of the hub as a folder of the system: files come when they are opened, and changes go both ways |
 | `hub-import` | Reads what other services hand out and brings it to the hub, on the person's own device |
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
+| `hub-gpu` | Lets the graphics card draw pictures beside the app, for the two below |
 | `hub-earth` | Draws the earth from space, as it is right now |
+| `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
 | `hub-map-ui` | A map to put anywhere, with people and places on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
-| `hub-weather-ui` | The page with the weather |
+| `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
@@ -243,6 +246,7 @@ flowchart LR
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
 | `hub-desktop` | The desktop app |
+| `hub-wording` | Checks that the texts of all other crates follow [wording.md](wording.md), and says what to write instead |
 
 ### Adding a feature
 
@@ -387,7 +391,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **The look.** Home is about a photo of the family. As long as there is none to show, and for everybody who is not signed in, it is the earth from space instead (`Backdrop` in `hub-ui/src/outside`), so nobody's photos are on the screen before they have signed in. `hub-ui` holds the colours, sizes, fonts, controls and the movement. No other crate defines its own.
 
-**The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations and in a window that is not in use, which also gives back what it needs on the graphics card after a moment. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
+**The earth** is as it is right now (`hub-earth`): the sun stands where it stands this minute, the ground is the one of this season, lamps burn where it is night, the stars are the real ones, and the home is in the middle. The air, the northern lights and the light on the sea are worked out in `earth.wgsl`. It has a device of its own (`hub-gpu`) on the graphics card that draws the window, because that one is awake anyway, draws beside the app and hands over finished pictures, so a slow computer never holds up a click. The first pictures tell how fast the computer is: a weak graphics card draws fewer pixels while everything moves, and a computer without a real one shows a still picture. The earth moves slowly while somebody is there and stands still for whoever wants no animations and in a window that is not in use, which also gives back what it needs on the graphics card after a moment. It is gone as soon as a photo hides it. Signing in flies down to the home. The pictures of the ground, the lamps and the clouds are NASA's (Blue Marble Next Generation, Black Marble 2016 and Blue Marble, all in the public domain), and `examples/prepare.rs` makes the files in `pictures` out of the originals. The stars come from d3-celestial (see `LICENSES.md`). `cargo run -p hub-earth --example look -- out.png 59.9 10.7 2026-06-21T03:00:00Z` draws one picture, to try things.
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Every icon is drawn in lines in the color of the text, with a detail in the accent color, for menus, buttons and lists. Things, such as a calendar, are also painted, and a large icon that is not given a color shows itself that way: on Home, and with `.painted()` also in the title of a page. On the taskbar they always are. The painted ones share one small family, blue in three depths with grey and white. Amber, red and green are only there where they say something, and a test keeps it at that. A theme can lead with another color than blue (`Style::lead`): then all the others turn with it and stay as light as they were, except those three. The icon of the app and those on the taskbar are blue in every theme. On a button that has a color itself the lines are all in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
@@ -407,7 +411,9 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
-**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. In the app, `hub-weather-ui` has the page, with the sky over each place painted from its weather, sun and moon. It lists home and every place with a weather calendar, so adding one there or in the calendar is the same thing. `cargo test-home --pretend-weather` makes weather up.
+**The weather** comes from Yr, the service of the Norwegian Meteorological Institute, once the owner allows the hub to ask (`hub-weather`). It names a place in hundredths of a degree, about a kilometre, because less is wrong in the mountains and by the sea, and says nothing about the family. All apps and calendars share one answer. It is kept in files, asked for again when Yr says that there is something new, and only while somebody looks at that place. Days that are over stay for a year. Whether it may ask is kept in the vault, because the AI could change it in `home`. A weather calendar is a `Provider` with a place, and there can be any number of them. The sun is worked out in `hub_dates::sun_on` and needs nobody. In the app, `hub-weather-ui` fills the window with the sky over the place (see below). The days and hours lie on glass in front of it, and dragging the sky or the hours, the wheel, the arrow keys or a click on a day go through time. `time.rs` knows which moment that is, and `track.rs` where it is on the strip of hours. It lists home and every place with a weather calendar, so adding one there or in the calendar is the same thing. `cargo test-home --pretend-weather` makes weather up.
+
+**The sky** (`hub-sky`) is worked out from the forecast, without a photo or a drawing in it. `air.wgsl` follows the sunlight through air, haze and ozone, which gives the blue of noon, the red of the evening and the blue hour. `clouds.wgsl` sends the light through low clouds made of noise from `noise.wgsl`, with the middle and high ones as thin layers behind. They are drawn with a quarter of the pixels, and each picture keeps most of the last one, so few steps are enough. `behind.wgsl` and `stars.wgsl` have the sun, the moon with its phase and the real stars, and `finish.wgsl` lets rain and snow fall with the wind, adds fog and lightning, and frosts the glass. Where the sun and the moon stand comes from `hub_dates::{sun_stands, moon_stands}`. The picture looks south, or north for whoever lives south of the equator, so the sun goes the way it does outside. Lightning glows and fades, because flicker hurts some people. `living.rs` in `hub-weather-ui` keeps it moving: every picture of the screen for rain and snow, twenty a second for clouds, still in a window that nobody uses, for whoever wants no animations and without a real graphics card. `echo "noon 59.9 10.7 2026-06-21T11:00:00Z low=0.4 wind=4" | cargo run -p hub-sky --example look -- folder` draws pictures, to try things.
 
 ## Finding the hub
 
@@ -419,7 +425,7 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server start-by-itself on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
 `homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
 
@@ -491,7 +497,7 @@ What is written in documents, scans and photos is read once in the background (`
 
 ## The files as a folder of the computer
 
-With **Settings**, then **Files on this computer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
+With **Settings**, then **Files in Explorer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
 
 - `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
 - `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.
@@ -499,6 +505,7 @@ With **Settings**, then **Files on this computer**, everything from Files is a f
 - **The folder as a whole** is nobody's way to delete things. The books are about one folder, by the number that the disk gave it: if somebody deletes the folder itself, it is made again with everything in it. Before a folder is taken away the books go first, so a power cut halfway leaves nothing that looks deleted. Only one `Drive` at a time looks after a folder, and the next one waits until it is done, such as when somebody signs out and right back in (`Turn`). If a file is only partly here and somebody wrote to it, the folder stays until the rest could be fetched, because Windows would delete that file.
 - What a thing is stands in the file system next to it (`Tag`), so it stays known however it is renamed or moved.
 - `drive.rs` listens to the hub and the disk. A system takes part with three traits: `Show` puts the folder where people look for it, `Shown` is a folder that is there, and `Disk` reads and changes it. Windows is in `windows/`. macOS (File Provider) and Linux (FUSE) would be two more.
+- **Pictures of photos and videos** in Explorer come from the app, which gets the small ones that the hub has anyway (`windows/previews.rs`). So nobody fetches a thousand photos only to look for one. If the app is closed, Explorer shows the usual sign for photos.
 - `cargo test -p hub-sync --features pretend` lets several computers with a disk in memory go through storms of edits, lost connections and power cuts, and looks for anything that was lost. `STORM=<seed>` runs a single one again, and `STORMS=<count>` says how many. `cargo test -p hub-server --test folder` uses a real hub, and on Windows a real folder.
 - `hub-desktop/src/drives.rs` has one folder for each person who wants it. Whoever uses the computer can look into them, so they are only for people who get in without their password there. The folder needs the app, so the app then starts with the computer, without a window. Signing out sends what is left and takes the folder away. What could not be sent stays on the disk, and the app says so.
 
@@ -682,14 +689,14 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
-- A shared and a private screen with the same name are one place in the app, with a switch between “Everybody” and “Only you”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
+- A shared and a private screen with the same name are one place in the app, with a switch between “Everyone” and “Only me”. They are two programs in two databases, so nothing private can get into the shared one by mistake.
 - Chores and packing lists are such screens too (`move_in`). Every home has them from the first day, and the family and the AI change them like any other. As long as nobody did, a newer hub brings its newer version. A packing list takes its dates and its place from the trip in the calendar, if it is there.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.
 - Every version stays, so each change can be undone.
 
-**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. The Workshop is the same page in another place (`Place::Workshop`): its conversations are listed by folder instead of being one long chat. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
+**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. The Workshop is the same page in another place (`Place::Workshop`): its conversations are listed by folder instead of being one long chat. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 
 ## Plugins
 
@@ -792,6 +799,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Measuring what a camera needs, and only passing it on where that fits.* The first picture is many times as large as the others, and a busy computer sends in bursts. Both looked like a camera that needs too much, so people were soft for seconds after they turned it on. Now the hub goes by what it told the camera to send, and by whether pictures really wait.
 - *Beginning with a lot, because homes have fast networks.* On a phone it filled the line, and the voice was late for half a minute. Now only devices in the same network begin fast.
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
+- *Resending with WebRTC's own lane (RTX).* As soon as a stream has one, `str0m` fills every quiet line with 50 kbit/s of packets that say nothing, to be able to measure. On a line with 60 kbit/s that left no room for a voice. So `again` and `pieces` do it by themselves.
+- *Believing WebRTC whenever it says that less fits.* It says so whenever packets come a little later than before, also when only a voice was sent, and then there was no room for pictures for many seconds. Now the other end says every half second whether anything waits, and that counts.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.
 
 **Ringing** goes through the chat. A signal is something that only matters for this moment: sealed with a key from the group, signed by the device, always equally large, and forgotten by the hub after a minute. Whoever calls while the other one does the same gets connected without either having to answer.
@@ -812,15 +821,24 @@ A connection carries files and calls, and they need opposite things. QUIC holds 
 
 **How much fits through** decides how good a picture is, and WebRTC finds that out slowly: it looks once when a line is new, for as much as is sent at that moment, which is nothing, because the camera is not on yet. So a line looks for a very good picture right away, and looks again every 0.6 s, later every 4 s, as long as less fits than is wanted (`hub_line::line`). At home a camera gets its 10 Mbit/s from the first moment instead of 1 to 4, and far away about twice as much as before in the first seconds. The voice stays the same. `hub-call/tests` measures it for lines from 0.5 to 50 Mbit/s.
 
+**When a line is bad**, pictures give way first and the voice last. Four things in `hub-line` do that, on every line by itself, so also separately for each person in a group:
+
+- *Too narrow* (`jam`). When a line suddenly gets slow, everything that was sent piles up in front of the narrow place. The end where things arrive sees within a tenth of a second that all of it is late together, and what still arrives is exactly what fits. It tells the other end, which sends nearly nothing until the pile is gone and then a little less than fits. WebRTC alone took six seconds for that. Afterwards a line only peeks whether there is more room: three small packets at once, once a second, which arrive further apart the slower the line is. So a line that is good again carries full quality after one to three seconds, and one that stays slow is not filled again and again by looking.
+- *Losing things* (`spare`, `again`). Pictures get spare packets (Reed-Solomon), as many as it takes for most pictures to be whole at once. On a short way a lost piece of the voice is asked for, on a long one all of it is sent twice if it is only a small part of what fits, and each packet of Opus also tells what was in the ones before (DRED). If more gets lost than usual, the line sends less for a second, and only keeps to that if it helped.
+- *What a voice gets* (`budget`): 96 kbit/s in packets of 10 ms where there is room, down to 12 kbit/s in packets of 60 ms at 60 kbit/s, where the addresses around packets would otherwise need more than the voice. All packets of a voice are equally large, so nobody can guess from their sizes what is said.
+- *How long sound is held back* (`voice`). NetEQ remembers for half a minute how late things were. After a jam that would keep everybody half a second behind, so what a jam did is forgotten as soon as it is over.
+
+`cargo test -p hub-call --test group a_bad_line -- --nocapture` measures ten kinds of bad lines and shows the numbers. With 250 kbit/s the voice is 0.2 seconds late, with 120 kbit/s as well, and with 60 kbit/s 0.4. A line that loses every fifth packet still shows 40 to 55 pictures a second.
+
 **Not built yet**: several people of one home in a call that another home keeps get everything several times through the line between the homes. Their hub could get it once and share it out. Two devices of different homes could also look for a direct way.
 
-## Away from home
+## Remote access
 
 An app looks for its hub in three ways, and takes the first where it answers: at the addresses it knows, around it on the network a moment later, and after 400 ms through the internet (`hub-client/src/road.rs`). When it went the long way it keeps looking for the short one, and it looks at once whenever the device comes to another network or wakes up. Everything else in the app does not notice.
 
 **The way** is that of other homes: both ends go out, meet at a relay, and look for a direct way through their routers. `hub-away` turns it into an address on the device itself, `127.0.0.1` with some port. What the app sends there is exactly what it sends at home, with the same TLS, the same proof of who the hub is and the same signed requests inside. So nothing about security depends on this part, and a relay sees which addresses talk to each other, when, and how much.
 
-**The door** is only there while the owner wants it (`Away from home` under **Your home**, off until then), and few get to it:
+**The door** is only there while the owner wants it (**Remote access** under **Your home**, off until then), and few get to it:
 
 - Devices that somebody signed in on. The network layer knows a device by an Ed25519 key, which follows from the key it signs requests with, so the device has nothing more to keep. The hub learns the public half when somebody signs in. A device that is signed out from another one is turned away, and so are all devices of somebody who chose a new password with a link. Whoever signed out on the device itself can sign in there again from anywhere.
 - People with an invitation, for as long as that is good. Their key follows from the secret in the link.
@@ -904,7 +922,7 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 ## Backups
 
-`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server bring-back`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
+`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
 - A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.

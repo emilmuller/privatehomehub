@@ -119,7 +119,7 @@ impl Wiki {
     pub async fn write(&self, write: Write) -> Result<Written> {
         if write.private && self.audience == Audience::Home {
             return Err(refused(
-                "Everybody reads this wiki, and this conversation is private. Write into the person's own",
+                "Everyone reads this wiki, and this conversation is private. Write into the person's own",
             ));
         }
         let sight = if write.private { Sight::All } else { Sight::Open };

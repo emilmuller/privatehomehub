@@ -390,7 +390,7 @@ impl Making {
         let Compressed { at, back, mut data } = compressed;
         if back == 0 {
             // Each of them is a little less sharp than its neighbors, so there should be hardly any.
-            let why = if whole { "somebody needs it" } else { "it wanted to" };
+            let why = if whole { "someone needs it" } else { "it wanted to" };
             tracing::debug!("{:?} in {}p{} begins anew, because {why}", self.kind, shape.height, shape.pace);
         }
         data.push(code(coding));

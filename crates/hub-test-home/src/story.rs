@@ -36,7 +36,7 @@ const DAYS: [Day; 5] = [
     ),
     (
         "In the tent",
-        "Two nights without a phone signal. The mats are too thin, and everybody wants to come back.",
+        "Two nights without a phone signal. The mats are too thin, and everyone wants to come back.",
         &[
             ("IMG_4294.jpg", "Our camp between the pines"),
             ("IMG_4293.jpg", "Potatoes need forty minutes"),

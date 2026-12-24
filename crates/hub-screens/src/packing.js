@@ -50,24 +50,24 @@ function overview(all) {
     const planned = in_the_calendar(all.map(l => l.event)).sort(soon).slice(0, 4);
     const like = earlier(all);
     const start = button("New list", dialog([
-        field("name", "Where to", { placeholder: "Such as Lisbon, or Grandma's" }),
+        field("name", "Destination", { placeholder: "Lisbon, Grandma's…" }),
         field("starts", "From", { kind: "date", optional: true }),
         field("ends", "Until", { kind: "date", optional: true }),
-        like.length && field("like", "Begin with the things of", {
-            kind: "choice", options: [{ value: "", label: "Nothing, it starts empty" }, ...like], optional: true,
+        like.length && field("like", "Copy items from", {
+            kind: "choice", options: [{ value: "", label: "None" }, ...like], optional: true,
         }),
-    ], act("create"), { title: "New packing list", button: "Make the list" }), { icon: "add", primary: true });
+    ], act("create"), { title: "New packing list", button: "Create" }), { icon: "add", primary: true });
     return [
-        coming.length ? row(start) : empty("Where are you off to?", {
+        coming.length ? row(start) : empty("No packing lists", {
             icon: "suitcase", button: start,
-            text: shared ? "Make a list for any trip, and everybody at home can add to it and tick things off."
-                : "A list that only you see, for a trip of your own or for your things on one with the others.",
+            text: shared ? "Create a list for a trip. Everyone at home can add items and check them off."
+                : "Create a list for a trip. Only you can see it.",
         }),
         coming.length && list(coming.map(line)),
         planned.length && list(planned.map(e => ({
-            title: e.name, text: about(e), icon: "calendar", end: "Make a list", press: act("begin", { event: e.id }),
-        })), { title: "Trips in the calendar" }),
-        over.length && list(over.map(line), { title: "Earlier trips" }),
+            title: e.name, text: about(e), icon: "calendar", end: "Create list", press: act("begin", { event: e.id }),
+        })), { title: "Upcoming trips" }),
+        over.length && list(over.map(line), { title: "Past trips" }),
     ];
 }
 
@@ -88,49 +88,49 @@ function one(trip, trips, state) {
         from packing_items i left join entities p on p.id = i.who
         where i.list = ${trip.id} order by p.name nulls first, i.created_at, i.id limit 1000`;
     const people = shared ? sql`select e.id, e.name from people join entities e using (id) order by e.name` : [];
-    const whose = people.length > 1 && [{ value: "", label: "For everybody" }, ...people.map(p => ({ value: p.id, label: p.name }))];
+    const whose = people.length > 1 && [{ value: "", label: "Everyone" }, ...people.map(p => ({ value: p.id, label: p.name }))];
     const packers = people.filter(p => all.some(i => i.who === p.id));
     const who = packers.some(p => p.id === state.who) ? state.who : "";
     const seen = all.filter(i => !who || i.who === who);
     const row_for = i => ({
         title: i.name, person: i.person, checked: i.packed, check: act("tick", { id: i.id, packed: !i.packed }),
         press: dialog([
-            field("name", "What", { value: i.name }),
+            field("name", "Item", { value: i.name }),
             whose && field("who", "For", { kind: "choice", options: whose, value: i.who || "" }),
-        ], act("change", { id: i.id }), { title: "Change", button: "Save" }),
-        buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],
+        ], act("change", { id: i.id }), { title: "Edit item", button: "Save" }),
+        buttons: [button("Delete", act("remove", { id: i.id }), { icon: "delete" })],
     });
     const left = seen.filter(i => !i.packed), packed = seen.filter(i => i.packed);
     const like = earlier(trips);
     const details = [when(trip), trip.location].filter(Boolean).join(", ");
-    const suggest = button("Suggest what to pack", ask(
-        `Suggest what to pack for “${trip.name}”${details && ` (${details})`} and put it on ${shared ? "our packing list" : "my packing list, the one only I see"}. `
-        + "Think of the place, the weather there, who comes along and what we took on earlier trips."), { icon: "assistant" });
+    const suggest = button("Suggest items", ask(
+        `Suggest what to pack for “${trip.name}”${details && ` (${details})`} and put it on ${shared ? "our packing list" : "my private packing list"}. `
+        + "Consider the destination, the weather there, who is coming and what we took on past trips."), { icon: "assistant" });
     return [
         row(
             button("All lists", set({ list: null }), { icon: "back" }), suggest,
-            button("Change", dialog([
-                field("name", "Where to", { value: trip.name }),
+            button("Edit", dialog([
+                field("name", "Destination", { value: trip.name }),
                 // The calendar says when it is, for a trip that is there.
                 !trip.event && field("starts", "From", { kind: "date", value: trip.starts, optional: true }),
                 !trip.event && field("ends", "Until", { kind: "date", value: trip.ends, optional: true }),
-            ], act("rename", { id: trip.id }), { title: "Change the list", button: "Save" }), { icon: "edit" }),
+            ], act("rename", { id: trip.id }), { title: "Edit list", button: "Save" }), { icon: "edit" }),
         ),
         progress(all.length ? trip.packed / all.length : 0, {
             label: [trip.name, when(trip)].filter(Boolean).join(", "), end: all.length ? `${trip.packed} of ${all.length} packed` : "", color: "green",
         }),
         form([
-            field("name", "", { placeholder: "Add things, such as passports, sun cream" }),
+            field("name", "", { placeholder: "Add items, separated by commas" }),
             whose && field("who", "", { kind: "choice", options: whose, value: who }),
         ], act("add", { list: trip.id }), { button: "Add" }),
-        packers.length > 0 && tabs("who", [{ value: "", label: "Everything" }, ...packers.map(p => ({ value: p.id, label: p.name.split(" ")[0] }))]),
+        packers.length > 0 && tabs("who", [{ value: "", label: "All" }, ...packers.map(p => ({ value: p.id, label: p.name.split(" ")[0] }))]),
         left.length ? list(left.map(row_for))
-            : seen.length ? empty("Everything is packed", { icon: "suitcase", text: "Have a good trip." })
-            : empty("Nothing on the list yet", {
-                icon: "suitcase", text: "Add things above, several at once with commas between them, or let the AI suggest some.",
-                button: like.length ? button("Take the things of another trip", dialog([
-                    field("like", "Which one", { kind: "choice", options: like, value: like[0].value }),
-                ], act("copy", { list: trip.id }), { title: "The things of another trip", button: "Take them" }), { icon: "copy" }) : null,
+            : seen.length ? empty("All packed", { icon: "suitcase" })
+            : empty("No items", {
+                icon: "suitcase", text: "Add items above, or let the assistant suggest some.",
+                button: like.length ? button("Copy from another list", dialog([
+                    field("like", "List", { kind: "choice", options: like, value: like[0].value }),
+                ], act("copy", { list: trip.id }), { title: "Copy from another list", button: "Copy" }), { icon: "copy" }) : null,
             }),
         packed.length > 0 && list(packed.map(row_for), { title: "Packed" }),
     ];
@@ -158,7 +158,7 @@ const actions = {
         const [known] = sql`select id from packing_lists where event = ${event}`;
         const [trip] = calendars.flatMap(run => run`
             select t.name, e.starts::date as starts, e.ends::date as ends from events e join entities t using (id) where e.id = ${event}`);
-        if (!known && !trip) throw new Error("This trip is not in the calendar any more");
+        if (!known && !trip) throw new Error("This trip is no longer in the calendar");
         state.list = known ? known.id : make({ ...trip, event });
     },
     rename({ id, name, starts, ends }) {
@@ -177,7 +177,7 @@ const actions = {
         const known = sql`select lower(name) as name from packing_items where list = ${list} and who is not distinct from ${who || null}::uuid`
             .map(i => i.name);
         const missing = things.filter((thing, at) => !known.includes(thing.toLowerCase()) && things.indexOf(thing) === at);
-        if (!missing.length) throw new Error("That is on the list already");
+        if (!missing.length) throw new Error("This is already on the list");
         for (const thing of missing) sql`insert into packing_items (list, name, who) values (${list}, ${thing}, ${who || null}::uuid)`;
     },
     change({ id, name, who }) { sql`update packing_items set name = ${name}, who = ${who || null}::uuid where id = ${id}`; },
@@ -193,12 +193,12 @@ function notices() {
         const left = sql`select id, name from packing_items where list = ${trip.id} and packed_at is null order by created_at, id`;
         const ids = left.map(i => i.id), names = left.slice(0, 3).map(i => i.name).join(", ");
         const more = left.length > 3 ? ` and ${left.length - 3} more` : "";
-        const what = `${left.length} ${left.length === 1 ? "thing" : "things"}${shared ? "" : " on your own list"}`;
+        const what = `${left.length} ${left.length === 1 ? "item" : "items"}${shared ? "" : " on your private list"}`;
         return {
             id: `leaving-${trip.id}-${trip.starts}`, kind: "leaving", day: trip.starts,
             weight: days_until(trip.starts) === 0 ? "urgent" : "matters",
             title: `${trip.name} is ${day(trip.starts).toLowerCase()}`,
-            text: `${what} ${left.length === 1 ? "is" : "are"} not packed yet: ${names}${more}`,
+            text: `${what} ${left.length === 1 ? "is" : "are"} not packed: ${names}${more}`,
             buttons: [button("All packed", act("tick_all", { ids, packed: true }), { undo: act("tick_all", { ids, packed: false }) })],
         };
     });

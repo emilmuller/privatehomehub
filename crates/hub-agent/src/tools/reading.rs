@@ -18,7 +18,7 @@ pub(super) async fn viewer(work: &Work) -> Result<Viewer, Failure> {
     let files = &work.account.hub.files;
     Ok(match &work.account.works_for {
         WorksFor::Person { user, person } => files.viewer(*user, *person, false).await?,
-        WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Somebody here is not at home here".into())),
+        WorksFor::Chat(chat) if chat.has_guests() => return Err(Failure("Someone here is not at home here".into())),
         WorksFor::Chat(_) | WorksFor::Home => files.viewer_of_the_home().await?,
     })
 }
@@ -84,7 +84,7 @@ impl Job for FindText {
         read_document has the rest.";
 
     fn title(input: &Self::Input) -> String {
-        format!("Looking in the files for {}", super::first_words(&input.what, 60))
+        format!("Searching the documents for {}", super::first_words(&input.what, 60))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -97,7 +97,7 @@ impl Job for FindText {
             text += &format!("Has: {}\n{passage}\n\n", words.join(", "));
         }
         if found.passages.is_empty() {
-            text += "None of these words is written in any file.\n";
+            text += "No file contains any of these words.\n";
         }
         if found.more > 0 {
             text += &format!("[{} more files have fewer of the words.]\n", found.more);
@@ -157,7 +157,7 @@ impl Job for ReadDocument {
             break;
         }
         if read.pages.iter().all(|page| page.text.is_empty()) {
-            text += "\nNothing is written in it that could be read.";
+            text += "\nIt contains no readable text.";
         }
         if read.unseen {
             text += "\n[Some of it is a picture, which cannot be read at the moment.]";

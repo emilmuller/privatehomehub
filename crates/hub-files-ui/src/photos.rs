@@ -1591,10 +1591,8 @@ fn put<T>(place: &mut Loaded<T>, answer: Result<T, Error>, trouble: &mut Option<
 }
 
 fn years_ago(years: i16) -> SharedString {
-    const WORDS: [&str; 9] = ["Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
     match years {
         1 => "1 year ago".into(),
-        2..=10 => format!("{} years ago", WORDS[years as usize - 2]).into(),
         _ => format!("{years} years ago").into(),
     }
 }

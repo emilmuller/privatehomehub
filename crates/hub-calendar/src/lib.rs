@@ -42,7 +42,7 @@ use store::{Back, Change, Row, Store};
 pub enum CalendarError {
     #[error("there is no such calendar or event")]
     NotFound,
-    #[error("somebody else changed this in the meantime")]
+    #[error("someone else changed this in the meantime")]
     Conflict,
     #[error("{0}")]
     Invalid(String),
@@ -127,12 +127,12 @@ impl Stores {
         match &calendar.details.content {
             content if content.can_change() => Ok(calendar),
             CalendarContent::Connected { service, .. } => {
-                invalid(format!("{service} only lets you look at this calendar"))
+                invalid(format!("You can only view this calendar from {service}"))
             }
             CalendarContent::Followed { .. } => {
-                invalid("Somebody else keeps this calendar. It can only be changed there")
+                invalid("This calendar is managed by someone else. It can only be changed there")
             }
-            _ => invalid("This calendar fills itself. Choose another one for the event"),
+            _ => invalid("This calendar updates automatically. Select another calendar for the event"),
         }
     }
 
@@ -257,7 +257,7 @@ impl Calendars {
     pub async fn touch(&self, viewer: Viewer, calendar: Uuid, touch: TouchProvided) -> Result<()> {
         let calendar = self.stores(viewer).await?.calendar(calendar).await?;
         let CalendarContent::Provided { by, .. } = calendar.details.content else {
-            return invalid("Only events can be changed in this calendar");
+            return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
         self.providers.touch(&Touched { viewer, by, with: touch.with, when: touch.when, zone }).await
@@ -265,7 +265,7 @@ impl Calendars {
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
         if let CalendarContent::Connected { .. } = new.details.content {
-            return invalid("Sign in to the account it is in first");
+            return invalid("Sign in to the calendar's account first");
         }
         let stores = self.stores(viewer).await?;
         let store = stores.of(new.audience);
@@ -467,7 +467,7 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let calendar = stores.calendar(calendar).await?;
         if !calendar.details.content.has_events() {
-            return invalid("This calendar fills itself, so there is nothing to put into a file");
+            return invalid("This calendar updates automatically, so it can't be exported");
         }
         let rows = stores.of(calendar.audience).events_of(calendar.id).await?;
         ics::write(&calendar.details.name, &rows, zone)
@@ -552,7 +552,7 @@ fn check_color(color: &str) -> Result<()> {
     if digits.len() == 6 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         Ok(())
     } else {
-        invalid("A color looks like #3F7AE0")
+        invalid("A color must look like #3F7AE0")
     }
 }
 
@@ -562,7 +562,7 @@ fn check_icon(icon: Option<String>) -> Result<Option<String>> {
         None => Ok(None),
         Some(icon) => match hub_emoji::find(&icon) {
             Some(emoji) => Ok(Some(emoji.as_str().into())),
-            None => invalid("An icon is one emoji, such as ⚽"),
+            None => invalid("An icon must be one emoji, such as ⚽"),
         },
     }
 }
@@ -591,11 +591,11 @@ fn check_calendar(details: CalendarDetails) -> Result<CalendarDetails> {
         CalendarContent::Holidays { country: Some(country), region, kind }
             if !holidays::exists(country, region.as_deref(), kind.as_deref()) =>
         {
-            return invalid("The holidays of this country or region are not known");
+            return invalid("Holidays for this country or region aren't available");
         }
         CalendarContent::SpecialDays { days } => {
             if let Some(unknown) = days.iter().find(|id| catalogue::get(id).is_none()) {
-                return invalid(format!("There is no special day called {unknown}"));
+                return invalid(format!("There is no special day {unknown}"));
             }
         }
         // Without the prefix, any table of the database could be opened as if it were a calendar.
@@ -615,13 +615,13 @@ fn check_event(details: EventDetails) -> Result<EventDetails> {
         check_color(color)?;
     }
     if details.title.chars().count() > 500 {
-        return invalid("The title is too long. The rest fits in the notes");
+        return invalid("The title is too long. Move some of it to the notes");
     }
     if details.notes.len() > LONG || details.location.len() > LONG {
-        return invalid("The notes or the place are too long");
+        return invalid("The notes or the location are too long");
     }
     if details.reminders.len() > 20 || details.people.len() > 500 || details.about.len() > 500 {
-        return invalid("That is too much for one event");
+        return invalid("This event has too much text");
     }
     hub_dates::check_when(&details.when)?;
     if let Some(repeat) = &details.repeat {

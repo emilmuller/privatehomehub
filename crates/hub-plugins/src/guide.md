@@ -3,7 +3,7 @@
 A plugin connects the hub with something else and keeps what it hears up to date: a service on the internet, or a
 device at home that speaks HTTP or WebSocket. It is one JavaScript program that runs on the hub. What it writes are rows
 in home, so everything works with it at once: you with query, screens, schedules that watch a query, and the page House
-in everybody's app for devices.
+in everyone's app for devices.
 
 Build one when something has to come in regularly or a device has to be controlled. To look something up once,
 web_fetch is enough. Look up how the service works before you write, with search_web and web_fetch, and never guess
@@ -43,7 +43,7 @@ const actions = { track: ({ number }) => post('/v1/shipments', { number }, { hea
   stands for all names below it. An address that starts with / belongs to the first address entered, or else to the
   first in reaches.
 - tables: tables of its own in home. The hub makes them and adds id, plugin and key. Types are text, number, integer,
-  boolean, date, timestamp and json. A name that somebody else uses already is refused.
+  boolean, date, timestamp and json. A name that someone else uses already is refused.
 - actions: what you can do with it through use_plugin. changes: it changes something. careful: a person has to agree
   every time, for what costs money or cannot be taken back.
 

@@ -123,7 +123,7 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     std::fs::create_dir(disk.path()).unwrap();
     emil.run_backups().await.unwrap();
     let overview = finished(&emil).await;
-    assert_eq!(overview.backups[0].state.problem.as_deref(), Some("The disk is not connected"));
+    assert_eq!(overview.backups[0].state.problem.as_deref(), Some("The disk isn't connected"));
     assert_eq!(std::fs::read_dir(disk.path()).unwrap().count(), 0);
     let disk = away.path().join("disk");
 

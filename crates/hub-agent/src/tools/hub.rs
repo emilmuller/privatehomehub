@@ -74,7 +74,7 @@ impl Job for UseHub {
         let (status, answer) = hands.ask(*user, request).await?;
         if !(200..300).contains(&status) {
             let why = answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned);
-            return Err(Failure(format!("That did not work: {why}")));
+            return Err(Failure(format!("That failed: {why}")));
         }
         let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };

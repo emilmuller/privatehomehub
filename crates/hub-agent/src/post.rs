@@ -103,7 +103,7 @@ impl Post {
         let account = self.agents()?.account(to.account, to.person).await?;
         let notice = match &question {
             Some(_) => format!("{from} would like to know something. What you answer goes to {from}"),
-            None => format!("{from} asked the assistant to pass this on"),
+            None => format!("{from} asked the assistant to tell you this"),
         };
         let reply = |part| Body::Ai {
             reply: Reply { parts: vec![part], stop: Stop::Done, usage: Usage::default(), original: None },
@@ -185,7 +185,7 @@ impl Post {
                 .await?;
         let (user, schedule, name) = asked.context("Nobody else has asked this")?;
         let agents = self.agents()?;
-        let to = agents.0.shared.post.chats().context("The chats are not open yet")?.neighbours();
+        let to = agents.0.shared.post.chats().context("The chats aren't open yet")?.neighbours();
         let to = to.into_iter().find(|neighbour| neighbour.account == user);
         let Some(to) = to else { return Ok((name, false)) };
         let asker = agents.account(to.account, to.person).await?;

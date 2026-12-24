@@ -152,7 +152,7 @@ impl Update {
             && let Err(error) = Aside::new(&state.data, left_out).make()
         {
             tracing::error!(%error, "there is no copy of the data, so everything stays as it is");
-            let reason = Some(format!("The hub could not make a copy of its data first: {error}"));
+            let reason = Some(format!("Couldn't back up the data: {error}"));
             self.set(&State { step: Step::Over, at: Timestamp::now(), reason, interrupted: true, ..state })?;
             return Ok(false);
         }
@@ -169,7 +169,7 @@ impl Update {
     /// After a computer went off in the middle of an update, whatever was tried is taken back.
     pub fn sort_out(&self) -> io::Result<()> {
         if self.is_at(Step::Trying).is_some() {
-            self.go_back("The computer went off in the middle of it", true)?;
+            self.go_back("The computer shut down during the update", true)?;
         }
         Ok(())
     }
@@ -205,11 +205,11 @@ impl Update {
             match new.try_wait() {
                 // It may have proven itself right before it was stopped.
                 Ok(Some(_)) if self.is_at(Step::Proven).is_some() => return Ok(()),
-                Ok(Some(status)) => return Err(format!("The new version ended: {status}")),
+                Ok(Some(status)) => return Err(format!("The new version crashed: {status}")),
                 Ok(None) if since.elapsed() > patience => {
                     let _ = new.kill();
                     let _ = new.wait();
-                    return Err("The new version did not get ready".into());
+                    return Err("The new version took too long to start".into());
                 }
                 Ok(None) => thread::sleep(Duration::from_millis(100)),
                 Err(error) => return Err(error.to_string()),
@@ -299,6 +299,17 @@ impl Update {
             rename(&old, &self.folder.join(format!("leftover-{}", Timestamp::now().as_millisecond())))?;
         }
         Ok(())
+    }
+}
+
+/// Why the new version could not be started, for the owner.
+pub fn why_not_started(error: &io::Error) -> String {
+    // What systems say about a file that is no program for them: Windows leaves a gap where its name should be.
+    let foreign: &[i32] = if cfg!(windows) { &[193, 216] } else { &[8] };
+    if error.raw_os_error().is_some_and(|code| foreign.contains(&code)) {
+        "The new version isn't compatible with this computer".into()
+    } else {
+        format!("Couldn't start the new version: {error}")
     }
 }
 

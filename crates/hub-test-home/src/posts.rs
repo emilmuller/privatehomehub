@@ -19,7 +19,7 @@ const CHRISTMAS: &str = "So this is the plan for *Christmas Eve*, please shout i
 - 17:00 dinner at our place
 - 19:00 presents 🎁
 
-Rose brings the cloudberry cream. Everybody else brings a good appetite!";
+Rose brings the cloudberry cream. Everyone else brings a good appetite!";
 
 /// Writes something as if it was some time ago.
 async fn write(who: &Session, hours: i64, text: &str, photos: Vec<Uuid>, homes: Vec<Uuid>) -> anyhow::Result<Topic> {

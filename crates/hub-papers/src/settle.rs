@@ -47,7 +47,7 @@ pub fn settle(day: &Day, anchor: Date) -> Option<Settled> {
             let wrong = weekday.filter(|weekday| *weekday != date.weekday());
             let doubt = wrong.map(|weekday| {
                 let (said, is) = (name(weekday), name(date.weekday()));
-                format!("It says {said}, but {} is a {is}", date.strftime("%-d %B %Y"))
+                format!("The document says {said}, but {} is a {is}", date.strftime("%-d %B %Y"))
             });
             return Some(Settled { doubt, ..sure(date) });
         }
@@ -73,7 +73,10 @@ pub fn settle(day: &Day, anchor: Date) -> Option<Settled> {
     let meaning = day.meaning.as_deref().and_then(|text| text.trim().parse::<Date>().ok());
     if let Some(date) = meaning {
         // What the model worked out by itself. A person should look at it.
-        return Some(Settled { doubt: Some("Please check the day, it was not written out".into()), ..sure(date) });
+        return Some(Settled {
+            doubt: Some("Check the date. It wasn't complete in the document".into()),
+            ..sure(date)
+        });
     }
     if let Some(of_month) = day.day {
         let days = (0..400).filter_map(|ahead| anchor.checked_add(ahead.days()).ok());
@@ -147,7 +150,7 @@ mod tests {
         let day = Day { day: Some(14), month: Some(1), weekday: Some(form::Weekday::Monday), ..Day::default() };
         let settled = settle(&day, LETTER).unwrap();
         assert_eq!(settled.date, date(2027, 1, 14));
-        assert_eq!(settled.doubt.unwrap(), "It says Monday, but 14 January 2027 is a Thursday");
+        assert_eq!(settled.doubt.unwrap(), "The document says Monday, but 14 January 2027 is a Thursday");
     }
 
     #[test]
