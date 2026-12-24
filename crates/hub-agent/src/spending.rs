@@ -91,7 +91,7 @@ impl Spending {
             messages = request.messages.len(),
             // In characters, to see what the tokens go to. What is missing are the provider's own tools.
             instructions = request.system.len(),
-            tools_size = request.tools.iter().map(ToolDefinition::size).sum::<usize>(),
+            tools_size = request.known_tools().map(ToolDefinition::size).sum::<usize>(),
             messages_size = request.messages.iter().map(|message| 3 * context::message_tokens(message)).sum::<usize>(),
             read = usage.input,
             remembered = usage.cached,

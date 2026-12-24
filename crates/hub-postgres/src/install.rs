@@ -20,6 +20,8 @@ fn build() -> anyhow::Result<Build> {
     let (platform, sha256) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => ("windows-amd64", "538f61803fb19e959f57831af9e81102ba0e41f782387cfc60a8e55e2fec1bb1"),
         ("linux", "x86_64") => ("linux-amd64", "61dda90676c519d27ad2e0fa080e1ff94b16b01871337cbaf5eb446e16bda147"),
+        // A Raspberry Pi and most other small devices.
+        ("linux", "aarch64") => ("linux-arm64v8", "2550ff0550957ba530ae638f77d32444883d5e3fcdfc54ea315c8014b5c87534"),
         ("macos", "x86_64") => ("darwin-amd64", "99a17c697cd3be22e3ea40fcabc5a1453c79889bef4620f4f3a85dcb3de12e2c"),
         (os, arch) => bail!("there is no PostgreSQL build for {os} on {arch} yet, please use --database-url"),
     };
@@ -63,6 +65,14 @@ pub(crate) async fn ensure_installed(root: &Path) -> anyhow::Result<PathBuf> {
     let root = root.to_owned();
     tokio::task::spawn_blocking(move || unpack(&archive, &root)).await??;
     Ok(home)
+}
+
+/// A PostgreSQL of this major version that is on disk.
+pub(crate) fn installed(root: &Path, major: &str) -> Option<PathBuf> {
+    let folders = std::fs::read_dir(root).ok()?.flatten().map(|entry| entry.path());
+    folders.filter(|path| path.is_dir()).find(|path| {
+        path.file_name().and_then(|name| name.to_str()).and_then(|name| name.split('.').next()) == Some(major)
+    })
 }
 
 fn unpack(archive: &[u8], root: &Path) -> anyhow::Result<()> {

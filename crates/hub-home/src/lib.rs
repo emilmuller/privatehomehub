@@ -106,10 +106,10 @@ impl Home {
         // The AI has more to say about them, such as which version counts.
         announce::leave_out(&mut connection, "skills", &["*"]).await?;
         drop(connection);
-        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to));
+        let in_use = restore_points.in_use.clone();
+        let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
-        let home =
-            Self { pool, needed, in_use: restore_points.in_use.clone(), _listening: Arc::new(Listening(listening)) };
+        let home = Self { pool, needed, in_use, _listening: Arc::new(Listening(listening)) };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }

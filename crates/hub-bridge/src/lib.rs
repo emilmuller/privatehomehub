@@ -36,6 +36,7 @@ use tokio::{
     task::JoinHandle,
 };
 
+use hello::Run;
 pub use http::Caller;
 pub use hub_protocol::Place;
 pub use hub_reach::{Flow, FlowSender, Reach, Relays};
@@ -125,14 +126,21 @@ struct Inner {
     endpoint: Endpoint,
     reach: Reach,
     identity: Arc<HubIdentity>,
+    run: Run,
     doorkeeper: Arc<dyn Doorkeeper>,
     /// Empty once the bridge is closed, because it holds on to everything that answers.
     router: Mutex<Router>,
-    lines: Mutex<HashMap<HubKey, Vec<Connection>>>,
+    lines: Mutex<HashMap<HubKey, Vec<Line>>>,
     kept: Mutex<HashMap<HubKey, Kept>>,
     flows: Flows,
     news: broadcast::Sender<News>,
     knocking: Semaphore,
+}
+
+struct Line {
+    connection: Connection,
+    /// Of the hub at the other end.
+    run: Run,
 }
 
 /// A home to stay connected to.
@@ -172,6 +180,7 @@ impl Bridge {
             endpoint: hub_reach::bind(secret, reach, PROTOCOL, transport()).await?,
             reach: reach.clone(),
             identity,
+            run: Run::new(),
             doorkeeper,
             router: Mutex::new(router),
             lines: Mutex::default(),
@@ -234,7 +243,7 @@ impl Bridge {
         let closed = self.0.endpoint.closed();
         tokio::spawn(async move {
             _ = tokio::time::timeout(LAST_WORDS, closed).await;
-            lines.iter().for_each(|line| line.close(VarInt::from_u32(0), b"goodbye"));
+            lines.iter().for_each(|line| line.connection.close(VarInt::from_u32(0), b"goodbye"));
         });
     }
 
@@ -253,8 +262,8 @@ impl Bridge {
         if self.is_here(hub) {
             return Ok(Welcome::Home);
         }
-        let (welcome, connection) = self.call(hub, place).await?;
-        self.came(hub, connection);
+        let (welcome, line) = self.call(hub, place).await?;
+        self.came(hub, line);
         Ok(welcome)
     }
 
@@ -272,7 +281,9 @@ impl Bridge {
 
     /// The newest one, because an older one may be dead without knowing it.
     pub(crate) fn connection(&self, hub: HubKey) -> Option<Connection> {
-        lock(&self.0.lines).get(&hub)?.iter().rev().find(|line| line.close_reason().is_none()).cloned()
+        let lines = lock(&self.0.lines);
+        let mut newest = lines.get(&hub)?.iter().rev().map(|line| &line.connection);
+        newest.find(|connection| connection.close_reason().is_none()).cloned()
     }
 
     async fn stay_connected(self, hub: HubKey, place: Arc<Mutex<Place>>, hurry: Arc<Notify>) {
@@ -290,8 +301,8 @@ impl Bridge {
             }
             let now = lock(&place).clone();
             match self.call(hub, &now).await {
-                Ok((Welcome::Home, connection)) => {
-                    self.came(hub, connection);
+                Ok((Welcome::Home, line)) => {
+                    self.came(hub, line);
                     continue;
                 }
                 // It lets in strangers at the moment, and we are one of them by now.
@@ -314,16 +325,16 @@ impl Bridge {
         }
     }
 
-    async fn call(&self, hub: HubKey, place: &Place) -> Result<(Welcome, Connection)> {
+    async fn call(&self, hub: HubKey, place: &Place) -> Result<(Welcome, Line)> {
         let address = hub_reach::address(place).ok_or(BridgeError::Place)?;
         let connection = self.0.endpoint.connect(address, PROTOCOL).await.map_err(BridgeError::lost)?;
-        let welcome = hello::call(&connection, &self.0.identity, hub).await;
+        let welcome = hello::call(&connection, &self.0.identity, self.0.run, hub).await;
         match welcome {
-            Ok(Welcome::Nobody) => {
+            Ok((_, Welcome::Nobody)) => {
                 connection.close(VarInt::from_u32(0), b"goodbye");
                 Err(BridgeError::TurnedAway)
             }
-            Ok(welcome) => Ok((welcome, connection)),
+            Ok((run, welcome)) => Ok((welcome, Line { connection, run })),
             Err(error) => {
                 connection.close(VarInt::from_u32(1), b"not who I was looking for");
                 Err(error)
@@ -349,13 +360,13 @@ impl Bridge {
         };
         let connection = incoming.await.map_err(BridgeError::lost)?;
         let doorkeeper = &self.0.doorkeeper;
-        let (hub, welcome) =
-            hello::answer(&connection, &self.0.identity, async |hub| doorkeeper.welcomes(hub).await).await?;
+        let welcomes = async |hub| doorkeeper.welcomes(hub).await;
+        let (hub, run, welcome) = hello::answer(&connection, &self.0.identity, self.0.run, welcomes).await?;
         if welcome == Welcome::Nobody {
             connection.close(VarInt::from_u32(0), b"goodbye");
             return Ok(());
         }
-        self.came(hub, connection.clone());
+        self.came(hub, Line { connection: connection.clone(), run });
         if welcome == Welcome::Guest {
             let bridge = self.clone();
             tokio::spawn(async move {
@@ -370,12 +381,18 @@ impl Bridge {
         Ok(())
     }
 
-    /// From now on this connection leads to that hub.
-    fn came(&self, hub: HubKey, connection: Connection) {
+    /// From now on this line leads to that hub.
+    fn came(&self, hub: HubKey, line: Line) {
+        let connection = line.connection.clone();
         let is_first = {
             let mut lines = lock(&self.0.lines);
             let lines = lines.entry(hub).or_default();
-            lines.push(connection.clone());
+            // It has started again, so nobody is at the other end of these. Whoever waits for an answer there hears that
+            // now, and not only once the silence was long enough.
+            for dead in lines.iter().filter(|older| older.run != line.run) {
+                dead.connection.close(VarInt::from_u32(0), b"you started again");
+            }
+            lines.push(line);
             lines.len() == 1
         };
         // Only one of the two decides, or each would hang up what the other one keeps.
@@ -392,7 +409,7 @@ impl Bridge {
             return;
         }
         if let Some((_, older)) = lock(&self.0.lines).get(&hub).and_then(|lines| lines.split_last()) {
-            older.iter().for_each(|line| line.close(VarInt::from_u32(0), b"there is a newer one"));
+            older.iter().for_each(|line| line.connection.close(VarInt::from_u32(0), b"there is a newer one"));
         }
     }
 
@@ -407,7 +424,7 @@ impl Bridge {
         let is_last = {
             let mut lines = lock(&self.0.lines);
             let Some(others) = lines.get_mut(&hub) else { return };
-            others.retain(|other| other.stable_id() != connection.stable_id());
+            others.retain(|other| other.connection.stable_id() != connection.stable_id());
             let is_last = others.is_empty();
             if is_last {
                 lines.remove(&hub);

@@ -204,7 +204,9 @@ async fn skill(work: &Work, input: &ReadInput, zone: &TimeZone) -> Result<Option
     let seen = skills::seen(&known, is_private, is_private);
     let skill = seen.into_iter().find(|skill| is_meant(&skill.name));
     if !input.history {
-        return Ok(skill.map(|skill| (format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text), false)));
+        return Ok(
+            skill.map(|skill| (format!("Your skill “{}”: {}\n\n{}", skill.name, skill.about, skill.text), false))
+        );
     }
     let mut text = String::new();
     for (shared, private) in [(false, false), (false, true), (true, false)] {
@@ -406,11 +408,9 @@ async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<
         let id = id.trim();
         let evidence = match id.parse::<Uuid>() {
             Ok(id) => knowledge::evidence(&work.account, shelf, id).await?,
-            Err(_) if id.starts_with("http") => web::opened(work, id).await?.map(|(title, text)| Evidence::Web {
-                address: id.to_owned(),
-                title,
-                text,
-            }),
+            Err(_) if id.starts_with("http") => {
+                web::opened(work, id).await?.map(|(title, text)| Evidence::Web { address: id.to_owned(), title, text })
+            }
             Err(_) => None,
         };
         let evidence = evidence.ok_or_else(|| {

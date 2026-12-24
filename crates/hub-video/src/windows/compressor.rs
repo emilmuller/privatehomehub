@@ -13,7 +13,7 @@ use windows::{
 };
 
 use super::{format_of, gpu, gpu::Texture, take_list, video_type};
-use crate::{Chain, Coding, Compressed, Gpu, Result, Shape, VideoError};
+use crate::{Chain, Coding, Compressed, Gpu, Result, Shape, VideoError, pacing::Pacing};
 
 /// How long one picture may take. Usually it takes a tenth of that.
 const LONGEST: Duration = Duration::from_millis(100);
@@ -29,8 +29,10 @@ pub struct Compressor {
     wanted: u32,
     chain: Chain,
     pub coding: Coding,
+    /// With the fastest pace that it can get.
     pub shape: Shape,
-    bits: u32,
+    pacing: Pacing,
+    pace: u32,
     name: String,
 }
 
@@ -134,7 +136,8 @@ impl Compressor {
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             let chain = Chain::new(coding);
-            Ok(Self { gpu: gpu.clone(), transform, settings, events, wanted: 0, chain, coding, shape, bits, name })
+            let (gpu, pacing, pace) = (gpu.clone(), Pacing::new(shape.pace, bits), shape.pace);
+            Ok(Self { gpu, transform, settings, events, wanted: 0, chain, coding, shape, pacing, pace, name })
         }
     }
 
@@ -142,12 +145,10 @@ impl Compressor {
         &self.name
     }
 
-    /// Changes how much it may use, from the next picture on.
-    pub fn set_bits(&mut self, bits: u32) {
-        if bits.abs_diff(self.bits) < self.bits / 50 {
-            return;
-        }
-        self.bits = bits;
+    /// Changes how many pictures a second it gets and how much it may use for them, from the next one on.
+    pub fn tune(&mut self, pace: u32, bits: u32) {
+        self.pace = pace;
+        let Some(bits) = self.pacing.tune(pace, bits) else { return };
         // SAFETY: the setting takes a number, and an error only means that it stays as it is.
         unsafe {
             let buffer = bits / self.shape.pace.max(1) * 2;
@@ -160,7 +161,7 @@ impl Compressor {
 
     /// Compresses one picture. `whole` makes one that needs no other.
     pub fn compress(&mut self, picture: &Texture, at: Duration, whole: bool) -> Result<Option<Compressed>> {
-        let Shape { width, height, pace } = self.shape;
+        let Shape { width, height, .. } = self.shape;
         let picture = self.gpu.convert(picture, width, height, DXGI_FORMAT_NV12)?;
         // SAFETY: the sample and its buffer hold on to the texture for as long as the transform needs it.
         unsafe {
@@ -169,7 +170,7 @@ impl Compressor {
             let sample = MFCreateSample()?;
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(at.as_nanos() as i64 / 100)?;
-            sample.SetSampleDuration(10_000_000 / i64::from(pace.max(1)))?;
+            sample.SetSampleDuration(10_000_000 / i64::from(self.pace.max(1)))?;
             if whole {
                 self.settings.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &1_u32.into())?;
             }
@@ -186,6 +187,7 @@ impl Compressor {
                 while !self.listen(started)? {}
             }
             let Some(data) = self.collect()? else { return Ok(None) };
+            self.pacing.made(at, data.len());
             Ok(Some(Compressed { at, back: self.chain.back(&data), data }))
         }
     }

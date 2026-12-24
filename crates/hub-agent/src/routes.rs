@@ -13,9 +13,9 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
-        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, NewConversation,
-        NewMessage, Notification, Permission, Placed, Queued, Schedule,
-        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, WaitsFor,
+        ConversationDetails, ConversationKind, Ideas, Initiative, LookedAround, NewConversation, NewMessage,
+        Notification, Permission, Placed, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, WaitsFor,
     },
     screens,
 };

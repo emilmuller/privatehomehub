@@ -7,6 +7,7 @@ mod desktop;
 mod drives;
 mod home;
 mod hub_details;
+mod installing;
 mod locate;
 mod lock;
 mod look;
@@ -21,6 +22,7 @@ mod shortcuts;
 mod single;
 mod start_by_itself;
 mod tray;
+mod updates;
 mod welcome;
 mod window_menu;
 
@@ -35,7 +37,21 @@ fn main() {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,hub_client=info,homehub=info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
 
-    let asked: Vec<String> = std::env::args().skip(1).collect();
+    let mut asked: Vec<String> = std::env::args().skip(1).collect();
+    if installing::does(&mut asked) {
+        return;
+    }
+    let mut is = |what: &str| {
+        let is = asked.first().is_some_and(|first| first == what);
+        if is {
+            asked.remove(0);
+        }
+        is
+    };
+    if is(updates::AGAIN) {
+        single::quit_other();
+    }
+    let on_trial = is(updates::ON_TRIAL);
     let ask = match asked.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--quit", ..] => return single::quit_other(),
         // From the taskbar, where somebody pinned a part of the app, or picked something from its menu.
@@ -46,7 +62,16 @@ fn main() {
         [start_by_itself::QUIET, ..] => None,
         _ => Some(Ask::Home),
     };
-    let Some(only) = single::only(ask.as_ref()) else { return };
+    let Some(mut only) = single::only(ask.as_ref()) else { return };
+    if !on_trial && updates::is_waiting() {
+        // The new one wants to be the only one.
+        drop(only);
+        if updates::take_over(&asked) {
+            return;
+        }
+        let Some(again) = single::only(ask.as_ref()) else { return };
+        only = again;
+    }
     // Whoever has to say first who they are sees the earth meanwhile.
     if ask.is_some() && !matches!(&remember::people()[..], [person] if person.way_in == remember::WayIn::Open) {
         hub_ui::expect_earth();
@@ -69,6 +94,8 @@ fn main() {
         tray::init(cx);
         drives::init(cx);
         lock::init(cx);
+        updates::init(on_trial, cx);
+        cx.background_executor().spawn(async { hub_setup::keep_entry() }).detach();
         only.listen(cx);
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);

@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window};
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window};
 use zxcvbn::{Score, zxcvbn};
 
 /// Every field the way in ever asks for.
@@ -12,11 +12,16 @@ pub enum Ask {
     Name,
     Username,
     Password,
+    /// The name or address of a small computer that gets the hub.
+    Computer,
+    /// Who may use that one.
+    Login,
     /// What the family calls the AI of its home.
     Assistant,
 }
 
-const ALL: [Ask; 6] = [Ask::Place, Ask::HubName, Ask::Name, Ask::Username, Ask::Password, Ask::Assistant];
+const ALL: [Ask; 8] =
+    [Ask::Place, Ask::HubName, Ask::Name, Ask::Username, Ask::Password, Ask::Computer, Ask::Login, Ask::Assistant];
 
 pub struct Form([Entity<InputState>; ALL.len()]);
 
@@ -32,6 +37,7 @@ impl Form {
             let example = match ask {
                 Ask::Place => "homehub://join/…",
                 Ask::HubName => "Our home",
+                Ask::Computer => "raspberrypi.local",
                 Ask::Assistant => "Assistant",
                 _ => "",
             };
@@ -61,6 +67,10 @@ impl Form {
     pub fn set(&self, ask: Ask, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let text = text.into();
         self.state(ask).update(cx, |state, cx| state.set_value(text, window, cx));
+    }
+
+    pub fn is_focused(&self, ask: Ask, window: &Window, cx: &App) -> bool {
+        self.state(ask).focus_handle(cx).is_focused(window)
     }
 
     pub fn focus(&self, ask: Ask, window: &mut Window, cx: &mut App) {

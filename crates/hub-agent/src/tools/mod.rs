@@ -27,6 +27,7 @@ mod screen;
 mod script;
 mod skill;
 mod suggest;
+mod toolbox;
 mod web;
 mod whereabouts;
 mod words;
@@ -39,6 +40,7 @@ pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use plugin::known as known_plugins;
 pub use suggest::SuggestInput;
+pub use toolbox::{OPEN_TOOLS, definitions, opened_by};
 pub use web::Web;
 pub use words::Words;
 
@@ -212,7 +214,7 @@ impl<J: Job> Tool for Hidden<J> {
         // Models get along best with schemas that do not refer to other parts of themselves.
         let settings = schemars::generate::SchemaSettings::draft2020_12().with(|s| s.inline_subschemas = true);
         let schema = settings.into_generator().into_root_schema_for::<J::Input>();
-        ToolDefinition { name: J::NAME.into(), description: J::about(), input: schema.to_value() }
+        ToolDefinition { name: J::NAME.into(), description: J::about(), input: schema.to_value(), on_request: false }
     }
 
     fn title(&self, input: &Value) -> String {
@@ -237,6 +239,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         Box::new(Hidden::<J>(PhantomData))
     }
     vec![
+        hidden::<toolbox::OpenTools>(),
         hidden::<find::Search>(),
         hidden::<data::DescribeData>(),
         hidden::<data::Query>(),

@@ -413,8 +413,7 @@ fn lines(heard: &[Heard], you: &str, zone: &TimeZone) -> String {
 async fn tell(account: &Account) -> anyhow::Result<String> {
     let pool = &account.books.pool;
     let query = format!("{HEARD} where not told order by id desc limit $1");
-    let mut heard: Vec<Heard> =
-        sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(MOST_MISSED).fetch_all(pool).await?;
+    let mut heard: Vec<Heard> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(MOST_MISSED).fetch_all(pool).await?;
     heard.reverse();
     if let Some(last) = heard.last().map(|heard| heard.id) {
         sqlx::query("update heard set told = true where id <= $1").bind(last).execute(pool).await?;

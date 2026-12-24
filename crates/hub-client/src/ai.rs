@@ -4,8 +4,8 @@ use hub_protocol::{
     ai::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, ChatStep, ChooseModel,
         ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        Ideas, Initiative, LookedAround, NewConversation, NewMessage, Notification,
-        Permission, Placed, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
+        Ideas, Initiative, LookedAround, NewConversation, NewMessage, Notification, Permission, Placed, Queued,
+        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
     },
     screens::{Look, Touch},
 };

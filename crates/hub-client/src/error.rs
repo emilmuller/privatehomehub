@@ -26,6 +26,9 @@ pub enum Error {
     Disk(Arc<std::io::Error>),
     #[error("the hub and this app do not understand each other")]
     Protocol,
+    /// The new version that the hub has for this app cannot be used.
+    #[error("{0}")]
+    NewVersion(Arc<hub_release::Error>),
 }
 
 impl Error {
@@ -72,5 +75,15 @@ impl From<reqwest::Error> for Error {
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
         Self::Disk(Arc::new(error))
+    }
+}
+
+impl From<hub_release::Error> for Error {
+    fn from(error: hub_release::Error) -> Self {
+        match error {
+            hub_release::Error::Disk(error) => error.into(),
+            hub_release::Error::Web(error) => error.into(),
+            other => Self::NewVersion(Arc::new(other)),
+        }
     }
 }

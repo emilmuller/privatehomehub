@@ -143,12 +143,7 @@ pub async fn evidence(account: &Account, shelf: &Shelf, id: Uuid) -> hub_wiki::R
 }
 
 /// Finds who said these words here, and when. Only what a person said counts, and never the AI itself.
-pub async fn who_said(
-    account: &Account,
-    talk: Uuid,
-    is_private: bool,
-    quote: &str,
-) -> anyhow::Result<Option<NewMemo>> {
+pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &str) -> anyhow::Result<Option<NewMemo>> {
     match &account.works_for {
         WorksFor::Person { user, person } => {
             // The answer to a question of the AI is something that they said, too.

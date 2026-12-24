@@ -299,7 +299,7 @@ impl Rings {
         let mut acts = Vec::new();
         if rings {
             acts.push(self.ring(now, chat, really, Says::Ring { video, joining: None }));
-        } else if call.stage == Stage::Calling {
+        } else if call.stage == Stage::Calling && !is_first {
             // Somebody was faster, or the others talk already.
             (call.stage, call.since, call.mine) = (Stage::Connecting, now, false);
         }
@@ -739,6 +739,21 @@ mod tests {
         let happened = spread(&mut devices, 3, acts);
         assert!(happened.iter().any(|(n, act)| *n == 1 && matches!(act, Act::End { .. })));
         assert!(devices.iter().all(|device| device.rings.calls().is_empty()));
+    }
+
+    /// The hub of the call started again while it rang.
+    #[test]
+    fn a_new_line_to_the_hub_is_no_answer() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        let mut devices: Vec<Device> = (0..2).map(|_| device(chat, Uuid::new_v4())).collect();
+        devices[0].rings.call_group(now, id, chat, false, true);
+        enter(&mut devices, 0, id, id, true);
+        assert!(enter(&mut devices, 0, id, id, true).is_empty());
+        assert_eq!(devices[0].rings.active().unwrap().stage, Stage::Calling);
+        assert!(!signals(&devices[0].rings.tick(now + AGAIN * 2)).is_empty(), "it does not ring any more");
+        devices[1].rings.answer_group(now, id);
+        enter(&mut devices, 1, id, id, false);
+        assert!(devices.iter().all(|it| matches!(it.rings.active().unwrap().stage, Stage::Talking { .. })));
     }
 
     #[test]

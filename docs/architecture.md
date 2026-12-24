@@ -113,6 +113,7 @@ flowchart LR
     files --> search[hub-search]
     server --> index[hub-index]
     agent --> index
+    files --> index
     index --> search
     index --> web
     server --> wiki[hub-wiki]
@@ -121,6 +122,14 @@ flowchart LR
     posts --> index
     reader --> vision
     files --> web
+    server --> updates[hub-updates]
+    updates --> keeper[hub-keeper]
+    updates --> release[hub-release]
+    updates --> web
+    desktop --> setup[hub-setup]
+    setup --> keeper
+    setup --> release
+    client --> release
     server --> agent[hub-agent]
     server --> apps[hub-apps]
     apps --> web
@@ -202,6 +211,12 @@ flowchart LR
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, and commands |
 | `hub-browser` | A browser without a window, for the AI: reads pages as text with numbers, clicks and types |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
+| `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
+| `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
+| `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
+| `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
+| `hub-publish` | `homehub-release`, which packs and signs a version |
+| `hub-stamp` | Puts the icon and the version into the programs for Windows |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
 | `hub-sync` | The files of the hub as a folder of the system: files come when they are opened, and changes go both ways |
@@ -231,7 +246,7 @@ flowchart LR
 
 ### Adding a feature
 
-Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities.
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
 
 ### Making something findable
 
@@ -249,6 +264,7 @@ What people would want to know before they ask, such as a letter that waits for 
 - `Weight::Matters` is for what goes wrong if nobody does anything. Everything else is a `Note`.
 - Set `private` if it comes from something that only this person can see.
 - `look` runs often, so it reads what is there and asks no AI. If an AI has to judge, do that when the thing itself changes, and keep what it said.
+- An error from `look` means that nobody knows, and an empty list that nothing is the matter. After an error, people go on seeing what the feature said last, for a few minutes at most.
 - Tables of `home` and the private databases tell by themselves that something changed. Everything else calls `Notices::changed`.
 
 A screen that the AI builds does the same with a function `notices()`, see its guide.
@@ -319,7 +335,9 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **What a row becomes** (`hub-index/src/home.rs`). An entity is one thing, together with its details in other tables, the names of what it belongs to, and its links as sentences. A row with an id but without an entity is a thing too. If something gets another name, what mentions it is read again.
 
-**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it tidies up only pages and memories. A conversation in which something private was found is private from then on. Conversations, memories and pages are three sources in `hub-agent/src/finds.rs`.
+**Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model.
+
+**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
 
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
 
@@ -329,7 +347,7 @@ The index can be made again at any time. It is in no backup and no restore point
 
 `hub-wiki` keeps what the family and each person know, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): the AI reads what comes in and keeps pages up to date, so that nobody has to work out the same thing twice. It does not cover everything. The search does that. The pages are about what people come back to, and they are a map: for anything that matters, the AI looks at the source.
 
-**Everything rests on something.** A source is a *memo* (what was kept from a talk, with the very words), a thing that another part of the hub keeps, named by its id and never by its path or name, a page on the web with a copy of what it said, or a person who wrote it down themselves. Pages, conversations with the AI and its memories are no sources, or it would prove itself right. When the keeper writes a line, it quotes the words of the source, and `check.rs` refuses a quote that is not there and a number or day that no source has.
+**Everything rests on something.** A source is a *memo* (what was kept from a talk, with the very words), a thing that another part of the hub keeps, named by its id and never by its path or name, a page on the web with a copy of what it said, or a person who wrote it down themselves. Pages, conversations with the AI and its skills are no sources, or it would prove itself right. When the keeper writes a line, it quotes the words of the source, and `check.rs` refuses a quote that is not there and a number or day that no source has.
 
 **A page is a list of lines.** A line never changes. It ends, and another one begins, each with the version of the page in which that happened. So every version can be shown, and nothing is ever written over. The keeper changes single lines, only its own, and cannot touch what a person wrote. If a source says otherwise, it adds a line *against* it, and a person says which one is right.
 
@@ -340,6 +358,10 @@ The index can be made again at any time. It is in no backup and no restore point
 **Taking back.** When a memo is taken back, because somebody presses the button, deletes the message or leaves the chat, every line that rests on it is deleted from all versions, and the other sources of those lines are looked at again. A thing that is gone from the hub hides its lines at once, and after 30 days they are deleted.
 
 **In mind.** At the beginning of a conversation, the AI knows the pages that are always in mind, the memos that no page has yet, and the names of all others (`mind.rs`). What strangers wrote, such as a letter, never gets in there by itself.
+
+**What people say to the AI** (`hub-agent/src/knowledge.rs`). The AI keeps a fact with the tool `remember` and has to give the words that say so. The hub looks for the message with those words, and takes who said it and when from there, so the AI cannot put anything into somebody's mouth. A memo goes into the wiki of the person, or into that of the family if everybody at home is in the chat. For everybody else in a chat it is a private memo of their own.
+
+**The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees.
 
 ## Everything is live
 
@@ -393,13 +415,46 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is the hub without a window. `homehub-server start-by-itself on` starts it when the user signs in to the computer, with the settings it is given at that moment, and the owner has a switch for that in the app, and `homehub-server stop` asks the running one to stop properly, over a pipe that only the same user can open. `scripts/install.ps1` uses both to put a new version in place.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server start-by-itself on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
 `homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
 
 A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
 
+The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
+
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
+
+## Installing
+
+Everything that is installed belongs to the user who installs it, so nothing asks for an administrator, and the programs can replace themselves later. They are in `%LOCALAPPDATA%\Programs\PrivateHomeHub` on Windows and in `~/.local/lib/private-home-hub` on Linux. The data is elsewhere, and nothing that installs, updates or removes programs touches it.
+
+- **The app.** `PrivateHomeHubSetup.exe` is the app itself under another name. When somebody opens it, it puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
+- **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
+- **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.
+
+## Updates
+
+A new version must never cost a family anything: not their data, not their evening, and not a call to whoever set it up. So the hub gets new versions by itself, and goes back by itself when one does not work.
+
+**What a version is.** A folder with one package for each part and system, and `release.json`. That file says what is new and holds the fingerprint of every package. It is signed twice, with Ed25519 and with ML-DSA-65, so a quantum computer cannot forge it. Both keys come from one secret of 32 bytes, which only the person who publishes has, in a file. Programs know the fingerprint of the public keys (`TRUSTED` in `hub-release`) and take nothing that is not signed with them, wherever it comes from: GitHub, a website (`--updates-from`) or a memory stick. There can be two fingerprints for a while, so that one key can follow another.
+
+**The hub.** It looks for a new version once a day, checks and unpacks it, and installs it between three and five at night, unless somebody is in a call. The owner can do it at once, or switch the nights off, under Settings, Updates.
+
+1. The old version writes down what does not work already, stops, and copies its data aside. Photos, files and models are not part of the copy, because no version changes them, so this takes seconds.
+2. The keeper moves the old programs aside and starts the new ones.
+3. The new version changes the databases to its needs and then asks itself for something out of every part of the home, with the eyes of everybody who lives there (`trial.rs` in `hub-server`). Until all of that works, it lets nobody in. So nobody can have written anything yet.
+4. If it ends, takes too long, or the computer goes off before that, the old programs and the old data come back, and the owner reads why under Updates. That version is not tried again by itself.
+
+Once a version has let people in, nothing brings old data back by itself, because that would take away what they did since. If a version ends again and again later on and has left the databases as they were, the old programs come back alone.
+
+The keeper is the one that watches, so it is never the one that is new. It is replaced after the new hub works, by starting the new keeper in its own place.
+
+**The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
+
+**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
+
+To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the fingerprint of your key) and, if they come from somewhere else, `HOMEHUB_RELEASES` for the build.
 
 ## Files
 
@@ -510,6 +565,8 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 
 **Noticing** has one place (`hub-notice`). It asks every part of the hub what is the matter for one person, and puts it in order: what matters first, then what can be settled with a press, then what comes first. If two parts noticed the same thing, it is there once. Home shows what matters, the assistant reads the same list (`notices.list` and the others in `deeds.rs`), and whatever one of them settles is gone for both. Somebody can wave a notice off or turn off its kind. A kind that they wave off three times without ever using it moves to the end by itself. All that is remembered is in their private database.
 
+A part of the hub can have trouble for a moment, or take too long, such as on a slow device while a restore point is made. Its cards stay where they are then, instead of vanishing and coming back. The hub keeps in memory what each part said last to each person, for five minutes, and has the apps look again soon. A button on such a card still asks the part itself whether it is offered.
+
 **Whose time something takes** is said by `Occurrence::whose`: the people in the event who did not decline, or else whoever the calendar is about (`CalendarDetails::people`, which the hub guesses from the name, such as “Alice's work”), or else the owner of a private calendar. Everything below depends on it, so the app and the hub use the same function.
 
 **What `hub-day` notices** are rules, in `noticing.rs`, and need no AI: nobody is free when a child has to be somewhere, nobody has said that they go along, two things at once, nobody at home when somebody has to be let in, rain or snow on something outdoors, an invitation without an answer, a birthday, a storm, the change of the clocks. They work from what the person who looks can see. So Bob is told that he and Alice are both busy, but if Bob's reason is on his private calendar, Alice only hears that nobody has said who takes Leo. Whether a plan is outdoors or somebody has to be let in is guessed from its words. With an AI, the small model is asked once for every title it has not seen (`nature.rs`), and the answer is kept.
@@ -555,7 +612,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 `hub-agent` lets a model work until a task is done. Its design follows the durable harness of [pi](https://github.com/badlogic/pi-mono): whatever happens is first written into the database and then shown. `work.rs` looks there to find out what comes next, so after a restart it goes on by itself.
 
-**Books.** Each account has a database `chats_…` for conversations, schedules, notifications, pages and memories. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
+**Books.** Each account has a database `chats_…` for conversations, schedules, notifications and skills. Only the harness has access. The AI reads it through tools, because it must not be able to say by itself that something private no longer is.
 
 **Messages in between.** Everything meant for the AI goes through an inbox, whether from a person, a schedule or a helper. A person interrupts the model while it writes. Tools that are running finish first.
 
@@ -563,9 +620,9 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Time zones.** Windows has one name for the clocks of many countries, so a computer in Oslo says it is in Berlin. When the clocks agree, the hub therefore takes the name from the location of the home (`Home::time_zone`, with the map of OpenStreetMap that `tzf-rs` brings along).
 
-**What the model sees.** Instructions and tools stay the same during a conversation, and news is only added at the end, because providers charge far less for a beginning they know. The map of the tables, the list of pages and memories are therefore messages of their own, sent when they changed. Private ones join once the conversation is private.
+**What the model sees.** Instructions and tools stay the same during a conversation, and news is only added at the end, because providers charge far less for a beginning they know. The map of the tables, the pages that are always in mind and the lists of others and of skills are therefore messages of their own, sent when they changed. Private ones join once the conversation is private.
 
-**Learning.** The AI keeps pages for itself that link to each other, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f). Some hold knowledge, others are skills, and `character` replaces its basic behaviour. Every change is a new row with a reason, so everything can be undone. Pages cannot open anything, see above. About once a day, when it is quiet, the AI goes through what was said and remembered since the last time and works it into the pages (`tidy.rs`). It does so separately for private conversations: a page that knows something private stands beside the open page of the same name and only shows up where that is safe.
+**Learning.** What the AI knows about people and things is in [the wiki](#the-wiki). How it does something is a skill (`skills.rs`), which it writes and improves by itself, for one person or for everybody at home. The skill `character` replaces its basic behaviour. Every change is a new row with a reason, so everything can be undone. Skills cannot open anything, see above.
 
 **Its own work.** Schedules and watches put a notice into the inbox in the same transaction that plans the next time. A watch compares a query or web page without waking a model. Work that no person asked for has a daily limit of tokens. What is watched in a database is looked at as soon as the database says that something changed (`hub_live`), unless the schedule chose a fixed time of day. The AI may change what it watches, so changes wake it at most every five minutes in this way.
 
@@ -701,7 +758,7 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
 
-**The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. A new line, such as after the hub was started again, is a new beginning.
+**The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. Another size takes a new compressor, which begins with a whole picture that is a little less sharp, but another pace does not (`hub-video/src/pacing.rs`). A new line, such as after the hub was started again, is a new beginning.
 
 **Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
 
@@ -709,7 +766,7 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **Groups** go through the hub. Each device has one line to it, and sends its camera twice: large, and small enough for a slow line or a small place in a window. The hub cannot open any of it, but it knows how much fits to each device and how large everybody is drawn there, so it chooses for each whether to pass on the large picture, every second one of them, the small one or nothing. Voices always come first. One person on a slow line gets small pictures, and nobody else notices. What nobody looks at is not sent at all: devices tell the hub what they draw, and it tells them how large anybody needs them. All of that is `hub-line::relay`, which does not know sockets, so a group of four on bad lines is tried in a second (`hub-call/tests/group.rs`).
 
-**Ringing** is said again every three seconds for as long as somebody calls. So it also rings for whoever was away for a moment, and it stops after ten seconds of silence when the caller's computer is gone and cannot say so. A device that loses its hub stops ringing at once, because nobody could answer there.
+**Ringing** is said again every three seconds for as long as somebody calls. So it also rings for whoever was away for a moment, and it stops after ten seconds of silence when the caller's computer is gone and cannot say so. A device that loses its hub stops ringing at once, because nobody could answer there. When the hub is back, it rings again within about two seconds: each start of a hub has a number, so another home that hears a new one knows that nobody is at the end of its older connections and lets go of them, and apps look for a hub that is gone in pauses of about a quarter of the time that it has been away.
 
 Whoever begins a call goes to the hub first and then rings. The hub has one call for each chat, so people who begin at the same time meet. It knows devices only by a seat and a random number. Who that is, the devices tell each other in signed signals. Everybody in the chat hears that a call goes on and can come in later. The last one to leave writes into the chat that there was a call.
 

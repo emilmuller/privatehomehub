@@ -242,7 +242,11 @@ impl Mind {
             let rows = all.iter().map(|memo| {
                 let id = memo.id;
                 let when = capital(&ago(memo.at));
-                let when = if memo.pages.is_empty() { when } else { format!("{when} · On the page {}", memo.pages.join(", ")) };
+                let when = if memo.pages.is_empty() {
+                    when
+                } else {
+                    format!("{when} · On the page {}", memo.pages.join(", "))
+                };
                 div()
                     .flex()
                     .items_center()
@@ -283,7 +287,11 @@ impl Mind {
             ))
             .child(memos)
             .child(div().h(px(10.)))
-            .child(heading("How it does things", "It writes and corrects this by itself, from what you do together.", cx))
+            .child(heading(
+                "How it does things",
+                "It writes and corrects this by itself, from what you do together.",
+                cx,
+            ))
             .child(skills)
             .into_any_element()
     }

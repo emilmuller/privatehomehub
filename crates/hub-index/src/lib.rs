@@ -131,6 +131,14 @@ impl Index {
         self.0.heard.subscribe()
     }
 
+    /// Says that a mark is back, for a source that hears of changes in its own way. See [`Source::send_mark`].
+    pub fn arrived(&self, mark: Uuid) {
+        if let Some(waits) = lock(&self.0.marks).remove(&mark) {
+            // Whoever has given up does not hear it.
+            let _ = waits.send(());
+        }
+    }
+
     fn note(&self, audience: Audience, note: impl FnOnce(&mut Pending)) {
         note(lock(&self.0.pending).entry(audience).or_default());
         self.0.news.notify_one();
@@ -202,7 +210,12 @@ impl Index {
         for audience in audiences {
             places.push(self.place(*audience).await?);
         }
-        let suggested = if find.is_typing { Vec::new() } else { self.look_for(audiences, &find.text).await };
+        let suggested = if find.is_typing {
+            self.sources().iter().for_each(|source| source.get_ready());
+            Vec::new()
+        } else {
+            self.look_for(audiences, &find.text).await
+        };
 
         let most = find.most.clamp(1, MOST) as usize;
         let mut finds = Finds::default();

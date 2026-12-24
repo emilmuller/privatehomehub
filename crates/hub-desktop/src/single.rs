@@ -14,6 +14,8 @@ use tokio::sync::mpsc::unbounded_channel;
 use crate::{commands, desk};
 
 const QUIT: u8 = b'q';
+/// Only whether anybody is there.
+const HERE: u8 = b'?';
 
 /// The way for others to reach this one.
 pub struct Only(Option<LocalSocketListener>);
@@ -61,7 +63,6 @@ pub fn only(ask: Option<&Ask>) -> Option<Only> {
     let listen = || -> io::Result<Option<LocalSocketListener>> {
         for _ in 0..TRIES {
             let Ok(other) = Stream::connect(name()?) else { break };
-            let Some(ask) = ask else { return Ok(None) };
             if does(other, ask)? {
                 return Ok(None);
             }
@@ -84,10 +85,12 @@ pub fn only(ask: Option<&Ask>) -> Option<Only> {
 }
 
 /// Asks the app that runs already. False if it ended before it did anything.
-fn does(mut other: Stream, ask: &Ask) -> io::Result<bool> {
-    // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
-    hub_ui::let_others_come_to_front();
-    let (kind, words) = ask.pack();
+fn does(mut other: Stream, ask: Option<&Ask>) -> io::Result<bool> {
+    let (kind, words) = ask.map_or((HERE, ""), Ask::pack);
+    if ask.is_some() {
+        // Windows only lets the program that somebody just opened come to the front, unless that one allows it.
+        hub_ui::let_others_come_to_front();
+    }
     let mut asked = vec![kind, u8::try_from(words.len()).map_err(io::Error::other)?];
     asked.extend(words.as_bytes());
     if other.write_all(&asked).is_err() {

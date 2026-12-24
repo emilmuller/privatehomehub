@@ -4,6 +4,9 @@
 mod common;
 
 use std::{
+    net::SocketAddr,
+    path::Path,
+    process::Stdio,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -14,9 +17,15 @@ use hub_calls::{CallView, Caller, Ending, Setup, Stage};
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Wish},
-    protocol::chats::GoingCall,
+    protocol::{HubLink, chats::GoingCall},
 };
-use tokio::{runtime::Handle, sync::mpsc::UnboundedReceiver};
+use tempfile::TempDir;
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::{Child, Command},
+    runtime::Handle,
+    sync::mpsc::UnboundedReceiver,
+};
 use uuid::Uuid;
 
 struct Phone {
@@ -89,17 +98,18 @@ async fn goes_on(person: &Person, what: &str, look: impl Fn(&[GoingCall]) -> boo
     panic!("never saw {what}: {:?}", person.session.going_calls().await);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn two_homes_call_each_other() {
-    let folder = tempfile::tempdir().unwrap();
-    let (hub, other) = tokio::join!(TestHub::start(), TestHub::start());
-    let (emil, anna) = family(&hub).await;
-    let link = other.setup_link();
+/// Emil and Anna live in one home, and Kari in another one that is connected with it.
+async fn two_homes(hub: &TestHub, link: &HubLink) -> (Session, Session, Session) {
+    let (emil, anna) = family(hub).await;
     let place = hub_client::SignUp { hub_name: Some("Kari's place".into()), ..form("kari", "Kari", "horse correct") };
-    let kari = FoundHub::from_link(&link).await.unwrap().sign_up(&link, place).await.unwrap();
+    let kari = FoundHub::from_link(link).await.unwrap().sign_up(link, place).await.unwrap();
     let invitation = emil.invite_home(vec![emil.me().await.unwrap().person.id]).await.unwrap();
     kari.connect_home(invitation.link, vec![kari.me().await.unwrap().person.id]).await.unwrap();
-    let [emil, anna, kari] = [&emil, &anna, &kari].map(|session| Person::open(session, folder.path()));
+    (emil, anna, kari)
+}
+
+async fn who_know_each_other(sessions: [&Session; 3], folder: &Path) -> (Person, Person, Person) {
+    let [emil, anna, kari] = sessions.map(|session| Person::open(session, folder));
     let (emil, anna, kari) = tokio::join!(emil, anna, kari);
     for (one, two) in [(&emil, &kari), (&kari, &emil), (&emil, &anna)] {
         one.sees("somebody to write to", |view| {
@@ -107,6 +117,15 @@ async fn two_homes_call_each_other() {
         })
         .await;
     }
+    (emil, anna, kari)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_homes_call_each_other() {
+    let folder = tempfile::tempdir().unwrap();
+    let (hub, other) = tokio::join!(TestHub::start(), TestHub::start());
+    let (emil, anna, kari) = two_homes(&hub, &other.setup_link()).await;
+    let (emil, anna, kari) = who_know_each_other([&emil, &anna, &kari], folder.path()).await;
     let phones = [&emil, &anna, &kari].map(Phone::of);
     let [at_emil, at_anna, at_kari] = &phones;
 
@@ -230,23 +249,11 @@ async fn elsewhere(session: Session) -> Session {
 async fn somebody_calls_home_from_elsewhere() {
     let folder = tempfile::tempdir().unwrap();
     let (hub, other) = tokio::join!(TestHub::start_with(|config| config.unlisted = true), TestHub::start());
-    let (emil, anna) = family(&hub).await;
-    let link = other.setup_link();
-    let place = hub_client::SignUp { hub_name: Some("Kari's place".into()), ..form("kari", "Kari", "horse correct") };
-    let kari = FoundHub::from_link(&link).await.unwrap().sign_up(&link, place).await.unwrap();
-    let invitation = emil.invite_home(vec![emil.me().await.unwrap().person.id]).await.unwrap();
-    kari.connect_home(invitation.link, vec![kari.me().await.unwrap().person.id]).await.unwrap();
+    let (emil, anna, kari) = two_homes(&hub, &other.setup_link()).await;
     emil.open_from_anywhere(true).await.unwrap();
     let emil = elsewhere(emil).await;
 
-    let [emil, anna, kari] = [&emil, &anna, &kari].map(|session| Person::open(session, folder.path()));
-    let (emil, anna, kari) = tokio::join!(emil, anna, kari);
-    for (one, two) in [(&emil, &kari), (&kari, &emil), (&emil, &anna)] {
-        one.sees("somebody to write to", |view| {
-            view.contacts.iter().find(|it| it.address == two.address && it.identity.is_some()).map(drop)
-        })
-        .await;
-    }
+    let (emil, anna, kari) = who_know_each_other([&emil, &anna, &kari], folder.path()).await;
     let [at_emil, at_anna, at_kari] = [&emil, &anna, &kari].map(Phone::of);
     for (who, at_other) in [(&anna, &at_anna), (&kari, &at_kari)] {
         for starts in [&emil, who] {
@@ -279,4 +286,98 @@ async fn somebody_calls_home_from_elsewhere() {
     }
     drop((at_emil, at_anna, at_kari, emil, anna, kari));
     tokio::join!(async { hub.running.stop().await.unwrap() }, async { other.running.stop().await.unwrap() });
+}
+
+/// A hub as people run it, which can go off at any moment.
+struct Program {
+    data: TempDir,
+    listen: SocketAddr,
+    running: Child,
+}
+
+impl Program {
+    fn command(data: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_homehub-server"));
+        command.arg("--data").arg(data).env("HOMEHUB_LOG", "info,sqlx=warn");
+        command
+    }
+
+    /// Answers when the hub is ready.
+    async fn run(data: &Path, listen: SocketAddr) -> Child {
+        let mut command = Self::command(data);
+        command.args(["--homes-only-here", "--unlisted", "--no-photo-search", "--no-photo-reading"]);
+        command.args(["--apps-listen", "127.0.0.1:0", "--listen", &listen.to_string()]);
+        command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let mut running = command.spawn().unwrap();
+        let mut log = BufReader::new(running.stderr.take().unwrap()).lines();
+        let mut last = String::new();
+        while !last.contains("The hub is running") {
+            last = log.next_line().await.unwrap().unwrap_or_else(|| panic!("the hub did not start: {last}"));
+        }
+        // It has to be able to say more.
+        tokio::spawn(async move { while let Ok(Some(_)) = log.next_line().await {} });
+        running
+    }
+
+    async fn start() -> (Self, HubLink) {
+        let data = tempfile::tempdir().unwrap();
+        let mut running = Self::run(data.path(), "127.0.0.1:0".parse().unwrap()).await;
+        let mut says = BufReader::new(running.stdout.take().unwrap()).lines();
+        let link: HubLink = loop {
+            if let Ok(link) = says.next_line().await.unwrap().unwrap().parse() {
+                break link;
+            }
+        };
+        let listen = link.addresses[0].parse().unwrap();
+        (Self { data, listen, running }, link)
+    }
+
+    /// Nobody hears a goodbye.
+    async fn goes_off(&mut self) {
+        self.running.kill().await.unwrap();
+    }
+
+    async fn is_back(&mut self) {
+        self.running = Self::run(self.data.path(), self.listen).await;
+    }
+
+    async fn stop(mut self) {
+        assert!(Self::command(self.data.path()).arg("stop").status().await.unwrap().success());
+        self.running.wait().await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_rings_again_in_a_home_whose_hub_went_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let (hub, (mut other, link)) = tokio::join!(TestHub::start(), Program::start());
+    let (emil, anna, kari) = two_homes(&hub, &link).await;
+    let (emil, anna, kari) = who_know_each_other([&emil, &anna, &kari], folder.path()).await;
+    let (at_emil, at_kari) = (Phone::of(&emil), Phone::of(&kari));
+    // Each home keeps one of the chats.
+    for (starts, with) in [(&emil, &kari), (&kari, &emil)] {
+        let kind = if starts.address == emil.address { ChatKind::Direct } else { ChatKind::Group };
+        let chat = starts.chats.start(kind, "Talk", "", &[with.address], false).unwrap();
+        starts.chats.say(chat, "Can I call?").unwrap();
+        all_in(&[&emil, &kari], chat).await;
+        at_emil.caller.call(chat, true);
+        at_kari.rings().await;
+        other.goes_off().await;
+        at_kari.is_quiet().await;
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        other.is_back().await;
+        let start = Instant::now();
+        let ring = at_kari.rings().await;
+        println!("Rings again {:?} after the hub is back", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let calls = at_emil.caller.calls().borrow().clone();
+        assert!(matches!(calls[..], [CallView { stage: Stage::Calling, .. }]), "{calls:?}");
+        at_kari.caller.answer(ring.id, true);
+        tokio::join!(at_emil.hears(1), at_kari.hears(1));
+        println!("Both hear each other {:?} after the hub is back", start.elapsed());
+        at_kari.caller.hang_up(ring.id);
+        tokio::join!(at_emil.is_quiet(), at_kari.is_quiet());
+    }
+    drop((at_emil, at_kari, emil, anna, kari));
+    tokio::join!(async { hub.running.stop().await.unwrap() }, other.stop());
 }

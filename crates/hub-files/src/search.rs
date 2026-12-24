@@ -39,6 +39,32 @@ pub struct Only {
 /// Of so many that fit in the same way, the newest ones, the best are chosen.
 const SORTED: i64 = 5000;
 
+/// How much a picture counts for the search for everything if it surely shows what somebody asks for. A question such as
+/// "is the dog vaccinated" has something in it that many photos show, and its answer must come before them. With 0.6 it
+/// does for nearly as many questions of `hub-eval/lookups` as without any photos.
+const PICTURE: f32 = 0.6;
+/// And if it is of the right people or from the right place, too.
+const PICTURE_OF: f32 = 0.9;
+/// More of them would hide everything else.
+const MOST_SHOWN: usize = 50;
+
+/// What somebody looks for.
+struct Wanted {
+    /// Everyone that each name in it can stand for.
+    people: Vec<Vec<Uuid>>,
+    /// As they are written on photos.
+    places: Vec<String>,
+    /// The rest, which photos can show.
+    shows: String,
+}
+
+impl Wanted {
+    /// Whether it names nobody and no place.
+    fn is_plain(&self) -> bool {
+        self.people.is_empty() && self.places.is_empty()
+    }
+}
+
 /// The model that looks at pictures. It is only downloaded once there is a picture.
 pub(crate) struct Eyes {
     /// `None` if the hub should not look at pictures.
@@ -179,27 +205,8 @@ impl Files {
             };
             return Ok(Found { files: self.found(viewer, &audiences, newest).await?, unseen: 0 });
         }
-        // Only the names this person can see anyway.
-        let names: Vec<(Uuid, String)> = sqlx::query_as(
-            "select distinct t.person, t.name from tags t join items i on i.id = t.item
-             where i.audience = any($1) and i.trashed_at is null",
-        )
-        .bind(&audiences)
-        .fetch_all(&self.0.pool)
-        .await?;
-        let (people, rest) = people(&words, &names);
-        let (places, rest) = self.places_in(&audiences, &rest).await?;
-
-        let meaning = async {
-            Ok::<_, FilesError>(match self.0.eyes.vision.get() {
-                Some(vision) if !rest.is_empty() => {
-                    let text =
-                        if people.is_empty() && places.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
-                    Some(vision.text(&text).await?)
-                }
-                _ => None,
-            })
-        };
+        let wanted = self.wanted(&audiences, text, &words).await?;
+        let meaning = self.meaning(&wanted);
 
         let mut written: (Vec<i64>, Vec<Vec<u8>>) = Default::default();
         for (n, word) in (1..).zip(&words) {
@@ -256,7 +263,7 @@ impl Files {
         let mut known: HashSet<Uuid> = found.iter().map(|(id, ..)| *id).collect();
 
         // Without people, what a picture shows is the only reason left, so it has to be a good one.
-        let is_plain = people.is_empty() && places.is_empty();
+        let is_plain = wanted.is_plain();
         let least = if is_plain { self.0.eyes.kind.relevant } else { f32::MIN };
         let similar: HashMap<[u8; 32], f32> = match &meaning {
             Some(meaning) => self.similar(&audiences, meaning, least).await?,
@@ -277,26 +284,8 @@ impl Files {
             .fetch_all(&self.0.pool)
             .await?
         } else {
-            let (persons, groups): (Vec<Uuid>, Vec<i32>) =
-                people.iter().enumerate().flat_map(|(n, same)| same.iter().map(move |id| (*id, n as i32))).unzip();
-            sqlx::query_as(
-                "select i.id, i.blob, false
-                 from items i
-                 where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
-                   and ($4 = 0 or i.id in (
-                       select t.item from tags t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
-                       group by t.item having count(distinct g.n) = $4))
-                   and ($6::text[] = '{}' or i.location = any($6))
-                 order by i.taken_at desc limit $5",
-            )
-            .bind(&audiences)
-            .bind(persons)
-            .bind(groups)
-            .bind(people.len() as i64)
-            .bind(SORTED)
-            .bind(places)
-            .fetch_all(&self.0.pool)
-            .await?
+            let those = self.with_people(&audiences, &wanted, None, SORTED).await?;
+            those.into_iter().map(|(id, blob)| (id, blob, false)).collect()
         };
         found.extend(more.into_iter().filter(|(id, ..)| known.insert(*id)));
         if !only.is_everything() {
@@ -333,6 +322,90 @@ impl Files {
             _ => 0,
         };
         Ok(Found { files, unseen: unseen as u64 })
+    }
+
+    /// What a text is about, as far as names in it can say. `words` are the words in it.
+    async fn wanted(&self, audiences: &[Uuid], text: &str, words: &[String]) -> Result<Wanted> {
+        // Only the names these people can see anyway.
+        let names: Vec<(Uuid, String)> = sqlx::query_as(
+            "select distinct t.person, t.name from tags t join items i on i.id = t.item
+             where i.audience = any($1) and i.trashed_at is null",
+        )
+        .bind(audiences)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let (people, rest) = people(words, &names);
+        let (places, rest) = self.places_in(audiences, &rest).await?;
+        let shows = if people.is_empty() && places.is_empty() { text.trim().to_owned() } else { rest.join(" ") };
+        Ok(Wanted { people, places, shows })
+    }
+
+    /// What pictures have to show, if there is anything and a model that knows.
+    async fn meaning(&self, wanted: &Wanted) -> Result<Option<Vector>> {
+        Ok(match self.0.eyes.vision.get() {
+            Some(vision) if !wanted.shows.is_empty() => Some(vision.text(&wanted.shows).await?),
+            _ => None,
+        })
+    }
+
+    /// The items, or those of them with these blobs, that have all people in them and were made at one of the places. The
+    /// newest first.
+    async fn with_people(
+        &self,
+        audiences: &[Uuid],
+        wanted: &Wanted,
+        blobs: Option<Vec<Vec<u8>>>,
+        most: i64,
+    ) -> Result<Vec<(Uuid, Option<Vec<u8>>)>> {
+        let people = wanted.people.iter().enumerate();
+        let (persons, groups): (Vec<Uuid>, Vec<i32>) =
+            people.flat_map(|(n, same)| same.iter().map(move |id| (*id, n as i32))).unzip();
+        let items = sqlx::query_as(
+            "select i.id, i.blob
+             from items i
+             where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
+               and ($4 = 0 or i.id in (
+                   select t.item from tags t join unnest($2::uuid[], $3::integer[]) g (person, n) on g.person = t.person
+                   group by t.item having count(distinct g.n) = $4))
+               and ($6::text[] = '{}' or i.location = any($6))
+               and ($7::bytea[] is null or i.blob = any($7))
+             order by i.taken_at desc limit $5",
+        )
+        .bind(audiences)
+        .bind(persons)
+        .bind(groups)
+        .bind(wanted.people.len() as i64)
+        .bind(most)
+        .bind(&wanted.places)
+        .bind(blobs);
+        Ok(items.fetch_all(&self.0.pool).await?)
+    }
+
+    /// The pictures that show what a text says, the best first, and how well each fits from 0 to 1. If it names people or
+    /// places, they have to be of those.
+    pub(crate) async fn shown(&self, audience: Uuid, text: &str) -> Result<Vec<(Uuid, f32)>> {
+        let (audiences, words) = ([audience], words(text));
+        // Nobody has looked at any picture yet.
+        if words.is_empty() || self.0.eyes.vision.get().is_none() {
+            return Ok(Vec::new());
+        }
+        let wanted = self.wanted(&audiences, text, &words).await?;
+        let Some(meaning) = self.meaning(&wanted).await? else { return Ok(Vec::new()) };
+        let similar = self.similar(&audiences, &meaning, self.0.eyes.kind.relevant).await?;
+        let blobs = similar.keys().map(|source| source.to_vec()).collect();
+        let most = if wanted.is_plain() { PICTURE } else { PICTURE_OF };
+        let mut shown: HashMap<Vec<u8>, (Uuid, f32)> = HashMap::new();
+        for (id, blob) in self.with_people(&audiences, &wanted, Some(blobs), SORTED).await? {
+            let Some(blob) = blob else { continue };
+            if let Some(similarity) = similar.get(blob.as_slice()) {
+                // The same picture twice says nothing more. The oldest is the original.
+                shown.insert(blob, (id, most * self.0.eyes.kind.sure(*similarity)));
+            }
+        }
+        let mut shown: Vec<(Uuid, f32)> = shown.into_values().collect();
+        shown.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        shown.truncate(MOST_SHOWN);
+        Ok(shown)
     }
 
     /// Those of some items, or of all, that are like this. The newest first.

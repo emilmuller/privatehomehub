@@ -20,6 +20,9 @@ pub fn explain(error: &Error) -> SharedString {
         Error::WrongCode { left: 1 } => "That is not your code. You have one more try.",
         Error::WrongCode { left } => return format!("That is not your code. You have {left} more tries.").into(),
         Error::Disk(_) => "A file on this device could not be read or saved. Check that there is room for it.",
+        Error::NewVersion(_) => {
+            "The new version of the app was not what it should be, so this one stays. Your hub tries again later."
+        }
         Error::Protocol => "The hub and this app don't understand each other. Update both and try again.",
         Error::Refused(problem) => match problem.code {
             ProblemCode::WrongPassword => "That username and password don't match. Try again.",

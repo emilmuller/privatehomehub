@@ -26,6 +26,10 @@ fn main() -> hub_video::Result<()> {
                 Err(error) => println!("{name}: failed, {error}"),
             }
         }
+        match windows::check_paces(&gpu, coding) {
+            Ok(said) => println!("{coding:?} at 20, 30, 60 and 30 pictures a second: {said}"),
+            Err(error) => println!("{coding:?} in other paces: failed, {error}"),
+        }
     }
     Ok(())
 }
@@ -69,6 +73,28 @@ mod windows {
         Ok(())
     }
 
+    /// A line with room for 2 Mbit/s all the time, and pictures that become more fluid and less fluid again. The size of
+    /// each pace should be the same, and only the very first picture a whole one.
+    pub fn check_paces(gpu: &Gpu, coding: Coding) -> Result<String> {
+        let shape = Shape { width: 1280, height: 720, pace: 60 };
+        let bits = 2_000_000;
+        let mut compressor = Compressor::new(gpu, coding, shape, bits)?;
+        let (mut said, mut whole) = (String::new(), 0);
+        for (part, pace) in [20, 30, 60, 30].into_iter().enumerate() {
+            let mut sizes = [0; 2];
+            for n in (0..120).step_by(60 / pace as usize) {
+                let texture = gpu.take(&pretend::picture(shape.width, shape.height, n))?;
+                compressor.tune(pace, bits);
+                let at = Duration::from_secs(1) * (part as u32 * 120 + n) / 60;
+                let Some(compressed) = compressor.compress(&texture, at, part == 0 && n == 0)? else { continue };
+                whole += u32::from(compressed.back == 0);
+                sizes[n as usize / 60] += compressed.data.len() * 8;
+            }
+            said += &format!("{:.2} then {:.2} Mbit/s, ", sizes[0] as f64 / 1e6, sizes[1] as f64 / 1e6);
+        }
+        Ok(format!("{said}{whole} whole"))
+    }
+
     pub fn check(gpu: &Gpu, coding: Coding, shape: Shape, bits: u32, opens: bool) -> Result<String> {
         let mut compressor = Compressor::new(gpu, coding, shape, bits)?;
         let mut opener = opens.then(|| Opener::new(gpu, coding)).transpose()?;
@@ -83,7 +109,7 @@ mod windows {
             // Half way, somebody lost a picture and needs a whole one. Later the line gets worse.
             let whole = n == 0 || n == count / 2;
             if n == count * 3 / 4 {
-                compressor.set_bits(bits / 2);
+                compressor.tune(shape.pace, bits / 2);
             }
             let start = Instant::now();
             let compressed = compressor.compress(&texture, at, whole)?;

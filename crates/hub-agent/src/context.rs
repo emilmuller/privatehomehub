@@ -3,7 +3,7 @@
 //! Between two requests things are only ever added at the end. Providers recognise the beginning and charge a tenth
 //! for it, and some models only understand their own earlier thoughts if nothing before them changed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use hub_ai::{Message, Model, Part, Reply, Request, ToolDefinition};
 use hub_home::ASSISTANT_NAME;
@@ -21,7 +21,8 @@ use crate::{
     clock, initiative, knowledge,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
-    tidy, tools,
+    tidy,
+    tools::{self, OPEN_TOOLS},
 };
 
 /// How long providers remember the beginning of a conversation. Until then, leaving something out of it costs more than
@@ -54,7 +55,7 @@ Give people a screen for what they keep track of. It appears in the app next to 
 without you.
 Their documents, scans and photos are not in these databases. find_text finds what is written in them, and \
 read_document reads one. find_photos_and_files finds photos and files by what they show, who is in them, where and \
-when. You can also put them in order with arrange_photos and change_files.
+when, and there are tools to put them in order.
 What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
 When somebody wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
 how you build one.
@@ -206,7 +207,7 @@ const IMAGE_TOKENS: usize = 1600;
 
 /// The instructions and tools for this conversation.
 pub async fn setup(account: &Account, talk: &Talk) -> anyhow::Result<Body> {
-    let tools: Vec<ToolDefinition> = tools::offered(account, talk).map(|tool| tool.definition()).collect();
+    let tools = tools::definitions(account, talk);
     if talk.shown.kind == ConversationKind::Tidying {
         return Ok(Body::Setup { system: tidy::instructions(account).await?, tools });
     }
@@ -453,6 +454,12 @@ impl Seen {
         }
         let rest = summary.map_or(0, |at| at + 1);
         seen.messages.extend((rest..path.len()).filter_map(told));
+        // What was opened before the notes is simply there.
+        let opened: HashSet<String> = path.iter().flat_map(|entry| opens(&entry.body)).collect();
+        let is_seen: HashSet<&str> = hub_ai::opened(&seen.messages).collect();
+        for tool in &mut seen.tools {
+            tool.on_request &= !opened.contains(&tool.name) || is_seen.contains(tool.name.as_str());
+        }
         seen
     }
 
@@ -480,8 +487,9 @@ impl Seen {
                 known + self.messages[at + 1..].iter().map(message_tokens).sum::<usize>()
             }
             None => {
+                let known = self.request("size", "", false);
                 let tools: usize =
-                    self.tools.iter().map(|tool| tokens(&tool.description) + tokens(&tool.input.to_string())).sum();
+                    known.known_tools().map(|tool| tokens(&tool.description) + tokens(&tool.input.to_string())).sum();
                 tokens(&self.system) + tools + self.messages.iter().map(message_tokens).sum::<usize>()
             }
         }
@@ -517,8 +525,8 @@ fn without_details(message: Message) -> Message {
             }
             Message::Assistant(reply)
         }
-        Message::Tool { call_id, name, output, is_error } => {
-            Message::Tool { call_id, name, output: shortened(output), is_error }
+        Message::Tool { call_id, name, output, is_error, opens } => {
+            Message::Tool { call_id, name, output: shortened(output), is_error, opens }
         }
         other => other,
     }
@@ -578,6 +586,14 @@ pub fn message_tokens(message: &Message) -> usize {
     }
 }
 
+/// The tools that the AI can use since this step.
+fn opens(body: &Body) -> Vec<String> {
+    match body {
+        Body::Result { name, output, failed: false, .. } if name == OPEN_TOOLS => tools::opened_by(output),
+        _ => vec![],
+    }
+}
+
 fn message(body: &Body) -> Option<Message> {
     match body {
         Body::Setup { .. } | Body::Summary { .. } | Body::Pause { .. } => None,
@@ -600,9 +616,13 @@ fn message(body: &Body) -> Option<Message> {
         }
         Body::Notice { text, note } => Some(Message::user(format!("{note}\n[Message from the hub]\n{text}"))),
         Body::Ai { reply, .. } => Some(Message::Assistant(reply.clone())),
-        Body::Result { call, name, output, failed } => {
-            Some(Message::Tool { call_id: call.clone(), name: name.clone(), output: output.clone(), is_error: *failed })
-        }
+        Body::Result { call, name, output, failed } => Some(Message::Tool {
+            call_id: call.clone(),
+            name: name.clone(),
+            output: output.clone(),
+            is_error: *failed,
+            opens: opens(body),
+        }),
     }
 }
 

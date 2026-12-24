@@ -32,6 +32,7 @@ use crate::{
     search,
     sections::{self, places},
     share,
+    updates::{self, NewVersion},
 };
 
 /// Between the words and the edges.
@@ -90,6 +91,7 @@ impl Home {
             .filter_map(|section| Some((section.glance?(window, cx), section.glance_can_wait)))
             .collect();
         on_doing(cx);
+        updates::on_news(cx);
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<Badges>(|_, cx| cx.notify()).detach();
@@ -233,6 +235,11 @@ impl Home {
             return Some(card);
         }
         let mut lines: Vec<AnyElement> = Vec::new();
+        if let NewVersion::Here { news, .. } = cx.global::<NewVersion>() {
+            let small = news.first().cloned().unwrap_or_else(|| "Opens again just like this".into());
+            let use_it = |_: &ClickEvent, _: &mut Window, cx: &mut App| updates::use_it(cx);
+            lines.push(line("new-version", Icon::Sparkle, "Open the new version", small, use_it, cx));
+        }
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
         if nobody_said && cx.global::<Account>().me.role == Role::Owner {

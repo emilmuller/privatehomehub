@@ -57,6 +57,8 @@ pub struct Kind {
     heads: usize,
     /// How well a picture and a text must match at least. Lower values are mostly noise.
     pub relevant: f32,
+    /// Where half of the pictures show what the text says, and how fast that share grows from there.
+    half: (f32, f32),
     /// From here on, two pictures of the same moment show the same.
     pub same: f32,
     weights: Download,
@@ -75,6 +77,7 @@ pub const SIGLIP2_BASE: Kind = Kind {
     resolution: 256,
     heads: 12,
     relevant: 0.08,
+    half: (0.0883, 88.0),
     same: 0.90,
     weights: Download {
         name: "siglip2_b16_256.npz",
@@ -92,6 +95,7 @@ pub const SIGLIP2_LARGE: Kind = Kind {
     resolution: 256,
     heads: 16,
     relevant: 0.07,
+    half: (0.0805, 79.0),
     same: 0.90,
     weights: Download {
         name: "siglip2_so400m16_256.npz",
@@ -102,6 +106,13 @@ pub const SIGLIP2_LARGE: Kind = Kind {
 };
 
 impl Kind {
+    /// How likely it is that a picture shows what a text says when they are this similar, from 0 to 1. Measured with
+    /// 80 things on hundreds of photos of COCO.
+    pub fn sure(&self, similarity: f32) -> f32 {
+        let (half, slope) = self.half;
+        1.0 / (1.0 + (slope * (half - similarity)).exp())
+    }
+
     /// The best one that this computer runs without anybody noticing.
     pub fn for_this_computer() -> &'static Self {
         const ENOUGH_MEMORY: u64 = 24 << 30;
@@ -125,6 +136,8 @@ struct Inner {
     background: rayon::ThreadPool,
     images: Loaded<ImageTower>,
     texts: Loaded<TextTower>,
+    /// Whose text is being read.
+    turn: tokio::sync::Mutex<()>,
     /// What the last searches were for, because people open one again or go through its results.
     recent: Mutex<VecDeque<(String, Vector)>>,
 }
@@ -145,7 +158,15 @@ impl Vision {
             .build()
             .map_err(std::io::Error::other)?;
         let (images, texts) = (Loaded::default(), Loaded::default());
-        Ok(Self(Arc::new(Inner { kind, folder: folder.into(), background, images, texts, recent: Mutex::default() })))
+        Ok(Self(Arc::new(Inner {
+            kind,
+            folder: folder.into(),
+            background,
+            images,
+            texts,
+            turn: Default::default(),
+            recent: Mutex::default(),
+        })))
     }
 
     pub fn kind(&self) -> &'static Kind {
@@ -173,6 +194,8 @@ impl Vision {
     /// What a text describes.
     pub async fn text(&self, text: &str) -> Result<Vector> {
         let (this, text) = (self.0.clone(), text.to_lowercase());
+        // Somebody who looks in several places at once asks the same several times. The first one does the work.
+        let _turn = self.0.turn.lock().await;
         let recent = || self.0.recent.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, vector)) = recent().iter().find(|(known, _)| *known == text) {
             return Ok(vector.clone());

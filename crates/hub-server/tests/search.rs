@@ -2,15 +2,16 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{io::Cursor, path::Path, time::Duration};
 
 use common::{TestHub, family};
+use data_encoding::BASE64;
 use hub_client::{
-    Session,
+    Session, Topic,
     protocol::{
-        RestorePointReason,
+        ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, RestorePointReason, Space,
         calendar::*,
-        search::{Find, Finds},
+        search::{Find, Finds, Found},
     },
 };
 use hub_home::PrivateHome;
@@ -67,6 +68,35 @@ async fn soon(session: &Session, text: &str, expected: &[&str]) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("{text:?} finds {last:?} instead of {expected:?}");
+}
+
+/// Like [`soon`], in any order.
+async fn soon_all(session: &Session, text: &str, expected: &[&str]) -> Vec<Found> {
+    let mut finds = Vec::new();
+    for _ in 0..100 {
+        finds = find(session, text).await.finds;
+        finds.sort_by(|a, b| a.title.cmp(&b.title));
+        if finds.iter().map(|found| &found.title).eq(expected) {
+            return finds;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{text:?} finds {finds:#?} instead of {expected:?}");
+}
+
+fn jpeg(seed: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(160, 120, |x, y| {
+        image::Rgb([(x * seed) as u8, (y * 7 % 256) as u8, (x * y / 50) as u8])
+    });
+    let mut jpeg = Cursor::new(Vec::new());
+    picture.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    jpeg.into_inner()
+}
+
+async fn upload(session: &Session, folder: &Path, name: &str, content: &[u8], parent: Option<Uuid>) -> File {
+    let path = folder.join(name);
+    std::fs::write(&path, content).unwrap();
+    session.upload(&path, Space::Private, parent, |_| ()).await.unwrap()
 }
 
 async fn private_home(hub: &TestHub, session: &Session) -> PrivateHome {
@@ -218,5 +248,91 @@ async fn the_index_can_be_lost_and_is_made_again() {
         .await;
     soon(&anna, "shirt", &["Training"]).await;
     assert!(!hub.folder.path().join(nobody).exists(), "the shelf of an account that is gone is still there");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_and_what_is_in_them_are_found_too() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let picture = BASE64.encode(&jpeg(3));
+    let manual = format!(
+        "<h1>Heating</h1><p>Turn the radiator down in summer.</p>
+         <img src='data:image/jpeg;base64,{picture}'><p>Figure 1: The pipes of the boiler</p>"
+    );
+    let folder = NewFolder { space: Space::Private, parent: None, name: "Basement".into(), keep_out_of_photos: false };
+    let folder = anna.create_folder(&folder).await.unwrap();
+    let manual = upload(&anna, device.path(), "Manual.html", manual.as_bytes(), Some(folder.id)).await;
+
+    soon(&anna, "radiator", &["Manual.html"]).await;
+    let found = find(&anna, "radiator").await.finds.remove(0);
+    assert_eq!((found.source.as_str(), found.kind.as_str(), found.id), ("files", "file", manual.id));
+    assert_eq!((found.within.as_str(), found.private), ("Basement", true));
+    assert!(found.text.contains("Turn the radiator down"), "{:?}", found.text);
+    // The picture is a thing of its own, and so is what it belongs to.
+    let caption = "Figure 1: The pipes of the boiler";
+    let finds = soon_all(&anna, "boiler pipes", &[caption, "Manual.html"]).await;
+    assert_eq!((finds[0].kind.as_str(), finds[0].within.as_str()), ("picture", "Manual.html, Heating"));
+    assert_eq!(find(&anna, "boiler pipes").await.finds[0].title, caption);
+    assert_eq!(find(&emil, "boiler").await, Finds::default());
+
+    // It all moves with its folder, and is called after it.
+    let to = |space| ChangeFile { move_to: Some(Destination { space, parent: None }), ..Default::default() };
+    anna.change_file(folder.id, &to(Space::Household)).await.unwrap();
+    soon_all(&emil, "boiler", &[caption, "Manual.html"]).await;
+    assert!(find(&anna, "boiler").await.finds.iter().all(|found| !found.private));
+    let rename = ChangeFile { name: Some("Cellar".into()), ..Default::default() };
+    anna.change_file(folder.id, &rename).await.unwrap();
+    soon_all(&emil, "cellar", &["Cellar", "Manual.html"]).await;
+    assert_eq!(find(&emil, "basement").await, Finds::default());
+    anna.change_file(folder.id, &to(Space::Private)).await.unwrap();
+    assert_eq!(find(&emil, "boiler").await, Finds::default());
+    soon_all(&anna, "boiler", &[caption, "Manual.html"]).await;
+    anna.move_to_trash(folder.id).await.unwrap();
+    assert_eq!(find(&anna, "boiler").await, Finds::default());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn photos_are_found_by_what_people_say_about_them() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let photo = upload(&anna, device.path(), "IMG_4211.jpg", &jpeg(5), None).await;
+    let album = |name: &str, space| NewAlbum { name: name.into(), space };
+    let hers = anna.create_album(&album("Presents", Space::Private)).await.unwrap();
+    anna.add_to_album(hers.id, photo.id).await.unwrap();
+    let finds = soon_all(&anna, "presents", &["Photo", "Presents"]).await;
+    assert_eq!((finds[0].within.as_str(), finds[1].kind.as_str()), ("Presents", "album"));
+
+    // What an album is called that only she can see is nobody else's business.
+    let share = Destination { space: Space::Household, parent: None };
+    anna.change_file(photo.id, &ChangeFile { move_to: Some(share), ..Default::default() }).await.unwrap();
+    soon(&anna, "presents", &["Presents"]).await;
+    assert_eq!(find(&emil, "presents").await, Finds::default());
+
+    emil.add_comment(Topic::File(photo.id), "What a splendid sunset").await.unwrap();
+    // The name is only what the camera calls it.
+    soon(&anna, "sunset", &["Photo"]).await;
+    let found = find(&anna, "sunset").await.finds.remove(0);
+    assert_eq!((found.kind.as_str(), found.part.as_deref()), ("photo", Some("Emil Müller")));
+    assert_eq!(find(&anna, "4211").await, Finds::default());
+
+    let person = anna.me().await.unwrap().person;
+    let tag = NewTag { person: person.id, home: None, name: String::new(), face: None };
+    let tag = emil.add_tag(photo.id, &tag).await.unwrap();
+    soon_all(&emil, "anna", &["Anna", "Photo"]).await;
+    emil.remove_tag(photo.id, tag.id).await.unwrap();
+    soon(&emil, "anna", &["Anna"]).await;
+
+    let ours = emil.create_album(&album("Lofoten", Space::Household)).await.unwrap();
+    emil.add_to_album(ours.id, photo.id).await.unwrap();
+    let finds = soon_all(&emil, "lofoten", &["Lofoten", "Photo"]).await;
+    assert_eq!((finds[0].kind.as_str(), finds[1].within.as_str()), ("album", "Lofoten"));
+    emil.rename_album(ours.id, "Vega").await.unwrap();
+    soon_all(&anna, "vega", &["Photo", "Vega"]).await;
+    emil.delete_album(ours.id).await.unwrap();
+    assert_eq!(find(&anna, "vega").await, Finds::default());
     hub.running.stop().await.unwrap();
 }

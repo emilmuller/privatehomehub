@@ -7,7 +7,7 @@ use hub_live::{Live, Rows, To};
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{Result, restore::Gate};
 
 /// Says which tables changed, and the other one which rows.
 const TABLES: &str = "hub";
@@ -148,11 +148,13 @@ pub(crate) async fn send_mark(connection: &mut PgConnection, mark: Uuid) -> sqlx
 }
 
 /// Passes on what the tables say, for as long as somebody uses the database.
-pub(crate) async fn listen(pool: PgPool, live: Live, to: To) {
-    // While a restore point is made or brought back, nobody can connect for a moment.
+pub(crate) async fn listen(pool: PgPool, live: Live, to: To, in_use: Gate) {
     const PATIENCE: Duration = Duration::from_millis(200);
     let mut has_missed = false;
     loop {
+        // Whoever makes or brings back a restore point disconnects this first. Nobody is told to look again before that
+        // is over, because until then there is nothing to see.
+        let using = in_use.clone().read_owned().await;
         match connect(&pool).await {
             Ok(mut listener) => {
                 // The connection was lost and is back. What happened in between nobody knows.
@@ -164,11 +166,13 @@ pub(crate) async fn listen(pool: PgPool, live: Live, to: To) {
                     live.tell_everything(to);
                     live.tell_rows(Rows { of: to, ids: None });
                 }
+                drop(using);
                 pass_on(&mut listener, &live, to).await;
                 has_missed = true;
             }
             Err(sqlx::Error::PoolClosed) => return,
             Err(error) => {
+                drop(using);
                 tracing::debug!("Not listening to a database yet: {error}");
                 tokio::time::sleep(PATIENCE).await;
             }

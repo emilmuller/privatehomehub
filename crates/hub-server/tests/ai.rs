@@ -974,6 +974,41 @@ async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
 }
 
 #[tokio::test]
+async fn it_opens_the_tools_it_needs() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("tick off") => call("open_tools", json!({ "groups": ["screens", "files"] })),
+        last if last.contains("open_everything") => call("open_tools", json!({ "groups": ["everything"] })),
+        last if last.contains("There is no group") => say("No such thing."),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    let known = |at: usize| -> Vec<String> {
+        let seen = model.seen.lock().unwrap();
+        // Titles and other small jobs have none.
+        let seen: Vec<_> = seen.iter().filter_map(|seen| seen["tools"].as_array()).collect();
+        seen[at].iter().map(|tool| tool["function"]["name"].as_str().unwrap().to_owned()).collect()
+    };
+    ai.say(id, "I want a list to tick off").await.unwrap();
+    until_idle(&ai, id).await;
+    let (before, after) = (known(0), known(1));
+    let has = |tools: &[String], name: &str| tools.iter().any(|tool| tool == name);
+    assert!(has(&before, "query") && !has(&before, "save_screen") && !has(&before, "use_hub"), "{before:?}");
+    assert!(has(&after, "save_screen") && has(&after, "find_photos_and_files") && !has(&after, "use_hub"), "{after:?}");
+
+    // They stay, and what does not exist is said.
+    ai.say(id, "open_everything").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(known(2), after);
+    let details = ai.conversation(id).await.unwrap();
+    assert_eq!(answers(&details).last().unwrap(), "No such thing.");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;

@@ -22,8 +22,8 @@ const AT_ONCE: u32 = 8;
 pub struct SearchInput {
     /// What you look for, as somebody would say or write it, such as: warranty of the dishwasher.
     query: String,
-    /// Only these kinds, such as event, person, conversation, memo, page, or any other kind or table. Usually left
-    /// out.
+    /// Only these kinds, such as event, person, conversation, memo, page, file, photo, or any other kind or table.
+    /// Usually left out.
     #[serde(default)]
     kinds: Vec<String>,
     /// Only what is from this day or later, such as 2026-12-24.
@@ -45,10 +45,11 @@ impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
     const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in both databases, \
-        the pages of the wiki, what was kept from talks, what was said in earlier conversations, and your skills. The \
-        best comes first, each with the passage that fits and its id. If nothing fits, nothing comes back, so try other words before you say that \
-        there is nothing. An empty query with kinds or days shows the newest. read_conversation and read_page \
-        show the whole of it, and query the data.";
+        the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, files with \
+        what is written in them, photos with who is in them and what they show, and pictures in documents. The best \
+        comes first, each with the passage that fits and its id. If nothing fits, nothing comes back, so try other words \
+        before you say that there is nothing. An empty query with kinds or days shows the newest. read_conversation, \
+        read_page and read_document show the whole of it, and query the data.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {

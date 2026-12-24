@@ -131,7 +131,8 @@ pub async fn instructions(account: &Account) -> anyhow::Result<String> {
         ),
         WorksFor::Home => (
             "the wiki of a family".into(),
-            "Everybody at home reads it, children too. Write about each of them in a way that they like to read.".into(),
+            "Everybody at home reads it, children too. Write about each of them in a way that they like to read."
+                .into(),
             "Only the page “Our home” is always in mind. Keep on it who lives here and what matters in most \
              conversations, in less than 2000 characters. Everything else is looked up when it is needed."
                 .into(),

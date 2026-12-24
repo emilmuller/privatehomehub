@@ -163,6 +163,7 @@ pub fn tool() -> ToolDefinition {
     ToolDefinition {
         name: TOOL.into(),
         description: "Writes down what a letter says and what the family has to remember because of it.".into(),
+        on_request: false,
         input: settings.into_generator().into_root_schema_for::<Form>().to_value(),
     }
 }

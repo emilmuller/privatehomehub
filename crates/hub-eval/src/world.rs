@@ -92,6 +92,8 @@ impl World {
             no_photo_search: true,
             no_photo_reading: false,
             allow_local_web: true,
+            updates_from: None,
+            kept: false,
             weather_service: None,
             sign_in_service: None,
             mail_service: None,

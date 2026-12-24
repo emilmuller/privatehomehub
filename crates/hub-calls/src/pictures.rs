@@ -202,10 +202,10 @@ impl Filming {
             Source::Camera(id) => Self::Camera(Box::new(Camera::open(gpu, id.as_deref(), CAMERA)?)),
             Source::Screen(id) => Self::Screen(Screen::open(gpu, id)?),
             Source::Pretend => {
-                // Two seconds that go around, made before they are needed.
+                // They go around, and are made before they are needed.
                 let make = |n| gpu.take(&pretend::picture(1280, 720, n));
                 Self::Pretend {
-                    pictures: (0..120).map(make).collect::<Result<_, _>>()?,
+                    pictures: (0..pretend::ROUND).map(make).collect::<Result<_, _>>()?,
                     shown: 0,
                     started: Instant::now(),
                 }
@@ -367,13 +367,15 @@ impl Making {
         };
         let all = Shape { width: picture.width, height: picture.height, pace: fastest.min(most) };
         let shape = self.sizing.choose(Instant::now(), all.within(highest), slowest, coding, bits);
-        if self.compressor.as_ref().is_none_or(|now| now.shape != shape) {
-            self.compressor = Some(Compressor::new(gpu, coding, shape, bits)?);
+        // Another size takes a new one, but not another pace.
+        let made = Shape { pace: all.pace, ..shape };
+        if self.compressor.as_ref().is_none_or(|now| now.shape != made) {
+            self.compressor = Some(Compressor::new(gpu, coding, made, bits)?);
         }
         let Some(compressor) = &mut self.compressor else { return Ok(()) };
-        compressor.set_bits(bits);
+        compressor.tune(shape.pace, bits);
         // A little early is fine, or every second picture of a camera with the same pace would be left out.
-        self.next = at + Duration::from_secs(1) / compressor.shape.pace * 3 / 4;
+        self.next = at + Duration::from_secs(1) / shape.pace * 3 / 4;
         let whole = wish.whole.swap(false, Relaxed);
         let compressed = match compressor.compress(picture, at, whole) {
             Ok(Some(compressed)) => compressed,
@@ -386,6 +388,11 @@ impl Making {
             }
         };
         let Compressed { at, back, mut data } = compressed;
+        if back == 0 {
+            // Each of them is a little less sharp than its neighbors, so there should be hardly any.
+            let why = if whole { "somebody needs it" } else { "it wanted to" };
+            tracing::debug!("{:?} in {}p{} begins anew, because {why}", self.kind, shape.height, shape.pace);
+        }
         data.push(code(coding));
         out(Picture { at, back, data });
         Ok(())
