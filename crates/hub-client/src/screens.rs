@@ -1,4 +1,4 @@
-use hub_protocol::screens::{Glances, Look, Screen, Touch};
+use hub_protocol::screens::{Dock, Glances, Look, Screen, Touch};
 use reqwest::Method;
 use uuid::Uuid;
 
@@ -21,6 +21,15 @@ impl Session {
     pub async fn glances(&self) -> Result<Glances, Error> {
         let here = [("time_zone", time_zone())];
         read(self.send(Method::GET, "/screens/glances", |request| request.query(&here)).await?).await
+    }
+
+    /// What this person pinned to their Home.
+    pub async fn dock(&self) -> Result<Dock, Error> {
+        self.get("/dock").await
+    }
+
+    pub async fn keep_dock(&self, dock: &Dock) -> Result<(), Error> {
+        self.send(Method::PUT, "/dock", |request| request.json(dock)).await.map(drop)
     }
 
     /// Takes it out of the apps. What it showed stays.

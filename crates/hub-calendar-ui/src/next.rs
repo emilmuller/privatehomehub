@@ -6,7 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Task, Window, div, px};
 use hub_app::{Account, Loaded, go_to, on_change, online};
 use hub_client::protocol::{Person, calendar::*};
-use hub_ui::{ActiveStyle, Avatar, Picture, StyledText, Tile, front, glance, plate, region, two_lines};
+use hub_ui::{
+    ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, front, glance, plate, region, two_lines, words_below,
+};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 
 use crate::{CALENDAR, TOPICS, layout, open_event, tint::Tint, words};
@@ -111,12 +113,31 @@ impl Next {
 
 pub(crate) struct Found {
     pub occurrence: Occurrence,
+    /// What to call it, see [`Self::covered`].
+    pub title: String,
     pub color: String,
     pub icon: Option<String>,
     pub people: Vec<Person>,
+    /// Whether only the one who is signed in can see it.
+    pub is_private: bool,
 }
 
-/// What is on now or comes next, and what comes after that.
+impl Found {
+    /// The same where anybody in the room can read along: when a private one is, but not what.
+    pub fn covered(self) -> Self {
+        if !self.is_private {
+            return self;
+        }
+        Self { title: covered_title(&self.occurrence).into(), icon: None, people: vec![], ..self }
+    }
+}
+
+/// What a private one is called where anybody can read it.
+pub(crate) fn covered_title(occurrence: &Occurrence) -> &'static str {
+    if matches!(occurrence.look, Look::Task { .. }) { "Private task" } else { "Private event" }
+}
+
+/// What is on now or comes next, and what comes after that, for Home.
 fn find(known: &Known, now: Timestamp) -> Vec<Found> {
     let mut found = Vec::new();
     if let Some(first) = next(&known.occurrences, now) {
@@ -127,7 +148,7 @@ fn find(known: &Known, now: Timestamp) -> Vec<Found> {
         });
         found.extend(second);
     }
-    found.into_iter().map(|occurrence| details(known, occurrence.clone())).collect()
+    found.into_iter().map(|occurrence| details(known, occurrence.clone()).covered()).collect()
 }
 
 pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
@@ -136,13 +157,15 @@ pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
     let icon = occurrence.icon.clone().or_else(|| calendar?.details.icon.clone());
     let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
     let people = occurrence.people.iter().filter_map(person).collect();
-    Found { color: color.unwrap_or_default(), icon, people, occurrence }
+    let is_private = calendar.is_some_and(|calendar| calendar.audience == Audience::OnlyMe);
+    Found { title: occurrence.title.clone(), color: color.unwrap_or_default(), icon, people, is_private, occurrence }
 }
 
 /// One thing that is on. A click opens it.
 pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime, cx: &App) -> Tile {
     let style = cx.style();
-    let Found { occurrence, color, icon, people } = found;
+    let is_covered = found.title != found.occurrence.title;
+    let Found { occurrence, title, color, icon, people, .. } = found;
     let it = occurrence.clone();
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open_event(it.clone(), window, cx);
     let when = words::capital(&when(&occurrence, now.timestamp(), now.time_zone()));
@@ -150,6 +173,7 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
     let faces: Vec<_> = people.iter().take(4).map(face).collect();
     let sign = match icon {
         Some(icon) => Picture::new(&icon).size(px(20.)).into_any_element(),
+        None if is_covered => Icon::Named("lock").size(px(18.)).into_any_element(),
         // Without a picture of its own it is a leaf of the calendar.
         None => {
             let day = now.time_zone().to_datetime(occurrence.starts_at).day();
@@ -157,8 +181,13 @@ pub(crate) fn line(index: usize, strong: bool, found: Found, now: &ZonedDateTime
         }
     };
     let sign = plate(sign, Tint::of(&color, &style).solid.opacity(0.42));
-    Tile::new(("next", index), format!("{}. {when}", occurrence.title), go).child(
-        two_lines(sign, occurrence.title.clone(), when, strong, cx)
+    Tile::new(("next", index), format!("{title}. {when}"), go).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(sign)
+            .child(words_below(title, when, strong, cx))
             .child(div().flex().flex_none().gap(px(3.)).children(faces)),
     )
 }

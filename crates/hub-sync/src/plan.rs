@@ -71,6 +71,7 @@ pub enum Step {
     TakeTag {
         node: Node,
         at: String,
+        key: u64,
     },
     /// Gives something its own name again that made room for something else.
     GiveBack {
@@ -80,6 +81,7 @@ pub enum Step {
     },
     MoveHere {
         node: Node,
+        key: u64,
         from: String,
         to: String,
         spot: Spot,
@@ -104,10 +106,12 @@ pub enum Step {
     Renew {
         id: Uuid,
         at: String,
+        key: u64,
     },
     RemoveFile {
         node: Node,
         at: String,
+        key: u64,
     },
     /// Something that looks like a file of the hub, which knows nothing about it.
     RemoveShell {
@@ -117,6 +121,7 @@ pub enum Step {
     RemoveFolder {
         node: Node,
         at: String,
+        key: u64,
     },
     Trash {
         id: Uuid,
@@ -277,16 +282,16 @@ impl<'a> Seer<'a> {
             .filter(|(node, here)| here.entry.is_dir && seer.is_gone(**node) && seer.is_remains(here))
             .map(|(node, _)| *node)
             .collect();
-        let taken = seer
-            .strangers
-            .iter()
-            .chain(seer.remains.iter().map(|node| &seer.known[node]))
-            .filter_map(|here| Some((here.parent?, here.entry.name.to_lowercase())))
-            .collect::<HashSet<_>>();
+        let name = |here: &Here| Some((here.parent?, here.entry.name.to_lowercase()));
+        let known = seer.known.iter().filter_map(|(node, here)| Some((name(here)?, Some(*node))));
+        let there: HashMap<_, _> =
+            seer.strangers.iter().filter_map(|here| Some((name(here)?, None))).chain(known).collect();
+        let remains = seer.remains.iter().map(|node| &seer.known[node]);
+        let taken: HashSet<_> = seer.strangers.iter().chain(remains).filter_map(name).collect();
         let known = &seer.known;
         let spots: HashMap<Node, Spot> = known.iter().filter_map(|(node, here)| Some((*node, here.spot()?))).collect();
         let now = |node: Node| placed.get(&node).map(|placed| &placed.spot).or_else(|| spots.get(&node));
-        seer.layout = Layout::new(&seer.shown, now, &taken);
+        seer.layout = Layout::new(&seer.shown, now, &there, &taken);
         seer.pair();
         seer
     }
@@ -579,7 +584,7 @@ impl<'a> Seer<'a> {
             }
             let survives = if here.entry.is_dir { with_new.contains(here.path.as_str()) } else { here.entry.changed };
             if survives {
-                plan.steps.push(Step::TakeTag { node: *node, at: here.path.clone() });
+                plan.steps.push(Step::TakeTag { node: *node, at: here.path.clone(), key: here.entry.key });
             }
         }
     }
@@ -696,7 +701,8 @@ impl<'a> Seer<'a> {
                 blocked.push((*node, here));
                 continue;
             }
-            let step = Step::MoveHere { node: *node, from: here.path.clone(), to, spot: want.clone() };
+            let (key, from) = (here.entry.key, here.path.clone());
+            let step = Step::MoveHere { node: *node, key, from, to, spot: want.clone() };
             let is_free = self.is_free(&join(&folder, &want.name), Some(here.entry.key));
             if !is_free {
                 plan.waits = true;
@@ -722,8 +728,8 @@ impl<'a> Seer<'a> {
                 name.truncate(name.floor_char_boundary(255));
                 let to = join(parent(&here.path), &name);
                 if let Some(parent) = here.parent {
-                    let spot = Spot { parent, name };
-                    plan.steps.push(Step::MoveHere { node, from: here.path.clone(), to, spot });
+                    let (key, spot) = (here.entry.key, Spot { parent, name });
+                    plan.steps.push(Step::MoveHere { node, key, from: here.path.clone(), to, spot });
                 }
             }
         }
@@ -754,7 +760,7 @@ impl<'a> Seer<'a> {
             let same = Print::of(item) == here.content();
             match (here.entry.changed, same) {
                 (false, true) => {}
-                (false, false) => plan.steps.push(Step::Renew { id: *id, at }),
+                (false, false) => plan.steps.push(Step::Renew { id: *id, at, key }),
                 (true, true) => plan.steps.push(Step::Work(Work::Push { id: *id, at, key })),
                 (true, false) => plan.steps.push(Step::Work(Work::Check { id: *id, at, key })),
             }
@@ -834,13 +840,13 @@ impl<'a> Seer<'a> {
             }
             if !here.entry.is_dir {
                 if !here.entry.changed {
-                    plan.steps.push(Step::RemoveFile { node: *node, at: here.path.clone() });
+                    plan.steps.push(Step::RemoveFile { node: *node, at: here.path.clone(), key: here.entry.key });
                 }
                 continue;
             }
             let inside = self.local.0.get(&here.path).into_iter().flatten();
             if inside.clone().all(|entry| is_litter(&entry.name)) {
-                folders.push(Step::RemoveFolder { node: *node, at: here.path.clone() });
+                folders.push(Step::RemoveFolder { node: *node, at: here.path.clone(), key: here.entry.key });
             }
         }
         plan.steps.extend(folders);

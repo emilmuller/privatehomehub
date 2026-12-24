@@ -337,7 +337,7 @@ impl<'a> Board<'a> {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(SharedString::from(plan.occurrence.title.clone())),
+                        .child(SharedString::from(plan.title.clone())),
                 )
         };
         let is_within = place.words == Side::Within;
@@ -390,11 +390,7 @@ impl<'a> Board<'a> {
             .text_color(if is_done { c.text_tertiary } else { c.text })
             .hover(|this| this.bg(c.subtle_hover))
             .child(self.circle(index, plan, is_done, cx))
-            .child(
-                div()
-                    .when(is_done, |this| this.line_through())
-                    .child(SharedString::from(plan.occurrence.title.clone())),
-            )
+            .child(div().when(is_done, |this| this.line_through()).child(SharedString::from(plan.title.clone())))
     }
 
     /// Ticks something off, or brings it back.
@@ -473,7 +469,7 @@ impl<'a> Board<'a> {
                         .text_body(&style)
                         .when(is_over || is_done == Some(true), |this| this.text_color(c.text_tertiary))
                         .when(is_done == Some(true), |this| this.line_through())
-                        .child(SharedString::from(plan.occurrence.title.clone())),
+                        .child(SharedString::from(plan.title.clone())),
                 )
                 .child(faces(plan))
         });
@@ -524,13 +520,13 @@ fn words_width(plan: &Plan, time: Option<&str>) -> f32 {
     // Letters of the far east are as wide as they are high.
     let letters = |text: &str| text.chars().map(|letter| if letter < '\u{1100}' { LETTER } else { 13. }).sum::<f32>();
     let icon = if plan.icon.is_some() { 20. } else { 0. };
-    18. + icon + letters(&plan.occurrence.title) + time.map_or(0., |time| letters(time) + 5.)
+    18. + icon + letters(&plan.title) + time.map_or(0., |time| letters(time) + 5.)
 }
 
 pub fn about(plan: &Plan, today: Date) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     let it = &plan.occurrence;
-    let mut lines = vec![it.title.clone(), when(&it.when, today)];
-    lines.extend(Some(it.location.clone()).filter(|place| !place.is_empty()));
+    let mut lines = vec![plan.title.clone(), when(&it.when, today)];
+    lines.extend(Some(plan.place.clone()).filter(|place| !place.is_empty()));
     let words = SharedString::from(lines.join("\n"));
     move |window, cx| Tooltip::new(words.clone()).build(window, cx)
 }

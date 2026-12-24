@@ -13,7 +13,7 @@ use hub_calendar_ui::{
     day as day_in_words, show_family,
 };
 use hub_client::protocol::notices::{NOTICES, NoticeKind, WantNotices};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, menu, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, head, menu, smooth};
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
 
 use crate::{Today, matters::Columns};
@@ -37,6 +37,9 @@ pub struct Whole {
     /// Another day than the one that matters now.
     day: Option<Date>,
     width: Pixels,
+    /// Whether it says what the private ones are. Nobody else at home sees those in their app, but somebody can look at
+    /// this screen.
+    is_open: bool,
 }
 
 /// Somebody has seen enough.
@@ -59,6 +62,7 @@ impl Whole {
             moves: None,
             day: None,
             width: px(0.),
+            is_open: false,
         }
     }
 
@@ -67,9 +71,15 @@ impl Whole {
         self.width = width;
     }
 
-    /// Goes back to the day that matters now.
+    /// Says what the private ones are, or no longer.
+    pub fn show_private(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        self.is_open = is_open;
+        cx.notify();
+    }
+
+    /// Goes back to the day that matters now, and covers what is private again.
     pub fn begin_again(&mut self, cx: &mut Context<Self>) {
-        self.day = None;
+        (self.day, self.is_open) = (None, false);
         cx.notify();
     }
 
@@ -84,14 +94,12 @@ impl Whole {
         cx.notify();
     }
 
-    fn head(&self, plans: &[Plan], cx: &mut Context<Self>) -> Div {
-        let style = cx.style();
-        let c = &style.colors;
+    fn head(&self, plans: &[Plan], has_private: bool, cx: &mut Context<Self>) -> Div {
         let (day, now) = (self.date(cx), ZonedDateTime::now().date());
         let name = day_in_words(day, now);
         let date = day.strftime("%A %-d %B").to_string();
         // Such as Christmas Eve, or somebody's birthday.
-        let marks = plans.iter().filter(|plan| plan.is_mark).map(|plan| plan.occurrence.title.clone());
+        let marks = plans.iter().filter(|plan| plan.is_mark).map(|plan| plan.title.clone());
         let more: Vec<String> = Some(date).filter(|date| *date != name).into_iter().chain(marks.take(3)).collect();
         let turn = |id: &'static str, icon: Icon, name: &'static str, days: i32, is_over: bool| {
             Button::icon_only(id, icon, name)
@@ -102,6 +110,16 @@ impl Whole {
             .flex()
             .flex_none()
             .items_center()
+            .when(has_private, |this| {
+                let (icon, name) = match self.is_open {
+                    true => ("eye-off", "Hide private details"),
+                    false => ("eye", "Show private details"),
+                };
+                this.child(
+                    Button::icon_only("private", Icon::Named(icon), name)
+                        .on_click(cx.listener(|this, _, _, cx| this.show_private(!this.is_open, cx))),
+                )
+            })
             .child(turn("earlier", Icon::ChevronLeft, "Previous day", -1, day <= now))
             .child(turn("later", Icon::ChevronRight, "Next day", 1, day >= now.saturating_add(AHEAD.days())))
             .child(Button::icon_only("calendar", Icon::Calendar, "Open in Calendar").on_click(cx.listener(
@@ -114,28 +132,20 @@ impl Whole {
                 Button::icon_only("fold", Icon::ChevronDown, "Collapse")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),
             );
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_baseline()
-                    .gap(px(10.))
-                    .child(div().flex_none().heading(&style, px(21.)).child(name))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_body(&style)
-                            .text_color(c.text_secondary)
-                            .child(more.join("  ·  ")),
-                    ),
-            )
-            .child(tools)
+        head(name, more.join("  ·  "), tools, cx)
+    }
+
+    /// Says how many private ones there are while they are covered.
+    fn covered(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let words = match self.today.read(cx).private() {
+            _ if self.is_open => return None,
+            0 => return None,
+            1 => "Show 1 private item".to_owned(),
+            count => format!("Show {count} private items"),
+        };
+        let show = cx.listener(|this, _, _, cx| this.show_private(true, cx));
+        let button = Button::new("covered", words).kind(Kind::Subtle).small().icon(Icon::Named("eye")).on_click(show);
+        Some(button.into_any_element())
     }
 
     /// Lets somebody hear again of what they once did not want to hear of.
@@ -174,7 +184,15 @@ impl Render for Whole {
         let day = self.date(cx);
         let plans = self.everybody.read(cx).on(day, cx);
         let people = self.everybody.read(cx).people(cx);
-        let head = self.head(plans.as_deref().unwrap_or_default(), cx);
+        let today = self.today.read(cx);
+        let notices = if self.is_open { today.notices() } else { today.for_all_eyes() };
+        let has_private = today.notices().iter().any(|notice| notice.private)
+            || plans.iter().flatten().any(|plan| plan.is_private && !plan.is_mark);
+        let plans: Option<Vec<Plan>> = plans.map(|plans| match self.is_open {
+            true => plans,
+            false => plans.into_iter().filter(|plan| !(plan.is_mark && plan.is_private)).map(Plan::covered).collect(),
+        });
+        let head = self.head(plans.as_deref().unwrap_or_default(), has_private, cx);
         let today = self.today.read(cx);
         let board = plans.map(|plans| {
             let board = Board {
@@ -191,7 +209,7 @@ impl Render for Whole {
             board.draw(cx)
         });
         let count = ((self.width / COLUMN) as usize).clamp(1, 3);
-        if self.columns.take(&self.today.read(cx).notices(), count) {
+        if self.columns.take(&notices, count) {
             self.moves = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(A_FRAME).await;
                 let _ = this.update(cx, |this, cx| {
@@ -205,14 +223,17 @@ impl Render for Whole {
                 });
             }));
         }
-        let notices = self.columns.draw(&self.today, cx).map(|list| {
+        let covered = self.covered(cx);
+        let list = self.columns.draw(&self.today, cx);
+        let notices = (list.is_some() || covered.is_some()).then(|| {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .pt(px(14.))
                 .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Needs attention"))
-                .child(list)
+                .children(list)
+                .children(covered.map(|covered| div().flex().ml(px(-10.)).child(covered)))
         });
         div()
             .flex()

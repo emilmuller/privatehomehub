@@ -181,7 +181,8 @@ pub fn make_new(id: &str, cx: &mut App) {
     }
 }
 
-fn open(key: &str, cx: &mut App) {
+/// Opens whatever has this key: a feature, a part of one, one thing in it, or a screen that the AI made.
+pub fn open(key: &str, cx: &mut App) {
     if let Some(section) = section(key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(key, cx) {

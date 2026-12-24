@@ -29,7 +29,9 @@ pub fn day_line(today: &Today, on_click: impl Fn(&mut Window, &mut App) + 'stati
     let is_mine = |plan: &&Plan| {
         !plan.is_mark && plan.occurrence.look == Look::Event && (plan.whose.is_empty() || plan.whose.contains(&me))
     };
-    let plans = today.everybody.read(cx).on(day, cx).unwrap_or_default();
+    // Anybody in the room sees it.
+    let plans = today.everybody.read(cx).on(day, cx).unwrap_or_default().into_iter().map(Plan::covered);
+    let plans: Vec<_> = plans.collect();
     let on = plans.iter().filter(is_mine).enumerate().filter_map(|(index, plan)| {
         let (from, until) = span(day, plan, now.time_zone());
         // What lasts all day says nothing about when.
@@ -40,7 +42,7 @@ pub fn day_line(today: &Today, on_click: impl Fn(&mut Window, &mut App) + 'stati
                 .id(("on", index))
                 .group("on")
                 .role(gpui_kit::Role::Button)
-                .aria_label(plan.occurrence.title.clone())
+                .aria_label(plan.title.clone())
                 .absolute()
                 .top_0()
                 .bottom_0()

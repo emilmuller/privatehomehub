@@ -60,6 +60,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
     page.update(cx, |page, cx| page.focus_days(window, cx));
     page.into()
 })
+.about("Events, birthdays and tasks")
 .glance(|_, cx| cx.new(next::Next::new).into())
 .starts(reminders::start)
 .finds(page::find_everywhere)

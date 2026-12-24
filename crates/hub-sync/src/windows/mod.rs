@@ -15,8 +15,9 @@ use std::{
     ffi::OsStr,
     fs::{self, File, OpenOptions},
     io,
-    mem::ManuallyDrop,
+    mem::{ManuallyDrop, offset_of},
     os::windows::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle},
     },
@@ -32,23 +33,20 @@ use cloud_filter::{
     placeholder_create_info::{BatchCreate, PlaceholderCreateInfo},
     utility::FileTime,
 };
-use windows::{
-    Win32::{
-        Foundation::HANDLE,
-        Storage::FileSystem::{
-            DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_REPARSE_POINT,
-            FILE_ATTRIBUTE_UNPINNED, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-            FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FILE_WRITE_DATA, FileDispositionInfoEx, MOVE_FILE_FLAGS, MoveFileExW,
-            SetFileInformationByHandle, WRITE_DAC,
-        },
+use windows::Win32::{
+    Foundation::HANDLE,
+    Storage::FileSystem::{
+        DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_UNPINNED,
+        FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO,
+        FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_DATA, FileDispositionInfoEx,
+        FileRenameInfo, SetFileInformationByHandle, WRITE_DAC,
     },
-    core::HSTRING,
 };
 
 use crate::{
-    disk::{Disk, Entry, Facts, Rel, Version, join},
+    disk::{Disk, Entry, Facts, Rel, Version, changed, join, moved},
     place::{Tag, is_litter},
 };
 
@@ -65,6 +63,9 @@ enum Wish {
     Free,
 }
 
+/// By folder, with the name and the key.
+type Wishes = HashMap<String, Vec<(String, u64, Wish)>>;
+
 pub struct WindowsDisk {
     /// With `\\?\` in front, so that paths can be longer than 260 letters.
     root: PathBuf,
@@ -72,8 +73,7 @@ pub struct WindowsDisk {
     called: PathBuf,
     /// What is known about files that have not changed since, by key. Opening each one takes a while.
     known: Mutex<HashMap<u64, (i64, Entry)>>,
-    /// By folder.
-    wishes: Mutex<HashMap<String, Vec<(String, Wish)>>>,
+    wishes: Mutex<Wishes>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -90,10 +90,6 @@ fn below(root: &Path, path: &Rel) -> PathBuf {
     let mut all = root.to_path_buf();
     all.extend(path.split('/').filter(|name| !name.is_empty()));
     all
-}
-
-fn changed() -> io::Error {
-    io::Error::other("someone changed it")
 }
 
 fn time(time: SystemTime) -> FileTime {
@@ -140,6 +136,61 @@ fn as_file<T>(placeholder: &Placeholder, work: impl FnOnce(&File) -> io::Result<
     work(&file)
 }
 
+/// Fails if another one is at that path by now than the one that was meant.
+fn is_this(file: &File, key: u64) -> io::Result<()> {
+    if scan::facts(file)?.key == key { Ok(()) } else { Err(moved()) }
+}
+
+/// To move or remove it. From here on it is this one, whatever is at the path by then.
+fn grab(path: &Path, key: u64, share: FILE_SHARE_MODE) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.access_mode(DELETE.0 | FILE_READ_ATTRIBUTES.0).share_mode(share.0);
+    options.custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0);
+    let file = options.open(path)?;
+    is_this(&file, key)?;
+    Ok(file)
+}
+
+/// Fails if there is something already.
+fn rename_to(file: &File, to: &Path) -> io::Result<()> {
+    let name: Vec<u16> = to.as_os_str().encode_wide().collect();
+    let length = size_of_val(name.as_slice());
+    let size = size_of::<FILE_RENAME_INFO>().max(offset_of!(FILE_RENAME_INFO, FileName) + length + size_of::<u16>());
+    // Eight bytes each, because it has to begin at such a place. All zeros also means that nothing is replaced.
+    let mut buffer = vec![0u64; size.div_ceil(size_of::<u64>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: The buffer has room for the name and the zero after it, and the handle is open.
+    #[allow(unsafe_code)]
+    unsafe {
+        (*info).FileNameLength = length as u32;
+        (&raw mut (*info).FileName).cast::<u16>().copy_from_nonoverlapping(name.as_ptr(), name.len());
+        SetFileInformationByHandle(HANDLE(file.as_raw_handle()), FileRenameInfo, info.cast(), size as u32)
+    }
+    .map_err(plain)
+}
+
+/// Fails for a folder with something in it.
+fn remove(file: File) -> io::Result<()> {
+    let how = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
+            FILE_DISPOSITION_FLAG_DELETE.0
+                | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
+                | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
+        ),
+    };
+    // SAFETY: The handle is open, and the size is the one of what is handed over.
+    #[allow(unsafe_code)]
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileDispositionInfoEx,
+            (&raw const how).cast(),
+            size_of_val(&how) as u32,
+        )
+    }
+    .map_err(plain)
+}
+
 fn version_of(file: &File) -> io::Result<Version> {
     let facts = scan::facts(file)?;
     // Every change has a number of its own on NTFS. Where there are none, the time has to do.
@@ -176,7 +227,8 @@ impl WindowsDisk {
     }
 
     /// To change what Windows knows about it. Nobody else can write to a file in the meantime.
-    fn hold(&self, path: &Path, is_dir: bool) -> io::Result<Placeholder> {
+    fn hold(&self, path: &Path, key: u64) -> io::Result<Placeholder> {
+        let is_dir = fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
         let held = if is_dir {
             Placeholder::options().write_access().open(path).map_err(plain)?
         } else {
@@ -196,13 +248,9 @@ impl WindowsDisk {
             };
             held?.into()
         };
-        let key = as_file(&held, |file| Ok(scan::facts(file)?.key))?;
+        as_file(&held, |file| is_this(file, key))?;
         lock(&self.known).remove(&key);
         Ok(held)
-    }
-
-    fn is_dir(path: &Path) -> io::Result<bool> {
-        Ok(fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0)
     }
 
     fn look(&self, at: &Rel, folder: &Path, seen: &scan::Seen) -> io::Result<Entry> {
@@ -226,7 +274,7 @@ impl WindowsDisk {
             }
         } else if !is_dir && !in_sync && !changed {
             // While somebody has it open it waits a little longer.
-            match self.settle(&path) {
+            match self.settle(&path, seen.key) {
                 Ok(()) => self.tell(Told::Changed, &join(at, &seen.name)),
                 Err(error) => tracing::debug!(%error, "a file looks as if it waits"),
             }
@@ -246,8 +294,8 @@ impl WindowsDisk {
     }
 
     /// Says that a file with a new name is in sync, if it is.
-    fn settle(&self, path: &Path) -> io::Result<()> {
-        let mut held = self.hold(path, false)?;
+    fn settle(&self, path: &Path, key: u64) -> io::Result<()> {
+        let mut held = self.hold(path, key)?;
         let size = as_file(&held, |file| Ok(file.metadata()?.len()))?;
         if is_as_it_came(held.info().map_err(plain)?.as_ref(), size) {
             held.mark_in_sync(true, None).map_err(plain)?;
@@ -263,24 +311,26 @@ impl WindowsDisk {
             if entry.is_dir {
                 self.make_whole(&at)?;
             } else if entry.changed && !entry.whole {
-                Self::hydrate(&self.at(&at))?;
+                Self::hydrate(&self.at(&at), entry.key)?;
             }
         }
         Ok(())
     }
 
-    fn free(&self, path: &Path) -> io::Result<()> {
-        let held = self.hold(path, false)?;
+    fn free(&self, path: &Path, key: u64) -> io::Result<()> {
+        let held = self.hold(path, key)?;
         if !held.info().map_err(plain)?.is_some_and(|info| info.is_in_sync()) {
             return Err(changed());
         }
         as_file(&held, |file| file.dehydrate(..).map_err(plain))
     }
 
-    fn hydrate(path: &Path) -> io::Result<()> {
+    fn hydrate(path: &Path, key: u64) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options.access_mode(FILE_READ_ATTRIBUTES.0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-        Placeholder::from(options.open(path)?).hydrate(..).map_err(plain)
+        let file = options.open(path)?;
+        is_this(&file, key)?;
+        Placeholder::from(file).hydrate(..).map_err(plain)
     }
 }
 
@@ -315,10 +365,10 @@ impl Disk for WindowsDisk {
             };
             if !entry.is_dir && entry.tag.is_some() {
                 if attributes & FILE_ATTRIBUTE_PINNED.0 != 0 && !entry.whole {
-                    wishes.push((entry.name.clone(), Wish::Keep));
+                    wishes.push((entry.name.clone(), entry.key, Wish::Keep));
                 } else if attributes & FILE_ATTRIBUTE_UNPINNED.0 != 0 && entry.whole && !entry.changed && entry.size > 0
                 {
-                    wishes.push((entry.name.clone(), Wish::Free));
+                    wishes.push((entry.name.clone(), entry.key, Wish::Free));
                 }
             }
             entries.push(entry);
@@ -365,8 +415,8 @@ impl Disk for WindowsDisk {
         new.iter().map(|new| new.result().map(drop).map_err(plain)).collect()
     }
 
-    fn renew(&self, at: &Rel, tag: &Tag, facts: Facts) -> io::Result<()> {
-        let mut held = self.hold(&self.at(at), false)?;
+    fn renew(&self, at: &Rel, key: u64, tag: &Tag, facts: Facts) -> io::Result<()> {
+        let mut held = self.hold(&self.at(at), key)?;
         let info = held.info().map_err(plain)?;
         let size = as_file(&held, |file| Ok(file.metadata()?.len()))?;
         if !is_as_it_came(info.as_ref(), size) {
@@ -399,10 +449,9 @@ impl Disk for WindowsDisk {
         done
     }
 
-    fn put_tag(&self, at: &Rel, tag: &Tag, same_as: Option<Version>) -> io::Result<()> {
-        let path = self.at(at);
-        let is_dir = Self::is_dir(&path)?;
-        let mut held = self.hold(&path, is_dir)?;
+    fn put_tag(&self, at: &Rel, key: u64, tag: &Tag, same_as: Option<Version>) -> io::Result<()> {
+        let mut held = self.hold(&self.at(at), key)?;
+        let is_dir = as_file(&held, |file| Ok(file.metadata()?.is_dir()))?;
         let same = match same_as {
             Some(version) => Some(as_file(&held, version_of)? == version),
             None => is_dir.then_some(true),
@@ -431,14 +480,13 @@ impl Disk for WindowsDisk {
         Ok(())
     }
 
-    fn take_tag(&self, at: &Rel) -> io::Result<()> {
+    fn take_tag(&self, at: &Rel, key: u64) -> io::Result<()> {
         let path = self.at(at);
-        let is_dir = Self::is_dir(&path)?;
-        if !is_dir {
+        if !fs::symlink_metadata(&path)?.is_dir() {
             // Without the tag, nobody knows any more where the rest would come from.
-            Self::hydrate(&path)?;
+            Self::hydrate(&path, key)?;
         }
-        let mut held = self.hold(&path, is_dir)?;
+        let mut held = self.hold(&path, key)?;
         if held.info().map_err(plain)?.is_some() {
             held.update(UpdateOptions::default().remove_blob().mark_not_in_sync(), None).map_err(plain)?;
         }
@@ -447,55 +495,31 @@ impl Disk for WindowsDisk {
         Ok(())
     }
 
-    fn rename(&self, from: &Rel, to: &Rel) -> io::Result<()> {
-        let (old, new) = (self.at(from), self.at(to));
-        let is_dir = Self::is_dir(&old)?;
-        // The one of the standard library replaces what is there.
-        // SAFETY: Both are paths that end with a zero.
-        #[allow(unsafe_code)]
-        unsafe { MoveFileExW(&HSTRING::from(old.as_os_str()), &HSTRING::from(new.as_os_str()), MOVE_FILE_FLAGS(0)) }
-            .map_err(plain)?;
+    fn rename(&self, from: &Rel, key: u64, to: &Rel) -> io::Result<()> {
+        // Nobody else is kept from it, just as when Explorer does it.
+        let file = grab(&self.at(from), key, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)?;
+        let is_dir = file.metadata()?.is_dir();
+        rename_to(&file, &self.at(to))?;
+        drop(file);
         tell_new_name(&below(&self.called, from), &below(&self.called, to), is_dir);
         Ok(())
     }
 
-    fn remove_file(&self, at: &Rel) -> io::Result<()> {
-        // Nobody can write to it from here on, and it is this file that goes, whatever is at the path by then.
-        let mut options = OpenOptions::new();
-        options.access_mode(DELETE.0 | FILE_READ_ATTRIBUTES.0);
-        options.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
-        let file = Placeholder::from(options.open(self.at(at))?);
+    fn remove_file(&self, at: &Rel, key: u64) -> io::Result<()> {
+        // Nobody can write to it from here on.
+        let file = Placeholder::from(grab(&self.at(at), key, FILE_SHARE_READ | FILE_SHARE_DELETE)?);
         let size = as_file(&file, |file| Ok(file.metadata()?.len()))?;
         if !is_as_it_came(file.info().map_err(plain)?.as_ref(), size) {
             return Err(changed());
         }
-        let file = File::try_from(file).map_err(plain)?;
-        let how = FILE_DISPOSITION_INFO_EX {
-            Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
-                FILE_DISPOSITION_FLAG_DELETE.0
-                    | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0
-                    | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE.0,
-            ),
-        };
-        // SAFETY: The handle is open, and the size is the one of what is handed over.
-        #[allow(unsafe_code)]
-        unsafe {
-            SetFileInformationByHandle(
-                HANDLE(file.as_raw_handle()),
-                FileDispositionInfoEx,
-                (&raw const how).cast(),
-                size_of_val(&how) as u32,
-            )
-        }
-        .map_err(plain)?;
-        drop(file);
+        remove(File::try_from(file).map_err(plain)?)?;
         self.tell(Told::NoFile, at);
         Ok(())
     }
 
-    fn remove_folder(&self, at: &Rel) -> io::Result<()> {
+    fn remove_folder(&self, at: &Rel, key: u64) -> io::Result<()> {
         let path = self.at(at);
+        let folder = grab(&path, key, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)?;
         let inside = fs::read_dir(&path)?.collect::<io::Result<Vec<_>>>()?;
         if inside.iter().any(|entry| !entry.file_name().to_str().is_some_and(is_litter)) {
             return Err(io::ErrorKind::DirectoryNotEmpty.into());
@@ -503,7 +527,7 @@ impl Disk for WindowsDisk {
         for entry in inside {
             fs::remove_file(entry.path())?;
         }
-        fs::remove_dir(path)?;
+        remove(folder)?;
         self.tell(Told::NoFolder, at);
         Ok(())
     }
@@ -523,19 +547,19 @@ impl Disk for WindowsDisk {
 
     /// Fetches what somebody wants to keep on this computer, and frees what they don't need here.
     fn tend(&self) -> bool {
-        let Some((path, wish)) = ({
+        let Some((path, key, wish)) = ({
             let mut wishes = lock(&self.wishes);
             let folder = wishes.iter().find(|(_, wishes)| !wishes.is_empty()).map(|(folder, _)| folder.clone());
             folder.and_then(|folder| {
-                let (name, wish) = wishes.get_mut(&folder)?.pop()?;
-                Some((join(&folder, &name), wish))
+                let (name, key, wish) = wishes.get_mut(&folder)?.pop()?;
+                Some((join(&folder, &name), key, wish))
             })
         }) else {
             return false;
         };
         let result = match wish {
-            Wish::Keep => Self::hydrate(&self.at(&path)),
-            Wish::Free => self.free(&self.at(&path)),
+            Wish::Keep => Self::hydrate(&self.at(&path), key),
+            Wish::Free => self.free(&self.at(&path), key),
         };
         match result {
             Ok(()) => {
@@ -560,6 +584,47 @@ mod tests {
             let label = Label::read(&Label { tag, size: 12 }.write()).unwrap();
             assert_eq!((label.tag, label.size), (tag, 12));
         }
+    }
+
+    #[test]
+    fn nothing_happens_to_another_one_at_the_same_place() {
+        let place = tempfile::tempdir().unwrap();
+        let disk = WindowsDisk::new(place.path()).unwrap();
+        let there = |name: &str| place.path().join(name).exists();
+        let key = |name: &str| disk.list("").unwrap().into_iter().find(|entry| entry.name == name).unwrap().key;
+        fs::write(place.path().join("a.txt"), "a").unwrap();
+        fs::create_dir(place.path().join("Trips")).unwrap();
+        let (a, trips) = (key("a.txt"), key("Trips"));
+
+        // Somebody puts others there.
+        fs::rename(place.path().join("a.txt"), place.path().join("b.txt")).unwrap();
+        fs::rename(place.path().join("Trips"), place.path().join("Rome")).unwrap();
+        fs::write(place.path().join("a.txt"), "another one").unwrap();
+        fs::create_dir(place.path().join("Trips")).unwrap();
+        let tag = Tag { node: crate::place::Node::Root, content: None };
+        let all = [
+            disk.rename("a.txt", a, "c.txt"),
+            disk.rename("Trips", trips, "Paris"),
+            disk.remove_file("a.txt", a),
+            disk.remove_folder("Trips", trips),
+            disk.put_tag("a.txt", a, &tag, None),
+            disk.take_tag("a.txt", a),
+        ];
+        for result in all {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+        }
+        assert!(["a.txt", "b.txt", "Trips", "Rome"].into_iter().all(there));
+
+        // The ones that are meant can be moved, but not to where something is. Only the letters of a name can change.
+        assert_eq!(disk.rename("b.txt", a, "a.txt").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        disk.rename("b.txt", a, "Rome/A long name with ä and 漢字.txt").unwrap();
+        assert!(there("Rome/A long name with ä and 漢字.txt"));
+        assert_eq!(disk.remove_folder("Rome", trips).unwrap_err().kind(), io::ErrorKind::DirectoryNotEmpty);
+        disk.rename("Rome/A long name with ä and 漢字.txt", a, "b.txt").unwrap();
+        disk.rename("Rome", trips, "ROME").unwrap();
+        assert_eq!(key("ROME"), trips);
+        disk.remove_folder("ROME", trips).unwrap();
+        assert!(!there("Rome") && there("b.txt"));
     }
 
     #[test]

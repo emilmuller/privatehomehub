@@ -30,6 +30,7 @@ pub const WEATHER: Section = Section::new("weather", "Weather", Icon::Named("wea
     page.update(cx, |page, cx| page.take_keys(window, cx));
     page.into()
 })
+.about("Forecast, sun and moon")
 .size(1180., 800.);
 
 /// Draws a view again every minute, because time goes on.

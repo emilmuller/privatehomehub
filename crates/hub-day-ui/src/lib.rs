@@ -12,7 +12,7 @@ mod whole;
 mod words;
 
 pub use hub_calendar_ui::board::faces;
-pub use matters::{card, tile};
+pub use matters::{card, private_tile, tile};
 pub use open::open;
 pub use ribbon::day_line;
 pub use today::Today;

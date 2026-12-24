@@ -112,7 +112,7 @@ fn about_the_day(
             .hover(|this| this.opacity(0.8))
             .on_click(cx.listener(move |this, _, window, cx| this.open(&shown, window, cx)))
             .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(15.))))
-            .child(SharedString::from(plan.occurrence.title.clone()))
+            .child(SharedString::from(plan.title.clone()))
             .into_any_element()
     });
     let mut all: Vec<_> = days.collect();
