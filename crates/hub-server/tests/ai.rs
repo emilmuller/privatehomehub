@@ -712,7 +712,8 @@ async fn it_works_on_its_own_and_with_helpers() {
 
     ai.say(id, "remind me here").await.unwrap();
     let details = until_idle(&ai, id).await;
-    assert!(results(&details).pop().unwrap().0.contains("has passed"));
+    let said = results(&details).pop().unwrap().0;
+    assert!(said.contains("in the past"), "{said}");
 
     let id = new_chat(&ai).await;
     ai.say(id, "Use two helpers").await.unwrap();
@@ -1886,7 +1887,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     assert!(results[1].0.contains("# Found to=Oslo"), "{results:?}");
     assert!(results[2].0.contains("[1 field: To"), "{results:?}");
     let Some(WaitsFor::Approval { question, details, .. }) = &waiting.calls[0].waits_for else { panic!("{waiting:?}") };
-    assert!(question.contains("127.0.0.1") && details.contains("It types: surprise"), "{question} {details}");
+    assert!(question.contains("127.0.0.1") && details.contains("Types: surprise"), "{question} {details}");
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -2190,7 +2191,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("limit"), "{problem}");
+    assert!(problem.contains("budget"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.
@@ -2924,7 +2925,7 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     let (question, details, (said, failed)) =
         agrees(&emil, "save_plugin", json!({ "code": HOUSE, "why": "For the lamp" })).await;
     assert_eq!(question, "Add the plugin “Pretend” to the hub?");
-    assert!(details.contains("It connects with: api.example.com\nFor the lamp"), "{details}");
+    assert!(details.contains("Connects to: api.example.com\nFor the lamp"), "{details}");
     assert!(!failed && said.contains("State: works") && said.contains("house_devices: 2 rows"), "{said}");
 
     // Nobody has to agree to a lamp, and somebody always has to agree to a door.

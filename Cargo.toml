@@ -298,6 +298,10 @@ opt-level = 3
 # Drawing the map has to keep up with the mouse.
 [profile.dev.package.hub-map]
 opt-level = 3
+
+# The night sky of a whole year.
+[profile.dev.package.hub-astronomy]
+opt-level = 3
 [profile.dev.package.tiny-skia]
 opt-level = 3
 [profile.dev.package.tiny-skia-path]
