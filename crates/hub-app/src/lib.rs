@@ -62,7 +62,7 @@ pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, follow, online, runtime};
+pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{

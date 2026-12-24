@@ -27,6 +27,7 @@ use hub_client::{
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
         notices::{Does, PressNotice},
+        projects::{NewProject, ProjectChange},
         screens::{Act, Look, Part, Touch},
         search::{Find, Found},
         wiki::{NewWikiMemo, WikiOf},
@@ -2080,9 +2081,13 @@ impl Workshop {
         (computer, hub_local::Hands::new(owner.ai(), me.device_id, folders, None, pages))
     }
 
-    async fn start(&self, ai: &Ai, freedom: Freedom) -> Uuid {
+    /// A conversation in a project with the folder. Returns both.
+    async fn start(&self, ai: &Ai, freedom: Freedom) -> (Uuid, Uuid) {
         let computer = Some(Computer { freedom, ..self.computer.clone() });
-        ai.start(&NewConversation { computer, ..Default::default() }).await.unwrap().id
+        let project = NewProject { name: "Notes".into(), private: true, computer, ..Default::default() };
+        let project = ai.make_project(&project).await.unwrap().id;
+        let new = NewConversation { project: Some(project), ..Default::default() };
+        (project, ai.start(&new).await.unwrap().id)
     }
 
     fn list(&self) -> String {
@@ -2124,11 +2129,11 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
 
     // Nobody can offer a computer that is not theirs.
     let elsewhere = Computer { device_id: Uuid::now_v7(), ..shop.computer.clone() };
-    let new = NewConversation { computer: Some(elsewhere), ..Default::default() };
-    assert_eq!(refusal(ai.start(&new).await.unwrap_err()), ProblemCode::BadRequest);
+    let new = NewProject { name: "Theirs".into(), computer: Some(elsewhere), ..Default::default() };
+    assert_eq!(refusal(ai.make_project(&new).await.unwrap_err()), ProblemCode::BadRequest);
 
     // The app only comes when the AI is already waiting for it.
-    let id = shop.start(&ai, Freedom::Ask).await;
+    let (project, id) = shop.start(&ai, Freedom::Ask).await;
     ai.say(id, "Tidy up").await.unwrap();
     let details = until(&ai, id, "a wait for the computer", |details| {
         matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Computer { .. }))
@@ -2196,8 +2201,9 @@ async fn it_works_in_a_folder_on_the_persons_own_computer() {
 
     // Without the folder the AI no longer has the tools.
     let nowhere = Computer { folder: String::new(), ..computer };
-    let change = ConversationChange { computer: Some(nowhere), ..Default::default() };
-    assert_eq!(ai.change(id, &change).await.unwrap().computer, None);
+    let change = ProjectChange { computer: Some(nowhere), ..Default::default() };
+    assert_eq!(ai.change_project(project, &change).await.unwrap().computer, None);
+    assert_eq!(ai.conversation(id).await.unwrap().conversation.computer, None);
     app.abort();
 }
 
@@ -2222,7 +2228,7 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
     let made = || std::fs::read_to_string(shop.folder.join("new.txt")).unwrap();
 
     // Files need no yes here, but what leaves the computer always does.
-    let id = shop.start(&ai, Freedom::Everything).await;
+    let (project, id) = shop.start(&ai, Freedom::Everything).await;
     ai.say(id, "Write one").await.unwrap();
     until_idle(&ai, id).await;
     assert_eq!(made(), "one");
@@ -2235,9 +2241,8 @@ async fn the_person_decides_how_freely_it_works_in_a_folder() {
 
     // A plan first, then a question before each change, and nobody has to answer it once that is not wanted any more.
     let let_it = async |freedom| {
-        let change =
-            ConversationChange { computer: Some(Computer { freedom, ..shop.computer.clone() }), ..Default::default() };
-        ai.change(id, &change).await.unwrap()
+        let computer = Some(Computer { freedom, ..shop.computer.clone() });
+        ai.change_project(project, &ProjectChange { computer, ..Default::default() }).await.unwrap()
     };
     let_it(Freedom::Look).await;
     ai.say(id, "Write two").await.unwrap();
@@ -2297,7 +2302,7 @@ async fn an_answer_that_becomes_too_long_keeps_what_it_has() {
     let ai = owner.ai();
     let shop = Workshop::new(&owner).await;
     let app = tokio::spawn(shop.hands.clone().work());
-    let id = shop.start(&ai, Freedom::Everything).await;
+    let (_, id) = shop.start(&ai, Freedom::Everything).await;
     ai.say(id, "Write both").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(answers(&details).last().unwrap(), "I'll go on.", "{details:?}");
@@ -2634,59 +2639,183 @@ async fn it_knows_where_people_are_who_share_it_and_nobody_else_can_ask() {
 }
 
 #[tokio::test]
-async fn what_people_say_finds_its_topic() {
+async fn conversations_of_a_project_know_what_it_is_about() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |_| say("OK")).await;
+    // What the model was told the last time, besides titles and icons.
+    let told = || {
+        let seen = model.seen.lock().unwrap();
+        Seen(seen.iter().rfind(|seen| seen["tools"].is_array()).unwrap().clone()).all()
+    };
+    let ask = async |who: &Session, project: Option<Uuid>| {
+        let id = who.ai().start(&NewConversation { project, ..Default::default() }).await.unwrap().id;
+        who.ai().say(id, "What now?").await.unwrap();
+        (until_idle(&who.ai(), id).await.conversation, told())
+    };
+    let names = async |who: &Session| {
+        let projects = who.ai().projects().await.unwrap();
+        projects.into_iter().map(|project| project.name).collect::<Vec<_>>()
+    };
+
+    let about = "The cabin is in Hemsedal, and nobody eats fish.".to_owned();
+    let new = NewProject { name: " Cabin  trip ".into(), about, private: true, ..Default::default() };
+    let cabin = emil.ai().make_project(&new).await.unwrap();
+    assert_eq!((cabin.name.as_str(), cabin.computer.is_none()), ("Cabin trip", true));
+    let nameless = emil.ai().make_project(&NewProject::default()).await.unwrap_err();
+    assert_eq!(refusal(nameless), ProblemCode::BadRequest);
+    assert!(names(&anna).await.is_empty());
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut things = vec![];
+    for (name, space) in [("map.txt", Space::Household), ("present.txt", Space::Private)] {
+        let path = folder.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        things.push(emil.upload(&path, space, None, |_| {}).await.unwrap().id);
+    }
+    let there = emil.ai().add_to_project(cabin.id, things.clone()).await.unwrap();
+    let there: Vec<_> = there.iter().map(|thing| (thing.name.as_str(), thing.private)).collect();
+    assert_eq!(there, [("map.txt", false), ("present.txt", true)]);
+
+    // Its own conversations know all of it, except that private names come with private conversations.
+    let (first, told) = ask(&emil, Some(cabin.id)).await;
+    assert_eq!(first.project, Some(cabin.id));
+    assert!(told.contains("# The project “Cabin trip”") && told.contains("nobody eats fish"), "{told}");
+    assert!(told.contains("map.txt") && told.contains("1 more that only this person sees"), "{told}");
+    assert!(!told.contains("present.txt"));
+    let (other, told) = ask(&emil, None).await;
+    assert!(!told.contains("Cabin trip"));
+
+    // It can come along later, and leave again.
+    let put = async |project| {
+        let change = ConversationChange { project: Some(project), ..Default::default() };
+        emil.ai().change(other.id, &change).await.unwrap().project
+    };
+    assert_eq!(put(cabin.id).await, Some(cabin.id));
+    assert_eq!(put(Uuid::nil()).await, None);
+    let nowhere = ConversationChange { project: Some(Uuid::now_v7()), ..Default::default() };
+    assert_eq!(refusal(emil.ai().change(other.id, &nowhere).await.unwrap_err()), ProblemCode::NotFound);
+
+    // With the family, everybody has their own conversations in it, and does not hear of what only one can see.
+    let share = |private| ProjectChange { private: Some(private), ..Default::default() };
+    emil.ai().change_project(cabin.id, &share(false)).await.unwrap();
+    assert_eq!(
+        (names(&emil).await, names(&anna).await),
+        (vec!["Cabin trip".to_owned()], vec!["Cabin trip".to_owned()])
+    );
+    let hers = anna.ai().project_things(cabin.id).await.unwrap();
+    assert_eq!(hers.iter().map(|thing| thing.name.as_str()).collect::<Vec<_>>(), ["map.txt"]);
+    assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
+    let (of_anna, told) = ask(&anna, Some(cabin.id)).await;
+    assert!(told.contains("nobody eats fish") && !told.contains("only this person sees"), "{told}");
+    let changed = ProjectChange { about: Some("Fish is fine now.".into()), ..Default::default() };
+    anna.ai().change_project(cabin.id, &changed).await.unwrap();
+    assert!(ask(&emil, Some(cabin.id)).await.1.contains("Fish is fine now."));
+
+    // Only whoever made it decides who has it.
+    assert_eq!(refusal(anna.ai().change_project(cabin.id, &share(true)).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(refusal(anna.ai().remove_project(cabin.id).await.unwrap_err()), ProblemCode::Refused);
+    emil.ai().change_project(cabin.id, &share(true)).await.unwrap();
+    assert!(names(&anna).await.is_empty() && names(&emil).await.len() == 1);
+    assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
+    anna.ai().say(of_anna.id, "And now?").await.unwrap();
+    until_idle(&anna.ai(), of_anna.id).await;
+
+    // Whatever was in it stays.
+    emil.ai().remove_project(cabin.id).await.unwrap();
+    assert_eq!(emil.ai().conversation(first.id).await.unwrap().conversation.project, None);
+    assert!(emil.file(things[1]).await.is_ok() && names(&emil).await.is_empty());
+}
+
+#[tokio::test]
+async fn it_keeps_a_project_itself_and_what_is_private_in_it_stays_private() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     let model = model(&emil, 100_000, |seen| {
         let last = seen.last();
-        // The hub asks where something goes, and gives every topic a number.
-        if let Some((topics, message)) = last.split_once("<message>") {
-            return match message {
-                _ if message.contains("lost") => Say { error: Some((400, "no idea")), ..Say::default() },
-                _ if message.contains("eggs") => {
-                    let topic = topics.split("<topic number=\"").find(|topic| topic.contains("milk")).unwrap();
-                    say(topic.split('"').next().unwrap())
-                }
-                _ if message.contains("Nora") => {
-                    assert!(topics.contains("waits for an answer to: Who comes?"), "{topics}");
-                    say("1")
-                }
-                _ => say("new"),
-            };
-        }
-        match () {
-            () if last.contains("a party") => call("ask_person", json!({ "question": "Who comes?", "choices": [] })),
-            () if seen.last_is_result() => say(&format!("Invited: {last}")),
-            () => say("OK"),
+        let id = || last.split("project ").nth(1).unwrap().split(' ').next().unwrap().to_owned();
+        let into_home = json!({
+            "database": "home",
+            "summary": "Write something down",
+            "statements": ["insert into entities (kind, name) values ('note', 'Anything')"],
+        });
+        match last.as_str() {
+            _ if seen.last_is_result() => say(&last),
+            _ if last.contains("Make a project") => call(
+                "save_project",
+                json!({ "name": "Summer", "icon": "🏕", "about": "Three weeks.", "this_conversation": true }),
+            ),
+            _ if last.contains("Remember for") => {
+                call("save_project", json!({ "project": id(), "edits": [{ "old": "", "new": "By train." }] }))
+            }
+            _ if last.contains("Look into") => call("look_at_projects", json!({ "project": id() })),
+            _ if last.contains("Tell the family") => call("change_data", into_home),
+            _ => say("OK"),
         }
     })
     .await;
     let ai = emil.ai();
-    let tell = async |text: &str| {
-        let message = NewMessage { content: vec![Content::Text { text: text.into() }], ..NewMessage::default() };
-        ai.say_anywhere(&message).await.unwrap()
+    let tell = async |id: Uuid, text: String| {
+        ai.say(id, &text).await.unwrap();
+        until(&ai, id, "an answer or a question", |now| {
+            asks(now) || now.conversation.state == ConversationState::Idle && now.queued.is_empty()
+        })
+        .await
     };
-    let list = tell("Buy milk").await.conversation.id;
-    assert!(model.seen.lock().unwrap().iter().all(|request| !request.to_string().contains("<message>")));
-    until_idle(&ai, list).await;
-    let easter = tell("When is Easter?").await.conversation.id;
-    assert_ne!(easter, list);
-    until_idle(&ai, easter).await;
-    assert_eq!(tell("and eggs").await.conversation.id, list);
-    until_idle(&ai, list).await;
-    // Without a decision it goes on with what was last.
-    assert_eq!(tell("lost").await.conversation.id, list);
-    until_idle(&ai, list).await;
+    let first = new_chat(&ai).await;
+    let made = tell(first, "Make a project for the summer".into()).await;
+    let summer = ai.projects().await.unwrap().remove(0);
+    assert!(summer.private && summer.name == "Summer" && summer.about == "Three weeks.", "{made:?}");
+    assert_eq!(made.conversation.project, Some(summer.id));
+    // Written the one way that all apps have a picture for.
+    assert_eq!(summer.icon, "🏕️");
 
-    let party = tell("Plan a party").await.conversation.id;
-    until(&ai, party, "a question", |now| now.conversation.state == ConversationState::Waiting).await;
-    let answered = tell("Nora and Ida").await;
-    assert_eq!((answered.conversation.id, answered.queued), (party, None));
-    let details = until_idle(&ai, party).await;
-    assert!(answers(&details).last().unwrap().contains("Nora and Ida"), "{details:#?}");
+    // It has written nothing private there yet, so whoever reads it may still tell the family something.
+    let in_it = async || {
+        let new = NewConversation { project: Some(summer.id), ..Default::default() };
+        ai.start(&new).await.unwrap().id
+    };
+    tell(first, format!("Remember for project {} how we go", summer.id)).await;
+    assert_eq!(ai.projects().await.unwrap()[0].about, "Three weeks.\nBy train.");
+    assert!(!asks(&tell(in_it().await, "Tell the family".into()).await));
 
-    let empty = ai.say_anywhere(&NewMessage::default()).await.unwrap_err();
+    // Looking into other conversations makes one private, and what it writes then could come from there.
+    let knows = tell(first, format!("Look into project {}", summer.id)).await;
+    assert!(results(&knows).last().unwrap().0.contains("The conversations of this person in it"), "{knows:?}");
+    tell(first, format!("Remember for project {} what you saw", summer.id)).await;
+    assert!(asks(&tell(in_it().await, "Tell the family".into()).await));
+    // The person has written all of it again, so it is as open as what they say.
+    let anew = ProjectChange { name: Some("Summer".into()), about: Some("By boat.".into()), ..Default::default() };
+    ai.change_project(summer.id, &anew).await.unwrap();
+    assert!(!asks(&tell(in_it().await, "Tell the family".into()).await));
+    drop(model);
+}
+
+#[tokio::test]
+async fn a_conversation_begins_with_its_first_words() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let _model = model(&emil, 100_000, |_| say("OK")).await;
+    let ai = emil.ai();
+    let message =
+        |text: &str| NewMessage { content: vec![Content::Text { text: text.into() }], ..NewMessage::default() };
+    let first = ai.begin(NewConversation::default(), message("Which grout?")).await.unwrap().conversation;
+    assert_eq!(first.project, None);
+    assert_eq!(answers(&until_idle(&ai, first.id).await), ["OK"]);
+
+    let new = NewProject { name: "Bathroom".into(), private: true, ..Default::default() };
+    let bathroom = ai.make_project(&new).await.unwrap().id;
+    let new = NewConversation { project: Some(bathroom), ..Default::default() };
+    let second = ai.begin(new, message("Which tiles?")).await.unwrap().conversation;
+    assert_eq!(second.project, Some(bathroom));
+    assert_ne!(second.id, first.id);
+
+    // Without a word, and in a project that is gone, nothing begins.
+    let empty = ai.begin(NewConversation::default(), NewMessage::default()).await.unwrap_err();
     assert_eq!(refusal(empty), ProblemCode::BadRequest);
+    let gone = NewConversation { project: Some(Uuid::now_v7()), ..Default::default() };
+    assert_eq!(refusal(ai.begin(gone, message("Hello?")).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(ai.conversations().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

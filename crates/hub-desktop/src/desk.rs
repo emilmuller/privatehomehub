@@ -277,12 +277,12 @@ pub fn leave(arrival: Arrival, ready: Task<()>, cx: &mut App) {
     cx.global_mut::<Desk>().is_quiet = false;
 }
 
-/// The same when nobody is there. They come back with their code.
+/// The same when nobody is there. They come back with their code or their passkey.
 pub fn lock(cx: &mut App) {
     let Some(person) = remember::known(&Account::session(cx)) else { return };
     let had_windows = !cx.windows().is_empty();
     let ready = desktop::sign_out(cx);
-    if !go_out(Arrival::Person(person), ready, cx) && had_windows {
+    if !go_out(Arrival::Locked(person), ready, cx) && had_windows {
         // Where there was something of theirs, they see how to get back to it. Somebody may be busy in another app.
         open_home(false, cx);
     }

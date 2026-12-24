@@ -7,4 +7,4 @@ alter table dock add column if not exists places text[] not null default '{}';
 comment on table dock is
     'What this person pinned to their Home, in one row. Without the row they have not chosen, and the app shows its own choice.';
 comment on column dock.places is
-    'In their order: messages, calendar, photos, files, posts, assistant, mail, map, weather, house, workshop, people, settings, or screen: and the id of a screen.';
+    'In their order: messages, calendar, photos, files, posts, assistant, mail, map, weather, house, people, settings, or screen: and the id of a screen.';

@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# See the feature of the same name in hub-desktop.
+pretend-passkeys = ["hub-passkey/pretend"]
+
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
