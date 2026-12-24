@@ -534,8 +534,10 @@ impl Hub {
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;
-        // First, because the apps keep streams of events open for as long as these run.
+        // The apps keep streams of events open for as long as these run. They would come back at once, and look at
+        // everything again, if the door were still open.
         self.live.close();
+        self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         self.agents.stop().await;
         self.backup_work.abort();
         self.message_work.abort();
@@ -551,7 +553,6 @@ impl Hub {
         self.homes.stop().await;
         self.plugins.stop().await;
         self.away.stop().await;
-        self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
         self.wikis.close().await;
         self.databases.close().await?;

@@ -6,7 +6,7 @@
 mod page;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Window, div};
+use gpui_kit::{App, Context, Entity, SharedString, Task, Window, div};
 use hub_app::{Loaded, Thing, close_tab, keep, now_showing, on_any_change};
 use hub_client::protocol::screens::{Glances, Screen};
 use hub_ui::{Icon, Toolbar, screen};
@@ -30,12 +30,13 @@ impl Screens {
                 |this: &mut Self| &mut this.list,
                 |session| async move { session.screens().await },
             );
-            let look = |cx: &mut Context<Self>| {
-                let session = hub_app::Account::session(cx);
-                Loaded::fetch(cx, |this: &mut Self| &mut this.glances, async move { session.glances().await });
-            };
+            let look =
+                Loaded::fetcher(|this: &mut Self| &mut this.glances, |session| async move { session.glances().await });
             look(cx);
-            on_any_change(cx, move |_, cx| look(cx));
+            on_any_change(cx, move |_, cx| {
+                look(cx);
+                Task::ready(())
+            });
             Self { list: Loaded::Loading, glances: Loaded::Loading }
         })
     }

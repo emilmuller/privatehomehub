@@ -367,9 +367,9 @@ The index can be made again at any time. It is in no backup and no restore point
 
 What one person changes is on everybody else's screen in the same moment. No feature has to build that for itself:
 
-1. **The hub notices.** Every table in `home` and in the private databases tells PostgreSQL's `NOTIFY` when it changes, also the tables the AI makes, so changes by hand, by a sync or by the AI count like any other. The topic is the name of the table. What is not in those databases calls `hub_live::Live::tell`.
+1. **The hub notices.** Every table in `home` and in the private databases tells PostgreSQL's `NOTIFY` when it changes, also the tables the AI makes, so changes by hand, by a sync or by the AI count like any other. The topic is the name of the table. What is not in those databases calls `hub_live::Live::tell`. A statement that changes nothing is no news, so that a look at something never makes everybody look again.
 2. **Apps hear that something changed, not what.** `/live` sends the topics over one long answer (server-sent events). The app then asks for what it shows in the usual way. So there is one place that decides who may see what, and an app that missed something only has to ask again.
-3. **Screens follow topics.** `Loaded::follow(cx, &["entities"], ...)` fetches now and whenever one of the topics changes, and keeps showing the old answer until the new one is there.
+3. **Screens follow topics.** `Loaded::follow(cx, &["entities"], ...)` fetches now and whenever one of the topics changes, and keeps showing the old answer until the new one is there. What can show anything uses `on_any_change`. Both ask for the same thing only once at a time: whatever changes before the answer is there is one more question afterwards. To see what changes and who asks, start a hub with `HOMEHUB_LOG=info,hub_live=debug,tower_http=debug`.
 
 The same line of news tells the app whether the hub is there. The hub says something at least every 15 seconds. When it stays quiet for twice as long, `HubIs` becomes `Away`: the lights in the house go out, the title bar says so, and the app looks for the hub until it is back.
 
