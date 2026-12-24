@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use hub_index::{Audience, Key, OUTSIDE, is_private};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
-use jiff_sqlx::ToSqlx;
+use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
 use crate::{
@@ -321,8 +321,16 @@ impl Wiki {
         Ok(taken.rows_affected() > 0)
     }
 
+    /// When somebody has put it in order the last time.
+    pub async fn tidied_at(&self) -> Result<Option<Timestamp>> {
+        let at: Option<SqlTimestamp> =
+            sqlx::query_scalar("select tidied_at from this_wiki").fetch_one(&self.pool).await?;
+        Ok(at.map(SqlTimestamp::to_jiff))
+    }
+
+    /// The next one can begin.
     pub async fn end_turn(&self, run: Uuid) -> Result<()> {
-        let query = "update this_wiki set keeper = null, until = null where keeper = $1";
+        let query = "update this_wiki set keeper = null, until = null, tidied_at = now() where keeper = $1";
         sqlx::query(query).bind(run).execute(&self.pool).await?;
         Ok(())
     }

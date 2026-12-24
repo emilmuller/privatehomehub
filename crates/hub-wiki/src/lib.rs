@@ -54,7 +54,7 @@ pub use page::Sight;
 pub use person::Person;
 pub use questions::Ask;
 pub use routes::router;
-pub use sources::{Kept, NewMemo, Origin};
+pub use sources::{For, Kept, NewMemo, Origin};
 pub use text::links;
 
 /// What apps listen to for changes of any wiki that they may see.

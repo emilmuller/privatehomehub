@@ -14,7 +14,7 @@ use hub_protocol::{
     search::{Find, Found},
     wiki::{SaveWikiPage, WikiOf, WikiPage},
 };
-use hub_wiki::{Cite, Evidence, NewMemo, Origin, Person, Sight, Step, Wiki, WikiError, Wikis, Write};
+use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -127,19 +127,21 @@ impl Kit {
     }
 
     async fn remember(&self, whose: &[Audience], text: &str, quote: &str, private: bool) -> Uuid {
-        self.wikis.remember(memo(text, quote, private), whose, &TimeZone::UTC).await.unwrap().id
+        let whose: Vec<For> = whose.iter().map(|whose| For { whose: *whose, private }).collect();
+        self.wikis.remember(memo(text, quote), &whose, &TimeZone::UTC).await.unwrap().id
     }
 }
 
-fn memo(text: &str, quote: &str, private: bool) -> NewMemo {
+const HOME: For = For { whose: Audience::Home, private: false };
+
+fn memo(text: &str, quote: &str) -> NewMemo {
     NewMemo {
         text: text.into(),
         quote: quote.into(),
         by: Some(ANNA),
         by_name: "Anna".into(),
         at: "2026-12-24T12:00:00Z".parse().unwrap(),
-        origin: Some(Origin { talk: CHAT, message: Uuid::now_v7() }),
-        private,
+        origin: Some(Origin { talk: CHAT, message: Uuid::now_v7(), is_chat: true }),
         outside: false,
     }
 }
@@ -335,11 +337,11 @@ async fn people_have_the_last_word() {
     assert_eq!((settled.card.open, settled.lines[2].by.as_deref()), (0, Some("Anna")));
 
     // The keeper can change what somebody wrote once they have said something else themselves.
-    let mut newer = memo("The hedge is cut in August", "we cut it in august", false);
+    let mut newer = memo("The hedge is cut in August", "we cut it in august");
     let replace = |cites| Step::Replace { number: 5, text: "The hedge is cut in August".into(), cites, check_on: None };
     for (by, is_fine) in [(anna(), false), (emil(), true)] {
         (newer.by, newer.by_name, newer.at) = (Some(by.id), by.name, Timestamp::now());
-        let said = kit.wikis.remember(newer.clone(), &[Audience::Home], &TimeZone::UTC).await.unwrap().id;
+        let said = kit.wikis.remember(newer.clone(), &[HOME], &TimeZone::UTC).await.unwrap().id;
         let written = wiki.write(write(Some(id), vec![replace(from(Evidence::Source(said), "in august"))])).await;
         assert_eq!(written.is_ok(), is_fine, "{written:?}");
     }
@@ -472,8 +474,8 @@ async fn what_is_private_stays_there() {
     let own = Audience::Own(EMIL);
     let open = kit.remember(&[own], "Emil likes sailing", "I like sailing", false).await;
     let ring = kit.remember(&[own], "Emil buys Anna a ring", "I will buy her a ring", true).await;
-    let refusing = memo("A ring", "a ring", true);
-    assert!(kit.wikis.remember(refusing, &[Audience::Home], &TimeZone::UTC).await.is_ok());
+    let for_all = For { private: true, ..HOME };
+    refused(kit.wikis.remember(memo("A ring", "a ring"), &[for_all], &TimeZone::UTC).await, "not private");
     assert!(kit.wikis.home().memos(10, 0).await.unwrap().is_empty(), "nothing private gets to the family");
 
     let sailing = || from(Evidence::Source(open), "sailing");
@@ -571,7 +573,7 @@ async fn a_storm_of_changes() {
         tokio::spawn(async move {
             for round in 0..ROUNDS {
                 let text = format!("Keeper {n} found {round}");
-                let kept = wikis.remember(memo(&text, &text, false), &[Audience::Home], &TimeZone::UTC).await.unwrap();
+                let kept = wikis.remember(memo(&text, &text), &[HOME], &TimeZone::UTC).await.unwrap();
                 let steps = vec![add(&text, from(Evidence::Source(kept.id), &text))];
                 wiki.write(write(Some(id), steps)).await.unwrap();
                 let other =

@@ -20,8 +20,10 @@ create table sources (
     said_by        uuid,
     said_by_name   text not null default '',
     said_at        timestamptz,
+    -- The chat between people or the conversation with the AI, and the message in it.
     talk           uuid,
     message        uuid,
+    is_chat        boolean not null default false,
     -- Only for conversations that are private.
     private        boolean not null default false,
     -- Somebody who does not live here says so.
@@ -144,7 +146,9 @@ create table this_wiki (
     sees_home   boolean not null default true,
     -- Whoever puts it in order right now.
     keeper      uuid,
-    until       timestamptz
+    until       timestamptz,
+    -- When that was done the last time.
+    tidied_at   timestamptz
 );
 insert into this_wiki default values;
 

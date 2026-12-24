@@ -17,6 +17,8 @@ pub struct Written {
 
 /// Two lines are more or less the same from here on, and the second is the first after somebody has changed it.
 const ALIKE: f64 = 0.4;
+/// More comparisons than this take too long. Then only lines with the same words are the same.
+const MOST_COMPARISONS: usize = 40_000;
 
 /// Headings hold the lines below them together, and say nothing by themselves.
 pub fn heading(text: &str) -> Option<usize> {
@@ -111,6 +113,13 @@ pub fn write<'a>(lines: impl IntoIterator<Item = &'a Written>, definitions: &[St
     text
 }
 
+/// Nothing is above the first line, whatever was there before.
+pub fn begin(lines: &mut [Written]) {
+    if let Some(first) = lines.first_mut() {
+        first.gap = false;
+    }
+}
+
 /// What somebody did with a page. The numbers are places in the page before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
@@ -165,34 +174,56 @@ fn as_set(notes: &[u32]) -> BTreeSet<u32> {
     notes.iter().copied().collect()
 }
 
-/// Between two lines that stayed, some are gone and some are new. The ones that are alike are the same line.
+/// Between two lines that stayed, some are gone and some are new. The ones that are most alike are the same line, as far
+/// as that is possible without changing their order.
 fn pair(before: &[Written], next: usize, gone: &mut Vec<usize>, new: &mut Vec<Written>, changes: &mut Vec<Change>) {
+    let (gone, new) = (std::mem::take(gone), std::mem::take(new));
+    let is_little = gone.len() * new.len() <= MOST_COMPARISONS;
+    let alike = |one: usize, other: usize| {
+        let (one, other) = (&before[gone[one]].text, &new[other].text);
+        if one == other {
+            return Some(2.0);
+        }
+        Some(strsim::sorensen_dice(one, other)).filter(|alike| is_little && *alike >= ALIKE)
+    };
+    // How alike the rests from here on are at best, and whether these two belong together then.
+    let mut best = vec![vec![(0.0, false); new.len() + 1]; gone.len() + 1];
+    for n in (0..gone.len()).rev() {
+        for m in (0..new.len()).rev() {
+            let apart = f64::max(best[n + 1][m].0, best[n][m + 1].0);
+            let together = alike(n, m).map(|alike| alike + best[n + 1][m + 1].0).filter(|together| *together > apart);
+            best[n][m] = (together.unwrap_or(apart), together.is_some());
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut n, mut m) = (0, 0);
+    while n < gone.len() && m < new.len() {
+        if best[n][m].1 {
+            pairs.push((n, m));
+            (n, m) = (n + 1, m + 1);
+        } else if best[n + 1][m].0 >= best[n][m + 1].0 {
+            n += 1;
+        } else {
+            m += 1;
+        }
+    }
+
     let mut behind = gone.first().copied().unwrap_or(next).checked_sub(1);
-    let mut gone = std::mem::take(gone).into_iter().peekable();
-    let mut added = Vec::new();
-    for line in std::mem::take(new) {
-        let rest: Vec<usize> = gone.clone().collect();
-        let alike = |at: &usize| {
-            before[*at].text == line.text || strsim::normalized_levenshtein(&before[*at].text, &line.text) >= ALIKE
-        };
-        let Some(same) = rest.into_iter().find(alike) else {
-            added.push(line);
-            continue;
-        };
+    let (all_gone, all_new) = (gone.len(), new.len());
+    let (mut gone, mut new) = (gone.into_iter(), new.into_iter());
+    let (mut n, mut m) = (0, 0);
+    for (one, other) in pairs.into_iter().chain([(all_gone, all_new)]) {
+        let added: Vec<Written> = new.by_ref().take(other - m).collect();
         if !added.is_empty() {
-            changes.push(Change::Add(behind, std::mem::take(&mut added)));
+            changes.push(Change::Add(behind, added));
         }
-        while let Some(at) = gone.next_if(|at| *at < same) {
-            changes.push(Change::Remove(at));
+        changes.extend(gone.by_ref().take(one - n).map(Change::Remove));
+        if let (Some(at), Some(line)) = (gone.next(), new.next()) {
+            changes.push(Change::Replace(at, line));
+            behind = Some(at);
         }
-        gone.next();
-        changes.push(Change::Replace(same, line));
-        behind = Some(same);
+        (n, m) = (one + 1, other + 1);
     }
-    if !added.is_empty() {
-        changes.push(Change::Add(behind, added));
-    }
-    changes.extend(gone.map(Change::Remove));
 }
 
 /// What a text links to, written as `[[name]]` or `[[name|other words]]`.
@@ -269,6 +300,13 @@ Size 38 since the autumn. [^1][^2]
         let changes = difference(&read("Size 38 [^1]\nRed"), &read("Size 39\nRed"));
         assert_eq!(changes, [Change::Replace(0, Written { text: "Size 39".into(), ..Written::default() })]);
         assert_eq!(difference(&read(PAGE), &read(PAGE)), []);
+
+        // Something new in front of a line that is changed as well does not take its place.
+        let changes =
+            difference(&read("Emma swims on Mondays [^1]"), &read("Noah swims on Fridays\nEmma swims on Tuesdays"));
+        let is_same_line = matches!(&changes[..], [Change::Add(None, new), Change::Replace(0, line)]
+            if new[0].text.starts_with("Noah") && line.text.starts_with("Emma"));
+        assert!(is_same_line, "{changes:?}");
     }
 
     #[test]

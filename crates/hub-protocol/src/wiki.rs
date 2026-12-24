@@ -91,9 +91,10 @@ pub struct WikiSource {
     pub text: String,
     pub by: Option<String>,
     pub at: Option<Timestamp>,
-    /// The chat or conversation it comes from, and the message.
+    /// The chat between people it comes from, or the conversation with the AI, and the message.
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
+    pub is_chat: bool,
     /// Somebody who does not live here says so.
     pub outside: bool,
 }
@@ -152,8 +153,10 @@ pub struct WikiMemo {
     pub quote: String,
     pub by: Option<String>,
     pub at: Timestamp,
+    /// The chat between people it comes from, or the conversation with the AI, and the message.
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
+    pub is_chat: bool,
     /// Pages that rest on it.
     pub pages: Vec<String>,
     /// It comes from a private conversation.

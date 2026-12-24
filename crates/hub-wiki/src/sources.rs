@@ -28,9 +28,19 @@ const LONGEST: usize = 20_000;
 /// The place in a chat, or in a conversation with the AI, where something was said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Origin {
-    /// The chat or the conversation.
+    /// The chat between people, or the conversation.
     pub talk: Uuid,
     pub message: Uuid,
+    pub is_chat: bool,
+}
+
+/// A wiki that gets a memo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct For {
+    pub whose: Audience,
+    /// Others must not hear of it through the AI of this person, because not everybody at home was there when it was said.
+    /// Never so for the family.
+    pub private: bool,
 }
 
 /// Something worth keeping that somebody said.
@@ -44,8 +54,6 @@ pub struct NewMemo {
     pub by_name: String,
     pub at: Timestamp,
     pub origin: Option<Origin>,
-    /// Nobody else may hear of it through the AI. Only for conversations that are private.
-    pub private: bool,
     /// Whoever said it does not live here.
     pub outside: bool,
 }
@@ -62,7 +70,7 @@ impl Wikis {
     /// of the people who were. From then on it is found, and it is [in mind](Wiki::in_mind) until a page has it.
     ///
     /// `zone` is the one of whoever said it, for the day on which they did.
-    pub async fn remember(&self, memo: NewMemo, whose: &[Audience], zone: &TimeZone) -> Result<Kept> {
+    pub async fn remember(&self, memo: NewMemo, whose: &[For], zone: &TimeZone) -> Result<Kept> {
         let text = memo.text.split_whitespace().collect::<Vec<_>>().join(" ");
         if text.is_empty() || text.len() > LONGEST_MEMO || memo.quote.len() > LONGEST {
             return Err(refused("A memo is one sentence, with the words that say so"));
@@ -70,9 +78,9 @@ impl Wikis {
         let on = Some(zone.to_datetime(memo.at).date());
         proven(&text, &[Ground { says: &memo.quote, quote: &memo.quote, on }]).map_err(refused)?;
         let kept = Kept { id: Uuid::now_v7(), memo: NewMemo { text, ..memo } };
-        for audience in whose {
+        for For { whose: audience, private } in whose {
             let wiki = match audience {
-                Audience::Home if kept.memo.private => continue,
+                Audience::Home if *private => return Err(refused("What the family knows is not private")),
                 Audience::Home => self.home(),
                 Audience::Own(whose) => self.wiki_of(self.own(*whose).await?),
             };
@@ -85,7 +93,7 @@ impl Wikis {
                 .bind(own)
                 .execute(&self.0.home)
                 .await?;
-            wiki.keep(&kept).await?;
+            wiki.keep(&kept, *private).await?;
             self.changed(*audience, MEMOS, [kept.id]);
         }
         Ok(kept)
@@ -201,10 +209,11 @@ async fn tidy_page(tx: &mut PgConnection, page: Uuid) -> Result<()> {
 }
 
 impl Wiki {
-    async fn keep(&self, Kept { id, memo }: &Kept) -> Result<()> {
+    async fn keep(&self, Kept { id, memo }: &Kept, private: bool) -> Result<()> {
         sqlx::query(
-            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, private, outside)
-             values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            "insert into sources (id, kind, text, quote, said_by, said_by_name, said_at, talk, message, is_chat, private,
+                                  outside)
+             values ($1, 'memo', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         )
         .bind(id)
         .bind(&memo.text)
@@ -214,7 +223,8 @@ impl Wiki {
         .bind(memo.at.to_sqlx())
         .bind(memo.origin.map(|origin| origin.talk))
         .bind(memo.origin.map(|origin| origin.message))
-        .bind(memo.private)
+        .bind(memo.origin.is_some_and(|origin| origin.is_chat))
+        .bind(private)
         .bind(memo.outside)
         .execute(&self.pool)
         .await?;
@@ -275,6 +285,7 @@ impl Wiki {
                 at: memo.said_at.unwrap_or(memo.added_at).to_jiff(),
                 talk: memo.talk,
                 message: memo.message,
+                is_chat: memo.is_chat,
                 private: memo.private,
                 outside: memo.outside,
             })
@@ -411,6 +422,7 @@ impl Source {
             said_at: None,
             talk: None,
             message: None,
+            is_chat: false,
             private: false,
             outside: false,
             added_at: Timestamp::now().to_sqlx(),

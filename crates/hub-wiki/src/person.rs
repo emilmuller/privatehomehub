@@ -74,11 +74,13 @@ impl Wiki {
         let hand = sources::by_hand(who, private);
         work.hand = sources::add(&mut work.draft.tx, &hand).await?;
 
-        let before: Vec<Written> = base.lines.iter().map(|line| written(line, &change.sources)).collect();
+        let mut before: Vec<Written> = base.lines.iter().map(|line| written(line, &change.sources)).collect();
         // Whatever rests on something that is gone by now is gone as well, also from a text that somebody still has.
         let gone =
             |note: &u32| (*note as usize).checked_sub(1).and_then(|at| work.notes.get(at)).is_some_and(Option::is_none);
-        let after: Vec<Written> = after.into_iter().filter(|line| !line.notes.iter().any(gone)).collect();
+        let mut after: Vec<Written> = after.into_iter().filter(|line| !line.notes.iter().any(gone)).collect();
+        text::begin(&mut before);
+        text::begin(&mut after);
         work.apply(&base, difference(&before, &after)).await?;
         work.tell(&base, about).await?;
         if let Some((folder, name, always)) = &base.page {

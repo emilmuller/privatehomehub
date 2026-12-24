@@ -92,6 +92,7 @@ pub(crate) struct Source {
     pub said_at: Option<SqlTimestamp>,
     pub talk: Option<Uuid>,
     pub message: Option<Uuid>,
+    pub is_chat: bool,
     pub private: bool,
     pub outside: bool,
     pub added_at: SqlTimestamp,
@@ -104,7 +105,7 @@ pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_per
                                            'source', source, 'quote', quote, 'version', version) order by nth), '[]')
                                 from line_sources where line = lines.id) as cites";
 pub(crate) const SOURCE: &str = "id, kind, part, thing, address, title, text, quote, said_by, said_by_name, \
-                                 said_at, talk, message, private, outside, added_at";
+                                 said_at, talk, message, is_chat, private, outside, added_at";
 
 impl Source {
     /// What the search calls it, for what another part of the hub keeps.
@@ -148,6 +149,7 @@ impl Source {
             at: self.said_at.map(SqlTimestamp::to_jiff),
             talk: self.talk,
             message: self.message,
+            is_chat: self.is_chat,
             outside: self.outside,
         }
     }
