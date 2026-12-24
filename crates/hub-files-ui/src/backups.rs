@@ -810,7 +810,7 @@ fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpu
         .gap(px(14.))
         .px(px(16.))
         .py(px(12.))
-        .rounded(px(14.))
+        .rounded(style.metrics.card_radius)
         .border_1()
         .cursor_pointer()
         .border_color(if chosen { c.accent } else { c.control_border })

@@ -146,7 +146,7 @@ pub fn open(key: String, cx: &mut App) {
     if !Account::is_in(cx) {
         cx.global_mut::<Desk>().wanted = Some(key);
         show_home(cx);
-    } else if let Some(section) = section(&key).filter(|section| section.within.is_some()) {
+    } else if let Some(section) = section(&key).filter(|section| section.setting || section.within.is_some()) {
         go(Goal::Section(section.id), None, cx);
     } else if let Some(thing) = thing(&key, cx) {
         show(thing, cx);

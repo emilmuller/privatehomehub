@@ -19,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, Toolbar, badge, flyout, glass, menu,
-    motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title, smooth,
+    motion::Rise, page_width, progress_ring, screen, side, side_heading, side_title, smooth, to_go_to,
 };
 use uuid::Uuid;
 
@@ -397,11 +397,7 @@ impl Paperwork {
             .gap(px(10.))
             .px(px(10.))
             .py(px(7.))
-            .rounded(style.metrics.control_radius)
-            .map(|this| match is_here {
-                true => this.bg(c.subtle_pressed),
-                false => this.hover(|this| this.bg(c.subtle_hover)),
-            })
+            .map(|this| to_go_to(this, is_here, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
             .child(div().flex_none().child(front))
             .child(

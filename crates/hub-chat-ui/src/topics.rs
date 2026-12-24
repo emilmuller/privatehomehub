@@ -11,7 +11,9 @@ use gpui_kit::{
 };
 use hub_app::{Account, Hit, HomeAssistant, Loaded, failure, go_to, go_to_and, online, own_window, show};
 use hub_client::protocol::ai::{Conversation, ConversationChange, ConversationKind, ConversationState, Found};
-use hub_ui::{ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side_heading, side_item};
+use hub_ui::{
+    ActiveStyle, Button, Field, Icon, Light, Picked, StyledText, Sure, open_menu, side_heading, side_item, to_go_to,
+};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -287,19 +289,14 @@ impl Assistant {
         div()
             .id(("conversation", id.as_u128() as u64))
             .group(group.clone())
-            .relative()
             .flex()
             .items_center()
             .gap(px(8.))
             .h(px(30.))
             .pl(px(10.))
             .pr(px(10.))
-            .rounded(style.metrics.control_radius)
             .cursor_pointer()
-            .map(|this| match is_selected {
-                true => this.bg(c.selected),
-                false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-            })
+            .map(|this| to_go_to(this, is_selected, cx))
             .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                 if event.click_count() == 2 {
                     return this.open_apart(id, cx);

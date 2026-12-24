@@ -1,14 +1,14 @@
 //! What the calendar knows about one person: what is on with them, and their birthday.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Window, div, px};
-use hub_app::Loaded;
+use gpui_kit::{App, Context, Entity, Task, Window, div, px};
+use hub_app::{Account, Loaded};
 use hub_client::{Error, Session, protocol::calendar::*};
 use hub_ui::{ActiveStyle, StyledText};
 use jiff::{
-    ToSpan, ZonedDateTime,
+    Timestamp, ToSpan, ZonedDateTime,
     civil::{Date, Time},
 };
 use uuid::Uuid;
@@ -18,28 +18,49 @@ use crate::{TOPICS, next, words};
 /// How far ahead to look, in days, and how much of that is shown.
 const AHEAD: i32 = 60;
 const SHOWN: usize = 5;
+/// The same where everybody is shown at once.
+const IN_SHORT: usize = 2;
+
+async fn ahead(session: Session) -> Result<next::Known, Error> {
+    let today = ZonedDateTime::now().date();
+    let request = AgendaRequest {
+        from: today,
+        to: words::days_after(today, AHEAD),
+        time_zone: hub_client::time_zone(),
+        calendars: vec![],
+    };
+    let (agenda, calendars, people) =
+        tokio::try_join!(session.agenda(&request), session.calendars(), session.people())?;
+    let people = people.into_iter().map(|person| person.person).collect();
+    Ok(next::Known { occurrences: agenda.occurrences, calendars, people })
+}
+
+/// What is still to come for somebody, the first thing first. Something that repeats counts once, the next time it is
+/// on.
+fn with<'a>(
+    person: Uuid,
+    known: &'a next::Known,
+    now: Timestamp,
+    cx: &App,
+) -> impl Iterator<Item = &'a Occurrence> + use<'a> {
+    let mut seen = HashSet::new();
+    // What only the person here sees is about nobody else, also where it does not say so.
+    let is_me = cx.global::<Account>().me.person.id == person;
+    let mine = known.calendars.iter().filter(|calendar| is_me && calendar.audience == Audience::OnlyMe);
+    let mine: Vec<Uuid> = mine.map(|calendar| calendar.id).collect();
+    let is_ahead = move |it: &&Occurrence| {
+        (it.people.iter().any(|who| who.person == person) || (it.look.is_happening() && mine.contains(&it.calendar)))
+            && it.status != EventStatus::Cancelled
+            && it.look != Look::Task { done: true }
+            && it.ends_at > now
+    };
+    known.occurrences.iter().filter(is_ahead).filter(move |it| seen.insert((it.event, it.title.clone())))
+}
 
 /// What is on with somebody in the next weeks.
 pub fn next_with(person: Uuid, cx: &mut App) -> Entity<With> {
     cx.new(|cx| {
-        Loaded::follow(
-            cx,
-            TOPICS,
-            |this: &mut With| &mut this.known,
-            |session| async move {
-                let today = ZonedDateTime::now().date();
-                let request = AgendaRequest {
-                    from: today,
-                    to: words::days_after(today, AHEAD),
-                    time_zone: hub_client::time_zone(),
-                    calendars: vec![],
-                };
-                let (agenda, calendars, people) =
-                    tokio::try_join!(session.agenda(&request), session.calendars(), session.people())?;
-                let people = people.into_iter().map(|person| person.person).collect();
-                Ok(next::Known { occurrences: agenda.occurrences, calendars, people })
-            },
-        );
+        Loaded::follow(cx, TOPICS, |this: &mut With| &mut this.known, ahead);
         With { person, known: Loaded::Loading }
     })
 }
@@ -53,19 +74,14 @@ impl Render for With {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = ZonedDateTime::now();
         self.known.show(cx, |known| {
-            let mut seen = HashSet::new();
-            let is_with = |it: &&Occurrence| {
-                it.people.iter().any(|who| who.person == self.person)
-                    && it.status != EventStatus::Cancelled
-                    && it.ends_at > now.timestamp()
+            let line = |(index, it): (usize, &Occurrence)| {
+                let mut found = next::details(known, it.clone());
+                // Whose window it is, everybody knows. Only who else is there says something.
+                found.people.retain(|other| other.id != self.person);
+                next::line(index, false, found, &now, cx)
             };
-            // Something that repeats counts once, the next time it is on.
-            let ahead = known.occurrences.iter().filter(is_with).filter(|it| seen.insert((it.event, it.title.clone())));
-            let lines: Vec<_> = ahead
-                .take(SHOWN)
-                .enumerate()
-                .map(|(index, it)| next::line(index, false, next::details(known, it.clone()), &now, cx))
-                .collect();
+            let lines: Vec<_> =
+                with(self.person, known, now.timestamp(), cx).take(SHOWN).enumerate().map(line).collect();
             let style = cx.style();
             let nothing = lines.is_empty().then(|| {
                 // As far in as the lines.
@@ -77,6 +93,52 @@ impl Render for With {
             });
             div().flex().flex_col().children(lines).children(nothing).into_any_element()
         })
+    }
+}
+
+/// What comes next for everybody, for a page that shows them side by side.
+pub struct Everybody {
+    known: Loaded<next::Known>,
+    _clock: Task<()>,
+}
+
+pub fn next_for_everybody(cx: &mut App) -> Entity<Everybody> {
+    cx.new(|cx| {
+        Loaded::follow(cx, TOPICS, |this: &mut Everybody| &mut this.known, ahead);
+        // Things are over at some time, without anybody changing them.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(60)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        });
+        Everybody { known: Loaded::Loading, _clock: clock }
+    })
+}
+
+impl Everybody {
+    /// Always as high, so that nothing moves when it is there or when something is over.
+    pub fn of(&self, person: Uuid, cx: &App) -> impl IntoElement + use<> {
+        const LINE: f32 = 36.;
+        let (style, now) = (cx.style(), ZonedDateTime::now());
+        let known = self.known.ready();
+        let lines: Vec<_> = known
+            .into_iter()
+            .flat_map(|known| with(person, known, now.timestamp(), cx).take(IN_SHORT).map(move |it| (known, it)))
+            .enumerate()
+            .map(|(index, (known, it))| next::short_line(index, next::details(known, it.clone()), &now, cx))
+            .collect();
+        let nothing = (known.is_some() && lines.is_empty()).then(|| {
+            div()
+                .px(px(12.))
+                .py(px(8.))
+                .text_body(&style)
+                .text_color(style.colors.text_tertiary)
+                .child("Nothing planned")
+        });
+        div().flex().flex_col().h(px(LINE * IN_SHORT as f32)).children(lines).children(nothing)
     }
 }
 
