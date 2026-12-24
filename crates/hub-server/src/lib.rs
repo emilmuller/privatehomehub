@@ -39,7 +39,7 @@ use hub_internet::Internet;
 use hub_live::Live;
 use hub_messages::Messages;
 use hub_papers::{Papers, Reader};
-use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, normalize_username};
+use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, calendar::Audience, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
 use hub_vault::VaultError;
@@ -254,8 +254,8 @@ impl Hub {
             live.clone(),
         );
         let readers = readers(&databases).await?;
-        if let Err(error) = hub_screens::move_in(&databases.home).await {
-            tracing::warn!(%error, "the home begins without its list of chores");
+        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
+            tracing::warn!(%error, "the home begins without the screens every home has");
         }
 
         let app = App {

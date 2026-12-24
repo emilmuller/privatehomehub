@@ -94,6 +94,7 @@ pub async fn run(
         "me": { "id": viewer.id, "name": viewer.name },
         "today": now.to_zoned_datetime(viewer.zone.clone()).date().to_string(),
         "now": now.to_string(),
+        "shared": reach.family.is_none(),
         "state": state,
     });
     let task = Arc::new(task);
