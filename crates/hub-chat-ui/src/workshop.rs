@@ -122,8 +122,7 @@ impl Assistant {
         ));
         let is_waiting = matches!(self.conversations, Loaded::Loading);
         let nothing = (projects.is_empty() && !is_waiting).then(|| {
-            let words =
-                "Each project is a folder on your computer. They are listed here with everything you talked about.";
+            let words = "Each project is a folder on your computer. Your projects and their chats are listed here.";
             div().px(px(10.)).py(px(4.)).text_caption(&style).text_color(c.text_tertiary).child(words)
         });
         let lines: Vec<_> = projects.iter().map(|project| self.project(project, cx)).collect();
@@ -166,12 +165,13 @@ impl Assistant {
             .then(|| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(computer.name.clone()));
         let add = {
             let computer = computer.clone();
-            Button::icon_only(SharedString::from(format!("begin-{place_id}")), Icon::Compose, "New conversation")
-                .on_click(cx.listener(move |this, _, window, cx| {
+            Button::icon_only(SharedString::from(format!("begin-{place_id}")), Icon::Compose, "New chat").on_click(
+                cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.start_new(Some(computer.clone()), cx);
                     this.write(window, cx);
-                }))
+                }),
+            )
         };
         let (enter, about) = (computer.clone(), computer.clone());
         let ids: Vec<Uuid> = project.conversations.iter().map(|one| one.id).collect();
@@ -234,11 +234,12 @@ impl Assistant {
         cx: &mut Context<Self>,
     ) {
         let is_here = hands::is_here(&computer, cx);
-        let mut options = vec![Picked::from("New conversation").icon(Icon::Compose)];
+        let mut options = vec![Picked::from("New chat").icon(Icon::Compose)];
         if is_here {
-            options.push(Picked::from("Open the folder").icon(Icon::Folder));
+            options.push(Picked::from("Show in folder").icon(Icon::Folder));
         }
-        let away = Picked::from("Put away").icon(Icon::Archive).note("The folder and its files stay").divided();
+        let away =
+            Picked::from("Remove from list").icon(Icon::Archive).note("Keeps the folder and its files").divided();
         options.push(away);
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -274,8 +275,8 @@ impl Assistant {
 
     fn offer_projects(&self, at: gpui_kit::Point<gpui_kit::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let options = vec![
-            Picked::from("Make something new").icon(Icon::Sparkle).note("In a new folder with a name you choose"),
-            Picked::from("Open a folder").icon(Icon::Folder).note("Work on something that you have already"),
+            Picked::from("New project").icon(Icon::Sparkle).note("Create a new folder"),
+            Picked::from("Open folder").icon(Icon::Folder).note("Use an existing folder"),
         ];
         let this = cx.weak_entity();
         let on_pick = move |index: usize, window: &mut Window, cx: &mut App| {
@@ -288,7 +289,7 @@ impl Assistant {
     }
 
     fn open_folder(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = ask_folder("Choose a folder to work in", window);
+        let chosen = ask_folder("Select a project folder", window);
         cx.spawn_in(window, async move |this, cx| {
             let Some(folder) = chosen.await else { return };
             let _ = this.update_in(cx, |this, window, cx| this.enter(&folder, window, cx));
@@ -308,7 +309,7 @@ impl Assistant {
         // The question has a window of its own, and afterwards the person goes on writing in this one.
         let here = window.window_handle();
         let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            NameForm::new("What should it be called?", "Create", window, cx, move |name, window, cx| {
+            NameForm::new("Project name", "Create", window, cx, move |name, window, cx| {
                 close_dialog(window, cx);
                 let folder = match new_folder(&name) {
                     Ok(folder) => folder,
@@ -384,7 +385,7 @@ impl Assistant {
         if !is_shown && !is_open && !Path::new(&computer.folder).join("index.html").is_file() {
             return None;
         }
-        let name = if is_shown { "Close the page" } else { "Show the page" };
+        let name = if is_shown { "Hide preview" } else { "Show preview" };
         Some(Button::icon_only("preview", Icon::Eye, name).selected(is_shown).on_click(cx.listener(
             move |this, _, _, cx| {
                 if is_shown {
@@ -444,7 +445,7 @@ impl Assistant {
     pub(crate) fn folder_button(&self, cx: &Context<Self>) -> Option<Button> {
         let computer = self.computer(cx).filter(|computer| hands::is_here(computer, cx))?;
         let folder = PathBuf::from(&computer.folder);
-        let button = Button::icon_only("show-folder", Icon::Folder, "Open the folder");
+        let button = Button::icon_only("show-folder", Icon::Folder, "Show in folder");
         Some(button.on_click(move |_, _, cx| cx.open_with_system(&folder)))
     }
 
@@ -471,13 +472,12 @@ impl Assistant {
         let (title, note) = match self.computer(cx) {
             Some(computer) => (
                 name(&computer.folder),
-                "Say what you want to have, in your own words. I write the files, try them out, and you can undo \
-                 everything.",
+                "Describe what you want. The assistant writes the files and tests them, and you can undo every change.",
             ),
             None => (
                 "What do you want to make?".into(),
-                "A page for a birthday, a game for the kids, a program that sorts your invoices. Begin with a new \
-                 project, or open a folder with something that you have already.",
+                "For example a birthday page, a game for the kids or a program that sorts your invoices. Start a new \
+                 project, or open an existing folder.",
             ),
         };
         let start = self.computer(cx).is_none().then(|| {
@@ -492,7 +492,7 @@ impl Assistant {
                         .on_click(cx.listener(|this, _, window, cx| this.make_project(window, cx))),
                 )
                 .child(
-                    Button::new("open", "Open a folder")
+                    Button::new("open", "Open folder")
                         .icon(Icon::Folder)
                         .large()
                         .on_click(cx.listener(|this, _, window, cx| this.open_folder(window, cx))),
@@ -516,16 +516,16 @@ impl Assistant {
     /// Something to begin with, which can be said with a click.
     pub(crate) fn things_to_make(&self, cx: &mut Context<Self>) -> AnyElement {
         const NEW: [(&str, &str); 4] = [
-            ("A web page", "Make a beautiful web page. Ask me first what it is about and who it is for."),
-            ("A small game", "Make a small game that we can play on this computer. Suggest three ideas first."),
-            ("Something useful", "Make a small program that saves me some work. Ask me what I do over and over again."),
-            ("Surprise me", "Make something small and delightful that I would not expect, and show it to me."),
+            ("Web page", "Make a beautiful web page. Ask me first what it's about and who it's for."),
+            ("Game", "Make a small game that we can play on this computer. Suggest three ideas first."),
+            ("Tool", "Make a small program that saves me time. Ask me which tasks I repeat often."),
+            ("Surprise me", "Make something small and fun that I wouldn't expect, and show it to me."),
         ];
         const THERE: [(&str, &str); 4] = [
-            ("What is this?", "Look around and tell me what this is, how it is built, and how to run it."),
-            ("Try it out", "Get this running on this computer, and tell me how I can see it."),
-            ("Find problems", "Look for mistakes in here. Show me the most important ones before you change anything."),
-            ("Make it better", "What would make this much better? Suggest a few things, the best one first."),
+            ("Explain this project", "Explain what this project does, how it's built and how to run it."),
+            ("Run it", "Run this project on this computer, and tell me how to open it."),
+            ("Find bugs", "Look for bugs in this project. Show me the most important ones before you change anything."),
+            ("Suggest improvements", "What would improve this project most? Suggest a few things, the best one first."),
         ];
         let Some(computer) = self.computer(cx) else { return div().into_any_element() };
         // Nothing was said about it, so whether there are files decides. Another computer cannot be asked for that.

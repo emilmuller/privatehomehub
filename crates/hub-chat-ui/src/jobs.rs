@@ -216,8 +216,8 @@ impl Jobs {
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let words = "Your assistant looks at what's new and what's coming up, and suggests things it can do for you. \
-                     Nothing happens until you accept.";
+        let words =
+            "Your assistant suggests tasks based on what's new and what's coming up. Nothing runs until you accept.";
         let asked = "Tasks run on your hub, even when your computer is off. Results show up in your chat. To add or \
                      change a task, ask your assistant.";
         let section = |title: &'static str, words: &'static str| {

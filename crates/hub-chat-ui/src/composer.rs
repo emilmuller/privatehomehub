@@ -327,14 +327,14 @@ impl Composer {
 
 /// How freely the AI may work in a folder.
 const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
-    (Freedom::Look, Icon::Eye, "Only look", "Read everything and make a plan, but change nothing"),
-    (Freedom::Ask, Icon::Shield, "Ask about everything", "Ask before each change and each command"),
-    (Freedom::Files, Icon::Edit, "Change files", "You can undo each change. I ask before running commands"),
+    (Freedom::Look, Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
+    (Freedom::Ask, Icon::Shield, "Ask before changes", "Asks before each change and each command"),
+    (Freedom::Files, Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
     (
         Freedom::Everything,
         Icon::Sparkle,
-        "Work freely",
-        "Also run commands. I still ask before something reaches further than this folder",
+        "Full access",
+        "Edits files and runs commands, asks before leaving this folder",
     ),
 ];
 
@@ -354,7 +354,7 @@ impl Render for Composer {
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
             (_, true) => "Send a follow-up".into(),
-            _ if self.is_workshop => "What should we make?".into(),
+            _ if self.is_workshop => "Describe what you want to make".into(),
             _ => "Ask anything".into(),
         };
         if self.hint != hint {

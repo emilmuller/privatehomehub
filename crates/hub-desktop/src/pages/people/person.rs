@@ -231,8 +231,8 @@ impl Person {
                     (None, None) => format!("Creating an invitation for {name}…"),
                 };
                 let how = match hub_release::app_for_others() {
-                    Some(_) => format!("It tells {name} where to get the app."),
-                    None => format!("{name} pastes it into the app."),
+                    Some(_) => "It includes a link to download the app.".to_owned(),
+                    None => format!("{name} can paste it into the app."),
                 };
                 let copy = this.clone();
                 let copy = Button::new("copy", if *copied { "Copied" } else { "Copy invitation" })
@@ -277,7 +277,7 @@ impl Person {
 fn invitation(home: &str, link: &str, app: Option<&str>) -> String {
     let get = app.map(|app| format!("1. Get the app for Windows and open it: {app}\n2. ")).unwrap_or_default();
     format!(
-        "Come on in to {home}, on Private Home Hub!\n\n{get}Copy this whole message and paste it into the app.\n\n{link}"
+        "You're invited to join {home} on Private Home Hub.\n\n{get}Copy this whole message and paste it into the app.\n\n{link}"
     )
 }
 
