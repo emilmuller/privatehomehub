@@ -1,15 +1,13 @@
-use std::{collections::HashMap, sync::Arc};
-
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
 use hub_app::{HomeLocation, HomeThemes, Section};
 use hub_files_ui::PhotoOfTheDay;
-use hub_themes::{Choice, Scene, Season, Theme, Themes, When};
+use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
+    ActiveStyle, Appearance, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
     Tone, home_place, page, page_width, row, smooth, switch, worn,
 };
-use jiff::{ZonedDateTime, civil::Date};
+use jiff::ZonedDateTime;
 
 use crate::look;
 
@@ -20,44 +18,9 @@ pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::N
 
 /// How the app looks: a theme, light or dark, and the photo on Home.
 struct AppearancePage {
-    /// By the id of the theme.
-    previews: HashMap<String, Entity<ThemePreview>>,
+    previews: Vec<(&'static Theme, Entity<ThemePreview>)>,
     trouble: Option<SharedString>,
     photo: Entity<PhotoOfTheDay>,
-}
-
-/// Themes that belong together on the page, in this order.
-#[derive(Clone, Copy, PartialEq)]
-enum Group {
-    Space,
-    Nature,
-    Holidays,
-    Plain,
-    /// Somebody at home made them.
-    Ours,
-}
-
-impl Group {
-    const ALL: [(Self, &str); 5] = [
-        (Self::Space, "Space"),
-        (Self::Nature, "Nature"),
-        (Self::Holidays, "Holidays"),
-        (Self::Plain, "Plain"),
-        (Self::Ours, "Your home's themes"),
-    ];
-
-    fn of(theme: &Theme) -> Self {
-        // Those that come with the app have a word for an id.
-        if theme.id.parse::<uuid::Uuid>().is_ok() {
-            return Self::Ours;
-        }
-        match (&theme.when, &theme.scene) {
-            (Some(When::Holiday(_)), _) => Self::Holidays,
-            (_, Scene::None) => Self::Plain,
-            (_, Scene::Land(_) | Scene::Powder(_)) => Self::Nature,
-            _ => Self::Space,
-        }
-    }
 }
 
 /// Space between two themes.
@@ -68,23 +31,9 @@ impl AppearancePage {
         let photo = cx.new(PhotoOfTheDay::new);
         cx.observe(&photo, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
-        cx.observe_global::<HomeThemes>(|this, cx| this.look_again(cx)).detach();
-        let mut this = Self { previews: HashMap::new(), trouble: None, photo };
-        this.look_again(cx);
-        this
-    }
-
-    /// Only a theme that has changed gets a new preview.
-    fn look_again(&mut self, cx: &mut Context<Self>) {
-        let themes = HomeThemes::get(cx).all.clone();
-        self.previews.retain(|id, _| themes.iter().any(|theme| theme.id == *id));
-        for theme in themes {
-            if self.previews.get(&theme.id).is_none_or(|preview| **preview.read(cx).theme() != theme) {
-                let theme = Arc::new(theme);
-                self.previews.insert(theme.id.clone(), cx.new(|cx| ThemePreview::new(theme, cx)));
-            }
-        }
-        cx.notify();
+        cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
+        let previews = themes().iter().map(|theme| (theme, cx.new(|cx| ThemePreview::new(theme, cx)))).collect();
+        Self { previews, trouble: None, photo }
     }
 
     fn choose(&mut self, change: impl FnOnce(&mut Choice), cx: &mut Context<Self>) {
@@ -103,23 +52,23 @@ impl AppearancePage {
         cx.notify();
     }
 
-    fn tile(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn tile(
+        &self,
+        theme: &'static Theme,
+        preview: &Entity<ThemePreview>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let preview = self.previews.get(&theme.id)?.clone();
         let is_chosen = HomeThemes::get(cx).choice.theme == theme.id;
         let is_worn = worn(cx).id == theme.id;
         let radius = style.metrics.card_radius + px(2.);
-        let id = theme.id.clone();
-        let choose = cx.listener(move |this, _, _, cx| {
-            let id = id.clone();
-            this.choose(|choice| choice.theme = id, cx);
-        });
+        let choose = cx.listener(|this, _, _, cx| this.choose(|choice| choice.theme = theme.id.to_owned(), cx));
         let name = div()
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(div().min_w_0().truncate().text_strong(&style).child(theme.name.clone()))
+            .child(div().min_w_0().truncate().text_strong(&style).child(theme.name))
             // Another one is on for a while, because of the time of the year.
             .when(is_worn && !is_chosen, |this| {
                 this.child(div().flex_none().text_caption(&style).text_color(c.accent_text).child("Now"))
@@ -132,7 +81,7 @@ impl AppearancePage {
             .overflow_hidden()
             .border_1()
             .border_color(c.card_border)
-            .child(preview);
+            .child(preview.clone());
         let frame = div()
             .relative()
             .p(px(3.))
@@ -155,10 +104,10 @@ impl AppearancePage {
                         .child(Icon::Check.size(px(13.)).text_color(c.on_accent)),
                 )
             });
-        let tile = div()
+        div()
             .id(SharedString::from(format!("theme-{}", theme.id)))
             .role(Role::RadioButton)
-            .aria_label(theme.name.clone())
+            .aria_label(theme.name)
             .flex()
             .flex_col()
             .min_w_0()
@@ -170,33 +119,15 @@ impl AppearancePage {
                 div()
                     .px(px(6.))
                     .child(name)
-                    .child(div().text_caption(&style).truncate().child(theme.about.clone())),
-            );
-        Some(tile.into_any_element())
+                    .child(div().text_caption(&style).truncate().child(theme.about)),
+            )
     }
 
-    fn themes(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let style = cx.style();
+    fn themes(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let room = (page_width(window, cx).as_f32() - 280.).min(PAGE_WIDTH.as_f32());
         let columns = ((room / 250.) as u16).clamp(1, 4);
-        let all = HomeThemes::get(cx).all.clone();
-        let group = |(group, title): (Group, &'static str)| {
-            let tiles: Vec<_> = all
-                .iter()
-                .filter(|theme| Group::of(theme) == group)
-                .filter_map(|theme| self.tile(theme, cx))
-                .collect();
-            (!tiles.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(div().text_body(&style).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().grid().grid_cols(columns).gap(px(GAP)).children(tiles))
-                    .into_any_element()
-            })
-        };
-        Group::ALL.into_iter().filter_map(group).collect()
+        let tiles: Vec<_> = self.previews.iter().map(|(theme, preview)| self.tile(theme, preview, cx)).collect();
+        div().grid().grid_cols(columns).gap(px(GAP)).children(tiles)
     }
 
     fn mode(&self, cx: &mut Context<Self>) -> Card {
@@ -249,7 +180,7 @@ impl AppearancePage {
     /// Themes that come and go with the year. Nobody gets them without asking for it.
     fn year(&self, cx: &mut Context<Self>) -> Card {
         let style = cx.style();
-        let Themes { all, choice, .. } = HomeThemes::get(cx).clone();
+        let choice = HomeThemes::get(cx).choice.clone();
         let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
         let latitude = home_place(cx).unwrap_or_else(Place::of_this_computer).latitude;
         let words = if Season::at(ZonedDateTime::now().date(), latitude).is_some() {
@@ -295,37 +226,28 @@ impl AppearancePage {
                 cx,
             ));
         if choice.holidays {
-            let mut themes: Vec<_> = all
-                .iter()
-                .filter_map(|theme| match &theme.when {
-                    Some(When::Holiday(_)) => Some((next(theme, cx), theme)),
-                    _ => None,
-                })
-                .collect();
-            themes.sort_by_key(|((from, _), _)| *from);
-            let rows = themes.into_iter().map(|((_, words), theme)| self.holiday(theme, words, &choice, cx));
-            card = card.child(div().flex().flex_col().pb(px(8.)).children(rows.collect::<Vec<_>>()));
+            let themes = themes().iter().filter(|theme| matches!(theme.when, Some(When::Holiday(_))));
+            let rows: Vec<_> = themes.map(|theme| self.holiday(theme, &choice, cx)).collect();
+            card = card.child(div().flex().flex_col().pb(px(8.)).children(rows));
         }
         card
     }
 
-    fn holiday(&self, theme: &Theme, when: SharedString, choice: &Choice, cx: &mut Context<Self>) -> AnyElement {
+    fn holiday(&self, theme: &'static Theme, choice: &Choice, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let is_on = !choice.without.contains(&theme.id);
-        let id = theme.id.clone();
-        let turn = cx.listener(move |this, on: &bool, _, cx| {
-            let (id, on) = (id.clone(), *on);
+        let is_on = !choice.without.iter().any(|without| without == theme.id);
+        let turn = cx.listener(|this, on: &bool, _, cx| {
             this.choose(
                 |choice| {
-                    choice.without.retain(|without| *without != id);
+                    choice.without.retain(|without| without != theme.id);
                     if !on {
-                        choice.without.push(id);
+                        choice.without.push(theme.id.to_owned());
                     }
                 },
                 cx,
             );
         });
-        let tick = Tick::new(SharedString::from(format!("holiday-{}", theme.id)), theme.name.clone(), is_on)
+        let tick = Tick::new(SharedString::from(format!("holiday-{}", theme.id)), theme.name, is_on)
             .on_change(move |on, window, cx| turn(&on, window, cx));
         div()
             .flex()
@@ -335,40 +257,18 @@ impl AppearancePage {
             .pl(px(56.))
             .pr(px(16.))
             .child(tick)
-            .child(div().flex_1().min_w_0().truncate().child(theme.name.clone()))
-            .child(div().text_caption(&style).child(when))
+            .child(div().flex_1().min_w_0().truncate().child(theme.name))
+            .child(div().text_caption(&style).child(next(theme, cx)))
             .into_any_element()
     }
 
-    fn make(&self, cx: &App) -> Card {
-        const WORDS: &str = "I'd like a new theme for the app. Ask me what I want to see, then create it and turn it on.";
-        Card::new().flush().child(row(
-            Icon::Sparkle.size(px(24.)).text_color(cx.style().colors.text_secondary),
-            "Create a theme",
-            "Describe a place, a season or a color to the assistant. Everyone in your home can use the theme.",
-            vec![
-                Button::new("make", "Ask the assistant")
-                    .on_click(|_, _, cx| hub_chat_ui::ask(WORDS.into(), cx))
-                    .into_any_element(),
-            ],
-            true,
-            cx,
-        ))
-    }
 }
 
-/// When a theme is on the next time, to sort by and in words.
-fn next(theme: &Theme, cx: &App) -> (Option<Date>, SharedString) {
-    let Some(days) = HomeThemes::get(cx).days.iter().find(|days| days.theme == theme.id) else {
-        return (None, "No date yet".into());
-    };
-    let words = if days.from == days.to {
-        days.from.strftime("%-d %B").to_string()
-    } else {
-        let from = if days.from.month() == days.to.month() { "%-d" } else { "%-d %B" };
-        format!("{}–{}", days.from.strftime(from), days.to.strftime("%-d %B"))
-    };
-    (Some(days.from), words.into())
+/// When a theme is on the next time.
+fn next(theme: &Theme, cx: &App) -> SharedString {
+    let Some(days) = HomeThemes::get(cx).days.iter().find(|days| days.theme == theme.id) else { return "".into() };
+    let from = if days.from.month() == days.to.month() { "%-d" } else { "%-d %B" };
+    format!("{}\u{2013}{}", days.from.strftime(from), days.to.strftime("%-d %B")).into()
 }
 
 impl Render for AppearancePage {
@@ -389,9 +289,8 @@ impl Render for AppearancePage {
                         .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
                 )
                 .child(self.mode(cx))
-                .children(self.themes(window, cx))
-                .child(self.year(cx))
-                .child(self.make(cx)),
+                .child(self.themes(window, cx))
+                .child(self.year(cx)),
             cx,
         )
     }

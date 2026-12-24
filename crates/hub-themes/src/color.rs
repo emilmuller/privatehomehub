@@ -1,9 +1,7 @@
-use std::{fmt, str::FromStr};
+use std::fmt;
 
-use serde::{Deserialize, Serialize, de::Error};
-
-/// A color as people write it, such as `#4c97f5`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// Red, green and blue, such as `0x4c97f5`.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Color(pub u32);
 
 impl Color {
@@ -18,47 +16,8 @@ impl Color {
     }
 }
 
-impl fmt::Display for Color {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "#{:06x}", self.0)
-    }
-}
-
 impl fmt::Debug for Color {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct NoColor;
-
-impl fmt::Display for NoColor {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a color looks like #4c97f5")
-    }
-}
-
-impl std::error::Error for NoColor {}
-
-impl FromStr for Color {
-    type Err = NoColor;
-
-    fn from_str(text: &str) -> Result<Self, NoColor> {
-        let digits = text.trim().trim_start_matches('#');
-        let value = (digits.len() == 6).then(|| u32::from_str_radix(digits, 16).ok()).flatten();
-        value.map(Self).ok_or(NoColor)
-    }
-}
-
-impl Serialize for Color {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for Color {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        std::borrow::Cow::<str>::deserialize(deserializer)?.parse().map_err(D::Error::custom)
+        write!(f, "#{:06x}", self.0)
     }
 }

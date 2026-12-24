@@ -39,13 +39,6 @@ pub fn sun_over_mars(moment: Timestamp) -> Spot {
     Spot { latitude: (0.42565 * season.sin()).asin().to_degrees(), longitude: east(-(hours * 15. + clock + 180.)) }
 }
 
-/// How far north the sun stands over Saturn. That changes in years, and the hour there says nobody anything.
-pub fn sun_over_saturn(moment: Timestamp) -> f64 {
-    // The sun crossed the rings in May 2025, on its way south.
-    let years = (days(moment) - 9_257.) / 365.25;
-    -(26.73_f64.to_radians().sin() * (years / 29.457 * std::f64::consts::TAU).sin()).asin().to_degrees()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,7 +54,5 @@ mod tests {
         let mars = sun_over_mars("2000-01-06T00:00:00Z".parse().unwrap());
         assert!((mars.longitude + 174.72).abs() < 0.5, "{mars:?}");
         assert!((mars.latitude + 24.98).abs() < 0.2, "{mars:?}");
-        // South of the rings since 2025, and furthest seven years later.
-        assert!((-10. ..-7.).contains(&sun_over_saturn("2026-12-24T00:00:00Z".parse().unwrap())));
     }
 }

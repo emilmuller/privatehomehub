@@ -9,4 +9,4 @@
 
 NASA and the USGS neither made this app nor recommend it.
 
-Saturn, its rings and all landscapes are drawn from nothing but numbers.
+All landscapes are drawn from nothing but numbers.

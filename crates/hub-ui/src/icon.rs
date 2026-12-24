@@ -466,14 +466,15 @@ pub fn logo(size: Pixels) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use gpui_kit::{rgb, white};
+    use hub_themes::themes;
 
     use super::*;
-    use crate::{Platform, style::first_theme, system::Accent};
+    use crate::{Platform, system::Accent};
 
     #[test]
     fn colors_go_by_the_ground() {
         for dark in [false, true] {
-            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), first_theme(), &[]);
+            let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], &[]);
             let c = &style.colors;
             for ink in [c.text, c.text_secondary, c.text_tertiary, c.accent_text] {
                 assert_eq!(Lines::of(ink, &style), Lines::Two(c.accent_text), "{ink:?}, dark: {dark}");
@@ -482,7 +483,7 @@ mod tests {
                 assert_eq!(Lines::of(ink, &style), Lines::One, "{ink:?}, dark: {dark}");
             }
         }
-        let day = Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), first_theme(), &[]);
+        let day = Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), &themes()[0], &[]);
         assert_eq!(Lines::of(white(), &day), Lines::One);
     }
 

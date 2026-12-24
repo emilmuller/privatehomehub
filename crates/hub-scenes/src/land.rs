@@ -1,6 +1,6 @@
 //! What `land.wgsl` needs to know.
 
-use hub_themes::{Color, Falling, Land, Powder, Stands, Tree};
+use hub_themes::{Color, Falling, Land, Stands, Tree};
 
 use crate::Shot;
 
@@ -8,21 +8,6 @@ use crate::Shot;
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Numbers([[f32; 4]; 20]);
-
-/// What `powder.wgsl` calls `Powder`.
-#[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct Thrown([[f32; 4]; 7]);
-
-pub(crate) fn thrown(powder: &Powder, shot: &Shot) -> Thrown {
-    let light = |color: Color| {
-        let [r, g, b] = color.light();
-        [r, g, b, 1.]
-    };
-    let [first, second, third, fourth] = powder.colors.map(light);
-    let [frame, way] = frame(shot);
-    Thrown([first, second, third, fourth, light(powder.behind), frame, way])
-}
 
 /// What every scene is told about the picture and whoever looks at it.
 fn frame(shot: &Shot) -> [[f32; 4]; 2] {
@@ -75,8 +60,8 @@ pub(crate) fn numbers(land: &Land, shot: &Shot) -> Numbers {
         with(land.lamps, 1.),
         with(land.bright[0], 0.),
         with(land.bright[1], 0.),
-        [stands(Stands::Town), stands(Stands::Palace), stands(Stands::DecoratedTree), part(land.fireworks)],
-        [yes(land.floating_lamps), yes(land.lanterns), part(land.flowers), f32::from(land.shape)],
+        [stands(Stands::Palace), stands(Stands::DecoratedTree), part(land.fireworks), f32::from(land.shape)],
+        [yes(land.floating_lamps), yes(land.lanterns), 0., 0.],
         frame,
         way,
     ])

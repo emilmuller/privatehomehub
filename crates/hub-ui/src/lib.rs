@@ -85,7 +85,7 @@ pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
-pub use on_photo::{OnPhoto, by_night, on_photo};
+pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Sky, Weather, expect_earth};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;
@@ -101,7 +101,7 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, first_theme, font_for_pictures, home_place, outlook,
+    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook,
     set_night, set_place, set_weather, wear, worn,
 };
 pub use system::has_material;

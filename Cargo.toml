@@ -93,6 +93,7 @@ hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
 hub-scenes = { path = "crates/hub-scenes" }
+hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
 hub-sync = { path = "crates/hub-sync" }
 hub-sound = { path = "crates/hub-sound" }

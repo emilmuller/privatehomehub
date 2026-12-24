@@ -4,14 +4,14 @@
 //! cargo run -p hub-scenes --example look -- <folder> winter,mars [size] [seconds] [arrived] [down] [moment]
 //! ```
 //!
-//! Instead of the name of a theme, the path of a file with one works too. With `all`, it draws every theme there is.
+//! With `all`, it draws every theme there is.
 
 use std::{fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
 use hub_gpu::Picture;
 use hub_scenes::{Shot, Spot, Stage};
-use hub_themes::{Scene, Theme, builtin};
+use hub_themes::{Scene, Theme, get, themes};
 use image::{Rgb, RgbImage};
 use jiff::Timestamp;
 
@@ -30,12 +30,15 @@ fn main() -> Result<()> {
         arrived: or(2, 1.)?,
         down: or(3, 0.)?,
     };
-    let themes: Vec<Theme> = match names.as_str() {
-        "all" => builtin(),
-        names => names.split(',').map(theme).collect::<Result<_>>()?,
+    let wanted: Vec<&Theme> = match names.as_str() {
+        "all" => themes().iter().collect(),
+        names => {
+            let theme = |name| get(name).with_context(|| format!("there is no theme {name}"));
+            names.split(',').map(theme).collect::<Result<_>>()?
+        }
     };
     fs::create_dir_all(folder)?;
-    for theme in themes.into_iter().filter(|theme| theme.scene != Scene::None) {
+    for theme in wanted.into_iter().filter(|theme| theme.scene != Scene::None) {
         let started = Instant::now();
         let mut stage = match Stage::new(&theme.scene, moment, None) {
             Ok(stage) => stage,
@@ -54,11 +57,4 @@ fn main() -> Result<()> {
         RgbImage::from_fn(width, height, pixel).save(Path::new(folder).join(format!("{}.png", theme.id)))?;
     }
     Ok(())
-}
-
-fn theme(name: &str) -> Result<Theme> {
-    if name.ends_with(".json") {
-        return Ok(serde_json::from_slice(&fs::read(name)?)?);
-    }
-    builtin().into_iter().find(|theme| theme.id == name).with_context(|| format!("there is no theme {name}"))
 }

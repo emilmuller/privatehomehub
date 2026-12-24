@@ -4,7 +4,7 @@ use std::{fs, io, path::PathBuf};
 
 use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::HomeThemes;
-use hub_themes::{Scene, Themes};
+use hub_themes::{Scene, Year};
 use hub_ui::{Appearance, Place, home_place, set_place};
 use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
@@ -19,8 +19,8 @@ struct Look {
     sky: Option<Place>,
     /// Whether somebody was told that the app goes on by the clock when all its windows are closed.
     said_it_stays: bool,
-    /// The themes of whoever used the app last.
-    themes: Option<Themes>,
+    /// The theme of whoever used the app last.
+    themes: Year,
 }
 
 /// The same, while the app runs.
@@ -41,8 +41,7 @@ pub fn init(cx: &mut App) {
 pub fn first_scene() -> Scene {
     let Look { sky, themes, .. } = load();
     let latitude = sky.unwrap_or_else(Place::of_this_computer).latitude;
-    let themes = themes.unwrap_or_else(Themes::first);
-    themes.on(ZonedDateTime::now().date(), latitude).map(|theme| theme.scene.clone()).unwrap_or_default()
+    themes.on(ZonedDateTime::now().date(), latitude).scene.clone()
 }
 
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {
@@ -65,7 +64,7 @@ pub fn save(cx: &App) {
     let round = |degrees: f64| (degrees * 2.).round() / 2.;
     let sky = home_place(cx).map(|place| Place { latitude: round(place.latitude), longitude: round(place.longitude) });
     let said_it_stays = cx.global::<SaidItStays>().0;
-    let themes = Some(HomeThemes::get(cx).clone());
+    let themes = HomeThemes::get(cx).clone();
     let look = Look { appearance: *cx.global::<Appearance>(), sky, said_it_stays, themes };
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;

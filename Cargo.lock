@@ -7536,11 +7536,9 @@ dependencies = [
  "hub-web",
  "jiff 1.1.1",
  "serde",
- "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "uuid",
 ]
 
@@ -8126,7 +8124,6 @@ dependencies = [
  "hub-themes",
  "image",
  "jiff 1.1.1",
- "serde_json",
 ]
 
 [[package]]
@@ -8301,6 +8298,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-sky"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "hub-dates",
+ "hub-earth",
+ "hub-gpu",
+ "image",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-sockets"
 version = "0.1.0"
 dependencies = [
@@ -8459,7 +8469,6 @@ version = "0.1.0"
 dependencies = [
  "jiff 1.1.1",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -8600,6 +8609,7 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-dates",
+ "hub-sky",
  "hub-ui",
  "jiff 1.1.1",
  "serde_json",

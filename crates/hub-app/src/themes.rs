@@ -1,16 +1,16 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{App, Global};
-use hub_themes::{Choice, Themes};
-use hub_ui::{Place, first_theme, home_place, wear};
+use hub_themes::{Choice, Year};
+use hub_ui::{Place, home_place, wear};
 use jiff::ZonedDateTime;
 
 use crate::{Account, failure, online};
 
-/// The themes that whoever uses the app can choose from, and what they chose. Before somebody has signed in, it is what
-/// the last one had, so that the sign-in looks like their app.
+/// The theme that whoever uses the app chose. Before somebody has signed in, it is the one of whoever was there last, so
+/// that the sign-in looks like their app.
 #[derive(Debug, Clone, PartialEq)]
-pub struct HomeThemes(Themes);
+pub struct HomeThemes(Year);
 
 impl Global for HomeThemes {}
 
@@ -19,8 +19,8 @@ const NEXT: Duration = Duration::from_secs(60);
 
 impl HomeThemes {
     /// Begins with what the app knew the last time it ran.
-    pub fn init(known: Option<Themes>, cx: &mut App) {
-        cx.set_global(Self(known.unwrap_or_else(Themes::first)));
+    pub fn init(known: Year, cx: &mut App) {
+        cx.set_global(Self(known));
         dress(cx);
         // A holiday can begin at midnight.
         cx.spawn(async move |cx| {
@@ -32,14 +32,14 @@ impl HomeThemes {
         .detach();
     }
 
-    pub fn get(cx: &App) -> &Themes {
+    pub fn get(cx: &App) -> &Year {
         &cx.global::<Self>().0
     }
 
     /// The hub said something new.
-    pub(crate) fn learn(themes: Themes, cx: &mut App) {
-        if cx.global::<Self>().0 != themes {
-            cx.set_global(Self(themes));
+    pub(crate) fn learn(year: Year, cx: &mut App) {
+        if cx.global::<Self>().0 != year {
+            cx.set_global(Self(year));
             dress(cx);
         }
     }
@@ -50,7 +50,7 @@ impl HomeThemes {
         if choice == before {
             return;
         }
-        Self::learn(Themes { choice: choice.clone(), ..Self::get(cx).clone() }, cx);
+        Self::learn(Year { choice: choice.clone(), ..Self::get(cx).clone() }, cx);
         let session = Account::session(cx);
         let sent = choice.clone();
         let call = online(cx, async move { session.choose_theme(&sent).await });
@@ -59,7 +59,7 @@ impl HomeThemes {
                 cx.update(|cx| {
                     // Somebody may have chosen another one since.
                     if Self::get(cx).choice == choice {
-                        Self::learn(Themes { choice: before, ..Self::get(cx).clone() }, cx);
+                        Self::learn(Year { choice: before, ..Self::get(cx).clone() }, cx);
                     }
                     let words = failure(&error, cx).to_string();
                     trouble(words, cx);
@@ -73,6 +73,5 @@ impl HomeThemes {
 /// Gives the app the theme that it has today. It depends on where the home is, too.
 pub(crate) fn dress(cx: &mut App) {
     let home = home_place(cx).unwrap_or_else(Place::of_this_computer);
-    let theme = HomeThemes::get(cx).on(ZonedDateTime::now().date(), home.latitude).cloned();
-    wear(theme.map_or_else(first_theme, Arc::new), cx);
+    wear(HomeThemes::get(cx).on(ZonedDateTime::now().date(), home.latitude), cx);
 }

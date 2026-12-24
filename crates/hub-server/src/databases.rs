@@ -150,7 +150,6 @@ impl Databases {
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         hub_screens::furnish(&home).await?;
         hub_day::furnish(home.clone(), Audience::Family).await?;
-        hub_look::furnish_family(home.clone()).await?;
         let pools = [files, messages, sources, homes, posts, plugins, wiki].map(|database| database.pool(admin));
         Ok((vault, home, restore_points, pools))
     }

@@ -8,7 +8,7 @@ use hub_client::{
     LOOK,
     protocol::{Location, Me, Outside, Person, PersonSummary},
 };
-use hub_themes::Themes;
+use hub_themes::Year;
 use hub_ui::{Light, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ pub(crate) struct Facts {
     outside: Loaded<Outside>,
     people: Loaded<Vec<PersonSummary>>,
     assistant: Loaded<Person>,
-    themes: Loaded<Themes>,
+    themes: Loaded<Year>,
 }
 
 /// The hub asks the weather service less often than this, and answers from memory in between.
@@ -168,7 +168,7 @@ impl TheFacts {
             );
             Loaded::follow(
                 cx,
-                &LOOK,
+                &[LOOK],
                 |this: &mut Facts| &mut this.themes,
                 |session| async move { session.themes().await },
             );

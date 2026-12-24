@@ -1,5 +1,5 @@
 // A piece of land under a sky, painted from a description: ridges behind each other in the mist, with trees, water, a
-// town or a palace, and whatever falls, rises or glows there. `land.rs` has the same description in Rust.
+// palace, and whatever falls, rises or glows there. `land.rs` has the same description in Rust.
 struct Land {
     // The sky from above down to the horizon. The numbers behind the colors are how many stars, how much of the northern
     // lights, and how many clouds.
@@ -25,12 +25,12 @@ struct Land {
     falls_too: vec4f,
     // The color of lamps, and how many.
     lamps: vec4f,
-    // Two colors for northern lights, fireworks and flowers.
+    // Two colors for northern lights and fireworks.
     bright: vec4f,
     bright_too: vec4f,
-    // What stands there: a town, a palace, a decorated tree. Then fireworks.
+    // What stands there: a palace, a decorated tree. Then fireworks. The last one gives every land its own shape.
     built: vec4f,
-    // Small lamps on the water, lanterns in the air, flowers in front. The last one gives every land its own shape.
+    // Small lamps on the water, lanterns in the air.
     small: vec4f,
     // The width of the picture by its height, seconds, and where the pointer pulls it.
     frame: vec4f,
@@ -183,7 +183,7 @@ fn sky(p: vec2f, time: f32) -> vec3f {
 
     if land.low.w > 0.0 {
         // Long thin clouds that catch the light from below.
-        let q = vec2f(p.x * 0.75 + time * 0.0045 + land.small.w * 3.7, p.y * 3.1);
+        let q = vec2f(p.x * 0.75 + time * 0.0045 + land.built.w * 3.7, p.y * 3.1);
         let shape = cloudy(q * 1.25 + vec2f(cloudy(q * 0.7) * 1.3, 0.0));
         let cover = smoothstep(0.48, 0.80, shape) * land.low.w * smoothstep(0.02, 0.25, up);
         let lit = exp(-away * 1.3) + 0.22;
@@ -338,57 +338,15 @@ fn palace(p: vec2f, unit: f32) -> Built {
     return Built(inside(away), glow, shade);
 }
 
-// Houses side by side, with snow on their roofs if there is any.
-fn town(p: vec2f, unit: f32) -> Built {
-    var all = Built(0.0, 0.0, 0.0);
-    for (var row = 0; row < 2; row++) {
-        let size = unit * mix(0.92, 1.12, f32(row));
-        let shift = f32(row) * 3.7;
-        let apart = size * 2.1;
-        let cell = floor(p.x / apart + shift);
-        let luck = chances(vec2f(cell, 3.0 + f32(row)));
-        if abs((cell - shift + 0.5) * apart) > unit * 11.0 || luck.x < 0.10 { continue; }
-        let half = size * (0.62 + 0.26 * luck.x);
-        let walls = size * (0.95 + 0.85 * luck.y * f32(1 - row));
-        let q = vec2f(p.x - (cell - shift + 0.5) * apart, p.y);
-        // One of them is the church.
-        let is_church = row == 0 && cell == 3.0;
-        let steep = select(0.95, 0.9, is_church);
-        let roof = max(q.y - walls - (half * 1.12 - abs(q.x)) * steep, walls - q.y);
-        var away = min(box_(q - vec2f(0.0, walls * 0.5), vec2f(half, walls * 0.5)), roof * 0.72);
-        var tower = 1e3;
-        if is_church {
-            let t = q - vec2f(half * 0.2, 0.0);
-            tower = box_(t - vec2f(0.0, walls * 1.0), vec2f(size * 0.30, walls * 1.0));
-            tower = min(tower, max(t.y - walls * 2.0 - (size * 0.36 - abs(t.x)) * 4.2, walls * 2.0 - t.y) * 0.24);
-            away = min(away, tower);
-        }
-        let chimney = box_(q - vec2f(half * 0.55, walls + half * 0.62), vec2f(size * 0.09, size * 0.28));
-        away = min(away, select(chimney, 1e3, is_church));
-        let cover = inside(away);
-        if cover <= 0.0 { continue; }
-        let pane = vec2f(size * 0.11, size * 0.15);
-        let each = vec2f(size * 0.42, size * 0.56);
-        let cell_of = floor(q / each);
-        let w = q - (cell_of + 0.5) * each;
-        let is_wall = f32(q.y < walls * 0.97 && q.y > size * 0.12 && abs(q.x) < half * 0.86);
-        let cross = step(size * 0.016, abs(w.x)) * step(size * 0.016, abs(w.y + size * 0.02));
-        let glow = inside(box_(w, pane)) * cross * is_wall * step(0.32, chance2(cell_of + luck * 50.0));
-        let snowy = f32(q.y > walls) * smoothstep(0.02, 0.0, abs(roof) / size - 0.10);
-        all = Built(max(all.cover, cover), mix(all.glow, glow, cover), mix(all.shade, snowy, cover));
-    }
-    return all;
-}
-
 // A fir as large as the one in the living room, with snow on its branches and lamps all around it.
 fn big_tree(back: vec3f, p: vec2f, high: f32, time: f32) -> vec3f {
     let y = p.y / high;
     var color = back;
     let x = p.x / high;
     // Its light falls onto everything around it.
-    color += land.lamps.rgb * 0.20 * exp(-length((p - vec2f(0.0, high * 0.42)) / high * vec2f(1.7, 1.1)) * 2.6) * land.built.z;
+    color += land.lamps.rgb * 0.20 * exp(-length((p - vec2f(0.0, high * 0.42)) / high * vec2f(1.7, 1.1)) * 2.6) * land.built.y;
     let to = vec2f(x, y - 0.955) / 0.040;
-    color += vec3f(1.0, 0.72, 0.34) * (exp(-length(to) * 0.85) * 0.75 + exp(-length(to) * 0.24) * 0.11) * land.built.z;
+    color += vec3f(1.0, 0.72, 0.34) * (exp(-length(to) * 0.85) * 0.75 + exp(-length(to) * 0.24) * 0.11) * land.built.y;
     if y < -0.08 || y > 1.16 || abs(x) > 0.5 { return color; }
     color = over(color, vec3f(0.018, 0.010, 0.007), inside(box_(p - vec2f(0.0, high * 0.02), vec2f(high * 0.022, high * 0.08))));
     const LAYERS = 9;
@@ -601,45 +559,6 @@ fn small_lamps(back: vec3f, p: vec2f, time: f32) -> vec3f {
     return color;
 }
 
-// Flowers in the grass, the closer the larger.
-fn flowers(back: vec3f, p: vec2f, top: f32, time: f32) -> vec3f {
-    var color = back;
-    const ROWS = 11;
-    for (var i = 0; i < ROWS; i++) {
-        let t = (f32(i) + 0.4) / f32(ROWS);
-        let size = mix(0.008, 0.088, pow(t, 1.9));
-        let base = mix(top - 0.03, -1.16, pow(t, 1.25));
-        let apart = size * 1.75;
-        let q = (p.x - land.frame.z * 0.05 * t) / apart + f32(i) * 3.3;
-        for (var next = -1; next < 2; next++) {
-            let cell = floor(q) + f32(next);
-            let luck = chances(vec2f(cell, f32(i) * 13.0));
-            if luck.x > land.small.z { continue; }
-            let own = chances(vec2f(cell + 9.0, f32(i) * 3.0));
-            let wind = sin(time * 0.8 + cell * 0.7 + f32(i)) * 0.09 + sin(time * 0.31 + p.x * 1.5) * 0.08;
-            let foot = vec2f((cell + 0.2 + 0.6 * own.x - f32(i) * 3.3) * apart + land.frame.z * 0.05 * t, base + (own.y - 0.5) * size * 0.9);
-            let to = (p - foot) / size;
-            if to.y < -0.6 || to.y > 3.6 { continue; }
-            let bent = to.x - wind * to.y * to.y * 0.25;
-            let stem = max(abs(bent) - 0.045, max(to.y - 1.9, -to.y - 0.6));
-            let leaf_at = vec2f(abs(bent) - 0.18 - to.y * 0.13, to.y - 0.55);
-            let leaf = length(leaf_at * vec2f(4.6, 1.0)) - 0.74;
-            let green = mix(land.leaves.rgb, land.ground.rgb, 0.35) * (0.55 + 0.35 * to.y);
-            color = over(color, green, max(inside(stem * size), inside(leaf * size * 0.35)));
-            // Three petals that make a cup.
-            let head = vec2f(bent, to.y - 2.25);
-            let cup = length(vec2f(head.x, head.y * 0.80)) - 0.48;
-            let crown = head.y - 0.30 - 0.22 * abs(fract(head.x * 2.1 + 0.5) - 0.5) * 2.0 * step(abs(head.x), 0.6);
-            let bloom = max(cup, crown);
-            var paint = mix(land.bright.rgb, land.bright_too.rgb, step(0.5, luck.y));
-            paint = mix(paint, land.shine.rgb, step(0.84, luck.y) * 0.8);
-            paint *= 0.62 + 0.45 * smoothstep(-0.5, 0.5, head.y) + 0.16 * cos(head.x * 9.0);
-            color = over(color, paint * mix(0.75, 1.0, t), inside(bloom * size));
-        }
-    }
-    return color;
-}
-
 fn ground_at(x: f32) -> f32 {
     return -0.62 + (wave(x * 0.8 + 2.0) - 0.5) * 0.16 + (wave(x * 2.3 + 8.0) - 0.5) * 0.03;
 }
@@ -658,7 +577,7 @@ fn place(p_: vec2f, time: f32) -> vec3f {
     }
 
     var color = sky(p, time);
-    if land.built.w > 0.0 { color += fireworks(p, time) * land.built.w; }
+    if land.built.z > 0.0 { color += fireworks(p, time) * land.built.z; }
     if land.small.y > 0.0 { color = lanterns(color, p, time); }
 
     let ridges = i32(land.far.w);
@@ -671,7 +590,7 @@ fn place(p_: vec2f, time: f32) -> vec3f {
         let near = pow(t, 1.4);
         let x = (p.x - land.way.w) / (1.0 + 0.26 * near * land.way.y - 0.05 * near * (1.0 - land.way.x)) + land.way.w
             + land.frame.z * 0.045 * near + (1.0 - land.way.x) * 0.10 * near;
-        let seed = f32(i) * 19.7 + land.small.w * 7.31;
+        let seed = f32(i) * 19.7 + land.built.w * 7.31;
         let often = mix(0.80, 1.7, t) * mix(0.75, 1.0, steep);
         let tall = mix(mix(0.36, 0.98, steep), mix(0.20, 0.26, steep), pow(t, 0.7));
         let base = horizon - near * (horizon + 0.60) - 0.02 - (1.0 - land.way.x) * 0.05 * near;
@@ -716,12 +635,10 @@ fn place(p_: vec2f, time: f32) -> vec3f {
             let white = land.low.rgb * 0.92 + land.shine.rgb * 0.16 * exp(-length(p - land.orb.xy) * 1.1) * land.orb.w;
             color = over(color, mix(own, white, lost), cover);
         }
-        // The town and the palace stand on the ground between the last ridges.
+        // The palace stands on the ground between the last ridges.
         if i == ridges - 2 {
             let foot = vec2f(land.way.w, select(horizon - 0.30, water, has_water));
-            let from_ = p - foot + vec2f(land.frame.z * 0.03, 0.0);
-            if land.built.y > 0.0 { color = with_palace(color, from_); }
-            if land.built.x > 0.0 { color = with_town(color, from_); }
+            if land.built.x > 0.0 { color = with_palace(color, p - foot + vec2f(land.frame.z * 0.03, 0.0)); }
             if has_water { break; }
         }
     }
@@ -741,14 +658,6 @@ fn with_palace(back: vec3f, p: vec2f) -> vec3f {
     var color = back + land.lamps.rgb * 0.13 * exp(-max(length((p - vec2f(0.0, 0.2)) * vec2f(0.75, 1.6)) - 0.15, 0.0) * 3.0);
     color = over(color, wall, it.cover);
     return over(color, land.lamps.rgb * 1.25, it.glow * it.cover);
-}
-
-fn with_town(back: vec3f, p: vec2f) -> vec3f {
-    let it = town(p, 0.085);
-    let wall = mix(land.near.rgb * 0.55, vec3f(0.42, 0.51, 0.66) * 0.8, it.shade * land.mist.y);
-    var color = back + land.lamps.rgb * 0.10 * exp(-max(length((p - vec2f(0.0, 0.08)) * vec2f(0.8, 2.4)) - 0.1, 0.0) * 4.0) * land.lamps.w;
-    color = over(color, wall, it.cover);
-    return over(color, land.lamps.rgb * 1.15, it.glow * it.cover * land.lamps.w);
 }
 
 fn finish(light: vec3f, at: vec2f) -> vec4f {
@@ -779,7 +688,7 @@ fn picture(in: Corner) -> @location(0) vec4f {
             // Snow glitters.
             let glitter = step(0.9965, chance2(floor(p * 260.0))) * land.mist.y;
             own += glitter * 0.22 * (0.5 + 0.5 * sin(time * 1.3 + p.x * 90.0));
-            own += land.lamps.rgb * land.built.z * 0.30 * exp(-length((p - vec2f(land.way.w, ground)) * vec2f(1.5, 3.2)) * 1.7);
+            own += land.lamps.rgb * land.built.y * 0.30 * exp(-length((p - vec2f(land.way.w, ground)) * vec2f(1.5, 3.2)) * 1.7);
             // What has fallen so far lies there.
             if land.falls.w > 0.0 && land.falls_too.w > 0.5 && land.falls_too.w < 2.5 {
                 let clear = smoothstep(0.02, 0.30, deep);
@@ -800,10 +709,9 @@ fn picture(in: Corner) -> @location(0) vec4f {
             own = mix(own, land.low.rgb, land.mist.x * 0.30 * exp(-deep * 7.0));
             color = over(color, own, cover);
         }
-        if land.small.z > 0.0 { color = flowers(color, p, ground, time); }
     }
-    if land.built.z > 0.0 {
-        color = big_tree(color, p - vec2f(land.way.w, ground_at(land.way.w) - 0.03), 1.22 * land.built.z, time);
+    if land.built.y > 0.0 {
+        color = big_tree(color, p - vec2f(land.way.w, ground_at(land.way.w) - 0.03), 1.22 * land.built.y, time);
     }
     if land.small.x > 0.0 { color = small_lamps(color, p, time); }
     if land.falls.w > 0.0 { color = falling(color, p, time); }

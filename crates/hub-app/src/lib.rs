@@ -12,7 +12,7 @@
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
-//! - [`HomeThemes`] are the themes to choose from, and what somebody chose.
+//! - [`HomeThemes`] is the theme that somebody chose, and when another one takes its place.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.

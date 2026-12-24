@@ -1,20 +1,76 @@
 //! The themes that come with the app.
 
+use std::sync::LazyLock;
+
 use crate::{
-    Color, Falling, Falls, Holiday, Land, Light, Powder, Scene, Season, Stands, Theme, Tones, Tree, Trees, When,
+    Color, Falling, Falls, Holiday, Land, Light, Scene, Season, Stands, Theme, Tones, Tree, Trees, When,
 };
 
-fn theme(id: &str, name: &str, about: &str, [night, day, accent]: [u32; 3], scene: Scene) -> Theme {
+/// All of them, in the order in which people see them. The first one is there until somebody chooses.
+pub fn themes() -> &'static [Theme] {
+    static THEMES: LazyLock<Vec<Theme>> = LazyLock::new(|| {
+        vec![
+            theme("earth", "Earth", "The planet as it looks right now", [0x0c1422, 0xe6edf6, 0x2b7cd3], Scene::Earth),
+            theme("moon", "Moon", "Craters in low sunlight", [0x141517, 0xebecee, 0x868c97], Scene::Moon),
+            theme("mars", "Mars", "Red dust and old volcanoes", [0x1b1210, 0xf5ebe5, 0xc0603c], Scene::Mars),
+            theme(
+                "northern-lights",
+                "Northern lights",
+                "Aurora over a fjord",
+                [0x0a1716, 0xe5f1ed, 0x14896f],
+                northern_lights(),
+            ),
+            Theme {
+                when: Some(When::Season(Season::Winter)),
+                ..theme("winter", "Winter", "Snowy firs at dusk", [0x101925, 0xe9f0f6, 0x3b7fb3], winter())
+            },
+            Theme {
+                when: Some(When::Season(Season::Spring)),
+                ..theme("spring", "Spring", "Trees in blossom", [0x1b131a, 0xf9eff3, 0xc2557f], spring())
+            },
+            Theme {
+                when: Some(When::Season(Season::Summer)),
+                ..theme("summer", "Summer", "Fireflies by the lake", [0x0d1819, 0xecf4f1, 0x15868c], summer())
+            },
+            Theme {
+                when: Some(When::Season(Season::Autumn)),
+                ..theme("autumn", "Autumn", "Red leaves and mist", [0x1b1310, 0xf6eee4, 0xa5452f], autumn())
+            },
+            Theme {
+                when: Some(When::Holiday(Holiday { day: "christmas-day", before: 24, after: 2 })),
+                ..theme("christmas", "Christmas", "A lit tree in the snow", [0x0e1813, 0xf0f3ec, 0x2c7a4b], christmas())
+            },
+            Theme {
+                when: Some(When::Holiday(Holiday { day: "diwali", before: 3, after: 2 })),
+                ..theme("diwali", "Diwali", "Lamps on a palace lake", [0x181022, 0xf6eff4, 0x8a49b2], diwali())
+            },
+            Theme {
+                id: "plain",
+                name: "System",
+                about: "Your system's own colors, no scene",
+                tones: None,
+                scene: Scene::None,
+                when: None,
+            },
+        ]
+    });
+    &THEMES
+}
+
+/// Nothing if there is no such theme, or not any more.
+pub fn get(id: &str) -> Option<&'static Theme> {
+    themes().iter().find(|theme| theme.id == id)
+}
+
+fn theme(
+    id: &'static str,
+    name: &'static str,
+    about: &'static str,
+    [night, day, accent]: [u32; 3],
+    scene: Scene,
+) -> Theme {
     let tones = Tones { night: Color(night), day: Color(day), accent: Color(accent) };
-    Theme { id: id.into(), name: name.into(), about: about.into(), tones: Some(tones), scene, when: None }
-}
-
-fn in_season(season: Season, theme: Theme) -> Theme {
-    Theme { when: Some(When::Season(season)), ..theme }
-}
-
-fn around(day: &str, before: u8, after: u8, theme: Theme) -> Theme {
-    Theme { when: Some(When::Holiday(Holiday { day: day.into(), before, after })), ..theme }
+    Theme { id, name, about, tones: Some(tones), scene, when: None }
 }
 
 fn land(land: Land) -> Scene {
@@ -23,78 +79,6 @@ fn land(land: Land) -> Scene {
 
 fn pair(colors: [u32; 2]) -> [Color; 2] {
     colors.map(Color)
-}
-
-/// All of them, in the order in which people see them.
-pub fn builtin() -> Vec<Theme> {
-    vec![
-        theme("earth", "Earth", "The planet as it looks right now", [0x0c1422, 0xe6edf6, 0x2b7cd3], Scene::Earth),
-        theme("moon", "Moon", "Craters in low sunlight", [0x141517, 0xebecee, 0x868c97], Scene::Moon),
-        theme("mars", "Mars", "Red dust and old volcanoes", [0x1b1210, 0xf5ebe5, 0xc0603c], Scene::Mars),
-        theme("saturn", "Saturn", "The rings in this year's light", [0x17140e, 0xf4efe3, 0xa07d45], Scene::Saturn),
-        theme(
-            "northern-lights",
-            "Northern lights",
-            "Aurora over a fjord",
-            [0x0a1716, 0xe5f1ed, 0x14896f],
-            northern_lights(),
-        ),
-        in_season(
-            Season::Winter,
-            theme("winter", "Winter", "Snowy firs at dusk", [0x101925, 0xe9f0f6, 0x3b7fb3], winter()),
-        ),
-        in_season(
-            Season::Spring,
-            theme("spring", "Spring", "Trees in blossom", [0x1b131a, 0xf9eff3, 0xc2557f], spring()),
-        ),
-        in_season(
-            Season::Summer,
-            theme("summer", "Summer", "Fireflies by the lake", [0x0d1819, 0xecf4f1, 0x15868c], summer()),
-        ),
-        in_season(
-            Season::Autumn,
-            theme("autumn", "Autumn", "Red leaves and mist", [0x1b1310, 0xf6eee4, 0xa5452f], autumn()),
-        ),
-        around(
-            "christmas-day",
-            24,
-            2,
-            theme("christmas", "Christmas", "A lit tree in the snow", [0x0e1813, 0xf0f3ec, 0x2c7a4b], christmas()),
-        ),
-        around(
-            "new-years-eve",
-            1,
-            1,
-            theme("new-year", "New Year", "Fireworks over a small town", [0x0f1122, 0xedeef7, 0x6f5fd0], new_year()),
-        ),
-        around(
-            "holi",
-            2,
-            1,
-            theme("holi", "Holi", "Clouds of colored powder", [0x1c101c, 0xf9eef6, 0xbb3a91], holi()),
-        ),
-        around(
-            "easter-sunday",
-            7,
-            1,
-            theme("easter", "Easter", "Tulips in the morning sun", [0x17161c, 0xf9f4e4, 0x7a68bf], easter()),
-        ),
-        around(
-            "diwali",
-            3,
-            2,
-            theme("diwali", "Diwali", "Lamps on a palace lake", [0x181022, 0xf6eff4, 0x8a49b2], diwali()),
-        ),
-        theme("paper", "Paper", "Warm and plain, no scene", [0x1b1917, 0xf2ede2, 0x7d5f3c], Scene::None),
-        Theme {
-            id: "plain".into(),
-            name: "System".into(),
-            about: "Your system's own colors, no scene".into(),
-            tones: None,
-            scene: Scene::None,
-            when: None,
-        },
-    ]
 }
 
 fn northern_lights() -> Scene {
@@ -220,56 +204,6 @@ fn christmas() -> Scene {
         shape: 14,
         ..Land::default()
     })
-}
-
-fn new_year() -> Scene {
-    land(Land {
-        sky: [Color(0x060818), Color(0x141a3a), Color(0x343a66)],
-        stars: 0.8,
-        clouds: 0.,
-        light: Light { x: 0.5, y: 0.0, size: 0., glow: 0.2, color: Color(0x8a7cc0), lit: 1. },
-        horizon: -0.20,
-        ridges: 6,
-        steep: 0.5,
-        far: Color(0x2a3158),
-        near: Color(0x0a0d1e),
-        trees: Some(Trees { kind: Tree::Fir, colors: pair([0x0b1122, 0x141b30]), size: 0.6 }),
-        mist: 0.45,
-        snow: 0.8,
-        water: Some(-0.46),
-        lamps: Color(0xffc27a),
-        bright: pair([0xff6fa0, 0x6fb7ff]),
-        stands: Some(Stands::Town),
-        fireworks: 1.,
-        shape: 17,
-        ..Land::default()
-    })
-}
-
-fn easter() -> Scene {
-    land(Land {
-        sky: [Color(0x4f74ad), Color(0x9db7d6), Color(0xffeccb)],
-        clouds: 0.7,
-        light: Light { x: 0.55, y: 0.20, size: 0.09, glow: 0.9, color: Color(0xffe3a6), lit: 1. },
-        horizon: -0.12,
-        ridges: 6,
-        steep: 0.15,
-        far: Color(0x93abc0),
-        near: Color(0x3a5a48),
-        ground: Color(0x3f6a3c),
-        trees: Some(Trees { kind: Tree::Round, colors: pair([0x4d7a4a, 0x8bab5a]), size: 0.7 }),
-        mist: 0.75,
-        falls: None,
-        bright: pair([0xf6c945, 0xb48be0]),
-        flowers: 0.75,
-        shape: 11,
-        ..Land::default()
-    })
-}
-
-fn holi() -> Scene {
-    let colors = [0xff3d8b, 0xffb01f, 0x18c3b4, 0x8a4dff].map(Color);
-    Scene::Powder(Powder { colors, behind: Color(0x3a1450) })
 }
 
 fn diwali() -> Scene {

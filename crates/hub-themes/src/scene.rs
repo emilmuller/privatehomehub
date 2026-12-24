@@ -1,10 +1,7 @@
-use serde::{Deserialize, Serialize};
-
 use crate::Color;
 
 /// What stands behind the sign-in, and behind Home as long as there is no photo.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Scene {
     /// Nothing. The app is as plain as the others on this computer.
     #[default]
@@ -15,11 +12,7 @@ pub enum Scene {
     Moon,
     /// Mars, as the sun shines on it right now.
     Mars,
-    /// Saturn with its rings, in the light that it has this year.
-    Saturn,
-    /// Clouds of colored powder in the air.
-    Powder(Powder),
-    /// A land that somebody described.
+    /// A land made of numbers.
     Land(Box<Land>),
 }
 
@@ -30,21 +23,11 @@ impl Scene {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Powder {
-    /// From the one in front to the one furthest away.
-    pub colors: [Color; 4],
-    /// Rather dark, because words lie on it.
-    pub behind: Color,
-}
-
 /// A piece of land under a sky: ridges behind each other in the mist, with what grows, stands, falls and glows there.
 ///
-/// Everything can be left out. Amounts go from 0 to 1. Places in the picture go from -1 at the bottom to 1 at the top, and
-/// sidewards from -1 to 1. Whoever makes one should keep the left half calm and rather dark, because words lie there.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+/// Amounts go from 0 to 1. Places in the picture go from -1 at the bottom to 1 at the top, and
+/// sidewards from -1 to 1. Keep the left half calm and rather dark, because words lie there.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Land {
     /// The sky from above, in the middle, and at the horizon.
     pub sky: [Color; 3],
@@ -72,7 +55,7 @@ pub struct Land {
     pub falls: Option<Falls>,
     /// The color of windows, candles and lanterns.
     pub lamps: Color,
-    /// Two colors for northern lights, fireworks and flowers.
+    /// Two colors for northern lights and fireworks.
     pub bright: [Color; 2],
     pub stands: Option<Stands>,
     pub fireworks: f32,
@@ -80,14 +63,12 @@ pub struct Land {
     pub floating_lamps: bool,
     /// Lanterns of paper that rise into the sky.
     pub lanterns: bool,
-    pub flowers: f32,
     /// Another number, another skyline and other clouds.
     pub shape: u8,
 }
 
 /// The sun or the moon.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
     pub x: f32,
     pub y: f32,
@@ -100,8 +81,7 @@ pub struct Light {
     pub lit: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Trees {
     pub kind: Tree,
     /// Every tree has something between these two.
@@ -110,24 +90,21 @@ pub struct Trees {
     pub size: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tree {
     Fir,
     Round,
 }
 
 /// What falls from the sky or flies around.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Falls {
     pub kind: Falling,
     pub colors: [Color; 2],
     pub amount: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Falling {
     Snow,
     Petals,
@@ -136,11 +113,8 @@ pub enum Falling {
 }
 
 /// What people have built there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stands {
-    /// Small houses with a church.
-    Town,
     /// A palace with domes, like those on the lakes of Rajasthan.
     Palace,
     /// A large fir with lamps and a star.
@@ -172,7 +146,6 @@ impl Default for Land {
             fireworks: 0.,
             floating_lamps: false,
             lanterns: false,
-            flowers: 0.,
             shape: 0,
         }
     }

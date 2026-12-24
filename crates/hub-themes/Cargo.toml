@@ -1,6 +1,6 @@
 [package]
 name = "hub-themes"
-description = "What gives the apps their character: themes as descriptions that people and the AI can write"
+description = "What gives the apps their character: themes as short descriptions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,6 @@ publish.workspace = true
 [dependencies]
 jiff = { workspace = true, features = ["serde"] }
 serde.workspace = true
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [lints]
 workspace = true

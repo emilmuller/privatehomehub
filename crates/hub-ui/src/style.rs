@@ -59,12 +59,12 @@ pub enum Appearance {
 impl Global for Appearance {}
 
 /// The theme that the app wears.
-struct Worn(Arc<Look>);
+struct Worn(&'static Look);
 
 impl Global for Worn {}
 
 /// Gives the whole app another theme, in every window at once.
-pub fn wear(theme: Arc<Look>, cx: &mut App) {
+pub fn wear(theme: &'static Look, cx: &mut App) {
     if cx.global::<Worn>().0 != theme {
         cx.set_global(Worn(theme));
         every_window(cx);
@@ -72,13 +72,8 @@ pub fn wear(theme: Arc<Look>, cx: &mut App) {
 }
 
 /// The theme that the app wears right now.
-pub fn worn(cx: &App) -> Arc<Look> {
-    cx.global::<Worn>().0.clone()
-}
-
-/// The theme before anybody chose one.
-pub fn first_theme() -> Arc<Look> {
-    Arc::new(hub_themes::builtin().swap_remove(0))
+pub fn worn(cx: &App) -> &'static Look {
+    cx.global::<Worn>().0
 }
 
 /// What is outside the home, as soon as the app knows.
@@ -172,7 +167,7 @@ impl Metrics {
 pub struct Style {
     pub platform: Platform,
     pub dark: bool,
-    pub theme: Arc<Look>,
+    pub theme: &'static Look,
     pub colors: Colors,
     /// The color that leads in painted icons.
     pub lead: Lead,
@@ -235,7 +230,7 @@ pub(crate) fn init(cx: &mut App) {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
-    cx.set_global(Worn(first_theme()));
+    cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
     system::init(Platform::current(), cx);
@@ -286,7 +281,7 @@ impl Style {
         ]
     }
 
-    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, theme: Arc<Look>, fonts: &[String]) -> Self {
+    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, theme: &'static Look, fonts: &[String]) -> Self {
         let installed = |names: &[&'static str]| names.iter().copied().find(|name| fonts.iter().any(|f| f == name));
         // What the rest of the desktop is written in. An app in another font looks like a page from somewhere else.
         let text = match platform {
@@ -327,11 +322,11 @@ fn lead(tones: Option<&Tones>) -> Lead {
 impl Style {
     /// The same style when it is dark.
     pub(crate) fn by_night(&self, cx: &App) -> Self {
-        self.wearing(self.theme.clone(), true, cx)
+        self.wearing(self.theme, true, cx)
     }
 
     /// The same style with another theme.
-    pub(crate) fn wearing(&self, theme: Arc<Look>, dark: bool, cx: &App) -> Self {
+    pub(crate) fn wearing(&self, theme: &'static Look, dark: bool, cx: &App) -> Self {
         let colors = Colors::new(self.platform, dark, cx.global::<System>().accent, theme.tones.as_ref());
         Self { dark, colors, lead: lead(theme.tones.as_ref()), theme, ..self.clone() }
     }

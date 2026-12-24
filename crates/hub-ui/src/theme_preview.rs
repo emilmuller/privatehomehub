@@ -6,26 +6,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, Context, Entity, ObjectFit, Pixels, RenderImage, Task, Window, div, ease_in_out, img, px,
 };
-use hub_scenes::{Shot, Spot, Stage, small};
+use hub_scenes::{Stage, small};
 use hub_themes::{Scene, Theme};
 use image::Frame;
-use jiff::Timestamp;
 
 use crate::{
-    ActiveStyle, Style, home_place,
-    live::{Live, NewStill, picture_of},
-    outside::Place,
+    ActiveStyle, Style,
+    live::{Live, NewStill},
     scene::{Down, show},
 };
 
 /// Somebody who only passes by does not want to see all of them move.
 const LINGER: Duration = Duration::from_millis(140);
-/// Large enough for a screen with small pixels.
-const DRAWN: (u32, u32) = (640, 360);
 
 /// A small window in front of the scene of a theme. The scene moves while the pointer is over it.
 pub struct ThemePreview {
-    theme: Arc<Theme>,
+    theme: &'static Theme,
     still: Option<Arc<RenderImage>>,
     live: Option<Entity<Live<Stage>>>,
     /// Whether the scene has been drawn, so that it can take the place of the picture.
@@ -35,10 +31,8 @@ pub struct ThemePreview {
 }
 
 impl ThemePreview {
-    pub fn new(theme: Arc<Theme>, cx: &mut Context<Self>) -> Self {
-        let home = home_place(cx).unwrap_or_else(Place::of_this_computer);
-        let wanted = theme.clone();
-        let drawn = cx.background_executor().spawn(async move { picture(&wanted, home) });
+    pub fn new(theme: &'static Theme, cx: &mut Context<Self>) -> Self {
+        let drawn = cx.background_executor().spawn(async move { picture(theme.id) });
         let drawing = cx.spawn(async move |this, cx| {
             let Some(still) = drawn.await else { return };
             this.update(cx, |this, cx| {
@@ -54,10 +48,6 @@ impl ThemePreview {
         })
         .detach();
         Self { theme, still: None, live: None, is_live: false, _drawing: drawing, waking: Task::ready(()) }
-    }
-
-    pub fn theme(&self) -> &Arc<Theme> {
-        &self.theme
     }
 
     /// Lets the scene move for as long as somebody points at it.
@@ -85,34 +75,18 @@ impl ThemePreview {
     }
 }
 
-/// The scene as a picture: a ready one for the themes that come with the app, and otherwise it is drawn now.
-fn picture(theme: &Theme, home: Place) -> Option<Arc<RenderImage>> {
-    if theme.scene == Scene::None {
-        return None;
-    }
-    if let Some(ready) = small(&theme.id) {
-        let mut picture = image::load_from_memory(ready).ok()?.into_rgba8();
-        // gpui wants blue first.
-        picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
-        return Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])));
-    }
-    let shot = Shot {
-        size: DRAWN,
-        moment: Timestamp::now(),
-        home: Spot { latitude: home.latitude, longitude: home.longitude },
-        life: 30.,
-        lean: [0.; 2],
-        arrived: 1.,
-        down: 0.,
-    };
-    let drawn = Stage::new(&theme.scene, shot.moment, None).and_then(|mut stage| stage.draw(&shot));
-    drawn.inspect_err(|error| tracing::warn!(%error, "a theme has no preview")).ok().and_then(picture_of)
+/// The scene as a picture.
+fn picture(theme: &str) -> Option<Arc<RenderImage>> {
+    let mut picture = image::load_from_memory(small(theme)?).ok()?.into_rgba8();
+    // gpui wants blue first.
+    picture.pixels_mut().for_each(|pixel| pixel.0.swap(0, 2));
+    Some(Arc::new(RenderImage::new(vec![Frame::new(picture)])))
 }
 
 impl Render for ThemePreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let own = cx.style();
-        let style = own.wearing(self.theme.clone(), own.dark, cx);
+        let style = own.wearing(self.theme, own.dark, cx);
         let still = self.still.clone().map(|still| {
             div().absolute().inset_0().child(img(still).size_full().object_fit(ObjectFit::Cover)).with_animation(
                 "still",

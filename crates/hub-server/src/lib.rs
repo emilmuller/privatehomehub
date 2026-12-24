@@ -409,7 +409,7 @@ impl Hub {
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
-            looks: Looks::new(databases.home.clone(), databases.private_homes.clone()),
+            looks: Looks::new(databases.private_homes.clone()),
             days: days.clone(),
             sources: sources.clone(),
             plugins: plugins.clone(),
