@@ -300,7 +300,7 @@ impl People {
                     )
             }
         };
-        let trigger = Button::new("new", "Add somebody").primary().icon(Icon::Add);
+        let trigger = Button::new("new", "Add somebody").primary().icon(Icon::Add).folds();
         flyout("somebody-else", trigger, Anchor::TopRight, content, cx).open(self.asks).on_open_change(
             move |open, window, cx| {
                 this.update(cx, |this, cx| {

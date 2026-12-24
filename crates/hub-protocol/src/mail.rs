@@ -194,9 +194,6 @@ pub struct ThreadLine {
 /// Asks for mail that came lately.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindNews {
-    /// Words that all have to be in it.
-    #[serde(default)]
-    pub words: String,
     /// What was the newest the last time. Nothing is news to whoever asks for the first time.
     #[serde(default)]
     pub after: Option<Uuid>,

@@ -560,7 +560,7 @@ impl MailPage {
         let drafts = self.post.read(cx).drafts.clone();
         let find = |id: &Uuid| drafts.iter().find(|draft| draft.id == *id);
         let stopped = self.leaving.iter().filter_map(find);
-        let stopped = stopped.filter(|draft| matches!(draft.state, DraftState::Writing)).last().cloned();
+        let stopped = stopped.rfind(|draft| matches!(draft.state, DraftState::Writing)).cloned();
         self.leaving.retain(|id| {
             find(id).is_some_and(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending))
         });
@@ -683,7 +683,7 @@ impl MailPage {
                 if !is_one_of_many {
                     return Connect::look_at(about.clone(), false, window, cx);
                 }
-                let mailbox = Some(id).filter(|_| this.mailbox != Some(id));
+                let mailbox = (this.mailbox != Some(id)).then_some(id);
                 // Its folders are not in the others.
                 let here = match this.here {
                     Here::In(Place::Folder(_)) => Here::In(Place::Inbox(Some(Kind::ForYou))),
@@ -876,15 +876,15 @@ impl MailPage {
             if range.end + 12 > known {
                 this.load_more(cx);
             }
-            let rows = range.filter_map(|at| {
+            let rows = range.map(|at| {
                 let Some(line) = this.list.ready().and_then(|lines| lines.get(at)) else {
                     let more = div().h(px(lines::HEIGHT)).flex().items_center().justify_center();
-                    return Some(more.child(progress_ring("more-mail", px(20.), cx)).into_any_element());
+                    return more.child(progress_ring("more-mail", px(20.), cx)).into_any_element();
                 };
                 let is_chosen = this.chosen.contains(&line.id);
                 let is_open = this.chosen.is_empty() && open == Some(line.id);
                 let look = lines::Look { mine: &mine, is_open, is_chosen, says_to_answer };
-                Some(this.row(line, &look, &now, cx))
+                this.row(line, &look, &now, cx)
             });
             rows.collect::<Vec<_>>()
         });
@@ -907,9 +907,12 @@ impl MailPage {
                 },
             ))
         };
-        let is_there = |role| match (self.here, role) {
-            (Here::In(Place::Archive), FolderRole::Archive) | (Here::In(Place::Trash), FolderRole::Trash) => true,
-            _ => false,
+        let is_there = |role| {
+            let here = (self.here, role);
+            matches!(
+                here,
+                (Here::In(Place::Archive), FolderRole::Archive) | (Here::In(Place::Trash), FolderRole::Trash)
+            )
         };
         let archive = match is_there(FolderRole::Archive) || is_there(FolderRole::Trash) {
             true => tool("inbox", ENVELOPE, "Back to the inbox", Change::Move(FolderRole::Inbox), cx),

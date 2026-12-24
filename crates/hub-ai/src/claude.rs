@@ -13,16 +13,19 @@ use serde_json::{Value, json};
 
 use crate::{
     Content, Endpoint, Error, Message, Model, OfferedModel, Original, Part, Piece, Protocol, Reply, Request, Result,
-    Stop, ToolCall, Usage, types::plain_schema,
+    Stop, ToolCall, Usage, http, types::plain_schema,
 };
+
+/// From the first word to the last.
+const LONGEST_ANSWER: Duration = Duration::from_secs(60 * 60);
 
 fn client(endpoint: &Endpoint) -> Result<anthropic::Client> {
     let mut client = anthropic::Client::builder()
         .api_key(endpoint.api_key.as_deref().unwrap_or("none"))
         .max_retries(0)
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(15 * 60))
-        .timeout(Duration::from_secs(15 * 60));
+        .connect_timeout(http::LONGEST_KNOCK)
+        .read_timeout(http::patience(endpoint))
+        .timeout(LONGEST_ANSWER);
     if let Some(url) = &endpoint.base_url {
         // The library adds the version itself, people often paste it.
         client = client.base_url(url.trim_end_matches('/').trim_end_matches("/v1"));
@@ -44,6 +47,7 @@ pub async fn models(endpoint: &Endpoint) -> Result<Vec<OfferedModel>> {
                 title: model["display_name"].as_str().map(Into::into),
                 context_window: number(&model["max_input_tokens"]),
                 max_output: number(&model["max_tokens"]),
+                price: None,
             })
         })
         .collect())
@@ -234,7 +238,7 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
     }
     let mut body = json!({
         "model": model.name,
-        "max_tokens": request.max_output.unwrap_or(model.max_output),
+        "max_tokens": request.longest(model),
         "system": [system],
         "messages": messages(model, request.messages),
     });
@@ -380,10 +384,14 @@ fn container<'a>(model: &Model, messages: &'a [Message]) -> Option<&'a str> {
 fn call_error(error: CallError) -> Error {
     match &error {
         CallError::Api(api) => {
-            let message = api.message().map_or_else(|| api.to_string(), str::to_owned);
+            let message = match api.raw_body().trim() {
+                "" => api.to_string(),
+                body => http::message_in(body),
+            };
             Error::from_reply(api.status().as_u16(), message, api.retry_after())
         }
         CallError::Request(_) => Error::Rejected(error.to_string()),
+        CallError::Connection(_) => Error::Unreachable(error.to_string()),
         _ => Error::unavailable(error),
     }
 }
@@ -411,6 +419,7 @@ mod tests {
             context_window: 1_000_000,
             max_output: 8000,
             web_search: true,
+            price: None,
             effort: Default::default(),
         }
     }

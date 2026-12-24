@@ -197,7 +197,8 @@ pub fn draw(
         })
     };
     let key = |color: Hsla, name: &'static str| {
-        div().flex().items_center().gap(px(6.)).child(div().size(px(8.)).rounded_full().bg(color)).child(name)
+        let dot = div().flex_none().size(px(8.)).rounded_full().bg(color);
+        div().flex().min_w_0().items_center().gap(px(6.)).child(dot).child(div().min_w_0().truncate().child(name))
     };
     let head = div()
         .flex()
@@ -210,6 +211,9 @@ pub fn draw(
                 .flex_1()
                 .min_w_0()
                 .overflow_hidden()
+                // What does not fit goes to a second line, which is out of sight.
+                .flex_wrap()
+                .h(px(16.))
                 .gap(px(14.))
                 .text_caption(&style)
                 .when(falls.iter().any(|amount| *amount >= 0.05), |this| this.child(key(water, "Rain and snow in mm")))

@@ -30,7 +30,7 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_blobs::PlaceConfig;
-use hub_calendar::Calendars;
+use hub_calendar::{Calendars, Viewer};
 use hub_chat_ai::ChatAi;
 use hub_day::Days;
 use hub_files::Files;
@@ -44,10 +44,13 @@ use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
-use hub_protocol::{HubKey, HubLink, RestorePoint, RestorePointReason, calendar::Audience, normalize_username};
+use hub_posts::Posts;
+use hub_protocol::{
+    HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, calendar::Audience, normalize_username,
+};
 use hub_screens::Screens;
 use hub_sources::Sources;
-use hub_vault::VaultError;
+use hub_vault::{Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::Gate;
 use jiff::SignedDuration;
@@ -92,10 +95,13 @@ pub struct Hub {
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
+    ai_care: JoinHandle<()>,
+    ai_ears: JoinHandle<()>,
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
     mail_work: JoinHandle<()>,
+    post_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     plugins: Plugins,
@@ -284,10 +290,20 @@ impl Hub {
             papers: papers.clone(),
             index: index.clone(),
             live: live.clone(),
-            sorter: mail_sorter(agents.clone()),
-            writer: letter_reader(agents.clone()),
+            sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
+            writer: mail_reader(agents.clone(), databases.vault.clone(), false),
             pretend: config.mail_service.clone(),
         })?;
+        let posts = Posts::open(
+            databases.posts.clone(),
+            databases.home.clone(),
+            homes.clone(),
+            files.clone(),
+            index.clone(),
+            live.clone(),
+        )
+        .await?;
+        index.add(Arc::new(posts.clone()));
         let days = Days::new(hub_day::Setup {
             home: databases.home.clone(),
             private_homes: databases.private_homes.clone(),
@@ -301,9 +317,9 @@ impl Hub {
             }),
             ask: Box::new({
                 let agents = agents.clone();
-                move |_, system, facts| {
+                move |who: Viewer, system, facts| {
                     let agents = agents.clone();
-                    Box::pin(async move { agents.ask_briefly(system, facts).await })
+                    Box::pin(async move { agents.ask_briefly_for(who.user, who.person, system, facts).await })
                 }
             }),
         });
@@ -344,6 +360,7 @@ impl Hub {
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
             mail: mail.clone(),
+            posts: posts.clone(),
             notices,
             days: days.clone(),
             sources: sources.clone(),
@@ -403,12 +420,15 @@ impl Hub {
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
+            ai_care: tokio::spawn(tell_about_models(agents.clone(), databases.vault.clone())),
+            ai_ears: tokio::spawn(agents.clone().listen_to_what_happens()),
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
             day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
             paper_work: tokio::spawn(papers.work(readers)),
             mail_work: tokio::spawn(mail.work()),
+            post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.work(audiences, live.clone())),
@@ -444,6 +464,8 @@ impl Hub {
         self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
+        self.ai_care.abort();
+        self.ai_ears.abort();
         self.chat_ai_work.abort();
         let _ = self.chat_ai_work.await;
         self.chat_ai.stop().await;
@@ -454,6 +476,7 @@ impl Hub {
         self.message_work.abort();
         self.paper_work.abort();
         self.mail_work.abort();
+        self.post_work.abort();
         self.day_work.abort();
         self.source_work.abort();
         self.index_work.abort();
@@ -482,12 +505,13 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
     })
 }
 
-/// Sorting mail is a small job that comes up many times a day, so the small model does it.
-fn mail_sorter(agents: Agents) -> Box<hub_mail::Ask> {
-    Box::new(move |system, tools, messages| {
-        let agents = agents.clone();
+/// Asks the model that the owner of a mail has chosen. Sorting is a small job that comes up many times a day.
+fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::Ask> {
+    Box::new(move |user, system, tools, messages| {
+        let (agents, vault) = (agents.clone(), vault.clone());
         Box::pin(async move {
-            match agents.ask_small(system, tools, messages).await {
+            let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+            match agents.ask_for(owner.context("there is no such account")?, is_small, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }
@@ -499,7 +523,7 @@ fn mail_sorter(agents: Agents) -> Box<hub_mail::Ask> {
 async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
     let mut readers = Vec::new();
     for (user, person) in databases.vault.owners().await? {
-        if databases.accounts.exists("private", user).await? {
+        if databases.private_homes.is_there(user).await? {
             readers.push(Reader { user, person });
         }
     }
@@ -545,6 +569,26 @@ fn write_private(path: &PathBuf, text: &str) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     io::Write::write_all(&mut options.open(path)?, text.as_bytes())
+}
+
+/// Whoever runs the hub hears when a model needs money or a new key, also when another one has stepped in for it.
+async fn tell_about_models(agents: Agents, vault: Vault) {
+    let mut troubles = agents.troubles();
+    while troubles.changed().await.is_ok() {
+        let Some(trouble) = troubles.borrow_and_update().clone() else { continue };
+        let provider = trouble.provider.unwrap_or(trouble.model);
+        let title = match trouble.why {
+            Absence::NoCredit => format!("The account with {provider} has no credit left"),
+            _ => format!("{provider} does not accept the hub's key any more"),
+        };
+        let text = "Other models step in if you allow it in the settings under “AI models”. There you can also enter \
+                    a new key, or let the hub try again.";
+        for (user, person) in vault.in_charge().await.unwrap_or_default() {
+            if let Err(error) = agents.tell(user, person, &title, text).await {
+                tracing::error!("Nobody could be told that a model needs something: {error:#}");
+            }
+        }
+    }
 }
 
 /// Checks every hour, because a computer at home is not always on when the day is over.

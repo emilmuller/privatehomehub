@@ -668,13 +668,11 @@ impl Store {
             "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen
              from mails m join threads t on t.id = m.thread
              where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days'
-                 and ($2::text is null or m.words @@ to_tsquery('simple', $2))
                  and exists (select from copies c join folders f on f.id = c.folder
                      where c.mail = m.id and coalesce(f.role, '') not in ('spam', 'trash'))
-             order by m.id desc limit $3",
+             order by m.id desc limit $2",
         )
         .bind(after)
-        .bind(search_words(&find.words))
         .bind(MOST_NEWS)
         .fetch_all(&self.0)
         .await?;

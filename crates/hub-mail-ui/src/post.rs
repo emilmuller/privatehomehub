@@ -91,7 +91,7 @@ impl Post {
             return;
         }
         self.asks = true;
-        let (session, find) = (Account::session(cx), FindNews { words: String::new(), after: self.newest });
+        let (session, find) = (Account::session(cx), FindNews { after: self.newest });
         let answer = online(cx, async move { session.mail_news(&find).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;

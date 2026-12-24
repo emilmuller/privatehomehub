@@ -277,7 +277,7 @@ fn table(handlers: &dyn Handlers, element: &Element) -> Option<HandlerResult> {
     let is_section = |node: &Node| matches!(node.tag_name(), Some("thead" | "tbody" | "tfoot"));
     let is_row = |node: &Node| node.tag_name() == Some("tr");
     let is_table = |node: &Node| node.tag_name() == Some("table");
-    let holds_another = element.node.children().iter().any(|child| child.find(|node| is_table(&node)).is_some());
+    let holds_another = element.node.children().iter().any(|child| child.find(is_table).is_some());
     if is_hidden(element) || repeats(element) || holds_another {
         return block(handlers, element);
     }

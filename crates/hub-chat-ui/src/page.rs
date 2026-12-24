@@ -7,14 +7,15 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId, div, px,
+    App, ClickEvent, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId,
+    div, px,
 };
 use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
 use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
     ConversationState, Notification, Placed,
 };
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, Toolbar, page_width};
+use hub_ui::{ActiveStyle, Beside, Button, Icon, StyledText, Toolbar, page_width};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -28,7 +29,7 @@ use crate::{
     model::ModelInUse,
     motion::{quick, smooth},
     news::beginning,
-    setup::{Chosen, Setup},
+    setup::Setup,
     timeline::{Timeline, Wish},
     topics::{ABOUT_WIDTH, Finder},
     transcript::{Transcript, message},
@@ -37,8 +38,8 @@ use crate::{
 /// How many topics are loaded at a time.
 const DEPTH: usize = 12;
 
-/// With less room than this the topics are over the chat and not beside it.
-const ROOM_FOR_BOTH: f32 = 800.;
+/// What a chat needs before the topics stand beside it.
+const LEAST: f32 = 528.;
 /// About what the list of chats takes.
 const LIST: f32 = 292.;
 
@@ -514,13 +515,10 @@ impl Assistant {
         self.fresh.iter().chain(known).find(|one| one.read(cx).is_working()).cloned()
     }
 
-    pub(crate) fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let setup = cx.new(|cx| Setup::new(window, cx));
-        cx.subscribe(&setup, |this, _, chosen, cx| {
-            let was_ready = this.status.ready().is_some_and(|status| status.ready);
-            if matches!(chosen, Chosen::Done) || !was_ready {
-                this.setup = None;
-            }
+    fn set_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let setup = cx.new(|cx| Setup::new(false, window, cx));
+        cx.subscribe(&setup, |this, _, _, cx| {
+            this.setup = None;
             this.load(cx);
             cx.notify();
         })
@@ -866,38 +864,19 @@ impl Render for Assistant {
             false => talk.into_any_element(),
         };
         let shows_about = self.shows_about && self.only.is_none() && !self.shows_jobs;
-        let width = transition("about", if shows_about { ABOUT_WIDTH } else { 0. }, smooth(), window, cx);
-        let strength = transition("about-strength", if shows_about { 1.0_f32 } else { 0. }, quick(), window, cx);
-        // Beside the chat when both have room, and otherwise over it.
-        let is_over = self.room(window, cx) < px(ROOM_FOR_BOTH);
-        self.is_about_over = is_over;
-        let about = (width > 0.).then(|| {
-            div()
-                .flex_none()
-                .w(px(width))
-                .h_full()
-                .overflow_hidden()
-                .opacity(strength)
-                .when(is_over, |this| this.absolute().top_0().right_0().occlude().shadow_lg())
-                .child(self.about(window, cx))
-        });
-        let leave = (is_over && shows_about).then(|| {
-            div().id("leave-about").absolute().inset_0().occlude().on_click(cx.listener(|this, _, _, cx| {
+        let room = self.room(window, cx);
+        let beside = Beside::new("about", shows_about, ABOUT_WIDTH, LEAST, room, window, cx);
+        self.is_about_over = beside.is_over();
+        let this = cx.weak_entity();
+        let away = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
                 this.shows_about = false;
                 cx.notify();
-            }))
-        });
-        pane.child(self.toolbar(window, cx)).child(
-            div()
-                .relative()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(div().flex_1().min_w_0().h_full().child(main))
-                .children(leave)
-                .children(about),
-        )
+            });
+        };
+        let about = beside.is_there().then(|| self.about(window, cx).into_any_element());
+        let body = beside.lay(main, about, away, cx);
+        pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(body))
     }
 }
 

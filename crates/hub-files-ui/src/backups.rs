@@ -449,7 +449,7 @@ impl BackupsPage {
                     .border_1()
                     .border_color(c.control_border)
                     .font_family(style.mono_font.clone())
-                    .text_size(px(16.))
+                    .text_as_large_as(px(16.))
                     .child(group)
             };
             div()

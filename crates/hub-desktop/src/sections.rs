@@ -11,6 +11,7 @@ use crate::{
 /// In the order in which Home lists them. A new feature adds its section here.
 pub static SECTIONS: &[Section] = &[
     hub_messages_ui::MESSAGES,
+    hub_posts_ui::POSTS,
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
@@ -29,6 +30,7 @@ pub static SECTIONS: &[Section] = &[
     hub_import_ui::BRING,
     pages::NOTIFICATIONS,
     hub_chat_ui::MIND,
+    hub_chat_ui::MODELS,
     hub_house_ui::PLUGINS,
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,

@@ -84,6 +84,7 @@ pub struct Colors {
 
 const WHITE: u32 = 0xffffff;
 const BLACK: u32 = 0x000000;
+const CRITICAL_BY_NIGHT: u32 = 0xff99a4;
 
 /// The greys that a system uses for its own apps.
 struct Greys {
@@ -139,7 +140,7 @@ impl Colors {
             on_waiting: rgb(0x2b1700),
             waiting_text: either(rgb(0x8f4e00), rgb(0xffc766)),
             waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
-            critical: either(rgb(0xb3261e), rgb(0xff99a4)),
+            critical: either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)),
             critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
             control: either(clear(WHITE, 0.72), ink(0.062)),
             control_hover: either(clear(0xf6f6f6, 0.72), ink(0.095)),
@@ -174,6 +175,10 @@ impl Colors {
             text: white(1.),
             text_secondary: white(0.86),
             text_tertiary: white(0.7),
+            text_disabled: white(0.4),
+            // As light as they have to be on glass over a photo that is not very dark.
+            accent_text: legible(self.accent_text, rgb(0x505050), 4.5),
+            critical: rgb(CRITICAL_BY_NIGHT),
             control: white(0.14),
             control_hover: white(0.22),
             control_pressed: white(0.1),

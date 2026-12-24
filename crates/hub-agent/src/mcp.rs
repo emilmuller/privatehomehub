@@ -50,6 +50,7 @@ pub const AREA: Area = Area {
 
 /// Those that work without one of the hub's own conversations, and whether they need access to private things.
 const OFFERED: [(&str, bool); 13] = [
+    ("search", false),
     ("describe_data", false),
     ("query", false),
     ("change_data", false),
@@ -58,7 +59,6 @@ const OFFERED: [(&str, bool); 13] = [
     ("read_document", true),
     ("find_photos_and_files", true),
     ("browse_files", true),
-    ("recall", true),
     ("read_page", true),
     ("remember", true),
     ("notify", true),
@@ -81,7 +81,7 @@ describe it with COMMENT ON.";
 
 const WITH_PRIVATE: &str = "\
 The database “private” belongs only to the person you work for. Do not put anything from it into home unless they \
-want that. recall and read_page show what the hub's own AI has learned about them.";
+want that. search and read_page show what the hub's own AI has learned about them.";
 
 const WITHOUT_PRIVATE: &str = "You have no access to private things, so always use the database “home”.";
 
@@ -195,7 +195,9 @@ impl Server {
             updated_at: now,
         };
         // Whatever the app writes down may repeat something private it has seen.
-        Work::new(self.account.clone(), Talk { shown, head: None, private: true }, Origin::Person)
+        let mut work = Work::new(self.account.clone(), Talk { shown, head: None, private: true }, Origin::Person);
+        work.is_outside = !self.user.private;
+        work
     }
 
     async fn ask(&self, input: AskInput) -> Result<String, Failure> {

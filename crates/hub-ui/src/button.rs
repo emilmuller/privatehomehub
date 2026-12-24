@@ -3,12 +3,14 @@ use std::rc::Rc;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Div, ElementId, FontWeight, Role, SharedString, Stateful, Window, div, px, transparent_black,
+    App, ClickEvent, Div, ElementId, FontWeight, Pixels, Role, SharedString, Stateful, Window, div, px,
+    transparent_black,
 };
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
     focus::KeyboardFocus,
+    frame::page_width,
     motion::{Late, Warm, blend, hovered},
     parts::progress_ring_on,
 };
@@ -25,6 +27,9 @@ pub enum Kind {
     Danger,
 }
 
+/// A narrower page has none for the words on a button that [`folds`](Button::folds).
+const ROOM_FOR_WORDS: Pixels = px(620.);
+
 pub(crate) type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
@@ -37,6 +42,7 @@ pub struct Button {
     large: bool,
     small: bool,
     wide: bool,
+    folds: bool,
     busy: bool,
     disabled: bool,
     held: bool,
@@ -65,6 +71,7 @@ impl Button {
             large: false,
             small: false,
             wide: false,
+            folds: false,
             busy: false,
             disabled: false,
             held: false,
@@ -103,6 +110,12 @@ impl Button {
     /// As wide as whatever it is in.
     pub fn wide(mut self) -> Self {
         self.wide = true;
+        self
+    }
+
+    /// Only its icon in a narrow window, so that the title beside it keeps its room.
+    pub fn folds(mut self) -> Self {
+        self.folds = true;
         self
     }
 
@@ -148,7 +161,10 @@ impl Selectable for Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.folds && self.icon.is_some() && page_width(window, cx) < ROOM_FOR_WORDS {
+            (self.name, self.hint, self.leads_to_menu) = (self.label.take(), None, false);
+        }
         let style = cx.style();
         let c = &style.colors;
         let height = style.metrics.control_height

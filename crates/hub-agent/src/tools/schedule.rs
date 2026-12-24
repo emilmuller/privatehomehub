@@ -1,4 +1,4 @@
-use hub_protocol::ai::{MailWatch, Passing, PersonWatch, ScheduleChange, Watch, When};
+use hub_protocol::ai::{Passing, PersonWatch, ScheduleChange, Watch, When};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -58,9 +58,12 @@ pub struct Watched {
     /// Somebody who shares where they are with the person at the moment. Wakes you once they come or leave, and also
     /// when they stop sharing, which ends the schedule. Use it with every_minutes.
     person: Option<PersonNear>,
-    /// New mail for the person with these words in it, which all have to be there: a name, an address, or words of the
-    /// subject or the text. Empty for any new mail. Use it with every_minutes to hear of it at once.
-    mail: Option<String>,
+    /// Anything else, in words that say exactly what you wait for: "the school writes when the parents' evening is",
+    /// "somebody adds photos of Leo's birthday", "Anna ticks off the tickets". The hub compares it with every message in
+    /// chats that you are in, mail, event, list entry, document and photo as it comes in or changes. With at or
+    /// in_minutes you are woken once, when it happens, or at that time if it has not. With every_minutes each time it
+    /// happens, and with cron at that time if it has happened.
+    happens: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -93,7 +96,7 @@ impl Watched {
             self.home_query.map(Watch::Home),
             self.private_query.map(Watch::Private),
             person,
-            self.mail.map(|words| Watch::Mail(MailWatch { words })),
+            self.happens.map(Watch::Happens),
         ];
         let mut choices = choices.into_iter().flatten();
         match (choices.next(), choices.next()) {
@@ -184,8 +187,7 @@ impl Job for CreateSchedule {
             Some(watched) => watched.read(work).await?,
             None => None,
         };
-        let private =
-            work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_) | Watch::Mail(_)));
+        let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
         let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
         let conversation = input.here.then_some(work.talk.shown.id);
         let schedule = timer::create(account, new, conversation, work.talk.shown.model.as_deref()).await?;
@@ -213,6 +215,7 @@ impl Job for ListSchedules {
         let schedules = timer::list(&work.account).await?;
         let lines: Vec<_> = schedules
             .iter()
+            .filter(|(schedule, _)| !schedule.is_over())
             .map(|(schedule, _)| {
                 let when = serde_json::to_string(&schedule.when).unwrap_or_default();
                 let watches = schedule.watches.as_ref().and_then(|watch| serde_json::to_string(watch).ok());

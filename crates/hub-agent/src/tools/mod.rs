@@ -10,6 +10,7 @@ mod calendar;
 mod computer;
 mod data;
 mod delegate;
+mod find;
 mod house;
 mod hub;
 mod library;
@@ -28,9 +29,9 @@ mod web;
 mod whereabouts;
 mod words;
 
+pub use ask::AnswerFor;
 pub use data::{look, shape};
 pub use house::{USE_DEVICES, known as known_devices};
-pub use mail::news as news_in_the_mail;
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use plugin::known as known_plugins;
@@ -70,11 +71,13 @@ pub struct Work {
     pub origin: Origin,
     /// Whether the conversation contains something private by now.
     private: AtomicBool,
+    /// Done for an app that somebody else made and that may not see anything private.
+    pub is_outside: bool,
 }
 
 impl Work {
     pub fn new(account: Arc<Account>, talk: Talk, origin: Origin) -> Self {
-        Self { account, origin, private: AtomicBool::new(talk.private), talk }
+        Self { account, origin, private: AtomicBool::new(talk.private), is_outside: false, talk }
     }
 
     pub fn is_private(&self) -> bool {
@@ -220,6 +223,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         Box::new(Hidden::<J>(PhantomData))
     }
     vec![
+        hidden::<find::Search>(),
         hidden::<data::DescribeData>(),
         hidden::<data::Query>(),
         hidden::<data::ChangeData>(),
@@ -232,7 +236,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<library::ChangeFiles>(),
         hidden::<library::ArrangePhotos>(),
         hidden::<memory::Remember>(),
-        hidden::<memory::Recall>(),
         hidden::<memory::Forget>(),
         hidden::<page::ReadPage>(),
         hidden::<page::SavePage>(),
@@ -245,7 +248,6 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<plugin::LookAtPlugins>(),
         hidden::<plugin::SavePlugin>(),
         hidden::<plugin::UsePlugin>(),
-        hidden::<past::SearchConversations>(),
         hidden::<past::ReadConversation>(),
         hidden::<web::SearchWeb>(),
         hidden::<web::WebFetch>(),
@@ -266,6 +268,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
         hidden::<ask::AskPerson>(),
+        hidden::<ask::AnswerFor>(),
         hidden::<delegate::Delegate>(),
         hidden::<script::RunScript>(),
         hidden::<computer::ListFiles>(),
@@ -279,7 +282,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
 
 /// Putting things in order needs nothing else, and nobody is there to give permissions.
 const FOR_TIDYING: &[&str] =
-    &["remember", "recall", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
+    &["remember", "search", "forget", "read_page", "save_page", "remove_page", "read_conversation"];
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
@@ -300,6 +303,8 @@ const OF_THE_MAIL: &[&str] = &[
     <mail::WriteMail as Job>::NAME,
     <mail::SendMail as Job>::NAME,
 ];
+/// The call with which the hub itself asks somebody for another person at home.
+pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 
 pub fn find(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
@@ -328,7 +333,7 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_mail = OF_THE_MAIL.contains(&tool.name());
     tool.is_offered(talk)
         && (!is_mail || has_mail(account))
-        && (!is_search || account.hub.settings.searcher().is_some())
+        && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))

@@ -451,7 +451,7 @@ impl Mail {
                 "required": ["text"],
             }),
         };
-        let reply = (self.0.setup.writer)(WRITER, &[tool], &[Message::user(facts)]).await.map_err(|error| {
+        let reply = (self.0.setup.writer)(reader.user, WRITER, &[tool], &[Message::user(facts)]).await.map_err(|error| {
             tracing::warn!("The AI could not write a mail: {error:#}");
             MailError::Service("The AI is not there right now".into())
         })?;

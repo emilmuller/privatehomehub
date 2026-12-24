@@ -26,11 +26,13 @@ mod notices;
 mod old_chats;
 mod papers;
 mod plugins;
+mod posts;
 mod road;
 mod screens;
 mod session;
 mod sign_in;
 mod sources;
+mod talk;
 
 pub use ai::Ai;
 pub use attach::{Prepared, Source, open_picture};
@@ -47,6 +49,7 @@ pub use nearby::nearby;
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
 pub use sign_in::{PageSignIn, SignInFor};
+pub use talk::{Topic, Topics};
 
 use hub_protocol::HubLink;
 

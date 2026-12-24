@@ -16,7 +16,7 @@ pub struct Piece<'a> {
 
 /// Something without a text is one piece, because it still has a title.
 pub fn pieces(thing: &Thing) -> Vec<Piece<'_>> {
-    const NOTHING: &Part = &Part { name: None, page: None, text: String::new() };
+    const NOTHING: &Part = &Part { name: None, page: None, id: None, text: String::new() };
     let mut all: Vec<Piece> = Vec::new();
     for part in &thing.parts {
         let mut rest = part.text.trim();

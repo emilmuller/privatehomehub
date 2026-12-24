@@ -12,6 +12,7 @@ use hub_client::{
 };
 use hub_server::{Config, Maintenance};
 use sqlx::{Connection, PgConnection};
+use uuid::Uuid;
 
 #[tokio::test]
 async fn setting_up_signing_in_and_inviting() {
@@ -188,11 +189,12 @@ async fn a_code_gets_in_on_a_shared_device() {
     let (gone, here) = (back.save().locked(), back.me().await.unwrap().device_id);
     other.sign_out_device(here).await.unwrap();
     assert!(matches!(found.sign_in_with_code(&gone, "1234").await, Err(Error::NoCode)));
+    assert!(!found.sign_in_again(&gone, "correct horse").await.unwrap().has_code());
 
     // Nobody has to keep it.
     other.choose_code("9876").await.unwrap();
     other.forget_code().await.unwrap();
-    assert!(!other.save().has_code());
+    assert!(!other.has_code() && !other.save().has_code());
     hub.running.stop().await.unwrap();
 }
 
@@ -405,5 +407,25 @@ async fn a_child_is_looked_after_until_it_has_an_account() {
     anna.remove_person(twice).await.unwrap();
     assert!(summary(twice).await.is_none());
     assert_eq!(refusal(found.inspect(&link).await.unwrap_err()), ProblemCode::LinkNotValid);
+    hub.running.stop().await.unwrap();
+}
+
+/// Several parts of the hub use the private database of an account, and none of them waits for the others.
+#[tokio::test]
+async fn a_private_database_is_never_opened_while_it_is_deleted() {
+    let hub = TestHub::start().await;
+    let homes = hub.running.private_homes().clone();
+    let account = Uuid::now_v7();
+    homes.open(account).await.unwrap();
+    for _ in 0..3 {
+        let (_, removed, there, _) =
+            tokio::join!(homes.open(account), homes.remove(account), homes.open_if_there(account), homes.open(account));
+        removed.unwrap();
+        there.unwrap();
+        // Whoever comes afterwards gets one that is really there.
+        homes.open(account).await.unwrap().home.people().await.unwrap();
+    }
+    homes.remove(account).await.unwrap();
+    assert!(!homes.is_there(account).await.unwrap() && homes.open_if_there(account).await.unwrap().is_none());
     hub.running.stop().await.unwrap();
 }

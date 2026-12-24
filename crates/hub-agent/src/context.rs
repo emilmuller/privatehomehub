@@ -18,6 +18,7 @@ use crate::{
     books::{self, Body, Entry, Talk, text_of},
     clock,
     pages::{self, CHARACTER, Row},
+    standins::Candidate,
     tools,
 };
 
@@ -58,13 +59,25 @@ how you build one.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when somebody asks about their home, their things \
-or their lives, look it up: in the databases, in the calendar, in what is written in their files, in your memory and in \
-earlier conversations, in the chats you are in with read_chat, and in their mail with find_mail if you have it. If one of them has nothing, try the next one before you say so.
+or their lives, look it up. Begin with search, which knows the databases, your memory and earlier conversations at \
+once. Then there are the calendar, what is written in their files, the chats you are in with read_chat, and their mail \
+with find_mail if you have it. If one of them has \
+nothing, try the next one before you say so.
 When the answer comes from a document or a photo, name it and show it with files([\"its id\"]) or photos([\"its id\"]), \
 so that they can check. What counts is what is written there: work out dates and sums from it, and say it when it was read from a \
-picture and looks odd. If you find nothing, say that and where you looked, and what would help, such as a photo of \
-the receipt. Never fill the gap with what is usual, such as how long a warranty normally is, without saying that it is not from \
-their papers.
+picture and looks odd. Never fill a gap with what is usual, such as how long a warranty normally is, without saying \
+that it is not from their papers.
+
+# When you do not know
+That is where your work begins. Go and find out, without asking whether you should.
+- What the world knows, look up on the web, in several places if it matters.
+- What somebody else at home or in a chat knows, ask them: send_message with answer. You are woken up here when they \
+have answered, even if it takes days.
+- What nobody can know yet, wait for: create_schedule with happens, here in this conversation.
+Do what you can in the meantime. Then say in a sentence what is under way, and finish your turn. When you go on later, \
+{person} gets the result, not the story of how you found it. Say that you could not find out only when none of this \
+is left, with where you looked and what would help, such as a photo of the receipt.
+Ask {person} only what nobody else can know or decide.
 
 # Privacy
 Once a conversation has seen something private, writing to home, opening some web addresses and similar steps need the \
@@ -116,8 +129,10 @@ they would be sorry to find out later. Everything else waits for them in the con
 /// The rest is the same for everybody.
 const HUB: &str = "\
 # Working on your own
-- You can plan work for later with create_schedule, once, regularly, or when something changes. If something takes \
-time, plan to look again. Never ask people to come back or remind you.
+- You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
+happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
+- A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
+another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
 {notify}- When you work by yourself, nobody may be there to answer. Decide what you can, and ask only what is really theirs.
 
@@ -296,7 +311,7 @@ pub async fn news(account: &Account, private: bool, path: &[Entry]) -> anyhow::R
         if hidden + memories > 0 {
             let text = format!(
                 "There are {memories} memories and {hidden} pages from private conversations that are not shown here. \
-                 recall finds them when you need them. That makes this conversation private."
+                 search finds them when you need them. That makes this conversation private."
             );
             topics.push(("Not shown".into(), text));
         }
@@ -424,7 +439,7 @@ impl Seen {
         {
             seen.messages.push(Message::user(format!(
                 "[The conversation so far was too long. These are your notes about the part that was left out. \
-                 search_conversations and read_conversation find the original words.]\n\n{text}"
+                 search and read_conversation find the original words.]\n\n{text}"
             )));
             let from = keeps_from.and_then(|id| path.iter().position(|entry| entry.id == id)).unwrap_or(at);
             // Thoughts are only valid together with everything that was before them.
@@ -591,7 +606,7 @@ pub fn answer(path: &[Entry]) -> String {
         Body::Ai { reply, .. } => Some(reply),
         _ => None,
     });
-    said.map(|reply| books::said(reply)).unwrap_or_default()
+    said.map(books::said).unwrap_or_default()
 }
 
 /// The step that decides whether it is the AI's turn. The others only add something for the AI.
@@ -622,7 +637,8 @@ pub fn most(model: &Model, after_a_pause: bool) -> usize {
 }
 
 /// Replaces the older part of a conversation by notes. None when there is nothing to leave out.
-pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai::Result<Option<(Body, Reply)>> {
+    let (model, _) = who;
     const KEEP: usize = 20_000;
     let keep = KEEP.min(room(model) / 4);
     let start = path.iter().rposition(|entry| matches!(entry.body, Body::Summary { .. }));
@@ -676,9 +692,9 @@ pub async fn summarise(hub: &Shared, model: &Model, path: &[Entry]) -> hub_ai::R
             job: "notes",
             conversation: None,
             titles: false,
-            max_output: Some(model.max_output.min(8000)),
+            max_output: Some(8000),
         };
-        let reply = hub.reply(model, &request, |_| {}).await?;
+        let reply = hub.reply(who, &request, |_| {}).await?;
         spent.usage += reply.usage;
         if reply.text().trim().is_empty() {
             return Err(hub_ai::Error::Rejected("the model wrote no summary".into()));

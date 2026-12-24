@@ -11,8 +11,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Kind, Notice, Painting, Sky, StyledText, Tone, Toolbar, home_place, page_width,
-    paper, row, screen, smooth,
+    ActiveStyle, Button, Card, Icon, Kind, Notice, Painting, Sky, StyledText, Tone, Toolbar, home_place, paper, row,
+    screen, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -26,8 +26,6 @@ use crate::{
 
 /// As wide as the page gets. The village needs more room than lines to read.
 const WIDTH: f32 = 960.;
-/// Tools need less room than their names.
-const ROOM_FOR_WORDS: f32 = 560.;
 
 pub struct HomesPage {
     pub homes: Loaded<Homes>,
@@ -335,19 +333,19 @@ fn way(icon: Icon, title: &'static str, text: &'static str, cx: &App) -> gpui_ki
 }
 
 impl Render for HomesPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint(cx);
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let has_homes = self.homes.ready().is_some_and(|homes| !homes.homes.is_empty());
         let mut toolbar = Toolbar::new("Homes");
         if has_homes && is_owner {
-            let accept = if page_width(window, cx) < px(ROOM_FOR_WORDS) {
-                Button::icon_only("accept", Icon::Named("mail-open"), "Use an invitation")
-            } else {
-                Button::new("accept", "Use an invitation").kind(Kind::Subtle)
-            };
-            toolbar = toolbar.right(accept.on_click(cx.listener(Self::accept))).right(
-                Button::new("invite", "Invite a home").icon(Icon::Add).primary().on_click(cx.listener(Self::invite)),
+            let accept = Button::new("accept", "Use an invitation").icon(Icon::Named("mail-open")).kind(Kind::Subtle);
+            toolbar = toolbar.right(accept.folds().on_click(cx.listener(Self::accept))).right(
+                Button::new("invite", "Invite a home")
+                    .icon(Icon::Add)
+                    .primary()
+                    .folds()
+                    .on_click(cx.listener(Self::invite)),
             );
         }
         let body = match &self.homes {

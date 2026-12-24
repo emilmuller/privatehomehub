@@ -76,3 +76,5 @@ Oppussing av badet uke 3 til uke 5 | Oppussing av badet | 2027-01-18 | 2027-02-0
 Korps annenhver onsdag fra 13. januar kl 18 | Korps | 2027-01-13T18:00 | | 01-13 01-27 02-10 |
 Overnatting hos Mia hele helga | Overnatting | 2026-12-26 | 2026-12-27 | | Mia
 Husk at Mia kommer på fredag | Husk at Mia kommer | 2026-12-25 | | |
+Middag hos Per og Kari lørdag halv åtte | Middag | 2026-12-26T19:30 | | | Per og Kari
+Tur 27.-30.12. | Tur | 2026-12-27 | 2026-12-30 | |

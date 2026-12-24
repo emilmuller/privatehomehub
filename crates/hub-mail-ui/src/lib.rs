@@ -35,7 +35,7 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
     });
 
 /// Shows a conversation, wherever somebody is in the app.
-fn show_thread(thread: Uuid, cx: &mut App) {
+pub fn show_thread(thread: Uuid, cx: &mut App) {
     let show = move |window: &mut gpui_kit::Window, cx: &mut App| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.show_alone(thread, window, cx));
     };

@@ -9,10 +9,11 @@ use std::{
 use futures::{StreamExt, stream};
 use hub_live::{Live, To};
 use hub_search::{Key, Thing};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::{
-    Audience, HomeSource, Index, PATIENCE, Place, lock,
+    Audience, Change, HomeSource, Index, News, PATIENCE, Place, lock,
     source::{OPEN, PRIVATE},
 };
 
@@ -35,6 +36,8 @@ const MINUTE: Duration = Duration::from_secs(60);
 pub struct Pending {
     /// Somebody has just changed these.
     pub soon: BTreeSet<(&'static str, Uuid)>,
+    /// Some of those are being read right now.
+    pub is_reading_soon: bool,
     /// These sources have to say what they have.
     pub compare: BTreeSet<&'static str>,
     /// What came out of that, in the order in which the source told about it.
@@ -42,13 +45,22 @@ pub struct Pending {
 }
 
 impl Pending {
+    /// Whether an answer would be behind.
+    fn has_news(&self) -> bool {
+        self.is_reading_soon || !self.soon.is_empty()
+    }
+
     fn is_empty(&self) -> bool {
-        self.soon.is_empty() && self.compare.is_empty() && self.later.is_empty()
+        !self.has_news() && self.compare.is_empty() && self.later.is_empty()
     }
 }
 
 enum Step {
-    Read(Vec<(&'static str, Uuid)>),
+    Read {
+        things: Vec<(&'static str, Uuid)>,
+        /// Whether somebody has just changed them.
+        is_news: bool,
+    },
     Compare(&'static str),
 }
 
@@ -109,7 +121,19 @@ impl Index {
                 To::User(user) => Audience::Own(user),
             };
             match rows.ids {
-                Some(ids) => self.changed(HomeSource::NAME, audience, ids.iter().copied()),
+                Some(ids) => {
+                    let mut waiting = Vec::new();
+                    let rows: Vec<Uuid> = {
+                        let mut marks = lock(&self.0.marks);
+                        let mut is_mark = |id| marks.remove(id).map(|waits| waiting.push(waits)).is_some();
+                        ids.iter().filter(|id| !is_mark(id)).copied().collect()
+                    };
+                    if !rows.is_empty() {
+                        self.changed(HomeSource::NAME, audience, rows);
+                    }
+                    // Whoever has given up does not hear it.
+                    waiting.into_iter().for_each(|waits| _ = waits.send(()));
+                }
                 // The database is another one now, and other sources may have something in there too.
                 None => self.look_at_everything_again(audience),
             }
@@ -147,22 +171,39 @@ impl Index {
 
     /// Before an answer: what somebody has just changed, as long as it does not take long.
     pub(crate) async fn catch_up_quickly(&self, audiences: &[Audience]) {
-        let waits: Vec<Audience> = {
-            let pending = lock(&self.0.pending);
-            let waits = |audience: &&Audience| pending.get(audience).is_some_and(|pending| !pending.soon.is_empty());
-            audiences.iter().filter(waits).copied().collect()
-        };
-        if waits.is_empty() {
-            return;
-        }
-        let this = self.clone();
+        let (this, audiences) = (self.clone(), audiences.to_vec());
         // It goes on if the answer does not wait for it, because what is noted down must not get lost.
         let caught_up = tokio::spawn(async move {
-            for audience in waits {
-                while this.step(audience, true).await.unwrap_or(false) {}
+            this.hear_everything(&audiences).await;
+            for audience in audiences {
+                let has_news = || lock(&this.0.pending).get(&audience).is_some_and(Pending::has_news);
+                while has_news() && this.step(audience, true).await.unwrap_or(false) {}
             }
         });
         let _ = tokio::time::timeout(PATIENCE, caught_up).await;
+    }
+
+    /// Waits for the news that is still on its way.
+    async fn hear_everything(&self, audiences: &[Audience]) {
+        let sources = self.sources();
+        let all = sources.iter().flat_map(|source| audiences.iter().map(move |audience| (source, *audience)));
+        let heard = all.map(|(source, audience)| async move {
+            let mark = Uuid::now_v7();
+            let (arrived, waits) = oneshot::channel();
+            lock(&self.0.marks).insert(mark, arrived);
+            let heard = async {
+                if source.send_mark(audience, mark).await? {
+                    waits.await?;
+                }
+                anyhow::Ok(())
+            };
+            // Without it, the answer is only a moment behind.
+            if let Ok(Err(error)) = tokio::time::timeout(PATIENCE, heard).await {
+                tracing::debug!("Not waiting for news from {}: {error:#}", source.name());
+            }
+            lock(&self.0.marks).remove(&mark);
+        });
+        futures::future::join_all(heard).await;
     }
 
     /// Does the next thing for this audience, and says whether there was one.
@@ -173,30 +214,34 @@ impl Index {
             let mut pending = lock(&self.0.pending);
             let Some(pending) = pending.get_mut(&audience) else { return Ok(false) };
             if !pending.soon.is_empty() {
+                pending.is_reading_soon = true;
                 let rest = pending.soon.iter().nth(AT_ONCE).copied();
                 let rest = rest.map_or_else(BTreeSet::new, |rest| pending.soon.split_off(&rest));
-                Step::Read(std::mem::replace(&mut pending.soon, rest).into_iter().collect())
+                let things = std::mem::replace(&mut pending.soon, rest).into_iter().collect();
+                Step::Read { things, is_news: true }
             } else if only_soon {
                 return Ok(false);
             } else if let Some(source) = pending.compare.pop_first() {
                 Step::Compare(source)
             } else if !pending.later.is_empty() {
                 let some = pending.later.len().min(AT_ONCE);
-                Step::Read(pending.later.drain(..some).collect())
+                Step::Read { things: pending.later.drain(..some).collect(), is_news: false }
             } else {
                 return Ok(false);
             }
         };
         let done = match &step {
-            Step::Read(things) => self.read(&place, audience, things).await,
+            Step::Read { things, is_news } => self.read(&place, audience, things, *is_news).await,
             Step::Compare(source) => self.compare(&place, audience, source).await,
         };
+        let mut pending = lock(&self.0.pending);
+        // Nobody else reads while it is our turn.
+        pending.entry(audience).or_default().is_reading_soon = false;
         if done.is_err() {
-            let mut pending = lock(&self.0.pending);
             let pending = pending.entry(audience).or_default();
             match step {
                 // Behind the others, in case it is one of these that cannot be read.
-                Step::Read(things) => pending.later.extend(things),
+                Step::Read { things, .. } => pending.later.extend(things),
                 Step::Compare(source) => _ = pending.compare.insert(source),
             }
         }
@@ -208,7 +253,10 @@ impl Index {
         place: &Arc<Place>,
         audience: Audience,
         things: &[(&'static str, Uuid)],
+        is_news: bool,
     ) -> anyhow::Result<()> {
+        // Looking up what was there before is only worth it if somebody listens.
+        let is_news = is_news && self.0.heard.receiver_count() > 0;
         let mut by_source: HashMap<&'static str, Vec<Uuid>> = HashMap::new();
         for (source, id) in things {
             by_source.entry(source).or_default().push(*id);
@@ -220,13 +268,17 @@ impl Index {
                 thing.labels.push(PRIVATE.into());
             }
             let place = place.clone();
-            let known = tokio::task::spawn_blocking(move || {
+            let (known, changes) = tokio::task::spawn_blocking(move || {
                 let there: HashSet<Uuid> = things.iter().map(|thing| thing.key.id).collect();
                 let mut known = Vec::new();
                 let mut different = Vec::new();
+                let mut changes = Vec::new();
                 for thing in things {
                     let version = place.shelf.version(&thing.key)?;
                     if version != Some(thing.version) {
+                        if is_news {
+                            changes.push(Change::of(&thing, &place.shelf, version.is_some())?);
+                        }
                         known.extend(version.map(|_| thing.key.id));
                         different.push(thing);
                     }
@@ -235,6 +287,9 @@ impl Index {
                 for id in ids.into_iter().filter(|id| !there.contains(id)) {
                     let key = Key::new(name, id);
                     if place.shelf.version(&key)?.is_some() {
+                        if is_news {
+                            changes.extend(Change::end_of(&key, &place.shelf)?);
+                        }
                         known.push(id);
                         gone.push(key);
                     }
@@ -242,9 +297,12 @@ impl Index {
                 if !different.is_empty() || !gone.is_empty() {
                     place.shelf.change(&different, &gone)?;
                 }
-                anyhow::Ok(known)
+                anyhow::Ok((known, changes))
             })
             .await??;
+            if !changes.is_empty() {
+                let _ = self.0.heard.send(News { audience, changes: changes.into() });
+            }
             // They were here before, so others may still call them by their old name.
             if !known.is_empty() {
                 let others = source.mention(audience, &known).await?;

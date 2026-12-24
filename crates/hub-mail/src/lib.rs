@@ -42,7 +42,7 @@ use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_papers::{Papers, PapersError};
-use hub_postgres::AccountDatabases;
+use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
     Destination, NewUpload, UploadState,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
@@ -69,8 +69,13 @@ const PURPOSE: &str = "mail";
 /// How many whole mails are remembered, for somebody who opens one file after the other.
 const RAWS: usize = 4;
 
-/// Asks a model once: instructions, tools and messages.
-pub type Ask = dyn for<'a> Fn(&'a str, &'a [ToolDefinition], &'a [Message]) -> futures::future::BoxFuture<'a, anyhow::Result<Reply>>
+/// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
+pub type Ask = dyn for<'a> Fn(
+        Uuid,
+        &'a str,
+        &'a [ToolDefinition],
+        &'a [Message],
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Reply>>
     + Send
     + Sync;
 
@@ -149,7 +154,7 @@ struct Inner {
     setup: Setup,
     lines: Lines,
     pretend: Option<Servers>,
-    stores: tokio::sync::Mutex<HashMap<Uuid, Store>>,
+    stores: PerAccount<Store>,
     workers: Mutex<HashMap<Uuid, Worker>>,
     jobs: mpsc::UnboundedSender<Job>,
     waiting: tokio::sync::Mutex<mpsc::UnboundedReceiver<Job>>,
@@ -191,10 +196,10 @@ impl Mail {
         let (jobs, waiting) = mpsc::unbounded_channel();
         let (unsorted, to_sort) = mpsc::unbounded_channel();
         Ok(Self(Arc::new(Inner {
+            stores: setup.databases.each(PURPOSE),
             setup,
             lines,
             pretend,
-            stores: Default::default(),
             workers: Default::default(),
             jobs,
             waiting: waiting.into(),
@@ -210,13 +215,7 @@ impl Mail {
 
     /// The database of a person. Everybody else's stays closed.
     async fn store(&self, user: Uuid) -> Result<Store> {
-        let mut stores = self.0.stores.lock().await;
-        if let Some(store) = stores.get(&user) {
-            return Ok(store.clone());
-        }
-        let store = Store::open(self.0.setup.databases.open(PURPOSE, user).await?).await?;
-        stores.insert(user, store.clone());
-        Ok(store)
+        self.0.stores.open(user, async |database| Store::open(database.pool()).await).await
     }
 
     fn tell(&self, user: Uuid, topic: &str) {

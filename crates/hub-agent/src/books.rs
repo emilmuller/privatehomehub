@@ -2,6 +2,7 @@
 //! that the AI can go on exactly where it was when the hub is restarted.
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
+use hub_postgres::AccountDatabase;
 use hub_protocol::ai::{
     Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
 };
@@ -363,7 +364,8 @@ async fn letters(from: impl PgExecutor<'_>, talk: Uuid) -> Result<Vec<Letter>> {
 }
 
 impl Books {
-    pub async fn open(pool: PgPool) -> anyhow::Result<Self> {
+    pub async fn open(database: &AccountDatabase<'_>) -> anyhow::Result<Self> {
+        let pool = database.pool();
         sqlx::migrate!().run(&pool).await?;
         Ok(Self { pool })
     }
@@ -564,6 +566,16 @@ impl Books {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Everything that waits for a model tries again now. Returns the conversations.
+    pub async fn stop_waiting(&self) -> Result<Vec<Uuid>> {
+        sqlx::query_scalar(
+            "update runs set retry_at = null, failures = 0 where state = 'working' and retry_at is not null
+             returning conversation_id",
+        )
+        .fetch_all(&self.pool)
+        .await
     }
 
     /// How many tokens the AI used on its own during the last day.

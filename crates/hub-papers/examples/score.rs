@@ -222,6 +222,7 @@ fn model(arguments: &Arguments) -> anyhow::Result<Model> {
             HowMuch::High => Effort::High,
         },
         web_search: false,
+        price: None,
     })
 }
 

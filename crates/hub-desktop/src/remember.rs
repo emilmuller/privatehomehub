@@ -3,11 +3,11 @@
 //! Secrets go in the credential store of the system: Credential Manager on Windows, Keychain on macOS and the Secret
 //! Service on Linux. The rest is a small file.
 
-use std::{fs, io, path::PathBuf};
+use std::{fs, io, path::PathBuf, time::Duration};
 
 use futures::StreamExt;
 use gpui_kit::{App, Task};
-use hub_app::{Account, forget_face};
+use hub_app::{Account, forget_face, online};
 use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -21,11 +21,80 @@ pub struct Person {
     #[serde(default)]
     pub id: Option<Uuid>,
     pub name: String,
-    /// Whether they want to get in without their password here.
-    pub stays: bool,
+    /// How they want to get in here the next time.
+    #[serde(default)]
+    pub way_in: WayIn,
+    /// How long nobody has to use the app before it locks by itself. Only for those with a code.
+    #[serde(default)]
+    pub locks_after: LocksAfter,
     /// Where their files are to be found in this computer's own folders, if they want that.
     #[serde(default)]
     pub folder: Option<Folder>,
+}
+
+/// What it takes to get in on this computer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WayIn {
+    /// A short code that only works here.
+    Code,
+    #[default]
+    Password,
+    /// Nothing at all.
+    Open,
+}
+
+impl WayIn {
+    pub const ALL: [Self; 3] = [Self::Code, Self::Password, Self::Open];
+
+    /// To pick from, in the same order.
+    pub const NAMES: &[&str] = &["A short code", "My password", "One click"];
+
+    pub fn position(self) -> usize {
+        self as usize
+    }
+
+    /// What it means for somebody who shares this computer.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Code => "Four digits that only work on this computer. Nobody else here can open what is yours.",
+            Self::Password => "Nobody else here can open what is yours.",
+            Self::Open => "Anybody who uses this computer can open what is yours.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocksAfter {
+    FiveMinutes,
+    #[default]
+    QuarterOfAnHour,
+    Hour,
+    Never,
+}
+
+impl LocksAfter {
+    pub const ALL: [Self; 4] = [Self::FiveMinutes, Self::QuarterOfAnHour, Self::Hour, Self::Never];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "After 5 minutes",
+            Self::QuarterOfAnHour => "After 15 minutes",
+            Self::Hour => "After an hour",
+            Self::Never => "Never",
+        }
+    }
+
+    pub fn time(self) -> Option<Duration> {
+        let minutes = match self {
+            Self::FiveMinutes => 5,
+            Self::QuarterOfAnHour => 15,
+            Self::Hour => 60,
+            Self::Never => return None,
+        };
+        Some(Duration::from_secs(minutes * 60))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,9 +143,14 @@ impl Person {
 }
 
 impl Known {
-    /// Whether they get in without their password.
+    /// Whether they get in without anything.
     pub fn is_open(&self) -> bool {
         self.saved.as_ref().is_some_and(SavedSession::is_open)
+    }
+
+    /// Whether they get in with a code.
+    pub fn has_code(&self) -> bool {
+        self.saved.as_ref().is_some_and(SavedSession::has_code)
     }
 }
 
@@ -106,8 +180,8 @@ pub fn everybody(cx: &App) -> Task<Vec<Known>> {
     })
 }
 
-/// Remembers who came in. Next time they need their password, unless they stay.
-pub fn came_in(session: &Session, me: &Me, stays: bool, cx: &App) -> Task<()> {
+/// Remembers who came in, and how they want to do that the next time.
+pub fn came_in(session: &Session, me: &Me, way_in: WayIn, cx: &App) -> Task<()> {
     let mut people = people();
     let known = people.iter().position(|other| other.is(session.hub(), &me.username)).map(|at| people.remove(at));
     let person = Person {
@@ -115,30 +189,53 @@ pub fn came_in(session: &Session, me: &Me, stays: bool, cx: &App) -> Task<()> {
         username: me.username.clone(),
         id: Some(me.person.id),
         name: me.person.name.clone(),
-        stays,
+        way_in,
+        locks_after: known.as_ref().map(|known| known.locks_after).unwrap_or_default(),
         folder: known.and_then(|known| known.folder),
     };
     people.insert(0, person.clone());
     write(&people);
-    save(&person, if stays { session.save() } else { session.save().locked() }, cx)
+    settle(&person, session, cx)
 }
 
 /// How this person wants to come in on this computer. Nothing if they were never remembered.
-pub fn stays(session: &Session) -> Option<bool> {
-    known(session).map(|person| person.stays)
+pub fn way_in(session: &Session) -> Option<WayIn> {
+    known(session).map(|person| person.way_in)
 }
 
-/// Changes how this person comes in on this computer.
-pub fn set_stays(session: &Session, stays: bool, cx: &App) -> Task<()> {
+/// Changes how this person comes in on this computer. Whoever wants a code has to have one first.
+pub fn set_way_in(session: &Session, way_in: WayIn, cx: &App) -> Task<()> {
     let mut people = people();
     let Some(person) = people.iter_mut().find(|person| person.is(session.hub(), session.username())) else {
         return Task::ready(());
     };
-    person.stays = stays;
+    person.way_in = way_in;
     person.hub = session.hub().known();
     let person = person.clone();
     write(&people);
-    save(&person, if stays { session.save() } else { session.save().locked() }, cx)
+    settle(&person, session, cx)
+}
+
+/// Keeps what it takes for this person to come in the way they want, and nothing else.
+fn settle(person: &Person, session: &Session, cx: &App) -> Task<()> {
+    if person.way_in != WayIn::Code && session.has_code() {
+        let session = session.clone();
+        online(cx, async move { session.forget_code().await }).detach();
+    }
+    let saved = session.save();
+    match person.way_in {
+        WayIn::Open => save(person, saved.without_code(), cx),
+        WayIn::Password => save(person, saved.without_code().locked(), cx),
+        WayIn::Code => save(person, saved.locked(), cx),
+    }
+}
+
+pub fn set_locks_after(session: &Session, locks_after: LocksAfter) {
+    let mut people = people();
+    if let Some(person) = people.iter_mut().find(|person| person.is(session.hub(), session.username())) {
+        person.locks_after = locks_after;
+        write(&people);
+    }
 }
 
 /// Writes down what the app learns about where the hub is, for as long as the one who came in is there.
@@ -149,7 +246,7 @@ pub fn keep_up(cx: &App) {
         while learned.next().await.is_some() {
             let written = cx.update(|cx| {
                 let is_in = Account::is_in(cx) && Account::session(cx).save().is_same(&session.save());
-                is_in.then(|| stays(&session).map_or(Task::ready(()), |stays| set_stays(&session, stays, cx)))
+                is_in.then(|| way_in(&session).map_or(Task::ready(()), |way_in| set_way_in(&session, way_in, cx)))
             });
             match written {
                 Some(written) => written.await,
@@ -174,7 +271,7 @@ pub fn known(session: &Session) -> Option<Person> {
     people().into_iter().find(|person| person.is(session.hub(), session.username()))
 }
 
-/// From now on this person needs their password here. The hub still knows the device then.
+/// From now on this person needs their code or their password here. The hub still knows the device then.
 pub fn lock(session: &Session, cx: &App) -> Task<()> {
     match known(session) {
         Some(person) => save(&person, session.save().locked(), cx),

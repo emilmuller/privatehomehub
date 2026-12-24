@@ -8,11 +8,10 @@ use gpui_kit::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString, Size, Task, Window, black, canvas,
     div, point, px, white,
 };
-use hub_app::{Account, runtime};
+use hub_app::{Account, StaysOn, runtime, stay_on};
 use hub_client::{Session, protocol::File};
 use hub_player::{Image, Player, Source, Status};
 use hub_ui::{ActiveStyle, Icon, StyledText, on_photo, progress_ring_on};
-use keepawake::KeepAwake;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
@@ -77,7 +76,7 @@ pub struct Film {
     pointer: Option<Point<Pixels>>,
     resting: Option<Task<()>>,
     /// The screen stays on while it plays.
-    awake: Option<KeepAwake>,
+    awake: Option<StaysOn>,
     _follow: [Task<()>; 2],
 }
 
@@ -160,8 +159,7 @@ impl Film {
         let before = std::mem::replace(&mut self.status, status);
         let runs = self.runs();
         if runs != self.awake.is_some() {
-            // Without it, the screen goes dark after a while, as always.
-            self.awake = runs.then(|| keep_awake().ok()).flatten();
+            self.awake = runs.then(|| stay_on("A video plays", true, cx));
         }
         if (before.playing, before.refused) != (self.status.playing, self.status.refused) {
             self.wake(cx);
@@ -486,15 +484,6 @@ impl Drop for Film {
     fn drop(&mut self) {
         self.player.pause();
     }
-}
-
-fn keep_awake() -> Result<KeepAwake, keepawake::Error> {
-    keepawake::Builder::default()
-        .display(true)
-        .reason("A video plays")
-        .app_name("Home Hub")
-        .app_reverse_domain("com.privatehomehub.desktop")
-        .create()
 }
 
 fn heard(habits: &Habits) -> f32 {

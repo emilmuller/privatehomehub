@@ -36,6 +36,23 @@ pub(crate) async fn keep_up(plugins: Plugins, added: Arc<Added>) {
     }
 }
 
+/// What nobody keeps up with any more must not look as if it could be used.
+pub(crate) async fn rest(added: Arc<Added>) {
+    let _at_work = added.at_work.lock().await;
+    if added.stop.is_cancelled() {
+        return;
+    }
+    let tables = &added.tables;
+    if let Err(error) = async {
+        tables.open().await?;
+        tables.lose_touch().await
+    }
+    .await
+    {
+        tracing::warn!("The devices of a plugin that rests may look as if they could be reached: {error}");
+    }
+}
+
 fn is_now(plugins: &Plugins, added: &Added, state: PluginState) {
     let mut known = added.state.write().unwrap_or_else(PoisonError::into_inner);
     if *known != state {

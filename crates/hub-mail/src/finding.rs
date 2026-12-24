@@ -24,7 +24,7 @@ fn names(parties: &[Party]) -> String {
 fn thing(mail: MailRow) -> Thing {
     let to: Vec<Party> = mail.receivers.0.into_iter().chain(mail.copied.0).collect();
     let files: Vec<&str> = mail.files.0.iter().map(|file| file.name.as_str()).collect();
-    let named = |name: &str, text: String| Part { name: Some(name.into()), page: None, text };
+    let named = |name: &str, text: String| Part { name: Some(name.into()), text, ..Part::default() };
     let parts = [text::only_words(&mail.body).into(), named("To", names(&to)), named("Files", files.join(", "))];
     Thing {
         key: Key::new(SOURCE, mail.id),

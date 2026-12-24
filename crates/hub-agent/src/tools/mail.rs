@@ -6,8 +6,8 @@
 use hub_protocol::{
     Destination, File, Space,
     mail::{
-        Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindNews, FindThreads, FolderRole, Kind, Last,
-        Mail, MailNews, Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
+        Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Last,
+        Mail, Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -290,22 +290,6 @@ impl Job for KeepMailFile {
         let kept: File = post(work, &format!("/mail/mails/{}/files/{}/keep", input.mail, input.file), &to).await?;
         Ok(Output { text: format!("“{}” is in their files, with the id {}.", kept.name, kept.id), private: true })
     }
-}
-
-/// Mail that came since the last look and has these words in it: what was the newest then, and a line for each.
-/// `before` is what this said the last time. It says the same again if nothing came.
-pub async fn news(account: &Account, words: &str, before: Option<&str>) -> Result<String, Failure> {
-    let after = before.and_then(|before| before.lines().next()?.parse().ok());
-    let find = FindNews { words: words.into(), after };
-    let news: MailNews = ask(account, "POST", "/mail/news".into(), Some(&find)).await?;
-    if let Some(before) = before.filter(|_| news.mails.is_empty()) {
-        return Ok(before.into());
-    }
-    let lines = news.mails.iter().map(|mail| {
-        let (from, subject) = (first_words(&mail.from.to_string(), 200), first_words(&mail.subject, 150));
-        format!("\n- {} from {from}: “{subject}” {}", mail.thread, first_words(&mail.beginning, 200))
-    });
-    Ok(format!("{}{}", news.newest, lines.collect::<String>()))
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]

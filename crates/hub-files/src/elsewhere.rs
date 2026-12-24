@@ -1,4 +1,4 @@
-//! Albums that homes share with each other.
+//! Albums and other sets of photos that homes share with each other.
 //!
 //! Photos stay where they are. The other home gets the list, asks for each photo when somebody looks at it, and never
 //! learns where it was taken.
@@ -46,26 +46,26 @@ pub(crate) struct Lent {
 
 /// A photo or video, as other homes hear of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct LentPhoto {
-    pub id: Uuid,
-    pub is_video: bool,
-    pub name: String,
-    pub mime: String,
-    pub size: u64,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub seconds: Option<f32>,
-    pub taken_at: Timestamp,
-    pub added_at: Timestamp,
-    pub glimpse: Option<hub_protocol::Bytes>,
-    pub has_preview: bool,
-    pub moves: bool,
+pub struct LentPhoto {
+    pub(crate) id: Uuid,
+    pub(crate) is_video: bool,
+    name: String,
+    mime: String,
+    size: u64,
+    width: Option<u32>,
+    height: Option<u32>,
+    seconds: Option<f32>,
+    taken_at: Timestamp,
+    added_at: Timestamp,
+    glimpse: Option<hub_protocol::Bytes>,
+    has_preview: bool,
+    moves: bool,
     /// Another one whenever the picture is another one.
-    pub picture: String,
+    picture: String,
 }
 
 impl LentPhoto {
-    fn new(item: Item, viewer: &Viewer) -> Self {
+    pub(crate) fn new(item: Item, viewer: &Viewer) -> Self {
         let picture = blake3::hash(item.blob.as_deref().unwrap_or_default()).to_hex()[..16].to_owned();
         let file = item.show(viewer);
         Self {
@@ -87,7 +87,7 @@ impl LentPhoto {
     }
 
     /// Nothing from another home is believed without a look at it.
-    fn checked(mut self) -> Self {
+    pub(crate) fn checked(mut self) -> Self {
         const LONGEST_SIDE: u32 = 1 << 17;
         const LONGEST_GLIMPSE: usize = 64;
         self.name = clean_file_name(&self.name).unwrap_or_else(|_| "Photo".into());
@@ -105,7 +105,7 @@ impl LentPhoto {
         self
     }
 
-    fn show(self, id: Uuid, home: HomeOf) -> File {
+    pub(crate) fn show(self, id: Uuid, home: HomeOf) -> File {
         File {
             id,
             home: Some(home),
@@ -146,6 +146,7 @@ pub(crate) enum Want {
 #[derive(sqlx::FromRow)]
 struct Away {
     home: Uuid,
+    /// The album or set.
     album: Uuid,
     theirs: Uuid,
     about: Json<LentPhoto>,
@@ -191,16 +192,21 @@ impl Files {
         .await?)
     }
 
-    /// Somebody who sees what is in the audience of an album that this home may see, and nothing else.
+    /// Somebody who sees what is in the audience of an album or set that this home may see, and nothing else.
     async fn guest(&self, home: Uuid, album: Uuid) -> Result<Viewer> {
-        if !self.0.homes.may(home, AREA, &album.to_string()).await? {
+        let found: Option<(Uuid, String)> = sqlx::query_as(
+            "select audience, $2 from albums where id = $1
+             union all select a.id, s.area from sets s, audiences a where s.id = $1 and a.owner is null",
+        )
+        .bind(album)
+        .bind(AREA)
+        .fetch_optional(&self.0.pool)
+        .await?;
+        let (audience, area) = found.ok_or(FilesError::NotFound)?;
+        if !self.0.homes.may(home, &area, &album.to_string()).await? {
             return Err(FilesError::NotFound);
         }
-        let audience = sqlx::query_scalar("select audience from albums where id = $1")
-            .bind(album)
-            .fetch_optional(&self.0.pool)
-            .await?;
-        Ok(Viewer::guest(audience.ok_or(FilesError::NotFound)?))
+        Ok(Viewer::guest(audience))
     }
 
     pub(crate) async fn lent_photos(&self, home: Uuid, album: Uuid, after: i64) -> Result<Vec<LentPhoto>> {
@@ -209,12 +215,13 @@ impl Files {
         Ok(items.into_iter().map(|item| LentPhoto::new(item, &guest)).collect())
     }
 
-    /// A photo in an album that a home may see, and who may look at it.
+    /// A photo in an album or set that a home may see, and who may look at it.
     pub(crate) async fn lent_photo(&self, home: Uuid, album: Uuid, photo: Uuid) -> Result<(Viewer, File)> {
         let guest = self.guest(home, album).await?;
         let item: Option<Item> = sqlx::query_as(items!(
-            "join album_items ai on ai.item = i.id and ai.album = $1
-             where i.id = $2 and i.audience = $3 and i.trashed_at is null"
+            "where i.id = $2 and i.audience = $3 and i.trashed_at is null
+               and (exists (select from album_items where album = $1 and item = i.id)
+                    or exists (select from set_items where set_id = $1 and item = i.id))"
         ))
         .bind(album)
         .bind(photo)
@@ -386,19 +393,22 @@ impl Files {
         let mut lent: Vec<Lent> = self.0.homes.get(home, "/albums").await?;
         lent.truncate(MOST_ALBUMS);
         let theirs: Vec<Uuid> = lent.iter().map(|album| album.id).collect();
-        sqlx::query("delete from albums_elsewhere where home = $1 and theirs <> all($2)")
+        sqlx::query("delete from albums_elsewhere where home = $1 and area = $3 and theirs <> all($2)")
             .bind(home)
             .bind(theirs)
+            .bind(AREA)
             .execute(&self.0.pool)
             .await?;
         for album in lent {
             let name = clean_name(&album.name).unwrap_or_else(|_| "Album".into());
-            let known: Option<(String, String)> =
-                sqlx::query_as("select name, version from albums_elsewhere where home = $1 and theirs = $2")
-                    .bind(home)
-                    .bind(album.id)
-                    .fetch_optional(&self.0.pool)
-                    .await?;
+            let known: Option<(String, String)> = sqlx::query_as(
+                "select name, version from albums_elsewhere where home = $1 and theirs = $2 and area = $3",
+            )
+            .bind(home)
+            .bind(album.id)
+            .bind(AREA)
+            .fetch_optional(&self.0.pool)
+            .await?;
             if known.is_some_and(|known| known == (name.clone(), album.version.clone())) {
                 continue;
             }
@@ -415,21 +425,29 @@ impl Files {
             // The list can move while it is read.
             let mut seen = std::collections::HashSet::new();
             photos.retain(|photo| seen.insert(photo.id));
-            self.keep_album(home, &album, &name, photos).await?;
+            self.keep_album(home, AREA, &album, &name, photos).await?;
         }
         Ok(())
     }
 
-    async fn keep_album(&self, home: Uuid, album: &Lent, name: &str, photos: Vec<LentPhoto>) -> Result<()> {
+    pub(crate) async fn keep_album(
+        &self,
+        home: Uuid,
+        area: &str,
+        album: &Lent,
+        name: &str,
+        photos: Vec<LentPhoto>,
+    ) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
         let id: Uuid = sqlx::query_scalar(
-            "insert into albums_elsewhere (home, theirs, name, version) values ($1, $2, $3, $4)
-             on conflict (home, theirs) do update set name = excluded.name, version = excluded.version returning id",
+            "insert into albums_elsewhere (home, theirs, name, version, area) values ($1, $2, $3, $4, $5)
+             on conflict (home, area, theirs) do update set name = excluded.name, version = excluded.version returning id",
         )
         .bind(home)
         .bind(album.id)
         .bind(name)
         .bind(&album.version)
+        .bind(area)
         .fetch_one(&mut *tx)
         .await?;
         let theirs: Vec<Uuid> = photos.iter().map(|photo| photo.id).collect();
@@ -471,8 +489,9 @@ impl Files {
             "select a.id, a.home, a.name, (select count(*) from items_elsewhere where album = a.id), i.id, i.about
              from albums_elsewhere a left join lateral (
                  select id, about from items_elsewhere where album = a.id order by place desc limit 1
-             ) i on true order by i.about ->> 'taken_at' desc nulls first, a.id",
+             ) i on true where a.area = $1 order by i.about ->> 'taken_at' desc nulls first, a.id",
         )
+        .bind(AREA)
         .fetch_all(&self.0.pool)
         .await?;
         let show = |(id, home, name, count, cover, about): Row| {
@@ -508,6 +527,11 @@ impl Files {
         .fetch_optional(&self.0.pool)
         .await?
         .ok_or(FilesError::NotFound)
+    }
+
+    /// The home that something belongs to, and what it is called there.
+    pub(crate) async fn where_away(&self, id: Uuid) -> Result<(Uuid, Uuid)> {
+        self.away(id).await.map(|away| (away.home, away.theirs))
     }
 
     pub(crate) async fn file_elsewhere(&self, id: Uuid) -> Result<File> {

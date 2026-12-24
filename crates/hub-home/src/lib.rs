@@ -139,6 +139,13 @@ impl Home {
         Ok(())
     }
 
+    /// Sends this id to whoever listens to [`Live::listen_to_rows`], behind everything that was written until now. Once it
+    /// arrives, they have heard of all that.
+    pub async fn send_mark(&self, mark: Uuid) -> Result<()> {
+        let mut connection = self.connection().await?;
+        Ok(announce::send_mark(&mut connection, mark).await?)
+    }
+
     /// A connection to the database.
     ///
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.

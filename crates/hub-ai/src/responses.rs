@@ -137,7 +137,7 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         "stream": true,
         // The hub keeps the conversation itself, OpenAI should not.
         "store": false,
-        "max_output_tokens": request.max_output.unwrap_or(model.max_output),
+        "max_output_tokens": request.longest(model),
         "reasoning": { "effort": model.effort.name(), "summary": "auto" },
     });
     if original {
