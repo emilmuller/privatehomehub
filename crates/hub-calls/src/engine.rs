@@ -43,10 +43,8 @@ pub enum Input {
     Ring {
         call: Uuid,
     },
-    /// Nobody can answer it at the moment.
-    Hush {
-        call: Uuid,
-    },
+    /// The hub is gone, so nobody hears what others say.
+    OutOfTouch,
     Speak(bool),
     Film(bool),
     ShareScreen(Option<String>),
@@ -253,7 +251,11 @@ impl Engine {
             Input::Moved => self.moved(now),
             Input::Entered(asked, entered) => self.entered(now, asked, entered),
             Input::Ring { call } => self.loud.push(call),
-            Input::Hush { call } => self.loud.retain(|loud| *loud != call),
+            Input::OutOfTouch => {
+                let acts = self.rings.out_of_touch();
+                self.act(now, acts);
+                self.show(now);
+            }
             Input::Use(devices) => self.use_devices(devices),
             Input::Opened(Opened::Speakers(speakers)) => {
                 self.no_speakers = self.playing.opened(speakers).is_some();
@@ -595,7 +597,7 @@ impl Engine {
             Some((epoch, secret)) if epoch != going.epoch => {
                 going.epoch = epoch;
                 going.talk.renew(now, CallKey::new(epoch, *secret));
-                let again = self.rings.somebody_came(going.call);
+                let again = self.rings.somebody_came(now);
                 self.act(now, again.into_iter().collect());
             }
             _ => {}

@@ -134,6 +134,8 @@ pub struct Call {
     pub video: bool,
     pub stage: Stage,
     since: Instant,
+    /// When the caller last said that it rings.
+    rang: Instant,
     /// How to reach the caller, as long as it rings here.
     caller: Option<Joining>,
     /// Whether it goes through the hub, because there are more than two people in the chat or somebody lives elsewhere.
@@ -207,6 +209,11 @@ pub enum Act {
 
 /// How long it rings.
 pub const RINGS: Duration = Duration::from_secs(45);
+/// How often the caller says it again. So it also rings for whoever was away for a moment, and it stops ringing when the
+/// caller's computer is gone and cannot say so.
+const AGAIN: Duration = Duration::from_secs(3);
+/// After this long without hearing it again, nobody calls any more.
+const SILENT: Duration = Duration::from_secs(10);
 /// How long two devices look for a way to each other.
 const CONNECTS: Duration = Duration::from_secs(20);
 /// After this long, they do it through the hub. At home it takes a small part of a second.
@@ -218,8 +225,14 @@ pub struct Rings {
     calls: Vec<Call>,
     /// Calls that ended a short time ago, so that a signal that comes late does not make them ring again.
     over: HashMap<Uuid, Instant>,
-    /// How this device rang at the others the last time.
-    ringing: Option<Signal>,
+    /// How this device rings at the others.
+    ringing: Option<Ringing>,
+}
+
+struct Ringing {
+    signal: Signal,
+    until: Instant,
+    again: Instant,
 }
 
 impl Rings {
@@ -255,7 +268,7 @@ impl Rings {
     /// Calls the other person in a chat. Whatever this device was doing ends.
     pub fn call(&mut self, now: Instant, id: Uuid, chat: Uuid, video: bool, joining: Joining) -> Vec<Act> {
         let mut acts = self.begin(now, id, chat, video, false);
-        acts.push(self.ring(chat, id, Says::Ring { video, joining: Some(joining) }));
+        acts.push(self.ring(now, chat, id, Says::Ring { video, joining: Some(joining) }));
         acts
     }
 
@@ -285,7 +298,7 @@ impl Rings {
         let (chat, video) = (call.chat, call.video);
         let mut acts = Vec::new();
         if rings {
-            acts.push(self.ring(chat, really, Says::Ring { video, joining: None }));
+            acts.push(self.ring(now, chat, really, Says::Ring { video, joining: None }));
         } else if call.stage == Stage::Calling {
             // Somebody was faster, or the others talk already.
             (call.stage, call.since, call.mine) = (Stage::Connecting, now, false);
@@ -294,18 +307,38 @@ impl Rings {
         acts
     }
 
-    fn ring(&mut self, chat: Uuid, call: Uuid, says: Says) -> Act {
+    fn ring(&mut self, now: Instant, chat: Uuid, call: Uuid, says: Says) -> Act {
         let signal = Signal { call, says };
-        self.ringing = Some(signal.clone());
+        self.ringing = Some(Ringing { signal: signal.clone(), until: now + RINGS, again: now + AGAIN });
         Act::Send { chat, signal }
     }
 
-    /// A device came into the chat. It cannot open what was said before, so it rings there only when it is said again.
-    /// All others have heard it already and take no notice.
-    pub fn somebody_came(&self, id: Uuid) -> Option<Act> {
-        let signal = self.ringing.as_ref().filter(|signal| signal.call == id)?;
-        let call = self.calls.iter().find(|call| call.id == id && call.mine && call.stage == Stage::Calling)?;
-        Some(Act::Send { chat: call.chat, signal: signal.clone() })
+    /// Rings once more at whoever has not answered yet. All others take no notice.
+    fn ring_again(&mut self, now: Instant) -> Option<Act> {
+        let ringing = self.ringing.as_mut().filter(|ringing| now < ringing.until)?;
+        let call = self.calls.iter().find(|call| call.id == ringing.signal.call && call.mine)?;
+        // In a group, others may still come when the first ones talk already.
+        if call.stage != Stage::Calling && (!call.group || call.only_two) {
+            return None;
+        }
+        ringing.again = now + AGAIN;
+        Some(Act::Send { chat: call.chat, signal: ringing.signal.clone() })
+    }
+
+    /// A device came into the chat. It cannot open what was said before, so it rings there when it is said again.
+    pub fn somebody_came(&mut self, now: Instant) -> Option<Act> {
+        self.ring_again(now)
+    }
+
+    /// This device does not hear any more what others say. So nobody can answer here, and nobody knows whether they still
+    /// call. If they do, it rings again as soon as they are heard.
+    pub fn out_of_touch(&mut self) -> Vec<Act> {
+        self.forget(|call| call.stage == Stage::Ringing)
+    }
+
+    /// Stops ringing here, but not for good.
+    fn forget(&mut self, which: impl Fn(&Call) -> bool) -> Vec<Act> {
+        self.calls.extract_if(.., |call| which(call)).map(|call| Act::End { call, ending: Ending::Missed }).collect()
     }
 
     /// The hub says that a device is not in the call of a group any more, although it said nothing.
@@ -326,6 +359,7 @@ impl Rings {
             video,
             stage,
             since: now,
+            rang: now,
             caller: None,
             group,
             only_two: false,
@@ -451,6 +485,7 @@ impl Rings {
                     video,
                     stage: Stage::Ringing,
                     since: now,
+                    rang: now,
                     group: joining.is_none(),
                     only_two: false,
                     met: false,
@@ -463,6 +498,10 @@ impl Rings {
         };
         // Members of other chats cannot end a call, even if they learned its number.
         if call.chat != from.chat {
+            return Vec::new();
+        }
+        if matches!(signal.says, Says::Ring { .. }) {
+            call.rang = now;
             return Vec::new();
         }
         if call.group {
@@ -568,6 +607,10 @@ impl Rings {
             } else {
                 acts.extend(self.hang_up(now, id));
             }
+        }
+        acts.extend(self.forget(|call| call.stage == Stage::Ringing && now >= call.rang + SILENT));
+        if self.ringing.as_ref().is_some_and(|ringing| now >= ringing.again) {
+            acts.extend(self.ring_again(now));
         }
         acts
     }
@@ -730,7 +773,7 @@ mod tests {
         let [mut anna, mut bert, mut late] = std::array::from_fn(|_| device(chat, Uuid::new_v4()));
         let acts = anna.rings.call(now, id, chat, true, joining());
         bert.rings.hear(now, anna.from, signals(&acts).remove(0));
-        let again = signals(&[anna.rings.somebody_came(id).unwrap()]).remove(0);
+        let again = signals(&[anna.rings.somebody_came(now).unwrap()]).remove(0);
         for device in [&mut bert, &mut late] {
             assert_eq!(device.rings.hear(now, anna.from, again.clone()), []);
             assert_eq!(device.rings.calls().len(), 1);
@@ -738,7 +781,42 @@ mod tests {
         }
         let answer = signals(&bert.rings.answer(now, id, joining())).remove(0);
         anna.rings.hear(now, bert.from, answer);
-        assert_eq!(anna.rings.somebody_came(id), None);
+        assert_eq!(anna.rings.somebody_came(now), None);
+    }
+
+    #[test]
+    fn rings_only_as_long_as_somebody_calls() {
+        let (chat, now, id) = (Uuid::new_v4(), Instant::now(), Uuid::new_v4());
+        let later = |ms: u64| now + Duration::from_millis(ms);
+        for group in [false, true] {
+            let [mut anna, mut bert] = std::array::from_fn(|_| device(chat, Uuid::new_v4()));
+            let acts = if group {
+                anna.rings.call_group(now, id, chat, true, false);
+                anna.rings.joined(now, id, id, true)
+            } else {
+                anna.rings.call(now, id, chat, true, joining())
+            };
+            bert.rings.hear(now, anna.from, signals(&acts).remove(0));
+            // It is said again all the time, and changes nothing.
+            for ms in (0..20_000).step_by(100) {
+                for signal in signals(&anna.rings.tick(later(ms))) {
+                    assert_eq!(bert.rings.hear(later(ms), anna.from, signal), []);
+                }
+                assert_eq!(bert.rings.tick(later(ms)), []);
+            }
+            // Bert's hub is gone for a while, and Anna still calls when it is back.
+            assert_eq!(endings(&bert.rings.out_of_touch()), [Ending::Missed]);
+            let again = signals(&anna.rings.tick(later(24_000))).remove(0);
+            bert.rings.hear(later(24_000), anna.from, again);
+            assert_eq!(bert.rings.calls()[0].stage, Stage::Ringing);
+            // Then her computer is gone, and nobody says so.
+            assert_eq!(bert.rings.tick(later(33_000)), []);
+            assert_eq!(endings(&bert.rings.tick(later(34_000))), [Ending::Missed]);
+            assert!(bert.rings.calls().is_empty());
+            // Nobody is called for longer than this.
+            assert_eq!(signals(&anna.rings.tick(now + RINGS)).last().map(|it| &it.says), Some(&Says::HangUp));
+            assert_eq!(signals(&anna.rings.tick(now + RINGS + AGAIN)), []);
+        }
     }
 
     #[test]

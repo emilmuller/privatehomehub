@@ -673,6 +673,8 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **Groups** go through the hub. Each device has one line to it, and sends its camera twice: large, and small enough for a slow line or a small place in a window. The hub cannot open any of it, but it knows how much fits to each device and how large everybody is drawn there, so it chooses for each whether to pass on the large picture, every second one of them, the small one or nothing. Voices always come first. One person on a slow line gets small pictures, and nobody else notices. What nobody looks at is not sent at all: devices tell the hub what they draw, and it tells them how large anybody needs them. All of that is `hub-line::relay`, which does not know sockets, so a group of four on bad lines is tried in a second (`hub-call/tests/group.rs`).
 
+**Ringing** is said again every three seconds for as long as somebody calls. So it also rings for whoever was away for a moment, and it stops after ten seconds of silence when the caller's computer is gone and cannot say so. A device that loses its hub stops ringing at once, because nobody could answer there.
+
 Whoever begins a call goes to the hub first and then rings. The hub has one call for each chat, so people who begin at the same time meet. It knows devices only by a seat and a random number. Who that is, the devices tell each other in signed signals. Everybody in the chat hears that a call goes on and can come in later. The last one to leave writes into the chat that there was a call.
 
 **What was wrong with the first plan**, and what became of it:
@@ -681,6 +683,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *All calls through the hub.* Simpler, but a hub is a small computer, and it would add delay to every call. Only groups go through it, because a device cannot send its picture seven times. The hub passes on and never opens or compresses anything.
 - *Asking for a whole new picture whenever something is lost.* Whole pictures are big, so this made bad lines worse: 15 pauses in half a minute on bad Wi-Fi. With pictures that nothing builds on there is one at most.
 - *Leaving it to WebRTC to ask for lost pieces.* It remembers a hundred packets, which is a twentieth of a second of a good picture. `pieces` asks by itself now, over a lane of its own, and on bad Wi-Fi there are no pauses left.
+- *Measuring what a camera needs, and only passing it on where that fits.* The first picture is many times as large as the others, and a busy computer sends in bursts. Both looked like a camera that needs too much, so people were soft for seconds after they turned it on. Now the hub goes by what it told the camera to send, and by whether pictures really wait.
 - *Beginning with a lot, because homes have fast networks.* On a phone it filled the line, and the voice was late for half a minute. Now only devices in the same network begin fast.
 - *Resending lost pieces of the voice.* Over a long way they arrive when it is too late and make NetEQ wait for the next ones too: 142 ms instead of 84. It now depends on how long the way is.
 - *Two noise filters in a row.* Windows and headsets have their own. Sound is asked for raw where the system allows it.

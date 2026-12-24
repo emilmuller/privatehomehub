@@ -59,9 +59,7 @@ pub fn open(calls: WeakEntity<Calls>, call: CallView, cx: &mut App) {
         cx.spawn(async move |cx| match opening.await {
             Ok((window, _)) => cx.update(|cx| {
                 let rings = calls.update(cx, |calls, _| {
-                    // The hub may have gone away in between.
-                    let rings =
-                        calls.seen.contains(&id) && calls.call(id).is_some_and(|call| call.stage == Stage::Ringing);
+                    let rings = calls.call(id).is_some_and(|call| call.stage == Stage::Ringing);
                     if rings {
                         calls.ringing.push((id, window));
                     }
