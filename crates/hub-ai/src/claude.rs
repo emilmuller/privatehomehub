@@ -226,7 +226,7 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         request.known_tools().map(define).collect()
     };
     if model.web_search && features.adaptive {
-        let mut search = json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 8 });
+        let mut search = json!({ "type": "web_search_20260318", "name": "web_search", "max_uses": 4 });
         if model.name.starts_with("claude-haiku") {
             // Otherwise it writes programs that pick out what matters. For a model this cheap, reading all is faster.
             search["allowed_callers"] = json!(["direct"]);
