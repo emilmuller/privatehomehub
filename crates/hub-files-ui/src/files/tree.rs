@@ -10,7 +10,7 @@ use hub_ui::{
     ActiveStyle, Edge, FileIcon, Icon, Picked, open_menu, side, side_heading, side_item, side_item_with, side_title,
 };
 
-use super::{Explorer, TREE, deeds::Deed, places::Where};
+use super::{Explorer, TREE, deeds::Deed, places::Where, spans};
 use crate::uploads::Target;
 
 const DEEPER: f32 = 14.;
@@ -75,7 +75,10 @@ impl Explorer {
             .children(rows)
             .child(div().flex_none().h(px(10.)))
             .child(trash);
-        let content = div().size_full().flex().flex_col().child(side_title("Files", div(), window, cx)).child(list);
+        // The path is above it then, and the corner of the window says that these are the files.
+        let title = (!spans(cx)).then(|| side_title("Files", div(), window, cx));
+        let list = list.when(title.is_none(), |this| this.pt(px(8.)));
+        let content = div().size_full().flex().flex_col().children(title).child(list);
         side(TREE.0, Edge::Left, TREE.1, content, cx)
     }
 
@@ -167,18 +170,18 @@ impl Explorer {
         }
         let mut all = vec![
             (Picked::from("Open").icon(Icon::Eye), Act::Open),
-            (Picked::from("Open in a new tab").icon(Icon::Named("tab-add")), Act::Tab),
-            (Picked::from("Open in a new window").icon(Icon::Apart), Act::Window),
+            (Picked::from("Open in new tab").icon(Icon::Named("tab-add")), Act::Tab),
+            (Picked::from("Open in new window").icon(Icon::Apart), Act::Window),
         ];
         if let Some(target) = self.folders.read(cx).target(&place) {
-            all.push((Picked::from("New folder in it").icon(Icon::Named("folder-add")).divided(), Act::NewFolder));
+            all.push((Picked::from("New folder").icon(Icon::Named("folder-add")).divided(), Act::NewFolder));
             if self.can_paste(cx) {
-                all.push((Picked::from("Paste into it").icon(Icon::Named("paste")), Act::Paste(target)));
+                all.push((Picked::from("Paste").icon(Icon::Named("paste")), Act::Paste(target)));
             }
         }
         if let Where::Folder(id) = place {
             let pinned = self.habits.read(cx).pinned().contains(&id);
-            let words = if pinned { "Unpin from the side" } else { "Pin to the side" };
+            let words = if pinned { "Unpin from sidebar" } else { "Pin to sidebar" };
             all.push((Picked::from(words).icon(Icon::Named("pin")).divided(), Act::Pin(id, !pinned)));
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();

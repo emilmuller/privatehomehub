@@ -106,17 +106,17 @@ const REMINDERS: [(&str, Option<i32>); 7] = [
     ("When it starts", Some(0)),
     ("10 minutes before", Some(10)),
     ("30 minutes before", Some(30)),
-    ("An hour before", Some(60)),
-    ("The day before", Some(24 * 60)),
-    ("A week before", Some(7 * 24 * 60)),
+    ("1 hour before", Some(60)),
+    ("1 day before", Some(24 * 60)),
+    ("1 week before", Some(7 * 24 * 60)),
 ];
 /// Whole days start at midnight.
 const DAY_REMINDERS: [(&str, Option<i32>); 5] = [
     ("No reminder", None),
-    ("At 9 that morning", Some(-9 * 60)),
-    ("At 9 the morning before", Some(15 * 60)),
-    ("At 6 the evening before", Some(6 * 60)),
-    ("A week before", Some(7 * 24 * 60 - 9 * 60)),
+    ("On the day at 9:00", Some(-9 * 60)),
+    ("The day before at 9:00", Some(15 * 60)),
+    ("The day before at 18:00", Some(6 * 60)),
+    ("1 week before", Some(7 * 24 * 60 - 9 * 60)),
 ];
 
 /// Such as `30 minutes before`. Other calendar programs know more kinds than the form has.
@@ -142,7 +142,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let heading = if existing.is_some() { "Change event" } else { "New event" };
+        let heading = if existing.is_some() { "Edit event" } else { "New event" };
         let make = |window: &mut Window, cx: &mut App| {
             let view = cx.new(|cx| Self::new(details, existing, known, window, cx));
             let focus = view.read(cx).title.focus_handle(cx);
@@ -158,16 +158,12 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let title = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("What is happening?").default_value(details.title.clone())
-        });
-        let location =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Where").default_value(details.location.clone()));
-        let notes = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .placeholder("Notes, links, what to bring")
-                .default_value(details.notes.clone())
-        });
+        let title =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Add title").default_value(details.title.clone()));
+        let location = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Add location").default_value(details.location.clone()));
+        let notes =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("Add notes").default_value(details.notes.clone()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Easter, full moon, Diwali"));
         let typed = cx.new(|cx| InputState::new(window, cx).placeholder("every 3 weeks on Monday until June"));
 
@@ -408,7 +404,7 @@ impl Editor {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.title.read(cx).value().trim().is_empty() {
-            self.trouble = Some("Give it a name first.".into());
+            self.trouble = Some("Enter a title.".into());
             cx.notify();
             return;
         }
@@ -483,7 +479,7 @@ impl Editor {
             .items_end()
             .gap(px(12.))
             .child(DateField::new(&states[0], "Starts"))
-            .child(DateField::new(&states[1], if self.whole_days { "Last day" } else { "Ends" }))
+            .child(DateField::new(&states[1], if self.whole_days { "End date" } else { "Ends" }))
             .child(div().flex().flex_none().items_center().h(px(36.)).child(switch(
                 "whole-day",
                 "All day",
@@ -501,13 +497,13 @@ impl Editor {
         let count = common.len();
         let mut options: Vec<hub_ui::Picked> = vec!["Does not repeat".into()];
         options.extend(common.into_iter().map(|(name, _)| name.into()));
-        options.push(hub_ui::Picked::from("Easter, full moon or another special day").divided());
-        options.push("Something else, in your own words".into());
+        options.push(hub_ui::Picked::from("Repeat on a holiday or moon phase").divided());
+        options.push("Custom".into());
         let selected = match &self.pattern {
             Pattern::Once => Some(0),
             Pattern::Common(index) => Some(index + 1),
             _ => {
-                let words = self.preview.as_ref().map_or("As it was".to_owned(), |preview| preview.description.clone());
+                let words = self.preview.as_ref().map_or("Current".to_owned(), |preview| preview.description.clone());
                 options.push(hub_ui::Picked::from(words).divided());
                 Some(count + 3)
             }
@@ -515,7 +511,7 @@ impl Editor {
         let pick = cx.listener(|this, index: &usize, window, cx| this.pick_pattern(*index, window, cx));
         let mut fields = div().flex().flex_col().gap(px(10.)).child(
             Choice::new("repeat", options, selected)
-                .label("Repeats")
+                .label("Repeat")
                 .on_pick(move |index, window, cx| pick(&index, window, cx)),
         );
         if self.pattern == Pattern::Once {
@@ -543,8 +539,8 @@ impl Editor {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(step("earlier", "A day earlier", Icon::ChevronLeft, -1))
-                    .child(step("later", "A day later", Icon::ChevronRight, 1))
+                    .child(step("earlier", "One day earlier", Icon::ChevronLeft, -1))
+                    .child(step("later", "One day later", Icon::ChevronRight, 1))
                     .child(div().pl(px(6.)).text_body(&style).child(words)),
             );
         }
@@ -581,12 +577,12 @@ impl Editor {
                     .gap(px(12.))
                     .child(div().flex().h(px(36.)).items_center().child(switch(
                         "ends",
-                        "Stop on a day",
+                        "End date",
                         self.ends,
                         cx,
                         move |on, window, cx| change(&on, window, cx),
                     )))
-                    .when(self.ends, |this| this.child(DateField::new(&self.end, "Last day it can happen"))),
+                    .when(self.ends, |this| this.child(DateField::new(&self.end, "Ends on"))),
             )
             .into_any_element()
     }
@@ -601,7 +597,7 @@ impl Editor {
             }
             cx.notify();
         });
-        who("Who", &self.known.people, &picked, pick, cx)
+        who("People", &self.known.people, &picked, pick, cx)
     }
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -640,7 +636,7 @@ impl Editor {
                     .items_end()
                     .gap(px(8.))
                     .child(self.icon.clone())
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.title, "Name"))),
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.title, "Title"))),
             )
             .child(self.time_fields(cx))
             .child(self.repeat_fields(cx))
@@ -663,13 +659,13 @@ impl Editor {
                                 reminder,
                             )
                             .label("Reminder")
-                            .placeholder("Several")
+                            .placeholder("Multiple")
                             .on_pick(move |index, window, cx| pick_reminder(&index, window, cx)),
                         ),
                     ),
             )
             .child(self.people(cx))
-            .child(Field::new(&self.location, "Place").icon(Icon::Place))
+            .child(Field::new(&self.location, "Location").icon(Icon::Place))
             .child(LongField::new(&self.notes, "Notes"))
             .into_any_element()
     }
@@ -697,7 +693,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.search, "Which day should it follow?").icon(Icon::Search))
+            .child(Field::new(&self.search, "Choose a special day").icon(Icon::Search))
             .child(list)
             .child(dialog_buttons(back, div(), None, cx))
             .into_any_element()
@@ -707,17 +703,19 @@ impl Editor {
         let style = cx.style();
         let words = match &self.typed_repeat {
             Some((_, words)) => words.clone(),
-            None => "Try: every other Friday, the last Sunday of every month, two weeks before every Christmas".into(),
+            None => {
+                "Examples: every other Friday, the last Sunday of every month, two weeks before every Christmas".into()
+            }
         };
-        let take = Button::new("take", "Use this").primary().disabled(self.typed_repeat.is_none()).on_click(
-            cx.listener(|this, _, _, cx| {
+        let take = Button::new("take", "Done").primary().disabled(self.typed_repeat.is_none()).on_click(cx.listener(
+            |this, _, _, cx| {
                 if let Some((repeat, _)) = this.typed_repeat.clone() {
                     this.pattern = Pattern::Typed(repeat);
                     this.step = Step::Form;
                     this.look_ahead(cx);
                 }
-            }),
-        );
+            },
+        ));
         let back = Button::new("cancel", "Back").on_click(cx.listener(|this, _, _, cx| {
             this.step = Step::Form;
             this.look_ahead(cx);
@@ -726,7 +724,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.typed, "When does it repeat?").icon(Icon::Sparkle))
+            .child(Field::new(&self.typed, "Custom repeat").icon(Icon::Sparkle))
             .child(
                 div()
                     .text_body(&style)
@@ -753,8 +751,8 @@ impl Render for Editor {
             Step::Form | Step::Which => self.form(cx),
         };
         let buttons = if self.step == Step::Which {
-            let labels = ["Only this one", "This and later ones", "All of them"];
-            which("Which ones should change?", labels, Kind::Standard, self.saving, cx, |this, scope, window, cx| {
+            let labels = ["This event", "This and following events", "All events"];
+            which("Edit repeating event", labels, Kind::Standard, self.saving, cx, |this, scope, window, cx| {
                 this.save_for(scope, window, cx);
             })
         } else {

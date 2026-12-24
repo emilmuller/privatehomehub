@@ -41,13 +41,13 @@ pub fn permissions(allowed: &Allowed, areas: &[AreaInfo], cx: &App) -> impl Into
     let known = areas.iter().filter_map(|area| Some((area, allowed.areas.get(&area.id)?)));
     let labels = known.map(|(area, access)| {
         let words = match (access, area.can_write) {
-            (Access::Write, _) => format!("{}, can change", area.name),
-            (Access::Read, true) => format!("{}, only looks", area.name),
+            (Access::Write, _) => format!("{}: can edit", area.name),
+            (Access::Read, true) => format!("{}: read-only", area.name),
             (Access::Read, false) => area.name.clone(),
         };
         label(icon_of(&area.id), words, cx).into_any_element()
     });
-    let private = allowed.private.then(|| label(Icon::Lock, "Also what only you see".into(), cx).into_any_element());
+    let private = allowed.private.then(|| label(Icon::Lock, "Private items".into(), cx).into_any_element());
     div().flex().flex_wrap().gap(px(6.)).children(labels.chain(private).collect::<Vec<_>>())
 }
 

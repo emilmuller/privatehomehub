@@ -65,13 +65,13 @@ impl HandingIn {
                         _ => "png",
                     };
                     self.bring(
-                        Brought::Copied { name: format!("Copied {now}.{ending}"), bytes: image.bytes.clone() },
+                        Brought::Copied { name: format!("Pasted {now}.{ending}"), bytes: image.bytes.clone() },
                         cx,
                     );
                 }
                 ClipboardEntry::String(text) if !text.text().trim().is_empty() => {
                     let bytes = text.text().clone().into_bytes();
-                    self.bring(Brought::Copied { name: format!("Copied {now}.txt"), bytes }, cx);
+                    self.bring(Brought::Copied { name: format!("Pasted {now}.txt"), bytes }, cx);
                 }
                 _ => continue,
             }

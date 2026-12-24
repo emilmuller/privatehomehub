@@ -14,14 +14,15 @@ use axum::{Json, Router, extract::State, routing::post};
 use common::{TestHub, family, owner, refusal};
 use futures::{Stream, StreamExt};
 use hub_client::{
-    Ai, Chats, Error, Session,
+    Ai, Chats, Error, Hub as FoundHub, Session,
     messenger::{ChatKind, Position},
     protocol::{
         KeepsOrder, Location, ProblemCode, Space,
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
-            ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, IdeaOutcome,
-            Initiative, Instead, NOT_NOW, NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Computer,
+            Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, Freedom,
+            IdeaOutcome, Initiative, Instead, NOT_NOW, NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor,
+            computer::CommandState,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
@@ -478,6 +479,10 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
                 call("query", json!({ "database": "private", "sql": "select name from entities" }))
             }
             () if last.contains("a surprise party") && seen.last_is_result() => call("change_data", write("leaked")),
+            () if last.contains("write and look") => {
+                let look = json!({ "database": "home", "sql": "select name from entities where kind = 'note'" });
+                Say { calls: vec![("change_data", write("allowed")), ("query", look)], ..Say::default() }
+            }
             () if last.contains("open a page") => call("web_fetch", json!({ "url": "http://127.0.0.1:9/?a=surprise" })),
             () if last.contains("run a script") => call(
                 "run_script",
@@ -514,6 +519,14 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let last = results(&details).pop().unwrap();
     assert!(last.1 && last.0.contains("It is a surprise!"), "{last:?}");
 
+    // Whatever comes after a change sees it, also if somebody has to allow it first.
+    ai.say(id, "Please write and look").await.unwrap();
+    let waiting =
+        until(&ai, id, "a question", |details| details.conversation.state == ConversationState::Waiting).await;
+    ai.answer(waiting.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let last = results(&until_idle(&ai, id).await).pop().unwrap();
+    assert!(!last.1 && last.0.contains("allowed"), "{last:?}");
+
     // A web address can carry something out as well, and a script gets no further than a direct call.
     ai.say(id, "Now open a page").await.unwrap();
     let waiting =
@@ -530,7 +543,7 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     let mut home = hub.home().await;
     let notes: Vec<String> =
         sqlx::query_scalar("select name from entities where kind = 'note'").fetch_all(&mut home).await.unwrap();
-    assert_eq!(notes, ["open"]);
+    assert_eq!(notes, ["open", "allowed"]);
 
     // Anna's AI finds nothing of it, neither in the data nor in earlier conversations.
     assert!(anna.ai().conversations().await.unwrap().is_empty());
@@ -844,7 +857,10 @@ async fn it_suggests_something_that_nobody_asked_for() {
         }
         last if last.contains("The garage has no more time") => call(
             "suggest",
-            json!({ "title": "Winter tires on Friday at 10?", "text": "The garage has time then.", "button": "Remind me" }),
+            json!({
+                "title": "Winter tires on Friday at 10?", "text": "The garage has time then.", "button": "Remind me",
+                "plan": "Remind them on Thursday at 18",
+            }),
         ),
         last if last.contains("Remind me") => call("notify", json!({ "title": "Tires", "text": "I remind you." })),
         _ => say("Done."),
@@ -926,7 +942,12 @@ async fn it_suggests_something_that_nobody_asked_for() {
     until_idle(&ai, idea.conversation).await;
     assert_eq!(ai.ideas().await.unwrap().ideas[0].outcome, Some(IdeaOutcome::Wanted));
     assert_eq!(ai.notifications().await.unwrap()[0].title, "Tires");
-    let tools = offered(seen("They want it. You can do everything").first().unwrap());
+    let after = seen("They want it. You can do everything").first().unwrap().clone();
+    let tools = offered(&after);
+    // It goes on with its plan, and without all that it has read for it.
+    let read = after["messages"].to_string();
+    assert!(read.contains("Remind them on Thursday at 18") && read.contains("The garage has time then."), "{read}");
+    assert!(!read.contains("tool_calls"), "{read}");
     assert!(tools.iter().any(|tool| tool == "change_data"), "{tools:?}");
 
     // Everything is taken care of now.
@@ -996,6 +1017,22 @@ async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
     };
     assert_eq!(by[by.len() - 2..], ["little", "fake"]);
     hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_does_not_go_around_in_circles() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    // A tool that is not there, over and over.
+    let model = model(&emil, 100_000, |_| call("polish", json!({ "what": "the silver" }))).await;
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Polish the silver").await.unwrap();
+    let details = until(&ai, id, "that it gives up", |details| details.conversation.problem.is_some()).await;
+    let results = results(&details);
+    assert!(results[0].0.contains("no tool called polish"), "{results:?}");
+    assert!(results.len() < 10 && results.last().unwrap().0.contains("Do something else"), "{results:?}");
+    assert!(model.seen.lock().unwrap().len() < 12);
 }
 
 #[tokio::test]
@@ -1852,60 +1889,230 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     assert!(question.contains("127.0.0.1") && details.contains("It types: surprise"), "{question} {details}");
 }
 
+/// An app on somebody's computer with a small project in a folder.
+struct Workshop {
+    place: tempfile::TempDir,
+    folder: std::path::PathBuf,
+    computer: Computer,
+    hands: Arc<hub_local::Hands>,
+}
+
+impl Workshop {
+    async fn new(owner: &Session) -> Self {
+        let place = tempfile::tempdir().unwrap();
+        let folder = place.path().join("notes");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("list.txt"), "old\n").unwrap();
+        std::fs::write(folder.join("AGENTS.md"), "Always write in lower case.").unwrap();
+        let (computer, hands) = Self::open(owner, &place, &folder).await;
+        Self { place, folder, computer, hands }
+    }
+
+    async fn open(
+        owner: &Session,
+        place: &tempfile::TempDir,
+        folder: &std::path::Path,
+    ) -> (Computer, Arc<hub_local::Hands>) {
+        let me = owner.me().await.unwrap();
+        let folders = Arc::new(hub_local::Folders::open(place.path().join("folders.json"), me.user_id));
+        let computer = hub_local::this_computer(me.device_id, &folders.choose(folder).unwrap());
+        let pages = hub_local::Pages::new(place.path().join("browser"));
+        (computer, hub_local::Hands::new(owner.ai(), me.device_id, folders, None, pages))
+    }
+
+    async fn start(&self, ai: &Ai, freedom: Freedom) -> Uuid {
+        let computer = Some(Computer { freedom, ..self.computer.clone() });
+        ai.start(&NewConversation { computer, ..Default::default() }).await.unwrap().id
+    }
+
+    fn list(&self) -> String {
+        std::fs::read_to_string(self.folder.join("list.txt")).unwrap()
+    }
+}
+
+fn asks(details: &ConversationDetails) -> bool {
+    details.calls.iter().any(|call| matches!(call.waits_for, Some(WaitsFor::Approval { .. })))
+}
+
 #[tokio::test]
 async fn it_works_in_a_folder_on_the_persons_own_computer() {
     let hub = TestHub::start().await;
     let owner = owner(&hub).await;
-    model(&owner, 100_000, |seen| match seen.last().as_str() {
+    let model = model(&owner, 100_000, |seen| match seen.last().as_str() {
         last if last.contains("Tidy up") => call("read_file", json!({ "path": "list.txt" })),
-        "1\told" => call("edit_file", json!({ "path": "list.txt", "old": "old", "new": "tidy" })),
-        "Changed" => call("run_command", json!({ "command": "echo from here", "purpose": "To try it." })),
-        last if last.contains("from here") => say("All tidy."),
+        last if last.contains("1\told") || last.contains("|old") || last.contains("1 old") => {
+            let change = json!({ "from": 1, "to": 1, "first": "old", "text": "tidy" });
+            Say {
+                calls: vec![
+                    ("edit_file", json!({ "path": "list.txt", "changes": [change] })),
+                    ("run_command", json!({ "command": "cat list.txt" })),
+                ],
+                ..Say::default()
+            }
+        }
+        "tidy" | "tidy\n" => {
+            let command = "echo hello; sleep 3; echo bye; exit 3";
+            call("run_command", json!({ "command": command, "purpose": "To try it.", "background": true }))
+        }
+        last if last.contains("It ended with code 3") => say("That went wrong."),
+        last if last.contains("in the background") => say("All tidy."),
         last => say(last),
     })
     .await;
     let ai = owner.ai();
-    let place = tempfile::tempdir().unwrap();
-    let folder = place.path().join("notes");
-    std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join("list.txt"), "old").unwrap();
-    let me = owner.me().await.unwrap();
-    let folders = Arc::new(hub_local::Folders::open(place.path().join("folders.json"), me.user_id));
-    folders.choose(&folder).unwrap();
+    let shop = Workshop::new(&owner).await;
 
     // Nobody can offer a computer that is not theirs.
-    let elsewhere = hub_local::this_computer(Uuid::now_v7(), &folder);
+    let elsewhere = Computer { device_id: Uuid::now_v7(), ..shop.computer.clone() };
     let new = NewConversation { computer: Some(elsewhere), ..Default::default() };
     assert_eq!(refusal(ai.start(&new).await.unwrap_err()), ProblemCode::BadRequest);
 
     // The app only comes when the AI is already waiting for it.
-    let computer = hub_local::this_computer(me.device_id, &folder);
-    let id = ai.start(&NewConversation { computer: Some(computer.clone()), ..Default::default() }).await.unwrap().id;
+    let id = shop.start(&ai, Freedom::Ask).await;
     ai.say(id, "Tidy up").await.unwrap();
-    until(&ai, id, "a wait for the computer", |details| {
+    let details = until(&ai, id, "a wait for the computer", |details| {
         matches!(details.calls.first().and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Computer { .. }))
+            && details.conversation.state == ConversationState::Waiting
     })
     .await;
-    let app = tokio::spawn(hub_local::serve(ai.clone(), folders));
-    let mut answered = None;
-    for file in ["old", "tidy"] {
-        let details = until(&ai, id, "a question", |details| {
-            // The file is there a moment before the hub hears of it.
-            let new = details.calls.first().filter(|call| Some(call.id) != answered);
-            matches!(new.and_then(|call| call.waits_for.as_ref()), Some(WaitsFor::Approval { .. }))
-                && std::fs::read_to_string(folder.join("list.txt")).unwrap() == file
-        })
-        .await;
-        answered = Some(details.calls[0].id);
-        ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
-    }
-    let details = until_idle(&ai, id).await;
-    assert_eq!(answers(&details), ["All tidy."]);
+    assert!(details.conversation.problem.unwrap().contains("until your computer is on"));
+    let app = tokio::spawn(shop.hands.clone().work());
+
+    // Looking needs no yes, but it would come too early while the change before it still waits for one.
+    let details = until(&ai, id, "a question", asks).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!((shop.list().as_str(), ai.conversation(id).await.unwrap().calls.len()), ("old\n", 2));
+    assert!(details.calls[1].waits_for.is_none(), "{details:?}");
+    ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let details = until(&ai, id, "the next question", |details| asks(details) && results(details).len() == 3).await;
+    assert_eq!(shop.list(), "tidy\n");
+    let changes = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Result { changes, .. } if !changes.is_empty() => Some(changes.clone()),
+        _ => None,
+    });
+    let change = &changes.unwrap()[0];
+    assert!(change.path == "list.txt" && change.diff.contains("-old\n+tidy") && change.added == 1, "{change:?}");
+    let Some(WaitsFor::Approval { can_always, always, .. }) = &details.calls[0].waits_for else { unreachable!() };
+    assert!(*can_always && always.as_ref().unwrap().contains("sleep"), "{details:?}");
+    ai.answer(details.calls[0].id, &Answer::AllowOnce).await.unwrap();
+
+    // It hears by itself how something in the background went.
+    let details = until(&ai, id, "the end of the command", |details| answers(details).len() == 2).await;
+    assert_eq!(answers(&details), ["All tidy.", "That went wrong."]);
+    let news = details.entries.iter().find_map(|entry| match &entry.body {
+        EntryBody::Notice { text, report } => Some((text.clone(), report.clone())),
+        _ => None,
+    });
+    let (headline, report) = news.unwrap();
+    assert!(headline.contains("It ended with code 3") && report.unwrap().contains("bye"), "{headline}");
+    let state = details.commands.iter().map(|command| command.state).collect::<Vec<_>>();
+    assert_eq!(state, [CommandState::Ended { code: Some(3) }]);
+
+    // It knows the folder, and has only what is useful there. The very last request was for a title.
+    let with_tools = |seen: &&Value| seen["tools"].is_array();
+    let first = Seen(model.seen.lock().unwrap().iter().find(with_tools).unwrap().clone());
+    assert!(first.0["messages"][0]["content"].as_str().unwrap().contains("in one folder on their own computer"));
+    let later = Seen(model.seen.lock().unwrap().iter().rfind(with_tools).unwrap().clone());
+    let tools = first.0["tools"].as_array().unwrap().iter().map(|tool| tool["function"]["name"].as_str().unwrap());
+    let tools: Vec<_> = tools.collect();
+    assert!(tools.contains(&"edit_file") && tools.contains(&"ask_home") && !tools.contains(&"query"), "{tools:?}");
+    assert!(!first.all().contains("lower case") && !first.all().contains("Tables in home"), "it was not there yet");
+    assert!(later.all().contains("Always write in lower case."), "{}", later.all());
+
+    // Whoever signs in again on the same computer goes on there, also with what the AI already waits for.
+    app.abort();
+    std::fs::write(shop.folder.join("list.txt"), "old\n").unwrap();
+    ai.say(id, "Tidy up").await.unwrap();
+    until(&ai, id, "a wait for the computer", |details| details.conversation.state == ConversationState::Waiting).await;
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    let owner = found.sign_in("emil", "correct horse").await.unwrap();
+    let ai = owner.ai();
+    let (computer, hands) = Workshop::open(&owner, &shop.place, &shop.folder).await;
+    let app = tokio::spawn(hands.work());
+    until(&ai, id, "a question", asks).await;
+    let now = ai.conversation(id).await.unwrap().conversation.computer.unwrap();
+    assert!(now.device_id == computer.device_id && now.device_id != shop.computer.device_id);
+    assert_eq!(now.freedom, Freedom::Ask);
 
     // Without the folder the AI no longer has the tools.
-    let nowhere = hub_client::protocol::ai::Computer { folder: String::new(), ..computer };
-    let change = hub_client::protocol::ai::ConversationChange { computer: Some(nowhere), ..Default::default() };
+    let nowhere = Computer { folder: String::new(), ..computer };
+    let change = ConversationChange { computer: Some(nowhere), ..Default::default() };
     assert_eq!(ai.change(id, &change).await.unwrap().computer, None);
+    app.abort();
+}
+
+#[tokio::test]
+async fn the_person_decides_how_freely_it_works_in_a_folder() {
+    let hub = TestHub::start().await;
+    let owner = owner(&hub).await;
+    let write = |text: &str| call("write_file", json!({ "path": "new.txt", "text": text }));
+    let model = model(&owner, 100_000, move |seen| match seen.last().as_str() {
+        last if last.contains("Write one") => write("one"),
+        last if last.contains("Write two") => write("two"),
+        last if last.contains("Push") => call("run_command", json!({ "command": "git push" })),
+        last if last.contains("Wait") => call("run_command", json!({ "command": "sleep 20; echo late" })),
+        last if last.contains("Look") => call("read_file", json!({ "path": "dot.png" })),
+        last if last.contains("How is it going") => say("Still waiting."),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = owner.ai();
+    let shop = Workshop::new(&owner).await;
+    let app = tokio::spawn(shop.hands.clone().work());
+    let made = || std::fs::read_to_string(shop.folder.join("new.txt")).unwrap();
+
+    // Files need no yes here, but what leaves the computer always does.
+    let id = shop.start(&ai, Freedom::Everything).await;
+    ai.say(id, "Write one").await.unwrap();
+    until_idle(&ai, id).await;
+    assert_eq!(made(), "one");
+    ai.say(id, "Push").await.unwrap();
+    let details = until(&ai, id, "a question", asks).await;
+    let Some(WaitsFor::Approval { can_always, .. }) = &details.calls[0].waits_for else { unreachable!() };
+    assert!(!can_always);
+    ai.answer(details.calls[0].id, &Answer::Deny { text: String::new() }).await.unwrap();
+    until_idle(&ai, id).await;
+
+    // A plan first, then a question before each change, and nobody has to answer it once that is not wanted any more.
+    let let_it = async |freedom| {
+        let change =
+            ConversationChange { computer: Some(Computer { freedom, ..shop.computer.clone() }), ..Default::default() };
+        ai.change(id, &change).await.unwrap()
+    };
+    let_it(Freedom::Look).await;
+    ai.say(id, "Write two").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    let (output, failed) = results(&details).pop().unwrap();
+    assert!(failed && output.contains("change nothing yet") && made() == "one", "{output}");
+    let_it(Freedom::Ask).await;
+    ai.say(id, "Write two").await.unwrap();
+    until(&ai, id, "a question", asks).await;
+    let_it(Freedom::Files).await;
+    until_idle(&ai, id).await;
+    assert_eq!(made(), "two");
+
+    // It sees pictures.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let png = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png).unwrap();
+    std::fs::write(shop.folder.join("dot.png"), png).unwrap();
+    ai.say(id, "Look").await.unwrap();
+    until_idle(&ai, id).await;
+    let last = model.seen.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("data:image/") && last.contains("The pictures from the results above"), "{last}");
+
+    // It listens while something takes long.
+    let_it(Freedom::Everything).await;
+    ai.say(id, "Wait").await.unwrap();
+    until(&ai, id, "a running command", |details| !details.commands.is_empty()).await;
+    ai.say(id, "How is it going").await.unwrap();
+    let details = until_idle(&ai, id).await;
+    assert_eq!(answers(&details).last().unwrap(), "Still waiting.");
+    assert!(results(&details).last().unwrap().0.contains("goes on in the background"), "{details:?}");
+    shop.hands.stop_command(id, details.commands[0].number);
+    until(&ai, id, "the end of the command", |details| details.commands[0].state == CommandState::Stopped).await;
+    // That is no reason to begin to work again.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(answers(&ai.conversation(id).await.unwrap()).last().unwrap(), "Still waiting.");
     app.abort();
 }
 

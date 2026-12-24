@@ -19,7 +19,7 @@ use std::{
 };
 
 use anyhow::Context;
-use hub_agent::{Agents, Happening, Located, Member, Room, Said, Spoken, calls};
+use hub_agent::{Agents, Amends, Happening, Located, Member, Minute, Room, Said, Shown, Spoken, calls};
 use hub_crypto::account::AccountKey;
 use hub_live::{Live, To};
 use hub_map::Spot;
@@ -66,6 +66,8 @@ struct Inner {
     busy: Mutex<HashSet<Uuid>>,
     turns: Mutex<JoinSet<()>>,
     rooms: Slow<HashMap<Uuid, AiRoom>>,
+    /// What each chat showed of what is kept from it, the last time that was compared with what is.
+    shown: Slow<HashMap<Uuid, Shown>>,
 }
 
 impl ChatAi {
@@ -87,17 +89,17 @@ impl ChatAi {
         let messenger =
             Messenger::open(post, &file, address, device, &key).context("the AI's chats cannot be opened")?;
         let rooms = messages.ai_rooms().await?.into_iter().map(|room| (room.chat, room)).collect();
-        let (busy, turns, rooms) = (Mutex::default(), Mutex::default(), Slow::new(rooms));
-        let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms }));
+        let (busy, turns, rooms, shown) = (Mutex::default(), Mutex::default(), Slow::new(rooms), Slow::default());
+        let this = Self(Arc::new(Inner { messenger, messages, agents, vault, live, busy, turns, rooms, shown }));
         this.0.agents.join(Arc::new(shared::SharedChats::new(&this)));
         Ok(this)
     }
 
     /// Takes part in chats, for as long as the hub runs.
     pub async fn work(self) {
-        let spoken = self.0.agents.spoken();
+        let (spoken, kept) = (self.0.agents.spoken(), self.0.agents.hear_what_is_kept());
         self.resume().await;
-        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken));
+        tokio::join!(self.0.messenger.run(), self.keep_up(), self.listen(), self.pass_on(spoken), self.minutes(kept));
     }
 
     async fn keep_up(&self) {
@@ -216,6 +218,8 @@ impl ChatAi {
                 if let Err(error) = this.turn(chat).await {
                     tracing::warn!("The AI could not follow a chat: {error:#}");
                 }
+                // Somebody may have taken back what they said just when it was written down.
+                this.agree(chat).await;
                 let is_done = {
                     let heard = this.heard(chat).await;
                     let mut busy = this.busy();
@@ -362,6 +366,71 @@ impl ChatAi {
         }
     }
 
+    /// Looks at once for what is worth keeping in a chat, without waiting until it is quiet.
+    pub async fn look_over(&self, chat: Uuid) -> anyhow::Result<()> {
+        let known = self.0.rooms.lock().await.get(&chat).cloned();
+        let (Some(chat), Some(known)) = (self.chat(chat), known) else { return Ok(()) };
+        self.0.agents.look_over(self.room(&chat, &known).await?).await
+    }
+
+    /// Lets everybody in a chat see what is kept from it, and forgets what they take back.
+    async fn minutes(&self, mut kept: Receiver<Uuid>) {
+        let mut view = self.0.messenger.view();
+        let mut seen: HashMap<Uuid, Arc<ChatView>> = HashMap::new();
+        loop {
+            let chats = view.borrow_and_update().chats.clone();
+            for chat in chats {
+                let is_new = seen.get(&chat.id).is_none_or(|seen| !Arc::ptr_eq(seen, &chat));
+                // Mostly nothing of that has changed.
+                if is_new && self.0.shown.lock().await.get(&chat.id) != Some(&shown(&chat)) {
+                    self.agree(chat.id).await;
+                }
+                seen.insert(chat.id, chat);
+            }
+            tokio::select! {
+                changed = view.changed() => if changed.is_err() { return },
+                chat = kept.recv() => match chat {
+                    Ok(chat) => self.agree(chat).await,
+                    Err(RecvError::Lagged(_)) => {
+                        self.0.shown.lock().await.clear();
+                        seen.clear();
+                        view.mark_changed();
+                    }
+                    Err(RecvError::Closed) => return,
+                },
+            }
+        }
+    }
+
+    async fn agree(&self, chat: Uuid) {
+        if let Err(error) = self.try_to_agree(chat).await {
+            tracing::error!("What is kept from a chat is not what people see there: {error:#}");
+        }
+    }
+
+    async fn try_to_agree(&self, id: Uuid) -> anyhow::Result<()> {
+        // One after the other, so that nothing is said twice.
+        let mut all = self.0.shown.lock().await;
+        let known = self.0.rooms.lock().await.get(&id).cloned();
+        let (Some(chat), Some(known)) = (self.chat(id), known) else { return Ok(()) };
+        if chat.me().is_none() || !may_know(&known, &chat) {
+            return Ok(());
+        }
+        let now = shown(&chat);
+        let Amends { new, gone } = self.0.agents.agree(&self.room(&chat, &known).await?, &now).await?;
+        all.insert(id, now);
+        for memo in gone {
+            self.0.messenger.say(id, Content::Forget { memo })?;
+        }
+        for Minute { message, memo, text } in new {
+            // It may be so old that it is not there any more.
+            if chat.messages.iter().any(|known| known.id == message) {
+                self.0.messenger.say(id, Content::Kept { message, memo, text })?;
+            }
+        }
+        Ok(())
+    }
+
     /// Under which ids the AI keeps what it remembers of its chats.
     pub async fn memories(&self) -> Vec<Uuid> {
         self.0.rooms.lock().await.values().map(|room| room.memory).collect()
@@ -498,6 +567,24 @@ fn said(message: &Message, home: HubKey) -> Option<Said> {
         note,
         is_deed,
     })
+}
+
+/// Everything in a chat that has to do with what is kept from it.
+fn shown(chat: &ChatView) -> Shown {
+    let mut shown = Shown { forgotten: chat.forgotten.clone(), ..Shown::default() };
+    for message in chat.messages.iter() {
+        match &message.body {
+            Body::Text { text, edited, kept, .. } => {
+                shown.kept.extend(kept.iter().map(|kept| kept.memo));
+                if *edited {
+                    shown.changed.push((message.id, Some(text.clone())));
+                }
+            }
+            Body::TakenBack => shown.changed.push((message.id, None)),
+            _ => {}
+        }
+    }
+    shown
 }
 
 /// The AI has no account in the vault, so its key says who it is.

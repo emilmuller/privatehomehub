@@ -112,7 +112,7 @@ impl Render for IconChoice {
             this.is_open = *open;
             if *open {
                 let suggested = this.suggested.clone();
-                let none = if this.inherited.is_some() { "As the calendar" } else { "No icon" };
+                let none = if this.inherited.is_some() { "Same as calendar" } else { "No icon" };
                 let none = this.chosen.is_some().then(|| none.into());
                 this.picker.update(cx, |picker, cx| {
                     picker.offer_none(none);

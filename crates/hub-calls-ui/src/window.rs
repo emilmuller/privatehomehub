@@ -236,7 +236,7 @@ impl CallWindow {
         let stop = div()
             .id("stop-sharing")
             .role(gpui_kit::Role::Button)
-            .aria_label("Stop sharing the screen")
+            .aria_label("Stop sharing")
             .flex()
             .items_center()
             .h(px(26.))
@@ -263,7 +263,7 @@ impl CallWindow {
             .text_caption(&style)
             .text_color(gpui_kit::white())
             .child(Icon::Named("screen-share").size(px(15.)).plain().text_color(gpui_kit::white()))
-            .when(!self.is_small, |this| this.child("You share your screen"))
+            .when(!self.is_small, |this| this.child("You're sharing your screen"))
             .child(stop);
         // Beside the title if there is room for both.
         let top = px(if self.is_small || view.width < px(720.) { 44. } else { 6. });
@@ -373,15 +373,15 @@ impl CallWindow {
         }
         match self.call.as_ref() {
             None => "".into(),
-            Some(call) if call.interrupted => "Looking for a better connection".into(),
+            Some(call) if call.interrupted => "Reconnecting…".into(),
             Some(_) if self.is_lost() => {
-                format!("{} lost the connection", self.other.name.split(' ').next().unwrap_or_default()).into()
+                format!("{} lost connection", self.other.name.split(' ').next().unwrap_or_default()).into()
             }
             Some(call) => match call.stage {
                 Stage::Talking { since } if call.group && call.others.is_empty() => {
-                    if since.elapsed() < MEETING { "Connecting" } else { "Nobody else is here" }.into()
+                    if since.elapsed() < MEETING { "Connecting" } else { "No one else is here" }.into()
                 }
-                Stage::Calling | Stage::Ringing => "Calling".into(),
+                Stage::Calling | Stage::Ringing => "Calling…".into(),
                 Stage::Connecting => "Connecting".into(),
                 Stage::Talking { since } => time(since.elapsed()).into(),
             },
@@ -416,15 +416,14 @@ impl CallWindow {
             toggle("camera", giving.camera, ("video-call", "video-off"), ("Turn the camera off", "Turn the camera on"))
                 .on_click(move |_, _, _| films.film(!giving.camera));
         let share_color = if giving.screen { cx.style().colors.accent } else { glass };
-        let share_name = if giving.screen { "Stop sharing the screen" } else { "Share the screen" };
+        let share_name = if giving.screen { "Stop sharing" } else { "Share screen" };
         let share = round("screen", Icon::Named("screen-share"), share_name, share_color, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.share_screen(event.position(), window, cx)),
         );
-        let devices = round("devices", Icon::Named("adjust"), "Microphone, speakers and camera", glass, width)
-            .on_click(
-                cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
-            );
-        let hang_up = round("hang-up", Icon::Named("hang-up"), "Hang up", RED, width).on_click(cx.listener(
+        let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
+            cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
+        );
+        let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", RED, width).on_click(cx.listener(
             |this, _, window, _| {
                 this.hang_up();
                 window.remove_window();
@@ -588,12 +587,12 @@ fn round_with(
 
 fn trouble_in_words(trouble: Trouble) -> &'static str {
     match trouble {
-        Trouble::NoMicrophone => "There is no microphone, so nobody hears you",
-        Trouble::MicrophoneNotAllowed => "Windows keeps this app from using the microphone. Allow it in its settings",
-        Trouble::NoSpeakers => "There are no speakers, so you hear nothing",
-        Trouble::NoCamera => "The camera cannot be used. Maybe another app has it",
-        Trouble::CameraNotAllowed => "Windows keeps this app from using the camera. Allow it in its settings",
-        Trouble::NoScreen => "This screen cannot be shared",
+        Trouble::NoMicrophone => "No microphone found",
+        Trouble::MicrophoneNotAllowed => "Windows is blocking the microphone. Allow access in Windows settings",
+        Trouble::NoSpeakers => "No speakers found",
+        Trouble::NoCamera => "Can't use the camera. Another app may be using it",
+        Trouble::CameraNotAllowed => "Windows is blocking the camera. Allow access in Windows settings",
+        Trouble::NoScreen => "This screen can't be shared",
     }
 }
 
@@ -802,7 +801,7 @@ impl Render for CallWindow {
             let style = cx.style();
             let c = &style.colors;
             let name = SharedString::from(self.other.title().to_owned());
-            let change = if is_small { "Back to the large window" } else { "Small, on top of everything else" };
+            let change = if is_small { "Expand" } else { "Mini window" };
             let tools = div().relative().occlude().flex().flex_none().pr(px(6.)).when(CAN_STAY_ON_TOP, |this| {
                 let icon = Icon::Named(if is_small { "screen-large" } else { "screen-small" }).size(px(16.)).plain();
                 this.child(

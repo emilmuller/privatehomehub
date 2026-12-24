@@ -31,9 +31,9 @@ const LEAST: f32 = 0.05;
 const NEAR: f32 = 18.;
 
 const SHAPES: [(&str, Option<f32>); 6] = [
-    ("Free", None),
+    ("Freeform", None),
     // Whatever the photo has.
-    ("As it is", Some(0.)),
+    ("Original", Some(0.)),
     ("Square", Some(1.)),
     ("4:3", Some(4. / 3.)),
     ("3:2", Some(3. / 2.)),
@@ -100,7 +100,7 @@ impl Editor {
             this.update(cx, |this, cx| {
                 match answer {
                     Ok(Some(taken)) => this.taken = Some(Arc::new(taken)),
-                    Ok(None) => this.trouble = Some("This photo cannot be edited".into()),
+                    Ok(None) => this.trouble = Some("This photo can't be edited".into()),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 this.draw(cx);
@@ -370,7 +370,7 @@ impl Editor {
         div()
             .id("ruler")
             .role(Role::Slider)
-            .aria_label("Put it straight, with the arrow keys too")
+            .aria_label("Straighten (arrow keys)")
             .relative()
             .w(px(RULER))
             .h(px(44.))
@@ -439,7 +439,7 @@ impl Editor {
             .child(
                 row()
                     .child(
-                        Button::new("turn", "Turn")
+                        Button::new("turn", "Rotate")
                             .icon(Icon::Named("rotate"))
                             .kind(Kind::Subtle)
                             .on_click(cx.listener(|this, _, _, cx| this.turn(cx))),
@@ -448,13 +448,13 @@ impl Editor {
                     // For what was saved before, this is the way back. Nothing happens before somebody saves it.
                     // It always has its place, so that the others stay where they are.
                     .child(div().when(self.edit.is_nothing(), |this| this.invisible()).child(
-                        Button::new("as-taken", "As it was taken").icon(Icon::Undo).kind(Kind::Subtle).on_click(
-                            cx.listener(|this, _, _, cx| {
+                        Button::new("as-taken", "Reset").icon(Icon::Undo).kind(Kind::Subtle).on_click(cx.listener(
+                            |this, _, _, cx| {
                                 (this.edit, this.shape) = (Edit::default(), 0);
                                 this.draw(cx);
                                 cx.notify();
-                            }),
-                        ),
+                            },
+                        )),
                     ))
                     .child(div().w(px(12.)))
                     .child(

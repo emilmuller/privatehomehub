@@ -48,11 +48,11 @@ struct Open {
     history: Loaded<Vec<SkillVersion>>,
 }
 
-const PARTS: [&str; 2] = ["What it knows", "What it may do"];
+const PARTS: [&str; 2] = ["Memory", "Permissions"];
 
 impl Mind {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let new_memo = cx.new(|cx| InputState::new(window, cx).placeholder("Something it should remember"));
+        let new_memo = cx.new(|cx| InputState::new(window, cx).placeholder("Add a memory"));
         let typing = cx.subscribe_in(&new_memo, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.remember(window, cx);
@@ -200,7 +200,7 @@ impl Mind {
 
     fn trouble(&self) -> Option<AnyElement> {
         let words = self.trouble.clone()?;
-        Some(Notice::new(Tone::Caution, "That did not work").text(words).into_any_element())
+        Some(Notice::new(Tone::Caution, "Something went wrong").text(words).into_any_element())
     }
 
     fn knowledge(&self, cx: &Context<Self>) -> AnyElement {
@@ -210,8 +210,8 @@ impl Mind {
             if all.is_empty() {
                 return nothing(
                     Icon::Idea,
-                    "Nothing yet",
-                    "When it works out how to do something well for you, it writes that down here.",
+                    "No skills yet",
+                    "Your assistant saves a skill when it learns how to do something for you.",
                     cx,
                 );
             }
@@ -242,11 +242,8 @@ impl Mind {
             let rows = all.iter().map(|memo| {
                 let id = memo.id;
                 let when = capital(&ago(memo.at));
-                let when = if memo.pages.is_empty() {
-                    when
-                } else {
-                    format!("{when} · On the page {}", memo.pages.join(", "))
-                };
+                let when =
+                    if memo.pages.is_empty() { when } else { format!("{when} · Also in {}", memo.pages.join(", ")) };
                 div()
                     .flex()
                     .items_center()
@@ -265,11 +262,11 @@ impl Mind {
                             .child(div().text_caption(&style).child(when)),
                     )
                     .child(
-                        Button::icon_only(("forget", id.as_u64_pair().1), Icon::Close, "Forget this")
+                        Button::icon_only(("forget", id.as_u64_pair().1), Icon::Close, "Delete memory")
                             .on_click(cx.listener(move |this, _, _, cx| this.forget(id, cx))),
                     )
             });
-            let field = Field::new(&self.new_memo, "Something it should remember").bare();
+            let field = Field::new(&self.new_memo, "Add a memory").bare();
             Card::new()
                 .flush()
                 .children(rows.collect::<Vec<_>>())
@@ -281,17 +278,13 @@ impl Mind {
             .flex_col()
             .gap(px(12.))
             .child(heading(
-                "Kept from what you said",
-                "Only you and your AI see this. What you take away here is gone from your wiki, too.",
+                "Memories",
+                "Only you and your assistant can see these. Deleting one also removes it from your wiki.",
                 cx,
             ))
             .child(memos)
             .child(div().h(px(10.)))
-            .child(heading(
-                "How it does things",
-                "It writes and corrects this by itself, from what you do together.",
-                cx,
-            ))
+            .child(heading("Skills", "Instructions your assistant writes for itself and keeps improving.", cx))
             .child(skills)
             .into_any_element()
     }
@@ -300,8 +293,8 @@ impl Mind {
         let style = cx.style();
         let c = &style.colors;
         let skill = self.find(&open.name)?;
-        let whose = if skill.name.shared { "For everybody at home" } else { "Only for you" };
-        let about = format!("{whose} · Changed {}", ago(skill.changed_at));
+        let whose = if skill.name.shared { "Shared with everyone at home" } else { "Only you" };
+        let about = format!("{whose} · Edited {}", ago(skill.changed_at));
         let text = TextView::new(&open.text)
             .selectable(true)
             .style(look::markdown(&style, cx))
@@ -315,14 +308,13 @@ impl Mind {
                 let actions = if index == 0 {
                     Vec::new()
                 } else {
-                    let back =
-                        Button::new(("back", index), "Go back to this").on_click(cx.listener(move |this, _, _, cx| {
-                            let (ai, to) = (Account::session(cx).ai(), to.clone());
-                            this.ask(async move { ai.skill_go_back(&to).await }, cx);
-                        }));
+                    let back = Button::new(("back", index), "Restore").on_click(cx.listener(move |this, _, _, cx| {
+                        let (ai, to) = (Account::session(cx).ai(), to.clone());
+                        this.ask(async move { ai.skill_go_back(&to).await }, cx);
+                    }));
                     vec![back.into_any_element()]
                 };
-                let why = if version.why.is_empty() { "Written" } else { &version.why };
+                let why = if version.why.is_empty() { "Created" } else { &version.why };
                 let front = Icon::History.size(px(16.)).text_color(c.text_tertiary);
                 row(front, why.to_owned(), capital(&ago(version.skill.changed_at)), actions, index == 0, cx)
             });
@@ -357,7 +349,7 @@ impl Mind {
                     ))),
             )
             .child(Card::new().child(text))
-            .child(heading("How it came to this", "Every version is kept, also when it changes its mind.", cx))
+            .child(heading("Version history", "Restore any earlier version.", cx))
             .child(history);
         Some(page.into_any_element())
     }
@@ -368,15 +360,15 @@ impl Mind {
             if all.is_empty() {
                 return nothing(
                     Icon::Shield,
-                    "It asks every time",
-                    "Before something of yours could leave your private space, it needs your permission. What you allow \
-                     for good is listed here, and you can take it back.",
+                    "No saved permissions",
+                    "Your assistant asks before it shares anything private. Permissions you choose to always allow \
+                     are listed here.",
                     cx,
                 );
             }
             let rows = all.iter().enumerate().map(|(index, permission)| {
                 let key = permission.key.clone();
-                let take = Button::new(("take", index), "Ask me again")
+                let take = Button::new(("take", index), "Remove")
                     .on_click(cx.listener(move |this, _, _, cx| this.take(key.clone(), cx)));
                 row(
                     Icon::Shield.size(px(20.)).text_color(style.colors.accent_text),
@@ -418,13 +410,7 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page(
-            "mind",
-            "Assistant",
-            "What you call your assistant, what it knows about you, and what you let it do. You can change all of it.",
-            body,
-            cx,
-        )
+        page("mind", "Assistant", "Name, memory and permissions.", body, cx)
     }
 }
 

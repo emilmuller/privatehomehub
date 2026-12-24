@@ -98,7 +98,8 @@ pub use style::{
 };
 pub use system::has_material;
 pub use taskbar::{
-    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
+    Going, TaskbarGroup, TaskbarMarks, TaskbarTask, clock_icon, icon_file_changed, set_taskbar_group,
+    set_taskbar_marks, set_taskbar_tasks,
 };
 pub use tick::Tick;
 pub use window::{

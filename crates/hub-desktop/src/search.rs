@@ -123,7 +123,7 @@ struct Finder {
 
 impl Finder {
     fn new(from: Option<AnyWindowHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search everything, or ask"));
+        let words = cx.new(|cx| InputState::new(window, cx).placeholder("Search or ask anything"));
         words.update(cx, |words, cx| words.focus(window, cx));
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -212,7 +212,7 @@ impl Finder {
         let ask = Hit {
             icon: Icon::Sparkle,
             color: Some(cx.style().colors.accent_text),
-            title: format!("Ask your AI: {words}").into(),
+            title: format!("Ask your assistant: {words}").into(),
             note: "".into(),
             open: Rc::new(move |_, cx| hub_chat_ui::ask(words.clone(), cx)),
         };
@@ -347,16 +347,16 @@ fn known(cx: &mut App) -> Vec<Hit> {
     for name in window_sets(cx) {
         let title = format!("Open “{name}”").into();
         let open = Rc::new(move |_: &mut Window, cx: &mut App| open_window_set(&name, cx));
-        known.push(hit(Icon::Named("window-set"), title, "Windows you remembered".into(), open));
+        known.push(hit(Icon::Named("window-set"), title, "Saved layout".into(), open));
     }
     let mut command = |icon, title: &'static str, shortcut: &str, open: fn(&mut Window, &mut App)| {
         known.push(hit(icon, title.into(), keys(shortcut).into(), Rc::new(open)));
     };
-    command(Icon::Window, "Show this twice, side by side", "Ctrl+Shift+N", show_twice);
-    command(Icon::Undo, "Bring back what was closed", "Ctrl+Shift+T", |_, cx| bring_back(cx));
-    command(Icon::Panel, "Put all windows in this one, as tabs", "", gather);
-    command(Icon::Named("window-set"), "Remember these windows", "", window_menu::remember);
-    command(Icon::Named("keyboard"), "Shortcuts", "Ctrl+/", crate::shortcuts::show);
+    command(Icon::Window, "Duplicate window", "Ctrl+Shift+N", show_twice);
+    command(Icon::Undo, "Reopen closed tab", "Ctrl+Shift+T", |_, cx| bring_back(cx));
+    command(Icon::Panel, "Merge all windows", "", gather);
+    command(Icon::Named("window-set"), "Save window layout", "", window_menu::remember);
+    command(Icon::Named("keyboard"), "Keyboard shortcuts", "Ctrl+/", crate::shortcuts::show);
     known
 }
 
@@ -413,7 +413,7 @@ impl Render for Finder {
                             .appearance(false)
                             .bordered(false)
                             .focus_bordered(false)
-                            .aria_label("Search everything")
+                            .aria_label("Search")
                             .px(px(0.))
                             .text_size(px(17.))
                             .line_height(px(26.)),
@@ -432,7 +432,7 @@ impl Render for Finder {
                     .children(lines),
             );
         div()
-            .key_context("Finder")
+            .key_context("Search")
             .size_full()
             .p(FLOATING_SHADOW)
             .font_family(style.text_font.clone())

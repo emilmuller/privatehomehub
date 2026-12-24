@@ -89,7 +89,7 @@ impl Edit {
 
     pub fn draw(&self, calendars: &Arc<Vec<Calendar>>, cx: &mut Context<Paperwork>) -> impl IntoElement + use<> {
         let style = cx.style();
-        let names = if self.to.is_some() { ["Starts", "Ends"] } else { ["To do by", ""] };
+        let names = if self.to.is_some() { ["Starts", "Ends"] } else { ["Due", ""] };
         let fields = [&self.from, &self.to].into_iter().zip(names);
         let fields: Vec<_> = fields.filter_map(|(state, name)| Some(DateField::new(state.as_ref()?, name))).collect();
         let choice = match &self.what {
@@ -126,7 +126,7 @@ impl Edit {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.title, "What"))
+            .child(Field::new(&self.title, "Title"))
             // Below each other, because a day with a time needs the room.
             .children(fields)
             .children(choice)

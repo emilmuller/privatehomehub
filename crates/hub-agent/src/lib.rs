@@ -12,11 +12,13 @@ mod clock;
 mod context;
 mod deeds;
 mod finds;
+mod folder;
 mod happenings;
 mod hidden;
 mod initiative;
 mod knowledge;
 mod mcp;
+mod minutes;
 mod post;
 mod routes;
 mod settings;
@@ -35,6 +37,7 @@ pub use chat::{Member, Room, Said, Spoken, TouchError, calls};
 pub use deeds::{DEEDS, Deed, Effect, Hands, HubRequest};
 pub use happenings::Happening;
 pub use mcp::AREA;
+pub use minutes::{Amends, Minute, Shown};
 pub use post::{Chats, Line, Neighbour, SharedChat};
 pub use routes::{outside_router, router};
 pub use whereabouts::Located;
@@ -50,7 +53,7 @@ use std::{
 
 use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
 use hub_atlas::Atlas;
-use hub_browser::Browsers;
+use hub_browser::{Browsers, Reach};
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_index::Index;
@@ -221,7 +224,11 @@ impl Agents {
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
             web: Web::new(setup.only_public_web)?,
-            browsers: Browsers::new(setup.browser_folder, setup.only_public_web),
+            browsers: Browsers::new(
+                setup.browser_folder,
+                // Tests run their web server on the same computer.
+                Reach { this_computer: !setup.only_public_web, ..Reach::PUBLIC },
+            ),
             home: Space { home: setup.home, restore_points: setup.restore_points },
             calendar_providers: setup.calendar_providers,
             files: setup.files,

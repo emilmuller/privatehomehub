@@ -285,7 +285,7 @@ impl Conversation {
         let is_loved = self.is_loved(cx);
         let icon = match hearts.is_empty() {
             true => Icon::Heart.size(px(16.)).plain().text_color(c.text_secondary).into_any_element(),
-            false => Icon::Loved.size(px(16.)).into_any_element(),
+            false => Icon::Loved.size(px(16.)).painted().into_any_element(),
         };
         let icon = div().flex().flex_none().items_center().justify_center().size(px(20.)).child(icon);
         let icon = match self.beats {
@@ -298,14 +298,14 @@ impl Conversation {
                 })
                 .into_any_element(),
         };
-        let words = if hearts.is_empty() { "Love it".to_owned() } else { lovers(&hearts, my_id(cx)) };
+        let words = if hearts.is_empty() { "Like".to_owned() } else { lovers(&hearts, my_id(cx)) };
         div()
             .flex()
             .child(
                 div()
                     .id("love")
                     .role(Role::Button)
-                    .aria_label(if is_loved { "Take your heart back" } else { "Love it" })
+                    .aria_label(if is_loved { "Unlike" } else { "Like" })
                     .flex()
                     .items_center()
                     .gap(px(7.))
@@ -330,7 +330,7 @@ impl Conversation {
         let c = style.colors.clone();
         let Comment { id, author, text, at, removable, waits } = comment;
         let id = *id;
-        let when = if *waits { "waits for their home to answer".to_owned() } else { ago(*at) };
+        let when = if *waits { "will be sent when their home is online".to_owned() } else { ago(*at) };
         let when = match &author.home {
             Some(home) => format!("{home} · {when}"),
             None => when,
@@ -364,7 +364,7 @@ impl Conversation {
                     div()
                         .id("take-back")
                         .role(Role::Button)
-                        .aria_label(if is_mine { "Take it back" } else { "Remove it" })
+                        .aria_label(if is_mine { "Delete" } else { "Delete" })
                         .flex_none()
                         .self_start()
                         .p(px(6.))
@@ -467,7 +467,7 @@ impl Render for Conversation {
             self.pending.comments(&self.talk).cloned().partition(|comment| self.earlier.contains(&comment.id));
         let earlier = (!earlier.is_empty()).then(|| {
             let words = match earlier.len() {
-                1 => "Show one earlier comment".to_owned(),
+                1 => "Show 1 earlier comment".to_owned(),
                 count => format!("Show {count} earlier comments"),
             };
             let unfold = cx.listener(|this, _: &gpui_kit::ClickEvent, _, cx| {
@@ -499,7 +499,7 @@ impl Render for Conversation {
                     .child(self.entry(window, cx)),
             )
             .child(smooth("homes").children(homes.map(|homes| {
-                let words = format!("{} can read what you say here.", homes_in_words(homes));
+                let words = format!("{} can see your comments here.", homes_in_words(homes));
                 div().pt(px(8.)).text_caption(&style).child(words)
             })))
             .child(

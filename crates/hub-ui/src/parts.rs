@@ -386,7 +386,7 @@ impl RenderOnce for Launcher {
                     on_menu(event.position, window, cx);
                 })
             })
-            .child(self.icon.size(px(32.)).flex_none().text_color(c.text))
+            .child(self.icon.size(px(32.)).painted().flex_none())
             .child(div().max_w_full().px(px(1.)).truncate().text_caption(&style).text_color(c.text).child(self.name))
             .when(self.is_open, |this| {
                 this.child(

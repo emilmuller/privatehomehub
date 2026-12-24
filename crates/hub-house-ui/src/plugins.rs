@@ -35,14 +35,14 @@ fn how_it_is(plugin: &Plugin) -> String {
     let known = known.join(" · ");
     match &plugin.state {
         _ if plugin.paused => "Paused".into(),
-        PluginState::Unfinished => "Needs something from you before it can begin".into(),
+        PluginState::Unfinished => "Needs setup".into(),
         PluginState::Starting => "Starting".into(),
         PluginState::Working if known.is_empty() => plugin.about.about.clone(),
         PluginState::Working => known,
         PluginState::Trouble { why, broken } => {
             let why = hub_app::words::capital(why);
             let end = if why.ends_with(['.', '?', '!']) { "" } else { "." };
-            let then = if *broken { "There is a mistake in the plugin" } else { "The hub tries again by itself" };
+            let then = if *broken { "This plugin has an error" } else { "The hub will try again" };
             format!("{why}{end} {then}")
         }
     }
@@ -53,7 +53,7 @@ impl PluginsPage {
         let fetch = |session: Session| async move { session.plugins().await };
         Loaded::follow(cx, &[TOPIC], |this: &mut Self| &mut this.all, fetch);
         let wish =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Our electricity prices, the bus, a robot vacuum…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Electricity prices, bus times, a robot vacuum…"));
         cx.subscribe(&wish, |this, _, event, cx| match event {
             InputEvent::PressEnter { .. } => this.build(cx),
             InputEvent::Change => cx.notify(),
@@ -109,18 +109,16 @@ impl PluginsPage {
                     .on_click(move |_, window, cx| form::change(&of, window, cx)),
             ),
             PluginState::Trouble { broken: true, why } if plugin.made_here => {
-                let words = format!(
-                    "The plugin “{}” has a mistake. It says: {why}. Find out why and repair it.",
-                    plugin.about.name
-                );
-                let button = Button::new(key("repair"), "Let the AI repair it").icon(Icon::Sparkle);
+                let words =
+                    format!("The plugin “{}” has an error: {why}. Find the cause and fix it.", plugin.about.name);
+                let button = Button::new(key("repair"), "Fix with AI").icon(Icon::Sparkle);
                 Some(button.on_click(move |_, _, cx| hub_chat_ui::ask(words.clone(), cx)))
             }
             PluginState::Trouble { broken: false, .. } if !plugin.about.settings.is_empty() => Some(
                 Button::new(key("again"), "Sign in again").on_click(move |_, window, cx| form::change(&of, window, cx)),
             ),
             PluginState::Working if plugin.devices > 0 => {
-                Some(Button::new(key("see"), "Show").kind(Kind::Subtle).on_click(|_, _, cx| go_to(HOUSE.id, cx)))
+                Some(Button::new(key("see"), "View").kind(Kind::Subtle).on_click(|_, _, cx| go_to(HOUSE.id, cx)))
             }
             _ => None,
         };
@@ -129,8 +127,8 @@ impl PluginsPage {
         let paused = plugin.paused;
         let options = vec![
             Picked::from("Settings").icon(Icon::Settings),
-            Picked::from(if paused { "Go on" } else { "Pause" }).icon(if paused { Icon::Play } else { Icon::Moon }),
-            Picked::from("See how it works").icon(Icon::Named("code")),
+            Picked::from(if paused { "Resume" } else { "Pause" }).icon(if paused { Icon::Play } else { Icon::Moon }),
+            Picked::from("View code").icon(Icon::Named("code")),
             Picked::from("Remove").icon(Icon::Delete).divided(),
         ];
         let (this, of) = (cx.entity(), plugin.clone());
@@ -153,11 +151,14 @@ impl PluginsPage {
     fn wish(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let is_empty = self.wish.read(cx).value().trim().is_empty();
-        let words = div().flex_1().min_w_0().child(div().text_strong(&style).child("Anything else")).child(
+        let words =
             div()
-                .text_caption(&style)
-                .child("Say what you want to have here. The AI writes the plugin, and you see what it may reach."),
-        );
+                .flex_1()
+                .min_w_0()
+                .child(div().text_strong(&style).child("Other"))
+                .child(div().text_caption(&style).child(
+                "Describe what you want to connect. The AI writes the plugin, and you can see what it has access to.",
+            ));
         let button = Button::new("build", "Ask the AI").disabled(is_empty);
         Card::new()
             .child(div().flex().items_center().gap(px(16.)).child(Light::new("wish-light", px(24.))).child(words))
@@ -166,7 +167,7 @@ impl PluginsPage {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.wish, "What to connect").bare()))
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.wish, "Available plugins").bare()))
                     .child(button.on_click(cx.listener(|this, _, _, cx| this.build(cx)))),
             )
     }
@@ -184,9 +185,9 @@ fn offered(offer: &Offer, first: bool, cx: &App) -> AnyElement {
 fn remove(plugin: &Plugin, page: &Entity<PluginsPage>, window: &mut Window, cx: &mut App) {
     let (id, page) = (plugin.id, page.clone());
     let words = match plugin.devices {
-        0 => "Everything that it brought into the hub goes with it.".to_owned(),
+        0 => "This also deletes everything it added to the hub.".to_owned(),
         count => format!(
-            "{} and everything else that it brought into the hub go with it.",
+            "This also deletes {} and everything else it added to the hub.",
             many(count as usize, "device", "devices")
         ),
     };
@@ -248,14 +249,12 @@ impl Render for Inside {
                 .flex_col()
                 .gap(px(10.))
                 .when(!tables.is_empty(), |this| {
-                    this.child(
-                        div().text_caption(&style).child(format!("Its tables in the database: {}", tables.join(", "))),
-                    )
+                    this.child(div().text_caption(&style).child(format!("Database tables: {}", tables.join(", "))))
                 })
                 .when(!program.log.is_empty(), |this| {
-                    this.child(heading("What it noted lately")).child(written("log", 130., program.log.join("\n")))
+                    this.child(heading("Recent log")).child(written("log", 130., program.log.join("\n")))
                 })
-                .child(heading("The program"))
+                .child(heading("Code"))
                 .child(written("code", 330., program.code.clone()))
                 .into_any_element()
         });
@@ -263,9 +262,9 @@ impl Render for Inside {
         let made_here = self.program.ready().map(|program| &program.plugin).filter(|plugin| plugin.made_here);
         let (id, name) = (self.id, made_here.map(|plugin| plugin.about.name.clone()));
         let change = name.map(|name| {
-            Button::new("change", "Change it with the AI").icon(Icon::Sparkle).on_click(move |_, window, cx| {
+            Button::new("change", "Edit with AI").icon(Icon::Sparkle).on_click(move |_, window, cx| {
                 close_dialog(window, cx);
-                hub_chat_ui::ask(format!("I want to change the plugin “{name}” ({id}). Ask me what."), cx);
+                hub_chat_ui::ask(format!("I want to change the plugin “{name}” ({id}). Ask me what to change."), cx);
             })
         });
         div().flex().flex_col().gap(px(14.)).child(shown).child(dialog_buttons(
@@ -283,7 +282,7 @@ impl Render for PluginsPage {
             None => self.all.show(cx, |_| div().into_any_element()),
             Some(Plugins { offers, added }) => {
                 let trouble = self.trouble.clone();
-                let trouble = trouble.map(|words| Notice::new(Tone::Critical, "That did not work").text(words));
+                let trouble = trouble.map(|words| Notice::new(Tone::Critical, "Something went wrong").text(words));
                 let count = added.len();
                 let rows: Vec<_> =
                     added.iter().enumerate().map(|(index, plugin)| self.added(plugin, index == 0, cx)).collect();
@@ -298,7 +297,7 @@ impl Render for PluginsPage {
                     .child(smooth("trouble").in_gap(px(14.)).children(trouble))
                     .when(count > 0, |this| this.child(heading("Connected")).child(Card::new().flush().children(rows)))
                     .when(!offers.is_empty(), |this| {
-                        this.when(count > 0, |this| this.child(heading("There is more")))
+                        this.when(count > 0, |this| this.child(heading("More plugins")))
                             .child(Card::new().flush().children(offers))
                     })
                     .child(self.wish(cx))
@@ -308,8 +307,7 @@ impl Render for PluginsPage {
         page(
             "plugins",
             "Plugins",
-            "Connect the hub with what you have already, such as a smart home. What a plugin brings is there for \
-             everybody at home, and the AI can use it too.",
+            "Connect your smart home and other services. Everyone at home and the AI can use them.",
             shown,
             cx,
         )
@@ -344,7 +342,7 @@ mod tests {
         };
         assert_eq!(how_it_is(&plugin), "Our house · 3 devices");
         plugin.state = PluginState::Trouble { why: "it does not answer".into(), broken: false };
-        assert_eq!(how_it_is(&plugin), "It does not answer. The hub tries again by itself");
+        assert_eq!(how_it_is(&plugin), "It does not answer. The hub will try again");
         plugin.paused = true;
         assert_eq!(how_it_is(&plugin), "Paused");
     }

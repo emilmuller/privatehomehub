@@ -13,7 +13,7 @@ use crate::chats::Chats;
 /// In minutes. After the last one comes `until I stop it`.
 const STEPS: [i64; 16] = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440, 2880, 4320, 7200, 10_080];
 /// What most people want, one click away.
-const USUAL: [(&str, usize); 4] = [("15 min", 0), ("1 hour", 3), ("8 hours", 9), ("No end", STEPS.len())];
+const USUAL: [(&str, usize); 4] = [("15 min", 0), ("1 hour", 3), ("8 hours", 9), ("No time limit", STEPS.len())];
 
 /// Who gets to see it.
 pub enum To {
@@ -102,7 +102,7 @@ impl Render for HowLong {
             (Some(minutes), Some(until)) => {
                 (length(*minutes).into(), format!("Until {}", end(until, &ZonedDateTime::now())).into())
             }
-            _ => ("No end".into(), "Until you stop it".into()),
+            _ => ("No time limit".into(), "Until you turn it off".into()),
         };
         let usual = USUAL.iter().map(|&(name, step)| {
             let is_on = step == self.step;
@@ -130,10 +130,10 @@ impl Render for HowLong {
         let this = cx.weak_entity();
         let ai = is_new.then(|| {
             let words = match (self.with_ai, &self.to) {
-                (true, To::Chat(_)) => "It can tell those in this chat when you will be home, for example.".into(),
-                (true, To::One { name, .. }) => format!("It can tell {name} when you will be home, for example."),
-                (false, To::Chat(_)) => "Only the people in this chat know where you are.".into(),
-                (false, To::One { name, .. }) => format!("Only {name} knows where you are."),
+                (true, To::Chat(_)) => "For example, it can tell people in this chat when you'll be home.".into(),
+                (true, To::One { name, .. }) => format!("For example, it can tell {name} when you'll be home."),
+                (false, To::Chat(_)) => "Only the people in this chat can see your location.".into(),
+                (false, To::One { name, .. }) => format!("Only {name} can see your location."),
             };
             div()
                 .flex()
@@ -144,7 +144,7 @@ impl Render for HowLong {
                 .bg(c.subtle_hover)
                 .child(switch(
                     "ai-knows",
-                    format!("{} may know it too", HomeAssistant::begins(cx)),
+                    format!("Share with {}", HomeAssistant::begins(cx)),
                     self.with_ai,
                     cx,
                     move |on, _, cx| {
@@ -157,12 +157,12 @@ impl Render for HowLong {
                 .child(div().text_caption(&style).child(words))
         });
         let can = hub_position::is_possible() || !is_new;
-        let title = if is_new { "Share where you are" } else { "For how long from now?" };
+        let title = if is_new { "Share live location" } else { "Change end time" };
         let words: SharedString = match &self.to {
-            _ if !is_new => "The others see the new end right away.".into(),
-            _ if !can => "The app cannot find out where this computer is yet. It can on Windows.".into(),
-            To::Chat(_) => "Everybody in this chat sees you on a map, live. You can stop at any time.".into(),
-            To::One { name, .. } => format!("{name} sees you on a map, live. You can stop at any time.").into(),
+            _ if !is_new => "The others see the new end time right away.".into(),
+            _ if !can => "Location sharing isn't supported on this computer yet. It works on Windows.".into(),
+            To::Chat(_) => "Everyone in this chat can see your live location. You can stop at any time.".into(),
+            To::One { name, .. } => format!("{name} can see your live location. You can stop at any time.").into(),
         };
         let step = self.step;
         div()
@@ -185,7 +185,7 @@ impl Render for HowLong {
                         .flex()
                         .items_center()
                         .child(
-                            Button::icon_only("shorter", Icon::Named("minus"), "Shorter")
+                            Button::icon_only("shorter", Icon::Named("minus"), "Less time")
                                 .disabled(step == 0)
                                 .on_click(cx.listener(move |this, _, _, cx| this.set(step.saturating_sub(1), cx))),
                         )
@@ -199,7 +199,7 @@ impl Render for HowLong {
                                 .child(div().text_caption(&style).child(small)),
                         )
                         .child(
-                            Button::icon_only("longer", Icon::Add, "Longer")
+                            Button::icon_only("longer", Icon::Add, "More time")
                                 .disabled(step == STEPS.len())
                                 .on_click(cx.listener(move |this, _, _, cx| this.set(step + 1, cx))),
                         ),
@@ -207,7 +207,7 @@ impl Render for HowLong {
                 .child(div().flex().gap(px(6.)).children(usual.collect::<Vec<_>>()))
                 .children(ai)
                 .child(
-                    Button::new("share", if is_new { "Start sharing" } else { "Change it" })
+                    Button::new("share", if is_new { "Share" } else { "Save" })
                         .primary()
                         .wide()
                         .on_click(cx.listener(|this, _, _, cx| this.go(cx))),

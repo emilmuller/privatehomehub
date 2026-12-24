@@ -1,9 +1,6 @@
 //! Where people write to the AI.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::base::motion::transition;
@@ -13,11 +10,16 @@ use gpui_kit::{
     Anchor, AnyElement, ClipboardEntry, ClipboardItem, Context, EventEmitter, ExternalPaths, Focusable, Image, Pixels,
     Role, SharedString, Subscription, Window, div, img, px, white,
 };
-use hub_app::{Account, DraggedFiles, Offer, ask_files, ask_folder, half_written, keep_half_written};
-use hub_client::protocol::ai::{Computer, Content};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, go_on_with, menu, smooth, well};
+use hub_app::{DraggedFiles, Offer, ask_files, ask_folder, half_written, keep_half_written};
+use hub_client::protocol::ai::{Computer, Content, Freedom};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, go_on_with, menu, smooth, well};
 
-use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
+use crate::{
+    hands::{self, Hands, name},
+    look,
+    motion::quick,
+    transcript::WIDTH,
+};
 
 pub struct Composer {
     text: gpui_kit::Entity<TextareaState>,
@@ -28,6 +30,10 @@ pub struct Composer {
     pub is_answering: bool,
     /// Where the AI may work.
     pub computer: Option<Computer>,
+    /// Everything here is about a folder, so nobody has to say that it is, or can leave it.
+    is_workshop: bool,
+    /// The name of the place where what somebody has begun to write waits for them.
+    waits_at: &'static str,
     hint: SharedString,
     _typing: Subscription,
 }
@@ -37,21 +43,21 @@ pub enum Said {
     Stop,
     /// The person picked a folder on this computer for the AI, or wants it to stop working in one.
     WorkIn(Option<PathBuf>),
+    /// How much the AI may do there without a question.
+    Freely(Freedom),
 }
 
 impl EventEmitter<Said> for Composer {}
 
 /// Half as high as the field with one line, so that its ends are round.
 const RADIUS: Pixels = px(25.);
-/// Where what somebody has begun to write waits for them.
-const PLACE: &str = "assistant";
-
 /// What the largest models accept. Pictures beyond that would be refused after a long wait.
 const LARGEST_PICTURE: usize = 5_000_000;
 
 impl Composer {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let begun = half_written(PLACE, cx).unwrap_or_default();
+    pub fn new(is_workshop: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let waits_at = if is_workshop { "workshop" } else { "assistant" };
+        let begun = half_written(waits_at, cx).unwrap_or_default();
         let text = cx.new(|cx| {
             let mut text = TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true);
             go_on_with(begun, &mut text, window, cx);
@@ -62,7 +68,7 @@ impl Composer {
             InputEvent::PressEnter { .. } => {}
             InputEvent::Change => {
                 let text = this.text.read(cx).value();
-                keep_half_written(PLACE, text, cx);
+                keep_half_written(this.waits_at, text, cx);
                 cx.notify();
             }
             _ => cx.notify(),
@@ -73,6 +79,8 @@ impl Composer {
             is_working: false,
             is_answering: false,
             computer: None,
+            is_workshop,
+            waits_at,
             hint: SharedString::default(),
             _typing: typing,
         }
@@ -98,7 +106,7 @@ impl Composer {
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(pictures.chain(words).collect()));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
-        keep_half_written(PLACE, "", cx);
+        keep_half_written(self.waits_at, "", cx);
         cx.notify();
     }
 
@@ -150,7 +158,7 @@ impl Composer {
     }
 
     fn choose_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let chosen = ask_folder("Choose a folder to work in", window);
+        let chosen = ask_folder("Choose a folder", window);
         cx.spawn(async move |this, cx| {
             if let Some(folder) = chosen.await {
                 let _ = this.update(cx, |_, cx| cx.emit(Said::WorkIn(Some(folder))));
@@ -169,22 +177,28 @@ impl Composer {
 
     /// What can go along with the words: pictures, or a folder on this computer to work in.
     fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut known = Hands::of_the_ai(cx).read(cx).folders.mine();
-        known.retain(|folder| folder.is_dir());
-        known.truncate(5);
+        if self.is_workshop {
+            let add = Button::icon_only("more", Icon::Attach, "Add pictures");
+            return add
+                .on_click(cx.listener(|this, _, window, cx| this.choose_pictures(window, cx)))
+                .into_any_element();
+        }
+        let known = Hands::of_the_ai(cx).read(cx).folders.mine();
+        let known: Vec<_> = known.into_iter().take(5).map(|chosen| chosen.folder).collect();
         let mut options = vec![Picked::from("Add pictures").icon(Icon::Attach)];
-        let work = "Work in a folder on this computer";
+        let work = "Work in a folder";
         options.extend(known.iter().enumerate().map(|(place, folder)| {
-            let one = Picked::from(format!("Work in {}", name(folder))).icon(Icon::Folder);
-            let one = one.note(folder.to_string_lossy().into_owned());
+            let folder = folder.to_string_lossy().into_owned();
+            let one = Picked::from(format!("Work in {}", name(&folder))).icon(Icon::Folder);
+            let one = one.note(folder);
             if place == 0 { one.divided() } else { one }
         }));
         options.push(match known.is_empty() {
             true => Picked::from(work).icon(Icon::Folder),
-            false => Picked::from("Work in another folder").icon(Icon::Add),
+            false => Picked::from("Choose another folder").icon(Icon::Add),
         });
         let this = cx.weak_entity();
-        let trigger = Button::icon_only("more", Icon::Add, "Add pictures, or a folder to work in");
+        let trigger = Button::icon_only("more", Icon::Add, "Add pictures or a folder");
         menu("more", trigger, Anchor::BottomLeft, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| match index.checked_sub(1).map(|index| known.get(index)) {
                 None => this.choose_pictures(window, cx),
@@ -204,8 +218,30 @@ impl Composer {
     fn place(&self, computer: &Computer, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        let is_here = cx.global::<Account>().me.device_id == computer.device_id;
-        let place = if is_here { "on this computer".to_owned() } else { format!("on {}", computer.name) };
+        let place = match hands::is_here(computer, cx) {
+            true => "on this computer".to_owned(),
+            false => format!("on {}", computer.name),
+        };
+        let leave = (!self.is_workshop).then(|| {
+            div()
+                .id("leave")
+                .role(Role::Button)
+                .aria_label("Stop using this folder")
+                .flex_none()
+                .size(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .text_color(c.text_secondary)
+                .hover(|this| this.bg(c.subtle_hover).text_color(c.text))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(Said::WorkIn(None));
+                }))
+                .child(Icon::Close.size(px(12.)))
+        });
         div()
             .id("place")
             .flex()
@@ -215,33 +251,34 @@ impl Composer {
             .gap(px(8.))
             .h(px(30.))
             .pl(px(11.))
-            .pr(px(3.))
+            .pr(px(if leave.is_some() { 3. } else { 11. }))
             .rounded_full()
             .bg(c.selected)
             .text_caption(&style)
             .child(Icon::Folder.size(px(14.)).flex_none().text_color(c.accent_text))
-            .child(div().truncate().text_color(c.text).child(name(Path::new(&computer.folder))))
+            .child(div().truncate().text_color(c.text).child(name(&computer.folder)))
             .child(div().flex_none().text_color(c.text_secondary).child(place))
-            .child(
-                div()
-                    .id("leave")
-                    .role(Role::Button)
-                    .aria_label("Stop working in this folder")
-                    .flex_none()
-                    .size(px(24.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_color(c.text_secondary)
-                    .hover(|this| this.bg(c.subtle_hover).text_color(c.text))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(Said::WorkIn(None));
-                    }))
-                    .child(Icon::Close.size(px(12.))),
-            )
+            .children(leave)
+    }
+
+    /// How much the AI may do without a question. Only somebody at that computer can change it.
+    fn freedom(&self, computer: &Computer, cx: &Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let now = LEVELS.iter().position(|(level, ..)| *level == computer.freedom).unwrap_or(1);
+        let (_, icon, words, _) = LEVELS[now];
+        if !hands::is_here(computer, cx) {
+            return div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element();
+        }
+        let options = LEVELS.iter().enumerate().map(|(at, (_, icon, name, note))| {
+            let one = Picked::from(*name).icon(*icon).note(*note).chosen(at == now);
+            if at == 0 { one.heading("What the assistant can do without asking") } else { one }
+        });
+        let this = cx.weak_entity();
+        let trigger = Button::new("freedom", words).icon(icon).kind(Kind::Subtle).opens_menu();
+        menu("freedom-menu", trigger, Anchor::BottomLeft, options.collect(), move |index, _, cx| {
+            let _ = this.update(cx, |_, cx| cx.emit(Said::Freely(LEVELS[index].0)));
+        })
+        .into_any_element()
     }
 
     fn button(&self, is_empty: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -291,11 +328,18 @@ impl Composer {
     }
 }
 
-/// The last part of a path, also of one from a computer with another system.
-fn name(folder: &Path) -> String {
-    let folder = folder.to_string_lossy();
-    folder.rsplit(['/', '\\']).find(|part| !part.is_empty()).unwrap_or(&folder).to_owned()
-}
+/// How freely the AI may work in a folder.
+const LEVELS: [(Freedom, Icon, &str, &str); 4] = [
+    (Freedom::Look, Icon::Eye, "Read only", "Reads files and makes a plan, but changes nothing"),
+    (Freedom::Ask, Icon::Shield, "Ask before changes", "Asks before each change and each command"),
+    (Freedom::Files, Icon::Edit, "Edit files", "Edits files without asking, asks before running commands"),
+    (
+        Freedom::Everything,
+        Icon::Sparkle,
+        "Full access",
+        "Edits files and runs commands, asks before leaving this folder",
+    ),
+];
 
 impl Focusable for Composer {
     fn focus_handle(&self, cx: &gpui_kit::App) -> gpui_kit::FocusHandle {
@@ -312,7 +356,8 @@ impl Render for Composer {
         let lit = transition("lit", if focused { 1.0_f32 } else { 0. }, quick(), window, cx);
         let hint: SharedString = match (self.is_answering, self.is_working) {
             (true, _) => "Your answer".into(),
-            (_, true) => "Add something, or change its course".into(),
+            (_, true) => "Send a follow-up".into(),
+            _ if self.is_workshop => "Describe what you want to make".into(),
             _ => "Ask anything".into(),
         };
         if self.hint != hint {
@@ -331,7 +376,7 @@ impl Render for Composer {
                     div()
                         .id(("remove", index))
                         .role(Role::Button)
-                        .aria_label("Remove this picture")
+                        .aria_label("Remove picture")
                         .absolute()
                         .top(px(4.))
                         .right(px(4.))
@@ -352,13 +397,23 @@ impl Render for Composer {
         });
         let pictures: Vec<_> = pictures.collect();
         let more = self.more_menu(cx);
-        let place = self.computer.as_ref().map(|computer| self.place(computer, cx));
+        let place = self.computer.as_ref().map(|computer| {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .pt(px(6.))
+                .px(px(8.))
+                .child(self.place(computer, cx))
+                .child(self.freedom(computer, cx))
+        });
         let dropped = c.selected;
         let this = cx.weak_entity();
         let text = Textarea::new(&self.text)
             .appearance(false)
             .bordered(false)
-            .aria_label("Message to the AI")
+            .aria_label("Message")
             .on_paste(move |item, _, cx| this.update(cx, |this, cx| this.paste(item, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
@@ -389,11 +444,7 @@ impl Render for Composer {
                 })
                 .detach();
             }))
-            .child(
-                smooth("place")
-                    .in_gap(px(10.))
-                    .children(place.map(|place| div().flex().pt(px(6.)).px(px(8.)).child(place))),
-            )
+            .child(smooth("place").in_gap(px(10.)).children(place))
             .child(
                 smooth("pictures").in_gap(px(10.)).children(
                     (!pictures.is_empty())

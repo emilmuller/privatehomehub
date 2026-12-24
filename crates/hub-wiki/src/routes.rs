@@ -178,6 +178,7 @@ async fn remember(
         by_name: name,
         at: Timestamp::now(),
         origin: None,
+        also_from: Vec::new(),
         outside: false,
     };
     let whose = match of {

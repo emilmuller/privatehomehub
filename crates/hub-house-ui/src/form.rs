@@ -75,7 +75,7 @@ impl Form {
             }
             let is_secret = setting.kind == SettingKind::Secret;
             let hint = match &setting.placeholder {
-                _ if kept.contains(&setting.name) => "Stays as it is".into(),
+                _ if kept.contains(&setting.name) => "Unchanged".into(),
                 hint => hint.clone().unwrap_or_default(),
             };
             let field =
@@ -119,7 +119,7 @@ impl Form {
             !setting.optional && is_empty && !self.kept.contains(&setting.name)
         });
         if let Some(setting) = missing {
-            self.trouble = Some(format!("“{}” is still empty.", setting.label).into());
+            self.trouble = Some(format!("Fill in “{}”.", setting.label).into());
             return cx.notify();
         }
         self.busy = true;
@@ -201,15 +201,17 @@ impl Render for Form {
                 this.with_more = true;
                 cx.notify();
             });
-            div().flex().child(Link::new("with-more", "Other ways", show))
+            div().flex().child(Link::new("with-more", "Other options", show))
         });
         // Whoever adds it decides with this about where their data goes.
         let reaches = (!self.about.reaches.is_empty()).then(|| {
             div().flex().items_start().gap(px(10.)).child(Icon::Globe.size(px(16.)).mt(px(2.))).child(
-                div().flex_1().min_w_0().text_body(&style).text_color(c.text_secondary).child(format!(
-                    "It talks to {} on the internet, and to nothing else.",
-                    self.about.reaches.join(", ")
-                )),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_body(&style)
+                    .text_color(c.text_secondary)
+                    .child(format!("Connects only to {}.", self.about.reaches.join(", "))),
             )
         });
         let content = div()
@@ -226,7 +228,7 @@ impl Render for Form {
             .gap(px(12.))
             .child(dialog_content(content, window, cx))
             .child(smooth("trouble").in_gap(px(12.)).children(
-                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "This does not work yet").text(words)),
+                self.trouble.clone().map(|words| Notice::new(Tone::Critical, "Couldn't connect").text(words)),
             ))
             .child(dialog_buttons(
                 Button::new("connect", if matches!(self.target, Target::New(_)) { "Connect" } else { "Save" })

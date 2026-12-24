@@ -26,7 +26,7 @@ pub const PAPERWORK: Section =
         .size(1240., 800.)
         .starts(|cx| drop(keep(cx, Waiting::new)))
         .finds(find)
-        .creates("Read a letter", |window, cx| {
+        .creates("Add document", |window, cx| {
             page::Paperwork::of(window, cx).update(cx, |page, cx| page.choose(window, cx));
         });
 

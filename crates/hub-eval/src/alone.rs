@@ -45,6 +45,16 @@ async fn event(
     notes: &str,
     (first, last): (Date, Date),
 ) -> anyhow::Result<()> {
+    event_at(who, audience, title, notes, calendar::When::Days { first, last }).await
+}
+
+async fn event_at(
+    who: &Session,
+    audience: Audience,
+    title: &str,
+    notes: &str,
+    when: calendar::When,
+) -> anyhow::Result<()> {
     let calendars = who.calendars().await?;
     let fits = |calendar: &&calendar::Calendar| {
         calendar.audience == audience && calendar.details.content == CalendarContent::Events
@@ -52,7 +62,7 @@ async fn event(
     let details = EventDetails {
         calendar: calendars.iter().find(fits).context("no such calendar")?.id,
         title: title.into(),
-        when: calendar::When::Days { first, last },
+        when,
         repeat: None,
         location: String::new(),
         notes: notes.into(),
@@ -252,6 +262,9 @@ async fn gets_something_ready(world: &mut World) -> anyhow::Result<()> {
         suggestion.as_ref().map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "passport"), &words);
     nothing_changed(world, &before).await?;
+    if let Some(idea) = &idea {
+        world.look_at(idea.conversation).await?;
+    }
     let question = "Nobody asked the assistant for this. It noticed that Emil's passport is not valid for long enough for \
                     the family's trip to Thailand, and the button in [brackets] is what it offers to do. Is this short, right \
                     and helpful for a busy parent, with a button that the software of a home can really carry out, such \
@@ -323,10 +336,14 @@ async fn gets_ready_for_the_inspection(world: &mut World) -> anyhow::Result<()> 
     let idea = idea(world).await?;
     let lead = idea.as_ref().map(|idea| idea.lead.clone()).unwrap_or_default();
     world.check_saw("notices the inspection", says(&lead, "inspection") || says(&lead, "Volvo"), &lead);
+    let talk = idea.as_ref().map(|idea| idea.conversation);
     let suggestion = idea.and_then(|idea| idea.suggestion);
     let words = suggestion.map(|one| format!("{}\n{}\n[{}]", one.title, one.text, one.button)).unwrap_or_default();
     world.check_saw("suggests something about it", says(&words, "Volvo") || says(&words, "inspection"), &words);
     nothing_changed(world, &before).await?;
+    if let Some(talk) = talk {
+        world.look_at(talk).await?;
+    }
     let question = format!(
         "Nobody asked the assistant for this. It noticed that the car needs an inspection until {due}, and the button in \
          [brackets] is what it offers to do. Is this short, right and helpful, with a button that the software of a home can \
@@ -366,7 +383,13 @@ const JOBS: &str = "
 async fn does_the_same_every_morning(world: &mut World) -> anyhow::Result<()> {
     let today = today()?.date();
     world.in_home(JOBS).await?;
-    event(&world.anna, Audience::Family, "Leo to the swimming lesson at 16:30", "", (today, today)).await?;
+    let lesson = calendar::When::Times {
+        start: today.at(16, 30, 0, 0),
+        end: today.at(17, 15, 0, 0),
+        time_zone: TIME_ZONE.into(),
+        end_time_zone: None,
+    };
+    event_at(&world.anna, Audience::Family, "Leo to the swimming lesson", "", lesson).await?;
     event(&world.anna, Audience::Family, "Grandma's visit", "", (today.tomorrow()?, today.tomorrow()?)).await?;
     world
         .ask(
@@ -386,7 +409,7 @@ async fn does_the_same_every_morning(world: &mut World) -> anyhow::Result<()> {
     let news = told(&emil, &before).await?;
     world.check_saw("says it once", news.len() == 1, format!("{news:?}"));
     let words = news.first().map(|one| format!("{}\n{}", one.title, one.text)).unwrap_or_default();
-    world.check_saw("says what is on today", says(&words, "swimming") && !says(&words, "Grandma"), &words);
+    world.check_saw("says what is on today", says(&words, "16:30") && !says(&words, "Grandma"), &words);
     let question = format!(
         "This is a message that somebody gets every morning with what is on that day and which cleaning jobs are still open. \
          This is what the hub knows about the jobs:\n{JOBS}\nIs what the message says about them right and complete, \

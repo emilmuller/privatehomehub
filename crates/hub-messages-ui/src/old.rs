@@ -263,7 +263,7 @@ impl OldTalk {
                     .text_caption(&style)
                     .text_color(c.text_tertiary)
                     .child(Icon::Lock.size(px(12.)))
-                    .child("Sealed on your devices. Only you can read it."),
+                    .child("End-to-end encrypted. Only you can read it."),
             )
             .into_any_element()
     }
@@ -310,7 +310,7 @@ impl OldTalk {
                     .text_body(&style)
                     .text_color(ink.opacity(0.65))
                     .child(Icon::Photos.size(px(16.)))
-                    .child("Something that did not come along")
+                    .child("Attachment not included in the export")
             });
             frame.relative().child(bubble::background(side, bubble::corners(side, opens, closes), 0., cx)).child(
                 div().relative().flex().flex_col().text_color(ink).children(files).children(left_out).children(words),
@@ -357,10 +357,10 @@ impl OldTalk {
     fn delete(&self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (id, this) = (self.id, cx.weak_entity());
         Sure::ask(
-            "Delete this old chat?",
-            format!("Everything from “{title}” goes away here, on all your devices. It stays where it came from."),
-            "Delete it",
-            "Keep it",
+            "Delete this imported chat?",
+            format!("This deletes “{title}” from all your devices. The original in the other app isn't affected."),
+            "Delete",
+            "Cancel",
             move |cx| {
                 let session = Account::session(cx);
                 let answer = online(cx, async move { session.delete_old_chat(id).await });
@@ -415,7 +415,7 @@ impl Render for OldTalk {
         let Some(chat) = self.chats.read(cx).chat(self.id).cloned() else {
             let words = div().size_full().flex().items_center().justify_center();
             let words = words.child(match self.chats.read(cx).0.ready() {
-                Some(_) => div().text_body(&cx.style()).child("This chat is not here any more.").into_any_element(),
+                Some(_) => div().text_body(&cx.style()).child("This chat no longer exists.").into_any_element(),
                 None => progress_ring("opening-old", px(30.), cx).into_any_element(),
             });
             return screen(Toolbar::new(MESSAGES.name).bare(), words, cx).into_any_element();
@@ -423,9 +423,9 @@ impl Render for OldTalk {
         let title = chat.title.clone();
         let toolbar = Toolbar::new(chat.title.clone())
             .sign(div().pr(px(4.)).child(old_face(&chat, px(28.))))
-            .detail(format!("From {}, to look back at", chat.service))
+            .detail(format!("Imported from {}, read-only", chat.service))
             .right(
-                Button::icon_only("delete-old", Icon::Delete, "Delete this old chat")
+                Button::icon_only("delete-old", Icon::Delete, "Delete imported chat")
                     .on_click(cx.listener(move |this, _, window, cx| this.delete(&title, window, cx))),
             );
         let toolbar = if self.is_inner { toolbar.inner() } else { toolbar };
@@ -440,7 +440,7 @@ impl Render for OldTalk {
                 cx.notify();
             }));
             let words = self.trouble.clone()?;
-            let notice = Notice::new(Tone::Critical, "A part of this chat did not open").text(words);
+            let notice = Notice::new(Tone::Critical, "Couldn't load part of this chat").text(words);
             Some(notice.child(div().flex().pt(px(6.)).child(again)).into_any_element())
         });
         let content = match self.rows.is_empty() && self.is_opening {

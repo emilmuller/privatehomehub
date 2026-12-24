@@ -165,7 +165,7 @@ impl Setup {
         div().flex().flex_wrap().w_full().gap(px(16.)).children(Source::ALL.into_iter().enumerate().map(
             |(index, source)| {
                 let found = match (source, self.at_home.as_slice()) {
-                    (Source::Home, [first, ..]) => Some(format!("{} is running on your hub", first.name)),
+                    (Source::Home, [first, ..]) => Some(format!("{} is running on your hub's computer", first.name)),
                     _ => None,
                 };
                 let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
@@ -229,20 +229,14 @@ impl Setup {
                 .child(self.models(settings, cx))
                 .child(self.standins(settings, cx))
                 .child(self.services(settings, cx))
-                .child(heading("Add another one", "From a service, or from a computer of your own.", cx))
+                .child(heading("Add a model", "From a provider or your own computer.", cx))
                 .child(self.sources(0, cx))
-                .child(heading("How much it may cost and do", "It stops by itself before it gets expensive.", cx))
+                .child(heading("Usage and limits", "Set a monthly limit to control costs.", cx))
                 .children(self.limit(settings, cx))
                 .child(self.allowance(settings, cx)),
         };
-        page(
-            "ai-models",
-            "AI models",
-            "Which AI answers at your home, and who steps in when it can't. Everybody at home talks to the same ones.",
-            body,
-            cx,
-        )
-        .into_any_element()
+        page("ai-models", "AI models", "Choose the models everyone at home uses, and the fallbacks.", body, cx)
+            .into_any_element()
     }
 
     /// Where the first one is still missing.
@@ -251,8 +245,8 @@ impl Setup {
         let c = &style.colors;
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let (title, words) = match is_owner {
-            true => ("Choose your AI", "It works on your hub for everybody at home. You can change this at any time."),
-            false => ("No AI yet", "Whoever runs the hub can choose one here."),
+            true => ("Choose your AI", "It runs on your hub and works for everyone at home."),
+            false => ("No AI set up", "The hub's owner can set it up here."),
         };
         let below = match &self.adding {
             _ if !is_owner => None,

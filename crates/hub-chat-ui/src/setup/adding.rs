@@ -20,9 +20,9 @@ const ROOMS: [u32; 5] = [16_000, 32_000, 64_000, 128_000, 256_000];
 const MANY: usize = 12;
 
 const PURPOSES: [(Purpose, &str, &str); 3] = [
-    (Purpose::Standin, "Step in when others don't answer", "You see in the answer when it did"),
-    (Purpose::First, "Answer first", "The one that did so far steps in for it"),
-    (Purpose::Choice, "Be there to pick", "Everybody can pick it above the chat"),
+    (Purpose::Standin, "Fallback", "Used when the default model isn't available"),
+    (Purpose::First, "Default", "The current default becomes a fallback"),
+    (Purpose::Choice, "Optional", "Anyone can choose it above the chat"),
 ];
 
 /// What somebody is doing.
@@ -166,11 +166,11 @@ impl Setup {
         };
         let example =
             if source == Source::Home { "http://192.168.1.20:11434/v1" } else { "https://api.example.com/v1" };
-        let name = field("What you call it", String::new(), false);
+        let name = field("Display name", String::new(), false);
         let address = field(example, address.unwrap_or_default(), false);
-        let key = field("Paste it here", String::new(), true);
-        let model = field("As the service writes it", String::new(), false);
-        let find = field("Find a model", String::new(), false);
+        let key = field("Paste your key", String::new(), true);
+        let model = field("Model ID", String::new(), false);
+        let find = field("Search models", String::new(), false);
         let typed = [&name, &address, &key, &model].map(|field| {
             cx.subscribe(field, |this, _, event: &InputEvent, cx| match event {
                 InputEvent::PressEnter { .. } => this.connect(cx),
@@ -253,7 +253,7 @@ impl Setup {
                     (Ok(offers), _) => {
                         let models = offers::to_talk(provider.protocol, &offers);
                         if models.is_empty() {
-                            adding.problem = Some("It answered, but it has no model to talk to.".into());
+                            adding.problem = Some("Connected, but no chat models are available.".into());
                         } else {
                             let chosen = offers::best(provider.protocol, &models);
                             let says_nothing =
@@ -304,7 +304,7 @@ impl Setup {
         let c = &style.colors;
         let title = match (&adding.task, adding.source) {
             (Task::Renew(provider) | Task::AnotherModel(provider), _) => provider.name.clone(),
-            (_, Source::Home) => "An AI at home".into(),
+            (_, Source::Home) => "Local AI".into(),
             (_, source) => source.name().into(),
         };
         let card = Card::new().child(
@@ -344,39 +344,40 @@ impl Setup {
         };
         let is_new = matches!(adding.task, Task::Connect);
         let service = (is_new && adding.source == Source::Other).then(|| {
-            let names = SERVICES.iter().map(|service| service.name).chain(["Something else"]);
+            let names = SERVICES.iter().map(|service| service.name).chain(["Other"]);
             Choice::new("service", names.map(Picked::from).collect(), Some(adding.service))
-                .label("Which one")
+                .label("Provider")
                 .on_pick(set(|adding, index| adding.service = index))
         });
         let is_free = is_new && adding.is_something_else();
-        let name = is_free.then(|| Field::new(&adding.name, "Name").hint("So that you recognise it here."));
+        let name = is_free.then(|| Field::new(&adding.name, "Name").hint("Shown in your list of providers."));
         let address = adding.needs_address().then(|| {
             let hint = match (adding.source, self.at_home.first()) {
                 (Source::Home, Some(found)) if is_new => {
-                    format!("{} answers here, on the computer your hub runs on.", found.name)
+                    format!("{} was found on your hub's computer.", found.name)
                 }
-                (Source::Home, _) => "Of a program that runs models, such as Ollama, LM Studio or llama.cpp.".into(),
-                _ => "Its manual calls this the base URL. It often ends in /v1.".into(),
+                (Source::Home, _) => "The address of Ollama, LM Studio, llama.cpp or a similar program.".into(),
+                _ => "Usually ends in /v1.".into(),
             };
-            Field::new(&adding.address, "Address").hint(hint)
+            Field::new(&adding.address, "Base URL").hint(hint)
         });
         let language = is_free.then(|| {
             let options = LANGUAGES.iter().map(|(_, name, about)| Picked::from(*name).note(*about)).collect();
             Choice::new("language", options, Some(adding.language))
-                .label("What it speaks")
+                .label("API format")
                 .on_pick(set(|adding, index| adding.language = index))
         });
-        let model = is_free
-            .then(|| Field::new(&adding.model, "Model").hint("Only if the service does not say which ones it has."));
+        let model = is_free.then(|| {
+            Field::new(&adding.model, "Model ID").hint("Only needed if the provider doesn't list its models.")
+        });
         let had_key = matches!(&adding.task, Task::Renew(provider) if provider.has_key);
         let key_hint = match (&adding.task, adding.source) {
-            _ if had_key && adding.needs_address() => "At another address it has to be entered again.",
-            (_, Source::Home) => "Only if the program asks for one.",
-            _ if is_free => "Most services need one. It stays on your hub.",
-            _ => "It stays on your hub. Nobody at home can see it, and neither can the AI.",
+            _ if had_key && adding.needs_address() => "Enter the key again if you change the address.",
+            (_, Source::Home) => "Only if the program requires one.",
+            _ if is_free => "Most providers need one. It's stored on your hub.",
+            _ => "Stored on your hub. Nobody else can see it, including the assistant.",
         };
-        let key_name = if had_key { "New key" } else { "Your key" };
+        let key_name = if had_key { "New API key" } else { "API key" };
         let key = Field::new(&adding.key, key_name).password().hint(key_hint).error(adding.problem.clone());
         let page = adding.source.keys().or(adding.known_service().map(|service| service.keys));
         let link = page.map(|page| {
@@ -384,8 +385,8 @@ impl Setup {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().text_body(&style).text_color(c.text_secondary).child("No key yet?"))
-                .child(Link::new("keys", "Make one here", move |_, _, cx| cx.open_url(page)))
+                .child(div().text_body(&style).text_color(c.text_secondary).child("Don't have a key?"))
+                .child(Link::new("keys", "Get one", move |_, _, cx| cx.open_url(page)))
         });
         let is_missing = adding.provider(&self.at_home, cx).is_none();
         div()
@@ -399,7 +400,7 @@ impl Setup {
             .child(div().flex().flex_col().items_start().gap(px(8.)).child(key).children(link))
             .children(model)
             .child(
-                Button::new("connect", if is_new { "Connect" } else { "Try it and save" })
+                Button::new("connect", if is_new { "Connect" } else { "Save" })
                     .primary()
                     .large()
                     .wide()
@@ -429,7 +430,7 @@ impl Setup {
             false => {
                 let names = connected.models.iter().map(|offer| offers::title(offer).into()).collect();
                 Choice::new("model", names, Some(connected.chosen))
-                    .label("Which one")
+                    .label("Model")
                     .on_pick(pick(|connected, index| connected.chosen = index))
                     .into_any_element()
             }
@@ -443,21 +444,21 @@ impl Setup {
                 .gap(px(6.))
                 .child(
                     Choice::new("room", rooms.into(), Some(connected.room))
-                        .label("How much it can read at once")
+                        .label("Context window")
                         .on_pick(pick(|connected, index| connected.room = index)),
                 )
                 .child(div().text_caption(&style).child(match adding.source {
                     Source::Home => {
-                        format!("The program has to be set to a context of at least {} tokens.", ROOMS[connected.room])
+                        format!("Set the context length in the program to at least {} tokens.", ROOMS[connected.room])
                     }
-                    _ => format!("Its manual calls this the context, here {} tokens.", ROOMS[connected.room]),
+                    _ => format!("{} tokens", ROOMS[connected.room]),
                 }))
         });
         let has_others = self.settings.ready().is_some_and(|settings| !settings.models.is_empty());
         let purpose = has_others.then(|| {
             let options = PURPOSES.iter().map(|(_, name, about)| Picked::from(*name).note(*about)).collect();
             Choice::new("purpose", options, Some(connected.purpose))
-                .label("It should")
+                .label("Use as")
                 .on_pick(pick(|connected, index| connected.purpose = index))
         });
         div()
@@ -473,18 +474,20 @@ impl Setup {
                     .text_color(c.text_secondary)
                     .child(Icon::Success.size(px(16.)))
                     .child(div().flex_1().min_w_0().child(match (&connected.provider.address, adding.source) {
-                        (Some(address), Source::Home) => format!("{} answers at {address}", connected.provider.name),
-                        (Some(_), _) if connected.provider.key.is_none() => {
-                            format!("{} answers", connected.provider.name)
+                        (Some(address), Source::Home) => {
+                            format!("Connected to {} at {address}", connected.provider.name)
                         }
-                        _ => format!("{} knows your key", connected.provider.name),
+                        (Some(_), _) if connected.provider.key.is_none() => {
+                            format!("Connected to {}", connected.provider.name)
+                        }
+                        _ => format!("Connected to {}", connected.provider.name),
                     })),
             )
             .child(models)
             .children(room)
             .children(purpose)
             .child(
-                Button::new("use", "Use it")
+                Button::new("use", "Add model")
                     .primary()
                     .large()
                     .wide()
@@ -539,14 +542,14 @@ impl Setup {
             })
             .collect();
         let nothing = rows.is_empty().then(|| {
-            div().p(px(10.)).text_body(&style).text_color(c.text_secondary).child("There is no model with this name.")
+            div().p(px(10.)).text_body(&style).text_color(c.text_secondary).child("No model matches your search.")
         });
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
-                Field::new(&adding.find, format!("Which of its {} models", connected.models.len())).icon(Icon::Search),
+                Field::new(&adding.find, format!("Choose from {} models", connected.models.len())).icon(Icon::Search),
             )
             // As high as before when there is less to show, so that nothing below moves while somebody types.
             .child(
@@ -560,7 +563,7 @@ pub(super) fn price(price: AiPrice) -> String {
     if price.output == 0. && price.input == 0. {
         return "Free".into();
     }
-    format!("${} to read and ${} to write a million tokens", short(price.input), short(price.output))
+    format!("${} input, ${} output per million tokens", short(price.input), short(price.output))
 }
 
 /// Without zeros that say nothing.

@@ -27,7 +27,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     let combined: Vec<_> = of(|_| true).filter(|c| is_combined(c)).collect();
     let mut groups: Vec<AnyElement> = Vec::new();
     for (name, icon, list) in
-        [("Family", Icon::People, family), ("Only you", Icon::Lock, mine), ("Combined", Icon::Eye, combined)]
+        [("Family", Icon::People, family), ("Private", Icon::Lock, mine), ("Combined", Icon::Eye, combined)]
     {
         if list.is_empty() {
             continue;
@@ -53,7 +53,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .into_any_element(),
         );
     }
-    let add = Button::icon_only("add-calendar", Icon::Add, "Add a calendar")
+    let add = Button::icon_only("add-calendar", Icon::Add, "Add calendar")
         .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
     let content = div()
         .size_full()
@@ -235,7 +235,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45))),
         )
         .child(div().invisible().group_hover(group, |this| this.visible()).child(
-            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "Change this calendar").on_click(
+            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "Edit calendar").on_click(
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     CalendarEditor::open(Some(edited.clone()), this.known(), window, cx);

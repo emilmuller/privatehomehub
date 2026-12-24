@@ -1,7 +1,6 @@
 //! The earth as it looks from space right now: the sun where it stands, the lights of the cities where it is night, and
 //! the stars where they are. The graphics card draws it from the pictures that NASA took.
 
-mod gpu;
 mod heaven;
 mod pictures;
 mod shot;
@@ -12,10 +11,11 @@ use anyhow::{Context, Result};
 use glam::Vec3;
 use jiff::Timestamp;
 
-use gpu::{COLOUR, Canvas, Gpu, LIGHT, Painter};
+use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Print, wgpu};
 use pictures::Pictures;
 
-pub use heaven::{Spot, sun_over};
+pub use heaven::{STARS, Spot, sun_over};
+pub use hub_gpu::Picture;
 pub use shot::{Camera, Shot};
 
 /// Everything that is needed to draw it, on the graphics card. It takes a moment to get there, so do this and
@@ -26,14 +26,8 @@ pub struct Earth {
     finish: Painter,
     stars: Painter,
     pictures: Pictures,
-    canvas: Option<Canvas>,
-}
-
-/// A picture as blue, green, red and alpha, with the length of a line in bytes.
-pub struct Picture {
-    pub size: (u32, u32),
-    pub bytes: Vec<u8>,
-    pub stride: u32,
+    /// How much light there is, before it is a picture, and the picture.
+    canvas: Option<(wgpu::TextureView, Print)>,
 }
 
 /// What `view.wgsl` calls `View`.
@@ -90,16 +84,17 @@ impl Earth {
     }
 
     pub fn draw(&mut self, shot: &Shot) -> Result<Picture> {
-        if self.canvas.as_ref().is_none_or(|canvas| canvas.size != shot.size) {
-            self.canvas = Some(Canvas::new(&self.gpu, shot.size));
-        }
+        let canvas = self.canvas.take().filter(|(_, print)| print.size == shot.size);
+        let (light, print) =
+            canvas.unwrap_or_else(|| (self.gpu.sheet(shot.size, LIGHT), Print::new(&self.gpu, shot.size)));
         let view = self.gpu.uniform(bytemuck::bytes_of(&shot.view()));
-        let canvas = self.canvas.as_ref().expect("it was just made");
-        let light = wgpu::BindingResource::TextureView(&canvas.light);
-        canvas.paint(
+        let seen = wgpu::BindingResource::TextureView(&light);
+        let picture = print.paint(
             &self.gpu,
-            &[(&self.ball, &self.pictures.with(&view))],
-            &[(&self.finish, &[view.as_entire_binding(), light]), (&self.stars, &[view.as_entire_binding()])],
-        )
+            &[(&light, &[(&self.ball, &self.pictures.with(&view))])],
+            &[(&self.finish, &[view.as_entire_binding(), seen]), (&self.stars, &[view.as_entire_binding()])],
+        );
+        self.canvas = Some((light, print));
+        picture
     }
 }

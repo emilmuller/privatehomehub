@@ -372,8 +372,8 @@ impl Composer {
         let style = cx.style();
         let c = &style.colors;
         let (icon, title, text) = match self.about.clone()? {
-            About::Answer { name, text, .. } => (Icon::Reply, format!("Answer to {name}"), text),
-            About::Edit { text, .. } => (Icon::Edit, "Change your message".to_owned(), text),
+            About::Answer { name, text, .. } => (Icon::Reply, format!("Reply to {name}"), text),
+            About::Edit { text, .. } => (Icon::Edit, "Edit message".to_owned(), text),
         };
         let strip = div()
             .flex()
@@ -392,7 +392,7 @@ impl Composer {
                     .child(div().text_caption(&style).truncate().child(one_line(&text))),
             )
             .child(
-                Button::icon_only("forget-about", Icon::Close, "Never mind")
+                Button::icon_only("forget-about", Icon::Close, "Cancel")
                     .on_click(cx.listener(|this, _, window, cx| this.forget_about(window, cx))),
             );
         Some(strip.into_any_element())
@@ -473,7 +473,7 @@ impl Composer {
                 div()
                     .id(("drop", id))
                     .role(Role::Button)
-                    .aria_label("Do not send this")
+                    .aria_label("Remove attachment")
                     .absolute()
                     .top(px(5.))
                     .right(px(5.))
@@ -533,7 +533,7 @@ impl Render for Composer {
         let sharing = self.sharing.clone();
         let place = flyout(
             "place",
-            Button::icon_only("place-button", Icon::Named("place"), "Share where you are"),
+            Button::icon_only("place-button", Icon::Named("place"), "Share location"),
             Anchor::BottomRight,
             move |_, _| div().children(sharing.clone()),
             cx,
@@ -567,7 +567,7 @@ impl Render for Composer {
                     .items_end()
                     .child(
                         div().flex().items_center().h(px(40.)).pl(px(2.)).text_color(c.text_secondary).child(
-                            Button::icon_only("attach", Icon::Add, "Send photos or files")
+                            Button::icon_only("attach", Icon::Add, "Attach photos or files")
                                 .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
                         ),
                     )

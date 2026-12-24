@@ -154,10 +154,20 @@ pub enum Message {
         name: String,
         output: String,
         is_error: bool,
+        /// Shown to the model together with the output.
+        #[serde(default)]
+        pictures: Vec<Picture>,
         /// Tools that the model can use from here on.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         opens: Vec<String>,
     },
+}
+
+/// Base64 data of a PNG, JPEG, GIF or WebP.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    pub media_type: String,
+    pub data: String,
 }
 
 /// The names of all tools that were opened in these messages.

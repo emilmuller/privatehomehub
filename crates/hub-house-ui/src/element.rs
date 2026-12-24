@@ -58,7 +58,7 @@ impl Render for Shown {
             Some(found) if found.is_empty() => div()
                 .text_body(&style)
                 .text_color(style.colors.text_secondary)
-                .child("There is nothing like that in the house")
+                .child("No matching devices")
                 .into_any_element(),
             Some(found) => Tiles::new("devices", found).into_any_element(),
         };
