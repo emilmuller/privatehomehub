@@ -19,6 +19,7 @@ hub-local.workspace = true
 hub-ui.workspace = true
 image.workspace = true
 jiff.workspace = true
+nucleo-matcher.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

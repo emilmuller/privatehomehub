@@ -53,6 +53,7 @@ pub use self::{
     editors::{CodeEditor, code_editor},
     history::{History, Step, Undone},
     pages::{Pages, size},
+    place::{bring_in, names},
 };
 
 /// What went wrong, in words for the AI.
