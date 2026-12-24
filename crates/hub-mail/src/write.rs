@@ -21,6 +21,8 @@ use crate::{
     store::{DraftRow, MailRow, MailboxRow, Store},
 };
 
+/// What a file is when nobody says.
+const UNKNOWN: &str = "application/octet-stream";
 /// How long a mail can still be stopped, in seconds.
 const SECOND_THOUGHTS: i64 = 10;
 /// Services that keep what goes through them among the sent mail by themselves.
@@ -200,8 +202,10 @@ impl Mail {
                 LARGEST_MAIL >> 20
             ));
         }
+        // Apps do not have to know what a file is.
+        let mime = if mime == UNKNOWN { hub_media::kind(mime, name).1 } else { mime.to_owned() };
         let name: String = name.chars().map(|c| if c.is_control() || c == '/' || c == '\\' { '_' } else { c }).collect();
-        store.add_draft_file(id, if name.trim().is_empty() { "File" } else { &name }, mime, content).await?;
+        store.add_draft_file(id, if name.trim().is_empty() { "File" } else { &name }, &mime, content).await?;
         self.tell(reader.user, DRAFTS);
         store.draft(id).await
     }

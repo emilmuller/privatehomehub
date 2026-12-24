@@ -102,6 +102,24 @@ pub fn sorted(letter: &str) -> Value {
             ],
         });
     }
+    if letter.contains("parents' evening") {
+        return json!({
+            "title": "Parents' evening for class 3B",
+            "sender": "Nordvang School",
+            "summary": "Ten minutes with Leo's teacher on 21 January. Pick a time by 12 January.",
+            "things": [{
+                "kind": "event",
+                "title": "Parents' evening, Leo",
+                "day": { "weekday": "thursday", "day": 21, "month": 1 },
+                "starts": "18:20",
+                "ends": "18:30",
+                "place": "Nordvang School, room 12",
+                "people": ["Leo"],
+                "icon": "🏫",
+                "quote": "Thursday 21 January between 17:00 and 20:00",
+            }],
+        });
+    }
     json!({
         "text": "You're invited! Oliver is turning 9 and would love to celebrate with Emma!",
         "title": "Oliver's birthday party",

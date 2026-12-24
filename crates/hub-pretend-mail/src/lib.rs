@@ -8,12 +8,14 @@ mod smtp;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
+    fs, io,
     net::Ipv4Addr,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 
 /// What the servers can do besides what all of them do. Real ones differ a lot.
@@ -32,7 +34,7 @@ impl Skills {
     pub const NONE: Self = Self { idle: false, moves: false, counts: false, expunges_some: false, marks: false };
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Letter {
     pub uid: u32,
     pub flags: BTreeSet<String>,
@@ -51,31 +53,34 @@ impl Letter {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Folder {
     /// Such as `\Sent`.
-    mark: Option<&'static str>,
+    mark: Option<String>,
     validity: u32,
     next_uid: u32,
     letters: Vec<Letter>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Mailbox {
     password: String,
     folders: BTreeMap<String, Folder>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Post {
     mailboxes: BTreeMap<String, Mailbox>,
     state: u64,
     /// Everything that somebody sent: from, to and the mail.
     sent: Vec<Sent>,
     refuses: Option<String>,
+    /// Where it listened the last time. Whoever knew it then still finds it.
+    #[serde(default)]
+    ports: [u16; 2],
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Sent {
     pub from: String,
     pub to: Vec<String>,
@@ -98,6 +103,8 @@ struct Office {
     skills: Skills,
     /// Counts up whenever something changes.
     news: watch::Sender<u64>,
+    /// Where everything is kept, if it should still be there the next time.
+    file: Option<Arc<PathBuf>>,
 }
 
 impl Office {
@@ -106,7 +113,15 @@ impl Office {
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Post) -> T) -> T {
-        let result = change(&mut self.post());
+        let result = {
+            let mut post = self.post();
+            let result = change(&mut post);
+            if let Some(file) = &self.file {
+                // It is only made up, so nothing is lost that matters.
+                let _ = serde_json::to_vec(&*post).map(|all| fs::write(file.as_path(), all));
+            }
+            result
+        };
         self.news.send_modify(|count| *count += 1);
         result
     }
@@ -133,17 +148,36 @@ impl Post {
         self.state += 1;
         let validity = self.state as u32;
         if let Some(mailbox) = self.mailboxes.get_mut(email) {
+            let mark = mark.map(str::to_owned);
             let folder = Folder { mark, validity, next_uid: 1, letters: vec![] };
             mailbox.folders.entry(name.into()).or_insert(folder);
         }
     }
 }
 
+/// At this port, or at another one if somebody else has it by now.
+async fn listen(port: u16) -> io::Result<TcpListener> {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        Err(_) if port != 0 => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await,
+        listener => listener,
+    }
+}
+
 impl PretendMail {
     pub async fn start(skills: Skills) -> io::Result<Self> {
-        let office = Office { post: Default::default(), skills, news: watch::Sender::new(0) };
-        let (imap, smtp) =
-            (TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?, TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?);
+        Self::run(skills, Post::default(), None).await
+    }
+
+    /// The same with everything that was in it the last time, as `file` has it.
+    pub async fn start_with(skills: Skills, file: &Path) -> io::Result<Self> {
+        let post = fs::read(file).ok().and_then(|all| serde_json::from_slice(&all).ok()).unwrap_or_default();
+        Self::run(skills, post, Some(Arc::new(file.to_owned()))).await
+    }
+
+    async fn run(skills: Skills, mut post: Post, file: Option<Arc<PathBuf>>) -> io::Result<Self> {
+        let (imap, smtp) = (listen(post.ports[0]).await?, listen(post.ports[1]).await?);
+        post.ports = [imap.local_addr()?.port(), smtp.local_addr()?.port()];
+        let office = Office { post: Arc::new(Mutex::new(post)), skills, news: watch::Sender::new(0), file };
         let address = format!("{}/{}", imap.local_addr()?, smtp.local_addr()?);
         let mut running = JoinSet::new();
         let (one, other) = (office.clone(), office.clone());

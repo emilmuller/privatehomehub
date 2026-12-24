@@ -1,0 +1,16 @@
+[package]
+name = "hub-accounts-ui"
+description = "Signing in to accounts that people have at other services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+hub-app.workspace = true
+hub-client.workspace = true
+hub-ui.workspace = true
+
+[lints]
+workspace = true

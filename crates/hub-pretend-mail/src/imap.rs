@@ -242,10 +242,10 @@ impl Talk {
                 let folders: Vec<_> = {
                     let post = self.office.post();
                     let folders = post.mailboxes.get(&self.me).map(|mailbox| &mailbox.folders);
-                    folders.into_iter().flatten().map(|(name, folder)| (name.clone(), folder.mark)).collect()
+                    folders.into_iter().flatten().map(|(name, folder)| (name.clone(), folder.mark.clone())).collect()
                 };
                 for (name, mark) in folders {
-                    let mark = mark.filter(|_| marks).unwrap_or("\\HasNoChildren");
+                    let mark = mark.filter(|_| marks).unwrap_or("\\HasNoChildren".into());
                     self.say(format!("* LIST ({mark}) \"/\" {}\r\n", quoted(&name))).await?;
                 }
                 done

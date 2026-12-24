@@ -1,0 +1,345 @@
+//! Mailboxes at a made-up service, and what the pretend AI says about the mail in them.
+
+use std::{path::Path, time::Duration};
+
+use anyhow::Context;
+use hub_client::{
+    Session,
+    protocol::{accounts::NewAccount, mail::*},
+};
+use hub_pretend_mail::{PretendMail, Skills};
+use jiff::{Span, ToSpan, ZonedDateTime, civil::time};
+use mail_builder::{MessageBuilder, headers::message_id::MessageId, headers::raw::Raw};
+use serde_json::{Value, json};
+
+use crate::family::{Family, PASSWORD};
+
+const BOB: (&str, &str) = ("Bob Berg", "bob@bergs.example");
+const ALICE: (&str, &str) = ("Alice Berg", "alice@bergs.example");
+
+/// One mail, and what the pretend AI thinks of it.
+#[derive(Default)]
+struct Letter {
+    /// Of the first mail of a conversation. Everything with the same one belongs together.
+    talk: &'static str,
+    from: (&'static str, &'static str),
+    to: &'static [(&'static str, &'static str)],
+    subject: &'static str,
+    /// Days ago and the time.
+    at: (i64, i8, i8),
+    text: &'static str,
+    /// The page of a sender who has a designer.
+    html: Option<&'static str>,
+    file: Option<(&'static str, &'static str, &'static [u8])>,
+    is_news: bool,
+    is_new: bool,
+    is_flagged: bool,
+    /// The inbox, if it is empty.
+    folder: &'static str,
+}
+
+/// What a mail is, by its subject: the kind, the gist, whether it needs an answer, and whether it has a day in it.
+const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
+    ("Cabin at Easter?", "for_you", "Wants to share the cabin from 24 March and asks who brings the sledges", true, false),
+    ("Parents' evening for class 3B", "for_you", "Pick ten minutes on 21 January, before the 12th", true, true),
+    ("The boat", "for_you", "Has found a buyer for the boat for 38,000 kr and needs a yes", true, false),
+    ("Your electricity invoice", "for_you", "1,284 kr to pay by 14 January", false, true),
+    ("Lunch tomorrow?", "for_you", "Lunch at 12 at the harbour, already agreed", false, false),
+    ("Minutes from the street meeting", "for_you", "Snow is cleared in turns now, and you have week 3", false, true),
+    ("Bilder fra bursdagen", "for_you", "Sends the photos of the birthday and says thanks for coming", false, false),
+    ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
+    ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
+    ("New sign-in to your account", "updates", "Somebody signed in on Windows from Oslo", false, false),
+    ("Your train to Bergen", "updates", "Train 61 on 29 January at 08:25, carriage 4", false, true),
+    ("The library misses three books", "updates", "Three books go back by 4 January", false, true),
+    ("Five soups for a dark week", "news", "Recipes for soups, from lentils to fish", false, false),
+    ("Everything for the slopes, 40% off", "news", "Sale on skis until Sunday", false, false),
+    ("This week in open source", "news", "A new Rust release and five projects to look at", false, false),
+    ("The garden in January", "news", "What to prune while it freezes", false, false),
+];
+
+const SOUPS: &str = include_str!("mail/soups.html");
+const INVOICE: &str = include_str!("mail/invoice.html");
+const PARCEL: &str = include_str!("mail/parcel.html");
+const SLOPES: &str = include_str!("mail/slopes.html");
+
+const KARI: (&str, &str) = ("Kari Holm", "kari@holm.example");
+const ERIK: (&str, &str) = ("Erik Lund", "erik.lund@havna.example");
+const SCHOOL: (&str, &str) = ("Nordvang School", "office@nordvang-school.example");
+
+#[rustfmt::skip]
+const LETTERS: &[Letter] = &[
+    Letter {
+        talk: "cabin", from: KARI, to: &[BOB, ALICE], subject: "Cabin at Easter?", at: (3, 19, 42),
+        text: "Hi you two,\n\nNils and I have been looking at Easter. The cabin is free from Wednesday 24 March until \
+               Monday, and there is room for all of you if the kids share the loft.\n\nWould you like to come? Leo and \
+               Oda could go skiing with Nils while we do as little as possible.\n\nHugs,\nKari",
+        ..EMPTY
+    },
+    Letter {
+        talk: "cabin", from: BOB, to: &[KARI, ALICE], subject: "Re: Cabin at Easter?", at: (2, 8, 15), folder: "Sent",
+        text: "Hi Kari,\n\nThat sounds wonderful. I have to see if I can take the Wednesday off, but the rest is easy.\n\n\
+               Bob",
+        ..EMPTY
+    },
+    Letter {
+        talk: "cabin", from: KARI, to: &[BOB, ALICE], subject: "Re: Cabin at Easter?", at: (0, 9, 12), is_new: true,
+        text: "Great! Come on Thursday then, if that is easier.\n\nTwo things so that I can plan:\n\n- Will you bring the \
+               sledges? Ours are at my mother's.\n- Does Emma still not eat fish?\n\nWe have to tell the neighbour about \
+               the snow plough by Sunday, so it would be good to know this week.\n\nKari\n\n\
+               On Tue, 22 Dec 2026 at 08:15, Bob Berg <bob@bergs.example> wrote:\n> Hi Kari,\n>\n> That sounds wonderful. I have to see if I \
+               can take the Wednesday off,\n> but the rest is easy.\n>\n> Bob",
+        ..EMPTY
+    },
+    Letter {
+        talk: "parents", from: SCHOOL, to: &[BOB, ALICE], subject: "Parents' evening for class 3B", at: (0, 8, 5), is_new: true,
+        text: "Dear parents of class 3B,\n\nWe would like to talk with you about how your child is doing. Every family gets \
+               ten minutes with the teacher, Ingrid Moe.\n\nWhen: Thursday 21 January between 17:00 and 20:00\n\
+               Where: Nordvang School, room 12\n\nPlease answer this mail by 12 January and tell us which time suits you. \
+               These are still free: 17:40, 18:20 and 19:10.\n\nThe plan for the spring is attached.\n\nKind regards,\n\
+               Hanne Dahl\nNordvang School",
+        file: Some(("Plan for the spring, class 3B.pdf", "application/pdf", include_bytes!("../../hub-papers/letters/made/week-plan.pdf"))),
+        ..EMPTY
+    },
+    Letter {
+        talk: "boat", from: ERIK, to: &[BOB], subject: "The boat", at: (1, 21, 30), is_flagged: true,
+        text: "Hi Bob,\n\nSomebody from Horten wants the boat. She offers 38,000 kr and would fetch it herself next week. \
+               I think that is fair, the engine is not getting any younger.\n\nShould I say yes?\n\nErik",
+        ..EMPTY
+    },
+    Letter {
+        talk: "power", from: ("Nordlys Energy", "invoice@nordlys-energy.example"), to: &[BOB], subject: "Your electricity invoice",
+        at: (0, 6, 30), is_new: true,
+        html: Some(INVOICE),
+        file: Some(("Invoice 7731.pdf", "application/pdf", include_bytes!("../../hub-papers/letters/made/boiler-invoice.pdf"))),
+        ..EMPTY
+    },
+    Letter {
+        talk: "lunch", from: ERIK, to: &[BOB], subject: "Lunch tomorrow?", at: (2, 14, 2),
+        text: "The new place at the harbour has fish soup on Thursdays. 12 o'clock?\n\nErik",
+        ..EMPTY
+    },
+    Letter {
+        talk: "lunch", from: BOB, to: &[ERIK], subject: "Re: Lunch tomorrow?", at: (2, 14, 20), folder: "Sent",
+        text: "Yes! See you there.\n\nBob", ..EMPTY
+    },
+    Letter {
+        talk: "street", from: ("Tove Nygård", "tove@skogveien.example"), to: &[BOB], subject: "Minutes from the street meeting",
+        at: (4, 20, 10),
+        text: "Hi neighbours,\n\nThanks for coming. In short:\n\n1. We clear the snow in turns. The list hangs at the \
+               mailboxes, and the Bergs have week 3.\n2. The birch at number 9 stays.\n3. The next meeting is in April.\n\nTove",
+        ..EMPTY
+    },
+    Letter {
+        talk: "bursdag", from: ("Mormor Rose", "rose@bergs.example"), to: &[BOB], subject: "Bilder fra bursdagen", at: (6, 11, 45),
+        text: "Hei Bob!\n\nHer er bildene fra bursdagen. Tusen takk for at dere kom hele veien. Leo må ha vokst ti centimeter \
+               siden sist.\n\nKlem fra Rose",
+        file: Some(("Kaken.jpg", "image/jpeg", include_bytes!("../../hub-papers/letters/made/friend-birthday.jpg"))),
+        ..EMPTY
+    },
+    Letter {
+        talk: "parcel", from: ("Posten", "no-reply@posten.example"), to: &[BOB], subject: "Your parcel is on its way", at: (0, 7, 48),
+        is_new: true, html: Some(PARCEL), ..EMPTY
+    },
+    Letter {
+        talk: "receipt", from: ("Fjell & Co", "orders@fjellco.example"), to: &[BOB], subject: "Receipt for your order 48213", at: (1, 17, 22),
+        text: "Thank you for your order.\n\n| What | Price |\n|---|---|\n| Ski gloves, size 6 | 349 kr |\n| Ski gloves, size 9 | \
+               349 kr |\n\nYou have 60 days to change your mind.",
+        ..EMPTY
+    },
+    Letter {
+        talk: "signin", from: ("Photo Prints", "security@photoprints.example"), to: &[BOB], subject: "New sign-in to your account",
+        at: (2, 22, 41), text: "Somebody signed in to your account on Windows from Oslo. If it was you, there is nothing to do.", ..EMPTY
+    },
+    Letter {
+        talk: "train", from: ("The Railway", "tickets@railway.example"), to: &[BOB], subject: "Your train to Bergen", at: (3, 12, 0),
+        text: "Your tickets are ready.\n\nFriday 29 January, train 61\nOslo S 08:25, Bergen 15:14\nCarriage 4, seats 31 to 34\n\n\
+               Have a good trip!",
+        ..EMPTY
+    },
+    Letter {
+        talk: "library", from: ("Nordvang Library", "library@nordvang.example"), to: &[BOB], subject: "The library misses three books", at: (5, 9, 0),
+        text: "These have to be back by 4 January:\n\n- The Moomins and the Great Flood\n- 1000 Things with Wheels\n- Bread, slowly", ..EMPTY
+    },
+    Letter {
+        talk: "soups", from: ("The Slow Kitchen", "hello@slowkitchen.example"), to: &[BOB], subject: "Five soups for a dark week",
+        at: (0, 6, 0), is_new: true, is_news: true, html: Some(SOUPS), ..EMPTY
+    },
+    Letter {
+        talk: "slopes", from: ("Fjell & Co", "news@fjellco.example"), to: &[BOB], subject: "Everything for the slopes, 40% off",
+        at: (1, 6, 0), is_new: true, is_news: true, html: Some(SLOPES), ..EMPTY
+    },
+    Letter {
+        talk: "source", from: ("Source Weekly", "weekly@source.example"), to: &[BOB], subject: "This week in open source", at: (2, 7, 0),
+        is_news: true,
+        text: "Worth a look\n\n- A new release of Rust, with faster builds\n- A map of the sky that runs in the terminal\n\
+               - Five small tools for people who like their files in order\n\nRead all of it at https://source.example/weekly",
+        ..EMPTY
+    },
+    Letter {
+        talk: "garden", from: ("Green Fingers", "post@greenfingers.example"), to: &[BOB], subject: "The garden in January", at: (4, 7, 30),
+        is_news: true, text: "Apple trees like to be pruned while they sleep. Choose a dry day without hard frost.", ..EMPTY
+    },
+    Letter {
+        talk: "prize", from: ("Winner Office", "claim@w1nner.example"), to: &[BOB], subject: "You have been selected!!!", at: (1, 3, 14),
+        folder: "Junk", text: "Congratulations! Your prize waits. Send your bank details today.", ..EMPTY
+    },
+    Letter {
+        talk: "roof", from: ("Tak & Bygg", "post@takogbygg.example"), to: &[BOB], subject: "Offer for the roof", at: (20, 10, 0),
+        folder: "House", text: "Hi Bob,\n\nHere is our offer: 184,000 kr, with new battens and gutters. We could begin in May.\n\nJonas", ..EMPTY
+    },
+    Letter {
+        talk: "window", from: ("Glassmester Vik", "vik@glass.example"), to: &[BOB], subject: "The window in the hall", at: (31, 13, 0),
+        folder: "House", text: "The glass is here. I can come on a Tuesday.\n\nOla Vik", ..EMPTY
+    },
+];
+
+const EMPTY: Letter = Letter {
+    talk: "",
+    from: ("", ""),
+    to: &[],
+    subject: "",
+    at: (0, 0, 0),
+    text: "",
+    html: None,
+    file: None,
+    is_news: false,
+    is_new: false,
+    is_flagged: false,
+    folder: "",
+};
+
+/// The service, with everything that was there when the test home ran the last time.
+pub async fn open(data: &Path) -> anyhow::Result<PretendMail> {
+    Ok(PretendMail::start_with(Skills::ALL, &data.join("pretend-mail.json")).await?)
+}
+
+pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
+    for (_, address) in [BOB, ALICE] {
+        post.add_mailbox(address, PASSWORD);
+    }
+    post.add_folder(BOB.1, "House", None);
+    let now = ZonedDateTime::now();
+    // The oldest first, as they would have come.
+    let mut letters: Vec<_> = LETTERS.iter().map(|letter| (letter.came(&now), letter)).collect();
+    letters.sort_by(|(one, _), (other, _)| one.cmp(other));
+    for (index, (came, letter)) in letters.iter().enumerate() {
+        let raw = letter.raw(index, came)?;
+        let mut flags = vec![];
+        if !letter.is_new {
+            flags.push("\\Seen");
+        }
+        if letter.is_flagged {
+            flags.push("\\Flagged");
+        }
+        let folder = if letter.folder.is_empty() { "INBOX" } else { letter.folder };
+        post.put(BOB.1, folder, &raw, &flags, came.timestamp()).context("there is no such folder")?;
+    }
+    connect(&family.bob, BOB.1).await?;
+    connect(&family.alice, ALICE.1).await?;
+    wait_for_sorting(&family.bob).await
+}
+
+async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
+    let account =
+        NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
+    person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    Ok(())
+}
+
+/// Until the pretend AI has looked at all of it.
+async fn wait_for_sorting(person: &Session) -> anyhow::Result<()> {
+    for _ in 0..150 {
+        let find = FindThreads { place: Place::Inbox(None), ..Default::default() };
+        let found = person.mail_threads(&find).await?.threads;
+        if found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    anyhow::bail!("the pretend AI did not sort the mail")
+}
+
+impl Letter {
+    fn came(&self, now: &ZonedDateTime) -> ZonedDateTime {
+        let (days, hour, minute) = self.at;
+        let day = now.date().saturating_sub(Span::new().days(days));
+        let then = day.to_datetime(time(hour, minute, 0, 0)).to_zoned_datetime(now.time_zone().clone());
+        // Early in the morning, some of it would still have to come.
+        match then {
+            Ok(then) if then < *now => then,
+            _ => now.saturating_sub(i64::from(hour).minutes()),
+        }
+    }
+
+    fn raw(&self, index: usize, came: &ZonedDateTime) -> anyhow::Result<String> {
+        let id = |index: usize| format!("{}-{index}@bergs.example", self.talk);
+        let is_first = !self.subject.starts_with("Re: ");
+        let own = if is_first { format!("{}@bergs.example", self.talk) } else { id(index) };
+        let mut mail = MessageBuilder::new()
+            .from(self.from)
+            .to(self.to.to_vec())
+            .subject(self.subject)
+            .message_id(own)
+            .header("Date", Raw::new(came.strftime("%a, %d %b %Y %H:%M:%S %z").to_string()));
+        if !is_first {
+            mail = mail.header("References", MessageId::new(format!("{}@bergs.example", self.talk)));
+        }
+        if self.is_news {
+            mail = mail.header("List-Unsubscribe", Raw::new(format!("<https://{}.example/stop>", self.talk)));
+        }
+        if !self.text.is_empty() {
+            mail = mail.text_body(self.text);
+        }
+        if let Some(html) = self.html {
+            mail = mail.html_body(html);
+        }
+        if let Some((name, mime, content)) = self.file {
+            mail = mail.attachment(mime, name, content);
+        }
+        Ok(mail.write_to_string()?)
+    }
+}
+
+/// What the pretend AI writes down about the mails in a question.
+pub fn sorted(question: &str) -> Value {
+    let mails = question.split("<mail number=\"").skip(1).map(|part| {
+        let number: usize = part.split('"').next().and_then(|number| number.parse().ok()).unwrap_or_default();
+        let known = THOUGHTS.iter().find(|(subject, ..)| {
+            let subject = subject.to_lowercase();
+            part.contains(&format!("subject: {subject}\n")) || part.contains(&format!("subject: re: {subject}\n"))
+        });
+        match known {
+            Some((_, kind, gist, to_answer, to_remember)) => json!({
+                "number": number, "kind": kind, "gist": gist, "to_answer": to_answer, "to_remember": to_remember,
+            }),
+            None => json!({
+                "number": number, "kind": "for_you", "gist": "Something the pretend AI does not know",
+                "to_answer": part.contains('?'), "to_remember": false,
+            }),
+        }
+    });
+    json!({ "mails": mails.collect::<Vec<_>>() })
+}
+
+/// The mail that the pretend AI writes.
+pub fn written(question: &str) -> Value {
+    let to = question.split("the mail goes to: ").nth(1).and_then(|rest| rest.lines().next()).unwrap_or_default();
+    let name = to.split([' ', '<', '@']).next().unwrap_or_default();
+    let mut letters = name.chars();
+    let name: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
+    let wish = question.split("what the person wants: ").nth(1).unwrap_or_default();
+    let is = |word: &str| wish.contains(word);
+    let body = match () {
+        () if is("no, sorry") => "Thank you for asking. Sadly it does not work out this time, but please ask me again.",
+        () if is("come back to this") => "Thank you for your mail. I have to look into it first and will come back to you in a few days.",
+        () if question.contains("sledges") => {
+            "Thursday it is! We will bring both sledges, and the helmets.\n\nEmma still does not eat fish, but she is happy \
+             with anything that has cheese on it.\n\nWe are looking forward to it."
+        }
+        () if question.contains("horten") => "Yes, please say yes. 38,000 is a fair price, and next week suits me well.\n\nThank you for taking care of it!",
+        () if question.contains("parents' evening") => "Thank you for the invitation. We would like to come at 18:20, if it is still free.",
+        () => "Thank you for your mail. Yes, gladly!",
+    };
+    json!({ "subject": "A few words", "text": format!("Hi {name},\n\n{body}\n\nBob") })
+}

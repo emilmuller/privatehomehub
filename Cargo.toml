@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 hub-protocol = { path = "crates/hub-protocol" }
 hub-accounts = { path = "crates/hub-accounts" }
+hub-accounts-ui = { path = "crates/hub-accounts-ui" }
 hub-calls-ui = { path = "crates/hub-calls-ui" }
 hub-calls = { path = "crates/hub-calls" }
 hub-sockets = { path = "crates/hub-sockets" }
@@ -28,6 +29,7 @@ hub-tls = { path = "crates/hub-tls" }
 hub-places = { path = "crates/hub-places" }
 hub-postgres = { path = "crates/hub-postgres" }
 hub-mail = { path = "crates/hub-mail" }
+hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }

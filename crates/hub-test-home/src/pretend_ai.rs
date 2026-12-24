@@ -21,7 +21,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::letters;
+use crate::{letters, mail};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -223,6 +223,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
+    }
+    if is_told("You sort the new mail of one person") {
+        return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
+    }
+    if is_told("You write a mail for a person") {
+        return Say { calls: vec![("write_mail", mail::written(&question))], ..Say::default() };
     }
     if about("write its title") {
         let text = match () {

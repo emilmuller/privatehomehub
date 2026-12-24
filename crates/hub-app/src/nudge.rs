@@ -25,6 +25,8 @@ type Then = Rc<dyn Fn(&mut App)>;
 #[serde(rename_all = "snake_case")]
 pub enum About {
     Messages,
+    /// Mail that somebody wrote to them, or that asks something of them.
+    Mail,
     Reminders,
     Assistant,
     /// Another home connected with this one, or ended that.
@@ -119,7 +121,7 @@ pub fn nudge(nudge: Nudge, cx: &mut App) {
     nudges.up.push((nudge.clone(), before.filter(|_| calm).unwrap_or_else(Instant::now)));
     let kind = || nudges.up.iter().filter(|(other, _)| other.about == about);
     // Reminders are for different moments, so each of them counts.
-    let merges = matches!(about, About::Messages | About::Assistant);
+    let merges = matches!(about, About::Messages | About::Mail | About::Assistant);
     if let Some(since) = nudges.together.get(&about) {
         if since.elapsed() >= BREATH {
             show_together(about, cx);
@@ -171,6 +173,8 @@ fn show_together(about: About, cx: &mut App) {
     }
     let title = match about {
         About::Messages => format!("New messages in {} chats", from.len()),
+        About::Mail if from.len() == 1 => format!("New mail from {}", from[0]),
+        About::Mail => format!("New mail from {} people", from.len()),
         _ => format!("{} things from your assistant", from.len()),
     };
     let body = from.join(", ").into();
@@ -187,7 +191,7 @@ fn tag_of(about: About) -> SharedString {
 }
 
 fn all_of(tag: &str) -> Option<About> {
-    [About::Messages, About::Assistant].into_iter().find(|about| tag_of(*about) == tag)
+    [About::Messages, About::Mail, About::Assistant].into_iter().find(|about| tag_of(*about) == tag)
 }
 
 /// The nudge that somebody clicked, or the newest of those that are one.
