@@ -174,6 +174,23 @@ pub fn take_away(person: &Person, cx: &mut App) -> Task<()> {
     if person.folder.is_some() { end(person.clone(), FolderIs::Leaving, cx) } else { Task::ready(()) }
 }
 
+/// Takes the folders of everybody away before the app itself goes, without a window and without the hub. What was not
+/// sent yet stays where it is.
+pub fn remove_all() {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return tracing::warn!(%error, "the folders stay"),
+    };
+    for person in remember::people().into_iter().filter(|person| person.folder.is_some()) {
+        #[cfg(windows)]
+        if let Some(place) = place(&person) {
+            runtime.block_on(Drive::put_away(place, runtime.handle()));
+        }
+        remember::set_folder(&person, None);
+    }
+    drop(runtime);
+}
+
 fn end(person: Person, how: FolderIs, cx: &mut App) -> Task<()> {
     let Some(folder) = person.folder.clone() else { return Task::ready(()) };
     remember::set_folder(&person, Some(Folder { is: how, ..folder }));

@@ -1,0 +1,183 @@
+use axum::{
+    Json, Router,
+    extract::{FromRef, Path, Query, State},
+    http::StatusCode,
+    routing::{delete, get, post},
+};
+use hub_home::Home;
+use hub_protocol::wiki::{
+    SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiOf, WikiPage, WikiQuestion,
+};
+use hub_web::{ApiError, Body, Gate, SignedIn};
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{Person, Sight, Wiki, WikiError, Wikis};
+
+type Result<T> = std::result::Result<T, ApiError>;
+
+/// Memos in one answer.
+const AT_ONCE: u32 = 50;
+
+/// Changes of a page, or of everything.
+const MOST_EDITS: u32 = 200;
+
+/// How long the text of a page can be, with some room for the rest.
+const LARGEST_CHANGE: usize = 2 * 1024 * 1024;
+
+impl From<WikiError> for ApiError {
+    fn from(error: WikiError) -> Self {
+        match error {
+            WikiError::NotFound => Self::not_found(),
+            WikiError::Refused(words) => Self::refused(words),
+            other => Self::internal(other),
+        }
+    }
+}
+
+pub fn router<S>() -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    Gate: FromRef<S>,
+    Wikis: FromRef<S>,
+    Home: FromRef<S>,
+{
+    Router::new()
+        .route("/wiki", get(cards))
+        .route("/wiki/history", get(all_history))
+        .route("/wiki/memos", get(memos))
+        .route("/wiki/questions", get(questions))
+        .route("/wiki/settle", post(settle))
+        .route("/wiki/pages", post(save))
+        .route("/wiki/{of}/pages/{id}", get(page).delete(remove))
+        .route("/wiki/{of}/pages/{id}/history", get(history))
+        .route("/wiki/{of}/pages/{id}/versions/{version}", post(go_back))
+        .route("/wiki/{of}/memos/{id}", delete(forget))
+        .route("/wiki/{of}/questions/{id}", delete(settle_question))
+        .layer(axum::extract::DefaultBodyLimit::max(LARGEST_CHANGE))
+}
+
+/// Both, the one of the family first.
+async fn both(wikis: &Wikis, me: &SignedIn) -> Result<[Wiki; 2]> {
+    Ok([wikis.home(), wikis.mine(me.user_id).await?])
+}
+
+/// Their name goes with what they write, also when they are called something else later.
+async fn person(home: &Home, me: &SignedIn) -> Result<Person> {
+    let known = home.person(me.person_id).await?;
+    Ok(Person { id: me.user_id, name: known.map_or_else(|| me.username.clone(), |person| person.name) })
+}
+
+async fn cards(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiCard>>> {
+    let mut cards = Vec::new();
+    for wiki in both(&wikis, &me).await? {
+        cards.extend(wiki.cards(Sight::All).await?);
+    }
+    Ok(Json(cards))
+}
+
+#[derive(Deserialize)]
+struct Version {
+    version: Option<u32>,
+}
+
+async fn page(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(WikiOf, Uuid)>,
+    Query(Version { version }): Query<Version>,
+) -> Result<Json<WikiPage>> {
+    Ok(Json(wikis.of(of, me.user_id).await?.page(id, version, Sight::All).await?))
+}
+
+async fn save(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Body(change): Body<SaveWikiPage>,
+) -> Result<Json<SavedWikiPage>> {
+    Ok(Json(wikis.of(change.of, me.user_id).await?.save(&person(&home, &me).await?, &change).await?))
+}
+
+async fn remove(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Path((of, id)): Path<(WikiOf, Uuid)>,
+) -> Result<StatusCode> {
+    wikis.of(of, me.user_id).await?.remove_page(&person(&home, &me).await?, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn all_history(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiEdit>>> {
+    let mut edits = Vec::new();
+    for wiki in both(&wikis, &me).await? {
+        edits.extend(wiki.history(None, MOST_EDITS, Sight::All).await?);
+    }
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.at));
+    edits.truncate(MOST_EDITS as usize);
+    Ok(Json(edits))
+}
+
+async fn history(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(WikiOf, Uuid)>,
+) -> Result<Json<Vec<WikiEdit>>> {
+    Ok(Json(wikis.of(of, me.user_id).await?.history(Some(id), MOST_EDITS, Sight::All).await?))
+}
+
+async fn go_back(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Path((of, id, version)): Path<(WikiOf, Uuid, u32)>,
+) -> Result<Json<WikiPage>> {
+    Ok(Json(wikis.of(of, me.user_id).await?.go_back(&person(&home, &me).await?, id, version).await?))
+}
+
+async fn settle(
+    State(wikis): State<Wikis>,
+    State(home): State<Home>,
+    me: SignedIn,
+    Body(SettleWiki { of, page, right, wrong }): Body<SettleWiki>,
+) -> Result<Json<WikiPage>> {
+    Ok(Json(wikis.of(of, me.user_id).await?.settle(&person(&home, &me).await?, page, right, wrong).await?))
+}
+
+#[derive(Deserialize)]
+struct Skip {
+    of: WikiOf,
+    #[serde(default)]
+    skip: u32,
+}
+
+async fn memos(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Query(Skip { of, skip }): Query<Skip>,
+) -> Result<Json<Vec<WikiMemo>>> {
+    Ok(Json(wikis.of(of, me.user_id).await?.memos(AT_ONCE, skip).await?))
+}
+
+async fn forget(State(wikis): State<Wikis>, me: SignedIn, Path((of, id)): Path<(WikiOf, Uuid)>) -> Result<StatusCode> {
+    wikis.of(of, me.user_id).await?.forget(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn questions(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiQuestion>>> {
+    let mut questions = Vec::new();
+    for wiki in both(&wikis, &me).await? {
+        questions.extend(wiki.questions(Sight::All).await?);
+    }
+    Ok(Json(questions))
+}
+
+async fn settle_question(
+    State(wikis): State<Wikis>,
+    me: SignedIn,
+    Path((of, id)): Path<(WikiOf, Uuid)>,
+) -> Result<StatusCode> {
+    wikis.of(of, me.user_id).await?.settle_question(id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

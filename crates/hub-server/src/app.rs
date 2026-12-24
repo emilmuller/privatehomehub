@@ -28,9 +28,11 @@ use hub_posts::Posts;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
 use hub_sources::Sources;
+use hub_updates::Updates;
 use hub_vault::{SignedInDevice, Vault};
 use hub_weather::WeatherService;
 use hub_web::{ApiError, Area, Gate, add_nonce};
+use hub_wiki::Wikis;
 use tower_http::trace::TraceLayer;
 
 use crate::{
@@ -69,7 +71,9 @@ pub struct App {
     pub map: place::Map,
     pub atlas: Atlas,
     pub index: Index,
+    pub wikis: Wikis,
     pub weather: WeatherService,
+    pub updates: Updates,
     /// Only for a hub that can.
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
@@ -101,7 +105,7 @@ impl About {
 impl App {
     pub async fn hub_info(&self) -> Result<HubInfo, ApiError> {
         let hub = self.vault.hub().await?;
-        Ok(HubInfo { name: hub.name, version: env!("CARGO_PKG_VERSION").into(), claimed: hub.claimed })
+        Ok(HubInfo { name: hub.name, version: hub_release::VERSION.into(), claimed: hub.claimed })
     }
 
     pub async fn me(&self, device: &SignedInDevice) -> Result<Me, ApiError> {
@@ -132,6 +136,8 @@ pub fn router(app: App) -> Router {
         .merge(hub_weather::router())
         .merge(hub_atlas::router())
         .merge(start_by_itself::router())
+        .merge(hub_updates::router())
+        .merge(hub_updates::open_router())
         .merge(away::router())
         .merge(live::router())
         .merge(hub_papers::router())
@@ -142,6 +148,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_backup::router())
         .merge(hub_apps::router())
         .merge(hub_index::router())
+        .merge(hub_wiki::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()
         .nest(

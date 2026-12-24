@@ -9,15 +9,18 @@ mod control;
 mod databases;
 mod diary;
 mod hands;
+mod install;
 mod live;
 mod manage;
 mod nearby;
 mod place;
 mod program;
+mod programs;
 mod run;
 mod secrets;
 mod start_by_itself;
 mod throttle;
+mod trial;
 
 use std::{io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
@@ -51,18 +54,22 @@ use hub_protocol::{
 };
 use hub_screens::Screens;
 use hub_sources::Sources;
+use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
 use hub_weather::WeatherService;
 use hub_web::Gate;
+use hub_wiki::Wikis;
 use jiff::SignedDuration;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 pub use config::Config;
 pub use control::stop;
+pub use install::{Installed, install, stop_kept};
 pub use program::program;
-pub use run::run;
+pub use run::{End, run};
 pub use start_by_itself::StartByItself;
+pub use trial::Trouble;
 
 use app::{About, App};
 use away::Away;
@@ -106,8 +113,12 @@ pub struct Hub {
     post_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
+    updates: Updates,
+    update_work: JoinHandle<()>,
     plugins: Plugins,
     index_work: JoinHandle<()>,
+    wikis: Wikis,
+    wiki_work: JoinHandle<()>,
     homes: Homes,
     home_work: JoinHandle<()>,
     away: Away,
@@ -115,6 +126,7 @@ pub struct Hub {
     chat_ai_work: JoinHandle<()>,
     live: Live,
     databases: Databases,
+    inside: Arc<Inside>,
     /// Taken down when the hub stops.
     _sign: Option<Sign>,
 }
@@ -126,6 +138,8 @@ impl Hub {
     }
 
     pub async fn start(config: &Config) -> anyhow::Result<Self> {
+        #[cfg(unix)]
+        open_more_files();
         // Everything a hub is made of goes through this one. On the stack of whoever waits for it, that would be more
         // than the main thread of a program has room for on Windows.
         Box::pin(Self::put_together(config)).await
@@ -133,6 +147,7 @@ impl Hub {
 
     async fn put_together(config: &Config) -> anyhow::Result<Self> {
         let data = config.data()?;
+        let programs = programs::of_this_hub();
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
         let passwords = secrets.passwords(&identity)?;
@@ -213,6 +228,8 @@ impl Hub {
         // Only one, because somebody may be signing in to one of them.
         let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let index = Index::new(data.join("index"));
+        let wikis = Wikis::open(databases.wiki.clone(), &databases.accounts, index.clone(), live.clone()).await?;
+        hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
@@ -234,6 +251,7 @@ impl Hub {
             },
             plugins: plugins.clone(),
             index: index.clone(),
+            wikis: wikis.clone(),
             notices: notices.clone(),
         })?;
         files.set_diary(Arc::new(HomeDiary {
@@ -265,7 +283,7 @@ impl Hub {
         .await?;
         let accounts = databases.vault.owners().await?;
         let backups = Backups::open(
-            data,
+            data.clone(),
             files.clone(),
             vec![Box::new(messages.clone())],
             databases.snapshots(),
@@ -312,6 +330,20 @@ impl Hub {
         )
         .await?;
         index.add(Arc::new(posts.clone()));
+        let calls = messages.clone();
+        let updates = Updates::open(hub_updates::Setup {
+            source: config.updates_from()?,
+            programs: programs.clone().filter(|_| config.kept),
+            data: data.clone(),
+            left_out: programs::LEFT_OUT,
+            home: databases.home.clone(),
+            live: live.clone(),
+            is_busy: Box::new(move || {
+                let calls = calls.clone();
+                Box::pin(async move { calls.has_calls().await })
+            }),
+            room: |folder| hub_backup::free(folder).ok().flatten(),
+        })?;
         let days = Days::new(hub_day::Setup {
             home: databases.home.clone(),
             private_homes: databases.private_homes.clone(),
@@ -380,16 +412,30 @@ impl Hub {
             map: place::Map::new()?,
             atlas,
             index: index.clone(),
+            wikis: wikis.clone(),
             weather: weather.clone(),
+            updates: updates.clone(),
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             about,
         };
-        homes.opens(app::between_homes(app.clone()));
+        let between_homes = app::between_homes(app.clone());
         let outside = app::outside(app.clone()).into_make_service();
         let router = app::router(app);
-        agents.give_hands(Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() }));
+        let inside = Arc::new(Inside { router: router.clone(), vault: databases.vault.clone() });
+        // Up to here nobody has used this hub, and none of its own work has begun. So this is the last moment at which
+        // nothing would be lost if the version before had to come back.
+        match programs.filter(|programs| programs.is_on_trial(hub_release::VERSION, &data)) {
+            Some(programs) => {
+                trial::is_no_worse(&data, trial::troubles(&inside, &databases).await?)?;
+                programs::is_proven(&programs, &data)?;
+                tracing::info!("Version {} works", hub_release::VERSION);
+            }
+            None => programs::write_shape(&data)?,
+        }
+        homes.opens(between_homes);
+        agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
         let handle = Handle::new();
@@ -438,8 +484,12 @@ impl Hub {
             mail_work: tokio::spawn(mail.work()),
             post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
+            update_work: tokio::spawn(updates.clone().work()),
+            updates,
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.work(audiences, live.clone())),
+            wiki_work: tokio::spawn(wikis.clone().work()),
+            wikis,
             homes,
             plugins,
             away,
@@ -447,6 +497,7 @@ impl Hub {
             chat_ai,
             live,
             databases,
+            inside,
         })
     }
 
@@ -465,6 +516,12 @@ impl Hub {
     }
 
     /// Lets running requests finish, then closes the databases.
+    /// What does not work for the people who live here. A new version asks itself this before it lets anybody in, and
+    /// the old one before it goes.
+    pub async fn troubles(&self) -> anyhow::Result<Vec<Trouble>> {
+        trial::troubles(&self.inside, &self.databases).await
+    }
+
     pub async fn stop(self) -> anyhow::Result<()> {
         self.schedule.abort();
         self.calendar_work.abort();
@@ -487,13 +544,16 @@ impl Hub {
         self.post_work.abort();
         self.day_work.abort();
         self.source_work.abort();
+        self.update_work.abort();
         self.index_work.abort();
+        self.wiki_work.abort();
         self.home_work.abort();
         self.homes.stop().await;
         self.plugins.stop().await;
         self.away.stop().await;
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         let served = self.server.await?.and(self.outside.await?);
+        self.wikis.close().await;
         self.databases.close().await?;
         served.context("the web server stopped with an error")
     }
@@ -544,6 +604,23 @@ async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Ve
     let accounts = databases.vault.owners().await?.into_iter().map(|(user, _)| user);
     let own = accounts.chain(chat_ai.memories().await).map(Own);
     Ok(std::iter::once(Home).chain(own).collect())
+}
+
+/// Connections and the indexes of a family are more files at once than some systems let a program have open at first. They
+/// let it have more when it asks.
+#[cfg(unix)]
+fn open_more_files() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    const ENOUGH: u64 = 65_536;
+    let limit = getrlimit(Resource::Nofile);
+    let wanted = limit.maximum.map_or(ENOUGH, |most| most.min(ENOUGH));
+    if limit.current.is_some_and(|now| now < wanted) {
+        let more = Rlimit { current: Some(wanted), maximum: limit.maximum };
+        if let Err(error) = setrlimit(Resource::Nofile, more) {
+            tracing::warn!(%error, "the hub cannot have as many files open as it might need");
+        }
+    }
 }
 
 fn listen(wanted: SocketAddr) -> anyhow::Result<(std::net::TcpListener, SocketAddr)> {

@@ -20,11 +20,12 @@ use hub_client::{
         KeepsOrder, Location, ProblemCode, Space,
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Content,
-            ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, Instead,
-            NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, IdeaOutcome,
+            Initiative, Instead, NOT_NOW, NewConversation, NewMessage, PageGoBack, PageName, WaitsFor,
         },
         apps::{Access, Allowed},
-        calendar::{Audience, Calendar, CalendarContent},
+        calendar::{Audience, Calendar, CalendarContent, EventDetails},
+        notices::{Does, PressNotice},
         screens::{Act, Look, Part, Touch},
         search::{Find, Found},
     },
@@ -719,6 +720,18 @@ fn fits(question: &str, word: &str) -> Say {
     if numbers.is_empty() { say("none") } else { say(&format!("A: {}", numbers.join(", "))) }
 }
 
+/// Something that is on for a whole day.
+async fn whole_day(session: &Session, audience: Audience, title: &str) -> EventDetails {
+    let calendars = session.calendars().await.unwrap();
+    let takes_events = |calendar: &&Calendar| calendar.details.content == CalendarContent::Events;
+    let calendar = calendars.iter().filter(takes_events).find(|calendar| calendar.audience == audience).unwrap();
+    let event = json!({
+        "calendar": calendar.id, "title": title,
+        "when": { "type": "days", "first": "2027-05-03", "last": "2027-05-03" },
+    });
+    serde_json::from_value(event).unwrap()
+}
+
 async fn is_private(books: &mut sqlx::PgConnection, conversation: Uuid) -> bool {
     let private = sqlx::query_scalar("select private from conversations where id = $1").bind(conversation);
     private.fetch_one(books).await.unwrap()
@@ -726,6 +739,16 @@ async fn is_private(books: &mut sqlx::PgConnection, conversation: Uuid) -> bool 
 
 async fn noted(books: &mut sqlx::PgConnection) -> Vec<String> {
     sqlx::query_scalar("select text from happenings order by id").fetch_all(books).await.unwrap()
+}
+
+async fn until_noted(books: &mut sqlx::PgConnection, text: &str) {
+    for _ in 0..200 {
+        if noted(books).await.iter().any(|noted| noted.contains(text)) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nobody has noted {text}: {:?}", noted(books).await);
 }
 
 #[tokio::test]
@@ -750,20 +773,15 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     })
     .await;
     let day = async |session: &Session, audience: Audience, title: &str| {
-        let calendars = session.calendars().await.unwrap();
-        let takes_events = |calendar: &&Calendar| calendar.details.content == CalendarContent::Events;
-        let calendar = calendars.iter().filter(takes_events).find(|calendar| calendar.audience == audience).unwrap();
-        let event = json!({
-            "calendar": calendar.id, "title": title,
-            "when": { "type": "days", "first": "2027-05-03", "last": "2027-05-03" },
-        });
-        session.add_event(&serde_json::from_value(event).unwrap()).await.unwrap();
+        session.add_event(&whole_day(session, audience, title).await).await.unwrap();
     };
     let ai = emil.ai();
     let id = new_chat(&ai).await;
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
 
-    // Nobody waits for anything, so nothing is kept.
+    // Nobody waits for anything or wants the AI to act by itself, so nothing is kept.
+    ai.set_initiative(Initiative::Never).await.unwrap();
+    sqlx::raw_sql("delete from happenings").execute(&mut books).await.unwrap();
     day(&emil, Audience::Family, "Dentist").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(noted(&mut books).await, Vec::<String>::new());
@@ -812,6 +830,148 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
 }
 
 #[tokio::test]
+async fn it_suggests_something_that_nobody_asked_for() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let lead = "The garage has no more time for winter tires after Friday. Find out when they are free.";
+    let model = model(&emil, 100_000, move |seen| match seen.last() {
+        last if last.contains("Is there something to get ready for them?") => {
+            let (news, earlier) = last.split_once("## What you noticed before").unwrap();
+            let is_new = news.split("## What is on").next().unwrap().contains("Garage closes");
+            say(if is_new && !earlier.contains("wanted it") { lead } else { "nothing" })
+        }
+        last if last.contains("The garage has no more time") => call(
+            "suggest",
+            json!({ "title": "Winter tires on Friday at 10?", "text": "The garage has time then.", "button": "Remind me" }),
+        ),
+        last if last.contains("Remind me") => call("notify", json!({ "title": "Tires", "text": "I remind you." })),
+        _ => say("Done."),
+    })
+    .await;
+    let ai = emil.ai();
+    let (before, _) = (new_chat(&ai).await, new_chat(&anna.ai()).await);
+    let day = async |session: &Session, audience: Audience, title: &str| {
+        session.add_event(&whole_day(session, audience, title).await).await.unwrap();
+    };
+    day(&anna, Audience::OnlyMe, "Surprise for Emil").await;
+    day(&emil, Audience::Family, "Garage closes").await;
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    until_noted(&mut books, "Garage closes").await;
+
+    let open = async || {
+        for _ in 0..200 {
+            let ideas = ai.ideas().await.unwrap().ideas;
+            if ideas[0].suggestion.as_ref().is_some_and(|suggestion| suggestion.call.is_some()) {
+                return ideas[0].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("nothing was suggested: {:#?}", ai.ideas().await);
+    };
+    assert!(ai.look_around().await.unwrap().found);
+    let idea = open().await;
+    assert_eq!((idea.lead.as_str(), idea.outcome), (lead, None));
+    assert_eq!(idea.suggestion.unwrap().button, "Remind me");
+    let seen = |words: &str| {
+        let seen = model.seen.lock().unwrap();
+        seen.iter().filter(|seen| seen["messages"].to_string().contains(words)).cloned().collect::<Vec<_>>()
+    };
+    // Until somebody says yes, it can change nothing.
+    let offered = |request: &Value| -> Vec<String> {
+        request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap().into())
+            .collect()
+    };
+    let tools = offered(&seen("Nobody has asked for this")[0]);
+    let has = |name: &str| tools.iter().any(|tool| tool == name);
+    assert!(has("suggest") && has("agenda") && !has("change_data") && !has("send_message"), "{tools:?}");
+    assert!(seen("Surprise for Emil").is_empty() && anna.ai().ideas().await.unwrap().ideas.is_empty());
+
+    // It stands next to everything else the hub noticed, and one press is enough.
+    let notices = emil.notices().await.unwrap();
+    let notice = notices.iter().find(|notice| notice.kind == "assistant:suggestion").unwrap();
+    assert_eq!((notice.title.as_str(), notice.private), ("Winter tires on Friday at 10?", true));
+    let Does::Touch(with) = &notice.presses[0].does else { panic!("{notice:?}") };
+    emil.press_notice(&PressNotice { id: notice.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    until_idle(&ai, idea.conversation).await;
+    assert_eq!(ai.ideas().await.unwrap().ideas[0].outcome, Some(IdeaOutcome::Wanted));
+    assert_eq!(ai.notifications().await.unwrap()[0].title, "Tires");
+    let tools = offered(seen("They want it. You can do everything").first().unwrap());
+    assert!(tools.iter().any(|tool| tool == "change_data"), "{tools:?}");
+
+    // Everything is taken care of now.
+    assert!(!ai.look_around().await.unwrap().found);
+
+    // Whoever does not want one is not asked anything more.
+    sqlx::raw_sql("delete from ideas").execute(&mut books).await.unwrap();
+    day(&emil, Audience::Family, "Garage closes for good").await;
+    until_noted(&mut books, "for good").await;
+    assert!(ai.look_around().await.unwrap().found);
+    let idea = open().await;
+    let requests = model.seen.lock().unwrap().len();
+    ai.answer(idea.suggestion.unwrap().call.unwrap(), &Answer::Text { text: NOT_NOW.into() }).await.unwrap();
+    until_idle(&ai, idea.conversation).await;
+    assert_eq!(ai.ideas().await.unwrap().ideas[0].outcome, Some(IdeaOutcome::NotWanted));
+    assert_eq!(model.seen.lock().unwrap().len(), requests);
+
+    // With nobody who wants anything, nothing is written down.
+    ai.set_initiative(Initiative::Never).await.unwrap();
+    day(&emil, Audience::Family, "Garage opens").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!noted(&mut books).await.iter().any(|noted| noted.contains("Garage opens")));
+    assert!(ai.conversation(before).await.unwrap().entries.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 100_000, |seen| match seen.last() {
+        last if last.contains("every morning") => call(
+            "create_schedule",
+            json!({
+                "title": "Bins", "instructions": "Say which bin is due.", "time": { "cron": "0 7 * * *" }, "routine": true,
+            }),
+        ),
+        last if last.contains("is due") && seen.0["model"] == "little" => {
+            call("hand_over", json!({ "why": "Two plans say different things." }))
+        }
+        last if last.contains("You are the stronger model") => say("It is the paper bin."),
+        _ => say("Done."),
+    })
+    .await;
+    let mut settings = emil.ai().settings().await.unwrap();
+    let small = AiModel { name: "Little".into(), model: "little".into(), ..settings.models[0].clone() };
+    settings.models.push(small);
+    settings.small_model = Some("Little".into());
+    emil.ai().change_settings(&settings).await.unwrap();
+    let ai = emil.ai();
+    let id = new_chat(&ai).await;
+    ai.say(id, "Tell me every morning which bin is due").await.unwrap();
+    until_idle(&ai, id).await;
+    let schedule = ai.schedules().await.unwrap().remove(0);
+    assert_eq!((schedule.model.as_deref(), schedule.dollars), (Some("Little"), Some(0.)));
+
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    sqlx::raw_sql("update schedules set next_at = now()").execute(&mut books).await.unwrap();
+    let hub = hub.restart().await;
+    let details = until(&ai, schedule.conversation, "the bin", |details| !answers(details).is_empty()).await;
+    assert_eq!(answers(&details), ["It is the paper bin."]);
+    assert_eq!(details.conversation.model, None, "the better one does it from now on");
+    let by: Vec<_> = {
+        let seen = model.seen.lock().unwrap();
+        let worked = seen.iter().filter(|seen| seen["messages"].to_string().contains("Say which bin is due."));
+        worked.map(|seen| seen["model"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(by[by.len() - 2..], ["little", "fake"]);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
@@ -848,7 +1008,7 @@ async fn it_asks_somebody_else_and_goes_on_with_the_answer() {
     };
     let question = asked().await;
     assert_eq!(question.conversation.title, "From Emil Müller");
-    let Some(WaitsFor::Question { question: words, choices }) = &question.calls[0].waits_for else {
+    let Some(WaitsFor::Question { question: words, choices, .. }) = &question.calls[0].waits_for else {
         panic!("{question:?}")
     };
     assert!(words.starts_with("When are you home tonight?") && choices == &["At six", "Late"], "{words}, {choices:?}");

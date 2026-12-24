@@ -16,6 +16,40 @@ pub struct DelegateInput {
     task: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct HandOverInput {
+    /// What is too hard, in one sentence.
+    why: String,
+}
+
+/// Regular work begins with a small model, see [`CreateInput`](super::schedule::CreateInput).
+pub struct HandOver;
+
+impl Job for HandOver {
+    type Input = HandOverInput;
+    const NAME: &'static str = "hand_over";
+    const ABOUT: &'static str = "Gives this work to a stronger model, which goes on right here with everything you found, now \
+        and every other time. Use it as soon as you are not sure that you can do this well: when it takes judgement, when \
+        things contradict each other, when something keeps failing, or when a mistake would matter.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        format!("Asking a stronger model: {}", input.why)
+    }
+
+    async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
+        let account = &work.account;
+        sqlx::query("update conversations set model = null where id = $1")
+            .bind(work.talk.shown.id)
+            .execute(&account.books.pool)
+            .await?;
+        if let Some(talk) = account.books.talk(work.talk.shown.id).await? {
+            account.show(talk.shown);
+        }
+        Ok("You are the stronger model now. Go on from here, and look again at what does not seem right.".into())
+    }
+}
+
 pub struct Delegate;
 
 impl Job for Delegate {

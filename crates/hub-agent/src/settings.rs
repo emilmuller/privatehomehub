@@ -13,6 +13,9 @@ use reqwest::Url;
 
 use crate::standins::Candidate;
 
+/// Room for everything the AI starts out with, its tools and some work, in tokens.
+const MUCH: u32 = 60_000;
+
 /// Enough for a lively day of schedules with small jobs, and too little for an expensive surprise.
 const DAILY_TOKENS: u64 = 2_000_000;
 
@@ -146,11 +149,26 @@ impl Settings {
 
     /// Who puts the notes in order: whoever does small jobs, if they can read that much at once.
     pub fn tidying_line(&self, about: Option<&str>) -> Vec<Candidate> {
-        let small = self.small_line(about).into_iter().filter(|(model, _)| model.context_window >= 60_000);
+        let small = self.small_line(about).into_iter().filter(|(model, _)| model.context_window >= MUCH);
         match with_effort(Effort::Medium, small.collect()) {
             line if line.is_empty() => self.line(about),
             line => line,
         }
+    }
+
+    /// The name of the model that does regular work which needs nobody better. None if that is the one that does everything.
+    pub fn routine(&self, about: Option<&str>) -> Option<String> {
+        let first = |line: Vec<Candidate>| line.into_iter().next().map(|(_, choice)| choice.name);
+        let mut small = self.small_line(about);
+        small.retain(|(model, _)| model.context_window >= MUCH);
+        first(small).filter(|small| Some(small) != first(self.line(about)).as_ref())
+    }
+
+    /// Whether this is a small model that has a stronger one behind it.
+    pub fn is_for_routine(&self, name: Option<&str>) -> bool {
+        let settings = self.get();
+        let first = settings.models.first().map(|model| &*model.name);
+        name.is_some() && settings.small_model.as_deref() == name && first != name
     }
 
     /// Who searches the web for the others: the small one if it can, because there is a lot to read.

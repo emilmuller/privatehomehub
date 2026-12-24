@@ -1,15 +1,37 @@
-//! Puts the icon and version in the Windows programs, and gives them a stack as large as on other systems.
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+};
 
 fn main() {
-    println!("cargo:rerun-if-changed=windows");
-    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
-        embed_resource::compile("windows/server.rc", embed_resource::NONE)
-            .manifest_optional()
-            .expect("the icon is valid");
+    hub_stamp::stamp("homehub-server", "Private Home Hub, server", "../hub-desktop/windows/app.ico");
+
+    // Every feature changes its tables with files in a folder called `migrations`. A new one is a new dependency.
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    let crates = Path::new(&env::var_os("CARGO_MANIFEST_DIR").expect("cargo says where the crate is")).join("..");
+    let mut files = BTreeMap::new();
+    for feature in fs::read_dir(crates).expect("the crates are there").flatten() {
+        let migrations = feature.path().join("migrations");
+        if migrations.is_dir() {
+            println!("cargo:rerun-if-changed={}", migrations.display());
+            read(&migrations, Path::new(&feature.file_name()), &mut files);
+        }
     }
-    // As much room for the main thread as on other systems. Windows gives a program 1 MB unless it asks for more, and
-    // a development build can need that while it starts.
-    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
-        println!("cargo:rustc-link-arg-bins=/STACK:{}", 8 * 1024 * 1024);
+    let mut hasher = DefaultHasher::new();
+    files.hash(&mut hasher);
+    println!("cargo:rustc-env=HUB_SHAPE_OF_DATA={:016x}", hasher.finish());
+}
+
+/// Reads all files in a folder and in those inside of it, under names that are the same on every computer.
+fn read(folder: &Path, name: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for entry in fs::read_dir(folder).expect("the folder is there").flatten() {
+        let (path, name) = (entry.path(), name.join(entry.file_name()));
+        if path.is_dir() {
+            read(&path, &name, files);
+        } else {
+            files.insert(name, fs::read(path).expect("it can be read"));
+        }
     }
 }

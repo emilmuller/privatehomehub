@@ -104,6 +104,11 @@ async fn pass_on(device: Between, hub: Flow) {
 }
 
 impl Messages {
+    /// Whether anybody is in a call that needs this hub.
+    pub async fn has_calls(&self) -> bool {
+        !self.0.calls.going().await.is_empty()
+    }
+
     /// Lets this device into the call of a chat, and begins one if there is none. `away` is there for a device that is
     /// not at home.
     pub async fn join_call(

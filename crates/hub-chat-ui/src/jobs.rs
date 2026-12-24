@@ -1,7 +1,7 @@
 //! What the AI does by itself for whoever is signed in: when it works, and a way to pause it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, EventEmitter, Pixels, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, Pixels, SharedString, Window, div, px};
 use hub_app::{
     Account, Loaded, failure, online,
     words::{ago, capital},
@@ -14,11 +14,12 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Style, StyledText, T
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
-use crate::{bubble::WIDTH, page::Assistant};
+use crate::{bubble::WIDTH, ideas::Noticed, page::Assistant};
 
 pub const NAME: &str = "What I do for you";
 
 pub struct Jobs {
+    noticed: Entity<Noticed>,
     schedules: Loaded<Vec<Schedule>>,
     /// The one that shows its details.
     opened: Option<Uuid>,
@@ -32,7 +33,9 @@ impl EventEmitter<ShowTopic> for Jobs {}
 
 impl Jobs {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let mut this = Self { schedules: Loaded::Loading, opened: None, trouble: None };
+        let noticed = cx.new(Noticed::new);
+        cx.subscribe(&noticed, |_, _, ShowTopic(topic), cx| cx.emit(ShowTopic(*topic))).detach();
+        let mut this = Self { noticed, schedules: Loaded::Loading, opened: None, trouble: None };
         this.load(cx);
         let listening = Assistant::listening(cx);
         cx.subscribe(&listening, |this, _, event, cx| {
@@ -178,12 +181,7 @@ impl Jobs {
                                 .on_click(cx.listener(move |this, _, _, cx| this.remove_schedule(id, cx))),
                         )
                         .child(div().flex_1())
-                        .children(schedule.last_at.map(|at| {
-                            div()
-                                .text_caption(&style)
-                                .text_color(c.text_tertiary)
-                                .child(format!("Last worked on it {}", ago(at)))
-                        })),
+                        .child(div().text_caption(&style).text_color(c.text_tertiary).child(worked(schedule))),
                 )
         };
         div()
@@ -207,8 +205,18 @@ impl Jobs {
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let words = "I do these by myself, also when you are away and your computer is off. When I find something, I \
+        let words = "I look at what is new and what is coming up, and get ready what helps. Nothing changes before you \
+                     say yes.";
+        let asked = "I do these by myself, also when you are away and your computer is off. When I find something, I \
                      write to you here. Ask me in the chat for a new one, or to change one.";
+        let section = |title: &'static str, words: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(div().text_subtitle(&style).child(title))
+                .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
+        };
         div().id("jobs").size_full().overflow_y_scroll().child(
             div().flex().justify_center().px(px(24.)).pt(px(16.)).pb(px(48.)).child(
                 div()
@@ -217,7 +225,9 @@ impl Render for Jobs {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .child(div().text_body(&style).text_color(style.colors.text_secondary).child(words))
+                    .child(section("Without being asked", words))
+                    .child(self.noticed.clone())
+                    .child(section("What you asked for", asked).pt(px(16.)))
                     .children(self.trouble())
                     .child(self.all(cx)),
             ),
@@ -280,6 +290,16 @@ fn when(schedule: &Schedule, now: Timestamp) -> String {
         (_, next) => next,
     };
     [watches, Some(looks), next].into_iter().flatten().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+/// Who works on it, since when, and what that costs, such as `Last worked on it an hour ago · Haiku · $0.12 in 30 days`.
+fn worked(schedule: &Schedule) -> String {
+    let last = schedule.last_at.map(|at| format!("Last worked on it {}", ago(at)));
+    let cost = schedule.dollars.filter(|dollars| *dollars > 0.).map(|dollars| match dollars {
+        ..0.01 => "less than a cent in 30 days".into(),
+        _ => format!("${dollars:.2} in 30 days"),
+    });
+    [last, schedule.model.clone(), cost].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 fn soon(at: Timestamp, now: Timestamp, zone: &TimeZone) -> String {

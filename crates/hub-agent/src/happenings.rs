@@ -6,7 +6,8 @@
 //!
 //! What the AI waits for is written down in words, as a schedule with [`Watch::Happens`] or [`Watch::Answer`]. A small
 //! model compares the two, and only if something fits, the conversation goes on. As long as nobody waits for anything,
-//! nothing is written down and no model is asked.
+//! no model is asked. What happened is also what the AI thinks about when it looks for something to do by itself, see
+//! [`crate::initiative`].
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -155,17 +156,20 @@ fn in_words(change: &Change, audience: Audience) -> Happening {
 
 /// Writes it down, so that nothing is lost when the hub is switched off right now.
 async fn note(account: &Account, what: &[Happening]) -> sqlx::Result<()> {
-    // Only for somebody who waits.
+    // Only for a conversation that waits, or for what the AI does by itself, see [`crate::initiative`].
     let column = |text: fn(&Happening) -> String| what.iter().map(text).collect::<Vec<_>>();
     let done = sqlx::query(
         "insert into happenings (kind, text, chat, private)
          select * from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[])
-         where exists (select from schedules where enabled and watches::jsonb ?| array['happens', 'answer'])",
+         where exists (select from schedules where enabled and watches::jsonb ?| array['happens', 'answer'])
+             or (select initiative <> 'never' from settings) and not $5",
     )
     .bind(column(|one| one.kind.replace('\0', "")))
     .bind(column(|one| one.text.replace('\0', "")))
     .bind(what.iter().map(|one| one.chat).collect::<Vec<_>>())
     .bind(what.iter().map(|one| one.private).collect::<Vec<_>>())
+    // The AI only does something without being asked for people.
+    .bind(matches!(account.works_for, WorksFor::Chat(_)))
     .execute(&account.books.pool)
     .await?;
     if done.rows_affected() > 0 {
@@ -248,10 +252,14 @@ async fn compare(account: &Account) -> anyhow::Result<bool> {
         tell(account, waiting.id, &text, private).await?;
     }
     sqlx::query("update happenings set compared = true where id <= $1").bind(last).execute(pool).await?;
-    sqlx::query("delete from happenings where compared and at < now() - make_interval(days => $1)")
-        .bind(DAYS_KEPT)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "delete from happenings where compared and (at < now() - make_interval(days => $1)
+             or id <= (select id from happenings order by id desc offset $2 limit 1))",
+    )
+    .bind(DAYS_KEPT)
+    .bind(MOST)
+    .execute(pool)
+    .await?;
     Ok(true)
 }
 

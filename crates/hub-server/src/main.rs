@@ -1,15 +1,18 @@
-use std::path::PathBuf;
+//! The hub, and what there is to do with it from a terminal.
+
+use std::{io::Write, path::PathBuf, process::ExitCode};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use hub_protocol::{Folder, PlaceConfig};
-use hub_server::{Config, Maintenance, StartByItself};
+use hub_protocol::{Folder, PlaceConfig, setup::Said};
+use hub_server::{Config, End, Installed, Maintenance, StartByItself};
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
 /// The server of your Private Home Hub.
 #[derive(Parser)]
-#[command(name = "homehub-server", version)]
+#[command(name = "homehub-server", version = hub_release::VERSION)]
 struct Arguments {
     #[command(flatten)]
     config: Config,
@@ -21,6 +24,15 @@ struct Arguments {
 enum Command {
     /// Run the hub. This is what happens without a command.
     Run,
+    /// Put the hub onto this computer to stay. It starts by itself from then on, and gets new versions.
+    Install {
+        /// Do not start the hub when the computer starts.
+        #[arg(long)]
+        no_automatic_start: bool,
+        /// Say how it goes in a way that the app understands, which does this for people.
+        #[arg(long, hide = true)]
+        for_app: bool,
+    },
     /// Stop the hub that is running, and wait until it has.
     Stop,
     /// Start the hub without a window whenever you sign in to this computer, or no longer.
@@ -56,19 +68,39 @@ enum RestorePointAction {
     Restore { id: Uuid },
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<ExitCode> {
     hub_server::program(start)
 }
 
-async fn start() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
-        .with_target(false)
-        .with_writer(std::io::stderr)
-        .init();
+async fn start() -> anyhow::Result<ExitCode> {
     let Arguments { config, command } = Arguments::parse();
+    let log = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::try_from_env("HOMEHUB_LOG").unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")))
+        .with_target(false);
+    if config.kept {
+        log.with_ansi(false).with_writer(log_files(&config)?).init();
+        // There is nobody to see it otherwise.
+        std::panic::set_hook(Box::new(|panic| tracing::error!("{panic}")));
+    } else {
+        log.with_writer(std::io::stderr).init();
+    }
     match command {
-        None | Some(Command::Run) => run(&config).await,
+        None | Some(Command::Run) => {
+            let end = run(&config).await;
+            if config.kept
+                && let Err(error) = &end
+            {
+                tracing::error!("The hub stopped: {error:#}");
+            }
+            return Ok(match end? {
+                End::Stopped => ExitCode::SUCCESS,
+                End::Update => ExitCode::from(hub_keeper::UPDATE as u8),
+            });
+        }
+        Some(Command::Install { no_automatic_start, for_app: false }) => install(&config, !no_automatic_start).await,
+        Some(Command::Install { no_automatic_start, for_app: true }) => {
+            install_for_app(&config, !no_automatic_start).await
+        }
         Some(Command::Stop) => stop(&config).await,
         Some(Command::StartByItself { on }) => start_by_itself(&config, on),
         // Not next to an existing hub like the other commands: there is none yet.
@@ -79,10 +111,21 @@ async fn start() -> anyhow::Result<()> {
             maintenance.close().await?;
             result
         }
-    }
+    }?;
+    Ok(ExitCode::SUCCESS)
 }
 
-async fn run(config: &Config) -> anyhow::Result<()> {
+/// One file for each day, in `logs` in the data folder.
+fn log_files(config: &Config) -> anyhow::Result<RollingFileAppender> {
+    Ok(RollingFileAppender::builder()
+        .rotation(Rotation::DAILY)
+        .filename_prefix("hub")
+        .filename_suffix("log")
+        .max_log_files(14)
+        .build(config.data()?.join("logs"))?)
+}
+
+async fn run(config: &Config) -> anyhow::Result<End> {
     hub_server::run(config, |hub| {
         if let Some(link) = &hub.setup_link {
             println!(
@@ -94,8 +137,37 @@ async fn run(config: &Config) -> anyhow::Result<()> {
     .await
 }
 
+async fn install(config: &Config, by_itself: bool) -> anyhow::Result<()> {
+    let installed = hub_server::install(config, by_itself, |words| println!("{words} …")).await?;
+    let name = gethostname::gethostname().to_string_lossy().into_owned();
+    match installed {
+        Installed::New { setup_link } => println!(
+            "\nYour hub is running on {name}.\n\n\
+             It has no owner yet. Open Private Home Hub on your computer and paste this link into it. Whoever does that \
+             first owns the hub, so keep it to yourself:\n\n{setup_link}\n"
+        ),
+        Installed::Known => println!("\nYour hub is running on {name}, with everything that was in it."),
+    }
+    Ok(())
+}
+
+async fn install_for_app(config: &Config, by_itself: bool) -> anyhow::Result<()> {
+    let say = |said: Said| {
+        // The app may have gone away. The hub is put in place anyway.
+        let _ = writeln!(std::io::stdout(), "{}", serde_json::to_string(&said).expect("words always fit into JSON"));
+    };
+    let installed = hub_server::install(config, by_itself, |words| say(Said::Doing(words.into()))).await;
+    say(match installed {
+        Ok(Installed::New { setup_link }) => Said::New { setup_link },
+        Ok(Installed::Known) => Said::Known,
+        Err(error) => Said::Failed(format!("{error:#}")),
+    });
+    Ok(())
+}
+
 async fn stop(config: &Config) -> anyhow::Result<()> {
-    let stopped = hub_server::stop(&config.data()?).await?;
+    let programs = std::env::current_exe()?.parent().context("this program is in no folder")?.to_owned();
+    let stopped = hub_server::stop_kept(&programs, &config.data()?).await?;
     println!("{}", if stopped { "The hub has stopped." } else { "The hub was not running." });
     Ok(())
 }
@@ -130,7 +202,11 @@ async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<Path
 
 async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Run | Command::Stop | Command::StartByItself { .. } | Command::BringBack { .. } => {
+        Command::Run
+        | Command::Install { .. }
+        | Command::Stop
+        | Command::StartByItself { .. }
+        | Command::BringBack { .. } => {
             unreachable!("handled above")
         }
         Command::Recover { username } => {

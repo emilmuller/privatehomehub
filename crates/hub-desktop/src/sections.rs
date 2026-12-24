@@ -36,6 +36,7 @@ pub static SECTIONS: &[Section] = &[
     hub_apps_ui::CONNECTED_APPS,
     hub_files_ui::BACKUPS,
     pages::RESTORE_POINTS,
+    pages::UPDATES,
 ];
 
 /// The key of the settings. Which one is open stands behind a colon.

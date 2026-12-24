@@ -30,10 +30,13 @@ mod posts;
 mod problem;
 pub mod screens;
 pub mod search;
+pub mod setup;
 pub mod sources;
 mod storage;
 mod talk;
+pub mod updates;
 pub mod weather;
+pub mod wiki;
 
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;

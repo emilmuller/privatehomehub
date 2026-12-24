@@ -232,6 +232,74 @@ pub enum ConversationKind {
     Helper,
     /// The AI puts in order what it learned.
     Tidying,
+    /// The AI looks into something that it noticed by itself, see [`Idea`].
+    Idea,
+}
+
+/// How much the AI does for somebody that they have not asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Initiative {
+    Never,
+    /// It suggests one thing a day at most, and nothing on most days.
+    #[default]
+    NowAndThen,
+    /// Whenever there is something, up to a few times a day.
+    Often,
+}
+
+/// What the AI noticed by itself, and what came of it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ideas {
+    pub initiative: Initiative,
+    /// Whether it looks for something right now.
+    pub is_looking: bool,
+    /// The newest first.
+    pub ideas: Vec<Idea>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Idea {
+    pub id: Uuid,
+    /// Where it looked into it.
+    pub conversation: Uuid,
+    /// What it noticed.
+    pub lead: String,
+    /// None while it still looks into it, and when it was not worth anybody's time.
+    pub suggestion: Option<Suggestion>,
+    /// None as long as it is open.
+    pub outcome: Option<IdeaOutcome>,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    pub title: String,
+    pub text: String,
+    /// What it does when somebody says yes, such as `Order them`.
+    pub button: String,
+    /// The question to answer with that text, or with [`NOT_NOW`]. None once it is answered.
+    pub call: Option<Uuid>,
+}
+
+/// The answer to a [`Suggestion`] that nobody wants.
+pub const NOT_NOW: &str = "Not now";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdeaOutcome {
+    /// It was not worth a suggestion.
+    Nothing,
+    Wanted,
+    NotWanted,
+    NoAnswer,
+}
+
+/// What came of asking the AI to look around now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookedAround {
+    /// Whether it found something that it looks into.
+    pub found: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,7 +581,13 @@ pub enum WaitsFor {
         can_always: bool,
     },
     /// The AI has a question. Any text is an answer, the choices are only suggestions.
-    Question { question: String, choices: Vec<String> },
+    Question {
+        question: String,
+        /// What somebody has to know to answer it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        details: String,
+        choices: Vec<String>,
+    },
     /// The app on that computer has to do it.
     Computer { device_id: Uuid },
 }
@@ -574,6 +648,12 @@ pub struct Schedule {
     pub next_at: Option<Timestamp>,
     pub last_at: Option<Timestamp>,
     pub problem: Option<String>,
+    /// The name of the model that does it, when that is not the one that does everything else.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// What it has cost in the last 30 days. None when that is part of a conversation about other things.
+    #[serde(default)]
+    pub dollars: Option<f64>,
 }
 
 impl Schedule {
@@ -801,6 +881,7 @@ pub enum AiEvent {
         model: Option<String>,
     },
     SchedulesChanged,
+    IdeasChanged,
     MemoriesChanged,
     PagesChanged,
     /// Only sent to the computer that should do it.

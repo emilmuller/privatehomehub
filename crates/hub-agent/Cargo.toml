@@ -30,6 +30,7 @@ hub-protocol.workspace = true
 hub-safe.workspace = true
 hub-screens.workspace = true
 hub-web.workspace = true
+hub-wiki.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 regex-lite.workspace = true

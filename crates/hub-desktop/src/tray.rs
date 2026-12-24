@@ -75,7 +75,7 @@ mod windows {
         ])?;
         let icon = TrayIconBuilder::new()
             .with_tooltip(NAME)
-            // The same as the program itself has, see `app.rc`.
+            // The same as the program itself has, see `build.rs`.
             .with_icon(tray_icon::Icon::from_resource(1, None)?)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)

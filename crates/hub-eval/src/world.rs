@@ -92,6 +92,8 @@ impl World {
             no_photo_search: true,
             no_photo_reading: false,
             allow_local_web: true,
+            updates_from: None,
+            kept: false,
             weather_service: None,
             sign_in_service: None,
             mail_service: None,
@@ -371,6 +373,13 @@ impl World {
 
     pub fn judging(&self) -> f64 {
         crate::dollars(&self.judge_price, self.judged)
+    }
+
+    /// What the hub paid for every request it made, also for small jobs and for searches. None if it does not know the
+    /// prices.
+    pub async fn spent(&self) -> Option<f64> {
+        let spending = self.emil.ai().spending().await.ok()?;
+        Some(spending.dollars).filter(|dollars| *dollars > 0.0)
     }
 
     /// All conversations as text, and what they cost.
