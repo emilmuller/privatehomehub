@@ -232,7 +232,7 @@ fn something_new_for_a_child_asks_who_goes() {
         .with(WORK, "Quarterly review", 1, "13:00-16:00", &[])
         .notices();
     assert_eq!(for_her[0].text, "Dentist tomorrow at 14:15. You have Quarterly review.");
-    assert_eq!(for_her[0].presses.iter().map(|press| press.label.as_str()).collect::<Vec<_>>(), ["Ask Bob"]);
+    assert_eq!(for_her[0].presses.iter().map(|press| press.label.as_str()).collect::<Vec<_>>(), ["Ask Bob", "I'll go"]);
     // What is on every week has found its way.
     known.last("Dentist with Leo").it.original = Some(TODAY.at(14, 15, 0, 0));
     assert!(known.notices().is_empty());

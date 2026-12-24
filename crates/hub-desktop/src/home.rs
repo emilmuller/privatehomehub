@@ -2,8 +2,8 @@ use gpui_kit::prelude::*;
 use std::time::Duration;
 
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    Pixels, SharedString, Task, Window, canvas, div, px,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, Pixels, SharedString, Task, Window, canvas, div, px,
 };
 use hub_app::{
     Account, Badges, Create, HomeLocation, Loaded, Sign, Thing, all_doing, go_to, go_to_and, go_to_screen, on_doing,
@@ -43,7 +43,9 @@ const CLOSE: Pixels = px(20.);
 /// Narrower than this, everything stands in one column, for a window at the edge of the screen.
 const NARROW: Pixels = px(620.);
 /// The least that something to open is wide.
-const LEAST: Pixels = px(68.);
+const LEAST: Pixels = px(63.);
+/// The same for a part of what there is to know, with the gap beside it.
+const PART: Pixels = px(320.);
 
 /// Longer than the sheet takes to go up or down.
 const GLIDES: Duration = Duration::from_millis(260);
@@ -54,7 +56,8 @@ pub struct Home {
     backdrop: Entity<Backdrop>,
     photo: Entity<PhotoOfTheDay>,
     at_hand: Entity<AtHand>,
-    glances: Vec<AnyView>,
+    /// What the sections have to show, and whether it can wait for a wider window.
+    glances: Vec<(AnyView, bool)>,
     screens: Entity<Screens>,
     /// That others see where this person is right now, which should never be a surprise.
     sharing: Entity<SharingPill>,
@@ -82,7 +85,7 @@ impl Home {
         let glances = places(cx)
             .into_iter()
             .copied()
-            .filter_map(|section| section.glance.map(|glance| glance(window, cx)))
+            .filter_map(|section| Some((section.glance?(window, cx), section.glance_can_wait)))
             .collect();
         on_doing(cx);
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
@@ -506,8 +509,20 @@ impl Render for Home {
         let edge = if is_narrow { CLOSE } else { EDGE };
         let bar = Toolbar::new("").bare().right(div().flex().children(doing(cx)));
         let bar = on_photo(bar.right(self.sharing.clone()).right(self.profile(cx)));
-        let glances = self.glances.iter().cloned().map(IntoElement::into_any_element);
-        let parts: Vec<_> = glances.chain(self.at_home(cx)).collect();
+        let at_home = self.at_home(cx);
+        // Side by side there is only room for so many. Below each other they are all there.
+        let fit = ((whole.width - edge * 2.) / PART) as usize;
+        let count = self.glances.len() + usize::from(at_home.is_some());
+        let mut too_many = if is_narrow { 0 } else { count.saturating_sub(fit) };
+        let mut glances: Vec<AnyElement> = Vec::new();
+        for (glance, can_wait) in self.glances.iter().rev() {
+            if *can_wait && too_many > 0 {
+                too_many -= 1;
+            } else {
+                glances.push(glance.clone().into_any_element());
+            }
+        }
+        let parts: Vec<_> = glances.into_iter().rev().chain(at_home).collect();
         // In a low window the photo and what there is to open come first.
         let has_room = whole.height > px(560.) || is_narrow;
         let parts = has_room.then(|| {

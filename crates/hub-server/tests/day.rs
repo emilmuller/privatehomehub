@@ -109,8 +109,10 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
     let all = serde_json::to_string(&hers).unwrap();
     assert!(!all.contains("Surprise"), "nobody hears of somebody else's private plans: {all}");
 
-    // Anna takes him with one press, and Emil has nothing left to worry about.
-    let done = anna.press_notice(&touch(open, "I will")).await.unwrap();
+    // Anna cannot either, so she can ask Emil. She takes him herself with one press, and Emil has nothing left to worry
+    // about.
+    assert_eq!(open.presses[0].label, "Ask Emil");
+    let done = anna.press_notice(&touch(open, "I'll go")).await.unwrap();
     assert!(find(&day(&emil).await, "nobody-free").is_none());
     let event = emil.event(dentist.id).await.unwrap();
     assert_eq!(event.details.people.len(), 2);

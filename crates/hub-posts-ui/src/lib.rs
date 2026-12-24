@@ -27,7 +27,7 @@ const TOPICS: &[&str] = &[CHANGED, TALK, HOMES];
 
 pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| feed::Feed::of(window, cx).into())
     .size(820., 900.)
-    .glance(|_, cx| cx.new(glance::Glance::new).into())
+    .glance_in_room(|_, cx| cx.new(glance::Glance::new).into())
     .starts(|cx| {
         news::News::of(cx);
         // What was not sent yet when the app locked goes on.

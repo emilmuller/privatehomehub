@@ -129,7 +129,7 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
                     // Whoever cannot go asks the one who can. Until then nobody else knows.
                     Some(other) if !can(known.me()) => {
                         made.weight = Weight::Matters;
-                        vec![ask(known, other, child, plan, &what, "I can't then.")]
+                        vec![ask(known, other, child, plan, &what, "I can't then."), join]
                     }
                     _ => vec![Press { label: "I will".into(), ..join }],
                 };
