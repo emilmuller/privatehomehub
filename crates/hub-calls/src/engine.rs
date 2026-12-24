@@ -62,6 +62,8 @@ pub enum Input {
     Film(bool),
     ShareScreen(Option<String>),
     Use(Devices),
+    /// The person wants to see themselves, or does not any more, or looks different now.
+    Preview,
     Close,
     // From the chats
     Heard(From, Signal),
@@ -210,6 +212,8 @@ pub struct Engine {
     /// When a guest asked to join, as long as that is still heard.
     knocked: Option<Instant>,
     going: Option<Going>,
+    /// The camera while the person only looks at themselves.
+    preview: Option<Sending>,
     playing: Playing,
     no_speakers: bool,
     next_tell: Instant,
@@ -231,6 +235,7 @@ impl Engine {
             loud: Vec::new(),
             knocked: None,
             going: None,
+            preview: None,
             playing,
             no_speakers: false,
             next_tell,
@@ -316,6 +321,15 @@ impl Engine {
                     going.note(&[Trouble::NoMicrophone, Trouble::MicrophoneNotAllowed], trouble);
                     self.show(now);
                 }
+            }
+            Input::Preview => {
+                // Worth another try, because something about it has changed.
+                if self.views.preview_trouble.send_replace(None).is_some() {
+                    self.preview = None;
+                }
+            }
+            Input::NoPictures(call, _, trouble) if call.is_nil() => {
+                self.views.preview_trouble.send_replace(self.preview.is_some().then_some(trouble));
             }
             Input::Connected(pair) => self.follow_devices(&pair),
             Input::Close => {}
@@ -761,6 +775,10 @@ impl Engine {
                 going.camera = None;
             }
         }
+        if before.camera != now.camera {
+            self.preview = None;
+            self.views.preview_trouble.send_replace(None);
+        }
         self.start_pictures();
         self.look_at_devices();
     }
@@ -784,22 +802,38 @@ impl Engine {
         }
     }
 
+    fn pretend_camera(&self) -> Source {
+        Source::Pretend(self.setup.pretend_view.clone())
+    }
+
     /// Turns on what the person wants the other side to see.
     fn start_pictures(&mut self) {
+        // One camera is enough for a call and for the person themselves.
+        let films = self.going.as_ref().is_some_and(|going| going.wants_camera);
+        if films || !self.views.previews() {
+            self.preview = None;
+        } else if self.preview.is_none() {
+            let real = Source::Camera(self.setup.devices.camera.clone());
+            let source = if self.setup.pretend { self.pretend_camera() } else { real };
+            let (none, now) = (Uuid::nil(), Instant::now());
+            self.preview = Some(Sending::start(none, Kind::Camera, source, now, &self.inputs, &self.views));
+        }
+        let pretend_camera = self.pretend_camera();
         let Some(going) = &mut self.going else { return };
         // Before somebody has answered, the camera is on for the person themselves, and nothing leaves this device.
         let (call, joined) = (going.token, going.talk.joined());
         let start = |kind, source| Sending::start(call, kind, source, joined, &self.inputs, &self.views);
-        let source = |real| if self.setup.pretend { Source::Pretend } else { real };
+        let source = |real, made_up| if self.setup.pretend { made_up } else { real };
         if going.camera.is_none() && going.wants_camera {
             going.note(&[Trouble::NoCamera, Trouble::CameraNotAllowed], None);
-            going.camera = Some(start(Kind::Camera, source(Source::Camera(self.setup.devices.camera.clone()))));
+            let camera = source(Source::Camera(self.setup.devices.camera.clone()), pretend_camera);
+            going.camera = Some(start(Kind::Camera, camera));
         }
         if going.screen.is_none()
             && let Some(screen) = going.wants_screen.clone()
         {
             going.note(&[Trouble::NoScreen], None);
-            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen))));
+            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen), Source::Pretend(None))));
         }
         let plays = going.screen.is_some() && !self.setup.devices.mute_screen;
         if plays != going.showing.sound {

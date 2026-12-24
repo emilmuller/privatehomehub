@@ -4,8 +4,8 @@ use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, ElementId, Entity, SharedString, Subscription, Task,
-    WeakEntity, Window, div, px,
+    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, ElementId, SharedString, Subscription, Task, WeakEntity,
+    Window, div, px,
 };
 use hub_app::{failure, online, words::until};
 use hub_call_in::{Waiting, link_of};
@@ -19,7 +19,7 @@ use hub_ui::{ActiveStyle, Avatar, Button, Icon, Style, StyledText, smooth};
 use uuid::Uuid;
 
 use crate::{
-    Calls, Now, going,
+    Calls, going,
     quiet::is_quiet,
     ringing::{in_corner, open_in_corner},
 };
@@ -192,13 +192,9 @@ impl Render for AtDoor {
     }
 }
 
-fn now(cx: &App) -> Option<Entity<Calls>> {
-    cx.try_global::<Now>()?.0.upgrade()
-}
-
 /// Begins a meeting in a chat, or joins the call that goes on there. Nobody's device rings.
 pub fn meet(chat: Uuid, video: bool, cx: &mut App) {
-    let Some(calls) = now(cx) else { return };
+    let Some(calls) = Calls::here(cx) else { return };
     let video = going(chat, cx).map_or(video, |going| going.video && video);
     calls.read(cx).caller.meet(chat, video);
 }
@@ -210,12 +206,12 @@ fn title_for_guests(chat: &ChatView) -> String {
 
 /// Whether this person is in the chat of a meeting.
 pub fn can_join(chat: Uuid, cx: &App) -> bool {
-    now(cx).is_some_and(|calls| calls.read(cx).chat(chat).is_some_and(|chat| !chat.gone))
+    Calls::here(cx).is_some_and(|calls| calls.read(cx).chat(chat).is_some_and(|chat| !chat.gone))
 }
 
 /// Starts a chat for a meeting that somebody plans. `people` are who it is for, or everybody at home if there are none.
 pub fn plan_meeting(title: &str, emoji: &str, people: Option<&[Uuid]>, cx: &App) -> Option<Uuid> {
-    let calls = now(cx)?;
+    let calls = Calls::here(cx)?;
     let client = &calls.read(cx).client;
     let others = who_comes(client, people);
     let chat = client.start(ChatKind::Group, title, emoji, &others, false);
@@ -224,7 +220,7 @@ pub fn plan_meeting(title: &str, emoji: &str, people: Option<&[Uuid]>, cx: &App)
 
 /// The event of a meeting has another name, or more people come. Nobody is removed, because they may have the link.
 pub fn change_meeting(chat: Uuid, before: &str, title: &str, people: Option<&[Uuid]>, cx: &App) {
-    let Some(calls) = now(cx) else { return };
+    let Some(calls) = Calls::here(cx) else { return };
     let calls = calls.read(cx);
     let Some(view) = calls.chat(chat).filter(|chat| !chat.gone) else { return };
     let mut wishes = Vec::new();
@@ -266,7 +262,7 @@ fn who_comes(client: &Client, people: Option<&[Uuid]>) -> Vec<Address> {
 /// Copies the meeting link of a chat, and creates it before that if there is none. One that is `planned` works during
 /// the events of the meeting, and any other for a day.
 pub fn copy_link(chat: Uuid, planned: bool, cx: &mut App) -> Task<Result<(), SharedString>> {
-    let calls = now(cx).map(|calls| (calls.read(cx).phone.guests.clone(), calls.read(cx).chat(chat)));
+    let calls = Calls::here(cx).map(|calls| (calls.read(cx).phone.guests.clone(), calls.read(cx).chat(chat)));
     let Some((guests, Some(view))) = calls else {
         return Task::ready(Err("Couldn't create the link. Try again in a moment.".into()));
     };
@@ -286,7 +282,9 @@ pub fn copy_link(chat: Uuid, planned: bool, cx: &mut App) -> Task<Result<(), Sha
 
 /// Turns the meeting link of a chat off. Guests who are in the call stay.
 pub fn turn_off_link(chat: Uuid, cx: &mut App) -> Task<Result<(), SharedString>> {
-    let Some(guests) = now(cx).map(|calls| calls.read(cx).phone.guests.clone()) else { return Task::ready(Ok(())) };
+    let Some(guests) = Calls::here(cx).map(|calls| calls.read(cx).phone.guests.clone()) else {
+        return Task::ready(Ok(()));
+    };
     let done = online(cx, async move { guests.turn_off(chat).await });
     cx.spawn(async move |cx| {
         let done = done.await;
@@ -322,7 +320,7 @@ impl MeetingLink {
 
     /// For a meeting in the calendar. `None` for people who are not in its chat.
     pub fn planned(chat: Uuid, cx: &App) -> Option<Self> {
-        let chat = now(cx)?.read(cx).chat(chat).filter(|chat| !chat.gone)?;
+        let chat = Calls::here(cx)?.read(cx).chat(chat).filter(|chat| !chat.gone)?;
         Some(Self { planned: true, ..Self::new(&chat) })
     }
 }

@@ -1,11 +1,14 @@
 name: Release
 
 # Builds a version for every system when somebody pushes a tag such as v0.2.0. All of it goes into a draft that only
-# the owner of this repository sees. No hub accepts it before scripts/release.ps1 has signed it, with a key that GitHub
-# never gets.
+# the owner of this repository sees. No hub accepts it before it is signed, see scripts/release.ps1, with a key that
+# GitHub never gets.
+#
+# Started by hand, it builds and tests the same things and keeps nothing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -17,8 +20,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test how versions are installed and replaced
+        run: cargo test --locked -p hub-keeper -p hub-release -p hub-publish -p hub-updates
+      - name: Test what a new version checks before anybody uses it
+        run: cargo test --locked -p hub-server --lib --test updates
+
   draft:
-    runs-on: ubuntu-latest
+    needs: test
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
     steps:
       - name: Make a draft
         env:
@@ -29,7 +43,9 @@ jobs:
               --title "Private Home Hub ${GITHUB_REF_NAME#v}" --notes "Not signed yet."
 
   build:
-    needs: draft
+    needs: [test, draft]
+    # There is no draft when somebody started this by hand.
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,7 +68,10 @@ jobs:
           # A Windows that nobody installed anything on does not have the libraries of the compiler.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          export HOMEHUB_VERSION="${GITHUB_REF_NAME#v}"
+          case "$GITHUB_REF_TYPE" in
+            tag) export HOMEHUB_VERSION="${GITHUB_REF_NAME#v}" ;;
+            *) export HOMEHUB_VERSION=0.0.0-test ;;
+          esac
           programs="--bin homehub-server --bin homehub-background"
           case "$TARGET" in *windows*) programs="$programs --bin homehub" ;; esac
           cargo build --release --locked $programs
@@ -65,6 +84,23 @@ jobs:
           studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
           libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
           cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
+
+      # On a computer that never had one, the way people do it.
+      - name: Install, start and stop a hub
+        env:
+          HOMEHUB_PROGRAMS: ${{ runner.temp }}/hub/programs
+          HOMEHUB_DATA: ${{ runner.temp }}/hub/data
+          HOMEHUB_UNLISTED: "true"
+          HOMEHUB_HOMES_ONLY_HERE: "true"
+        run: |
+          # Not shown, because it has the link that makes somebody the owner.
+          if ! target/release/homehub-server install --no-automatic-start > "$RUNNER_TEMP/output" 2>&1; then
+            grep -v homehub: "$RUNNER_TEMP/output"
+            cat "$HOMEHUB_DATA"/logs/*
+            exit 1
+          fi
+          cat "$HOMEHUB_DATA"/logs/*
+          "$HOMEHUB_PROGRAMS/homehub-server" stop
 
       - name: Pack
         env:
@@ -81,12 +117,37 @@ jobs:
               gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz"
               ;;
           esac
+          ls -l out
+
+      - name: Install, open and uninstall the app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          HOMEHUB_PROGRAMS: ${{ runner.temp }}\app\programs
+          HOMEHUB_APP_DATA: ${{ runner.temp }}\app\data
+        run: |
+          $app = "$env:HOMEHUB_PROGRAMS\homehub.exe"
+          Start-Process out\PrivateHomeHubSetup.exe
+          $window = $null
+          foreach ($second in 1..60) {
+              Start-Sleep 1
+              $window = Get-Process homehub -ErrorAction Ignore | Where-Object { $_.Path -eq $app -and $_.MainWindowHandle }
+              if ($window) { break }
+          }
+          Get-ChildItem $env:HOMEHUB_PROGRAMS | Format-Table Name, Length
+          if (-not $window) { throw 'The app did not open' }
+          Write-Host "The window was there after $second s"
+          Start-Process $app '--quit' -Wait
+          Start-Process $app '--uninstall', '--quiet' -Wait
+          if (Test-Path $app) { throw 'The app is still installed' }
 
       - uses: actions/attest-build-provenance@v4
+        if: github.ref_type == 'tag'
         with:
           subject-path: out/*
 
       - name: Put it into the draft
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" out/* --clobber

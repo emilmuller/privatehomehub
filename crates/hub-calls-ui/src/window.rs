@@ -19,6 +19,7 @@ use hub_ui::{
 use crate::{
     Calls, Other,
     devices::{Connected, Part, system_settings, trouble_in_words},
+    effects::open_effects,
     grid::{beside_screen, grid},
     guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
     picture::{Fit, Moving},
@@ -560,6 +561,8 @@ impl CallWindow {
         let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
         );
+        let effects = round("effects", Icon::Named("effects"), "Backgrounds and effects", glass, width)
+            .on_click(|_, window, cx| open_effects(window, cx));
         let invite = round("invite", Icon::PersonAdd, "Invite with a link", glass, width)
             .when(self.is_copying, |this| this.opacity(0.6))
             .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.invite(event.position(), window, cx)));
@@ -581,7 +584,7 @@ impl CallWindow {
                 .border_color(hsla(0., 0., 1., 0.1))
                 .child(mic)
                 .child(camera)
-                .when(!self.is_small, |this| this.child(share).child(invite).child(devices))
+                .when(!self.is_small, |this| this.child(effects).child(share).child(invite).child(devices))
                 .child(hang_up),
         )
     }

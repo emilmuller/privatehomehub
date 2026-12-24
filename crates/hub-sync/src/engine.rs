@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::{
     books::{Books, BooksError},
     disk::{Disk, Entry, Facts, Version, join, name, parent},
-    place::{Node, Print, Spot, Tag, split},
+    place::{Node, Print, Spot, Tag, is_clutter, split},
     plan::{Local, Meanwhile, Placed, Step, Who, Work, plan},
 };
 
@@ -169,6 +169,8 @@ pub struct Engine<R, D> {
     put_back: Vec<Problem>,
     deletes: Option<Gone>,
     may_delete: bool,
+    /// Something seemed to be deleted but was only moved meanwhile, so everything is looked at once more.
+    looks_again: bool,
     /// How much was deleted for everybody lately, and when the last of it was.
     deleted: Option<(u64, Instant)>,
     waiting: usize,
@@ -193,6 +195,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             put_back: Vec::new(),
             deletes: None,
             may_delete: false,
+            looks_again: false,
             deleted: None,
             waiting: 0,
             who,
@@ -307,6 +310,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             self.finish(done)?;
             self.look()?;
         }
+        self.look_at_twins()?;
 
         let plan = self.plan();
         let mut goes_on = !plan.forgotten.is_empty();
@@ -324,7 +328,19 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             self.deleted = self.deleted.filter(|(_, last)| last.elapsed() < AT_ONCE);
         }
         let lately = self.deleted.map_or(0, |(count, _)| count);
-        self.deletes = (deleted > 0 && lately + deleted > MANY && !self.may_delete).then_some(gone);
+        let is_too_much = deleted > 0 && lately + deleted > MANY && !self.may_delete;
+        // Nobody should be asked about something that is only being moved.
+        if is_too_much && self.deletes.is_none() && !self.looks_again {
+            let mut trash =
+                plan.steps.iter().filter_map(|step| if let Step::Trash { id, .. } = step { Some(*id) } else { None });
+            if trash.any(|id| self.is_still_here(id).unwrap_or(true)) {
+                self.looks_again = true;
+                self.disk_has_news(None);
+                return Ok(true);
+            }
+        }
+        self.looks_again = false;
+        self.deletes = is_too_much.then_some(gone);
         if self.may_delete && deleted == 0 && !goes_on && plan.steps.is_empty() {
             self.may_delete = false;
             self.deleted = None;
@@ -476,6 +492,53 @@ impl<R: Remote, D: Disk> Engine<R, D> {
         Ok(())
     }
 
+    /// What somebody moved while the folders were read may be in two of them. Then one was read too early.
+    fn look_at_twins(&mut self) -> Result<(), Halt> {
+        let mut seen: HashMap<u64, &String> = HashMap::new();
+        let mut twins = HashSet::new();
+        for (folder, entries) in &self.local.0 {
+            for entry in entries {
+                if let Some(other) = seen.insert(entry.key, folder) {
+                    twins.extend([other.clone(), folder.clone()]);
+                }
+            }
+        }
+        self.stale.extend(twins);
+        self.look()
+    }
+
+    /// Whether this, or anything that goes with it, is in the folder although nobody saw it there.
+    fn is_still_here(&self, id: Uuid) -> io::Result<bool> {
+        let mut inside: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+        if self.books.items.get(&id).is_some_and(|item| item.kind == FileKind::Folder) {
+            for item in self.books.items.values() {
+                if let Some(parent) = item.parent {
+                    inside.entry(parent).or_default().push(item.id);
+                }
+            }
+        }
+        let mut next = vec![id];
+        while let Some(id) = next.pop() {
+            next.extend(inside.remove(&id).into_iter().flatten());
+            if self.is_unseen(Node::Item(id))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn is_unseen(&self, node: Node) -> io::Result<bool> {
+        let Some(placed) = self.books.placed.get(&node).filter(|placed| placed.key != 0) else { return Ok(false) };
+        // Where only programs put things, nobody looks, and what lost its tag is something else now.
+        Ok(self.disk.find(placed.key)?.is_some_and(|path| !path.split('/').any(is_clutter))
+            && self.find(|entry| entry.key == placed.key).is_none())
+    }
+
+    fn look_again(&mut self) -> Error {
+        self.disk_has_news(None);
+        io::Error::other("somebody is moving it").into()
+    }
+
     fn drop_folder(&mut self, folder: &str) {
         let below = format!("{folder}/");
         self.local.0.retain(|path, _| path != folder && !path.starts_with(&below));
@@ -483,7 +546,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
 
     fn facts(&self, id: Uuid) -> Option<(Tag, Facts)> {
         let item = self.books.items.get(&id)?;
-        let modified = SystemTime::try_from(item.taken_at).unwrap_or(SystemTime::UNIX_EPOCH);
+        let modified = SystemTime::try_from(item.edited_at.unwrap_or(item.taken_at)).unwrap_or(SystemTime::UNIX_EPOCH);
         Some((Tag { node: Node::Item(id), content: Print::of(item) }, Facts { size: item.size, modified }))
     }
 
@@ -493,8 +556,16 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 self.stale.insert(parent(&at).into());
                 self.disk.make_folder(&at, &Tag { node, content: None })?;
             }
-            Step::PutTag { at, tag, .. } => {
+            Step::PutTag { at, tag, key } => {
                 self.stale.insert(parent(&at).into());
+                // Something new may be where it was, but only takes its place if it is gone.
+                if self.is_unseen(tag.node)? {
+                    return Err(self.look_again());
+                }
+                if let Some(mut placed) = self.books.placed.get(&tag.node).cloned() {
+                    placed.key = key;
+                    self.books.note(vec![(tag.node, placed)], &[]).map_err(io::Error::other)?;
+                }
                 self.disk.put_tag(&at, &tag, None)?;
             }
             Step::TakeTag { node, at } => {
@@ -519,7 +590,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 // If somebody else moves it before we hear about it, that was later, and is what counts.
                 self.note_spot(Node::Item(id), spot)?;
             }
-            Step::AddFolder { at, to, spot, .. } => {
+            Step::AddFolder { at, key, to, spot } => {
                 self.ask = true;
                 self.stale.insert(parent(&at).into());
                 let new = NewFolder {
@@ -531,7 +602,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 let folder = self.remote.add_folder(new).await?;
                 let node = Node::Item(folder.id);
                 self.disk.put_tag(&at, &Tag { node, content: None }, None)?;
-                let placed = Placed { spot, revision: 0, content: None };
+                let placed = Placed { spot, key, revision: 0, content: None };
                 self.books.note(vec![(node, placed)], &[]).map_err(io::Error::other)?;
             }
             Step::Renew { id, at } => {
@@ -555,6 +626,9 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 self.disk.remove_folder(&at)?;
             }
             Step::Trash { id, seen } => {
+                if self.is_still_here(id)? {
+                    return Err(self.look_again());
+                }
                 self.ask = true;
                 self.remote.trash(id, seen).await?;
                 let lately = self.deleted.map_or(0, |(count, _)| count);
@@ -589,7 +663,6 @@ impl<R: Remote, D: Disk> Engine<R, D> {
 
     /// Something did not work. It is tried again later, and everything else goes on.
     fn trouble(&mut self, who: Who, name: String, error: Error) -> Result<(), Halt> {
-        self.waiting = 0;
         let why = match error {
             Error::Refused(problem) => {
                 // The next round knows more, and does something else if it should.
@@ -774,7 +847,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 let spot = self.books.placed.get(&node).map(|placed| placed.spot.clone()).or(spot);
                 if let Some(spot) = spot {
                     let revision = self.books.items.get(&id).map_or(0, |item| item.revision);
-                    let placed = Placed { spot, revision, content: Some(content) };
+                    let placed = Placed { spot, key: version.key, revision, content: Some(content) };
                     self.books.note(vec![(node, placed)], &[]).map_err(io::Error::other)?;
                 }
             }

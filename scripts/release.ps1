@@ -10,6 +10,8 @@ Signs a version that GitHub has built, and publishes it if you say so.
 3. Run it again with -Publish. From then on, every hub gets the version by itself.
 
 Needs the command line program of GitHub, https://cli.github.com, signed in as somebody who may write to the repository.
+On a computer without it, `homehub-release sign` needs only the small unsigned.json that `homehub-release describe` has
+written somewhere else, and gives back release.json.
 
 .PARAMETER Version
 Such as 0.2.0.
@@ -52,8 +54,9 @@ try {
         Invoke-Program 'gh' @('attestation', 'verify', $file.FullName, '--repo', $repository, '--source-ref',
             "refs/tags/$tag", '--signer-workflow', "$repository/.github/workflows/release.yml")
     }
-    Invoke-Program 'cargo' @('run', '--release', '--bin', 'homehub-release', '--', 'sign', $folder, '--version',
-        $Version, '--key', $Key)
+    $tool = @('run', '--release', '--bin', 'homehub-release', '--')
+    Invoke-Program 'cargo' ($tool + @('describe', $folder, '--version', $Version))
+    Invoke-Program 'cargo' ($tool + @('sign', $folder, '--key', $Key))
     Copy-Item 'scripts\install.sh' $folder
     Invoke-Program 'gh' @('release', 'upload', $tag, (Join-Path $folder 'release.json'),
         (Join-Path $folder 'install.sh'), '--repo', $repository, '--clobber')
