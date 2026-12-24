@@ -4,6 +4,60 @@
 @group(0) @binding(3) var block: texture_3d<f32>;
 @group(0) @binding(4) var around: sampler;
 
+// The dark plains of the moon, from the west to the east: where their middle is to the right and up, how wide they are,
+// and how dark.
+const SEAS = array(
+    vec4f(-0.810, 0.259, 0.360, 0.80), // Oceanus Procellarum
+    vec4f(-0.646, 0.616, 0.200, 0.70),
+    vec4f(-0.575, -0.407, 0.125, 0.95), // Mare Humorum
+    vec4f(-0.512, 0.105, 0.170, 0.70), // Mare Insularum
+    vec4f(-0.433, -0.156, 0.160, 0.80), // Mare Cognitum
+    vec4f(-0.259, -0.342, 0.190, 0.80), // Mare Nubium
+    vec4f(-0.242, 0.559, 0.310, 1.00), // Mare Imbrium
+    vec4f(-0.204, 0.839, 0.100, 0.60), // Mare Frigoris
+    vec4f(0.018, 0.848, 0.100, 0.60),
+    vec4f(0.242, 0.819, 0.090, 0.50),
+    vec4f(0.068, 0.225, 0.090, 0.70), // Mare Vaporum
+    vec4f(0.275, 0.454, 0.190, 1.00), // Mare Serenitatis
+    vec4f(0.509, 0.156, 0.240, 1.00), // Mare Tranquillitatis
+    vec4f(0.554, -0.259, 0.100, 0.85), // Mare Nectaris
+    vec4f(0.773, -0.105, 0.180, 0.80), // Mare Fecunditatis
+    vec4f(0.820, 0.292, 0.140, 1.00), // Mare Crisium
+);
+// Young craters with bright dust around them: where they are, how far the dust reaches, and how bright it is.
+const CRATERS = array(
+    vec4f(-0.140, -0.682, 0.34, 0.55), // Tycho
+    vec4f(-0.337, 0.174, 0.13, 0.50), // Copernicus
+    vec4f(-0.610, 0.139, 0.08, 0.45), // Kepler
+    vec4f(-0.668, 0.407, 0.06, 0.60), // Aristarchus
+);
+
+fn on_ball(at: vec2f) -> vec3f {
+    return vec3f(at, sqrt(max(1.0 - dot(at, at), 0.0)));
+}
+
+// How bright the ground of the moon is, from 0 to 1. `n` is a place on it, with its north upwards.
+fn moon_ground(n: vec3f) -> f32 {
+    let rough = textureSampleLevel(block, around, n * 0.31 + 0.5, 0.0).b - 0.5;
+    let fine = textureSampleLevel(block, around, n * 0.93 + 0.2, 0.0).b - 0.5;
+    var dark = 0.0;
+    for (var i = 0; i < 16; i++) {
+        let sea = SEAS[i];
+        let away = length(n - on_ball(sea.xy)) + rough * 0.16 + fine * 0.07;
+        dark = max(dark, sea.w * (1.0 - smoothstep(sea.z * 0.72, sea.z * 1.18, away)));
+    }
+    var ground = mix(0.90, 0.40, dark) + fine * 0.22 + rough * 0.12;
+    for (var i = 0; i < 4; i++) {
+        let crater = CRATERS[i];
+        let way = n - on_ball(crater.xy);
+        let away = length(way);
+        let ray = textureSampleLevel(block, around, vec3f(normalize(way.xy + 1e-4) * 0.42 + 0.5, f32(i) * 0.21), 0.0).b;
+        let dust = exp(-away / crater.z * 2.2) * mix(0.25, 1.0, smoothstep(0.42, 0.62, ray)) + exp(-away * away * 900.0);
+        ground += dust * crater.w * 0.6;
+    }
+    return saturate(ground);
+}
+
 fn from_middle(at: vec2f, middle: vec2f) -> vec2f {
     return vec2f((at.x - middle.x) * aspect(), middle.y - at.y);
 }
@@ -34,13 +88,13 @@ fn behind(in: Corner) -> @location(0) vec4f {
     let on_moon = from_middle(in.at, view.moon.xy) / 0.030;
     let r = length(on_moon);
     if r < 1.08 && in.at.y < view.horizon {
-        let n = vec3f(on_moon, sqrt(max(1.0 - r * r, 0.0)));
+        let n = on_ball(on_moon);
         // Lit from the side at first, and from the front when it is full.
         let phase = acos(clamp(1.0 - 2.0 * view.moon.z, -1.0, 1.0));
         let from_ = vec3f(cos(view.moon.w) * sin(phase), sin(view.moon.w) * sin(phase), -cos(phase));
         let lit = smoothstep(-0.03, 0.16, dot(n, from_));
-        let seas = textureSampleLevel(block, around, vec3f(on_moon * 0.17 + 0.23, 0.62), 0.0).b;
-        let ground = mix(0.62, 1.0, smoothstep(0.40, 0.62, seas));
+        let leans = vec2f(sin(view.sun.w), cos(view.sun.w));
+        let ground = moon_ground(vec3f(dot(n.xy, vec2f(leans.y, -leans.x)), dot(n.xy, leans), n.z));
         let whole = (1.0 - closed()) * (1.0 - smoothstep(1.0 - 0.0016 * 600.0 / view.size.y / 0.03, 1.0, r));
         let bright = mix(0.45, 1.5, view.night);
         // By day the dark part is as blue as the sky. By night the earth lights it a little.

@@ -5,7 +5,7 @@ use std::{rc::Rc, time::Duration};
 use futures::future::join_all;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, MouseButton, ScrollStrategy, SharedString, Stateful,
+    Anchor, AnyElement, App, Context, Div, Entity, Focusable, MouseButton, ScrollStrategy, SharedString, Stateful,
     StyleRefinement, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
@@ -129,8 +129,9 @@ impl WeatherPage {
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
         let finder = cx.new(|cx| PlaceSearch::new("Search for a city", "Search for a city", None, window, cx).bare());
-        cx.subscribe(&finder, |this, _, PlacePicked(place), cx| {
+        cx.subscribe_in(&finder, window, |this, _, PlacePicked(place), window, cx| {
             if let Some(place) = place {
+                this.take_keys(window, cx);
                 this.visit(place.clone(), cx);
             }
         })
@@ -150,6 +151,10 @@ impl WeatherPage {
             scroll: UniformListScrollHandle::new(),
             _clock: every_minute(cx),
         }
+    }
+
+    pub fn take_keys(&self, window: &mut Window, cx: &mut App) {
+        self.stage.read(cx).focus_handle(cx).focus(window, cx);
     }
 
     fn visit(&mut self, place: Location, cx: &mut Context<Self>) {
@@ -338,7 +343,10 @@ impl WeatherPage {
             }
         };
         let place = spot.place.clone();
-        let item = item.on_click(cx.listener(move |this, _, _, cx| this.go(place.clone(), cx)));
+        let item = item.on_click(cx.listener(move |this, _, window, cx| {
+            this.take_keys(window, cx);
+            this.go(place.clone(), cx);
+        }));
         let (options, on_pick) = Self::deeds(spot, cx);
         if options.is_empty() {
             return item;
@@ -422,13 +430,18 @@ impl WeatherPage {
         let mut bar = Toolbar::new(spot.name.clone()).detail(detail).inner();
         if spot.forecast.is_some() {
             let this = cx.entity().downgrade();
-            bar =
-                bar.right(Segmented::new("weather-view", &["Sky", "Table"], self.as_table.into(), move |at, _, cx| {
+            bar = bar.right(Segmented::new(
+                "weather-view",
+                &["Sky", "Table"],
+                self.as_table.into(),
+                move |at, window, cx| {
                     let _ = this.update(cx, |this, cx| {
+                        this.take_keys(window, cx);
                         this.as_table = at == 1;
                         cx.notify();
                     });
-                }));
+                },
+            ));
         }
         if !spot.calendars.is_empty() {
             let button = Button::new("in-calendar", "In the calendar").kind(Kind::Subtle).icon(Icon::Calendar).folds();
@@ -516,8 +529,9 @@ impl WeatherPage {
     fn table(&self, forecast: &Forecast, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let zone = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::system());
         let this = cx.entity().downgrade();
-        let pick = move |hour, _: &mut Window, cx: &mut App| {
+        let pick = move |hour, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
+                this.take_keys(window, cx);
                 this.as_table = false;
                 this.stage.update(cx, |stage, cx| stage.go_to(hour, cx));
                 cx.notify();
