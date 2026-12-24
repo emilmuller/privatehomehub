@@ -69,7 +69,7 @@ pub use install::{Installed, install, stop_kept};
 pub use program::program;
 pub use run::{End, run};
 pub use start_by_itself::StartByItself;
-pub use trial::Trouble;
+pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
 use away::Away;

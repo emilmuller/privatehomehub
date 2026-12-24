@@ -7,7 +7,7 @@ use hub_pretend_mail::PretendMail;
 
 use crate::{
     family::{Family, sign_in},
-    files, house, mail, posts, pretend_ai,
+    files, house, keepsakes, mail, posts, pretend_ai,
 };
 
 // These say that a home has it, also when somebody has removed it since.
@@ -15,10 +15,11 @@ const HOUSE: &str = "has-a-house";
 const POSTS: &str = "has-posts";
 const STORY: &str = "has-a-story";
 const MAIL: &str = "has-mail";
+const KEEPSAKES: &str = "has-keepsakes";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL].into_iter().try_for_each(|name| Ok(fs::write(data.join(name), "")?))
+    [HOUSE, POSTS, STORY, MAIL, KEEPSAKES].into_iter().try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
 
 /// Whether a home lacks it. From now on it counts as there, because half of it twice would be worse than half of it.
@@ -33,8 +34,8 @@ fn lacks(data: &Path, name: &str) -> anyhow::Result<bool> {
 
 pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {
     let (house, posts, story) = (lacks(data, HOUSE)?, lacks(data, POSTS)?, lacks(data, STORY)?);
-    let mail = !data.join(MAIL).exists();
-    if house || posts || story || mail {
+    let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
+    if house || posts || story || mail || keepsakes {
         let family = Family::come_home(hub).await?;
         if house {
             house::build(&family.bob).await?;
@@ -49,6 +50,9 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         // is back, or with a new family.
         if mail && pretend_ai::is_used(&family.bob).await? && lacks(data, MAIL)? {
             mail::fill(&family, post).await?;
+        }
+        if keepsakes {
+            keepsakes::keep(&family, &data.join("papers")).await?;
         }
         family.leave().await?;
     }

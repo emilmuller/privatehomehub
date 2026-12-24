@@ -13,7 +13,9 @@ mod files;
 mod friends;
 mod house;
 mod ideas;
+mod keepsakes;
 mod letters;
+mod look;
 mod mail;
 mod newer;
 mod packing;
@@ -25,7 +27,11 @@ mod real_ai;
 mod story;
 mod workshop;
 
-use std::{fs, net::SocketAddr, path::Path};
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 use clap::Parser;
@@ -50,6 +56,9 @@ struct Arguments {
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
+    /// Write down what everybody sees in the home that is running, or say what is different from what was written down.
+    #[arg(long, value_name = "FILE")]
+    look: Option<PathBuf>,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -68,7 +77,7 @@ async fn start() -> anyhow::Result<()> {
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
-    let Arguments { mut config, fresh, pretend_weather, friends, ai } = Arguments::parse();
+    let Arguments { mut config, fresh, pretend_weather, friends, look, ai } = Arguments::parse();
     if config.data.is_none() {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
@@ -76,6 +85,9 @@ async fn start() -> anyhow::Result<()> {
     // A real hub can run next to this one. And with such a password, nobody else on the network should be able to try.
     if config.listen.port() == DEFAULT_PORT {
         config.listen = SocketAddr::from(([127, 0, 0, 1], TEST_HOME_PORT));
+    }
+    if let Some(file) = look {
+        return write_down(config.listen, friends, &file).await;
     }
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
@@ -119,6 +131,23 @@ async fn start() -> anyhow::Result<()> {
     hub.stop().await
 }
 
+async fn write_down(hub: SocketAddr, friends: bool, file: &Path) -> anyhow::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let mut seen = look::look(hub, &["bob", "alice", "emma", "rose"], folder.path()).await?;
+    if friends {
+        seen.extend(look::look(friends::address(hub), &["kari", "nils"], folder.path()).await?);
+    }
+    if file.exists() {
+        let differences = look::differences(&serde_json::from_slice(&fs::read(file)?)?, &seen);
+        differences.iter().for_each(|difference| println!("{difference}"));
+        println!("{} things compared, {} differences", seen.len(), differences.len());
+    } else {
+        fs::write(file, serde_json::to_vec_pretty(&seen)?)?;
+        println!("{} things written down", seen.len());
+    }
+    Ok(())
+}
+
 /// What there is to see. Every feature adds its own.
 async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {
     newer::has_everything(data)?;
@@ -146,6 +175,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
+    keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post).await?;
     pretend_ai::move_in(&family.bob).await
 }

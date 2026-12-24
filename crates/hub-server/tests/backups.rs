@@ -4,7 +4,7 @@ mod common;
 
 use std::{path::Path, time::Duration};
 
-use common::{TestHub, family, refusal};
+use common::{TestHub, family, finished, refusal};
 use hub_client::{
     Session,
     messenger::{ChatKind, View},
@@ -15,17 +15,6 @@ use hub_client::{
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
-
-async fn finished(owner: &Session) -> BackupOverview {
-    for _ in 0..300 {
-        let overview = owner.backups().await.unwrap();
-        if !overview.running {
-            return overview;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the backup does not finish");
-}
 
 fn blobs(folder: &Path) -> Vec<std::path::PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
