@@ -15,7 +15,8 @@ use jiff::{
 use uuid::Uuid;
 
 use crate::{
-    details::which,
+    details::{Details, which},
+    open::find_first,
     page::{Known, undoable},
     special,
     tint::Tint,
@@ -40,6 +41,7 @@ pub fn empty(calendar: Uuid, when: When) -> EventDetails {
         reminders,
         people: vec![],
         about: vec![],
+        meeting: None,
     }
 }
 
@@ -95,6 +97,7 @@ pub struct Editor {
     search: Entity<InputState>,
     typed: Entity<InputState>,
     typed_repeat: Option<(Repeat, String)>,
+    has_meeting: bool,
     step: Step,
     asked: u64,
     saving: bool,
@@ -220,6 +223,7 @@ impl Editor {
         let mut editor = Self {
             known,
             existing,
+            has_meeting: details.meeting.is_some(),
             details,
             title,
             icon,
@@ -418,14 +422,43 @@ impl Editor {
         self.save_for(Scope::All, window, cx);
     }
 
+    /// Whom a meeting about the event is for: the people in it, or the whole family if it does not say.
+    fn who_meets(&self) -> Option<Vec<Uuid>> {
+        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.details.calendar);
+        let is_for_all = calendar.is_some_and(|calendar| calendar.audience == Audience::Family);
+        let people: Vec<Uuid> = self.details.people.iter().map(|participant| participant.person).collect();
+        (!is_for_all || !people.is_empty()).then_some(people)
+    }
+
+    /// Makes the chat of the meeting fit the event. Returns whether there is one for everything that should have one.
+    fn arrange_meeting(&mut self, title: &str, cx: &App) -> bool {
+        let (before, people) = (self.details.title.clone(), self.who_meets());
+        match self.details.meeting {
+            _ if !self.has_meeting => self.details.meeting = None,
+            Some(chat) => hub_calls_ui::change_meeting(chat, &before, title, people.as_deref(), cx),
+            None => {
+                let icon = self.icon.read(cx).icon().unwrap_or_else(|| "🎥".into());
+                self.details.meeting = hub_calls_ui::plan_meeting(title, &icon, people.as_deref(), cx);
+            }
+        }
+        self.details.meeting.is_some() == self.has_meeting
+    }
+
     fn save_for(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving {
             return;
         }
-        self.saving = true;
         self.trouble = None;
+        let title = self.title.read(cx).value().trim().to_owned();
+        let is_new_meeting = self.has_meeting && self.details.meeting.is_none();
+        if !self.arrange_meeting(&title, cx) {
+            self.trouble = Some("Couldn't add the video meeting. Try again in a moment.".into());
+            cx.notify();
+            return;
+        }
+        self.saving = true;
         let mut details = self.details.clone();
-        details.title = self.title.read(cx).value().trim().to_owned();
+        details.title = title;
         details.icon = self.icon.read(cx).icon();
         details.location = self.location.read(cx).value().trim().to_owned();
         details.notes = self.notes.read(cx).value().to_string();
@@ -435,22 +468,31 @@ impl Editor {
         let changed = self.existing.is_some();
         let existing = self.existing.as_ref().map(|(event, original)| (event.id, event.version, *original));
         let session = Account::session(cx);
+        let day = details.when.start().date();
         let call = online(cx, async move {
-            match existing {
+            let saved = match existing {
                 Some((id, version, original)) => {
-                    session.change_event(id, &EditEvent { version, scope, original, undo: Some(undo), details }).await
+                    session.change_event(id, &EditEvent { version, scope, original, undo: Some(undo), details }).await?
                 }
-                None => session.add_event(&details).await,
-            }
+                None => session.add_event(&details).await?,
+            };
+            // Whoever adds a meeting wants to send somebody its link, which is in the details of the event.
+            Ok::<_, hub_client::Error>(match is_new_meeting {
+                true => find_first(&session, saved.id, day, 1).await.ok().flatten(),
+                false => None,
+            })
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match answer {
-                    Ok(_) => {
+                    Ok(with_meeting) => {
                         if changed {
                             undoable(undo, cx);
+                        }
+                        if let Some(occurrence) = with_meeting {
+                            Details::open(occurrence, true, this.known.clone(), window, cx);
                         }
                         close_dialog(window, cx);
                     }
@@ -600,6 +642,22 @@ impl Editor {
         who("People", &self.known.people, &picked, pick, cx)
     }
 
+    fn meeting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let change = cx.listener(|this, on: &bool, _, cx| {
+            this.has_meeting = *on;
+            cx.notify();
+        });
+        let words = self.has_meeting.then(|| {
+            let words = "People without an account can join from a browser with the meeting link.";
+            div().pt(px(4.)).text_caption(&style).text_color(style.colors.text_secondary).child(words)
+        });
+        let choice = switch("meeting", "Video meeting", self.has_meeting, cx, move |on, window, cx| {
+            change(&on, window, cx);
+        });
+        div().flex().flex_col().child(choice).child(smooth("about-meeting").children(words)).into_any_element()
+    }
+
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let own: Vec<&Calendar> =
@@ -665,6 +723,7 @@ impl Editor {
                     ),
             )
             .child(self.people(cx))
+            .child(self.meeting(cx))
             .child(Field::new(&self.location, "Location").icon(Icon::Place))
             .child(LongField::new(&self.notes, "Notes"))
             .into_any_element()

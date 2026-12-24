@@ -66,6 +66,7 @@ impl Window {
             status: EventStatus::Confirmed,
             people: vec![],
             reminders: vec![],
+            meeting: None,
         })
     }
 }
@@ -223,6 +224,7 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
         status: row.status,
         people: row.people.clone(),
         reminders: row.reminders.clone(),
+        meeting: row.meeting,
     }
 }
 
@@ -264,6 +266,7 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
         status: EventStatus::Confirmed,
         people: found.people.into_iter().map(|person| Participant { person, reply: Reply::Yes }).collect(),
         reminders: vec![],
+        meeting: None,
     })
 }
 

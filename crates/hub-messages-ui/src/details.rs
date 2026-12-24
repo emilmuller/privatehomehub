@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, FontWeight, Window, div, px};
+use hub_calls_ui::MeetingLink;
 use hub_client::messenger::{Address, ChatKind, ChatView, Content, MemberRole, Reach, Wish};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, Sure, menu};
 use uuid::Uuid;
@@ -140,6 +141,7 @@ pub fn details(chat: &ChatView, cx: &gpui_kit::Context<Messages>) -> AnyElement 
                 )
                 .children(members.collect::<Vec<_>>()),
         )
+        .when(can_change, |this| this.child(MeetingLink::new(chat)))
         .when(is_group && can_change, |this| {
             this.child(Button::new("leave", "Leave chat").icon(Icon::SignOut).on_click(cx.listener(
                 move |this, _, window, cx| {

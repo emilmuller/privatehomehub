@@ -2,8 +2,9 @@
 
 use std::{collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{App, Context, Task};
+use gpui_kit::{App, Context, SharedString, Task};
 use hub_app::{About, Account, Nudge, keep, nudge, nudges, on_change, online, take_back};
+use hub_calls_ui::can_join;
 use hub_client::protocol::calendar::*;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -177,6 +178,11 @@ impl Reminders {
                 let _ = this.update(cx, |this, _| this.again.push(Due { at, ..due.clone() }));
             })
         };
+        // Joining is what somebody wants to do then.
+        let or: (SharedString, Rc<dyn Fn(&mut App)>) = match occurrence.meeting.filter(|chat| can_join(*chat, cx)) {
+            Some(chat) => ("Join".into(), Rc::new(move |cx: &mut App| hub_calls_ui::meet(chat, true, cx))),
+            None => ("Snooze for 10 minutes".into(), again),
+        };
         let title = if occurrence.title.is_empty() { "Untitled" } else { &occurrence.title };
         let icon = occurrence.icon.as_ref().or_else(|| self.icons.as_ref()?.get(&occurrence.calendar));
         let title = icon.map_or_else(|| title.to_owned(), |icon| format!("{icon} {title}"));
@@ -187,7 +193,7 @@ impl Reminders {
                 title: title.into(),
                 words: say(occurrence, Timestamp::now(), &TimeZone::system()).into(),
                 open,
-                or: Some(("Snooze for 10 minutes".into(), again)),
+                or: Some(or),
             },
             cx,
         );

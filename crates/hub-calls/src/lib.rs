@@ -351,6 +351,11 @@ impl Caller {
         self.tell(Input::Ring { call });
     }
 
+    /// Lets it be heard once that a guest asks to join.
+    pub fn knock(&self) {
+        self.tell(Input::Knock);
+    }
+
     /// The hub does not answer. What rings here stops, and rings again if somebody still calls once the hub is back.
     pub fn out_of_touch(&self) {
         self.tell(Input::OutOfTouch);

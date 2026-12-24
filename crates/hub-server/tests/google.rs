@@ -182,6 +182,7 @@ fn event(calendar: uuid::Uuid, title: &str, day: i8) -> EventDetails {
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     }
 }
 

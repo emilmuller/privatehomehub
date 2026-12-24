@@ -126,6 +126,7 @@ impl Known {
             status: EventStatus::Confirmed,
             people: people.iter().map(|person| Participant { person: *person, reply: Reply::Yes }).collect(),
             reminders: vec![],
+            meeting: None,
         };
         let nature = Nature::guess(&words_of(&it));
         let plan = Plan::new(it, Some(&self::calendar(calendar)), self.asked.person, nature);

@@ -10,6 +10,8 @@ pub enum Tone {
     Ringing,
     /// It rings at the others.
     Calling,
+    /// A guest asks to join. Only once.
+    Knock,
 }
 
 /// When a note begins, in seconds, how high it is, and how loud.
@@ -30,6 +32,10 @@ const RINGING_LASTS: f32 = 2.6;
 const CALLING: &[Note] = &[(0.0, 440.0, 0.5), (0.22, 554.37, 0.5)];
 const CALLING_LASTS: f32 = 2.8;
 
+/// Short and up, so that it is not taken for a message, and soft enough for the middle of a conversation.
+const KNOCK: &[Note] = &[(0.0, 587.33, 0.7), (0.13, 880.0, 0.9)];
+pub const KNOCK_LASTS: f32 = 1.2;
+
 /// A bell: a tone and two thinner ones above it that fade sooner.
 fn bell(time: f32, pitch: f32) -> f32 {
     if time < 0.0 {
@@ -46,8 +52,12 @@ impl Tone {
         let (notes, lasts, loud) = match self {
             Self::Ringing => (RINGING, RINGING_LASTS, 0.35),
             Self::Calling => (CALLING, CALLING_LASTS, 0.22),
+            Self::Knock => (KNOCK, KNOCK_LASTS, 0.2),
         };
         let mut sound = SILENCE;
+        if self == Self::Knock && (n * FRAME) as f32 >= KNOCK_LASTS * RATE as f32 {
+            return sound;
+        }
         for (at, x) in sound.iter_mut().enumerate() {
             let samples = (n * FRAME + at) % (lasts * RATE as f32) as usize;
             let time = samples as f32 / RATE as f32;
@@ -63,7 +73,7 @@ mod tests {
 
     #[test]
     fn is_heard_but_never_too_loud() {
-        for tone in [Tone::Ringing, Tone::Calling] {
+        for tone in [Tone::Ringing, Tone::Calling, Tone::Knock] {
             let sound: Vec<f32> = (0..600).flat_map(|n| tone.piece(n)).collect();
             let loudest = sound.iter().fold(0_f32, |most, x| most.max(x.abs()));
             assert!((0.05..0.8).contains(&loudest), "{tone:?}: {loudest}");

@@ -1,6 +1,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Role, SharedString, WeakEntity, Window, div, px};
 use hub_app::{Account, Loaded, failure, go_to_screen, gone, online, show, thing};
+use hub_calls_ui::MeetingLink;
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
@@ -157,6 +158,13 @@ impl Details {
         }
         if !o.location.is_empty() {
             lines.push(line(Icon::Place, text(o.location.clone())));
+        }
+        if let Some(chat) = o.meeting {
+            let words = "Only people in the chat of this meeting can join it here.";
+            let words = || div().text_caption(&style).text_color(c.text_secondary).child(words).into_any_element();
+            let meeting = MeetingLink::planned(chat, cx).map_or_else(words, IntoElement::into_any_element);
+            let content = div().flex().flex_col().gap(px(4.)).child("Video meeting").child(meeting);
+            lines.push(line(Icon::Named("video-call"), content.into_any_element()));
         }
         if !o.people.is_empty() {
             let people: Vec<_> = o.people.iter().filter_map(|person| self.known.person(person.person)).collect();

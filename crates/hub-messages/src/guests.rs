@@ -8,12 +8,12 @@ use std::{
     sync::PoisonError,
 };
 
-use hub_guests::Link;
+use hub_guests::{Link, Works};
 use hub_homes::FromHome;
 use hub_meet::sealed::Key;
 use hub_protocol::{
     Bytes, HubKey,
-    meet::{Decision, GUESTS, Guest, GuestDoor, NewGuestLink},
+    meet::{Decision, GUESTS, Guest, GuestDoor, NewGuestLink, OpenTime},
 };
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
@@ -24,13 +24,14 @@ use crate::{Messages, MessagesError, Result, Sender, between::By};
 
 /// Whoever opens an old link within this time learns that it has expired.
 const KEEP_DAYS: i32 = 30;
-/// How many links of one chat can work at the same time, and how often one can open.
+/// How many links of one chat can work at the same time.
 const MOST: usize = 100;
-const MOST_TIMES: usize = 500;
 /// A card is a title and a name.
 const LARGEST_CARD: usize = 4 * 1024;
 /// The key of a call and who is in it.
 const LARGEST_ROOM: usize = 64 * 1024;
+
+type LinkRow = (Uuid, Uuid, Vec<u8>, Vec<u8>, String, Option<SqlTimestamp>);
 
 /// What somebody in a chat wants to do about guests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -136,45 +137,58 @@ impl Messages {
     }
 
     async fn keep_link(&self, chat: Uuid, link: &NewGuestLink) -> Result<()> {
-        let NewGuestLink { id, key, card, relay, times } = link;
-        if key.0.len() != 32 || card.0.len() > LARGEST_CARD || times.len() > MOST_TIMES || !self.0.guests.uses(relay) {
+        let NewGuestLink { id, key, card, relay, until } = link;
+        if key.0.len() != 32 || card.0.len() > LARGEST_CARD || !self.0.guests.uses(relay) {
             return Err(MessagesError::bad("That is not a meeting link"));
         }
-        let mut tx = self.0.pool.begin().await?;
         let others: i64 = sqlx::query_scalar(
-            "select count(*) from guest_links l where chat = $1 and id <> $2
-                 and exists (select from guest_link_times t where t.link = l.id and t.closes > now())",
+            "select count(*) from guest_links where chat = $1 and id <> $2 and coalesce(until > now(), true)",
         )
         .bind(chat)
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&self.0.pool)
         .await?;
         if others >= MOST as i64 {
             return Err(MessagesError::bad("This chat has too many meeting links"));
         }
         // Nobody can take over the link of another chat.
         let kept = sqlx::query(
-            "insert into guest_links (id, chat, key, card, relay) values ($1, $2, $3, $4, $5)
-             on conflict (id) do update set key = $3, card = $4, relay = $5 where guest_links.chat = $2",
+            "insert into guest_links (id, chat, key, card, relay, until) values ($1, $2, $3, $4, $5, $6)
+             on conflict (id) do update set key = $3, card = $4, relay = $5, until = $6 where guest_links.chat = $2",
         )
         .bind(id)
         .bind(chat)
         .bind(&key.0)
         .bind(&card.0)
         .bind(relay)
-        .execute(&mut *tx)
+        .bind(until.map(|until| until.to_sqlx()))
+        .execute(&self.0.pool)
         .await?;
         if kept.rows_affected() == 0 {
             return Err(MessagesError::Conflict);
         }
-        sqlx::query("delete from guest_link_times where link = $1").bind(id).execute(&mut *tx).await?;
-        for time in times.iter().filter(|time| time.opens < time.closes) {
+        self.renew_links().await
+    }
+
+    /// Notes when the meetings are that somebody planned in the calendars of the family, or in the private ones of
+    /// `whose`. Those are all there are: what is not among them was cancelled.
+    pub async fn plan_meetings(&self, whose: Option<Uuid>, meetings: &[(Uuid, Vec<OpenTime>)]) -> Result<()> {
+        let mut tx = self.0.pool.begin().await?;
+        let whose = whose.unwrap_or_default();
+        sqlx::query("delete from meetings where whose = $1").bind(whose).execute(&mut *tx).await?;
+        for (chat, times) in meetings {
+            let (opens, closes): (Vec<SqlTimestamp>, Vec<SqlTimestamp>) =
+                times.iter().map(|time| (time.opens.to_sqlx(), time.closes.to_sqlx())).unzip();
+            // The chat can be gone, or in another home.
             sqlx::query(
-                "insert into guest_link_times (link, opens, closes) values ($1, $2, $3) on conflict do nothing",
+                "insert into meetings (chat, whose, opens, closes)
+                 select c.id, $2, t.opens, t.closes from chats c, unnest($3::timestamptz[], $4::timestamptz[]) t(opens, closes)
+                 where c.id = $1 and t.closes > t.opens on conflict do nothing",
             )
-            .bind(id)
-            .bind(time.opens.to_sqlx())
-            .bind(time.closes.to_sqlx())
+            .bind(chat)
+            .bind(whose)
+            .bind(opens)
+            .bind(closes)
             .execute(&mut *tx)
             .await?;
         }
@@ -182,12 +196,9 @@ impl Messages {
         self.renew_links().await
     }
 
-    /// The link stays for a while without any time, so that whoever opens it learns that it does not work any more.
+    /// The link stays for a while, so that whoever opens it learns that it does not work any more.
     async fn revoke_link(&self, chat: Uuid, link: Uuid) -> Result<bool> {
-        let revoked = sqlx::query(
-            "with gone as (delete from guest_link_times where link = $2)
-             update guest_links set at = now() where chat = $1 and id = $2",
-        );
+        let revoked = sqlx::query("update guest_links set until = least(until, now()) where chat = $1 and id = $2");
         let revoked = revoked.bind(chat).bind(link).execute(&self.0.pool).await?.rows_affected() > 0;
         self.renew_links().await?;
         Ok(revoked)
@@ -197,26 +208,26 @@ impl Messages {
     pub(crate) async fn renew_links(&self) -> Result<()> {
         // Two at once could tell it about the older ones last.
         let _one_at_a_time = self.0.renewing_links.lock().await;
-        sqlx::query(
-            "delete from guest_links l where at < now() - make_interval(days => $1) and not exists (
-                 select from guest_link_times t where t.link = l.id and t.closes > now() - make_interval(days => $1))",
-        )
-        .bind(KEEP_DAYS)
-        .execute(&self.0.pool)
-        .await?;
+        sqlx::query("delete from guest_links where until < now() - make_interval(days => $1)")
+            .bind(KEEP_DAYS)
+            .execute(&self.0.pool)
+            .await?;
         let times: Vec<(Uuid, SqlTimestamp, SqlTimestamp)> =
-            sqlx::query_as("select link, opens, closes from guest_link_times order by opens")
+            sqlx::query_as("select chat, opens, closes from meetings where closes > now() order by opens")
                 .fetch_all(&self.0.pool)
                 .await?;
-        let mut by_link: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
-        for (link, opens, closes) in times {
-            by_link.entry(link).or_default().push((opens.to_jiff().as_second(), closes.to_jiff().as_second()));
+        let mut meetings: HashMap<Uuid, Vec<(i64, i64)>> = HashMap::new();
+        for (chat, opens, closes) in times {
+            meetings.entry(chat).or_default().push((opens.to_jiff().as_second(), closes.to_jiff().as_second()));
         }
-        let links: Vec<(Uuid, Uuid, Vec<u8>, Vec<u8>, String)> =
-            sqlx::query_as("select id, chat, key, card, relay from guest_links").fetch_all(&self.0.pool).await?;
-        let links = links.into_iter().filter_map(|(id, chat, key, card, relay)| {
-            let times = by_link.remove(&id).unwrap_or_default();
-            Some(Link { id, chat, key: Key::read(&key.into())?, card: card.into(), relay, times })
+        let links: Vec<LinkRow> =
+            sqlx::query_as("select id, chat, key, card, relay, until from guest_links").fetch_all(&self.0.pool).await?;
+        let links = links.into_iter().filter_map(|(id, chat, key, card, relay, until)| {
+            let works = match until {
+                Some(until) => Works::Until(until.to_jiff().as_second()),
+                None => Works::AtMeetings(meetings.get(&chat).cloned().unwrap_or_default()),
+            };
+            Some(Link { id, chat, key: Key::read(&key.into())?, card: card.into(), relay, works })
         });
         self.0.guests.keep(links.collect());
         Ok(())

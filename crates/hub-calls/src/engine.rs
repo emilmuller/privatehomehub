@@ -23,7 +23,7 @@ use crate::{
     CallView, Chats, Devices, Entered, Entering, Person, Present, Quality, Setup, ToGuest, Trouble, Views,
     pictures::{self, Opening, Sending, Source},
     sound::{Opened, Playing, Saying},
-    tones::Tone,
+    tones::{KNOCK_LASTS, Tone},
 };
 
 #[cfg_attr(not(windows), expect(dead_code, reason = "pictures only come where there are cameras"))]
@@ -53,6 +53,8 @@ pub enum Input {
     Ring {
         call: Uuid,
     },
+    /// Lets it be heard that a guest asks to join.
+    Knock,
     /// The hub is gone, so nobody hears what others say.
     OutOfTouch,
     Speak(bool),
@@ -190,6 +192,8 @@ pub struct Engine {
     rings: Rings,
     /// The calls that may be heard while they ring here.
     loud: Vec<Uuid>,
+    /// When a guest asked to join, as long as that is still heard.
+    knocked: Option<Instant>,
     going: Option<Going>,
     playing: Playing,
     no_speakers: bool,
@@ -209,6 +213,7 @@ impl Engine {
             views,
             rings,
             loud: Vec::new(),
+            knocked: None,
             going: None,
             playing,
             no_speakers: false,
@@ -245,7 +250,7 @@ impl Engine {
 
     /// How long nothing has to be done, unless something comes. `None` is forever.
     fn next(&self, now: Instant) -> Option<Duration> {
-        if self.rings.calls().is_empty() && self.going.is_none() {
+        if self.rings.calls().is_empty() && self.going.is_none() && self.knocked.is_none() {
             return None;
         }
         let Some(going) = &self.going else { return Some(SELDOM) };
@@ -276,6 +281,7 @@ impl Engine {
             Input::Moved => self.moved(now),
             Input::Entered(asked, entered) => self.entered(now, asked, entered),
             Input::Ring { call } => self.loud.push(call),
+            Input::Knock => self.knocked = Some(now),
             Input::OutOfTouch => {
                 let acts = self.rings.out_of_touch();
                 self.act(now, acts);
@@ -785,7 +791,9 @@ impl Engine {
     }
 
     fn sound(&mut self, now: Instant) {
-        if self.rings.calls().is_empty() {
+        // The speakers need a moment before anything is heard.
+        self.knocked = self.knocked.filter(|since| now < *since + Duration::from_secs_f32(KNOCK_LASTS + 1.));
+        if self.rings.calls().is_empty() && self.knocked.is_none() {
             self.playing.close();
             self.loud.clear();
             return;
@@ -794,6 +802,7 @@ impl Engine {
             self.playing.need(&self.setup.devices, &self.inputs);
         }
         let tone = match self.rings.active().map(|call| call.stage) {
+            _ if self.knocked.is_some() => Some(Tone::Knock),
             // Somebody who talks should see that another one calls, and not hear it over the voice.
             Some(Stage::Calling) => Some(Tone::Calling),
             Some(_) => None,

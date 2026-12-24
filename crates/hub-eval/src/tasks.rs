@@ -304,6 +304,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     };
     let began = wednesday.checked_sub(3.weeks())?;
     world.emil.add_event(&event("Choir practice", began, 18, 20, Some("FREQ=WEEKLY;BYDAY=WE"))).await?;

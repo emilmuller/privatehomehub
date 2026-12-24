@@ -38,13 +38,26 @@ pub struct Link {
     pub card: Bytes,
     /// Where guests knock.
     pub relay: String,
-    /// When it works, in seconds since 1970, in order. Nothing for one that was revoked.
-    pub times: Vec<(i64, i64)>,
+    pub works: Works,
+}
+
+/// When a link works, in seconds since 1970.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Works {
+    Until(i64),
+    /// During these times, in order, and whenever somebody of the family is in the call, such as earlier than planned.
+    AtMeetings(Vec<(i64, i64)>),
 }
 
 impl Link {
-    fn stage(&self, now: i64) -> (Stage, Option<i64>) {
-        match self.times.iter().find(|(_, closes)| now < *closes) {
+    fn stage(&self, now: i64, is_running: bool) -> (Stage, Option<i64>) {
+        let times = match &self.works {
+            Works::Until(until) if now < *until => return (Stage::Open, None),
+            Works::Until(_) => return (Stage::Expired, None),
+            Works::AtMeetings(times) => times,
+        };
+        match times.iter().find(|(_, closes)| now < *closes) {
+            _ if is_running => (Stage::Open, None),
             Some((opens, _)) if now < *opens => (Stage::Early, Some(*opens)),
             Some(_) => (Stage::Open, None),
             None => (Stage::Expired, None),
@@ -185,13 +198,14 @@ impl Sessions {
             if says.leaves || self.guests.values().filter(|session| session.link == id).count() >= MOST {
                 return acts;
             }
-            let (stage, opens) = link.stage(now.clock);
+            let is_running = self.running.contains(&chat);
+            let (stage, opens) = link.stage(now.clock, is_running);
             let says = ToGuest {
                 // The guest may know more than a hub that has just started again.
                 number: says.heard.saturating_add(1),
                 stage,
                 opens,
-                is_running: self.running.contains(&chat),
+                is_running,
                 card: Some(link.card.clone()),
                 servers: self.servers.clone(),
                 ..ToGuest::default()
@@ -245,7 +259,7 @@ impl Sessions {
         let Some(session) = self.guests.get_mut(&guest) else { return };
         let Some(link) = self.links.get(&session.link) else { return };
         let is_running = self.running.contains(&link.chat);
-        let (by_link, opens) = link.stage(now.clock);
+        let (by_link, opens) = link.stage(now.clock, is_running);
         let stage = match session.says.stage {
             // Nobody who was let in is sent out because it is late.
             Stage::Admitted | Stage::Full if session.says.is_running && !is_running => Stage::Ended,
@@ -420,12 +434,12 @@ mod tests {
     }
 
     impl Door {
-        fn new(times: Vec<(i64, i64)>) -> Self {
+        fn new(works: Works) -> Self {
             let (keys, chat) = (Keys::of(&new_secret()), Uuid::new_v4());
             let now = Now { instant: Instant::now(), clock: 1000 };
             let mut sessions = Sessions::default();
             let link =
-                Link { id: keys.id, chat, key: keys.door.clone(), card: vec![1].into(), relay: RELAY.into(), times };
+                Link { id: keys.id, chat, key: keys.door.clone(), card: vec![1].into(), relay: RELAY.into(), works };
             sessions.keep(now, vec![link]);
             Self { sessions, keys, chat, now, says: ToHub::default(), knows: ToGuest::default() }
         }
@@ -483,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_guest_waits_until_somebody_lets_them_in() {
-        let mut door = Door::new(vec![(0, 2000)]);
+        let mut door = Door::new(Works::Until(2000));
         let (chat, guest) = (door.chat, door.guest());
         let acts = door.say(|_| {});
         assert_eq!(door.hear(acts), []);
@@ -525,7 +539,7 @@ mod tests {
 
     #[test]
     fn everything_arrives_although_the_relay_loses_things() {
-        let mut door = Door::new(vec![(0, 2000)]);
+        let mut door = Door::new(Works::Until(2000));
         door.say(|_| {});
         // The answer was lost, and there is another one after a moment.
         assert_eq!(door.wait(Duration::from_millis(300)), []);
@@ -552,7 +566,7 @@ mod tests {
 
     #[test]
     fn links_only_work_when_they_should() {
-        let mut door = Door::new(vec![(1100, 1200), (5000, 5100)]);
+        let mut door = Door::new(Works::AtMeetings(vec![(1100, 1200), (5000, 5100)]));
         let acts = door.ask();
         door.hear(acts);
         assert_eq!((door.knows.stage, door.knows.opens), (Stage::Early, Some(1100)));
@@ -568,8 +582,12 @@ mod tests {
         assert_eq!(wait(&mut door, 100), Stage::Waiting);
         assert_eq!(wait(&mut door, 100), Stage::Early);
         assert_eq!(door.knows.opens, Some(5000));
+        // Somebody from the chat is there earlier than planned.
+        let acts = door.sessions.look_at_calls(door.now, &[door.call(vec![])]);
+        door.hear(acts);
+        assert_eq!(door.knows.stage, Stage::Waiting);
         // Somebody revokes it.
-        let link = Link { times: vec![], ..door.sessions.links[&door.keys.id].clone() };
+        let link = Link { works: Works::Until(door.now.clock), ..door.sessions.links[&door.keys.id].clone() };
         let acts = door.sessions.keep(door.now, vec![link]);
         door.hear(acts);
         assert_eq!(door.knows.stage, Stage::Expired);
@@ -577,7 +595,7 @@ mod tests {
 
     #[test]
     fn whoever_was_removed_stays_out() {
-        let mut door = Door::new(vec![(0, 2000)]);
+        let mut door = Door::new(Works::Until(2000));
         let (chat, guest) = (door.chat, door.guest());
         door.ask();
         door.sessions.decide(door.now, chat, guest, Decision::Admit).unwrap();
@@ -596,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_new_page_or_a_new_hub_goes_on_where_the_old_one_was() {
-        let mut door = Door::new(vec![(0, 2000)]);
+        let mut door = Door::new(Works::Until(2000));
         for _ in 0..5 {
             let acts = door.ask();
             door.hear(acts);

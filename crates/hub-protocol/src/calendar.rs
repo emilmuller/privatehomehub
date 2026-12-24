@@ -400,6 +400,9 @@ pub struct EventDetails {
     /// Anything else in the hub it has to do with: a person, a photo, a list.
     #[serde(default)]
     pub about: Vec<Uuid>,
+    /// The chat in which people have a video meeting about it. Whoever is not in that chat needs its meeting link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting: Option<Uuid>,
 }
 
 fn yes() -> bool {
@@ -506,6 +509,9 @@ pub struct Occurrence {
     pub people: Vec<Participant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reminders: Vec<i32>,
+    /// See [`EventDetails::meeting`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting: Option<Uuid>,
 }
 
 impl Occurrence {

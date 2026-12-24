@@ -12,6 +12,7 @@ mod hands;
 mod install;
 mod live;
 mod manage;
+mod meetings;
 mod nearby;
 mod place;
 mod program;
@@ -100,6 +101,7 @@ pub struct Hub {
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
     outside_calendar_work: JoinHandle<()>,
+    meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
@@ -476,6 +478,12 @@ impl Hub {
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
             outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
+            meeting_work: tokio::spawn(meetings::follow(
+                calendars.clone(),
+                messages.clone(),
+                databases.vault.clone(),
+                live.clone(),
+            )),
             weather_work: tokio::spawn(weather.keep_up()),
             calendars,
             file_work: tokio::spawn(files.work()),
@@ -538,6 +546,7 @@ impl Hub {
         self.schedule.abort();
         self.calendar_work.abort();
         self.outside_calendar_work.abort();
+        self.meeting_work.abort();
         self.weather_work.abort();
         self.file_work.abort();
         self.ai_work.abort();

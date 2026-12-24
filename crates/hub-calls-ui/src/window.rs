@@ -9,15 +9,17 @@ use gpui_kit::{
     canvas, div, fill, hsla, linear_color_stop, linear_gradient, point, px, size,
 };
 use hub_app::{app_id, plain_frame};
+use hub_call_in::Waiting;
 use hub_calls::{CallView, Caller, Ending, Person, Place, Stage, Trouble, cameras, microphones, screens, speakers};
 use hub_ui::{
-    ActiveStyle, Avatar, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
+    ActiveStyle, Avatar, Button, CAN_STAY_ON_TOP, Icon, Picked, Sign, Style, StyledText, TitleBar, app_window_options,
     by_night, colors_of, keep_on_top, motion::GLIDE, open_menu, set_corner, smooth,
 };
 
 use crate::{
     Calls, Other,
     grid::{beside_screen, grid},
+    guests::{copy_link, has_link, turn_off_link, who_wants_to_join},
     picture::{Fit, Moving},
     ringing::{GREEN, RED, round},
     time,
@@ -29,6 +31,10 @@ const REST: Duration = Duration::from_millis(2600);
 const MEETING: Duration = Duration::from_millis(1500);
 /// How long it says that a call is over.
 const GOODBYE: Duration = Duration::from_millis(1500);
+/// How long it says that something was done.
+const SAYS: Duration = Duration::from_secs(5);
+/// So many guests are asked about one by one.
+const ONE_BY_ONE: usize = 3;
 /// The window when it is small and stays on top of everything else.
 const SMALL: Size<Pixels> = size(px(340.), px(230.));
 const LEAST: Size<Pixels> = size(px(280.), px(200.));
@@ -84,6 +90,11 @@ struct CallWindow {
     /// Who else is in the call, and in a group everybody who may come.
     people: Vec<(Person, Other)>,
     invited: Vec<Other>,
+    /// Guests who want to join.
+    waiting: Vec<Waiting>,
+    /// What became of the last thing somebody did, such as copying the link, and when that was.
+    said: Option<(SharedString, Instant)>,
+    is_copying: bool,
     /// What it says once the call is over.
     goodbye: Option<&'static str>,
     is_small: bool,
@@ -140,6 +151,11 @@ impl CallWindow {
             let _ = this.update(cx, |this, _| this.hang_up());
             true
         });
+        cx.observe_window_activation(window, |this, _, cx| {
+            // Who wants to join is said in the corner of the screen while nobody looks at this window.
+            let _ = this.calls.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         let mut this = Self {
             calls: calls.clone(),
             seen,
@@ -147,6 +163,9 @@ impl CallWindow {
             other: Other::default(),
             people: Vec::new(),
             invited: Vec::new(),
+            waiting: Vec::new(),
+            said: None,
+            is_copying: false,
             goodbye: None,
             is_small: false,
             before: None,
@@ -166,22 +185,23 @@ impl CallWindow {
         let calls = calls.read(cx);
         let ending = calls.ending;
         let active = calls.active().filter(|_| self.goodbye.is_none()).map(|call| {
-            let people = call.others.iter().map(|person| (person.clone(), calls.member(call, person.account)));
+            let people = call.others.iter().map(|person| (person.clone(), calls.member(call, person)));
             let invited = if call.group { calls.invited(call) } else { Vec::new() };
-            (call.clone(), calls.other(call), people.collect(), invited)
+            (call.clone(), calls.other(call), people.collect(), invited, calls.waiting(call.chat))
         });
-        if let Some((call, other, people, invited)) = active {
+        if let Some((call, other, people, invited, waiting)) = active {
             if other != self.other {
                 let person = other.person.filter(|_| other.group.is_none());
                 window.set_window_title(other.title());
                 set_corner(Sign::Face { name: other.title().to_owned().into(), person }, window, cx);
                 self.other = other;
             }
-            (self.people, self.invited) = (people, invited);
+            (self.people, self.invited, self.waiting) = (people, invited, waiting);
             self.meet(&call.others, window, cx);
             self.call = Some(call);
             return cx.notify();
         }
+        self.waiting.clear();
         let is_mine = self.call.as_ref().is_some_and(|call| call.is_mine);
         let words = match ending.filter(|_| is_mine) {
             Some(Ending::Missed) => "No answer",
@@ -367,6 +387,132 @@ impl CallWindow {
         .detach();
     }
 
+    fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.said = Some((words.into(), Instant::now()));
+        cx.notify();
+    }
+
+    /// Copies the link with which people without an account join.
+    fn copy_link(&mut self, cx: &mut Context<Self>) {
+        let Some(chat) = self.call.as_ref().map(|call| call.chat).filter(|_| !self.is_copying) else { return };
+        self.is_copying = true;
+        let copied = copy_link(chat, false, cx);
+        cx.spawn(async move |this, cx| {
+            let copied = copied.await;
+            this.update(cx, |this, cx| {
+                this.is_copying = false;
+                this.say(copied.map_or_else(|error| error, |()| "Meeting link copied".into()), cx);
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Everything about people who are not in the chat.
+    fn invite(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.call.as_ref().map(|call| call.chat) else { return };
+        let has_link =
+            self.calls.read_with(cx, |calls, _| calls.chat(chat).is_some_and(|chat| has_link(&chat))).unwrap_or(false);
+        let guests = self.people.iter().filter_map(|(person, _)| Some((person.account, person.guest.clone()?)));
+        let guests: Vec<_> = guests.collect();
+        if !has_link && guests.is_empty() {
+            return self.copy_link(cx);
+        }
+        let mut options = vec![Picked::from("Copy meeting link").icon(Icon::Link)];
+        if has_link {
+            options.push(Picked::from("Turn off meeting link").icon(Icon::Close));
+        }
+        let before = options.len();
+        for (turn, (_, name)) in guests.iter().enumerate() {
+            let option = Picked::from(format!("Remove {name}")).icon(Icon::Named("sign-out"));
+            options.push(if turn == 0 { option.heading("Guests") } else { option });
+        }
+        let this = cx.weak_entity();
+        let pick = move |index: usize, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match index.checked_sub(before) {
+                Some(guest) => {
+                    if let (Some(seen), Some((guest, _))) = (&this.seen, guests.get(guest)) {
+                        seen.caller.remove(*guest);
+                    }
+                }
+                None if index == 0 => this.copy_link(cx),
+                None => {
+                    let done = turn_off_link(chat, cx);
+                    cx.spawn(async move |this, cx| {
+                        let done = done.await;
+                        let words = done.map_or_else(|error| error, |()| "Meeting link turned off".into());
+                        this.update(cx, |this, cx| this.say(words, cx))
+                    })
+                    .detach();
+                }
+            });
+        };
+        open_menu(at, options, pick, window, cx);
+    }
+
+    /// Asks about those who want to join: one by one, or about all of them together if there are many.
+    fn asks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let groups: Vec<&[Waiting]> = match self.waiting.len() {
+            0 => Vec::new(),
+            1..=ONE_BY_ONE if !self.is_small => self.waiting.chunks(1).collect(),
+            _ => vec![&self.waiting],
+        };
+        let style = cx.style();
+        let c = &style.colors;
+        let is_small = self.is_small;
+        let ask = |group: &[Waiting]| {
+            let id = group[0].guest;
+            let decide = |is_in: bool| {
+                let guests: Vec<_> = group.iter().map(|it| it.guest).collect();
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let _ = this.calls.update(cx, |calls, _| calls.decide(&guests, is_in));
+                    this.waiting.retain(|it| !guests.contains(&it.guest));
+                    cx.notify();
+                })
+            };
+            let admit = if group.len() > 1 { "Admit all" } else { "Admit" };
+            let deny = if group.len() > 1 { "Deny all" } else { "Deny" };
+            let buttons = div()
+                .flex()
+                .flex_none()
+                .gap(px(6.))
+                .child(Button::new((ElementId::Uuid(id), "deny"), deny).small().on_click(decide(false)))
+                .child(Button::new((ElementId::Uuid(id), "admit"), admit).small().primary().on_click(decide(true)));
+            let card = div()
+                .occlude()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .min_w_0()
+                .pl(px(10.))
+                .pr(px(8.))
+                .py(px(7.))
+                .rounded(px(14.))
+                .bg(c.flyout)
+                .border_1()
+                .border_color(hsla(0., 0., 1., 0.1))
+                .when(!is_small, |this| this.child(Avatar::new(group[0].name.clone()).size(px(30.))))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .pr(px(10.))
+                        .text_body(&style)
+                        .text_color(c.text)
+                        .child(who_wants_to_join(group)),
+                )
+                .child(buttons);
+            div()
+                .flex()
+                .justify_center()
+                .px(px(if is_small { 8. } else { 16. }))
+                .pb(px(if is_small { 6. } else { 10. }))
+                .child(card)
+                .into_any_element()
+        };
+        groups.into_iter().map(ask).collect()
+    }
+
     fn words(&self) -> SharedString {
         if let Some(goodbye) = self.goodbye {
             return goodbye.into();
@@ -423,6 +569,9 @@ impl CallWindow {
         let devices = round("devices", Icon::Named("adjust"), "Audio and video settings", glass, width).on_click(
             cx.listener(|this, event: &ClickEvent, window, cx| this.choose_devices(event.position(), window, cx)),
         );
+        let invite = round("invite", Icon::PersonAdd, "Invite with a link", glass, width)
+            .when(self.is_copying, |this| this.opacity(0.6))
+            .on_click(cx.listener(|this, event: &ClickEvent, window, cx| this.invite(event.position(), window, cx)));
         let hang_up = round("hang-up", Icon::Named("hang-up"), "Leave call", RED, width).on_click(cx.listener(
             |this, _, window, _| {
                 this.hang_up();
@@ -441,7 +590,7 @@ impl CallWindow {
                 .border_color(hsla(0., 0., 1., 0.1))
                 .child(mic)
                 .child(camera)
-                .when(!self.is_small, |this| this.child(share).child(devices))
+                .when(!self.is_small, |this| this.child(share).child(invite).child(devices))
                 .child(hang_up),
         )
     }
@@ -768,7 +917,10 @@ impl Render for CallWindow {
         });
         // Instead of a face in the middle.
         let has_people = has_picture || !everybody.is_empty();
-        let shows = !has_picture || self.is_over_bar || self.moved.0.elapsed() < REST || self.is_lost();
+        let said = self.said.as_ref().filter(|(_, since)| since.elapsed() < SAYS && self.goodbye.is_none());
+        let said = said.map(|(words, _)| words.clone());
+        let is_asked = !self.waiting.is_empty() || said.is_some();
+        let shows = !has_picture || self.is_over_bar || self.moved.0.elapsed() < REST || self.is_lost() || is_asked;
         let trouble: Vec<Trouble> =
             self.call.iter().flat_map(|call| call.trouble.clone()).filter(|_| self.goodbye.is_none()).collect();
         let is_small = self.is_small;
@@ -830,6 +982,14 @@ impl Render for CallWindow {
                         .child(div().flex_none().text_caption(&style).text_color(c.text_secondary).child(beside_name))
                 }))
                 .child(tools);
+            let is_alone = self.goodbye.is_none()
+                && self.call.as_ref().is_some_and(|call| {
+                    call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
+                });
+            let copy_link = (is_alone && !is_small).then(|| {
+                let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
+                div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
+            });
             let middle = (!has_people).then(|| {
                 let wide = (view.width.min(view.height) * 0.34).clamp(px(56.), px(168.));
                 div()
@@ -854,6 +1014,7 @@ impl Render for CallWindow {
                             .child(name),
                     )
                     .child(div().text_body(&style).text_color(c.text_secondary).child(words))
+                    .children(copy_link)
             });
             let shade = |up: bool| {
                 let dark = linear_gradient(
@@ -869,7 +1030,8 @@ impl Render for CallWindow {
                     div().absolute().inset_0().rounded(MIRROR_RADIUS).border_1().border_color(hsla(0., 0., 1., 0.28)),
                 )
             };
-            let troubles = trouble.into_iter().map(|trouble| {
+            let notes = trouble.into_iter().map(|trouble| trouble_in_words(trouble).into()).chain(said);
+            let notes = notes.map(|words: SharedString| {
                 div()
                     .pb(px(10.))
                     .flex()
@@ -882,7 +1044,7 @@ impl Render for CallWindow {
                             .bg(c.flyout)
                             .text_body(&style)
                             .text_color(c.text)
-                            .child(trouble_in_words(trouble)),
+                            .child(words),
                     )
                     .into_any_element()
             });
@@ -893,7 +1055,8 @@ impl Render for CallWindow {
                 .bottom(px(if is_small { 10. } else { 22. }))
                 .flex()
                 .flex_col()
-                .child(smooth("troubles").children(troubles.filter(|_| !is_small)))
+                .child(smooth("notes").children(notes.filter(|_| !is_small)))
+                .child(smooth("asks").children(self.asks(cx)))
                 .children(self.bar(is_tight, cx).filter(|_| self.goodbye.is_none()).map(|bar| {
                     let over = cx.listener(|this, over: &bool, _, cx| {
                         this.is_over_bar = *over;

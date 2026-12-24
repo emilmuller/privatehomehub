@@ -73,6 +73,7 @@ async fn event_at(
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     };
     who.add_event(&details).await?;
     Ok(())
