@@ -137,6 +137,9 @@ impl Files {
         if item.kind == "folder" {
             return Err(FilesError::BadRequest("An album holds photos and videos, not folders".into()));
         }
+        if item.kind == "enclosed" {
+            return Err(FilesError::BadRequest("It is a part of a document. Copy it to Photos first".into()));
+        }
         if item.audience != audience {
             // Quietly sharing a private photo would be the worst possible surprise.
             return Err(FilesError::BadRequest("Share the photo with the household first".into()));

@@ -1,0 +1,408 @@
+//! What is in a mail: who it is from, what it says, and what came with it.
+
+use std::sync::LazyLock;
+
+use hub_protocol::mail::{Kind, MailFile, Party, Unsubscribe};
+use jiff::Timestamp;
+use mail_parser::{AddressList, Message, MessageParser, MessagePart};
+use regex_lite::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::text;
+
+/// More of a mail than this is not kept, in bytes.
+const MOST_TEXT: usize = 200_000;
+/// Nobody answers a conversation this long, and some programs repeat every mail that ever was.
+const MOST_REFS: usize = 60;
+
+#[derive(Debug, Clone)]
+pub struct Content {
+    /// Made up from the rest if the mail has none.
+    pub message_id: String,
+    pub refs: Vec<String>,
+    pub from: Party,
+    pub to: Vec<Party>,
+    pub cc: Vec<Party>,
+    pub reply_to: Vec<Party>,
+    pub subject: String,
+    pub at: Option<Timestamp>,
+    pub text: String,
+    pub quoted: String,
+    pub files: Vec<MailFile>,
+    pub has_page: bool,
+    pub unsubscribe: Option<Stop>,
+    /// What it most likely is, going by how it was sent.
+    pub kind: Kind,
+}
+
+/// How to tell whoever sends something to stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stop {
+    /// One request to this address is enough (RFC 8058).
+    Ask(String),
+    /// A mail to this address, with this subject.
+    Write { to: String, subject: String },
+    /// Somebody has to press something on a page.
+    Visit(String),
+}
+
+impl Stop {
+    pub fn for_people(&self) -> Unsubscribe {
+        match self {
+            Self::Ask(_) | Self::Write { .. } => Unsubscribe::ByHub,
+            Self::Visit(address) => Unsubscribe::OnPage { address: address.clone() },
+        }
+    }
+}
+
+/// PostgreSQL has no room for this one character, and names with line breaks in them only want to look like something
+/// else.
+fn line(text: &str) -> String {
+    text.replace(['\0', '\u{202e}', '\u{202d}'], "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn parties(list: Option<AddressList<'_>>) -> Vec<Party> {
+    let mailboxes = list.into_iter().flat_map(|list| list.mailboxes());
+    let party = |one: mail_parser::Mailbox<'_>| {
+        let address = line(one.address()?).to_lowercase();
+        let name = line(one.name().unwrap_or_default());
+        // Many programs write the address twice.
+        let name = if name.eq_ignore_ascii_case(&address) { String::new() } else { name };
+        address.contains('@').then_some(Party { name, address })
+    };
+    mailboxes.filter_map(party).take(200).collect()
+}
+
+/// What a file that came along is called.
+fn name_of(part: &MessagePart<'_>, index: usize) -> String {
+    if let Some(nested) = part.nested() {
+        return format!("{}.eml", line(nested.subject().unwrap_or("Forwarded mail")));
+    }
+    match part.attachment_name().map(line).filter(|name| !name.is_empty()) {
+        Some(name) => name.replace(['/', '\\'], "_"),
+        None => {
+            let ending = part.content_type().and_then(|kind| kind.subtype().map(str::to_lowercase));
+            let ending = ending.filter(|ending| ending.chars().all(char::is_alphanumeric));
+            format!("File {}{}", index + 1, ending.map(|ending| format!(".{ending}")).unwrap_or_default())
+        }
+    }
+}
+
+fn mime_of(part: &MessagePart<'_>) -> String {
+    if part.is_message() {
+        return "message/rfc822".into();
+    }
+    let kind = part.content_type().map(|kind| match kind.subtype() {
+        Some(subtype) => format!("{}/{subtype}", kind.ctype()),
+        None => kind.ctype().to_owned(),
+    });
+    kind.unwrap_or_else(|| "application/octet-stream".into()).to_lowercase()
+}
+
+/// The files of a mail, and whether each is only a picture within its page, such as the logo in a signature.
+fn attached<'m>(mail: &'m Message<'m>) -> Vec<(MessagePart<'m>, bool)> {
+    let is_in_page = |part: &MessagePart<'_>| {
+        let is_picture = part.content_type().is_some_and(|kind| kind.ctype().eq_ignore_ascii_case("image"));
+        is_picture && part.content_id().is_some() && (part.is_inline() || part.attachment_name().is_none())
+    };
+    mail.attachments().map(|part| (part, is_in_page(&part))).collect()
+}
+
+/// The content of one of its files, by its [`MailFile::index`]. The service may have counted them in another way when it
+/// described a large mail, so the name counts more.
+pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
+    let mail = MessageParser::default().parse(raw)?;
+    let parts = attached(&mail);
+    let is_it = |at: &usize| parts.get(*at).is_some_and(|(part, _)| name_of(part, *at) == name);
+    let at = Some(index as usize).filter(is_it).or_else(|| (0..parts.len()).find(is_it)).unwrap_or(index as usize);
+    let (part, _) = parts.into_iter().nth(at)?;
+    let content = match part.nested() {
+        Some(nested) => nested.raw().to_vec(),
+        None => part.decoded().into_owned(),
+    };
+    let (name, mime) = (name_of(&part, index as usize), mime_of(&part));
+    Some((MailFile { index, name, mime, size: content.len() as u64 }, content))
+}
+
+/// The page of a mail as its sender designed it, with its own pictures and nothing from anywhere else.
+pub fn page(raw: &[u8]) -> Option<String> {
+    let mail = MessageParser::default().parse(raw)?;
+    mail.html_body().find(|part| part.is_content_type("text", "html"))?;
+    let mut html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
+    for (part, _) in attached(&mail) {
+        let (Some(id), mime) = (part.content_id(), mime_of(&part)) else { continue };
+        if mime.starts_with("image/") && !mime.contains("svg") && html.contains(id) {
+            let data = format!("data:{mime};base64,{}", data_encoding::BASE64.encode(&part.decoded()));
+            html = html.replace(&format!("cid:{id}"), &data);
+        }
+    }
+    let mut cleaner = ammonia::Builder::default();
+    cleaner
+        .rm_clean_content_tags(["style"])
+        .add_tags(["style", "font", "center"])
+        .add_generic_attributes([
+            "style",
+            "class",
+            "id",
+            "align",
+            "valign",
+            "width",
+            "height",
+            "bgcolor",
+            "color",
+            "face",
+            "border",
+            "cellpadding",
+            "cellspacing",
+        ])
+        .add_url_schemes(["data"])
+        .link_rel(Some("noopener noreferrer nofollow"));
+    let html = cleaner.clean(&html);
+    // Pictures from elsewhere would tell the sender that somebody reads this, when and where.
+    Some(format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src \
+         'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\"><meta \
+         name=\"referrer\" content=\"no-referrer\"><title>{}</title>{html}",
+        ammonia::clean_text(&line(mail.subject().unwrap_or_default()))
+    ))
+}
+
+/// Addresses that nobody reads.
+static NOBODY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^(.*[-_.+])?(no[-_.]?reply|do[-_.]?not[-_.]?reply|ikke[-_.]?svar|notifications?|notify|mailer-daemon|automated|auto-confirm|bounces?)([-_.+].*)?@",
+    )
+    .expect("the pattern is right")
+});
+
+/// Marks in front of a subject that say what somebody did with it, in many languages.
+static MARKS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^\s*((re|sv|aw|antw|ref|odp|vá|ynt|rif|res|r|fwd?|vs|vb|vl|wg|tr|doorst|enc|rv|i)(\[\d+\])?\s*:\s*)+",
+    )
+    .expect("the pattern is right")
+});
+static PASSED_ON: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(fwd?|vs|vb|wg|tr|doorst|enc|rv)(\[\d+\])?\s*:").expect("the pattern is right")
+});
+
+/// A subject without the marks that programs put in front of it.
+pub fn bare_subject(subject: &str) -> &str {
+    MARKS.find(subject).map_or(subject, |marks| &subject[marks.end()..]).trim()
+}
+
+fn unsubscribe(mail: &Message<'_>) -> Option<Stop> {
+    let ways: Vec<String> = mail
+        .list_unsubscribe()?
+        .mailboxes()
+        .filter_map(|way| way.address().map(|address| address.trim().trim_matches(['<', '>']).to_owned()))
+        .collect();
+    let page = ways.iter().find(|way| way.starts_with("https://"));
+    let is_one_click = mail.headers().contains("List-Unsubscribe-Post");
+    if let Some(page) = page.filter(|_| is_one_click) {
+        return Some(Stop::Ask(page.clone()));
+    }
+    let mail_to = ways.iter().find_map(|way| {
+        let rest = way.strip_prefix("mailto:").or_else(|| way.contains('@').then_some(way.as_str()))?;
+        let (to, asks) = rest.split_once('?').unwrap_or((rest, ""));
+        let subject = asks.split('&').find_map(|ask| ask.strip_prefix("subject=").or(ask.strip_prefix("Subject=")));
+        let subject = subject.map(|subject| {
+            let spaces = subject.replace("%20", " ").replace('+', " ");
+            line(&spaces)
+        });
+        to.contains('@').then(|| Stop::Write {
+            to: line(to).to_lowercase(),
+            subject: subject.unwrap_or_else(|| "unsubscribe".into()),
+        })
+    });
+    mail_to.or_else(|| page.map(|page| Stop::Visit(page.clone())))
+}
+
+/// The id of a mail, from as much of its head as there is.
+pub fn message_id(head: &[u8]) -> Option<String> {
+    MessageParser::default().parse(head)?.message_id().map(line).filter(|id| !id.is_empty())
+}
+
+/// Words from the head of a mail, which are written in a special way if there is anything but English in them.
+pub fn decoded(words: &str) -> String {
+    let head = format!("Subject: {words}\r\n\r\n");
+    let read = MessageParser::default().parse(head.as_bytes()).and_then(|mail| mail.subject().map(line));
+    read.unwrap_or_else(|| line(words))
+}
+
+impl Content {
+    /// Stands in for a mail that makes no sense.
+    pub fn unreadable(what: &str) -> Self {
+        Self {
+            message_id: format!("{what}@made-up.homehub"),
+            refs: vec![],
+            from: Party { name: String::new(), address: "?".into() },
+            to: vec![],
+            cc: vec![],
+            reply_to: vec![],
+            subject: String::new(),
+            at: None,
+            text: "This mail is damaged and cannot be read.".into(),
+            quoted: String::new(),
+            files: vec![],
+            has_page: false,
+            unsubscribe: None,
+            kind: Kind::Updates,
+        }
+    }
+}
+
+/// Reads a mail, also if only its beginning is there.
+pub fn read(raw: &[u8]) -> Option<Content> {
+    let mail = MessageParser::default().parse(raw)?;
+    let from = parties(mail.from()).into_iter().next().unwrap_or(Party { name: String::new(), address: "?".into() });
+    let subject = line(mail.subject().unwrap_or_default());
+    let ids = |list: Option<mail_parser::TextList<'_>>| -> Vec<String> {
+        list.into_iter().flat_map(|list| list.iter().map(line).collect::<Vec<_>>()).collect()
+    };
+    let mut refs = ids(mail.references());
+    refs.extend(ids(mail.in_reply_to()));
+    refs.retain(|id| !id.is_empty());
+    let mut known = std::collections::HashSet::new();
+    refs.retain(|id| known.insert(id.clone()));
+    // The first one began it all, and the last ones are the closest.
+    if refs.len() > MOST_REFS {
+        refs.drain(1..=refs.len() - MOST_REFS);
+    }
+    let message_id = mail.message_id().map(line).filter(|id| !id.is_empty());
+    let message_id = message_id.unwrap_or_else(|| {
+        let head = &raw[..raw.len().min(4096)];
+        format!("{}@made-up.homehub", &blake3::hash(head).to_hex()[..32])
+    });
+
+    let page = mail
+        .html_body()
+        .any(|part| part.is_content_type("text", "html"))
+        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let plain = || {
+        let is_flowed =
+            mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
+                kind.attribute("format").is_some_and(|format| format.eq_ignore_ascii_case("flowed"))
+            });
+        text::from_plain(&mail.text_bodies().collect::<Vec<_>>().join("\n\n"), is_flowed)
+    };
+    let from_page = page.as_deref().map(text::from_page).filter(|text| !text.is_empty());
+    let whole = from_page.unwrap_or_else(plain);
+    let (mut text, mut quoted) = whole.split();
+    if PASSED_ON.is_match(&subject) || text.is_empty() {
+        // What was passed on is what this mail is about.
+        text = [text, std::mem::take(&mut quoted)].join("\n\n").trim().to_owned();
+    }
+    let cut = |mut text: String| {
+        text.truncate(text.floor_char_boundary(MOST_TEXT));
+        text
+    };
+
+    let has = |name: &'static str| mail.headers().contains(name);
+    let is_bulk = has("List-Unsubscribe") || has("List-Id") || {
+        let precedence =
+            mail.headers().get("Precedence").and_then(|value| value.value().as_text().map(str::to_lowercase));
+        precedence.is_some_and(|precedence| ["bulk", "list", "junk"].contains(&precedence.trim()))
+    };
+    let kind = if is_bulk {
+        Kind::News
+    } else if NOBODY.is_match(&from.address) || has("Auto-Submitted") && !has("In-Reply-To") {
+        Kind::Updates
+    } else {
+        Kind::ForYou
+    };
+    let files = attached(&mail).into_iter().enumerate().filter(|(_, (_, is_in_page))| !is_in_page);
+    let files = files.map(|(index, (part, _))| MailFile {
+        index: index as u32,
+        name: name_of(&part, index),
+        mime: mime_of(&part),
+        size: part.nested().map_or_else(|| part.decoded_len(), |nested| nested.raw().len()) as u64,
+    });
+    Some(Content {
+        message_id,
+        refs,
+        to: parties(mail.to()),
+        cc: parties(mail.cc()),
+        reply_to: parties(mail.reply_to()),
+        at: mail.date().and_then(|date| Timestamp::from_second(date.to_timestamp()).ok()),
+        text: cut(text),
+        quoted: cut(quoted),
+        files: files.collect(),
+        has_page: page.is_some(),
+        unsubscribe: unsubscribe(&mail),
+        from,
+        subject,
+        kind,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mail(head: &str, body: &str) -> Content {
+        read(format!("{head}\r\n\r\n{body}").replace("\r\n", "\n").replace('\n', "\r\n").as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_letter_from_a_friend() {
+        let read = mail(
+            "From: Kari Berg <Kari@Berg.example>\nTo: bob@example.com, \"Alice\" <alice@example.com>\nSubject: =?utf-8?q?P=C3=A5ske?=\n\
+             Date: Thu, 24 Dec 2026 09:15:00 +0100\nMessage-ID: <one@berg.example>\nReferences: <zero@berg.example>\n\
+             Content-Type: text/plain; charset=utf-8",
+            "Blir dere med på hytta?\n\nKari",
+        );
+        assert_eq!((read.from.name.as_str(), read.from.address.as_str()), ("Kari Berg", "kari@berg.example"));
+        assert_eq!((read.subject.as_str(), read.to.len(), read.kind), ("Påske", 2, Kind::ForYou));
+        assert_eq!((read.message_id.as_str(), read.refs), ("one@berg.example", vec!["zero@berg.example".to_owned()]));
+        assert_eq!(read.at.unwrap().to_string(), "2026-12-24T08:15:00Z");
+        assert_eq!(read.text, "Blir dere med på hytta?\n\nKari");
+    }
+
+    #[test]
+    fn newsletters_and_notices_are_told_apart() {
+        let news = mail(
+            "From: Shop <news@shop.example>\nSubject: Sale\nList-Unsubscribe: <mailto:stop@shop.example?subject=stop%20it>, <https://shop.example/stop?x=1>\n\
+             List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+            "Buy now",
+        );
+        assert_eq!(
+            (news.kind, news.unsubscribe),
+            (Kind::News, Some(Stop::Ask("https://shop.example/stop?x=1".into())))
+        );
+        let by_mail = mail(
+            "From: Club <news@club.example>\nSubject: News\nList-Unsubscribe: <mailto:stop@club.example?subject=stop%20it>",
+            "Hello",
+        );
+        let stop = Stop::Write { to: "stop@club.example".into(), subject: "stop it".into() };
+        assert_eq!(by_mail.unsubscribe, Some(stop));
+        let notice = mail("From: Post <no-reply@post.example>\nSubject: Your parcel", "It is here");
+        assert_eq!((notice.kind, notice.unsubscribe), (Kind::Updates, None));
+    }
+
+    #[test]
+    fn subjects_lose_their_marks() {
+        assert_eq!(bare_subject("Re: SV: Fwd: Dinner on Friday"), "Dinner on Friday");
+        assert_eq!(bare_subject("Regarding: the roof"), "Regarding: the roof");
+    }
+
+    #[test]
+    fn files_come_out_as_they_went_in() {
+        let raw = "From: a@b.example\r\nSubject: Photo\r\nContent-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n\
+            Content-Type: text/plain\r\n\r\nHere it is\r\n--x\r\nContent-Type: image/png\r\nContent-Disposition: attachment; filename=\"../sea.png\"\r\n\
+            Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--x--\r\n";
+        let read = read(raw.as_bytes()).unwrap();
+        assert_eq!((read.files.len(), read.files[0].name.as_str(), read.files[0].size), (1, ".._sea.png", 5));
+        assert_eq!(file(raw.as_bytes(), 0, "").unwrap().1, b"hello");
+    }
+
+    #[test]
+    fn a_page_reaches_nowhere() {
+        let raw = "From: a@b.example\r\nSubject: </title><script>\r\nContent-Type: text/html\r\n\r\n\
+            <meta http-equiv=refresh content='0;url=https://spy.example'><script>x()</script><p style='color:red' onclick='x()'>Hi</p>";
+        let page = page(raw.as_bytes()).unwrap();
+        assert!(!page.contains("<script") && !page.contains("refresh") && !page.contains("onclick"), "{page}");
+        assert!(page.contains("color:red") && page.contains("default-src 'none'"));
+    }
+}

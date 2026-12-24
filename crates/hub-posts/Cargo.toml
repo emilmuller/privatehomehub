@@ -19,6 +19,7 @@ hub-live.workspace = true
 hub-protocol.workspace = true
 hub-talk.workspace = true
 hub-web.workspace = true
+hub-written.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 serde.workspace = true

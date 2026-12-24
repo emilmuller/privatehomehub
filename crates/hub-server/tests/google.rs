@@ -20,7 +20,7 @@ use axum::{
 use common::{TestHub, family, owner, refusal};
 use data_encoding::{BASE64, BASE64URL_NOPAD};
 use hub_client::{
-    Error, PageSignIn, Session,
+    Error, PageSignIn, Session, SignInFor,
     protocol::{
         ProblemCode,
         accounts::{Registration, SignIn},
@@ -158,7 +158,7 @@ async fn google() -> (Google, String, TestHub, Session, uuid::Uuid) {
 
 /// What a person does: the app opens a page, and they say yes there.
 async fn sign_in(session: &Session) -> Result<AccountCalendars, Error> {
-    let page = PageSignIn::begin(session, "google", Some(EMAIL.into())).await?;
+    let page = PageSignIn::begin(session, SignInFor::Calendars, "google", Some(EMAIL.into())).await?;
     let browser = reqwest::Client::builder().no_proxy().build().unwrap();
     let address = page.address().to_owned();
     let visit = tokio::spawn(async move { browser.get(address).send().await.unwrap().text().await.unwrap() });

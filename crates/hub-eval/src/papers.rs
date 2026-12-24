@@ -33,7 +33,7 @@ async fn drawer(world: &World) -> anyhow::Result<()> {
 
 async fn photo_of_a_receipt(world: &mut World) -> anyhow::Result<()> {
     drawer(world).await?;
-    let receipt = world.emil.search(None, "oppvaskmaskin").await?.files[0].id.to_string();
+    let receipt = world.emil.search(None, "oppvaskmaskin", None).await?.files[0].id.to_string();
     let answer = world.ask("Is the dishwasher still under warranty?").await?;
     world.check_saw("knows until when", says(&answer, "2028"), &answer);
     world.check("shows the receipt", world.used("show", &receipt));

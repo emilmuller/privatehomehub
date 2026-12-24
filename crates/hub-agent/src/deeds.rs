@@ -257,6 +257,34 @@ pub static DEEDS: &[Deed] = &[
         "{ id, proposal: id }",
         "Removes what was added because of a proposal.",
     ),
+    // Mail, for which there are also tools of its own
+    deed(
+        "mail.mailboxes",
+        "GET",
+        "/mail/mailboxes",
+        Looks,
+        "",
+        "The person's mailboxes with their folders, and whether the hub still gets in. They add one in the app, under Mail.",
+    )
+    .shortened(mailboxes),
+    deed("mail.drafts", "GET", "/mail/drafts", Looks, "", "Mail that the person has begun to write or that did not go out."),
+    deed(
+        "mail.remember",
+        "POST",
+        "/mail/threads/{id}/remember",
+        Mine,
+        "{ id }",
+        "Has the hub read a conversation like a letter, and propose events, reminders and bills because of it. For the \
+         rest, see letters.list.",
+    ),
+    deed(
+        "mail.unsubscribe",
+        "POST",
+        "/mail/threads/{id}/unsubscribe",
+        Final,
+        "{ id }",
+        "Tells whoever sends a newsletter to stop.",
+    ),
     deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everybody at home."),
     // Photos and files, for which there are also tools that take many at once
     deed("photos.order", "GET", "/photos/order/spaces", Looks, "", "Whether the hub keeps photos in order by itself."),
@@ -567,11 +595,22 @@ impl Deed {
     }
 }
 
-fn in_an_address(text: &str) -> String {
+pub fn in_an_address(text: &str) -> String {
     let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-._~".contains(byte);
     let bytes =
         text.bytes().map(|byte| if is_plain(&byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") });
     bytes.collect()
+}
+
+/// Which folders there are is worth knowing, their ids are not.
+fn mailboxes(mut all: Value) -> Value {
+    for mailbox in all.as_array_mut().into_iter().flatten() {
+        let folders =
+            mailbox["folders"].as_array().into_iter().flatten().map(|folder| folder["name"].clone()).collect();
+        mailbox["folders"] = Value::Array(folders);
+        mailbox["service"] = mailbox["service"]["name"].clone();
+    }
+    all
 }
 
 /// The next day and a half by the hour, and the days after that.

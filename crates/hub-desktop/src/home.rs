@@ -42,6 +42,8 @@ const INNER: Pixels = px(12.);
 const CLOSE: Pixels = px(20.);
 /// Narrower than this, everything stands in one column, for a window at the edge of the screen.
 const NARROW: Pixels = px(620.);
+/// With less than this, the parts of the day beside each other are slim.
+const SLIM: Pixels = px(960.);
 /// The least that something to open is wide.
 const LEAST: Pixels = px(63.);
 /// The same for a part of what there is to know, with the gap beside it.
@@ -181,8 +183,7 @@ impl Home {
                 .text_body(&style)
                 .text_size(px(16.))
                 .line_height(px(24.))
-                .text_color(gpui_kit::white())
-                .child(in_words(today, cx))
+                .child(in_words(today, gpui_kit::white()))
                 .rise("brief-words", 2)
         });
         div()
@@ -223,12 +224,12 @@ impl Home {
 
     /// What there is to know at home: what needs somebody, what is left to set up, and the one thing about the house and
     /// about each screen that the AI made.
-    fn at_home(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn at_home(&self, is_slim: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let home = cx.weak_entity();
         let all = move |window: &mut Window, cx: &mut App| {
             let _ = home.update(cx, |home, cx| home.pull(true, window, cx));
         };
-        if let Some(card) = card(&self.today, all, cx) {
+        if let Some(card) = card(&self.today, is_slim, all, cx) {
             return Some(card);
         }
         let mut lines: Vec<AnyElement> = Vec::new();
@@ -509,7 +510,7 @@ impl Render for Home {
         let edge = if is_narrow { CLOSE } else { EDGE };
         let bar = Toolbar::new("").bare().right(div().flex().children(doing(cx)));
         let bar = on_photo(bar.right(self.sharing.clone()).right(self.profile(cx)));
-        let at_home = self.at_home(cx);
+        let at_home = self.at_home(!is_narrow && whole.width < SLIM, cx);
         // Side by side there is only room for so many. Below each other they are all there.
         let fit = ((whole.width - edge * 2.) / PART) as usize;
         let count = self.glances.len() + usize::from(at_home.is_some());

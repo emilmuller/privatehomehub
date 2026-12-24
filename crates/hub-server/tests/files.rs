@@ -302,7 +302,7 @@ async fn copying_and_the_tree_of_folders() {
 }
 
 async fn ids(session: &Session, text: &str) -> Vec<uuid::Uuid> {
-    session.search(None, text).await.unwrap().files.into_iter().map(|file| file.id).collect()
+    session.search(None, text, None).await.unwrap().files.into_iter().map(|file| file.id).collect()
 }
 
 /// Waits until a file has this name in a home database, or is not in it. `None` stands for the shared one.
@@ -366,7 +366,7 @@ async fn finding_photos_by_what_they_show() {
         let space = if n == 2 { Space::Private } else { Space::Household };
         uploaded.push(anna.upload(&path, space, None, |_| ()).await.unwrap().id);
     }
-    while anna.search(None, "anything").await.unwrap().unseen > 0 {
+    while anna.search(None, "anything", None).await.unwrap().unseen > 0 {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     for (text, n) in [("Cow on the beach", 0), ("en ko på stranden", 0), ("fried fish", 1), ("two cups of coffee", 2)]
@@ -397,7 +397,7 @@ async fn the_best_of_nearly_equal_photos() {
         moved.save(&path).unwrap();
         shots.push(emil.upload(&path, Space::Household, None, |_| ()).await.unwrap().id);
     }
-    while anna.search(None, "anything").await.unwrap().unseen > 0 {
+    while anna.search(None, "anything", None).await.unwrap().unseen > 0 {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     let deed = put_in_order(&emil, Space::Household, DeedKind::Alike).await.unwrap();

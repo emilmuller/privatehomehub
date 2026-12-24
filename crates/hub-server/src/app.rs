@@ -19,6 +19,7 @@ use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
+use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::Papers;
@@ -55,6 +56,7 @@ pub struct App {
     pub messages: Messages,
     pub chat_ai: ChatAi,
     pub papers: Papers,
+    pub mail: Mail,
     pub posts: Posts,
     pub notices: Notices,
     pub days: Days,
@@ -152,7 +154,8 @@ pub fn router(app: App) -> Router {
                 .merge(hub_plugins::router())
                 .merge(hub_messages::router())
                 .merge(hub_posts::router())
-                .merge(hub_chat_ai::router()),
+                .merge(hub_chat_ai::router())
+                .merge(hub_mail::router()),
         )
         .fallback(async || ApiError::not_found())
         .layer(middleware::from_fn_with_state(app.gate.clone(), add_nonce))

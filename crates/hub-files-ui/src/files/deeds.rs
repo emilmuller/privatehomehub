@@ -16,13 +16,15 @@ use hub_client::{
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
-use super::{Explorer, Renaming, keys::keys, places::Where, things};
+use super::{Explorer, Renaming, keys::keys, open_document, places::Where, things};
 use crate::{on_home::show_on_home, uploads::Target};
 
 /// What can be done with something that is chosen.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Deed {
     Open,
+    /// Opens the document that something is in.
+    Document,
     /// Goes to the folder something is in.
     Find,
     Tab,
@@ -56,6 +58,7 @@ impl Deed {
     pub fn looks(self) -> (Icon, &'static str, &'static str) {
         match self {
             Self::Open => (Icon::Eye, "Open", "Enter"),
+            Self::Document => (Icon::File, "Open the document it is in", ""),
             Self::Find => (Icon::Folder, "Show in its folder", ""),
             Self::Tab => (Icon::Named("tab-add"), "Open in a new tab", "Ctrl+Enter"),
             Self::Apart => (Icon::Apart, "Open in a new window", ""),
@@ -191,6 +194,16 @@ impl Explorer {
         if self.here == Where::Trash {
             return vec![Deed::BringBack, Deed::Erase];
         }
+        // What is in a document stays there, but a copy can go anywhere.
+        if files.iter().any(|file| file.within.is_some()) {
+            return match files {
+                [file] if file.is_picture() => {
+                    vec![Deed::Open, Deed::Apart, Deed::Document, Deed::Find, Deed::Save, Deed::Copy, Deed::About]
+                }
+                [_] => vec![Deed::Open, Deed::Document, Deed::Find, Deed::Save, Deed::Copy, Deed::About],
+                _ => vec![Deed::Save, Deed::Copy],
+            };
+        }
         let share = if files.iter().any(|file| file.space == Space::Household) { Deed::Hide } else { Deed::Share };
         let [file] = files else { return vec![Deed::Save, Deed::Cut, Deed::Copy, share, Deed::Trash] };
         let mut deeds = match file.kind {
@@ -221,11 +234,25 @@ impl Explorer {
     }
 
     pub fn act(&mut self, deed: Deed, files: &[File], window: &mut Window, cx: &mut Context<Self>) {
+        // The keys do not ask first what can be done.
+        let deed = match deed {
+            Deed::Cut if files.iter().any(|file| file.within.is_some()) => Deed::Copy,
+            Deed::Rename | Deed::Trash if files.iter().any(|file| file.within.is_some()) => {
+                return self.say("It belongs to its document, and changes only with it", cx);
+            }
+            deed => deed,
+        };
         match (deed, files) {
             (_, []) => {}
+            (Deed::Document, [file, ..]) => {
+                if let Some(within) = &file.within {
+                    self.trouble = None;
+                    open_document(within, cx);
+                }
+            }
             (Deed::Open, [file, ..]) => self.click(file, window, cx),
             (Deed::Find, [file, ..]) => {
-                let id = file.id;
+                let id = file.within.as_ref().map_or(file.id, |within| within.file);
                 self.go(Where::around(file), window, cx);
                 self.expected = vec![id];
             }
@@ -323,6 +350,7 @@ impl Explorer {
             return;
         }
         let is_here = to.folder.map_or(Where::Top(to.space), Where::Folder) == self.here;
+        let copy = copy || files.iter().any(|file| file.within.is_some());
         let session = Account::session(cx);
         self.run(cx, async move {
             let to = destination(to);

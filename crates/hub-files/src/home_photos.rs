@@ -402,6 +402,7 @@ impl Candidate {
             moves: false,
             alike: 0,
             away: false,
+            within: None,
         };
         HomePhoto { photo, reason: self.reason }
     }

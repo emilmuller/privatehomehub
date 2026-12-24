@@ -94,6 +94,7 @@ impl World {
             allow_local_web: true,
             weather_service: None,
             sign_in_service: None,
+            mail_service: None,
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
         })
@@ -353,7 +354,7 @@ impl World {
         std::fs::write(&path, content)?;
         let id = who.upload(&path, space, None, |_| {}).await?.id;
         for _ in 0..600 {
-            if who.search(None, word).await?.files.iter().any(|file| file.id == id) {
+            if who.search(None, word, None).await?.files.iter().any(|file| file.id == id) {
                 return Ok(id);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

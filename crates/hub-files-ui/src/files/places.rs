@@ -62,13 +62,13 @@ impl Where {
         matches!(self, Self::Recent | Self::Trash | Self::Found(_))
     }
 
-    fn of(space: Space, folder: Option<Uuid>) -> Self {
+    pub fn of(space: Space, folder: Option<Uuid>) -> Self {
         folder.map_or(Self::Top(space), Self::Folder)
     }
 
-    /// Where a file is.
+    /// Where a file is. For something in a document, where the document is.
     pub fn around(file: &File) -> Self {
-        Self::of(file.space, file.parent)
+        Self::of(file.space, file.within.as_ref().map_or(file.parent, |within| within.folder))
     }
 }
 

@@ -13,7 +13,7 @@ use hub_client::{
 };
 use uuid::Uuid;
 
-use crate::family::Family;
+use crate::{family::Family, story};
 
 const PAPERS: &[(&str, &[&str])] = &[
     (
@@ -40,6 +40,18 @@ pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     upload(&family.bob, scratch, BOBS, Space::Private, None).await?;
     photograph_receipt(&family.bob, scratch).await?;
     collect_garden(&family.alice).await
+}
+
+/// A document with pictures, in the folder for holidays.
+pub async fn tell_story(bob: &Session, data: &Path) -> anyhow::Result<()> {
+    let Some(story) = story::write(&data.join("samples"))? else { return Ok(()) };
+    let folders = bob.files(Space::Household, None, 0).await?;
+    let holidays = folders.iter().find(|file| file.kind == FileKind::Folder && file.name == "Holidays");
+    let path = data.join("papers").join(story::NAME);
+    fs::create_dir_all(data.join("papers"))?;
+    fs::write(&path, story)?;
+    bob.upload(&path, Space::Household, holidays.map(|folder| folder.id), |_| {}).await?;
+    Ok(fs::remove_file(&path)?)
 }
 
 /// What most people do with a receipt. Its name says nothing, but the hub can read it.

@@ -1,0 +1,658 @@
+//! The mailboxes that people have elsewhere, such as at Gmail.
+//!
+//! The hub keeps a copy of all mail at home, in a database for each person ([`store`]). For every mailbox one task
+//! stays connected to its service ([`work`]), takes over what is new and tells it what somebody did here ([`sync`]).
+//! Mails are taken apart when they come ([`content`], [`text`]), sorted by the AI ([`sort`]), and written here
+//! ([`write`]). [`server`] has the languages of the services: IMAP and SMTP.
+//!
+//! A mailbox is private to its owner. Nothing in this crate takes a mail from somebody by its id alone: everything
+//! begins with a [`Reader`], and only their database is opened. The AI reads it through the same door. So does the search
+//! of the hub ([`finding`]), which keeps it on the shelf of its owner, and the overview of their day ([`noticing`]).
+//!
+//! What a mail says comes from outside and could try to talk the AI into something. So the models that look at mails by
+//! themselves can do nothing but fill in a form.
+
+mod content;
+mod finding;
+mod noticing;
+mod routes;
+mod server;
+mod sort;
+mod store;
+mod sync;
+mod text;
+mod work;
+mod write;
+
+pub use routes::router;
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use bytes::Bytes;
+use futures::{StreamExt, TryStreamExt, stream};
+use hub_accounts::{Account, Accounts, OTHER, Part};
+use hub_ai::{Message, Reply, ToolDefinition};
+use hub_files::{Files, FilesError};
+use hub_home::{Home, HomeError};
+use hub_index::Index;
+use hub_internet::Internet;
+use hub_live::{Live, To};
+use hub_papers::{Papers, PapersError};
+use hub_postgres::{AccountDatabases, PerAccount};
+use hub_protocol::{
+    Destination, NewUpload, UploadState,
+    accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
+    mail::{
+        ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailFile, MailNews, Mailbox, MailboxDetails,
+        MailboxState, NewMailbox, Party, Thread, Threads,
+    },
+    papers::Paper,
+};
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use content::Stop;
+use server::{IMAP_PORT, Leads, Lines, SMTP_PORT, Server, Servers, Trouble};
+use store::{MailboxRow, Store};
+use sync::{Stopped, Visit};
+use work::{Job, Worker};
+
+/// The part of the hub this is, for [`Account::used_for`].
+const PART: &str = "mail";
+/// What the database of each person is for.
+const PURPOSE: &str = "mail";
+/// How many whole mails are remembered, for somebody who opens one file after the other.
+const RAWS: usize = 4;
+
+/// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
+pub type Ask = dyn for<'a> Fn(
+        Uuid,
+        &'a str,
+        &'a [ToolDefinition],
+        &'a [Message],
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<Reply>>
+    + Send
+    + Sync;
+
+#[derive(Debug, thiserror::Error)]
+pub enum MailError {
+    #[error("there is no such mail")]
+    NotFound,
+    /// In words for the person.
+    #[error("{0}")]
+    Invalid(String),
+    /// The service is the reason, in words for the person.
+    #[error("{0}")]
+    Service(String),
+    #[error(transparent)]
+    Accounts(#[from] hub_accounts::Error),
+    #[error(transparent)]
+    Files(#[from] FilesError),
+    #[error(transparent)]
+    Papers(#[from] PapersError),
+    #[error(transparent)]
+    Home(#[from] HomeError),
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+impl From<Trouble> for MailError {
+    fn from(trouble: Trouble) -> Self {
+        Self::Service(trouble.to_string())
+    }
+}
+
+impl From<Stopped> for MailError {
+    fn from(stopped: Stopped) -> Self {
+        match stopped {
+            Stopped::There(trouble) => trouble.into(),
+            Stopped::Here(error) => error,
+        }
+    }
+}
+
+pub type Result<T, E = MailError> = std::result::Result<T, E>;
+
+fn invalid<T>(why: impl Into<String>) -> Result<T> {
+    Err(MailError::Invalid(why.into()))
+}
+
+/// Whose mail to look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reader {
+    pub user: Uuid,
+    pub person: Uuid,
+}
+
+/// What the hub needs to have mail.
+pub struct Setup {
+    pub databases: AccountDatabases,
+    pub accounts: Accounts,
+    pub internet: Internet,
+    pub home: Home,
+    pub files: Files,
+    pub papers: Papers,
+    pub index: Index,
+    pub live: Live,
+    /// A small model is enough to sort mail.
+    pub sorter: Box<Ask>,
+    pub writer: Box<Ask>,
+    /// Only in tests: `host:port/host:port` of servers on this computer that stand in for all services.
+    pub pretend: Option<String>,
+}
+
+/// Everything about mail. Cheap to clone.
+#[derive(Clone)]
+pub struct Mail(Arc<Inner>);
+
+struct Inner {
+    setup: Setup,
+    lines: Lines,
+    pretend: Option<Servers>,
+    stores: PerAccount<Store>,
+    workers: Mutex<HashMap<Uuid, Worker>>,
+    jobs: mpsc::UnboundedSender<Job>,
+    waiting: tokio::sync::Mutex<mpsc::UnboundedReceiver<Job>>,
+    unsorted: mpsc::UnboundedSender<Uuid>,
+    to_sort: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
+    raws: Mutex<VecDeque<(Uuid, Arc<Vec<u8>>)>>,
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the safe says about an account that has mail.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Use {
+    servers: Option<Servers>,
+}
+
+/// Where to send mail from this account and get it, if it has any.
+fn servers_of(account: &Account) -> Option<Servers> {
+    account.used_for::<Use>(PART).servers
+}
+
+/// Whether something could be an email address.
+fn is_address(text: &str) -> bool {
+    let is_fine = |part: &str| {
+        !part.is_empty() && !part.contains(|c: char| c.is_whitespace() || c.is_control() || "<>,;\"()".contains(c))
+    };
+    text.split_once('@').is_some_and(|(name, domain)| is_fine(name) && is_fine(domain) && !domain.contains('@'))
+}
+
+impl Mail {
+    pub fn new(setup: Setup) -> anyhow::Result<Self> {
+        let pretend = setup.pretend.as_deref().and_then(|both| both.split_once('/')).and_then(|(has, sends)| {
+            let (has, sends) = (Server::read(has, IMAP_PORT)?, Server::read(sends, SMTP_PORT)?);
+            Some(Servers { has, sends, login: None })
+        });
+        let lines = Lines::new(pretend.is_none())?;
+        let (jobs, waiting) = mpsc::unbounded_channel();
+        let (unsorted, to_sort) = mpsc::unbounded_channel();
+        Ok(Self(Arc::new(Inner {
+            stores: setup.databases.each(PURPOSE),
+            setup,
+            lines,
+            pretend,
+            workers: Default::default(),
+            jobs,
+            waiting: waiting.into(),
+            unsorted,
+            to_sort: to_sort.into(),
+            raws: Default::default(),
+        })))
+    }
+
+    fn accounts(&self) -> &Accounts {
+        &self.0.setup.accounts
+    }
+
+    /// The database of a person. Everybody else's stays closed.
+    async fn store(&self, user: Uuid) -> Result<Store> {
+        self.0.stores.open(user, async |database| Store::open(database.pool()).await).await
+    }
+
+    fn tell(&self, user: Uuid, topic: &str) {
+        if topic == MAIL {
+            self.tell_index(user);
+        }
+        self.0.setup.live.tell(To::User(user), topic);
+    }
+
+    /// The accounts of a person that have mail.
+    fn accounts_of(&self, user: Uuid) -> Result<Vec<Account>> {
+        let mut accounts = self.accounts().of(user)?;
+        accounts.retain(|account| servers_of(account).is_some());
+        Ok(accounts)
+    }
+
+    /// Whether a person has a mailbox here.
+    pub fn is_used_by(&self, user: Uuid) -> bool {
+        is_used_by(self.accounts(), user)
+    }
+
+    // Mailboxes
+
+    pub fn services(&self) -> Vec<Service> {
+        self.accounts().services(Part::Mail)
+    }
+
+    /// Finds out where the mail of an address is.
+    pub async fn find_service(&self, email: &str) -> Result<FoundService> {
+        let email = email.trim().to_lowercase();
+        let Some(service) = self.accounts().service_of(&email, Part::Mail).filter(|_| is_address(&email)) else {
+            return invalid("This is not an email address");
+        };
+        if service.id != OTHER {
+            return Ok(FoundService { service, needs_servers: false });
+        }
+        Ok(match self.look_for(&email).await {
+            Some(Leads::ToService(id)) => {
+                let service = self.accounts().service(id, Part::Mail).unwrap_or(service);
+                FoundService { service, needs_servers: false }
+            }
+            Some(Leads::To(_)) => FoundService { service, needs_servers: false },
+            None => FoundService { service, needs_servers: true },
+        })
+    }
+
+    async fn look_for(&self, email: &str) -> Option<Leads> {
+        if let Some(pretend) = &self.0.pretend {
+            return Some(Leads::To(pretend.clone()));
+        }
+        let domain = email.rsplit('@').next()?;
+        match server::find(&self.0.setup.internet, domain).await {
+            Some(found) => Some(found),
+            None => self.0.lines.guess(domain).await.map(Leads::To),
+        }
+    }
+
+    fn known_servers(&self, service: &str) -> Option<Servers> {
+        if self.0.pretend.is_some() {
+            return self.0.pretend.clone();
+        }
+        let (has, sends) = hub_accounts::servers_for_mail(service)?;
+        Some(Servers { has: Server::read(has, IMAP_PORT)?, sends: Server::read(sends, SMTP_PORT)?, login: None })
+    }
+
+    pub fn begin_sign_in(&self, reader: Reader, wanted: &BeginSignIn) -> Result<SignInPage> {
+        Ok(self.accounts().begin(reader.user, Part::Mail, wanted)?)
+    }
+
+    pub async fn finish_sign_in(&self, reader: Reader, finish: &FinishSignIn) -> Result<Mailbox> {
+        let account = self.accounts().finish(reader.user, finish).await?;
+        let servers = self.known_servers(&account.service).ok_or(MailError::NotFound)?;
+        self.keep_mailbox(reader, account, servers).await
+    }
+
+    /// Lets the hub into a mailbox with a password, or again if it is here already.
+    pub async fn add_mailbox(&self, reader: Reader, new: NewMailbox) -> Result<Mailbox> {
+        let email = new.account.username.trim().to_lowercase();
+        // Some services show their passwords in groups, and people copy the spaces around them.
+        let password = new.account.password.trim();
+        if !is_address(&email) || password.is_empty() {
+            return invalid("It needs an email address and a password");
+        }
+        let service = &new.account.service;
+        match self.accounts().service(service, Part::Mail).map(|service| service.sign_in) {
+            Some(SignIn::Password { .. }) => {}
+            Some(_) => return invalid("This service does not let the hub in with a password"),
+            None => return invalid("The hub does not know this service"),
+        }
+        let account = Account::new(reader.user, service, &email, password);
+        let said = new.account.address.as_deref().filter(|text| !text.trim().is_empty());
+        let servers = match (said, new.sends.as_deref().filter(|text| !text.trim().is_empty())) {
+            (Some(has), Some(sends)) => {
+                let both = (Server::read(has, IMAP_PORT), Server::read(sends, SMTP_PORT));
+                let (Some(has), Some(sends)) = both else {
+                    return invalid("These are not the names of servers. They look like mail.example.com");
+                };
+                Servers { has, sends, login: None }
+            }
+            (None, None) => match self.known_servers(service) {
+                Some(servers) => servers,
+                None => match self.look_for(&email).await {
+                    Some(Leads::To(servers)) => servers,
+                    _ => {
+                        return invalid(
+                            "Which servers does it use? The help pages of the service call them IMAP and SMTP",
+                        );
+                    }
+                },
+            },
+            _ => return invalid("It needs both servers: the one that has the mail, and the one that sends it"),
+        };
+        self.keep_mailbox(reader, account, servers).await
+    }
+
+    /// Keeps an account if its mail can be read.
+    async fn keep_mailbox(&self, reader: Reader, mut account: Account, mut servers: Servers) -> Result<Mailbox> {
+        let address = account.username.to_lowercase();
+        let proof = self.accounts().proof(&account).await?;
+        let mut entered = self.0.lines.enter(&servers, &address, &proof).await;
+        if let (Err(Trouble::SignIn(_)), None, OTHER) = (&entered, &servers.login, account.service.as_str()) {
+            // Smaller services often know people only by the first half of their address.
+            let login = address.split('@').next().map(str::to_owned);
+            let other = Servers { login, ..servers.clone() };
+            if let Ok(room) = self.0.lines.enter(&other, &address, &proof).await {
+                (entered, servers) = (Ok(room), other);
+            }
+        }
+        let _ = entered?.logout().await;
+
+        let known = self.accounts_of(reader.user)?.into_iter().find(|known| known.username.to_lowercase() == address);
+        let uses = Use { servers: Some(servers) };
+        match known {
+            Some(known) => {
+                account = self.accounts().change(reader.user, known.id, |known| {
+                    known.sign_in_like(&account);
+                    known.use_for(PART, &uses);
+                    known.clone()
+                })?;
+            }
+            None => {
+                account.use_for(PART, &uses);
+                self.accounts().add(&account)?;
+            }
+        }
+        let person = self.0.setup.home.person(reader.person).await?;
+        let name = person.map(|person| person.name).unwrap_or_default();
+        self.store(reader.user).await?.add_mailbox(account.id, &address, &name).await?;
+        self.start_over(reader.user, account.id);
+        self.tell(reader.user, MAIL);
+        self.mailbox(reader, account.id).await
+    }
+
+    pub async fn mailboxes(&self, reader: Reader) -> Result<Vec<Mailbox>> {
+        let accounts = self.accounts_of(reader.user)?;
+        if accounts.is_empty() {
+            return Ok(vec![]);
+        }
+        let store = self.store(reader.user).await?;
+        let mut mailboxes = vec![];
+        for row in store.mailboxes().await? {
+            // Without the account it is about to go.
+            let Some(account) = accounts.iter().find(|account| account.id == row.id) else { continue };
+            let state = lock(&self.0.workers).get(&row.id).map(Worker::state);
+            mailboxes.push(Mailbox {
+                id: row.id,
+                service: self.accounts().about(account, Part::Mail).service,
+                address: row.address,
+                details: MailboxDetails { name: row.name, signature: row.signature, sorts: row.sorts },
+                state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
+                folders: store.show_folders(row.id).await?,
+            });
+        }
+        Ok(mailboxes)
+    }
+
+    pub async fn mailbox(&self, reader: Reader, id: Uuid) -> Result<Mailbox> {
+        self.mailboxes(reader).await?.into_iter().find(|mailbox| mailbox.id == id).ok_or(MailError::NotFound)
+    }
+
+    pub async fn change_mailbox(&self, reader: Reader, id: Uuid, details: &MailboxDetails) -> Result<Mailbox> {
+        self.store(reader.user).await?.change_mailbox(id, details).await?;
+        self.sort_soon(reader.user);
+        self.tell(reader.user, MAIL);
+        self.mailbox(reader, id).await
+    }
+
+    /// Lets go of a mailbox. Its mail disappears here, and nothing changes there.
+    pub async fn remove_mailbox(&self, reader: Reader, id: Uuid) -> Result<()> {
+        let account = self.accounts().get(reader.user, id)?;
+        if servers_of(&account).is_none() {
+            return Err(MailError::NotFound);
+        }
+        self.accounts().remove(reader.user, id)?;
+        lock(&self.0.workers).remove(&id);
+        self.accounts().give_back(&account).await;
+        self.store(reader.user).await?.remove_mailbox(id).await?;
+        self.tell(reader.user, MAIL);
+        Ok(())
+    }
+
+    // Conversations
+
+    pub async fn counts(&self, reader: Reader) -> Result<Counts> {
+        if !self.is_used_by(reader.user) {
+            return Ok(Counts::default());
+        }
+        self.store(reader.user).await?.counts().await
+    }
+
+    pub async fn find(&self, reader: Reader, find: &FindThreads) -> Result<Threads> {
+        if !self.is_used_by(reader.user) {
+            return Ok(Threads { threads: vec![], has_more: false });
+        }
+        self.store(reader.user).await?.find(find).await
+    }
+
+    pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
+        self.store(reader.user).await?.news(find).await
+    }
+
+    pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
+        self.store(reader.user).await?.thread(id).await
+    }
+
+    pub async fn change(&self, reader: Reader, change: &ChangeThreads) -> Result<()> {
+        let store = self.store(reader.user).await?;
+        // Asked before, because an empty conversation has no mailbox.
+        let mailboxes = store.mailboxes_of(&change.threads).await?;
+        store.change(&change.threads, change.change).await?;
+        self.wake(&mailboxes);
+        self.tell(reader.user, MAIL);
+        self.notices_changed(reader.user);
+        Ok(())
+    }
+
+    pub async fn people(&self, reader: Reader, beginning: &str) -> Result<Vec<Party>> {
+        if beginning.trim().is_empty() || !self.is_used_by(reader.user) {
+            return Ok(vec![]);
+        }
+        self.store(reader.user).await?.people(beginning).await
+    }
+
+    /// Looks for new mail right away, whatever went wrong before.
+    pub fn look_now(&self, reader: Reader) -> Result<()> {
+        for account in self.accounts_of(reader.user)? {
+            self.start_over(reader.user, account.id);
+        }
+        Ok(())
+    }
+
+    // Whole mails
+
+    /// A mail as it was sent. The hub does not keep these, because the files in them take a lot of room.
+    async fn raw(&self, reader: Reader, id: Uuid) -> Result<Arc<Vec<u8>>> {
+        // The database of the reader is asked first, so nobody gets something that others looked at before.
+        let store = self.store(reader.user).await?;
+        let mail = store.mail(id).await?;
+        if let Some((_, raw)) = lock(&self.0.raws).iter().find(|(known, _)| *known == id) {
+            return Ok(raw.clone());
+        }
+        let places = store.whereabouts(id).await?;
+        let mailbox = store.mailbox(mail.mailbox).await?;
+        let mut visit = self.visit(reader.user, store, mailbox).await?;
+        let raw = visit.raw(&places, &mail.message_id).await?;
+        let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
+        let raw =
+            Arc::new(raw.ok_or_else(|| MailError::Service("The service does not have this mail any more".into()))?);
+        let mut raws = lock(&self.0.raws);
+        raws.push_front((id, raw.clone()));
+        raws.truncate(RAWS);
+        Ok(raw)
+    }
+
+    /// Goes to the service of a mailbox.
+    async fn visit(&self, user: Uuid, store: Store, mailbox: MailboxRow) -> Result<Visit, Stopped> {
+        let mut has_tried = false;
+        loop {
+            let account = self.accounts().get(user, mailbox.id).map_err(MailError::from)?;
+            let servers = servers_of(&account).ok_or(MailError::NotFound)?;
+            let proof = self.accounts().proof(&account).await.map_err(Trouble::from)?;
+            match self.0.lines.enter(&servers, &mailbox.address, &proof).await {
+                Ok(room) => return Visit::begin(room, store, mailbox).await,
+                // The next key may still work.
+                Err(Trouble::SignIn(_))
+                    if !has_tried && self.accounts().was_refused(&account).map_err(MailError::from)? =>
+                {
+                    has_tried = true;
+                }
+                Err(trouble) => return Err(trouble.into()),
+            }
+        }
+    }
+
+    pub async fn file(&self, reader: Reader, mail: Uuid, index: u32) -> Result<(MailFile, Vec<u8>)> {
+        let row = self.store(reader.user).await?.mail(mail).await?;
+        let wanted = row.files.0.into_iter().find(|file| file.index == index).ok_or(MailError::NotFound)?;
+        let raw = self.raw(reader, mail).await?;
+        let found = tokio::task::spawn_blocking(move || content::file(&raw, index, &wanted.name)).await;
+        found.ok().flatten().ok_or(MailError::NotFound)
+    }
+
+    /// The mail as its sender designed it.
+    pub async fn page(&self, reader: Reader, mail: Uuid) -> Result<String> {
+        let raw = self.raw(reader, mail).await?;
+        let page = tokio::task::spawn_blocking(move || content::page(&raw)).await;
+        page.ok().flatten().ok_or(MailError::NotFound)
+    }
+
+    /// Keeps something among the files of the person.
+    pub async fn keep_file(
+        &self,
+        reader: Reader,
+        mail: Uuid,
+        index: u32,
+        to: Destination,
+    ) -> Result<hub_protocol::File> {
+        let (file, content) = self.file(reader, mail, index).await?;
+        self.keep(reader, file.name, file.mime, content, to).await
+    }
+
+    async fn keep(
+        &self,
+        reader: Reader,
+        name: String,
+        mime: String,
+        content: Vec<u8>,
+        to: Destination,
+    ) -> Result<hub_protocol::File> {
+        let files = &self.0.setup.files;
+        let me = files.viewer(reader.user, reader.person, false).await?;
+        let new = NewUpload {
+            space: to.space,
+            parent: to.parent,
+            name,
+            mime,
+            size: content.len() as u64,
+            content: hub_protocol::Bytes(blake3::hash(&content).as_bytes().to_vec()),
+            modified_at: None,
+            replaces: None,
+            history: None,
+        };
+        Ok(match files.begin_upload(&me, new).await? {
+            UploadState::Send { upload, offset } => {
+                let rest = Bytes::from(content).slice(offset as usize..);
+                files.receive(&me, upload, offset, stream::iter([Ok::<_, std::io::Error>(rest)])).await?;
+                files.finish_upload(&me, upload).await?
+            }
+            UploadState::Done(file) => *file,
+            UploadState::Deleted => return Err(MailError::NotFound),
+        })
+    }
+
+    /// The content of a file of the hub.
+    async fn hub_file(&self, reader: Reader, id: Uuid) -> Result<(String, String, Vec<u8>)> {
+        let files = &self.0.setup.files;
+        let me = files.viewer(reader.user, reader.person, false).await?;
+        let file = files.file(&me, id).await?;
+        if file.size > hub_protocol::mail::LARGEST_MAIL {
+            return invalid(format!("{} is too large for a mail", file.name));
+        }
+        let pieces = files.content(&me, id, 0..u64::MAX, None).await?;
+        let content =
+            pieces.map(|piece| piece.map_err(FilesError::from)).try_fold(Vec::new(), async |mut all, piece| {
+                all.extend_from_slice(&piece);
+                Ok(all)
+            });
+        Ok((file.name, file.mime, content.await?))
+    }
+
+    // Useful things
+
+    /// Has the hub look for dates, bills and chores in the newest mail of a conversation. What it finds waits with the
+    /// other paperwork until the person says yes.
+    pub async fn remember(&self, reader: Reader, thread: Uuid) -> Result<Paper> {
+        let store = self.store(reader.user).await?;
+        let mails = store.mails_of(thread).await?;
+        let mail = mails.iter().rev().find(|mail| !mail.is_mine).or(mails.last()).ok_or(MailError::NotFound)?;
+        let raw = self.raw(reader, mail.id).await?;
+        let papers = &self.0.setup.papers;
+        let to = papers.place(reader_of_papers(reader)).await?;
+        let name: String = mail
+            .subject
+            .chars()
+            .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c })
+            .take(100)
+            .collect();
+        let name = if name.trim().is_empty() { "Mail" } else { name.trim() };
+        let file = self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to).await?;
+        let paper = papers.hand_in(reader_of_papers(reader), &[file.id]).await?;
+        store.remembered(thread).await?;
+        self.tell(reader.user, MAIL);
+        Ok(paper)
+    }
+
+    /// Tells whoever sends this to stop.
+    pub async fn unsubscribe(&self, reader: Reader, thread: Uuid) -> Result<()> {
+        let store = self.store(reader.user).await?;
+        let mails = store.mails_of(thread).await?;
+        let found = mails.iter().rev().find_map(|mail| Some((mail, mail.unsubscribe.as_ref()?)));
+        let (mail, stop) = found.ok_or(MailError::NotFound)?;
+        match &stop.0 {
+            Stop::Ask(address) => {
+                let headers = [("content-type", "application/x-www-form-urlencoded")];
+                let request = hub_internet::Request {
+                    method: hub_internet::Method::POST,
+                    address,
+                    headers: headers
+                        .into_iter()
+                        .map(|(name, value)| (name.parse().expect("a name"), value.parse().expect("a value")))
+                        .collect(),
+                    body: Bytes::from_static(b"List-Unsubscribe=One-Click"),
+                    key: None,
+                };
+                let answer = self.0.setup.internet.send(request).await;
+                let is_done = answer.is_ok_and(|answer| answer.status().is_success());
+                if !is_done {
+                    return Err(MailError::Service(
+                        "They did not take it. Try again later, or do it on their page".into(),
+                    ));
+                }
+            }
+            Stop::Write { to, subject } => {
+                let mailbox = store.mailbox(mail.mailbox).await?;
+                self.write_and_forget(reader.user, &mailbox, to, subject).await?;
+            }
+            Stop::Visit(_) => return invalid("This only works on their page"),
+        }
+        Ok(())
+    }
+}
+
+/// Whether somebody has mail among their accounts elsewhere.
+pub fn is_used_by(accounts: &Accounts, user: Uuid) -> bool {
+    accounts.of(user).is_ok_and(|accounts| accounts.iter().any(|account| servers_of(account).is_some()))
+}
+
+fn reader_of_papers(reader: Reader) -> hub_papers::Reader {
+    hub_papers::Reader { user: reader.user, person: reader.person }
+}
