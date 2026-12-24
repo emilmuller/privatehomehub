@@ -241,8 +241,16 @@ fn is_plain(emoji: &Emoji) -> bool {
     !is_of_one && !is_zodiac
 }
 
+/// Small words that some emoji are found by, such as an egg that is fried "over easy". They say nothing about an event,
+/// and are the beginning of many words in other languages.
+const SMALL: [&str; 12] =
+    ["over", "under", "with", "from", "down", "into", "onto", "after", "before", "about", "that", "this"];
+
 /// How well a word stands for a text it is in, from 0 to 1.
 fn fits(text: &str, word: &str) -> f64 {
+    if SMALL.contains(&word) {
+        return 0.;
+    }
     let long = word.chars().count();
     if long < 2 && !word.chars().all(is_without_spaces) || long == 0 {
         return 0.;
@@ -320,6 +328,9 @@ mod tests {
             ("Beekeeping", &["🐝"]),
             ("Fishing", &["🎣"]),
             ("Museum", &["🏛️", "🖼️"]),
+            ("Sleepover", &["🛏️"]),
+            ("Overnatting", &["🛏️"]),
+            ("Undertegning", &[]),
             ("Rose Hill", &[]),
             ("Q3 review", &[]),
             ("Anna", &[]),
