@@ -9,4 +9,12 @@
 
 NASA and the USGS neither made this app nor recommend it.
 
-All landscapes are drawn from nothing but numbers.
+`photos/*.jpg` are made by `photos/prepare.py` out of photographs from Unsplash. The [Unsplash License](https://unsplash.com/license) lets everybody use them for free, also in something that is sold, and does not ask for a name. Only selling them unchanged and building a service like Unsplash out of them is not allowed. Thank you all the same to:
+
+- Northern lights: [Jonatan Pie](https://unsplash.com/photos/snow-mountain-with-aurora-borealis-EvKBHBGgaUo), in Iceland.
+- Winter: [Oleg Demakov](https://unsplash.com/photos/a-snowy-landscape-with-trees-in-the-foreground-AKhkPXnobXw).
+- Spring: [J. Balla Photography](https://unsplash.com/photos/the-sun-is-shining-through-the-trees-in-the-park-YOi3_KH71yI).
+- Summer: [Danny Rienecker](https://unsplash.com/photos/scenic-village-among-majestic-mountains-with-calm-water-fUDI2HhOWV8), Reine in Lofoten.
+- Autumn: [Ricardo Gomez Angel](https://unsplash.com/photos/a-path-through-a-forest-with-lots-of-trees-eis_TT6ntfo).
+- Christmas: [Pascal Debrunner](https://unsplash.com/photos/a-church-nestled-in-a-snowy-mountain-landscape--4iFZizAAZ8). Left and right are swapped.
+- Diwali: [Rohit Dey](https://unsplash.com/photos/a-city-is-lit-up-at-night-by-the-water-VQY_JeRQF5Q), the City Palace in Udaipur.

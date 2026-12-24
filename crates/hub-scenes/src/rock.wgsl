@@ -72,7 +72,7 @@ fn ball(in: Corner) -> @location(0) vec4f {
 
     // The map of the moon is only grey.
     let map = textureSampleGrad(color_map, around, land.uv, land.dx, land.dy).rgb;
-    let base = mix(pow(map.rrr, vec3f(1.55)) * 1.35, pow(map, vec3f(2.2)), is_mars);
+    let base = mix(pow(map.rrr, vec3f(1.55)) * 1.35, pow(map, vec3f(1.75)) * 0.74, is_mars);
     let tilt = vec2f(
         slope(textureSampleGrad(slopes_east, around, land.uv, land.dx, land.dy).r),
         slope(textureSampleGrad(slopes_north, around, land.uv, land.dx, land.dy).r));
@@ -83,7 +83,7 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let p = n * 420.0;
     let rough = vec2f(noise(p + east * 0.5) - noise(p - east * 0.5), noise(p + north * 0.5) - noise(p - north * 0.5))
         + 0.6 * vec2f(noise(p * 2.7 + east) - noise(p * 2.7 - east), noise(p * 2.7 + north) - noise(p * 2.7 - north));
-    let steep = tilt * mix(0.62, 1.5, is_mars) + rough * close * mix(0.07, 0.05, is_mars);
+    let steep = tilt * mix(0.62, 0.58, is_mars) + rough * close * mix(0.07, 0.05, is_mars);
     let normal = normalize(n - east * steep.x - north * steep.y);
 
     let up = dot(n, sun);
@@ -95,9 +95,11 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let out = max(dot(normal, -ray), 0.0);
     // Dust sends light back to where it comes from, so a full moon is bright up to its edge.
     let dusty = 2.0 * into / (into + out + 0.05);
-    let lit = mix(dusty * 0.62 + into * 0.5, into * 1.12, is_mars) * day;
+    let lit = (dusty * mix(0.62, 0.44, is_mars) + into * mix(0.5, 0.62, is_mars)) * day;
     let warm = mix(vec3f(1.0, 0.985, 0.96), vec3f(1.0, 0.93, 0.85), is_mars);
-    let ground = mix(base * 1.9, mix(base, dot(base, vec3f(0.3, 0.6, 0.1)) * vec3f(1.25, 0.92, 0.70), 0.42) * vec3f(1.24, 1.12, 0.95), is_mars);
+    // The map of Mars has richer colors than cameras close to it see. Its dust is the brown of caramel.
+    let caramel = dot(base, vec3f(0.42, 0.50, 0.08)) * vec3f(1.42, 0.84, 0.51);
+    let ground = mix(base * 1.9, mix(base, caramel, 0.74) * 1.16, is_mars);
     var light = ground * lit * warm * 1.75;
     // Light from the earth, so that the rest is not only black.
     light += ground * vec3f(0.55, 0.72, 1.0) * mix(0.011, 0.004, is_mars) * (0.35 + 0.65 * max(dot(n, -ray), 0.0));
@@ -114,10 +116,6 @@ fn ball(in: Corner) -> @location(0) vec4f {
         let dust = mix(vec3f(0.86, 0.56, 0.36), vec3f(0.42, 0.58, 0.80), clamp(low * (0.40 + toward), 0.0, 0.9));
         light = mix(light, light * vec3f(0.98, 0.95, 0.92), edge);
         light += dust * edge * sunny * mix(0.20, 0.34, f32(!hits)) * mix(1.0, 1.5, toward);
-        // Thin clouds of ice over the high ground, and in the morning.
-        let q = n * 5.0 + vec3f(view.drift * 9.0, 0.0, 0.0);
-        let ice = smoothstep(0.52, 0.86, noise(q * vec3f(1.0, 1.0, 2.6)) * 0.62 + noise(q * 3.1) * 0.38);
-        light = mix(light, vec3f(0.62, 0.66, 0.74) * max(up, 0.0) * 1.1, ice * 0.09 * f32(hits));
         return developed(light, in.position.xy, max(cover, edge * sunny * 0.8));
     }
     return developed(light, in.position.xy, cover);
