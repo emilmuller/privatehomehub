@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use hub_search::{Key, Part, Shelf, Thing};
 
-use crate::Audience;
+use crate::{Audience, HIDDEN};
 
 /// Whoever is further behind than this misses something.
 pub(crate) const MOST_WAITING: usize = 256;
@@ -41,17 +41,22 @@ impl Change {
 
     /// What disappears when this is taken from the shelf. Nothing if it does not stand there.
     pub(crate) fn end_of(key: &Key, shelf: &Shelf) -> hub_search::Result<Option<Self>> {
-        let Some((kind, title)) = shelf.name_of(key)? else { return Ok(None) };
+        let Some(name) = shelf.name_of(key)? else { return Ok(None) };
         let thing = Thing {
             key: key.clone(),
             version: 0,
-            kind: kind.into(),
-            title,
+            kind: name.kind.into(),
+            title: name.title,
             within: String::new(),
             parts: Vec::new(),
             at: None,
-            labels: Vec::new(),
+            labels: name.labels.into_iter().map(Into::into).collect(),
         };
         Ok(Some(Self { thing, how: How::Gone }))
+    }
+
+    /// Whether anybody hears of it. The AI listens to all news, so what is hidden from it is none.
+    pub(crate) fn is_for_all_ears(&self) -> bool {
+        !self.thing.labels.iter().any(|label| label == HIDDEN)
     }
 }

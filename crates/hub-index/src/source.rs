@@ -23,6 +23,10 @@ pub(crate) const PRIVATE: &str = "private";
 /// knows. The source gives it this label.
 pub const OUTSIDE: &str = "outside";
 
+/// Only people find it, and the AI does not, because they do not want it to. The source gives it this label, and says the
+/// same in [`Source::hidden`].
+pub const HIDDEN: &str = "hidden";
+
 /// Whether a thing is only for whoever it belongs to, once the index has marked it.
 pub fn is_private(thing: &Thing) -> bool {
     thing.labels.iter().any(|label| label == PRIVATE)
@@ -60,6 +64,12 @@ pub trait Source: Send + Sync {
 
     /// Which of these are still there for these people. It is asked before anything is shown, whatever the index thinks.
     fn still_there<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>>;
+
+    /// Which of these the AI must not get to see. It is asked like [`still_there`](Self::still_there), so that a change
+    /// counts from that moment on.
+    fn hidden<'a>(&'a self, _audience: Audience, _ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// Sends this id on the way that news of changes takes, if the source hears of them from somewhere else and only a little
     /// later. When it arrives, so has everything from before it, and a search finds what was written a moment ago. `false` if

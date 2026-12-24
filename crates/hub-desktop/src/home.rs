@@ -131,7 +131,7 @@ impl Home {
         let today = Today::of(cx);
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |this, _, cx| this.today.update(cx, Today::improve)).detach();
-        let whole = cx.new(|cx| Whole::new(true, cx));
+        let whole = cx.new(|cx| Whole::new(cx));
         cx.subscribe_in(&whole, window, |this, _, Folded, window, cx| this.pull(None, window, cx)).detach();
         Self {
             backdrop,

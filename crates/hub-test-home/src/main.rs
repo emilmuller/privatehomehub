@@ -7,6 +7,7 @@
 mod apps;
 mod calendar;
 mod chats;
+mod coding;
 mod day;
 mod family;
 mod files;
@@ -24,7 +25,6 @@ mod pretend_yr;
 mod projects;
 mod real_ai;
 mod story;
-mod workshop;
 
 use std::{fs, net::SocketAddr, path::Path};
 
