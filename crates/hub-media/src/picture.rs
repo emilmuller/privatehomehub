@@ -15,6 +15,9 @@ use crate::Result;
 pub const MAX_PICTURE: u64 = 200 << 20;
 const MAX_DECODED: u64 = 1 << 30;
 
+/// The longer side of a large preview.
+pub const LARGE: u32 = 1600;
+
 pub struct Previews {
     /// JPEG files.
     pub sizes: Vec<(PreviewSize, Vec<u8>)>,
@@ -30,6 +33,13 @@ pub fn previews(picture: Vec<u8>) -> Result<Previews> {
     }
     let (picture, turn, colours) = decode(&picture)?;
     shrink(picture, turn, colours)
+}
+
+/// A JPEG for a screen that shows more than the large preview has.
+pub fn sharp(picture: Vec<u8>) -> Result<Vec<u8>> {
+    const SCREEN: u32 = 3840;
+    let (picture, turn, colours) = decode(&picture)?;
+    jpeg(&upright(smaller(picture, SCREEN), turn, colours.as_deref()), 86)
 }
 
 /// The whole picture, the right way up and in ordinary colours.
@@ -108,26 +118,38 @@ pub(crate) fn heif(file: &[u8]) -> Result<DynamicImage> {
 pub(crate) fn shrink(mut picture: DynamicImage, turn: Orientation, colours: Option<Vec<u8>>) -> Result<Previews> {
     let mut sizes = Vec::new();
     // The small one is made from the large one, which is much quicker than starting over.
-    for (size, side, quality) in [(PreviewSize::Large, 1600, 82), (PreviewSize::Small, 560, 78)] {
-        let (width, height) = picture.dimensions();
-        if width.max(height) > side {
-            picture = picture.thumbnail(side, side);
-        }
+    for (size, side, quality) in [(PreviewSize::Large, LARGE, 82), (PreviewSize::Small, 560, 78)] {
+        picture = smaller(picture, side);
         if size == PreviewSize::Large {
-            picture.apply_orientation(turn);
-            picture = on_white(picture);
-            if let (DynamicImage::ImageRgb8(picture), Some(colours)) = (&mut picture, &colours) {
-                // A profile nobody understands is as good as none.
-                let _ = to_ordinary_colours(picture, colours);
-            }
+            picture = upright(picture, turn, colours.as_deref());
         }
-        let mut jpeg = Vec::new();
-        picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, quality))?;
-        sizes.push((size, jpeg));
+        sizes.push((size, jpeg(&picture, quality)?));
     }
     let tiny = picture.thumbnail(100, 100).to_rgba8();
     let glimpse = thumbhash::rgba_to_thumb_hash(tiny.width() as usize, tiny.height() as usize, &tiny);
     Ok(Previews { sizes, glimpse })
+}
+
+fn smaller(picture: DynamicImage, side: u32) -> DynamicImage {
+    let (width, height) = picture.dimensions();
+    if width.max(height) > side { picture.thumbnail(side, side) } else { picture }
+}
+
+/// The right way up, in ordinary colours, and with nothing that shines through.
+fn upright(mut picture: DynamicImage, turn: Orientation, colours: Option<&[u8]>) -> DynamicImage {
+    picture.apply_orientation(turn);
+    picture = on_white(picture);
+    if let (DynamicImage::ImageRgb8(picture), Some(colours)) = (&mut picture, colours) {
+        // A profile nobody understands is as good as none.
+        let _ = to_ordinary_colours(picture, colours);
+    }
+    picture
+}
+
+fn jpeg(picture: &DynamicImage, quality: u8) -> Result<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    picture.write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, quality))?;
+    Ok(jpeg)
 }
 
 /// Photos from modern phones have stronger colours than most programs expect, and look pale in them.

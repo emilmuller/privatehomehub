@@ -109,12 +109,54 @@ impl RenderOnce for Tile {
 
 /// What Home shows of one part of the app: quiet words, and under them a few [`Tile`]s.
 pub fn glance(words: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
+    glance_with(words, None, cx)
+}
+
+/// The same with something at the other end of the quiet words, such as a small button that shows the rest.
+pub fn glance_with(words: impl Into<SharedString>, end: Option<AnyElement>, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .child(div().px(px(12.)).pb(px(6.)).text_caption(&style).font_weight(FontWeight::SEMIBOLD).child(words.into()))
+    let words = div()
+        .min_w_0()
+        .truncate()
+        .text_caption(&style)
+        .text_color(style.colors.text_tertiary)
+        .font_weight(FontWeight::MEDIUM)
+        .child(words.into());
+    let heading = div().flex().items_center().justify_between().gap(px(8.)).h(px(24.)).pl(px(12.)).pr(px(4.));
+    div().flex().flex_col().w_full().child(heading.child(words).children(end))
+}
+
+/// What a [`Tile`] says: a picture as large as [`FRONT`], and two lines of words beside it. The first one stands out if it
+/// is new. More goes at the other end, such as a [`badge`].
+pub fn two_lines(
+    front: impl IntoElement,
+    big: impl Into<SharedString>,
+    small: impl Into<SharedString>,
+    is_new: bool,
+    cx: &App,
+) -> gpui_kit::Div {
+    let style = cx.style();
+    let weight = if is_new { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .text_body(&style)
+        .child(div().truncate().font_weight(weight).child(big.into()))
+        .child(div().truncate().text_color(style.colors.text_secondary).child(small.into()));
+    div().flex().items_center().gap(px(12.)).child(front).child(words)
+}
+
+/// How large the picture is that stands before two lines of words: a face, an icon or a [`plate`].
+pub const FRONT: Pixels = px(36.);
+
+/// Room for a picture before two lines of words, with the picture in the middle.
+pub fn front(picture: impl IntoElement) -> gpui_kit::Div {
+    div().flex().flex_none().items_center().justify_center().size(FRONT).child(picture)
+}
+
+/// The same with a colour behind it, for what has no shape of its own beside faces.
+pub fn plate(picture: impl IntoElement, color: Hsla) -> gpui_kit::Div {
+    front(picture).rounded(FRONT * 0.26).bg(color)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,7 +417,7 @@ impl RenderOnce for Launcher {
             .w(self.width)
             .pt(px(10.))
             .pb(px(9.))
-            .rounded(style.metrics.control_radius)
+            .rounded(style.metrics.card_radius)
             .hover(|this| this.bg(c.subtle_hover))
             .active(|this| this.bg(c.subtle_pressed))
             .on_click(move |event, window, cx| on_click(event, window, cx))
@@ -404,7 +446,7 @@ impl RenderOnce for Launcher {
                     div().absolute().top(px(5.)).left(self.width / 2. + px(6.)).child(badge(self.waiting, &style)),
                 )
             })
-            .children(focus.ring(style.metrics.control_radius, &style))
+            .children(focus.ring(style.metrics.card_radius, &style))
     }
 }
 
