@@ -1,6 +1,7 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Role, SharedString, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
 use hub_app::{Account, Loaded, failure, go_to_screen, gone, online, show, thing};
+use hub_astronomy_ui::SkyPicture;
 use hub_client::protocol::calendar::*;
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
@@ -20,6 +21,8 @@ use crate::{
 /// A closer look at one event, with what can be done about it.
 pub struct Details {
     occurrence: Occurrence,
+    /// Where to look, for something in the sky.
+    sky: Option<Entity<SkyPicture>>,
     event: Loaded<Event>,
     known: Known,
     editable: bool,
@@ -62,8 +65,10 @@ impl Details {
                 let session = Account::session(cx);
                 Loaded::fetch(cx, |this: &mut Self| &mut this.event, async move { session.event(id).await });
             }
+            let sky = occurrence.sky.as_ref().map(|scene| cx.new(|_| SkyPicture::new(scene)));
             Self {
                 occurrence,
+                sky,
                 event: Loaded::Loading,
                 known,
                 editable,
@@ -191,7 +196,8 @@ impl Details {
             let names: Vec<_> = o.reminders.iter().map(|minutes| reminder(*minutes, whole_days)).collect();
             lines.push(line(Icon::Bell, text(names.join(", "))));
         }
-        if let Some(notes) = self.event.ready().map(|event| &event.details.notes).filter(|notes| !notes.is_empty()) {
+        let notes = self.event.ready().map_or(&o.notes, |event| &event.details.notes);
+        if !notes.is_empty() {
             lines.push(line(Icon::Notes, text(notes.clone())));
         }
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
@@ -267,7 +273,8 @@ impl Render for Details {
             .flex()
             .flex_col()
             .gap(px(14.))
-            .children(icon)
+            .children(icon.filter(|_| self.sky.is_none()))
+            .children(self.sky.clone())
             .children(facts)
             .when(self.elsewhere && !self.deleting, |this| {
                 let day = self.occurrence.when.start().date();

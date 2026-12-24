@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Offer, ask_file, failure, online};
-use hub_client::protocol::calendar::*;
+use hub_client::protocol::{calendar::*, colors};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, open_dialog, region, smooth,
@@ -21,7 +21,7 @@ use crate::{
     provided::{Choices, Chosen},
     special,
     ticks::Ticks,
-    tint::{COLORS, Tint, color_dots},
+    tint::{Tint, color_dots},
     who::who,
 };
 
@@ -128,12 +128,11 @@ impl CalendarEditor {
         });
 
         // A colour nobody has yet.
-        let used: Vec<&String> = known.calendars.iter().map(|calendar| &calendar.details.color).collect();
-        let free = COLORS.iter().find(|color| !used.iter().any(|used| used.eq_ignore_ascii_case(color)));
+        let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             name_is_ours: existing.is_none(),
             audience: existing.as_ref().map_or(Audience::Family, |calendar| calendar.audience),
-            color: details.as_ref().map_or(free.unwrap_or(&COLORS[0]).to_string(), |details| details.color.clone()),
+            color: details.as_ref().map_or(free.to_owned(), |details| details.color.clone()),
             icon,
             people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
             content: details.map_or(CalendarContent::Events, |details| details.content),

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::WeatherService;
 
-const PLACE: &str = "place";
+pub(crate) const PLACE: &str = "place";
 const SUN: &str = "sun";
 const FROM: &str = "from";
 const UNTIL: &str = "until";
@@ -54,16 +54,7 @@ impl Provider for WeatherService {
 
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>> {
         Box::pin(async move {
-            let place = match place(&asked.options) {
-                Some(place) => place,
-                None => self
-                    .0
-                    .home
-                    .location()
-                    .await
-                    .map_err(|_| "The hub can't look up your home's location".to_owned())?
-                    .ok_or("Your home's location isn't set. The owner can set it under Settings, Your home")?,
-            };
+            let place = self.place_of(&asked.options).await?;
             let day = |id| asked.options.get(id).and_then(Value::as_str).and_then(|day| day.parse::<Date>().ok());
             let from = day(FROM).map_or(asked.from, |from| from.max(asked.from));
             let to = day(UNTIL).map_or(asked.to, |until| until.saturating_add(1.day()).min(asked.to));
@@ -106,9 +97,16 @@ impl Provider for WeatherService {
     }
 }
 
-fn place(options: &Map<String, Value>) -> Option<Location> {
-    let place: Location = serde_json::from_value(options.get(PLACE)?.clone()).ok()?;
-    place.is_on_earth().then_some(place)
+impl WeatherService {
+    /// The place that somebody chose for a calendar, or else home.
+    pub(crate) async fn place_of(&self, options: &Map<String, Value>) -> Result<Location, String> {
+        let chosen = options.get(PLACE).and_then(|place| serde_json::from_value::<Location>(place.clone()).ok());
+        if let Some(place) = chosen.filter(Location::is_on_earth) {
+            return Ok(place);
+        }
+        let home = self.0.home.location().await.map_err(|_| "The hub can't look up your home's location".to_owned())?;
+        home.ok_or("Your home's location isn't set. The owner can set it under Settings, Your home".into())
+    }
 }
 
 fn mark(day: Date, icon: &str, title: String, words: String) -> Provided {

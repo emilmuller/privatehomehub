@@ -1,0 +1,17 @@
+[package]
+name = "hub-astronomy-ui"
+description = "A picture of the night sky that shows where to look"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+hub-client.workspace = true
+hub-astronomy.workspace = true
+hub-ui.workspace = true
+jiff.workspace = true
+
+[lints]
+workspace = true
