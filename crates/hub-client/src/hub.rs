@@ -197,7 +197,10 @@ impl Hub {
 
     /// For somebody who used this device before. The hub then knows that it is the same device.
     pub async fn sign_in_again(&self, saved: &SavedSession, password: &str) -> Result<Session, Error> {
-        self.sign_in_with(saved.device_key()?, saved.username(), password, saved.code().cloned()).await
+        let code = saved.code().cloned();
+        let session = self.sign_in_with(saved.device_key()?, saved.username(), password, code).await?;
+        session.uses_passkey_of(saved);
+        Ok(session)
     }
 
     async fn sign_in_with(
@@ -227,7 +230,9 @@ impl Hub {
             other => other,
         })?;
         let account_key = AccountKey::unwrap(&sealed.0, &export_key).map_err(|_| Error::NoCode)?;
-        self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await
+        let session = self.come_in(signed_in, device_key, account_key, Some(sealed.clone())).await?;
+        session.uses_passkey_of(saved);
+        Ok(session)
     }
 
     async fn finish(
@@ -242,7 +247,7 @@ impl Hub {
         Ok((self.post("/auth/login/finish", &finish).await?, result.export_key))
     }
 
-    async fn come_in(
+    pub(crate) async fn come_in(
         &self,
         signed_in: SignedIn,
         device_key: DeviceKey,
@@ -257,7 +262,7 @@ impl Hub {
         Ok(Self { road: self.road.clone().known_as(key).await?, info: self.info.clone() })
     }
 
-    async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
+    pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {
         let (http, address) = self.road.now(false);
         read(http.post(url(&address, path)).json(body).send().await?).await
     }
@@ -279,13 +284,9 @@ fn login_start(username: &str, request: Vec<u8>, device: &DeviceKey) -> LoginSta
     LoginStart { username: username.into(), request: request.into(), device }
 }
 
-fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {
+pub(crate) fn this_device(key: &DeviceKey, away_key: &AwayKey) -> NewDevice {
     NewDevice {
-        name: gethostname::gethostname()
-            .into_string()
-            .ok()
-            .filter(|name| !name.is_empty())
-            .unwrap_or("Computer".into()),
+        name: computer(),
         platform: std::env::consts::OS.into(),
         public_key: key.public_key().as_bytes().to_vec().into(),
         away: Some(away_key.name().to_vec().into()),
@@ -333,4 +334,10 @@ mod tests {
         assert_eq!(complete("fd00::1"), "[fd00::1]:7443");
         assert_eq!(complete("[fd00::1]:99"), "[fd00::1]:99");
     }
+}
+
+/// What this computer is called on the network.
+pub(crate) fn computer() -> String {
+    let name = gethostname::gethostname().into_string().ok();
+    name.filter(|name| !name.is_empty()).unwrap_or("Computer".into())
 }

@@ -1,6 +1,6 @@
 use gpui_kit::component::input::{Input, InputContentType, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, ElementId, Entity, Focusable, SharedString, Window, div, px};
+use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px};
 
 use crate::{
     ActiveStyle, Icon, Style, StyledText,
@@ -105,6 +105,11 @@ impl RenderOnce for Field {
         let failed = self.error.is_some();
         let height = style.metrics.control_height + if self.bare && !self.large { px(0.) } else { px(4.) };
         let radius = style.metrics.control_radius;
+        // Whoever has found something wants to see everything again.
+        let is_search = self.icon == Some(Icon::Search);
+        if is_search {
+            self.state.update(cx, |state, _| state.set_clean_on_escape(true));
+        }
         let state = self.state.clone();
         let id = ElementId::from(("field", self.state.entity_id()));
         let line = if failed { c.critical } else { c.accent };
@@ -116,6 +121,7 @@ impl RenderOnce for Field {
             .focus_bordered(false)
             .aria_label(self.label.clone())
             .readonly(self.disabled)
+            .cleanable(is_search)
             .when(self.password, |this| this.mask_toggle())
             .when_some(self.content_type, |this, kind| this.content_type(kind))
             .px(px(0.))
@@ -214,11 +220,18 @@ pub fn go_on_with(
 pub struct LongField {
     state: Entity<TextareaState>,
     label: SharedString,
+    height: Pixels,
 }
 
 impl LongField {
     pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Self {
-        Self { state: state.clone(), label: label.into() }
+        Self { state: state.clone(), label: label.into(), height: px(90.) }
+    }
+
+    /// For a text that people write in peace, such as in a dialog of its own.
+    pub fn height(mut self, height: Pixels) -> Self {
+        self.height = height;
+        self
     }
 }
 
@@ -231,7 +244,7 @@ impl RenderOnce for LongField {
         let (rest, lit) = ((c.field, c.field_edge), (c.field_focused, c.accent));
         let text = Textarea::new(&self.state)
             .appearance(false)
-            .h(px(90.))
+            .h(self.height)
             .px(px(0.))
             .py(px(0.))
             .text_size(style.metrics.body)

@@ -15,6 +15,8 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub name: String,
+    /// It is a card of its own, not a part of the processor, so it can do several times the work.
+    pub is_strong: bool,
     /// Something went wrong with it that only a new beginning helps against, such as a driver that was updated.
     lost: Arc<AtomicBool>,
 }
@@ -50,7 +52,8 @@ impl Gpu {
             tracing::error!("The graphics card refuses: {error}");
             wrong.store(true, Ordering::Relaxed);
         }));
-        Ok(Self { device, queue, name: adapter.get_info().name, lost })
+        let wgpu::AdapterInfo { name, device_type, .. } = adapter.get_info();
+        Ok(Self { device, queue, name, is_strong: device_type == wgpu::DeviceType::DiscreteGpu, lost })
     }
 
     pub(crate) fn is_lost(&self) -> bool {

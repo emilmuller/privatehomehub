@@ -2,12 +2,14 @@ use futures::Stream;
 use hub_protocol::{
     RestorePoint,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, ChatStep, ChooseModel,
-        ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange, ConversationDetails,
-        Ideas, Initiative, LookedAround, NewConversation, NewMessage, Notification, Permission, Placed, Queued,
-        Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
+        ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
+        ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage,
+        Notification, Permission, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
+        Undone,
         computer::{ComputerNews, RunningCommand},
     },
+    projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
 };
 use reqwest::Method;
@@ -129,9 +131,41 @@ impl Ai {
         self.send(conversation, &NewMessage { content, time_zone, ..Default::default() }).await
     }
 
-    /// Says something in the one long chat with the AI. The hub finds out which conversation it belongs to.
-    pub async fn say_anywhere(&self, message: &NewMessage) -> Result<Placed, Error> {
-        self.post("/messages", message).await
+    /// Begins a new conversation with a message.
+    pub async fn begin(&self, conversation: NewConversation, message: NewMessage) -> Result<Begun, Error> {
+        self.post("/messages", &FirstWords { conversation, message }).await
+    }
+
+    /// Those of the family and those that only this person has, the newest first.
+    pub async fn projects(&self) -> Result<Vec<Project>, Error> {
+        self.get("/projects").await
+    }
+
+    pub async fn make_project(&self, new: &NewProject) -> Result<Project, Error> {
+        self.post("/projects", new).await
+    }
+
+    pub async fn change_project(&self, id: Uuid, change: &ProjectChange) -> Result<Project, Error> {
+        self.with(Method::PATCH, &format!("/projects/{id}"), change).await
+    }
+
+    /// Its conversations stay, and so does everything that belonged to it.
+    pub async fn remove_project(&self, id: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/projects/{id}"), &()).await
+    }
+
+    pub async fn project_things(&self, project: Uuid) -> Result<Vec<ProjectThing>, Error> {
+        self.get(&format!("/projects/{project}/things")).await
+    }
+
+    /// Returns everything that belongs to it now.
+    pub async fn add_to_project(&self, project: Uuid, things: Vec<Uuid>) -> Result<Vec<ProjectThing>, Error> {
+        self.post(&format!("/projects/{project}/things"), &AddThings { things }).await
+    }
+
+    /// The thing itself stays.
+    pub async fn take_out_of_project(&self, project: Uuid, thing: Uuid) -> Result<(), Error> {
+        self.with(Method::DELETE, &format!("/projects/{project}/things/{thing}"), &()).await
     }
 
     /// Takes back a message the AI has not seen yet.
@@ -189,8 +223,23 @@ impl Ai {
         self.get("/ideas").await
     }
 
-    pub async fn set_initiative(&self, initiative: Initiative) -> Result<(), Error> {
-        self.with(Method::PUT, "/ideas/initiative", &initiative).await
+    /// How much the AI does without being asked in this person's own things.
+    pub async fn choose_autonomy(&self, settings: &AutonomySettings) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy", settings).await
+    }
+
+    /// What the owner decides about that for everyone.
+    pub async fn choose_household_autonomy(&self, household: &HouseholdAutonomy) -> Result<(), Error> {
+        self.with(Method::PUT, "/autonomy/household", household).await
+    }
+
+    pub async fn answer_idea(&self, id: Uuid, answer: &Answer) -> Result<(), Error> {
+        self.post(&format!("/ideas/{id}/answer"), answer).await
+    }
+
+    /// Undoes everything that the AI did for this idea.
+    pub async fn undo_idea(&self, id: Uuid) -> Result<Undone, Error> {
+        self.post(&format!("/ideas/{id}/undo"), &()).await
     }
 
     /// Lets the AI look now whether there is something to do. It takes as long as a small model needs.

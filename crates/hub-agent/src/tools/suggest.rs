@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, de::Error};
 
 use super::{Failure, Job, Output, Work};
-use crate::books::Talk;
+use crate::{books::Talk, ideas};
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SuggestInput {
@@ -21,11 +21,31 @@ pub struct SuggestInput {
     /// What you do after a yes, step by step, with every id, name, day, time, address and the words you will write. You
     /// have only this then, and not what you have read, so also write down what is good to know. Nothing in it still has
     /// to be found out: find it out now, or suggest something else.
+    #[expect(dead_code, reason = "it is taken from the call itself, see `ideas::plan`")]
     pub plan: String,
     /// The last day on which it still makes sense, such as 2026-12-30.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     pub until: Option<Date>,
+    /// Only when you work for the whole household: the names of those at home whom it is for. Everyone if you leave it out.
+    #[serde(default)]
+    pub who: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReportInput {
+    /// What is done or what there is to know, in a few words for the front page of their app, such as "Added the bills to
+    /// Saturday's list"
+    pub title: String,
+    /// Why, and what they could not guess: the facts, one or two short sentences, 300 characters at most.
+    #[serde(deserialize_with = "brief")]
+    pub text: String,
+    /// Only when you work for the whole household: the names of those at home whom it is for. Everyone if you leave it out.
+    #[serde(default)]
+    pub who: Vec<String>,
+    /// True only if they have to know today. They get a notification then. Otherwise they see it when they open the app.
+    #[serde(default)]
+    pub soon: bool,
 }
 
 /// Instructions alone do not keep a model from telling everything it has found.
@@ -71,5 +91,29 @@ impl Job for Suggest {
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
         Err(Failure("A suggestion has to be made directly, not from a script".into()))
+    }
+}
+
+pub struct Report;
+
+impl Job for Report {
+    type Input = ReportInput;
+    const NAME: &'static str = "report";
+    const ABOUT: &'static str = "Says what you did here without being asked, or the one thing you found out that they have to \
+        know, and ends this work. They see it between other things, with a list of your changes and a button that undoes \
+        all of them, so do not list or explain them. Say it in the language they speak with you.";
+    const CHANGES: bool = true;
+
+    fn title(input: &Self::Input) -> String {
+        input.title.clone()
+    }
+
+    fn is_offered(talk: &Talk) -> bool {
+        talk.shown.kind == ConversationKind::Idea
+    }
+
+    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+        ideas::reported(&work.account, work.talk.shown.id, &input).await?;
+        Ok("They can see it now.".into())
     }
 }

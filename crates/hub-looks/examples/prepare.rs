@@ -1,6 +1,6 @@
 //! Takes the parts that find people out of a model of Longpipe, and leaves out those for faces and motion:
-//! `cargo run -p hub-looks --example prepare -- model_small.f16.bin crates/hub-looks/models/small.bin`. The models are at
-//! `https://cdn.longpipe.dev/models/v/0.0.5/`.
+//! `cargo run -p hub-looks --example prepare -- model_small.f16.bin crates/hub-looks/models/small.bin`, and the same for
+//! `medium`. The models are at `https://cdn.longpipe.dev/models/v/0.0.5/`.
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};

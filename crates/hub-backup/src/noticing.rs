@@ -5,6 +5,7 @@ use hub_protocol::{
     Backup,
     notices::{Notice, Thing, ThingKind, Weight},
 };
+use hub_vault::Vault;
 use jiff::{SignedDuration, fmt::strtime};
 
 use crate::Backups;
@@ -50,24 +51,34 @@ fn notice(id: String, kind: &str, title: String, text: String) -> Notice {
     }
 }
 
-impl Lookout for Backups {
+/// Keeps an eye on the backups for whoever is in charge of the hub.
+pub struct Watch {
+    pub backups: Backups,
+    pub vault: Vault,
+}
+
+impl Watch {
+    async fn found(&self, asked: &Asked) -> anyhow::Result<Vec<Notice>> {
+        // Nobody else can do anything about it.
+        if !self.vault.in_charge().await?.iter().any(|(user, _)| *user == asked.user) {
+            return Ok(vec![]);
+        }
+        let overview = self.backups.overview().await?;
+        let mut found: Vec<Notice> = overview.backups.iter().filter_map(|backup| failing(backup, asked)).collect();
+        if overview.lost > 0 && overview.returning.is_none() {
+            found.push(lost(overview.lost));
+        }
+        Ok(found)
+    }
+}
+
+impl Lookout for Watch {
     fn id(&self) -> &'static str {
         "backup"
     }
 
     fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
-        Box::pin(async {
-            // Nobody else can do anything about it.
-            if !asked.is_owner {
-                return Ok(vec![]);
-            }
-            let overview = self.overview().await.map_err(|error| error.to_string())?;
-            let mut found: Vec<Notice> = overview.backups.iter().filter_map(|backup| failing(backup, asked)).collect();
-            if overview.lost > 0 && overview.returning.is_none() {
-                found.push(lost(overview.lost));
-            }
-            Ok(found)
-        })
+        Box::pin(async { self.found(asked).await.map_err(|error| error.to_string()) })
     }
 }
 
@@ -82,7 +93,7 @@ mod tests {
     fn only_a_backup_that_fails_for_days_is_worth_a_word() {
         let now: Timestamp = "2027-03-10T12:00:00Z".parse().unwrap();
         let (user, person) = (Uuid::nil(), Uuid::nil());
-        let asked = Asked { user, person, is_owner: true, now, zone: TimeZone::UTC, clock_24: true };
+        let asked = Asked { user, person, now, zone: TimeZone::UTC, clock_24: true };
         let backup = |succeeded_at: Option<&str>, problem: Option<&str>| Backup {
             id: Uuid::nil(),
             name: "Blue disk".into(),

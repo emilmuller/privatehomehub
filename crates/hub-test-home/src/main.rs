@@ -23,6 +23,7 @@ mod photos;
 mod posts;
 mod pretend_ai;
 mod pretend_yr;
+mod projects;
 mod real_ai;
 mod story;
 mod workshop;

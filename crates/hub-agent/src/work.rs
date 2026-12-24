@@ -19,14 +19,15 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::{
-    account::Account,
+    account::{Account, WorksFor},
     answer::Composer,
+    begun,
     books::{
         Body, Books, CallState, Entry, Extras, Letter, NewLetter, Origin, Run, RunState, StoredCall, Talk, text_of,
     },
-    context::{self, Seen},
+    context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    initiative, show,
+    ideas, initiative, show,
     standins::{self, Candidate, Turn},
     tidy,
     tools::{self, AnswerFor, Failure, Work},
@@ -42,6 +43,8 @@ const STUCK: &str = "You have made exactly this call several times already with 
 
 const LONGEST_RESULT: usize = 30_000;
 
+const CALL_CUT_OFF: &str = "Your answer became too long while you were writing this call, so it did not run. Do it in \
+                            smaller steps.";
 const CUT_OFF: &str = "Your last answer was cut off because it was too long. Go on exactly where it stopped.";
 const SAID_NOTHING: &str = "Your last answer was empty. Finish what you were doing, then tell the person the result.";
 
@@ -218,16 +221,15 @@ impl Thread {
         let letters = &letters[replacing.unwrap_or(0)..];
         let ids: Vec<_> = letters.iter().map(|letter| letter.id).collect();
         let last = ids.last().copied();
-        let (around, setup) = tokio::join!(account.look_around(&talk.shown), context::setup(&account, talk));
-        let setup = setup?;
-        // Files on somebody's own computer are as private as it gets.
-        let private = talk.private || around.is_some() || letters.iter().any(|letter| letter.private);
+        let scene = Scene::of(&account, talk).await?;
+        let setup = context::setup(&account, talk, &scene).await?;
+        let private = talk.private || scene.is_private() || letters.iter().any(|letter| letter.private);
 
         let mut bodies = Vec::new();
         if context::differs(self.path(), &setup) {
             bodies.push(setup);
         }
-        bodies.extend(context::news(&account, talk, private, around.as_ref(), self.path()).await?);
+        bodies.extend(context::news(&account, talk, private, &scene, self.path()).await?);
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
@@ -298,12 +300,11 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if talk.private
-            && talk.shown.computer.is_none()
-            && !context::knows_private_background(self.path())
-            && let Some(news) = context::news(&account, talk, true, None, self.path()).await?
-        {
-            self.append(talk, vec![news], async |_| Ok(())).await?;
+        if talk.private && talk.shown.computer.is_none() && !context::knows_private_background(self.path()) {
+            let scene = Scene::of(&account, talk).await?;
+            if let Some(news) = context::news(&account, talk, true, &scene, self.path()).await? {
+                self.append(talk, vec![news], async |_| Ok(())).await?;
+            }
         }
 
         let pause = context::pause(self.path(), Timestamp::now());
@@ -410,7 +411,12 @@ impl Thread {
         Ok(Next::Again)
     }
 
-    async fn take_answer(&mut self, talk: &Talk, run: &Run, reply: Reply, made: Made) -> Result<()> {
+    async fn take_answer(&mut self, talk: &Talk, run: &Run, mut reply: Reply, made: Made) -> Result<()> {
+        let begun = reply.cut_off().and_then(|call| begun::usable(&call.name, call.input.as_str()?));
+        if let Some(input) = begun {
+            reply.complete(input);
+        }
+        let cut_off = reply.cut_off().map(|call| call.id.clone());
         let calls: Vec<_> = reply.calls().cloned().collect();
         let (stop, spent) = (reply.stop, spent(reply.usage));
         let is_empty = reply.text().trim().is_empty() && calls.is_empty();
@@ -430,13 +436,16 @@ impl Thread {
             for (position, call) in calls.iter().enumerate() {
                 Books::add_call(tx, id, position, call).await?;
             }
-            if stop == Stop::Length {
-                let output = "Your answer was too long, so this call was cut off and did not run. Use smaller steps.";
-                sqlx::query("update calls set state = 'done', failed = true, output = $2 where conversation_id = $1")
-                    .bind(id)
-                    .bind(output)
-                    .execute(&mut *tx)
-                    .await?;
+            if let Some(call) = cut_off {
+                sqlx::query(
+                    "update calls set state = 'done', failed = true, output = $3
+                     where conversation_id = $1 and call_id = $2",
+                )
+                .bind(id)
+                .bind(call)
+                .bind(CALL_CUT_OFF)
+                .execute(&mut *tx)
+                .await?;
             }
             sqlx::query(
                 "update runs set steps = steps + 1, tokens = tokens + $2, failures = 0, retry_at = null where id = $1",
@@ -545,8 +554,8 @@ impl Thread {
         };
         let mut bodies = vec![body];
         // The older part contained the background, and with it everything the AI should have in mind.
-        let around = self.account.look_around(&talk.shown).await;
-        bodies.extend(context::news(&self.account, talk, talk.private, around.as_ref(), &[]).await?);
+        let scene = Scene::of(&self.account, talk).await?;
+        bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
         let id = run.id;
         self.append(talk, bodies, async |tx| {
             sqlx::query("update runs set tokens = tokens + $2 where id = $1")
@@ -567,7 +576,7 @@ impl Thread {
         let answer = context::answer(self.path());
         self.report(talk, run, &answer).await?;
         if talk.shown.kind == ConversationKind::Idea {
-            initiative::finished(&account, talk.shown.id).await?;
+            ideas::finished(&account, talk.shown.id, &answer).await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
@@ -604,7 +613,7 @@ impl Thread {
         // Nobody waits for helpers, and what could not be put in order now has time.
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
-            initiative::finished(&self.account, talk.shown.id).await?;
+            ideas::finished(&self.account, talk.shown.id, "").await?;
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -684,8 +693,8 @@ impl Thread {
         if self.path.is_none() {
             self.path = Some(self.account.books.path(talk.head).await?);
         }
-        let wanted = calls.iter().find(|call| call.call.name == tools::SUGGEST && initiative::is_wanted(&call.output));
-        let plan = wanted.map(|call| initiative::plan(self.path(), &call.call.input));
+        let wanted = calls.iter().find(|call| call.call.name == tools::SUGGEST && ideas::is_wanted(&call.output));
+        let plan = wanted.map(|call| ideas::plan(self.path(), &call.call.input));
         let results = calls.into_iter().map(|call| Body::Result {
             call: call.call.id,
             name: call.call.name,
@@ -697,7 +706,8 @@ impl Thread {
         if let Some(plan) = plan {
             // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
             bodies.push(Body::Summary { text: plan, keeps_from: None });
-            bodies.extend(context::news(&self.account, talk, talk.private, None, &[]).await?);
+            let scene = Scene::of(&self.account, talk).await?;
+            bodies.extend(context::news(&self.account, talk, talk.private, &scene, &[]).await?);
         }
         self.append(talk, bodies, async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
@@ -833,7 +843,7 @@ impl Thread {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
         if let Some(call) = calls.iter().find(|call| call.call.name == tools::SUGGEST) {
-            return initiative::suggested(account, talk.shown.id, &call.call.input).await;
+            return ideas::suggested(account, talk.shown.id, &call.call.input).await;
         }
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
@@ -881,7 +891,7 @@ impl Thread {
                         AnswerFor::take(work, text).await
                     }
                     (WaitsFor::Question { .. }, answer) if call.call.name == tools::SUGGEST => {
-                        Ok(initiative::answered(&self.account, work.talk.shown.id, answer.as_ref()).await?.to_owned())
+                        Ok(ideas::answered(&self.account, work.talk.shown.id, answer.as_ref()).await?.to_owned())
                     }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("The person said no: {text}")))
@@ -947,9 +957,14 @@ impl Thread {
             let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
             return Err(Failure(text.into()));
         }
-        if work.talk.shown.kind == ConversationKind::Idea {
+        if work.is_unasked() {
             let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what \
                         you suggest.";
+            return Err(Failure(text.into()));
+        }
+        if matches!(self.account.works_for, WorksFor::Home) {
+            let text = "This needs someone's permission, and nobody can give it here. Do without, and tell them with \
+                        notify what is left for them to do.";
             return Err(Failure(text.into()));
         }
         Ok(Some(WaitsFor::Approval {
@@ -978,7 +993,7 @@ impl Thread {
         if input.is_string() {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
-        if work.talk.shown.kind == ConversationKind::Idea {
+        if work.is_unasked() {
             let calls = self.account.books.calls(call.conversation).await?;
             let same_step = calls.iter().take_while(|one| one.id != call.id).map(|one| one.call.name.as_str());
             let before = self.path().iter().filter_map(|entry| match &entry.body {
@@ -998,6 +1013,9 @@ impl Thread {
                 }
                 Err(failure) => return Ok(Some(Err(failure))),
             }
+        }
+        if let Err(failure) = tools::refused(tool, work, input) {
+            return Ok(Some(Err(failure)));
         }
         match tool.waits_for(work, input) {
             Ok(None) => {}

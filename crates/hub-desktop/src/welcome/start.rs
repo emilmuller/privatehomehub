@@ -1,11 +1,13 @@
 //! Finds out where somebody stands, before showing them anything.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use hub_client::{
     Error, Hub, SavedSession, Session,
+    passkey::Authenticator,
     protocol::{HubLink, LinkDetails, LinkPurpose, Me},
 };
+use uuid::Uuid;
 
 use crate::remember::Known;
 
@@ -95,6 +97,18 @@ pub async fn sign_in(
 /// The same with the code that they chose on this computer.
 pub async fn with_code(hub: &Hub, saved: &SavedSession, code: &str) -> Result<(Session, Me), Error> {
     let session = hub.sign_in_with_code(saved, code).await?;
+    let me = session.me().await?;
+    Ok((session, me))
+}
+
+/// The same with a passkey, of `who` if that is clear already. `known` is what this device kept of everybody.
+pub async fn with_passkey(
+    hub: &Hub,
+    keeper: Arc<dyn Authenticator>,
+    known: Vec<(Uuid, SavedSession)>,
+    who: Option<Uuid>,
+) -> Result<(Session, Me), Error> {
+    let session = hub.sign_in_with_passkey(keeper, &known, who).await?;
     let me = session.me().await?;
     Ok((session, me))
 }

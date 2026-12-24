@@ -15,7 +15,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
-    Agents, Inner,
+    Agents, FAMILY, Inner,
     account::{Account, WorksFor},
     books::{Body, Books},
     finds::CONVERSATIONS,
@@ -87,6 +87,30 @@ impl Post {
         Ok(Agents(self.agents.get().and_then(Weak::upgrade).context("The hub is being switched off")?))
     }
 
+    /// The AI of the household. None as long as there is no AI, or the hub has not started.
+    pub async fn keeper(&self) -> Option<Arc<Account>> {
+        let agents = self.agents().ok().filter(Agents::is_ready)?;
+        agents.keeper().await.inspect_err(|error| tracing::warn!("The AI of the household is missing: {error:#}")).ok()
+    }
+
+    /// Everyone at home whose apps may listen.
+    pub fn emit_to_everyone(&self, event: &AiEvent) {
+        let accounts = self.agents().map(|agents| agents.opened()).unwrap_or_default();
+        let people = accounts.iter().filter(|account| matches!(account.works_for, WorksFor::Person { .. }));
+        people.for_each(|account| account.emit(event.clone()));
+    }
+
+    /// Those at home who are called on, or everyone if nobody is.
+    pub async fn accounts_of(&self, who: &[Uuid]) -> anyhow::Result<Vec<Arc<Account>>> {
+        let agents = self.agents()?;
+        let everyone = self.chats().context("The chats aren't open yet")?.neighbours();
+        let mut accounts = Vec::new();
+        for one in everyone.into_iter().filter(|one| who.is_empty() || who.contains(&one.person)) {
+            accounts.push(agents.account(one.account, one.person).await?);
+        }
+        Ok(accounts)
+    }
+
     /// Tells somebody at home something in their own conversation with the AI, or asks them.
     ///
     /// The answer to a question goes to whoever asked as it is, without a model that knows what else there is about the
@@ -99,9 +123,15 @@ impl Post {
         text: &str,
         question: Option<Question>,
     ) -> anyhow::Result<()> {
-        let WorksFor::Person { user, .. } = asker.works_for else { anyhow::bail!("Only people can ask others") };
+        let user = match asker.works_for {
+            WorksFor::Person { user, .. } => user,
+            WorksFor::Home => FAMILY,
+            WorksFor::Chat(_) => anyhow::bail!("A chat asks the people who are in it"),
+        };
         let account = self.agents()?.account(to.account, to.person).await?;
         let notice = match &question {
+            Some(_) if user == FAMILY => "The assistant needs to know this for the household".into(),
+            None if user == FAMILY => "The assistant noticed this for the household".into(),
             Some(_) => format!("{from} would like to know something. What you answer goes to {from}"),
             None => format!("{from} asked the assistant to tell you this"),
         };
@@ -185,10 +215,15 @@ impl Post {
                 .await?;
         let (user, schedule, name) = asked.context("Nobody else has asked this")?;
         let agents = self.agents()?;
-        let to = agents.0.shared.post.chats().context("The chats aren't open yet")?.neighbours();
-        let to = to.into_iter().find(|neighbour| neighbour.account == user);
-        let Some(to) = to else { return Ok((name, false)) };
-        let asker = agents.account(to.account, to.person).await?;
+        let asker = if user == FAMILY {
+            agents.keeper().await?
+        } else {
+            let all = agents.0.shared.post.chats().context("The chats aren't open yet")?.neighbours();
+            let Some(to) = all.into_iter().find(|neighbour| neighbour.account == user) else {
+                return Ok((name, false));
+            };
+            agents.account(to.account, to.person).await?
+        };
         let me = screen_name(account).await?;
         // What people say to each other is private to them.
         let still_waits = happenings::tell(&asker, schedule, &format!("{me}: {text}"), true).await?;

@@ -37,6 +37,8 @@ pub struct NewSchedule {
     pub when: When,
     pub watches: Option<Watch>,
     pub private: bool,
+    /// Where it gets a conversation of its own.
+    pub project: Option<Uuid>,
 }
 
 #[derive(FromRow)]
@@ -124,8 +126,8 @@ pub async fn create(
     let conversation = match conversation {
         Some(id) => id,
         None => {
-            let talk =
-                account.books.new_talk(ConversationKind::Task, None, &new.title, model, None, new.private).await?;
+            let kind = ConversationKind::Task;
+            let talk = account.books.new_talk(kind, None, &new.title, model, new.project, new.private).await?;
             account.emit(AiEvent::Conversation { conversation: talk.shown.clone() });
             talk.shown.id
         }

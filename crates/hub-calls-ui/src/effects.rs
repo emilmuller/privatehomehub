@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_app::{PICTURES, ask_file};
 use hub_calls::{Behind, Look, Scene};
-use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, open_beside, smooth, switch};
+use hub_ui::{ActiveStyle, Button, Icon, Notice, StyledText, Tone, motion::GLIDE, on_off, open_beside, smooth};
 
 use crate::{
     Calls,
@@ -72,7 +72,13 @@ impl Effects {
             cx.notify();
         })
         .detach();
-        Self { calls: calls.downgrade(), mirror, own: backgrounds::all(), failed: false, is_adding: false }
+        Self {
+            calls: calls.downgrade(),
+            mirror,
+            own: backgrounds::folder(cx).map(|folder| backgrounds::all(&folder)).unwrap_or_default(),
+            failed: false,
+            is_adding: false,
+        }
     }
 
     fn change(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
@@ -85,6 +91,7 @@ impl Effects {
         if self.is_adding {
             return;
         }
+        let Some(folder) = backgrounds::folder(cx) else { return };
         let asked = ask_file("Choose a background", Some(PICTURES), window);
         cx.spawn(async move |this, cx| {
             let Some(file) = asked.await else { return };
@@ -92,7 +99,7 @@ impl Effects {
                 (this.is_adding, this.failed) = (true, false);
                 cx.notify();
             });
-            let added = cx.background_executor().spawn(async move { backgrounds::add(file) }).await;
+            let added = cx.background_executor().spawn(async move { backgrounds::add(&file, &folder) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.is_adding = false;
                 match added {
@@ -310,7 +317,7 @@ impl Render for Effects {
                     .flex_col()
                     .child(name)
                     .child(div().text_caption(&style).text_color(c.text_secondary).child(words));
-                div().flex().items_center().child(words).child(switch(id, if on { "On" } else { "Off" }, on, cx, turn))
+                div().flex().items_center().child(words).child(on_off(id, name, on, cx, turn))
             };
         let effects = [
             effect("light", LOW_LIGHT, "Brightens your face in a dark room", look.light, |look, on| {

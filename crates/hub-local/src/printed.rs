@@ -1,7 +1,8 @@
 //! What a command has printed.
 
-use std::fmt::Write;
+use std::{borrow::Cow, fmt::Write};
 
+use encoding_rs::WINDOWS_1252;
 use regex::Regex;
 
 use crate::files::short;
@@ -98,10 +99,28 @@ impl Printed {
     }
 }
 
+/// Lines that are not in UTF-8 come from programs that still write the way Windows did for a long time.
+fn letters(bytes: &[u8]) -> Cow<'_, str> {
+    // It may have been cut in the middle of a letter.
+    let rest = bytes.iter().take(3).take_while(|byte| **byte & 0b1100_0000 == 0b1000_0000).count();
+    let bytes = match str::from_utf8(bytes) {
+        Ok(text) => return text.into(),
+        Err(error) if error.valid_up_to() == 0 => &bytes[rest..],
+        Err(_) => bytes,
+    };
+    let lines = bytes.split_inclusive(|byte| *byte == b'\n').map(|line| match str::from_utf8(line) {
+        Ok(text) => text.into(),
+        // The last letter is still on its way.
+        Err(error) if error.error_len().is_none() => String::from_utf8_lossy(&line[..error.valid_up_to()]),
+        Err(_) => WINDOWS_1252.decode_without_bom_handling(line).0,
+    });
+    lines.collect::<String>().into()
+}
+
 /// Without colors, and with only the last state of lines that were written again and again, such as how far a download
 /// has come.
 fn readable(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
+    let text = letters(bytes);
     let mut plain = String::with_capacity(text.len());
     let mut signs = text.chars().peekable();
     while let Some(sign) = signs.next() {
@@ -143,6 +162,14 @@ mod tests {
         let printed = b"\x1b[32mgreen\x1b[0m\r\n10%\r50%\r100%\ndone\x1b]0;title\x07!\r\n";
         assert_eq!(readable(printed), "green\n100%\ndone!\n");
         assert_eq!(readable(b"50%\r"), "50%");
+    }
+
+    #[test]
+    fn old_letters_are_read_too() {
+        assert_eq!(readable("blåbær\n".as_bytes()), "blåbær\n");
+        assert_eq!(readable(b"bl\xe5b\xe6r\nbl\xc3\xa5\n"), "blåbær\nblå\n");
+        // Cut in the middle of a letter, at both ends.
+        assert_eq!(readable(b"\xa5b\xc3\xa6r og bl\xc3"), "bær og bl");
     }
 
     #[test]

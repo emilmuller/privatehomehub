@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::{Context, RenderImage};
-use hub_map::{Frame, Lettering, Map, Palette, Picture, Tile, World, draw, labels};
+use hub_map::{Frame, Lettering, Map, Palette, Picture, Sight, Tile, World, draw, labels};
 use hub_ui::ActiveStyle;
 
 use crate::camera::Look;
@@ -24,18 +24,26 @@ pub struct Cell {
 
 pub struct Cells {
     is_dark: bool,
-    kept: HashMap<Cell, (Arc<RenderImage>, u64)>,
+    kept: HashMap<Cell, Kept>,
     drawing: HashSet<Cell>,
     clock: u64,
     names: Option<Names>,
     is_naming: bool,
 }
 
-/// All the names in and around the window, as one picture.
+struct Kept {
+    image: Arc<RenderImage>,
+    used: u64,
+    /// How detailed the map was that it was drawn from. With a better one, it is drawn again.
+    source: u8,
+}
+
+/// All the names and icons in and around the window, as one picture.
 #[derive(Clone)]
 pub struct Names {
     pub image: Arc<RenderImage>,
     pub frame: Frame,
+    pub sights: Arc<Vec<Sight>>,
     /// How much of the map there was. With more of it, they are written again.
     arrived: usize,
 }
@@ -60,8 +68,8 @@ impl Cells {
     }
 
     pub fn let_go(&mut self, cx: &mut gpui_kit::App) {
-        for (_, (image, _)) in self.kept.drain() {
-            cx.drop_image(image, None);
+        for (_, kept) in self.kept.drain() {
+            cx.drop_image(kept.image, None);
         }
         if let Some(names) = self.names.take() {
             cx.drop_image(names.image, None);
@@ -70,27 +78,28 @@ impl Cells {
 
     pub fn get(&mut self, cell: Cell) -> Option<Arc<RenderImage>> {
         self.clock += 1;
-        let (image, used) = self.kept.get_mut(&cell)?;
-        *used = self.clock;
-        Some(image.clone())
+        let kept = self.kept.get_mut(&cell)?;
+        kept.used = self.clock;
+        Some(kept.image.clone())
     }
 
     /// Everything there is, from the coarsest to the finest.
     pub fn all(&self) -> Vec<(Cell, Arc<RenderImage>)> {
-        let mut all: Vec<_> = self.kept.iter().map(|(cell, (image, _))| (*cell, image.clone())).collect();
+        let mut all: Vec<_> = self.kept.iter().map(|(cell, kept)| (*cell, kept.image.clone())).collect();
         all.sort_by_key(|(cell, _)| (cell.tile.z, cell.pixels));
         all
     }
 
-    /// Draws it, if the map for it is there.
+    /// Draws it from the best map there is for it, unless that was done already.
     pub fn want<V: HasCells>(&mut self, cell: Cell, scale: f32, map: &Map, cx: &mut Context<V>) {
-        if self.kept.contains_key(&cell) || !self.drawing.insert(cell) {
+        let Some(source) = map.best(cell.tile) else { return };
+        if self.kept.get(&cell).is_some_and(|kept| kept.source >= source.z) || !self.drawing.insert(cell) {
             return;
         }
         let (map, is_dark) = (map.clone(), self.is_dark);
         let drawn = cx.background_executor().spawn(async move {
-            let shapes = map.shapes(cell.tile.above(Tile::CLOSEST))?;
-            Some(for_screen(draw(&shapes, cell.tile, cell.pixels, scale, palette(is_dark))))
+            let shapes = map.shapes(source)?;
+            Some(for_screen(draw(&shapes, source, cell.tile, cell.pixels, scale, palette(is_dark))))
         });
         cx.spawn(async move |this, cx| {
             let drawn = drawn.await;
@@ -102,11 +111,14 @@ impl Cells {
                 }
                 cells.drawing.remove(&cell);
                 if let Some(image) = drawn {
-                    cells.kept.insert(cell, (image, cells.clock));
+                    let kept = Kept { image, used: cells.clock, source: source.z };
+                    if let Some(before) = cells.kept.insert(cell, kept) {
+                        cx.drop_image(before.image, None);
+                    }
                     if cells.kept.len() > KEPT {
-                        let oldest = cells.kept.iter().min_by_key(|(_, (_, used))| *used).map(|(cell, _)| *cell);
-                        if let Some((image, _)) = oldest.and_then(|cell| cells.kept.remove(&cell)) {
-                            cx.drop_image(image, None);
+                        let oldest = cells.kept.iter().min_by_key(|(_, kept)| kept.used).map(|(cell, _)| *cell);
+                        if let Some(kept) = oldest.and_then(|cell| cells.kept.remove(&cell)) {
+                            cx.drop_image(kept.image, None);
                         }
                     }
                     cx.notify();
@@ -150,7 +162,8 @@ impl Cells {
         let frame = look.frame((size.0 + 2. * margin, size.1 + 2. * margin), scale);
         let (map, letters, is_dark) = (map.clone(), letters.clone(), self.is_dark);
         let written = cx.background_executor().spawn(async move {
-            labels(&map, &frame, &letters, palette(is_dark)).map(|picture| for_screen(whole(picture)))
+            let labels = labels(&map, &frame, &letters, palette(is_dark))?;
+            Some((for_screen(whole(labels.picture)), Arc::new(labels.sights)))
         });
         cx.spawn(async move |this, cx| {
             let written = written.await;
@@ -160,8 +173,8 @@ impl Cells {
                     return;
                 }
                 cells.is_naming = false;
-                if let Some(image) = written
-                    && let Some(before) = cells.names.replace(Names { image, frame, arrived })
+                if let Some((image, sights)) = written
+                    && let Some(before) = cells.names.replace(Names { image, frame, sights, arrived })
                 {
                     cx.drop_image(before.image, None);
                 }

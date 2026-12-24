@@ -1,5 +1,5 @@
 //! Tries looks on a picture: `cargo run -p hub-looks --example look -- picture.jpg result.png blurred light soft`.
-//! Prints how long one picture takes.
+//! Prints how long one picture takes. With `strong` or `weak`, it does as if the graphics card was that.
 
 use std::{
     path::PathBuf,
@@ -14,8 +14,11 @@ fn main() -> Result<()> {
     let picture = image::open(words.next().context("which picture?")?)?.to_rgba8();
     let result = words.next().context("where to?")?;
     let mut look = Look::default();
+    let mut gpu = Gpu::find()?;
     for word in words {
         match &*word {
+            "strong" => gpu.is_strong = true,
+            "weak" => gpu.is_strong = false,
             "light" => look.light = true,
             "skin" => look.soft = true,
             "middle" => look.middle = true,
@@ -29,7 +32,6 @@ fn main() -> Result<()> {
             path => look.behind = Behind::Picture(PathBuf::from(path)),
         }
     }
-    let gpu = Gpu::find()?;
     println!("{}", gpu.name);
     let started = Instant::now();
     let mut studio = Studio::open(gpu, wgpu::TextureFormat::Rgba8Unorm)?;

@@ -27,8 +27,10 @@ use crate::{
 };
 
 const MOST_FILES: usize = 600;
-/// Of one file, so that a single one does not hide all the others.
-const MOST_FINDS: usize = 30;
+/// Of each file when there are many finds, so that a single one does not hide all the others.
+const FEW_FINDS: usize = 30;
+/// Up to this many characters, all finds are shown.
+const ALL_FINDS: usize = 12_000;
 const LONGEST_LINE: usize = 600;
 const LONGEST_FIND: usize = 300;
 const LARGEST_FILE: u64 = 20 * 1024 * 1024;
@@ -138,7 +140,7 @@ pub fn short(line: &str) -> String {
     cut(line, LONGEST_LINE)
 }
 
-fn cut(line: &str, longest: usize) -> String {
+pub fn cut(line: &str, longest: usize) -> String {
     match line.char_indices().nth(longest) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.into(),
@@ -204,6 +206,8 @@ fn rules_on_the_way(here: &Place, place: &Path) -> String {
 #[derive(Default)]
 struct Finds {
     lines: String,
+    /// Where the first few of them end.
+    few: Option<usize>,
     shown: usize,
     count: usize,
     /// Lines around the finds, which are not next to each other.
@@ -232,7 +236,10 @@ impl Sink for Collect<'_> {
 
     fn matched(&mut self, _: &Searcher, found: &SinkMatch<'_>) -> Result<bool, io::Error> {
         self.finds.count += 1;
-        if !self.only_count && self.finds.shown < MOST_FINDS {
+        if !self.only_count && self.finds.lines.len() <= ALL_FINDS {
+            if self.finds.shown == FEW_FINDS {
+                self.finds.few = Some(self.finds.lines.len());
+            }
             self.finds.shown += 1;
             self.line(found.line_number(), ':', found.bytes());
         }
@@ -303,7 +310,16 @@ pub fn search(here: &Place, input: &FindIn) -> Outcome {
             WalkState::Continue
         })
     });
-    let found = found.into_inner().unwrap_or_default();
+    let mut found = found.into_inner().unwrap_or_default();
+    // Everything if it is not much, so that nobody has to read the files as well. Otherwise a few from each.
+    if found.values().map(|finds: &Finds| finds.lines.len()).sum::<usize>() > ALL_FINDS {
+        for finds in found.values_mut() {
+            if let Some(end) = finds.few {
+                finds.lines.truncate(end);
+                finds.shown = FEW_FINDS;
+            }
+        }
+    }
 
     let mut out = String::new();
     if is_plain {
@@ -365,11 +381,25 @@ fn replace(here: &Place, place: &Path, old: Option<&[u8]>, new: &str, output: St
     Ok(ComputerResult { output, changes, ..Default::default() })
 }
 
+/// `done` says what happened to the file.
+fn written(input: &NewFile, done: &str) -> String {
+    let last = input.text.lines().enumerate().last();
+    match last.filter(|_| input.unfinished) {
+        Some((at, line)) => format!(
+            "{done}, but only up to line {0}, because your answer became too long there. This is the last line:\n\
+             {0}\t{line}\nWrite the rest with edit_file, in several calls: replace this line with itself and what comes \
+             after it.",
+            at + 1
+        ),
+        None => done.into(),
+    }
+}
+
 pub fn write(here: &Place, input: &NewFile) -> Outcome {
     let place = to_change(here.folder, &input.path)?;
     let old = place.exists().then(|| bytes(&place, &input.path)).transpose()?;
     let Some(old) = old.as_ref().filter(|old| !old.is_empty()) else {
-        return replace(here, &place, old.as_deref(), &input.text, "File created".into());
+        return replace(here, &place, old.as_deref(), &input.text, written(input, "File created"));
     };
     let now = String::from_utf8_lossy(old);
     let now = now.strip_prefix('\u{feff}').unwrap_or(&now);
@@ -385,7 +415,7 @@ pub fn write(here: &Place, input: &NewFile) -> Outcome {
     // The AI does not see how lines end on Windows.
     let windows = now.contains("\r\n") && !input.text.contains("\r\n");
     let new = if windows { input.text.replace('\n', "\r\n") } else { input.text.clone() };
-    replace(here, &place, Some(old), &new, "File replaced".into())
+    replace(here, &place, Some(old), &new, written(input, "File replaced"))
 }
 
 pub fn edit(here: &Place, input: &Edits) -> Outcome {

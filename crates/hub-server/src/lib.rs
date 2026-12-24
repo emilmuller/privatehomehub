@@ -13,6 +13,7 @@ mod install;
 mod live;
 mod manage;
 mod nearby;
+mod passkeys;
 mod place;
 mod program;
 mod programs;
@@ -43,6 +44,7 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
+use hub_look::Looks;
 use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
@@ -160,6 +162,7 @@ impl Hub {
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
         let passwords = secrets.passwords(&identity)?;
+        let passkeys = passkeys::Passkeys::new(&identity.key())?;
 
         // Taken first: if another hub is already running here, nothing else should be touched.
         let (listener, address) = listen(config.listen)?;
@@ -384,6 +387,7 @@ impl Hub {
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());
+        notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(mail.clone()));
@@ -421,6 +425,7 @@ impl Hub {
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
+            looks: Looks::new(databases.private_homes.clone()),
             days: days.clone(),
             sources: sources.clone(),
             plugins: plugins.clone(),
@@ -438,6 +443,7 @@ impl Hub {
             passwords: Arc::new(passwords),
             logins: Arc::default(),
             restore: restore.clone(),
+            passkeys: Arc::new(passkeys),
             about,
         };
         let between_homes = app::between_homes(app.clone());

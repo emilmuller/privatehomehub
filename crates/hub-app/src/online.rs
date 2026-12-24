@@ -5,7 +5,7 @@ use std::{
 };
 
 use futures::{Stream, StreamExt};
-use gpui_kit::{App, Global, Task};
+use gpui_kit::{App, Context, Global, Task};
 use tokio::{
     runtime::{Builder, Handle, Runtime},
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
@@ -85,4 +85,12 @@ pub fn follow<T: Send + 'static>(cx: &App, events: impl Stream<Item = T> + Send 
         }
     });
     receiver
+}
+
+/// Lets a task run for as long as the view is there, and no longer.
+///
+/// A detached one that waits for the next event only notices with that event that the view is gone. Until then it holds
+/// on to what it uses, such as a file that somebody needs when they sign in again.
+pub fn run_with<V: 'static, T: 'static>(task: Task<T>, cx: &mut Context<V>) {
+    cx.on_release(move |_, _| drop(task)).detach();
 }

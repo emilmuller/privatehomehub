@@ -212,7 +212,7 @@ async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
     tab.act(&[alarm("08:00")]).await.unwrap();
     assert!(tab.look().await.unwrap().text.contains("Rings at 08:00"));
     let problem = tab.act(&[alarm("quarter past seven")]).await.unwrap_err().to_string();
-    assert!(problem.contains("Write it like 18:30"), "{problem}");
+    assert!(problem.contains("Use the format 18:30"), "{problem}");
     for width in [500, 600, 450, 700] {
         let view = tab.view();
         let (picture, ()) = tokio::join!(tab.picture(), async { view.set_size(Size { width, ..view.size() }) });

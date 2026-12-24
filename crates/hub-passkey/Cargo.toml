@@ -1,0 +1,29 @@
+[package]
+name = "hub-passkey"
+description = "Asks Windows Hello, a phone or a security key for a passkey"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Passkeys that only exist in this program, to try things out where there are none.
+pretend = ["dep:async-trait", "dep:futures", "dep:passkey-authenticator", "dep:passkey-crypto", "dep:passkey-types", "dep:aws-lc-rs"]
+
+[dependencies]
+thiserror.workspace = true
+zeroize.workspace = true
+
+async-trait = { workspace = true, optional = true }
+aws-lc-rs = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+passkey-authenticator = { workspace = true, optional = true }
+passkey-crypto = { workspace = true, optional = true }
+passkey-types = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+tracing.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Networking_WindowsWebServices"] }
+
+[lints]
+workspace = true

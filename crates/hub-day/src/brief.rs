@@ -1,4 +1,7 @@
 //! A day in one or two sentences. They are put together from the facts, and with an AI it says the same in better words.
+//!
+//! Home shows them, and there anybody in the room can read along. So they say that and when something private is on, but
+//! not what it is.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -15,6 +18,8 @@ use crate::known::{Known, Plan, Span};
 
 /// From this hour on, a day with nothing left to begin makes room for the next one.
 const EVENING: i8 = 20;
+/// What something in a private calendar is called.
+const PRIVATE: &str = "Private event";
 /// Longer than this, nobody reads it at a glance.
 const LONGEST: usize = 260;
 
@@ -41,18 +46,21 @@ struct Fact {
     from: Option<String>,
     until: String,
     is_on: bool,
+    /// Then it says so instead of what it is.
+    is_private: bool,
     place: String,
 }
 
 impl Fact {
     fn new(plan: &Plan, known: &Known) -> Self {
         Self {
-            title: plan.it.title.clone(),
+            title: if plan.private { PRIVATE.into() } else { plan.it.title.clone() },
             thing: plan.thing(),
             from: plan.is_timed().then(|| known.asked.clock(plan.it.starts_at)),
             until: known.asked.clock(plan.it.ends_at),
             is_on: plan.it.starts_at <= known.asked.now,
-            place: plan.it.location.clone(),
+            is_private: plan.private,
+            place: if plan.private { String::new() } else { plan.it.location.clone() },
         }
     }
 }
@@ -162,8 +170,8 @@ impl Facts {
     /// The words without an AI.
     pub fn brief(&self) -> Brief {
         let mut words = Words::default();
-        for mark in self.marks.iter().take(2) {
-            words.sentence(if self.is_today { "" } else { "Tomorrow: " }).say(mark).say(".");
+        for (index, mark) in self.marks.iter().take(2).enumerate() {
+            words.sentence(if self.is_today || index > 0 { "" } else { "Tomorrow: " }).say(mark).say(".");
         }
         let day = if self.is_today { "today" } else { "tomorrow" };
         let timed: Vec<&Fact> = self.mine.iter().filter(|fact| fact.from.is_some()).collect();
@@ -187,7 +195,9 @@ impl Facts {
                 words.sentence("").link(only).say(&format!("{} {rest} {day}.", at(only)));
             }
             ([first, second], _) => {
-                words.sentence(if self.is_today { "" } else { "Tomorrow: " }).link(first);
+                // A mark before it has said so already.
+                let is_said = self.is_today || !self.marks.is_empty();
+                words.sentence(if is_said { "" } else { "Tomorrow: " }).link(first);
                 words.say(&if first.is_on { format!(" until {}", first.until) } else { at(first) });
                 words.say(", then ").link(second).say(&at(second)).say(".");
             }
@@ -277,9 +287,15 @@ impl Words {
     }
 
     fn link(&mut self, fact: &Fact) -> &mut Self {
+        let begins = self.0.last().is_none_or(|last| last.text.trim_end().ends_with('.'));
+        let title = match (fact.is_private, begins) {
+            (false, _) => fact.title.clone(),
+            (true, true) => format!("A {}", PRIVATE.to_lowercase()),
+            (true, false) => format!("a {}", PRIVATE.to_lowercase()),
+        };
         match &fact.thing {
-            Some(thing) => self.0.push(Piece { text: fact.title.clone(), opens: Some(thing.clone()) }),
-            None => _ = self.say(&fact.title),
+            Some(thing) => self.0.push(Piece { text: title, opens: Some(thing.clone()) }),
+            None => _ = self.say(&title),
         }
         self
     }

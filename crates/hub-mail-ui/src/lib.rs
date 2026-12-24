@@ -17,7 +17,7 @@ mod words;
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Task, prelude::*};
+use gpui_kit::{App, Task};
 use hub_app::{Account, Hit, Section, go_to_and, online};
 use hub_client::protocol::mail::FindThreads;
 use hub_ui::Icon;
@@ -26,10 +26,10 @@ use uuid::Uuid;
 const ENVELOPE: Icon = Icon::Named("mail");
 
 pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| page::MailPage::of(window, cx).into())
+    .about("All your email in one place")
     .size(1320., 840.)
     .starts(|cx| drop(post::Post::of(cx)))
     .finds(find)
-    .glance_in_room(|_, cx| cx.new(post::Glance::new).into())
     .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
     });

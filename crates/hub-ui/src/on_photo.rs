@@ -32,8 +32,8 @@ fn its_style(cx: &App) -> Arc<Style> {
     Arc::new(style)
 }
 
-/// Draws something the way the app looks when it is dark, whatever it looks like otherwise. For what lies on a
-/// [`sheet`](crate::sheet) in front of the night sky. Text fields only follow with [`set_night`](crate::set_night).
+/// Draws something the way the app looks when it is dark, whatever it looks like otherwise. Text fields only follow with
+/// [`set_night`](crate::set_night).
 pub fn by_night<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut Context<V>) -> E) -> OnPhoto {
     let night = Arc::new(cx.style().by_night(cx));
     let content = lend(&night, cx, |cx| draw(cx).into_any_element());

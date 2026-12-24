@@ -171,8 +171,8 @@ impl Mail {
             let Err(stopped) = self.stay(user, mailbox, &signals, &mut failures).await else { return };
             let wait = match stopped {
                 Stopped::Here(MailError::NotFound | MailError::Accounts(hub_accounts::Error::NotFound)) => return,
-                Stopped::There(Trouble::SignIn(reason)) => {
-                    self.set_state(user, &signals, MailboxState::SignIn { reason });
+                Stopped::There(trouble @ (Trouble::Wrong | Trouble::SignIn(_))) => {
+                    self.set_state(user, &signals, MailboxState::SignIn { reason: trouble.to_string() });
                     LOCKED_OUT
                 }
                 other => {

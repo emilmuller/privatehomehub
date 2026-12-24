@@ -254,6 +254,12 @@ pub fn of(email: &str, part: Part, registered: &[String]) -> Option<Service> {
     Some(KNOWN.iter().find(matches).map_or_else(other, |known| service(known, part, registered)))
 }
 
+/// The id of the known service that has the mail of an address, going by its ending.
+pub fn service_for_mail(email: &str) -> Option<&'static str> {
+    let service = of(email, Part::Mail, &[])?.id;
+    KNOWN.iter().find(|known| known.id == service).map(|known| known.id)
+}
+
 /// The servers for the mail of a known service: the one that has it and the one that sends it.
 pub fn servers_for_mail(service: &str) -> Option<(&'static str, &'static str)> {
     KNOWN.iter().find(|known| known.id == service).map(|known| (known.mail.imap, known.mail.smtp))

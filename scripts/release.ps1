@@ -5,9 +5,9 @@ Signs a version that GitHub has built, and publishes it if you say so.
 .DESCRIPTION
 1. Write what is new into NEWS.md, commit it, and push a tag such as v0.2.0. GitHub builds the programs for all systems
    into a draft, which nobody else sees.
-2. Run this. It gets the draft, checks that GitHub has built every file from this repository, and signs all of them with
-   your release key. The key never leaves this computer.
-3. Run it again with -Publish. From then on, every hub gets the version by itself.
+2. Run this. It gets the draft, checks that all tests have passed and that GitHub has built every file from this
+   repository, and signs all of them with your release key. The key never leaves this computer.
+3. Run it again with -Publish. From then on, every hub gets the version automatically.
 
 Needs the command line program of GitHub, https://cli.github.com, signed in as somebody who may write to the repository.
 On a computer without it, `homehub-release sign` needs only the small unsigned.json that `homehub-release describe` has
@@ -43,6 +43,8 @@ try {
         return
     }
     if (-not $Key) { throw 'Specify your release key with -Key.' }
+    $result = gh run list --repo $repository --workflow release.yml --branch $tag --limit 1 --json conclusion --jq '.[].conclusion'
+    if ($result -ne 'success') { throw "The build of $tag on GitHub isn't finished or has failed." }
 
     $folder = Join-Path 'target' "release-$Version"
     if (Test-Path $folder) { Remove-Item $folder -Recurse }

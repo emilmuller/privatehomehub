@@ -41,6 +41,7 @@ pub use disks::free;
 pub use era::era;
 use main_place::MainPlace;
 pub use main_place::open_store;
+pub use noticing::Watch;
 pub use restore::{finish, prepare, prepared};
 pub use routes::router;
 use settings::{Settings, Target};

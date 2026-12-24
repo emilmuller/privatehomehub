@@ -6,7 +6,7 @@ use std::{
 use anyhow::bail;
 use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Inventory, Options, Speed, Store};
 use hub_live::To;
-use hub_protocol::{BackupState, Era, PlaceConfig, Returning};
+use hub_protocol::{BackupState, Era, PlaceConfig, Returning, notices::NOTICES};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use tempfile::TempPath;
 
@@ -111,6 +111,9 @@ impl Backups {
             let mut settings = self.settings();
             // The owner may have changed or removed it in the meantime.
             if let Some(kept) = settings.targets.iter_mut().find(|kept| kept.id == target.id) {
+                if kept.state.problem != target.state.problem {
+                    self.0.live.tell(To::Everyone, NOTICES);
+                }
                 (kept.state, kept.revision, kept.is_chosen) = (target.state, target.revision, target.is_chosen);
                 kept.bring_back &= target.bring_back || !is_asked_for;
                 settings.save(&self.0.data)?;

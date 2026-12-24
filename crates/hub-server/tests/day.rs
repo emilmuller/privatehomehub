@@ -18,7 +18,7 @@ use hub_client::{
         calendar::*,
         day::Day,
         notices::{Does, Notice, PressNotice, TakeBack, WantNotices},
-        screens::{Doing, Touch},
+        screens::{Dock, Doing, Touch},
     },
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
@@ -103,8 +103,9 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
 
     let (his, hers) = tokio::join!(day(&emil), day(&anna));
     let clash = find(&his, "nobody-free").expect("both are busy");
-    assert_eq!(clash.text, "Dentist tomorrow. You have Surprise for Anna, and Anna has Quarterly review.");
+    assert_eq!(clash.text, "Dentist tomorrow. You have a private event, and Anna has Quarterly review.");
     assert!(find(&hers, "nobody-free").is_none(), "as far as Anna knows, Emil is free");
+    assert!(!his.brief.text().contains("Surprise"), "Home shows it to whoever is in the room: {}", his.brief.text());
     let open = find(&hers, "who-goes").expect("nobody has said that they take Leo");
     let all = serde_json::to_string(&hers).unwrap();
     assert!(!all.contains("Surprise"), "nobody hears of someone else's private plans: {all}");
@@ -250,4 +251,23 @@ async fn an_ai_finds_better_words_once() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let heard = heard.lock().await;
     assert_eq!(heard.len(), 2, "each question is asked once: {heard:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_pins_their_own_apps() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    assert_eq!(emil.dock().await.unwrap(), Dock::default(), "the app decides until somebody chooses");
+
+    let chosen = Dock { places: Some(vec!["calendar".into(), "mail".into()]) };
+    emil.keep_dock(&chosen).await.unwrap();
+    assert_eq!(emil.dock().await.unwrap(), chosen);
+    assert_eq!(anna.dock().await.unwrap(), Dock::default());
+
+    // Nothing at all is a choice, too, and undoing the first one leads back to none.
+    let nothing = Dock { places: Some(vec![]) };
+    emil.keep_dock(&nothing).await.unwrap();
+    assert_eq!(emil.dock().await.unwrap(), nothing);
+    emil.keep_dock(&Dock::default()).await.unwrap();
+    assert_eq!(emil.dock().await.unwrap(), Dock::default());
 }

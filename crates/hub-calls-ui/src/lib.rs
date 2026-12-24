@@ -21,7 +21,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
-use hub_app::{Account, HubIs, Loaded, Online, StaysOn, follow, stay_on};
+use hub_app::{Account, HubIs, Loaded, Online, StaysOn, Watched, follow, others_watch, run_with, stay_on};
 use hub_call_in::{Phone, others};
 use hub_calls::{CallView, Caller, Devices, Ending, Look, Setup, Stage};
 use hub_client::{
@@ -58,6 +58,8 @@ pub struct Calls {
     ending: Option<Ending>,
     /// The computer does not go to sleep in the middle of a call.
     stays_on: Option<StaysOn>,
+    /// The others see everything that comes up on this screen.
+    shares_screen: Option<Watched>,
     /// The calls that go on in groups, also those that nobody joined on this device.
     going: Loaded<Vec<GoingCall>>,
 }
@@ -99,18 +101,18 @@ impl Calls {
     }
 
     fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
-        let look = chosen::look();
+        let look = chosen::look(cx);
         phone.caller.use_look(look.clone());
         let mut news = follow(cx, news(&phone.caller, ended));
-        cx.spawn(async move |this, cx| {
+        let hears = cx.spawn(async move |this, cx| {
             while let Some(news) = news.recv().await {
                 let heard = this.update(cx, |this, cx| this.hear(news, cx));
                 if heard.is_err() {
                     return;
                 }
             }
-        })
-        .detach();
+        });
+        run_with(hears, cx);
         Loaded::follow(
             cx,
             &[CALLS],
@@ -145,6 +147,7 @@ impl Calls {
             look,
             ending: None,
             stays_on: None,
+            shares_screen: None,
             going: Loaded::Loading,
         }
     }
@@ -176,6 +179,10 @@ impl Calls {
         if active.is_some() != self.stays_on.is_some() {
             let video = active.as_ref().is_some_and(|call| call.video);
             self.stays_on = active.is_some().then(|| stay_on("Call in progress", video, cx));
+        }
+        let shares = active.as_ref().is_some_and(|call| call.giving.screen);
+        if shares != self.shares_screen.is_some() {
+            self.shares_screen = shares.then(|| others_watch(cx));
         }
         self.seen.retain(|seen| self.calls.iter().any(|call| call.id == *seen));
         for window in gone {
@@ -230,7 +237,7 @@ impl Calls {
     /// Others see it with the next picture.
     fn change_look(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
         change(&mut self.look);
-        chosen::save_look(&self.look);
+        chosen::save_look(&self.look, cx);
         self.caller.use_look(self.look.clone());
         cx.notify();
     }

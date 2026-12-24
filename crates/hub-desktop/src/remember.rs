@@ -6,11 +6,14 @@
 use std::{fs, io, path::PathBuf, time::Duration};
 
 use futures::StreamExt;
-use gpui_kit::{App, Task};
+use gpui_kit::{App, Task, Window};
 use hub_app::{Account, forget_account, forget_face, online};
 use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
+use hub_ui::Segmented;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::passkeys;
 
 /// Somebody who signed in on this computer before.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,7 +30,7 @@ pub struct Person {
     /// How they want to get in here the next time.
     #[serde(default)]
     pub way_in: WayIn,
-    /// How long nobody has to use the app before it locks by itself. Only for those with a code.
+    /// How long nobody has to use the app before it locks by itself. Only for those with a code or a passkey.
     #[serde(default)]
     pub locks_after: LocksAfter,
     /// Where their files are to be found in this computer's own folders, if they want that.
@@ -41,6 +44,8 @@ pub struct Person {
 pub enum WayIn {
     /// A short code that only works here.
     Code,
+    /// Windows Hello, a phone or a security key.
+    Passkey,
     #[default]
     Password,
     /// Nothing at all.
@@ -48,21 +53,52 @@ pub enum WayIn {
 }
 
 impl WayIn {
-    pub const ALL: [Self; 3] = [Self::Code, Self::Password, Self::Open];
+    /// Those that this computer has, to pick from.
+    pub fn all() -> &'static [Self] {
+        if passkeys::are_possible() {
+            &[Self::Code, Self::Passkey, Self::Password, Self::Open]
+        } else {
+            &[Self::Code, Self::Password, Self::Open]
+        }
+    }
 
-    /// To pick from, in the same order.
-    pub const NAMES: &[&str] = &["PIN", "Password", "No password"];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Code => "PIN",
+            Self::Passkey => "Passkey",
+            Self::Password => "Password",
+            Self::Open => "No password",
+        }
+    }
 
-    pub fn position(self) -> usize {
-        self as usize
+    /// The choice between all of them.
+    pub fn choice(self, pick: impl Fn(Self, &mut Window, &mut App) + 'static) -> Segmented {
+        let names = Self::all().iter().map(|way_in| way_in.name().into()).collect();
+        let now = Self::all().iter().position(|way_in| *way_in == self).unwrap_or_default();
+        Segmented::of("way-in", names, now, move |index, window, cx| pick(Self::all()[index], window, cx))
     }
 
     /// What it means for somebody who shares this computer.
     pub fn words(self) -> &'static str {
         match self {
             Self::Code => "A 4-digit PIN that only works on this computer.",
+            Self::Passkey => "Windows Hello, a phone or a security key. On a shared Windows account, use your phone.",
             Self::Password => "Enter your password each time.",
             Self::Open => "Anyone who uses this computer can open your account.",
+        }
+    }
+
+    /// Whether it is quick enough to ask for it again after every pause.
+    pub fn locks(self) -> bool {
+        matches!(self, Self::Code | Self::Passkey)
+    }
+
+    /// Whether there already is what it takes to get in like this the next time.
+    pub fn is_ready(self, session: &Session) -> bool {
+        match self {
+            Self::Code => session.has_code(),
+            Self::Passkey => session.passkey_here().is_some(),
+            Self::Password | Self::Open => true,
         }
     }
 }
@@ -207,7 +243,7 @@ pub fn way_in(session: &Session) -> Option<WayIn> {
     known(session).map(|person| person.way_in)
 }
 
-/// Changes how this person comes in on this computer. Whoever wants a code has to have one first.
+/// Changes how this person comes in on this computer. Whoever wants a code or a passkey has to have one first.
 pub fn set_way_in(session: &Session, way_in: WayIn, cx: &App) -> Task<()> {
     let mut people = people();
     let Some(person) = people.iter_mut().find(|person| person.is(session.hub(), session.username())) else {
@@ -229,7 +265,7 @@ fn settle(person: &Person, session: &Session, cx: &App) -> Task<()> {
     let saved = session.save();
     match person.way_in {
         WayIn::Open => save(person, saved.without_code(), cx),
-        WayIn::Password => save(person, saved.without_code().locked(), cx),
+        WayIn::Passkey | WayIn::Password => save(person, saved.without_code().locked(), cx),
         WayIn::Code => save(person, saved.locked(), cx),
     }
 }

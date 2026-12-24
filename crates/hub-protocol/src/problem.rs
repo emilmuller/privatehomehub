@@ -17,6 +17,8 @@ pub enum ProblemCode {
     WrongPassword,
     /// This device has no code for this user, or there were too many wrong ones. The password gets in.
     NoCode,
+    /// The hub does not know this passkey, or not any more. The password gets in.
+    NoPasskey,
     /// Too many attempts, try again later.
     SlowDown,
     /// The link was used already, has expired or was replaced.

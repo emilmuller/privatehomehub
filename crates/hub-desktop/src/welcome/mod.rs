@@ -14,7 +14,7 @@ use hub_app::{
     words::{capital, explain},
 };
 use hub_client::{
-    Error, Hub, Session, SignUp,
+    Error, Hub, SavedSession, Session, SignUp,
     protocol::{
         FoundBackup, HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, Restored, clean_name,
         normalize_username,
@@ -24,7 +24,7 @@ use hub_client::{
 use crate::{
     code::{self, ChooseCode},
     desktop::Going,
-    drives,
+    drives, passkeys,
     remember::{self, Known, Person, WayIn},
     updates,
 };
@@ -33,7 +33,7 @@ pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
 use restore::Source;
 pub use start::{Again, Start, try_again};
-use start::{find_out, new_here, sign_in, with_code};
+use start::{find_out, new_here, sign_in, with_code, with_passkey};
 
 /// Everything before somebody is signed in.
 pub struct Welcome {
@@ -51,6 +51,8 @@ pub struct Welcome {
     who: Option<Known>,
     /// How they want to get in the next time.
     way_in: WayIn,
+    /// They have just asked to come in, so the system may ask for their passkey without another click.
+    is_expected: bool,
     /// Taking people off this computer instead of letting them in.
     tidying: bool,
     busy: bool,
@@ -95,6 +97,8 @@ pub enum Arrival {
     Start,
     /// Whoever was here is gone, perhaps for a reason they should know.
     SignedOut(Option<SharedString>),
+    /// Nobody used the app for a while.
+    Locked(Person),
     /// Somebody else takes over.
     Person(Person),
     /// Somebody this computer has not met yet takes over, at the same hub.
@@ -157,11 +161,18 @@ enum Step {
         hub: Hub,
         who: Known,
     },
+    /// The same for somebody with a passkey.
+    Passkey {
+        hub: Hub,
+        who: Known,
+    },
     /// They are signed in, and want to use a code from now on.
     NewCode {
         account: Account,
         choose: Entity<ChooseCode>,
     },
+    /// The same with a passkey.
+    NewPasskey(Account),
     /// The home exists and its owner is signed in. Only the assistant has no name yet.
     Assistant(Account),
 }
@@ -204,6 +215,7 @@ impl Welcome {
             people: Vec::new(),
             who: None,
             way_in: WayIn::Open,
+            is_expected: false,
             tidying: false,
             busy: false,
             trouble: None,
@@ -258,12 +270,13 @@ impl Welcome {
             return self.look(start, window, cx);
         }
         self.may_walk_in = false;
+        self.is_expected = matches!(arrival, Arrival::Start | Arrival::Person(_));
         match arrival {
             Arrival::Somebody(hub) => {
                 self.before.push(Step::Who);
                 self.begin(Start::SignIn(hub), window, cx);
             }
-            Arrival::Person(person) => {
+            Arrival::Person(person) | Arrival::Locked(person) => {
                 let known = self.people.iter().find(|known| known.person.is_same(&person)).cloned();
                 match known {
                     Some(known) => {
@@ -305,7 +318,7 @@ impl Welcome {
     fn let_somebody_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.who = None;
         match (&self.step, self.people.first()) {
-            (Step::SignIn { hub, .. } | Step::Code { hub, .. }, _) => {
+            (Step::SignIn { hub, .. } | Step::Code { hub, .. } | Step::Passkey { hub, .. }, _) => {
                 self.begin(Start::SignIn(hub.clone()), window, cx)
             }
             (_, Some(known)) => self.look(try_again(Again::Hub(known.clone().into())), window, cx),
@@ -381,7 +394,7 @@ impl Welcome {
         self.wakes = None;
         self.who = match &self.step {
             Step::SignIn { who, .. } => who.clone(),
-            Step::Code { who, .. } => Some(who.clone()),
+            Step::Code { who, .. } | Step::Passkey { who, .. } => Some(who.clone()),
             Step::Unreachable(_) => self.who.take(),
             _ => None,
         };
@@ -410,15 +423,23 @@ impl Welcome {
         updates::look(hub.clone(), cx);
         let who = self.who.take().filter(|known| known.person.hub.key == hub.key());
         self.form.set(Ask::Username, "", window, cx);
+        let is_expected = std::mem::take(&mut self.is_expected);
         match who {
             Some(who) if who.has_code() => self.go_to(Step::Code { hub, who }, window, cx),
+            Some(who) if who.person.way_in == WayIn::Passkey && passkeys::are_possible() => {
+                self.go_to(Step::Passkey { hub, who }, window, cx);
+                // Nobody wants to see that question on top of what they are doing in another app.
+                if is_expected && window.is_window_active() {
+                    self.submit_passkey(window, cx);
+                }
+            }
             who => self.go_to(Step::SignIn { hub, who }, window, cx),
         }
     }
 
-    /// Whoever does not remember their code still has a password.
+    /// Whoever does not remember their code, or does not have their phone with them, still has a password.
     fn use_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Step::Code { hub, who } = &self.step {
+        if let Step::Code { hub, who } | Step::Passkey { hub, who } = &self.step {
             let step = Step::SignIn { hub: hub.clone(), who: Some(who.clone()) };
             self.go_to(step, window, cx);
         }
@@ -561,6 +582,7 @@ impl Welcome {
     fn asks(&self) -> &'static [Ask] {
         match &self.step {
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => &[],
+            Step::Passkey { .. } | Step::NewPasskey(_) => &[],
             Step::Where | Step::Here | Step::Prepare | Step::Making(_) => &[],
             Step::Backups { .. } | Step::Services { .. } => &[],
             Step::Restore { source: Source::Folder, .. } => &[Ask::Folder, Ask::RecoveryKey],
@@ -628,6 +650,11 @@ impl Welcome {
             Step::Assistant(account) => {
                 let account = account.clone();
                 self.submit_assistant(account, window, cx);
+            }
+            Step::Passkey { .. } => self.submit_passkey(window, cx),
+            Step::NewPasskey(account) => {
+                let session = account.session.clone();
+                self.submit_new_passkey(&session, window, cx);
             }
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
             Step::Where | Step::Prepare | Step::Making(_) | Step::Backups { .. } | Step::Services { .. } => {}
@@ -718,7 +745,8 @@ impl Welcome {
                 return this.arrive((session, me), window, cx);
             }
             // Whoever closes the app now has a home already, and comes back to it.
-            remember::came_in(&session, &me, this.way_in, cx).detach();
+            let way_in = if this.way_in.is_ready(&session) { this.way_in } else { WayIn::Password };
+            remember::came_in(&session, &me, way_in, cx).detach();
             this.go_to(Step::Assistant(Account { session, me }), window, cx);
             this.before.clear();
         });
@@ -767,6 +795,39 @@ impl Welcome {
         self.wait_for(sign_in, window, cx, Self::arrive);
     }
 
+    /// The system asks for the passkey of whoever this page is for. Where that is nobody in particular, or their own did
+    /// not work, they pick one, and that says who they are.
+    fn submit_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (hub, who) = match &self.step {
+            Step::Passkey { hub, who } => (hub.clone(), who.person.id),
+            Step::SignIn { hub, .. } => (hub.clone(), None),
+            _ => return,
+        };
+        let Some(keeper) = passkeys::keeper(window).filter(|_| !self.busy) else { return };
+        self.trouble = None;
+        let of_hub = |known: &&Known| known.person.hub.key == hub.key();
+        let known = self.people.iter().filter(of_hub);
+        let known = known.filter_map(|known| Some((known.person.id?, known.saved.clone()?))).collect();
+        let sign_in = async move { with_passkey(&hub, keeper, known, who).await };
+        self.wait_for(sign_in, window, cx, |this, (session, me): (Session, Me), window, cx| {
+            let known = this.people.iter().find(|known| known.person.is(session.hub(), &me.username));
+            let is_who = this.who.as_ref().is_some_and(|who| who.person.is(session.hub(), &me.username));
+            match known {
+                Some(known) if !is_who => this.way_in = known.person.way_in,
+                // A PIN is only what the page suggests, and they already have something better.
+                None if this.way_in == WayIn::Code => this.way_in = WayIn::Passkey,
+                _ => {}
+            }
+            this.arrive((session, me), window, cx);
+        });
+        cx.notify();
+    }
+
+    fn submit_new_passkey(&mut self, session: &Session, window: &mut Window, cx: &mut Context<Self>) {
+        let call = passkeys::have_one(session, window, cx);
+        self.wait_for(call, window, cx, |this, (), _, cx| this.go_inside(WayIn::Passkey, cx));
+    }
+
     /// Shows that something is going on until the hub has answered, then goes on or says what went wrong.
     fn wait_for<T: Send + 'static>(
         &mut self,
@@ -804,6 +865,15 @@ impl Welcome {
                 self.use_password(window, cx);
                 self.complain(Ask::Password, words, window, cx);
             }
+            (error, _) if passkeys::is_cancelled(error) => {}
+            // It was removed, so nothing should ask for it again.
+            (Error::NoPasskey, Step::Passkey { who, .. }) => {
+                if let Some(known) = self.people.iter_mut().find(|known| known.person.is_same(&who.person)) {
+                    known.saved = known.saved.take().map(SavedSession::without_passkey);
+                }
+                self.use_password(window, cx);
+                self.complain(Ask::Password, words, window, cx);
+            }
             (Error::WrongPassword, _) => {
                 self.form.set(Ask::Password, "", window, cx);
                 self.complain(Ask::Password, words, window, cx);
@@ -827,20 +897,27 @@ impl Welcome {
 
     fn arrive(&mut self, (session, me): (Session, Me), window: &mut Window, cx: &mut Context<Self>) {
         self.form.set(Ask::Password, "", window, cx);
-        if self.way_in != WayIn::Code || session.has_code() {
+        if self.way_in.is_ready(&session) {
             return self.come_in(session, me, self.way_in, cx);
         }
         // Whoever closes the app now still finds everything the next time, with their password.
         remember::came_in(&session, &me, WayIn::Password, cx).detach();
-        let choose = cx.new(|cx| ChooseCode::new(session.clone(), window, cx));
-        cx.subscribe(&choose, |this, _, _, cx| this.go_inside(WayIn::Code, cx)).detach();
-        self.go_to(Step::NewCode { account: Account { session, me }, choose }, window, cx);
+        let step = if self.way_in == WayIn::Passkey {
+            Step::NewPasskey(Account { session, me })
+        } else {
+            let choose = cx.new(|cx| ChooseCode::new(session.clone(), window, cx));
+            cx.subscribe(&choose, |this, _, _, cx| this.go_inside(WayIn::Code, cx)).detach();
+            Step::NewCode { account: Account { session, me }, choose }
+        };
+        self.go_to(step, window, cx);
         self.before.clear();
     }
 
-    /// From the page that asks for a new code.
+    /// From the page that asks for a new code or a new passkey.
     fn go_inside(&mut self, way_in: WayIn, cx: &mut Context<Self>) {
-        if let Step::NewCode { account: Account { session, me }, .. } = &self.step {
+        if let Step::NewCode { account: Account { session, me }, .. } | Step::NewPasskey(Account { session, me }) =
+            &self.step
+        {
             self.come_in(session.clone(), me.clone(), way_in, cx);
             cx.notify();
         }
@@ -890,9 +967,8 @@ impl Welcome {
 
     fn hub(&self) -> Option<&Hub> {
         match &self.step {
-            Step::SetUp { hub, .. } | Step::Account { hub, .. } | Step::SignIn { hub, .. } | Step::Code { hub, .. } => {
-                Some(hub)
-            }
+            Step::SetUp { hub, .. } | Step::Account { hub, .. } | Step::SignIn { hub, .. } => Some(hub),
+            Step::Code { hub, .. } | Step::Passkey { hub, .. } => Some(hub),
             Step::Backups { hub, .. } | Step::Services { hub, .. } | Step::Restore { hub, .. } => Some(hub),
             _ => None,
         }

@@ -1314,6 +1314,29 @@ flag: country language languages
   accent line 5,3 5,21
   slate w1.94 line 4.5,2.5 4.5,22
   ^blue blob 5.5,3 10,1 14,6 21.5,3.5 21.5,7 21.5,11 21.5,14 14,17 10,11.5 5.5,14 5.5,11 5.5,7 5.5,3
+parking: car-park
+  *ink rect 3.5,3.5 20.5,20.5 4
+  accent line 9.5,17 9.5,7.5 12.5,7.5~2.7 15.5,7.5~2.7 15.5,13~2.7 9.5,13
+worship: church temple mosque synagogue shrine
+  *ink shape 5,12 12,6.5~1 19,12 19,21~1 5,21~1
+  accent line 12,2.5 12,6.5
+  ink line 10,21 10,16.5~2 14,16.5~2 14,21
+toilets: restroom wc lavatory
+  *ink circle 7,5 2.2
+  *ink circle 17,5 2.2
+  ink line 7,10 7,21
+  ink line 4,11 10,11
+  accent line 17,10 17,21
+  accent line 13.8,16 17,10 20.2,16
+monument: memorial obelisk ruins grave
+  *ink shape 9.5,17 10.5,5 12,2.5 13.5,5 14.5,17
+  accent line 7,17 17,17
+  ink line 5,21 19,21
+bench: seat
+  *ink rect 4,5 20,10 1.2
+  accent line 3,14.5 21,14.5
+  ink line 6,14.5 6,20
+  ink line 18,14.5 18,20
 
 # ---------------------------------------------------------------- money and work
 
@@ -1684,6 +1707,15 @@ more-vertical: ellipsis-vertical
   !ink circle 12,5 1.7
   !ink circle 12,12 1.7
   !ink circle 12,19 1.7
+apps: all-apps app-launcher
+  *ink rect 3.5,3.5 10,10 1.8
+  ink rect 14,3.5 20.5,10 1.8
+  ink rect 3.5,14 10,20.5 1.8
+  accent rect 14,14 20.5,20.5 1.8
+  blue rect 2.5,2.5 11,11 2.6
+  sky rect 13,2.5 21.5,11 2.6
+  sky rect 2.5,13 11,21.5 2.6
+  deep rect 13,13 21.5,21.5 2.6
 menu:
   ink line 4,6 20,6
   accent line 4,12 20,12
@@ -1784,7 +1816,7 @@ fullscreen-exit: minimize-2
   accent line 14,10 20,4
   ink line 4,14 10,14~0.4 10,20
   ink line 10,14 4,20
-large-icons: grid grid-2x2 apps
+large-icons: grid grid-2x2
   *accent rect 4,4 10,10 1.5
   ink rect 14,4 20,10 1.5
   ink rect 4,14 10,20 1.5
