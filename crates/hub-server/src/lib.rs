@@ -39,6 +39,7 @@ use hub_homes::Homes;
 use hub_index::Index;
 use hub_internet::Internet;
 use hub_live::Live;
+use hub_mail::Mail;
 use hub_messages::Messages;
 use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
@@ -99,6 +100,7 @@ pub struct Hub {
     backup_work: JoinHandle<()>,
     message_work: JoinHandle<()>,
     paper_work: JoinHandle<()>,
+    mail_work: JoinHandle<()>,
     post_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
@@ -197,6 +199,11 @@ impl Hub {
             Arc::new(files.clone()),
         ]);
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
+        // Only one, because each writes all of it.
+        let safe = secrets.safe()?;
+        let internet = Internet::new(!config.allow_local_web)?;
+        // Only one, because somebody may be signing in to one of them.
+        let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let index = Index::new(data.join("index"));
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
@@ -213,6 +220,10 @@ impl Hub {
             calendar_providers: calendar_providers.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
+            has_mail: {
+                let accounts = outside_accounts.clone();
+                Box::new(move |user| hub_mail::is_used_by(&accounts, user))
+            },
             plugins: plugins.clone(),
             index: index.clone(),
             notices: notices.clone(),
@@ -254,13 +265,12 @@ impl Hub {
             live.clone(),
         )?;
 
-        let internet = Internet::new(!config.allow_local_web)?;
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),
             internet.clone(),
             calendar_providers,
-            Accounts::new(safe.clone(), internet, config.sign_in_service.clone()),
+            outside_accounts.clone(),
             live.clone(),
         );
 
@@ -271,6 +281,19 @@ impl Hub {
             calendars.clone(),
             letter_reader(agents.clone()),
         );
+        let mail = Mail::new(hub_mail::Setup {
+            databases: databases.accounts.clone(),
+            accounts: outside_accounts,
+            internet,
+            home: databases.home.clone(),
+            files: files.clone(),
+            papers: papers.clone(),
+            index: index.clone(),
+            live: live.clone(),
+            sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
+            writer: mail_reader(agents.clone(), databases.vault.clone(), false),
+            pretend: config.mail_service.clone(),
+        })?;
         let posts = Posts::open(
             databases.posts.clone(),
             databases.home.clone(),
@@ -303,8 +326,10 @@ impl Hub {
         notices.add(days.clone());
         notices.add(screens.clone());
         notices.add(papers.clone());
+        notices.add(mail.clone());
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
         // Last, because it leaves out what the others tell about.
+        index.add(Arc::new(mail.clone()));
         index.add_homes(databases.home.clone(), databases.private_homes.clone());
         let tls = Arc::new(identity.server_config()?);
         let away = Away::new(
@@ -334,6 +359,7 @@ impl Hub {
             messages: messages.clone(),
             chat_ai: chat_ai.clone(),
             papers: papers.clone(),
+            mail: mail.clone(),
             posts: posts.clone(),
             notices,
             days: days.clone(),
@@ -401,6 +427,7 @@ impl Hub {
             message_work: tokio::spawn(messages.work()),
             day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
             paper_work: tokio::spawn(papers.work(readers)),
+            mail_work: tokio::spawn(mail.work()),
             post_work: tokio::spawn(posts.work()),
             source_work: tokio::spawn(sources.work()),
             home_work: tokio::spawn(homes.clone().work()),
@@ -448,6 +475,7 @@ impl Hub {
         self.backup_work.abort();
         self.message_work.abort();
         self.paper_work.abort();
+        self.mail_work.abort();
         self.post_work.abort();
         self.day_work.abort();
         self.source_work.abort();
@@ -470,6 +498,20 @@ fn letter_reader(agents: Agents) -> Box<hub_papers::Ask> {
         let agents = agents.clone();
         Box::pin(async move {
             match agents.ask(Effort::Low, system, tools, messages).await {
+                Err(AskError::Ai(error)) => Err(error.into()),
+                other => Ok(other?),
+            }
+        })
+    })
+}
+
+/// Asks the model that the owner of a mail has chosen. Sorting is a small job that comes up many times a day.
+fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::Ask> {
+    Box::new(move |user, system, tools, messages| {
+        let (agents, vault) = (agents.clone(), vault.clone());
+        Box::pin(async move {
+            let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+            match agents.ask_for(owner.context("there is no such account")?, is_small, system, tools, messages).await {
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }

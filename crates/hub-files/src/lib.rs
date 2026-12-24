@@ -9,6 +9,7 @@ mod albums;
 mod drive;
 mod edits;
 mod elsewhere;
+mod enclosed;
 mod error;
 mod faces;
 mod facts;
@@ -20,6 +21,7 @@ mod meanings;
 mod news;
 mod on_calendar;
 mod order;
+pub mod passages;
 mod places;
 mod previews;
 mod routes;
@@ -76,6 +78,7 @@ struct Inner {
     new_previews: Notify,
     new_faces: Notify,
     new_texts: Notify,
+    new_documents: Notify,
     /// Photos have arrived, and the model has seen them.
     new_order: Notify,
     order: order::Order,
@@ -128,6 +131,7 @@ impl Files {
             new_previews: Notify::new(),
             new_faces: Notify::new(),
             new_texts: Notify::new(),
+            new_documents: Notify::new(),
             new_order: Notify::new(),
             order: Default::default(),
             home_changed: Notify::new(),
@@ -154,6 +158,7 @@ impl Files {
             hub_talk::work(self.clone()),
             repeat("Making previews", 10 * MINUTE, &self.0.new_pictures, || async {
                 // Only pictures wait for a preview, and everything new comes past here.
+                self.0.new_documents.notify_one();
                 self.0.new_texts.notify_one();
                 self.name_places().await?;
                 self.make_previews().await?;
@@ -164,6 +169,7 @@ impl Files {
                 self.look_at_pictures()
             }),
             repeat("Recognising people", 10 * MINUTE, &self.0.new_faces, || self.recognise_people()),
+            repeat("Taking documents apart", 10 * MINUTE, &self.0.new_documents, || self.take_documents_apart()),
             repeat("Reading files", 10 * MINUTE, &self.0.new_texts, || self.read_texts()),
             repeat("Keeping photos in order", 10 * MINUTE, &self.0.new_order, || self.keep_order()),
             repeat("Updating the home databases", MINUTE, &self.0.home_changed, || self.update_homes()),

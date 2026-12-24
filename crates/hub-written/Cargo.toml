@@ -1,0 +1,10 @@
+[package]
+name = "hub-written"
+description = "What people write: the signs they know from other apps, and the same in plain words"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

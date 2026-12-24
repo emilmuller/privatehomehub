@@ -16,7 +16,7 @@ mod work;
 
 use std::collections::BTreeMap;
 
-use hub_accounts::Account;
+use hub_accounts::{Account, Part};
 use hub_protocol::{
     accounts::{BeginSignIn, FinishSignIn, NewAccount, Registration, SignIn, SignInPage},
     calendar::{
@@ -65,7 +65,7 @@ impl Calendars {
     /// Finds out what somebody typed or pasted to add a calendar.
     pub async fn find(&self, text: &str, zone: &TimeZone) -> Result<FoundCalendar> {
         let text = text.trim();
-        if let Some(service) = self.accounts.service_of(text) {
+        if let Some(service) = self.accounts.service_of(text, Part::Calendars) {
             return Ok(FoundCalendar::Account { service, username: text.into() });
         }
         if !is_link(text) {
@@ -82,7 +82,7 @@ impl Calendars {
 
     /// The services that people can choose from.
     pub fn services(&self) -> Vec<hub_protocol::accounts::Service> {
-        self.accounts.services()
+        self.accounts.services(Part::Calendars)
     }
 
     /// Lets everybody sign in on the page of a service, now that the service knows this hub.
@@ -95,7 +95,7 @@ impl Calendars {
     }
 
     pub fn begin_sign_in(&self, viewer: Viewer, wanted: &BeginSignIn) -> Result<SignInPage> {
-        Ok(self.accounts.begin(viewer.user, wanted)?)
+        Ok(self.accounts.begin(viewer.user, Part::Calendars, wanted)?)
     }
 
     /// Somebody signed in on the page of a service.
@@ -111,7 +111,7 @@ impl Calendars {
         if username.is_empty() || new.password.is_empty() {
             return invalid("It needs a name and a password");
         }
-        match self.accounts.service(&new.service).map(|service| service.sign_in) {
+        match self.accounts.service(&new.service, Part::Calendars).map(|service| service.sign_in) {
             Some(SignIn::Password { .. }) => {}
             Some(_) => return invalid("This service does not let the hub in with a password"),
             None => return invalid("The hub does not know this service"),
@@ -152,7 +152,9 @@ impl Calendars {
 
     /// The accounts of a person, with what is in them right now.
     pub async fn accounts(&self, viewer: Viewer) -> Result<Vec<AccountCalendars>> {
-        let accounts = self.accounts.of(viewer.user)?;
+        let mut accounts = self.accounts.of(viewer.user)?;
+        // The others are for something else, such as mail.
+        accounts.retain(|account| !account.used_for::<Places>(PLACES).is_empty());
         let looks = accounts.iter().map(async |account| {
             let found = self.calendars_in(account).await;
             self.described(viewer, account, found).await
@@ -205,7 +207,11 @@ impl Calendars {
             color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
             can_write: found.can_write,
         });
-        Ok(AccountCalendars { account: self.accounts.about(account), calendars: calendars.collect(), problem })
+        Ok(AccountCalendars {
+            account: self.accounts.about(account, Part::Calendars),
+            calendars: calendars.collect(),
+            problem,
+        })
     }
 
     /// Connects calendars of an account. Their events arrive a moment later.
@@ -215,7 +221,7 @@ impl Calendars {
         let described = self.described(viewer, &account, Ok(found)).await?;
         let stores = self.stores(viewer).await?;
         let store = stores.of(wanted.audience);
-        let service = self.accounts.about(&account).service;
+        let service = self.accounts.about(&account, Part::Calendars).service;
         let mut added = vec![];
         for found in described.calendars {
             if found.calendar.is_some() || !wanted.addresses.contains(&found.address) {

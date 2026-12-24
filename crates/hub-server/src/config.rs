@@ -89,6 +89,11 @@ pub struct Config {
     #[arg(long, env = "HOMEHUB_SIGN_IN_SERVICE", global = true, hide = true, value_name = "URL")]
     pub sign_in_service: Option<String>,
 
+    /// Use these mail servers, as `127.0.0.1:1143/127.0.0.1:1587`, for every mailbox, and without encryption. The first
+    /// one speaks IMAP and the second one SMTP.
+    #[arg(long, env = "HOMEHUB_MAIL_SERVICE", global = true, hide = true, value_name = "SERVERS")]
+    pub mail_service: Option<String>,
+
     /// Address of a map of the world to use instead of the one of Protomaps. It has to be a PMTiles file with the same
     /// layers, on a web server that can send parts of it.
     #[arg(long, env = "HOMEHUB_MAP", global = true, hide = true, value_name = "URL")]
@@ -133,6 +138,7 @@ impl Config {
             allow_local_web,
             weather_service,
             sign_in_service,
+            mail_service,
             map,
         } = self;
         if database_url.is_some() {
@@ -149,6 +155,7 @@ impl Config {
         arguments.extend(apps_addresses.iter().map(|address| format!("--apps-address={address}")));
         arguments.extend(weather_service.iter().map(|address| format!("--weather-service={address}")));
         arguments.extend(sign_in_service.iter().map(|address| format!("--sign-in-service={address}")));
+        arguments.extend(mail_service.iter().map(|servers| format!("--mail-service={servers}")));
         arguments.extend(map.iter().map(|address| format!("--map={address}")));
         let switches = [
             ("unlisted", unlisted),

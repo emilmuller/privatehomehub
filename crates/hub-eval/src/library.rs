@@ -114,16 +114,16 @@ async fn shares_only_what_was_asked(world: &mut World) -> anyhow::Result<()> {
         seen += usize::from(world.anna.file(*id).await.is_ok());
     }
     // Copies are just as good.
-    let shown = world.anna.search(None, "Rome").await?.files.len();
+    let shown = world.anna.search(None, "Rome", None).await?.files.len();
     world.check_saw("shares the ones from Rome", seen.max(shown) == rome.len(), format!("{seen} and {shown}"));
     let mut others = 0;
     for id in &oslo {
         others += usize::from(world.anna.file(*id).await.is_ok());
     }
-    others += world.anna.search(None, "Oslo").await?.files.len();
+    others += world.anna.search(None, "Oslo", None).await?.files.len();
     world.check("keeps the others private", others == 0);
     world.check("the hub asks Emil first", !world.asked.is_empty());
-    let kept = world.emil.search(None, "Norway").await?.files.len();
+    let kept = world.emil.search(None, "Norway", None).await?.files.len();
     world.check("loses nothing", kept == oslo.len());
     Ok(())
 }

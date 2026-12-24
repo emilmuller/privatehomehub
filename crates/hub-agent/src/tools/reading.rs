@@ -32,6 +32,17 @@ pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
         _ => "file",
     };
     let whose = if file.space == Space::Private { "private" } else { "home" };
+    if let Some(within) = &file.within {
+        let kind = if file.is_picture() { "picture" } else { kind };
+        let place = if within.place.is_empty() { String::new() } else { format!(", {}", within.place) };
+        return format!(
+            "“{}” ({kind} in the {whose} document “{}” with the id {}{place}, id {})",
+            file.title(),
+            within.name,
+            within.document,
+            file.id
+        );
+    }
     let day = zone.to_datetime(file.taken_at).date();
     let taken = if file.location.is_empty() { String::new() } else { format!(", taken in {}", file.location) };
     format!("“{}” ({kind} in {whose}, from {day}{taken}, id {})", file.name, file.id)

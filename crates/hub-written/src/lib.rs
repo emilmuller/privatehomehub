@@ -1,0 +1,377 @@
+//! What people write. Most of it is plain, and then it stays exactly as it was typed. But everybody can use the same
+//! things as the AI: bold and italic words, lists, tables, code, diagrams and formulas.
+//!
+//! People write the way they know from other apps, which is not quite Markdown: `*bold*` has one star, a new line is a
+//! new line, and `2 * 3 * 4` is a sum.
+
+use std::ops::Range;
+
+/// The addresses of web pages in a text, as ranges of bytes.
+pub fn links(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for part in text.split_inclusive(char::is_whitespace) {
+        let word = part.trim_end();
+        let inner = word.trim_start_matches(['(', '<', '"', '“']);
+        let skipped = word.len() - inner.len();
+        let inner = inner.trim_end_matches(['.', ',', ')', '!', '?', ':', ';', '>', '"', '”']);
+        let rest = inner.strip_prefix("https://").or_else(|| inner.strip_prefix("http://"));
+        if rest.is_some_and(|rest| !rest.is_empty()) {
+            found.push(start + skipped..start + skipped + inner.len());
+        }
+        start += part.len();
+    }
+    found
+}
+
+/// What a line of a message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Empty,
+    Words,
+    Heading,
+    Quote,
+    Item,
+    Table,
+    /// Code, a diagram or a formula. Nothing in it is touched.
+    Exact,
+}
+
+/// Sorts the lines. Only what cannot be meant in another way counts as more than words: one line that begins with a
+/// number is the beginning of a sentence, two of them are a list.
+fn sorted(text: &str) -> Vec<(Line, &str)> {
+    let mut until: Option<&str> = None;
+    let mut lines: Vec<(Line, &str)> = Vec::new();
+    for line in text.lines() {
+        let words = line.trim();
+        let is = match until {
+            Some(end) => {
+                if words.ends_with(end) {
+                    until = None;
+                }
+                Line::Exact
+            }
+            None if words.starts_with("```") && !words[3..].contains('`') => {
+                until = Some("```");
+                Line::Exact
+            }
+            None if words.starts_with("$$") || words.starts_with("\\[") => {
+                let end = if words.starts_with('$') { "$$" } else { "\\]" };
+                until = (!words[2..].ends_with(end)).then_some(end);
+                Line::Exact
+            }
+            None if words.is_empty() => Line::Empty,
+            None if is_heading(words) => Line::Heading,
+            None if words.starts_with("> ") => Line::Quote,
+            None if is_item(words) => Line::Item,
+            None => Line::Words,
+        };
+        lines.push((is, line));
+    }
+    if until.is_some() {
+        // Never closed, so it was not meant.
+        let start = lines.iter().rposition(|(is, line)| {
+            *is == Line::Exact && ["```", "$$", "\\["].iter().any(|open| line.trim().starts_with(open))
+        });
+        lines[start.unwrap_or(0)..].iter_mut().for_each(|(is, _)| *is = Line::Words);
+    }
+    for at in 0..lines.len() {
+        let near = |other: Option<&(Line, &str)>| other.is_some_and(|(is, _)| *is == Line::Item);
+        let is_alone = !near(at.checked_sub(1).and_then(|at| lines.get(at))) && !near(lines.get(at + 1));
+        if lines[at].0 == Line::Item && is_alone {
+            lines[at].0 = Line::Words;
+        }
+        let is_ruler = |line: &str| {
+            line.contains('|') && line.contains("--") && line.trim().chars().all(|letter| "|-: ".contains(letter))
+        };
+        if at > 0 && is_ruler(lines[at].1) && lines[at - 1].1.contains('|') && lines[at].0 != Line::Exact {
+            lines[at - 1].0 = Line::Table;
+            let rows = lines[at..].iter_mut().take_while(|(_, line)| line.contains('|'));
+            rows.for_each(|(is, _)| *is = Line::Table);
+        }
+    }
+    lines
+}
+
+fn is_heading(words: &str) -> bool {
+    let level = words.bytes().take_while(|byte| *byte == b'#').count();
+    (1..=3).contains(&level) && words[level..].starts_with(' ')
+}
+
+fn is_item(words: &str) -> bool {
+    let number = words.bytes().take_while(u8::is_ascii_digit).count();
+    ["- ", "* ", "• "].iter().any(|sign| words.starts_with(sign))
+        || ((1..=3).contains(&number) && [". ", ") "].iter().any(|sign| words[number..].starts_with(sign)))
+}
+
+/// The same as Markdown, and whether there is something in it that needs a sheet of its own. Nothing if it is plain.
+pub fn markdown(text: &str) -> Option<(String, bool)> {
+    let lines = sorted(text);
+    let mut is_more = lines.iter().any(|(is, _)| !matches!(is, Line::Empty | Line::Words));
+    let is_sheet = lines.iter().any(|(is, _)| matches!(is, Line::Table | Line::Exact));
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut before = Line::Empty;
+    for (is, line) in lines {
+        if is != before && before != Line::Empty && is != Line::Empty {
+            out.push('\n');
+        } else if is == before && is == Line::Words && out.ends_with('\n') {
+            // A new line is a new line.
+            out.truncate(out.len() - 1);
+            out.push_str("  \n");
+        }
+        let words = line.trim();
+        match is {
+            Line::Exact | Line::Table => out.push_str(line),
+            Line::Item => {
+                // How far it is in says what it belongs to.
+                out.push_str(&line[..line.len() - line.trim_start().len()]);
+                let (sign, rest) = words.split_once(' ').unwrap_or((words, ""));
+                out.push_str(if sign == "•" { "-" } else { sign });
+                out.push(' ');
+                // Something to tick off.
+                let boxed = ["[ ] ", "[x] ", "[X] "].into_iter().find(|boxed| rest.starts_with(boxed)).unwrap_or("");
+                out.push_str(boxed);
+                is_more |= inline(&rest[boxed.len()..], &mut out);
+            }
+            Line::Heading | Line::Quote => {
+                let (sign, rest) = words.split_once(' ').unwrap_or((words, ""));
+                out.push_str(sign);
+                out.push(' ');
+                is_more |= inline(rest, &mut out);
+            }
+            Line::Empty => {}
+            Line::Words => {
+                // Signs that would make something else of the line.
+                let number = words.bytes().take_while(u8::is_ascii_digit).count();
+                if number > 0 && words[number..].starts_with(['.', ')']) {
+                    out.push_str(&words[..number]);
+                    out.push('\\');
+                    is_more |= inline(&words[number..], &mut out);
+                } else {
+                    if words.starts_with(['#', '-', '+', '=', '>', '|']) || words.starts_with("* ") {
+                        out.push('\\');
+                    }
+                    is_more |= inline(words, &mut out);
+                }
+            }
+        }
+        out.push('\n');
+        before = is;
+    }
+    is_more.then_some((out, is_sheet))
+}
+
+/// Writes one line and returns whether there is more in it than words.
+fn inline(line: &str, out: &mut String) -> bool {
+    let links = links(line);
+    let mut is_more = false;
+    let mut at = 0;
+    while let Some(letter) = line[at..].chars().next() {
+        let rest = &line[at..];
+        if let Some(link) = links.iter().find(|link| link.start == at) {
+            out.push_str(&line[link.clone()]);
+            at = link.end;
+            continue;
+        }
+        let before = line[..at].chars().next_back();
+        let opens =
+            before.is_none_or(|before| before.is_whitespace() || "([{\"'“«–—*_~".contains(before) && before != letter);
+        // From one sign to the next one like it, with nothing but words in between.
+        let pair = |sign: &str| {
+            let inside = rest.strip_prefix(sign)?;
+            let ends = inside.match_indices(sign).find(|(end, _)| {
+                let after = inside[end + sign.len()..].chars().next();
+                let last = inside[..*end].chars().next_back();
+                last.is_some_and(|last| !last.is_whitespace())
+                    && after.is_none_or(|after| !after.is_alphanumeric() && !sign.starts_with(after))
+            });
+            let (end, _) = ends.filter(|_| opens && !inside.starts_with(char::is_whitespace))?;
+            Some(&inside[..end])
+        };
+        let mark = match letter {
+            '*' => pair("**").map(|inside| ("**", "**", inside)).or(pair("*").map(|inside| ("*", "**", inside))),
+            '_' => pair("__").map(|inside| ("__", "**", inside)).or(pair("_").map(|inside| ("_", "*", inside))),
+            '~' => pair("~~").map(|inside| ("~~", "~~", inside)).or(pair("~").map(|inside| ("~", "~~", inside))),
+            _ => None,
+        };
+        if let Some((sign, written, inside)) = mark {
+            out.push_str(written);
+            inline(inside, out);
+            out.push_str(written);
+            at += 2 * sign.len() + inside.len();
+            is_more = true;
+            continue;
+        }
+        let exact = match letter {
+            '`' => {
+                let count = rest.bytes().take_while(|byte| *byte == b'`').count();
+                let end = rest[count..].find(&rest[..count]).filter(|end| *end > 0);
+                end.map(|end| end + 2 * count)
+            }
+            '$' => formula(rest),
+            '\\' if rest.starts_with("\\(") => rest.find("\\)").map(|end| end + 2),
+            '[' => rest.find("](http").and_then(|middle| Some(middle + rest[middle..].find(')')? + 1)),
+            _ => None,
+        };
+        if let Some(length) = exact {
+            out.push_str(&rest[..length]);
+            at += length;
+            is_more = true;
+            continue;
+        }
+        if "*_~`$\\[]<&!".contains(letter) {
+            out.push('\\');
+        }
+        out.push(letter);
+        at += letter.len_utf8();
+    }
+    is_more
+}
+
+/// How long the formula is that begins here. Two prices are none, so it has to look like one.
+fn formula(rest: &str) -> Option<usize> {
+    let inside = &rest[1..];
+    let end = inside.find('$')?;
+    let (inside, after) = (&inside[..end], &inside[end + 1..]);
+    let is_tight = !inside.is_empty() && inside.trim() == inside && !after.starts_with(|c: char| c.is_alphanumeric());
+    let has_signs = inside.contains(['=', '^', '_', '\\', '+', '<', '>', '{']) || inside.chars().count() == 1;
+    (is_tight && has_signs && !inside.starts_with(|c: char| c.is_ascii_digit() && inside.contains(' ')))
+        .then_some(end + 2)
+}
+
+/// In one line and without any signs, for lists, quotes and notifications.
+pub fn in_words(text: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    let mut is_code = false;
+    for (is, line) in sorted(text) {
+        let line = line.trim();
+        match is {
+            Line::Exact if line.starts_with("```") => {
+                is_code = !is_code;
+                if is_code && line[3..].trim().eq_ignore_ascii_case("mermaid") {
+                    words.push("Diagram:".into());
+                }
+            }
+            Line::Exact => words.push(line.trim_matches(['$', '\\', '[', ']']).trim().to_owned()),
+            Line::Table if line.chars().all(|letter| "|-: ".contains(letter)) => {}
+            Line::Table => words
+                .push(line.split('|').map(str::trim).filter(|cell| !cell.is_empty()).collect::<Vec<_>>().join(", ")),
+            Line::Heading | Line::Quote => words.push(bare(line.split_once(' ').map_or("", |(_, rest)| rest))),
+            _ => words.push(bare(line)),
+        }
+    }
+    words.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>().join(" ")
+}
+
+/// The beginning of it in words, for what only gives an idea of it, such as a notification.
+pub fn in_short(text: &str) -> String {
+    const LONGEST: usize = 160;
+    let words = in_words(text);
+    match words.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", words[..end].trim_end()),
+        None => words,
+    }
+}
+
+/// Takes the signs out of a line.
+fn bare(line: &str) -> String {
+    let mut marked = String::new();
+    if !inline(line, &mut marked) {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(marked.len());
+    let mut rest = marked.as_str();
+    while let Some(letter) = rest.chars().next() {
+        if rest.starts_with("\\(") || rest.starts_with("\\)") {
+            rest = &rest[2..];
+            continue;
+        }
+        if letter == '\\' {
+            let escaped = rest[1..].chars().next();
+            out.extend(escaped);
+            rest = &rest[1 + escaped.map_or(0, char::len_utf8)..];
+            continue;
+        }
+        if letter == '['
+            && let Some(middle) = rest.find("](http")
+            && let Some(end) = rest[middle..].find(')')
+        {
+            out.push_str(&rest[1..middle]);
+            rest = &rest[middle + end + 1..];
+            continue;
+        }
+        if !"*~`$".contains(letter) {
+            out.push(letter);
+        }
+        rest = &rest[letter.len_utf8()..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(text: &str) -> Option<String> {
+        markdown(text).map(|(markdown, _)| markdown.trim_end().to_owned())
+    }
+
+    #[test]
+    fn plain_words_stay_as_they_are() {
+        for text in [
+            "Hi! Are you home?",
+            "2 * 3 * 4 = 24",
+            "1. mai er fri",
+            "- kanskje",
+            "It is $5 and $10 there",
+            "snake_case_name and a*b*c",
+            "https://example.com/a_b_c?d=*e*",
+            "One\nTwo\n\nThree",
+            "#5 is alive",
+            "``` was never closed",
+            "¯\\_(ツ)_/¯",
+            "<3 <3",
+        ] {
+            assert_eq!(shown(text), None, "{text}");
+            assert_eq!(in_words(text), text.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+
+    #[test]
+    fn signs_from_other_apps_work() {
+        assert_eq!(shown("*Bold*, _soft_ and ~gone~").unwrap(), "**Bold**, *soft* and ~~gone~~");
+        assert_eq!(shown("**Bold** as well").unwrap(), "**Bold** as well");
+        assert_eq!(shown("Use `a*b`!").unwrap(), "Use `a*b`\\!");
+        assert_eq!(shown("*Now*\n1. mai").unwrap(), "**Now**  \n1\\. mai");
+        assert_eq!(shown("So $a^2$ costs $5").unwrap(), "So $a^2$ costs \\$5");
+    }
+
+    #[test]
+    fn lists_tables_and_exact_things_have_room_around_them() {
+        assert_eq!(shown("Buy:\n- [ ] milk\n• bread\nThanks").unwrap(), "Buy:\n\n- [ ] milk\n- bread\n\nThanks");
+        let table = "| a | b |\n|---|---|\n| 1 | 2 |";
+        assert_eq!(markdown(&format!("Look\n{table}")).unwrap(), (format!("Look\n\n{table}\n"), true));
+        let diagram = "```mermaid\ngraph TD\n  A --> B\n```";
+        assert_eq!(markdown(diagram).unwrap(), (format!("{diagram}\n"), true));
+    }
+
+    #[test]
+    fn lists_of_chats_show_no_signs() {
+        assert_eq!(in_words("On Friday at **ten**."), "On Friday at ten.");
+        assert_eq!(in_words("## Plan\n- *milk*\n- [here](https://a.no)"), "Plan - milk - here");
+        assert_eq!(in_words("```mermaid\ngraph TD\n```"), "Diagram: graph TD".replace("graph TD", "graph TD"));
+    }
+
+    #[test]
+    fn long_texts_are_cut() {
+        assert_eq!(in_short("The plan for *Christmas Eve*"), "The plan for Christmas Eve");
+        assert_eq!(in_short(&"æ ".repeat(200)), format!("{}…", ["æ"; 80].join(" ")));
+    }
+
+    #[test]
+    fn links_are_found_without_what_is_around_them() {
+        let text = "Look (https://example.com/a?b=c), or http://x.no. Not https:// though";
+        let found: Vec<_> = links(text).into_iter().map(|range| &text[range]).collect();
+        assert_eq!(found, ["https://example.com/a?b=c", "http://x.no"]);
+    }
+}

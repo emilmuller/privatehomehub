@@ -4,6 +4,7 @@ use gpui_kit::{App, Window};
 use hub_app::{go_to, go_to_screen, show, thing as thing_with};
 use hub_calendar_ui::{open_event_of, show_day};
 use hub_client::protocol::notices::{Thing, ThingKind};
+use hub_mail_ui::show_thread;
 use hub_papers_ui::show_paper;
 use hub_weather_ui::WEATHER;
 use jiff::{ZonedDateTime, civil::Date};
@@ -19,6 +20,7 @@ pub fn open(thing: &Thing, window: &mut Window, cx: &mut App) {
             open_event_of(event, day, window, cx);
         }
         (ThingKind::Paper, Some(paper)) => show_paper(paper, cx),
+        (ThingKind::Mail, Some(thread)) => show_thread(thread, cx),
         (ThingKind::Screen, Some(screen)) => go_to_screen(screen, cx),
         (ThingKind::Day, _) => {
             if let Some(day) = read(id) {

@@ -60,7 +60,7 @@ pub fn kind(file: &File) -> String {
         FileKind::Folder => return "Folder".into(),
         FileKind::Photo => return "Photo".into(),
         FileKind::Video => return "Video".into(),
-        FileKind::File | FileKind::Part => {}
+        FileKind::File | FileKind::Part | FileKind::Enclosed => {}
     }
     let ending = file.name.rsplit_once('.').map_or("", |(name, ending)| if name.is_empty() { "" } else { ending });
     let known = match ending.to_lowercase().as_str() {

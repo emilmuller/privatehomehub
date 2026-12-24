@@ -20,6 +20,7 @@ mod files;
 mod find;
 mod homes;
 mod hub;
+mod mail;
 mod nearby;
 mod notices;
 mod old_chats;
@@ -47,7 +48,7 @@ pub use hub_protocol as protocol;
 pub use nearby::nearby;
 pub use old_chats::{OldAuthor, OldChat, OldChatWriter, OldMessage, OldPage};
 pub use session::{SavedSession, Session};
-pub use sign_in::PageSignIn;
+pub use sign_in::{PageSignIn, SignInFor};
 pub use talk::{Topic, Topics};
 
 use hub_protocol::HubLink;

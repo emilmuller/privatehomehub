@@ -22,7 +22,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{day, letters};
+use crate::{day, letters, mail};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -103,6 +103,11 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
+}
+
+/// Whether the home has the pretend one, and not one that costs money.
+pub async fn is_used(owner: &Session) -> anyhow::Result<bool> {
+    Ok(owner.ai().settings().await?.providers.iter().any(|provider| provider.name == NAME))
 }
 
 /// Leaves only what is not pretended.
@@ -271,6 +276,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
+    }
+    if is_told("You sort the new mail of one person") {
+        return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
+    }
+    if is_told("You write a mail for a person") {
+        return Say { calls: vec![("write_mail", mail::written(&question))], ..Say::default() };
     }
     if about("write its title") {
         let text = match () {

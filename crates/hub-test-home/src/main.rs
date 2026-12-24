@@ -13,6 +13,7 @@ mod files;
 mod friends;
 mod house;
 mod letters;
+mod mail;
 mod newer;
 mod packing;
 mod photos;
@@ -20,6 +21,7 @@ mod posts;
 mod pretend_ai;
 mod pretend_yr;
 mod real_ai;
+mod story;
 
 use std::{fs, net::SocketAddr, path::Path};
 
@@ -27,6 +29,7 @@ use anyhow::Context;
 use clap::Parser;
 use family::Family;
 use hub_client::protocol::{APPS_PORT, DEFAULT_PORT, Location, TEST_HOME_PORT};
+use hub_pretend_mail::PretendMail;
 use hub_server::{Config, Hub};
 use tracing_subscriber::EnvFilter;
 
@@ -85,13 +88,15 @@ async fn main() -> anyhow::Result<()> {
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
+    let post = mail::open(&data).await?;
+    config.mail_service = Some(post.address().to_owned());
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
         let family = Family::move_in(link).await?;
-        fill(&family, config.listen, &data).await?;
+        fill(&family, config.listen, &data, &post).await?;
         family.leave().await?;
-    } else if let Err(error) = newer::bring(hub.address, &data).await {
+    } else if let Err(error) = newer::bring(hub.address, &data, &post).await {
         // Such as when somebody has chosen another password meanwhile.
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
@@ -113,7 +118,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 /// What there is to see. Every feature adds its own.
-async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
+async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {
     newer::has_everything(data)?;
     let home = Location {
         address: "Skogveien 7, 0758 Oslo, Norge".into(),
@@ -137,7 +142,9 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     chats::fill(family, data).await?;
     posts::write_all(family).await?;
     files::add(family, &data.join("papers")).await?;
+    files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
+    mail::fill(family, post).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

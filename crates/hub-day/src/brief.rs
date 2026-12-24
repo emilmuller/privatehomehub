@@ -174,9 +174,9 @@ impl Facts {
                 words.say(&format!(" is all that is on {day}."));
             }
             ([], None) => {
+                let more = if self.over > 0 { " more" } else { "" };
                 // Somebody else can still have to be somewhere.
                 let whom = if self.theirs.is_empty() { "" } else { "you " };
-                let more = if self.over > 0 { " more" } else { "" };
                 words.sentence(&format!("Nothing{more} is planned for {whom}{day}."));
             }
             ([only], _) if only.is_on => {
@@ -203,7 +203,12 @@ impl Facts {
             let is_said = fact.title.to_lowercase().contains(&child.to_lowercase());
             let when = if fact.is_on { format!(" until {}", fact.until) } else { at(fact) };
             words.sentence(&if is_said { String::new() } else { format!("{child} has ") }).link(fact);
-            words.say(if is_said { " is" } else { "" }).say(&when).say(".");
+            words.say(match (is_said, fact.is_on) {
+                (false, _) => "",
+                (true, false) => " is",
+                (true, true) => " is on",
+            });
+            words.say(&when).say(".");
         } else if let Some((from, what)) = &self.wet {
             words.sentence(&format!("{what} from {from}."));
         }

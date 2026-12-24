@@ -25,6 +25,8 @@ type Then = Rc<dyn Fn(&mut App)>;
 #[serde(rename_all = "snake_case")]
 pub enum About {
     Messages,
+    /// Mail that somebody wrote to them, or that asks something of them.
+    Mail,
     Reminders,
     Assistant,
     /// Another home connected with this one, or ended that.
@@ -57,7 +59,7 @@ const WHILE: Duration = Duration::from_secs(5 * 60);
 /// chat that is up already, or about all of them.
 const BREATH: Duration = Duration::from_secs(60);
 /// Many of one of these become one that stands for all of them.
-const MERGE: [About; 3] = [About::Messages, About::Assistant, About::Posts];
+const MERGE: [About; 4] = [About::Messages, About::Mail, About::Assistant, About::Posts];
 /// The id of the button for the second thing to do.
 const OR: &str = "or";
 
@@ -198,6 +200,7 @@ fn show_together(about: About, cx: &mut App) {
     let title = match (about, from.as_slice()) {
         (_, [one]) => (*one).to_owned(),
         (About::Messages, from) => format!("New messages in {} chats", from.len()),
+        (About::Mail, from) => format!("New mail from {} people", from.len()),
         (About::Posts, _) => "New from family and friends".into(),
         (_, from) => format!("{} things from your assistant", from.len()),
     };
@@ -263,7 +266,8 @@ pub fn nudges(cx: &App) -> Vec<SharedString> {
 
 /// Takes all of them away, so that nobody reads what was meant for somebody else.
 pub(crate) fn hush(cx: &mut App) {
-    let all = [About::Messages, About::Reminders, About::Assistant, About::Homes, About::Posts, About::App];
+    let all =
+        [About::Messages, About::Mail, About::Reminders, About::Assistant, About::Homes, About::Posts, About::App];
     for about in all {
         forget_kind(about, cx);
     }

@@ -19,6 +19,7 @@ pub mod house;
 mod key;
 mod link;
 mod live;
+pub mod mail;
 mod messages;
 mod names;
 pub mod notices;
