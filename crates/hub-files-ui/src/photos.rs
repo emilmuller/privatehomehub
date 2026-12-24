@@ -334,7 +334,7 @@ impl Photos {
                 }
             }),
             Showing::Found(text) => self.fetch(cx, async move |session: Session| {
-                let found = session.search(None, &text).await?;
+                let found = session.search(None, &text, Some(true)).await?;
                 Ok((found.files.iter().filter_map(as_photo).collect(), found.unseen))
             }),
         }

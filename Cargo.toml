@@ -136,6 +136,8 @@ gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast
 hound = "3.5.1"
 http = "1.4"
 calamine = "0.40.0"
+cfb = "0.17.0"
+emf-core = { version = "0.1.2", default-features = false, features = ["svg"] }
 hayro = "0.10.0"
 htmd = "0.8.1"
 raw-window-handle = "0.6.2"

@@ -84,10 +84,32 @@ struct Job {
     audience: Uuid,
     name: String,
     mime: String,
-    is_photo: bool,
+    is_picture: bool,
     len: i64,
-    /// What to read instead of a photo: it is large enough and always in a format that can be read.
+    /// What to read instead of a picture: it is large enough and always in a format that can be read.
     preview: Option<Vec<u8>>,
+    /// What is written in it, if the document it is in knows.
+    words: Option<String>,
+}
+
+/// `select` for [`Job`], to be continued with a condition on `b`, `i` and its text `t`.
+macro_rules! jobs {
+    ($rest:literal) => {
+        concat!(
+            "select b.id as source, b.audience, i.name, i.mime, i.is_picture, b.len, p.blob as preview, i.words
+             from blobs b
+             join lateral (
+                 select i.name, i.mime, i.kind, e.words,
+                        i.kind = 'photo' or i.kind = 'enclosed' and i.mime like 'image/%' as is_picture
+                 from items i left join enclosed e on e.item = i.id
+                 where i.blob = b.id and i.kind in ('photo', 'file', 'enclosed')
+                 order by e.words is null, i.added_at desc limit 1
+             ) i on true
+             left join previews p on p.source = b.id and p.size = 'large'
+             left join texts t on t.source = b.id ",
+            $rest
+        )
+    };
 }
 
 type Part = (Vec<u8>, i32);
@@ -100,18 +122,11 @@ impl Files {
         // Only in memory while there is something to look at.
         let words = OnceCell::new();
         loop {
-            let job: Option<Job> = sqlx::query_as(
-                "select b.id as source, b.audience, i.name, i.mime, i.kind = 'photo' as is_photo, b.len,
-                        p.blob as preview
-                 from blobs b
-                 join lateral (select * from items where blob = b.id and kind in ('photo', 'file')
-                               order by added_at desc limit 1) i on true
-                 left join previews p on p.source = b.id and p.size = 'large'
-                 left join texts t on t.source = b.id
-                 where (t.source is null or t.tries < $1 and (t.version < $2 or t.unseen and $3))
-                   and (i.kind = 'file' or p.blob is not null and $3)
-                 order by i.kind = 'photo', coalesce(t.tries, 0), b.added_at desc limit 1",
-            )
+            let job: Option<Job> = sqlx::query_as(jobs!(
+                "where (t.source is null or t.tries < $1 and (t.version < $2 or t.unseen and $3))
+                   and (not i.is_picture or i.words is not null or p.blob is not null and $3)
+                 order by i.is_picture, i.kind = 'photo', coalesce(t.tries, 0), b.added_at desc limit 1"
+            ))
             .bind(TRIES)
             .bind(hub_reader::VERSION)
             .bind(self.0.eyes.reading_folder.is_some())
@@ -155,7 +170,11 @@ impl Files {
     }
 
     async fn read_job(&self, job: &Job, words: &OnceCell<Words>) -> Result<Reading> {
-        let (blob, name, mime) = match (&job.preview, job.is_photo) {
+        if let Some(words) = &job.words {
+            let page = Page { name: None, text: words.clone(), seen: false };
+            return Ok(Reading { pages: vec![page], ..Reading::default() });
+        }
+        let (blob, name, mime) = match (&job.preview, job.is_picture) {
             (Some(preview), true) => (preview, String::new(), "image/jpeg".to_owned()),
             _ => (&job.source, job.name.clone(), job.mime.clone()),
         };
@@ -187,13 +206,16 @@ impl Files {
         let mut tx = self.0.pool.begin().await?;
         sqlx::query("delete from text_parts where source = $1").bind(source).execute(&mut *tx).await?;
         // The file may have been deleted meanwhile.
-        let saved = sqlx::query("update texts set version = $2, is_cut = $3, unseen = $4 where source = $1")
-            .bind(source)
-            .bind(hub_reader::VERSION)
-            .bind(reading.is_cut)
-            .bind(reading.unseen)
-            .execute(&mut *tx)
-            .await?;
+        let saved = sqlx::query(
+            "update texts set version = $2, is_cut = $3, unseen = $4, tries = case when $4 then tries else 0 end
+             where source = $1",
+        )
+        .bind(source)
+        .bind(hub_reader::VERSION)
+        .bind(reading.is_cut)
+        .bind(reading.unseen)
+        .execute(&mut *tx)
+        .await?;
         if saved.rows_affected() == 0 {
             return Ok(());
         }
@@ -234,20 +256,9 @@ impl Files {
         let state = match state().await? {
             Some(state) => state,
             None => {
-                let preview: Option<Vec<u8>> =
-                    sqlx::query_scalar("select blob from previews where source = $1 and size = 'large'")
-                        .bind(&source)
-                        .fetch_optional(&self.0.pool)
-                        .await?;
-                let job = Job {
-                    audience: item.audience,
-                    name: item.name.clone(),
-                    mime: item.mime.clone(),
-                    is_photo: item.kind == "photo",
-                    len: item.len.unwrap_or_default(),
-                    source: source.clone(),
-                    preview,
-                };
+                let job: Option<Job> =
+                    sqlx::query_as(jobs!("where b.id = $1")).bind(&source).fetch_optional(&self.0.pool).await?;
+                let job = job.ok_or_else(|| FilesError::BadRequest("A video has no text".into()))?;
                 self.read_text_of(&job, &OnceCell::new()).await?;
                 state().await?.ok_or_else(|| FilesError::BadRequest("The file cannot be read at the moment".into()))?
             }
@@ -298,7 +309,7 @@ impl Files {
             "select count(*) filter (where t.version > 0),
                     count(*) filter (where coalesce(t.version, 0) = 0 and coalesce(t.tries, 0) < $2)
              from items i left join texts t on t.source = i.blob
-             where i.audience = any($1) and i.trashed_at is null and i.kind in ('photo', 'file')",
+             where i.audience = any($1) and i.trashed_at is null and i.kind in ('photo', 'file', 'enclosed')",
         )
         .bind(audiences)
         .bind(TRIES)
@@ -309,9 +320,10 @@ impl Files {
         let mut files: HashMap<Vec<u8>, Vec<f32>> = HashMap::new();
         let mut parts: HashMap<Part, Vec<f32>> = HashMap::new();
         let names: Vec<(Vec<u8>, String)> = sqlx::query_as(
-            "select blob, name from items i
-             where audience = any($1) and trashed_at is null and kind in ('photo', 'video', 'file')
-               and exists (select from unnest($2::text[]) word where strpos(lower(name), word) > 0)",
+            "select i.blob, concat_ws(' ', i.name, e.about) from items i left join enclosed e on e.item = i.id
+             where i.audience = any($1) and i.trashed_at is null and i.kind in ('photo', 'video', 'file', 'enclosed')
+               and exists (select from unnest($2::text[]) word
+                           where strpos(lower(i.name), word) > 0 or strpos(lower(e.about), word) > 0)",
         )
         .bind(audiences)
         .bind(

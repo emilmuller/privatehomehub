@@ -61,7 +61,7 @@ fn many(count: usize, one: &str) -> String {
 enum Kind {
     /// Photos and videos.
     Photos,
-    /// Everything else.
+    /// Everything else, also the pictures in documents.
     Documents,
 }
 
@@ -101,8 +101,9 @@ impl Job for FindFiles {
     const NAME: &'static str = "find_photos_and_files";
     const ABOUT: &'static str = "Finds photos, videos and files of the home hub by what they show, who is in them, where \
         and when they were taken, their album or their name. The best matches come first. Photos that look similar to the \
-        text come after those that really match, so the last ones may be wrong. For what is written in documents, \
-        find_text is better.";
+        text come after those that really match, so the last ones may be wrong. Pictures, charts and files within \
+        documents are found too, with the document and the page they are on. They change only with their document. For \
+        what is written in documents, find_text is better.";
 
     fn title(input: &Self::Input) -> String {
         match input.text.as_deref().map(str::trim).filter(|text| !text.is_empty()) {

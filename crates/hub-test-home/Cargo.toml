@@ -21,6 +21,7 @@ futures.workspace = true
 hub-client.workspace = true
 hub-pretend-mail.workspace = true
 hub-server.workspace = true
+image.workspace = true
 jiff.workspace = true
 mail-builder.workspace = true
 reqwest.workspace = true
@@ -29,6 +30,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

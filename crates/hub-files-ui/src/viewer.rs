@@ -17,7 +17,7 @@ use hub_client::{
     Error, Session, Topic,
     protocol::{
         Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
-        WallPhoto,
+        WallPhoto, Within,
     },
 };
 use hub_talk_ui::Conversation;
@@ -32,7 +32,7 @@ use crate::{
     PHOTOS,
     cover::{between, filling, follow, photo},
     edit::{Editor, EditorEvent},
-    files::{as_photo, habits::Habits},
+    files::{as_photo, habits::Habits, open_document, show_document},
     film::{self, Film, FilmEvent},
     motion::{Glide, Rise, mix, spring},
     on_home::show_on_home,
@@ -283,7 +283,7 @@ impl Viewer {
     /// Asks where faces are, once somebody stays with a photo.
     fn find_faces(&mut self, cx: &mut Context<Self>) {
         const STAY: Duration = Duration::from_millis(350);
-        if self.photos[self.index].video || self.is_away() {
+        if self.photos[self.index].video || self.is_fixed() {
             return;
         }
         let (session, id) = (Account::session(cx), self.current());
@@ -939,14 +939,20 @@ impl Viewer {
     fn menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         type Does = fn(&mut Viewer, &mut Window, &mut Context<Viewer>);
         let mut all: Vec<(Picked, Does)> = Vec::new();
-        let away = self.is_away();
-        if away {
+        let fixed = self.is_fixed();
+        if let Some(within) = self.photos[self.index].within.clone() {
+            let document = Picked::from("Open the document it is in").icon(Icon::File);
+            all.push((document, |this, _, cx| this.with_document(cx, |_, within, cx| open_document(within, cx))));
+            let folder = Picked::from(format!("Show {} in its folder", within.name)).icon(Icon::Folder);
+            all.push((folder, |this, _, cx| this.with_document(cx, show_document)));
+        }
+        if fixed {
             let keep = Picked::from("Keep a copy for everyone at home").icon(Icon::People);
             all.push((keep, |this, _, cx| this.keep(Space::Household, cx)));
             let mine = Picked::from("Keep a copy only for me").icon(Icon::Lock);
             all.push((mine, |this, _, cx| this.keep(Space::Private, cx)));
         }
-        if !self.photos[self.index].video && !away {
+        if !self.photos[self.index].video && !fixed {
             let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
             all.push((Picked::from("Show on Home").icon(Icon::Home), show));
         }
@@ -954,7 +960,7 @@ impl Viewer {
             let look: Does = |this, _, cx| this.show_alike(cx);
             all.push((Picked::from("Show what is nearly the same").icon(Icon::Named("copy")), look));
         }
-        if !self.photos[self.index].video && !away {
+        if !self.photos[self.index].video && !fixed {
             all.push((Picked::from("Turn and crop").icon(Icon::Named("crop")), |this, window, cx| {
                 this.edit(window, cx)
             }));
@@ -966,7 +972,7 @@ impl Viewer {
                 this.play_elsewhere(cx);
             }));
         }
-        if !away {
+        if !fixed {
             all.push((Picked::from("When and where").icon(Icon::Calendar), |this, window, cx| {
                 this.ask_when_and_where(window, cx)
             }));
@@ -981,7 +987,7 @@ impl Viewer {
         }
         let full = Icon::Named(if window.is_fullscreen() { "fullscreen-exit" } else { "fullscreen" });
         all.push((Picked::from("Full screen").icon(full).keys("F11"), |_, window, _| window.toggle_fullscreen()));
-        if !away {
+        if !fixed {
             all.push((Picked::from("Move to the trash").icon(Icon::Delete).divided(), |this, _, cx| this.trash(cx)));
         }
         let (options, does): (Vec<Picked>, Vec<Does>) = all.into_iter().unzip();
@@ -992,12 +998,20 @@ impl Viewer {
         open_menu(at, options, pick, window, cx);
     }
 
-    /// Whether it belongs to another home.
-    fn is_away(&self) -> bool {
-        self.photos[self.index].away
+    /// Whether nothing about it can be changed, because it belongs to another home or to a document. A copy can.
+    fn is_fixed(&self) -> bool {
+        let photo = &self.photos[self.index];
+        photo.away || photo.within.is_some()
     }
 
-    /// Copies a photo of another home to this one, where it stays.
+    fn with_document(&self, cx: &mut Context<Self>, does: fn(Space, &Within, &mut App)) {
+        let photo = &self.photos[self.index];
+        if let Some(within) = &photo.within {
+            does(photo.space, within, cx);
+        }
+    }
+
+    /// Copies a photo of another home, or a picture in a document, to the photos of this home, where it stays.
     fn keep(&mut self, space: Space, cx: &mut Context<Self>) {
         if !self.kept.contains(&(self.current(), space)) {
             self.kept.push((self.current(), space));
@@ -1045,7 +1059,7 @@ impl Viewer {
             "right" | "space" => self.turn_to(self.index + 1, cx),
             "home" => self.turn_to(0, cx),
             "end" => self.turn_to(self.photos.len() - 1, cx),
-            "delete" | "e" if self.is_away() => return,
+            "delete" | "e" if self.is_fixed() => return,
             "delete" => self.trash(cx),
             "i" if !window.is_fullscreen() => self.toggle_sheet(cx),
             "l" => self.love(cx),
@@ -1059,7 +1073,11 @@ impl Viewer {
     }
 
     fn about(&self) -> &'static str {
-        if self.photos[self.index].video { "About this video" } else { "About this photo" }
+        match &self.photos[self.index] {
+            photo if photo.video => "About this video",
+            photo if photo.within.is_some() => "About this picture",
+            _ => "About this photo",
+        }
     }
 
     /// Does something with the video, if one is open.
@@ -1201,7 +1219,17 @@ impl Viewer {
             .when(hearts > 0, |this| this.child(div().text_body(&style).text_color(white()).child(hearts.to_string())));
         let mac = style.platform == Platform::MacOs;
         let corner = window_menu_button(window, cx).filter(|_| self.alone && self.origin.y <= px(0.));
-        let detail = format!("{}, {} of {}", taken.strftime("%H:%M"), self.index + 1, self.photos.len());
+        let (title, detail) = match &photo.within {
+            // When it was made nobody knows.
+            Some(within) if within.about.is_empty() => (within.name.clone(), within.place.clone()),
+            Some(within) => (within.about.clone(), within.written()),
+            None => (taken.strftime("%A %-d %B %Y").to_string(), taken.strftime("%H:%M").to_string()),
+        };
+        let detail = match (detail.as_str(), self.photos.len()) {
+            (_, 1) if photo.within.is_some() => detail,
+            ("", count) => format!("{} of {count}", self.index + 1),
+            (detail, count) => format!("{detail}, {} of {count}", self.index + 1),
+        };
         let tools = |this: Div| this.relative().occlude().flex().flex_none().items_center().gap(px(2.));
         div()
             .flex()
@@ -1224,13 +1252,7 @@ impl Viewer {
                     .items_baseline()
                     .gap(px(9.))
                     .pl(px(6.))
-                    .child(
-                        div()
-                            .text_subtitle(&style)
-                            .text_color(white())
-                            .truncate()
-                            .child(taken.strftime("%A %-d %B %Y").to_string()),
-                    )
+                    .child(div().text_subtitle(&style).text_color(white()).truncate().child(title))
                     .child(div().flex_none().text_caption(&style).text_color(faint(0.6)).child(detail)),
             )
             .child(
@@ -1262,7 +1284,7 @@ impl Viewer {
                             this.toggle_slides(window, cx);
                         }))
                     })
-                    .when(!photo.video && !photo.away, |this| {
+                    .when(!photo.video && !self.is_fixed(), |this| {
                         let edit =
                             Self::glass_button("edit", Icon::Named("crop"), "Turn and crop", cx, |this, window, cx| {
                                 this.edit(window, cx)
@@ -1271,7 +1293,7 @@ impl Viewer {
                     })
                     .child(heart)
                     .child(Self::glass_button("save", Icon::Download, "Save a copy", cx, |this, _, cx| this.save(cx)))
-                    .when(!photo.away, |this| {
+                    .when(!self.is_fixed(), |this| {
                         this.child(Self::glass_button("trash", Icon::Delete, "Move to the trash", cx, |this, _, cx| {
                             this.trash(cx);
                         }))
@@ -1340,10 +1362,15 @@ impl Viewer {
         div().child(title.child("What people say")).child(on_photo(self.conversation.clone()))
     }
 
-    /// What there is to know about a photo of another home.
-    fn sheet_away(&self, file: &File, home: &str, style: &Style, cx: &Context<Self>) -> AnyElement {
+    /// What there is to know about a photo of another home, or about a picture in a document.
+    fn sheet_of_fixed(&self, file: &File, from: Owner, style: &Style, cx: &Context<Self>) -> AnyElement {
+        let (from_what, name, place) = match from {
+            Owner::Home(name) => ("From", name, String::new()),
+            Owner::Document(within) => ("Document", &within.name, within.place.clone()),
+        };
         let facts = [
-            ("From", home.to_owned()),
+            (from_what, name.to_owned()),
+            ("Place", place),
             ("Name", file.name.clone()),
             ("Size", size_of(file)),
             ("Length", file.seconds.map(words::length).unwrap_or_default()),
@@ -1354,11 +1381,27 @@ impl Viewer {
             let button = Button::new(id, words).icon(icon).kind(Kind::Subtle).disabled(is_kept);
             div().flex().child(button.on_click(cx.listener(move |this, _, _, cx| this.keep(space, cx))))
         };
-        let words = "It stays in the other home, and is gone here when they stop sharing it. A copy is yours.";
+        let words = match from {
+            Owner::Home(_) => {
+                "It stays in the other home, and is gone here when they stop sharing it. A copy is yours."
+            }
+            Owner::Document(_) => "It belongs to the document, and changes only with it. A copy is a photo of its own.",
+        };
+        let document = matches!(from, Owner::Document(_)).then(|| {
+            let open = Button::new("document", "Open the document").icon(Icon::File).kind(Kind::Subtle);
+            let find = Button::new("folder", "Show it in its folder").icon(Icon::Folder).kind(Kind::Subtle);
+            let open = open.on_click(cx.listener(|this, _, _, cx| {
+                this.with_document(cx, |_, within, cx| open_document(within, cx));
+            }));
+            let find = find.on_click(cx.listener(|this, _, _, cx| this.with_document(cx, show_document)));
+            div().ml(px(-10.)).mt(px(-12.)).child(div().flex().child(open)).child(div().flex().child(find))
+        });
+        let about = file.within.as_ref().map(|within| within.about.clone()).filter(|about| !about.is_empty());
         div()
             .flex()
             .flex_col()
             .gap(px(26.))
+            .children(about.map(|about| div().text_body(style).child(about)))
             .child(self.said(style))
             .child(
                 div().flex().flex_col().gap(px(8.)).children(
@@ -1368,6 +1411,7 @@ impl Viewer {
                         .map(|(name, value)| details_row(name, value, false, style)),
                 ),
             )
+            .children(document)
             .child(
                 div().child(div().text_body(style).text_color(style.colors.text_secondary).child(words)).child(
                     div()
@@ -1393,7 +1437,10 @@ impl Viewer {
                 div().text_caption(&style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(10.)).child(title)
             };
             if let Some(home) = &file.home {
-                return self.sheet_away(file, &home.name, &style, cx);
+                return self.sheet_of_fixed(file, Owner::Home(&home.name), &style, cx);
+            }
+            if let Some(within) = &file.within {
+                return self.sheet_of_fixed(file, Owner::Document(within), &style, cx);
             }
             let known: Vec<Person> = self
                 .people
@@ -1619,7 +1666,18 @@ fn key_of(photo: Uuid) -> SharedString {
     format!("{}:{photo}", PHOTOS.id).into()
 }
 
+/// Whose something is that cannot be changed here.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    /// The name of another one.
+    Home(&'a String),
+    Document(&'a Within),
+}
+
 fn title_of(photo: &WallPhoto) -> SharedString {
+    if let Some(within) = &photo.within {
+        return if within.about.is_empty() { &within.name } else { &within.about }.clone().into();
+    }
     let taken = photo.taken_at.to_zoned_datetime(TimeZone::system());
     format!("Photo, {}", taken.strftime("%-d %B %Y")).into()
 }
@@ -1648,16 +1706,27 @@ struct Late {
 impl Late {
     fn new(photo: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
-        let answer = online(cx, async move { tokio::try_join!(session.details(photo), session.people()) });
+        let answer = online(cx, async move {
+            let (details, people) = tokio::try_join!(session.details(photo), session.people())?;
+            // The other pictures of its document are next to it.
+            let photos: Vec<WallPhoto> = match &details.file.within {
+                Some(within) => {
+                    let inside = session.details(within.document).await?.inside;
+                    inside.iter().filter(|file| file.has_preview).filter_map(as_photo).collect()
+                }
+                None => as_photo(&details.file).into_iter().collect(),
+            };
+            Ok::<_, Error>((photos, people))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| {
                 match answer {
-                    Ok((details, people)) => match as_photo(&details.file) {
-                        Some(photo) => {
+                    Ok((photos, people)) => match photos.iter().position(|it| it.id == photo) {
+                        Some(index) => {
                             let people = people.into_iter().map(|person| person.person).collect();
-                            now_showing(key_of(photo.id), title_of(&photo), Icon::Photos, window, cx);
-                            this.viewer = Some(Viewer::alone(Arc::new(vec![photo]), 0, people, window, cx));
+                            now_showing(key_of(photo), title_of(&photos[index]), Icon::Photos, window, cx);
+                            this.viewer = Some(Viewer::alone(Arc::new(photos), index, people, window, cx));
                         }
                         None => this.trouble = Some("This is not a photo".into()),
                     },

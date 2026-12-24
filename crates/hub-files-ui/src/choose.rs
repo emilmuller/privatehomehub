@@ -88,7 +88,7 @@ impl Choose {
             cx.background_executor().timer(Duration::from_millis(220)).await;
             let asked = this.update(cx, |_, cx| {
                 let session = Account::session(cx);
-                online(cx, async move { session.search(None, &words).await })
+                online(cx, async move { session.search(None, &words, Some(true)).await })
             });
             let Ok(answer) = asked else { return };
             // Without an answer there is still what was there.

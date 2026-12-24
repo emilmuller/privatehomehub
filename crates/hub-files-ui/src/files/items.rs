@@ -181,7 +181,7 @@ impl Explorer {
         div()
             .id(id)
             .role(Role::ListItem)
-            .aria_label(file.name.clone())
+            .aria_label(file.title().to_owned())
             .aria_selected(self.chosen.contains(&id))
             .relative()
             .size_full()
@@ -264,7 +264,7 @@ impl Explorer {
                 .child(Field::new(&renaming.input, "Name").bare())
                 .into_any_element(),
             _ => {
-                let name = div().text_body(&cx.style()).truncate().child(file.name.clone());
+                let name = div().text_body(&cx.style()).truncate().child(file.title().to_owned());
                 if centered { name.text_center().into_any_element() } else { name.into_any_element() }
             }
         }
@@ -272,6 +272,9 @@ impl Explorer {
 
     /// Small and quiet under a name.
     fn about(&self, file: &File) -> String {
+        if let Some(within) = &file.within {
+            return within.written();
+        }
         match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize),
             _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
@@ -396,7 +399,10 @@ impl Explorer {
         let cells = columns.iter().map(|column| {
             let words: SharedString = match column {
                 Column::Name => "".into(),
-                Column::Folder => self.folders.read(cx).name(&Where::around(file)),
+                Column::Folder => match &file.within {
+                    Some(within) => within.written().into(),
+                    None => self.folders.read(cx).name(&Where::around(file)),
+                },
                 Column::Added => words::ago(file.trashed_at.unwrap_or(file.added_at)).into(),
                 Column::Kind => order::kind(file).into(),
                 Column::Size if file.kind == FileKind::Folder => {

@@ -1971,7 +1971,7 @@ async fn it_finds_what_is_written_in_files() {
     let boiler = ids[0];
     // The app finds them by their words too, once the hub has read them.
     let found = async |session: &Session, words: &str| -> Vec<Uuid> {
-        session.search(None, words).await.unwrap().files.iter().map(|file| file.id).collect()
+        session.search(None, words, None).await.unwrap().files.iter().map(|file| file.id).collect()
     };
     for _ in 0..100 {
         if found(&anna, "hemmelighet").await == [ids[2]] {
@@ -2037,8 +2037,8 @@ async fn it_puts_photos_and_files_in_order() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     // The apps find them that way too.
-    assert_eq!(emil.search(None, "italy").await.unwrap().files.len(), 3);
-    assert_eq!(anna.search(None, "Italy").await.unwrap().files.len(), 2);
+    assert_eq!(emil.search(None, "italy", None).await.unwrap().files.len(), 3);
+    assert_eq!(anna.search(None, "Italy", None).await.unwrap().files.len(), 2);
 
     // The model calls what it is told to call.
     model(&emil, 100_000, |seen| {
