@@ -83,6 +83,11 @@ impl SavedSession {
         self.hub_key == other.hub_key && token(self) == token(other)
     }
 
+    /// Leaves out the code, for whoever does not want it any more.
+    pub fn without_code(self) -> Self {
+        Self { code: None, ..self }
+    }
+
     /// Leaves out everything that gets in without the password or the code.
     pub fn locked(self) -> Self {
         Self { open: None, ..self }
@@ -129,7 +134,7 @@ impl Session {
             account_key,
             username: signed_in.me.username,
             nonce: Mutex::default(),
-            code: Mutex::new(code),
+            code: Mutex::new(code.filter(|_| signed_in.has_code)),
         }))
     }
 
@@ -222,6 +227,11 @@ impl Session {
     /// Ends this session, but leaves the code, which gets in again on this device. See [`Hub::sign_in_with_code`].
     pub async fn lock(&self) -> Result<(), Error> {
         self.send(Method::POST, "/auth/lock", |request| request).await.map(drop)
+    }
+
+    /// Whether a code gets in on this device.
+    pub fn has_code(&self) -> bool {
+        self.code().is_some()
     }
 
     /// From now on this short code gets in on this device as well. Nobody can guess it from what is on the device,

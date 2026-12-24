@@ -91,3 +91,10 @@ pub async fn sign_in(
     let me = session.me().await?;
     Ok((session, me))
 }
+
+/// The same with the code that they chose on this computer.
+pub async fn with_code(hub: &Hub, saved: &SavedSession, code: &str) -> Result<(Session, Me), Error> {
+    let session = hub.sign_in_with_code(saved, code).await?;
+    let me = session.me().await?;
+    Ok((session, me))
+}

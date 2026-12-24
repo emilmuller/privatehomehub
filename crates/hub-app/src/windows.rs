@@ -26,7 +26,7 @@ use hub_ui::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, kept, taskbar, test_account, undo};
+use crate::{Account, HubIs, in_use::notice_use, kept, taskbar, test_account, undo};
 
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
@@ -1481,6 +1481,7 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
+        .child(notice_use())
 }
 
 #[cfg(test)]

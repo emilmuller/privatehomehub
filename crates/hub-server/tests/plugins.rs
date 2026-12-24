@@ -197,6 +197,18 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     let lamp = eventually("the lamp going on", is_on).await;
     assert_eq!((lamp.room.as_deref(), lamp.hidden), (Some("Hall"), true));
 
+    // While the plugin rests, nobody knows how the lamps are.
+    let rests = async |paused| {
+        let change = ChangePlugin { given: None, paused: Some(paused) };
+        done(emil.change_plugin(plugin.id, &change).await.unwrap()).paused
+    };
+    assert!(rests(true).await);
+    let is_lost = async || named(&anna, "Ceiling").await.filter(|lamp| !lamp.reachable);
+    eventually("losing touch", is_lost).await;
+    assert!(!rests(false).await);
+    let is_back = async || named(&anna, "Ceiling").await.filter(|lamp| lamp.reachable);
+    eventually("the lamp coming back", is_back).await;
+
     // One that is gone there is gone here.
     there.lock().unwrap().lamps.remove("door");
     eventually("the lamp going away", async || named(&emil, "Lamp door").await.is_none().then_some(())).await;

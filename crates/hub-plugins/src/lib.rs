@@ -268,6 +268,8 @@ impl Plugins {
     fn set_to_work(&self, added: Arc<Added>) {
         if added.manifest.is_ok() && added.row.ready && !added.row.paused {
             tokio::spawn(work::keep_up(self.clone(), added));
+        } else if added.row.ready {
+            tokio::spawn(work::rest(added));
         }
     }
 
