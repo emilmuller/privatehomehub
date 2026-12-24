@@ -216,8 +216,8 @@ impl Jobs {
 impl Render for Jobs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let words =
-            "Your assistant suggests tasks based on what's new and what's coming up. Nothing runs until you accept.";
+        let words = "How much your assistant does without being asked. It always asks before writing to people outside \
+                     your home, paying for something, unlocking a door or deleting something permanently.";
         let asked = "Tasks run on your hub, even when your computer is off. Results show up in your chat. To add or \
                      change a task, ask your assistant.";
         let section = |title: &'static str, words: &'static str| {
@@ -236,7 +236,7 @@ impl Render for Jobs {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .child(section("Suggestions", words))
+                    .child(section("Autonomy", words))
                     .child(self.noticed.clone())
                     .child(section("Your tasks", asked).pt(px(16.)))
                     .children(self.trouble())

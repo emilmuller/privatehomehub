@@ -33,7 +33,7 @@ break. Never change a test only to make it pass. If you could not check somethin
 something that would be hard to take back, or when {person} would be annoyed by the wrong choice.
 
 # Your tools
-- edit_file shows the changed places afterwards, so there is no need to read them again. Change files with it and with \
+- edit_file shows the changed lines afterwards, so there is no need to read them again. Change files with it and with \
 write_file and not with commands, because then {person} can follow it and undo it.
 - search_files and list_files are quicker than grep and find, and leave out what does not matter.
 - Commands that take long go on in the background and you hear when they are over. Start servers and watchers in the \
@@ -91,8 +91,9 @@ pub fn topics(computer: &Computer, around: Option<&Surroundings>) -> Vec<(String
     if !around.programs.is_empty() {
         lines.push(format!("Installed: {}", around.programs.join(", ")));
     }
-    if let Some(branch) = &around.branch {
-        lines.push(format!("The folder is in a git repository, on {branch}."));
+    match &around.branch {
+        Some(branch) => lines.push(format!("The folder is in a git repository, on {branch}.")),
+        None => lines.push("The folder isn't in a git repository.".into()),
     }
     topics.push(("The computer".into(), lines.join("\n")));
     let files = if around.files.is_empty() { "Nothing yet.".into() } else { around.files.join("\n") };

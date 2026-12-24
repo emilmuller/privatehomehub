@@ -20,7 +20,7 @@ use crate::{
     BrowserError, Result,
     cdp::{Connection, Event, GONE},
     gate::{Gate, Internet, Reach, is_this_computer},
-    view::{Shown, Sight, View},
+    view::{Shown, Sight, Size, View},
 };
 
 const SCRIPT: &str = include_str!("page.js");
@@ -74,6 +74,8 @@ struct News {
     notes: Vec<String>,
     /// Lines in the console, and how often each was said in a row.
     console: Vec<(String, usize)>,
+    /// Hosts that the gate refused and that no page has complained about yet. Browsers ask for some on their own.
+    refused: Vec<String>,
     /// The pages it is about, because every tab hears of everything in the browser.
     sessions: HashSet<String>,
 }
@@ -90,6 +92,12 @@ impl News {
         } else if self.console.len() < MOST_LINES {
             self.console.push((line, 1));
         }
+    }
+
+    /// The refused hosts that a page could not load something from, which its console says.
+    fn take_missed(&mut self) -> Vec<String> {
+        let is_missed = |host: &mut String| self.console.iter().any(|(line, _)| line.contains(host.as_str()));
+        self.refused.extract_if(.., is_missed).collect()
     }
 }
 
@@ -140,7 +148,7 @@ impl Tab {
             front: watch::Sender::default(),
             size: watch::Sender::default(),
             sights: broadcast::Sender::new(64),
-            still: Mutex::default(),
+            fitted: Mutex::default(),
             filming: Mutex::default(),
             looks: watch::Sender::default(),
         });
@@ -165,6 +173,16 @@ impl Tab {
     /// For somebody who wants to see what the AI sees, and use it with their own hands.
     pub fn view(&self) -> View {
         View { connection: self.connection.clone(), shown: self.shown.clone() }
+    }
+
+    /// Lays the pages out for a window of this size, from now on.
+    pub async fn resize(&self, size: Size) -> Result<()> {
+        self.view().set_size(size);
+        self.fit().await
+    }
+
+    async fn fit(&self) -> Result<()> {
+        self.shown.fit(&self.connection, &self.front()?.session).await.map(|_| ())
     }
 
     pub fn is_watched(&self) -> bool {
@@ -250,7 +268,7 @@ impl Tab {
     pub async fn picture(&self) -> Result<Vec<u8>> {
         let session = self.front()?.session.clone();
         let how = json!({ "format": "jpeg", "quality": 85, "optimizeForSpeed": true });
-        let _still = self.shown.still.lock().await;
+        let _fitted = self.shown.fitted.lock().await;
         let taken = self.connection.call(Some(&session), "Page.captureScreenshot", how).await?;
         let picture = STANDARD.decode(taken["data"].as_str().unwrap_or_default());
         picture.map_err(|error| BrowserError::Protocol(error.to_string()))
@@ -502,12 +520,19 @@ impl Tab {
 
     /// The page in front as text, once it is ready.
     pub async fn look(&mut self) -> Result<Seen> {
+        // Nobody else does it when a person has chosen another size and does not look any more.
+        self.fit().await?;
         self.rest().await?;
         let mut seen = self.read().await?;
         let mut news = self.news.lock().await;
         seen.notes = std::mem::take(&mut news.notes);
-        let refused = self.gate.take_refused();
-        if !refused.is_empty() && self.reach().this_computer {
+        for host in self.gate.take_refused() {
+            if !news.refused.contains(&host) {
+                news.refused.push(host);
+            }
+        }
+        let refused = news.take_missed();
+        if !refused.is_empty() {
             seen.notes
                 .push(format!("The page tried to load something from {}, which isn't allowed.", refused.join(", ")));
         }

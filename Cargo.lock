@@ -6601,6 +6601,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "windows 0.62.2",
  "windows-registry 0.101.0",
 ]
 
@@ -7338,6 +7339,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -7522,6 +7524,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "blake3",
+ "encoding_rs",
  "futures",
  "gethostname",
  "grep-matcher",

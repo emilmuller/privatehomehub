@@ -221,6 +221,31 @@ impl Reply {
         texts.join("\n\n")
     }
 
+    /// The call that the model was still writing when its answer became too long.
+    pub fn cut_off(&self) -> Option<&ToolCall> {
+        match self.parts.last() {
+            Some(Part::Call(call)) if self.stop == Stop::Length && call.input.is_string() => Some(call),
+            _ => None,
+        }
+    }
+
+    /// Gives the call that was cut off an input that is complete, as if the model had written just that.
+    pub fn complete(&mut self, input: Value) {
+        let Some(id) = self.cut_off().map(|call| call.id.clone()) else { return };
+        if let Some(original) = &mut self.original {
+            for block in original.content.iter_mut() {
+                match original.protocol {
+                    Protocol::Claude if block["id"] == id => block["input"] = input.clone(),
+                    Protocol::OpenAi if block["call_id"] == id => block["arguments"] = input.to_string().into(),
+                    _ => {}
+                }
+            }
+        }
+        if let Some(Part::Call(call)) = self.parts.last_mut() {
+            call.input = input;
+        }
+    }
+
     pub fn calls(&self) -> impl Iterator<Item = &ToolCall> {
         self.parts.iter().filter_map(|p| if let Part::Call(call) = p { Some(call) } else { None })
     }
@@ -271,6 +296,7 @@ pub enum Part {
 pub struct ToolCall {
     pub id: String,
     pub name: String,
+    /// An object, or a text if what the model wrote is no valid JSON, or not yet.
     pub input: Value,
 }
 
@@ -281,7 +307,7 @@ pub enum Stop {
     Done,
     /// Waits for the results of its tool calls.
     Calls,
-    /// Reached the longest answer allowed. Tool calls in such a message can be incomplete.
+    /// Reached the longest answer allowed. See [`Reply::cut_off`] for what it was writing then.
     Length,
     /// The provider paused a long turn. Sending the conversation again continues it.
     Pause,
@@ -335,8 +361,9 @@ pub(crate) fn plain_schema(schema: &Value) -> Value {
 }
 
 /// Reads the input of a tool call. Small models sometimes write broken JSON, which the tool then reports to them.
-pub(crate) fn parse_input(text: &str) -> Value {
-    if text.trim().is_empty() {
+/// Where an answer `is_cut_off`, even an empty input is not finished.
+pub(crate) fn parse_input(text: &str, is_cut_off: bool) -> Value {
+    if text.trim().is_empty() && !is_cut_off {
         return Value::Object(Default::default());
     }
     serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()))

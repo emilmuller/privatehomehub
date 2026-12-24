@@ -4,7 +4,7 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity};
-use hub_app::{About, Loaded, Nudge, keep, nudge_all, nudges, set_badge, shown_in, take_back};
+use hub_app::{About, Loaded, Nudge, Says, keep, line, nudge_all, nudges, set_badge, shown_in, take_back};
 use hub_client::{
     Topics,
     protocol::{POSTS as CHANGED, Post, Posts},
@@ -58,11 +58,15 @@ impl News {
         let news = new.into_iter().rev().filter(|post| self.told.insert(post.id) && !is_in_view);
         let news = news.map(|post| {
             let id = post.id;
+            let title = format!("New post from {}", post.author.name);
             Nudge {
                 id: nudge_of(id).into(),
                 about: About::Posts,
-                title: format!("New post from {}", post.author.name).into(),
-                words: in_short(post).into(),
+                says: Says {
+                    everything: line(title.clone(), in_short(post)),
+                    name: line(title, ""),
+                    nothing: line("New post", ""),
+                },
                 open: Rc::new(show_newest),
                 or: None,
             }
