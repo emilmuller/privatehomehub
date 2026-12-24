@@ -5,12 +5,12 @@
 
 use std::{path::Path, sync::Arc};
 
-use aws_lc_rs::digest;
+use hub_models::Download;
 use image::{RgbImage, imageops};
 use rten::{Model, RunOptions, ThreadPool, Value};
 use rten_tensor::{NdTensor, prelude::*};
 
-use crate::{Download, Result, VisionError, fetch};
+use crate::{Result, VisionError};
 
 /// PP-OCRv6 small from PaddleOCR, Apache 2.0. The one model reads fifty languages, with all their letters.
 const FINDER: Download = Download {
@@ -74,15 +74,9 @@ impl Words {
 
     /// Downloads what is missing into `folder` (31 MB).
     pub async fn open(folder: &Path) -> Result<Self> {
-        tokio::fs::create_dir_all(folder).await?;
         let mut contents = Vec::new();
         for file in [&FINDER, &READER, &LETTERS] {
-            fetch(file, folder).await?;
-            let content = tokio::fs::read(folder.join(file.name)).await?;
-            if data_encoding::HEXLOWER.encode(digest::digest(&digest::SHA256, &content).as_ref()) != file.sha256 {
-                return Err(VisionError::Damaged(file.name));
-            }
-            contents.push(content);
+            contents.push(file.read(folder).await?);
         }
         tokio::task::spawn_blocking(move || {
             let letters = contents.pop().unwrap_or_default();

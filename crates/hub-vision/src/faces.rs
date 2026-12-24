@@ -5,12 +5,12 @@
 
 use std::{path::Path, sync::Arc};
 
-use aws_lc_rs::digest;
+use hub_models::Download;
 use image::{RgbImage, imageops::FilterType};
 use rten::{Model, RunOptions, ThreadPool, Value};
 use rten_tensor::{NdTensor, prelude::*};
 
-use crate::{Download, Result, Vector, VisionError, fetch};
+use crate::{Result, Vector, VisionError};
 
 /// YuNet of May 2026 from the OpenCV Zoo. MIT licence. Small enough to be a part of the hub.
 const DETECTOR: &[u8] = include_bytes!("yunet.onnx");
@@ -61,13 +61,7 @@ impl Faces {
 
     /// Downloads what is missing into `folder` (39 MB).
     pub async fn open(folder: &Path) -> Result<Self> {
-        tokio::fs::create_dir_all(folder).await?;
-        fetch(&RECOGNISER, folder).await?;
-        let content = tokio::fs::read(folder.join(RECOGNISER.name)).await?;
-        // Of the 39 MB on the disk, a few may have changed since the download.
-        if data_encoding::HEXLOWER.encode(digest::digest(&digest::SHA256, &content).as_ref()) != RECOGNISER.sha256 {
-            return Err(VisionError::Damaged(RECOGNISER.name));
-        }
+        let content = RECOGNISER.read(folder).await?;
         tokio::task::spawn_blocking(move || {
             let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
             Ok(Self(Arc::new(Inner {

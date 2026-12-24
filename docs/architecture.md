@@ -106,6 +106,9 @@ flowchart LR
     accounts --> safe[hub-safe]
     dates --> protocol
     files --> vision[hub-vision]
+    vision --> models[hub-models]
+    meaning[hub-meaning] --> models
+    meaning --> search
     files --> reader[hub-reader]
     files --> search[hub-search]
     server --> index[hub-index]
@@ -161,6 +164,8 @@ flowchart LR
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
+| `hub-meaning` | Understands what texts mean, with a model that runs on the hub, for `hub-search` |
+| `hub-models` | What all models on the hub have in common: they are downloaded once, and leave memory when nobody needs them |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |

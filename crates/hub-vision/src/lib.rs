@@ -15,14 +15,12 @@ use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use aws_lc_rs::digest;
-use futures::StreamExt;
+use hub_models::{Download, Loaded, ModelError};
 use image::{DynamicImage, imageops::FilterType};
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
-use tokio::io::AsyncWriteExt;
 
 pub use faces::{Faces, Seen};
 use model::{ImageTower, TextTower};
@@ -36,8 +34,8 @@ pub enum VisionError {
     Model(#[from] candle_core::Error),
     #[error("the model's file cannot be read: {0}")]
     File(#[from] std::io::Error),
-    #[error("the model cannot be downloaded: {0}")]
-    Download(#[from] reqwest::Error),
+    #[error(transparent)]
+    Missing(#[from] ModelError),
     #[error("{0} is damaged or not what it should be")]
     Damaged(&'static str),
     #[error("the model for faces cannot be used: {0}")]
@@ -49,13 +47,6 @@ pub enum VisionError {
 }
 
 pub type Result<T, E = VisionError> = std::result::Result<T, E>;
-
-/// A file that has to be there, and what must be in it.
-struct Download {
-    name: &'static str,
-    url: &'static str,
-    sha256: &'static str,
-}
 
 /// A size of the model. Vectors of different kinds cannot be compared, so each remembers which one made it.
 pub struct Kind {
@@ -140,34 +131,12 @@ struct Inner {
 
 const RECENT: usize = 50;
 
-/// Something large that is loaded when needed and leaves memory again when nobody has used it for a while.
-struct Loaded<T>(Mutex<Option<(Arc<T>, Instant)>>);
-
-impl<T> Loaded<T> {
-    fn get(&self, load: impl FnOnce() -> Result<T>) -> Result<Arc<T>> {
-        let mut loaded = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let value = match loaded.take() {
-            Some((value, _)) => value,
-            None => Arc::new(load()?),
-        };
-        *loaded = Some((value.clone(), Instant::now()));
-        Ok(value)
-    }
-
-    fn release(&self, unused: Duration) {
-        let mut loaded = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if loaded.as_ref().is_some_and(|(_, used)| used.elapsed() >= unused) {
-            *loaded = None;
-        }
-    }
-}
-
 impl Vision {
     /// Downloads what is missing into `folder`, which takes a while the first time.
     pub async fn open(kind: &'static Kind, folder: &Path) -> Result<Self> {
         tokio::fs::create_dir_all(folder).await?;
         for file in [&kind.vocabulary, &kind.weights] {
-            fetch(file, folder).await?;
+            file.fetch(folder).await?;
         }
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2));
         let background = rayon::ThreadPoolBuilder::new()
@@ -175,7 +144,7 @@ impl Vision {
             .thread_name(|n| format!("vision-{n}"))
             .build()
             .map_err(std::io::Error::other)?;
-        let (images, texts) = (Loaded(Mutex::default()), Loaded(Mutex::default()));
+        let (images, texts) = (Loaded::default(), Loaded::default());
         Ok(Self(Arc::new(Inner { kind, folder: folder.into(), background, images, texts, recent: Mutex::default() })))
     }
 
@@ -243,30 +212,4 @@ impl Inner {
     fn weights(&self) -> Result<Weights> {
         Weights::open(&self.folder.join(self.kind.weights.name))
     }
-}
-
-/// The name only appears once the content is complete and checked, so whatever has it can be trusted.
-async fn fetch(file: &Download, folder: &Path) -> Result<()> {
-    let path = folder.join(file.name);
-    if tokio::fs::try_exists(&path).await? {
-        return Ok(());
-    }
-    tracing::info!("Downloading {}", file.name);
-    let partial = folder.join(format!("{}.part", file.name));
-    let mut out = tokio::fs::File::create(&partial).await?;
-    let mut hash = digest::Context::new(&digest::SHA256);
-    let mut content = reqwest::get(file.url).await?.error_for_status()?.bytes_stream();
-    while let Some(bytes) = content.next().await {
-        let bytes = bytes?;
-        hash.update(&bytes);
-        out.write_all(&bytes).await?;
-    }
-    out.sync_all().await?;
-    drop(out);
-    if data_encoding::HEXLOWER.encode(hash.finish().as_ref()) != file.sha256 {
-        tokio::fs::remove_file(&partial).await?;
-        return Err(VisionError::Damaged(file.name));
-    }
-    tokio::fs::rename(&partial, &path).await?;
-    Ok(())
 }

@@ -50,6 +50,7 @@ hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }
 hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
+hub-models = { path = "crates/hub-models" }
 hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
@@ -159,6 +160,7 @@ interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
+spm_precompiled = "0.1.4"
 strsim = "0.11.1"
 jpeg-encoder = "0.7.1"
 # The same as in gpui-base, which hands out what it has read.
@@ -217,6 +219,8 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
 thumbhash = "0.1.0"
+# Only for BPE. The feature `normalizers` wants an older ICU than gpui.
+tokenizers = { version = "1.0.1", default-features = false, features = ["bpe", "convert"] }
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "process", "signal", "sync", "time", "fs"] }
 tokio-tungstenite = "0.30.0"
 tokio-rustls = { version = "0.26.6", default-features = false }
@@ -309,6 +313,8 @@ opt-level = 3
 
 # The same goes for the model that looks at photos.
 [profile.dev.package.hub-vision]
+opt-level = 3
+[profile.dev.package.hub-meaning]
 opt-level = 3
 [profile.dev.package.candle-core]
 opt-level = 3

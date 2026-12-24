@@ -55,8 +55,11 @@ struct Arguments {
 /// Marks a folder as one that may be emptied.
 const MARK: &str = "this-is-a-test-home";
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    hub_server::program(start)
+}
+
+async fn start() -> anyhow::Result<()> {
     anyhow::ensure!(
         cfg!(debug_assertions),
         "The test home has a password everybody knows. It is for development only."
