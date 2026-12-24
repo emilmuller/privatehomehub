@@ -7,7 +7,7 @@ use crate::{
     Behind, Look, Scene,
     glance::Glance,
     gpu::{FINE, Gpu, Painter},
-    people::{People, SMALL},
+    people::{MEDIUM, People, SMALL},
     seen::{Area, Framing, Light},
 };
 
@@ -113,7 +113,7 @@ impl Studio {
         let light = |shader: &str| format!("{}\n{shader}", include_str!("shaders/light.wgsl"));
         let painter = |shader: &str| gpu.painter(shader, &[FINE]);
         Ok(Self {
-            people: People::new(&gpu, &SMALL)?,
+            people: People::new(&gpu, if gpu.is_strong { &MEDIUM } else { &SMALL })?,
             seeing: gpu.counter(include_str!("shaders/look.wgsl")),
             glance: Glance::new(&gpu),
             settle: painter(include_str!("shaders/settle.wgsl")),
