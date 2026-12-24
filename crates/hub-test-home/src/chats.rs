@@ -8,14 +8,14 @@ use std::{collections::HashSet, net::SocketAddr, path::Path, sync::Arc, time::Du
 use anyhow::Context;
 use bytes::Bytes;
 use hub_client::{
-    Chats, Hub, Prepared, Session, Source,
+    Chats, Prepared, Session, Source,
     messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View},
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::family::{Family, PASSWORD};
+use crate::family::{Family, sign_in};
 
 /// Somebody with an open app.
 struct Phone {
@@ -219,9 +219,8 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
 /// Emma and Rose are there for as long as the test home runs.
 pub async fn stay(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
     let folder = tempdir(data)?;
-    let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
     for (name, words, way) in [("emma", EMMA, TO_THE_PALACE), ("rose", ROSE, AT_THE_CAFE)] {
-        let session = hub.sign_in(name, PASSWORD).await?;
+        let session = sign_in(hub, name).await?;
         let phone = Arc::new(Phone::open(&session, &folder).await?);
         tokio::spawn({
             let phone = phone.clone();
