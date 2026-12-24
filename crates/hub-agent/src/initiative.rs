@@ -57,6 +57,9 @@ const PAUSES: [i64; 6] = [0, 0, 2, 4, 7, 14];
 const MOST_NEWS: i64 = 80;
 const LONGEST_NEWS: usize = 300;
 
+/// What this may cost a person's hub, as a part of the limit of the owner. The rest is for what people ask for.
+const SHARE: f64 = 0.2;
+
 const LONGEST_KNOWN: usize = 6000;
 const LONGEST_AGENDA: usize = 8000;
 const LONGEST_LATER: usize = 4000;
@@ -85,9 +88,13 @@ holidays and what she needs to bring.";
 /// Belongs to the instructions of a conversation that began with something it noticed.
 pub const NOBODY_ASKED: &str = "\
 # Nobody has asked for this
-You noticed what stands in the first message by yourself. Look into it now. First check that it is true and that nobody \
-has taken care of it: in the data, the calendar, the chats and your memory. Then find out what is needed and prepare as \
-much as you can. You can read everything, but change nothing and write to nobody.
+You noticed what stands in the first message at a glance, so take it as a hint and not as a plan. Look into it now. First \
+check that it is true and that nobody has taken care of it: in the data, the calendar, the chats and your memory. Then \
+find out what is needed and prepare as much as you can. You can read everything, but change nothing and write to nobody.
+
+Decide what you would do in {person}'s place, knowing all of that: the soonest and simplest way, unless something you \
+found speaks for waiting. Look at your advice once more before you give it. A price that goes up, a day on which something \
+is closed or a deadline that is nearer than it seems changes what is best.
 
 If it is worth {person}'s time, finish with suggest: one thing they can have with one press, ready to be done. If it is \
 not, because it is settled, uncertain or trivial, finish with one short sentence about why. Nobody hears of it then, and \
@@ -127,6 +134,8 @@ struct Moment {
     zone: TimeZone,
     looked_at: Option<Timestamp>,
     has_news: bool,
+    /// Whether it has used up its share of what the AI may cost.
+    is_spent: bool,
     /// The newest first.
     earlier: Vec<Earlier>,
 }
@@ -151,6 +160,14 @@ impl Moment {
             sqlx::query_as("select created_at, title <> '', outcome from ideas order by created_at desc limit 40")
                 .fetch_all(pool)
                 .await?;
+        let spent: f64 = sqlx::query_scalar(
+            "select coalesce(sum((e.body->'made'->>'dollars')::float8), 0)
+             from ideas i join entries e on e.conversation_id = i.conversation_id and e.kind = 'ai'
+             where e.created_at > now() - interval '30 days' and e.created_at <= coalesce(i.ended_at, now())",
+        )
+        .fetch_one(pool)
+        .await?;
+        let limit = account.hub.settings.monthly_limit();
         let earlier = earlier.into_iter().map(|(at, was_suggested, outcome)| Earlier {
             at: at.to_jiff(),
             was_suggested,
@@ -162,6 +179,7 @@ impl Moment {
             zone: clock::zone(&account.time_zone().await?),
             looked_at: looked_at.map(|at| at.to_jiff()),
             has_news,
+            is_spent: limit.is_some_and(|limit| spent > SHARE * f64::from(limit)),
             earlier: earlier.collect(),
         })
     }
@@ -178,7 +196,8 @@ impl Moment {
         let is_today = |earlier: &&Earlier| day(earlier.at) == today;
         let suggested = || self.earlier.iter().filter(|earlier| earlier.was_suggested);
         let is_busy = self.earlier.iter().any(|earlier| earlier.outcome.is_none() && !earlier.was_suggested);
-        let is_enough = self.earlier.iter().filter(is_today).count() >= looks_into
+        let is_enough = self.is_spent
+            || self.earlier.iter().filter(is_today).count() >= looks_into
             || suggested().filter(is_today).count() >= suggests
             || suggested().filter(|earlier| earlier.outcome.is_none()).count() >= MOST_OPEN;
         if !DAY.contains(&self.zone.to_datetime(self.now).hour()) || is_busy || is_enough {
@@ -606,6 +625,7 @@ mod tests {
             zone: TimeZone::UTC,
             looked_at: Some(at("2026-12-23T18:00Z")),
             has_news: true,
+            is_spent: false,
             earlier: vec![],
         }
     }
@@ -628,6 +648,9 @@ mod tests {
         assert!(!later.is_right(), "it has just looked");
         later.initiative = Initiative::Often;
         assert!(later.is_right());
+        later.is_spent = true;
+        assert!(!later.is_right(), "the rest is for what people ask for");
+        later.is_spent = false;
         later.initiative = Initiative::Never;
         assert!(!later.is_right());
     }
