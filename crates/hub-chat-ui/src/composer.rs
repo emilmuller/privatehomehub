@@ -208,7 +208,7 @@ impl Composer {
         found
     }
 
-    fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = ask_files("Add photos and files", None, window);
         cx.spawn_in(window, async move |this, cx| {
             let paths = chosen.await;

@@ -2,7 +2,7 @@
 //! to say by itself, and a few things to ask for.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FontWeight, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
 use hub_app::{Account, HomeAssistant, words::ago};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
 use hub_ui::{ActiveStyle, Icon, StyledText, side_heading};
@@ -61,6 +61,13 @@ impl Page {
         let news: Vec<Notification> = assistant.latest_news().cloned().collect();
         self.has_seen(&news, window, cx);
         let ideas = IDEAS.into_iter().map(|(icon, name, words)| self.idea(icon, name, words, cx));
+        // Nobody would guess that a photo of a letter becomes events and reminders.
+        let letter = chip(Icon::Mail, "Add a letter", cx).on_click(cx.listener(|this, _, window, cx| {
+            if let Some(composer) = &this.composer {
+                composer.update(cx, |composer, cx| composer.choose_files(window, cx));
+            }
+        }));
+        let ideas = std::iter::once(letter.into_any_element()).chain(ideas);
         let ideas = div().flex().flex_wrap().justify_center().gap(px(8.)).children(ideas.collect::<Vec<_>>());
         let news: Vec<_> = news.iter().map(|news| self.news_card(news, cx)).collect();
         let part = |name: &'static str, rows: Vec<AnyElement>, cx: &App| {
@@ -104,29 +111,11 @@ impl Page {
 
     /// Something to ask for with a click.
     pub(crate) fn idea(&self, icon: Icon, name: &'static str, words: &'static str, cx: &Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        div()
-            .id(name)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(36.))
-            .px(px(14.))
-            .rounded_full()
-            .border_1()
-            .border_color(c.control_border)
-            .bg(c.control)
-            .text_body(&style)
-            .text_color(c.text_secondary)
-            .hover(|this| this.bg(c.control_hover).text_color(c.text))
-            .active(|this| this.bg(c.control_pressed))
+        chip(icon, name, cx)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.say(vec![Content::Text { text: words.into() }], window, cx);
                 this.write(window, cx);
             }))
-            .child(icon.size(px(16.)).text_color(c.accent_text))
-            .child(name)
             .into_any_element()
     }
 
@@ -190,4 +179,27 @@ impl Page {
             )
             .into_any_element()
     }
+}
+
+/// Something to begin with, under the field.
+fn chip(icon: Icon, name: &'static str, cx: &App) -> Stateful<Div> {
+    let style = cx.style();
+    let c = &style.colors;
+    div()
+        .id(name)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(36.))
+        .px(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(c.control_border)
+        .bg(c.control)
+        .text_body(&style)
+        .text_color(c.text_secondary)
+        .hover(|this| this.bg(c.control_hover).text_color(c.text))
+        .active(|this| this.bg(c.control_pressed))
+        .child(icon.size(px(16.)).text_color(c.accent_text))
+        .child(name)
 }

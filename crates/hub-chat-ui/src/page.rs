@@ -54,7 +54,7 @@ pub struct Page {
     pub(crate) shown: Shown,
     /// Those that were opened since the window is there, so that going back to one is instant.
     known: HashMap<Uuid, Entity<Transcript>>,
-    composer: Option<Entity<Composer>>,
+    pub(crate) composer: Option<Entity<Composer>>,
     jobs: Option<Entity<Jobs>>,
     /// Open while the owner chooses the AI, or as long as there is none.
     setup: Option<Entity<Setup>>,
