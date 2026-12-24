@@ -568,8 +568,8 @@ async fn computer_ready(mine: Mine, ready: Sent<ComputerReady>) -> Reply<Vec<Com
     let mut calls = Vec::new();
     for id in waiting.into_iter().filter(|id| !ready.running.contains(id)) {
         let Some(call) = mine.account.books.call(id).await? else { continue };
-        let computer = mine.account.books.talk(call.conversation).await?.and_then(|talk| talk.shown.computer);
-        calls.extend(computer.map(|computer| work::computer_call(&call, &computer.folder)));
+        let Some(talk) = mine.account.books.talk(call.conversation).await? else { continue };
+        calls.extend(talk.shown.computer.map(|computer| work::computer_call(&call, talk.head, &computer.folder)));
     }
     Ok(Json(calls))
 }
