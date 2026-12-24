@@ -101,17 +101,17 @@ impl Whole {
             .flex()
             .flex_none()
             .items_center()
-            .child(turn("earlier", Icon::ChevronLeft, "The day before", -1, day <= now))
-            .child(turn("later", Icon::ChevronRight, "The next day", 1, day >= now.saturating_add(AHEAD.days())))
+            .child(turn("earlier", Icon::ChevronLeft, "Previous day", -1, day <= now))
+            .child(turn("later", Icon::ChevronRight, "Next day", 1, day >= now.saturating_add(AHEAD.days())))
             .when(self.is_on_home, |this| {
-                this.child(Button::icon_only("apart", Icon::Window, "Open in a window of its own").on_click(
-                    cx.listener(|_, _, _, cx| {
+                this.child(Button::icon_only("apart", Icon::Window, "Open in new window").on_click(cx.listener(
+                    |_, _, _, cx| {
                         show(DAY.thing(), cx);
                         cx.emit(Folded);
-                    }),
-                ))
+                    },
+                )))
                 .child(
-                    Button::icon_only("fold", Icon::ChevronDown, "Fold")
+                    Button::icon_only("fold", Icon::ChevronDown, "Collapse")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(Folded))),
                 )
             });
@@ -145,10 +145,10 @@ impl Whole {
         let count = quiet.len();
         let words = match count {
             0 => return None,
-            1 => "One sort of thing you don't hear of".to_owned(),
-            count => format!("{count} sorts of things you don't hear of"),
+            1 => "1 type of notification is off".to_owned(),
+            count => format!("{count} types of notifications are off"),
         };
-        let choices = quiet.iter().map(|kind| Picked::from(format!("Tell me again: {}", kind.example))).collect();
+        let choices = quiet.iter().map(|kind| Picked::from(format!("Turn on again: {}", kind.example))).collect();
         let pick = move |index: usize, _: &mut Window, cx: &mut App| {
             let want = |wanted| WantNotices { kind: quiet[index].kind.clone(), wanted, because: None };
             let (yes, no) = (want(true), want(false));
@@ -211,7 +211,7 @@ impl Render for Whole {
                 .flex_col()
                 .gap(px(8.))
                 .pt(px(14.))
-                .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("For you to look at"))
+                .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Needs attention"))
                 .child(list)
         });
         div()

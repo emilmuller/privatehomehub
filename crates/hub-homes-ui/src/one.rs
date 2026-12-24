@@ -31,10 +31,10 @@ pub fn card(
 
 fn state(home: &OtherHome) -> String {
     match home.state {
-        HomeState::Here => "Here now".into(),
-        HomeState::Away { since: Some(since) } => format!("Their hub was here last {}", ago(since)),
-        HomeState::Away { since: None } => "Their hub does not answer at the moment".into(),
-        HomeState::Ended { at } => format!("They ended the connection {}. Nothing goes there any more", ago(at)),
+        HomeState::Here => "Online".into(),
+        HomeState::Away { since: Some(since) } => format!("Last seen {}", ago(since)),
+        HomeState::Away { since: None } => "Offline".into(),
+        HomeState::Ended { at } => format!("They disconnected {}. Nothing is shared any more", ago(at)),
     }
 }
 
@@ -97,9 +97,12 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
     let part = || div().flex().flex_col().gap(px(10.)).p(px(18.)).border_t_1().border_color(c.divider);
     let id = home.id;
 
-    let who = part().child(heading("Who lives there", "Those who want to be found by you.", cx)).child(
+    let who = part().child(heading("People", "People who chose to be visible to you.", cx)).child(
         if home.people.is_empty() {
-            div().text_body(&style).text_color(c.text_secondary).child("Nobody so far. They decide that at their home.")
+            div()
+                .text_body(&style)
+                .text_color(c.text_secondary)
+                .child("No one is visible yet. They choose this in their own app.")
         } else {
             div().flex().flex_wrap().gap_x(px(22.)).gap_y(px(10.)).children(home.people.iter().map(|person| {
                 div()
@@ -120,8 +123,8 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
             this.run(cx, |session| async move { session.let_find(id, person, on).await });
         });
     };
-    let words = format!("{} can see the name and the picture. Everybody decides that for themselves.", home.name);
-    let finds = part().child(heading("Who can be found from there", words, cx)).child(who_is_found(
+    let words = format!("{} can see the name and picture. Everyone chooses this for themselves.", home.name);
+    let finds = part().child(heading("Who they can find", words, cx)).child(who_is_found(
         &all.decides_for,
         &found,
         true,
@@ -135,7 +138,7 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
         let by = share.by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!(", shared by {name}"));
         let share_id = share.id;
         let take_back = share.is_mine.then(|| {
-            Button::new(("share", index_of(share_id)), "Take back").kind(Kind::Subtle).on_click(cx.listener(
+            Button::new(("share", index_of(share_id)), "Stop sharing").kind(Kind::Subtle).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.run(cx, |session| async move { session.stop_sharing_with_home(id, share_id).await });
                 },
@@ -157,24 +160,24 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
             .children(take_back)
     });
     let lines: Vec<_> = lines.collect();
-    let sees = part().child(heading("What else they can see", "What somebody here has shared with them.", cx)).child(
-        if lines.is_empty() {
-            div().text_body(&style).text_color(c.text_secondary).child("Nothing yet.")
+    let sees =
+        part().child(heading("Shared with them", "Shared by people in your home.", cx)).child(if lines.is_empty() {
+            div().text_body(&style).text_color(c.text_secondary).child("Nothing shared yet.")
         } else {
             div().flex().flex_col().children(lines)
-        },
-    );
+        });
 
     let name = home.name.clone();
-    let end = Button::new(("end", index_of(id)), "End the connection").on_click(cx.listener(move |_, _, window, cx| {
+    let end = Button::new(("end", index_of(id)), "Disconnect").on_click(cx.listener(move |_, _, window, cx| {
         let this = cx.weak_entity();
-        let title = format!("End the connection with {name}?");
+        let title = format!("Disconnect from {name}?");
         window.defer(cx, move |window, cx| {
             Sure::ask(
                 title,
-                "They cannot see, find or reach anything here from that moment on, and everything you share with them is taken back. To connect again, one of you sends a new invitation.",
-                "End it",
-                "Keep it",
+                "They lose access to everything you've shared with them. To connect again, you'll need a new \
+                 invitation.",
+                "Disconnect",
+                "Cancel",
                 move |cx| {
                     _ = this.update(cx, |this, cx| {
                         this.run(cx, |session| async move { session.end_home(id).await });
@@ -186,7 +189,7 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
         });
     }));
     let last = part()
-        .child(heading("Is it really them?", COMPARE, cx))
+        .child(heading("Verify connection", COMPARE, cx))
         .child(numbers(&home.name, &home.number, &all.number, cx))
         .child(
             div()
@@ -199,7 +202,7 @@ fn details(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Homes
                         .flex_1()
                         .text_caption(&style)
                         .text_color(c.text_secondary)
-                        .child(format!("Connected {}", ago(home.since))),
+                        .child(format!("Connected since {}", ago(home.since))),
                 )
                 .children(is_owner.then_some(end)),
         );

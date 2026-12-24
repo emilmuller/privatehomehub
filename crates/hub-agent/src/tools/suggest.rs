@@ -18,6 +18,10 @@ pub struct SuggestInput {
     pub text: String,
     /// What the button says, which is what you do then, such as "Book it" or "Put it into the calendar".
     pub button: String,
+    /// What you do after a yes, step by step, with every id, name, day, time, address and the words you will write. You
+    /// have only this then, and not what you have read, so also write down what is good to know. Nothing in it still has
+    /// to be found out: find it out now, or suggest something else.
+    pub plan: String,
     /// The last day on which it still makes sense, such as 2026-12-30.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
@@ -45,7 +49,8 @@ impl Job for Suggest {
     const ABOUT: &'static str = "Shows the person one suggestion with one button, and waits for the answer. They did not ask \
         for it and see it between other things, so every word has to be worth it, in the language they speak with you. \
         Promise only what you can do yourself with your tools, once they say yes: write into calendars, lists and other data \
-        of the hub, write messages, remind them, look further. If they have to do the rest, say what is ready for them.";
+        of the hub, write messages, remind them. A press has to bring them something, not more looking up. If they have to do the \
+        rest, say what is ready for them.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

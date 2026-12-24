@@ -52,7 +52,7 @@ pub fn tick(session: &Session, task: &Occurrence) -> impl Future<Output = Result
 pub fn circle(task: &Occurrence, size: f32, tint: Tint, cx: &mut Context<CalendarPage>) -> Option<AnyElement> {
     let done = done(task)?;
     let color = tint.solid;
-    let name = SharedString::from(if done { "Not done after all" } else { "Done" });
+    let name = SharedString::from(if done { "Mark as not done" } else { "Mark as done" });
     let inner = div()
         .flex()
         .items_center()

@@ -14,7 +14,7 @@ use crate::uploads::{PHOTOS, Target, Uploads};
 
 /// Asks for files and who may see them.
 pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
-    let trigger = Button::new("upload", "Add photos").icon(Icon::Upload).primary().folds();
+    let trigger = Button::new("upload", "Upload photos").icon(Icon::Upload).primary().folds();
     menu("upload-menu", trigger, Anchor::TopRight, for_whom(), move |index, window, cx| {
         photos_for(index, uploads.clone(), window, cx);
     })
@@ -28,7 +28,7 @@ pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut Ap
 }
 
 fn for_whom() -> Vec<Picked> {
-    vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only for me").icon(Icon::Lock)]
+    vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only me").icon(Icon::Lock)]
 }
 
 fn photos_for(index: usize, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
@@ -45,9 +45,9 @@ pub enum Wanted {
 
 pub fn ask_for(uploads: Entity<Uploads>, target: Target, wanted: Wanted, window: &Window, cx: &mut App) {
     let asked: Pin<Box<dyn Future<Output = Vec<PathBuf>>>> = match wanted {
-        Wanted::Photos => Box::pin(ask_files("Bring home photos and videos", Some(PHOTOS), window)),
-        Wanted::Files => Box::pin(ask_files("Bring home files", None, window)),
-        Wanted::Folder => Box::pin(ask_folders("Bring home folders", window)),
+        Wanted::Photos => Box::pin(ask_files("Upload photos and videos", Some(PHOTOS), window)),
+        Wanted::Files => Box::pin(ask_files("Upload files", None, window)),
+        Wanted::Folder => Box::pin(ask_folders("Upload folders", window)),
     };
     cx.spawn(async move |cx| {
         let paths = asked.await;

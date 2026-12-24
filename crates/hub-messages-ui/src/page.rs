@@ -220,7 +220,7 @@ impl Messages {
                     .flex_none()
                     .px(px(10.))
                     .pb(px(8.))
-                    .child(Field::new(&self.search, "Search in your chats").bare().icon(Icon::Search)),
+                    .child(Field::new(&self.search, "Search chats").bare().icon(Icon::Search)),
             )
             .child(
                 div()
@@ -235,7 +235,7 @@ impl Messages {
                     .gap(px(1.))
                     .children(lines)
                     .when(is_empty && !words.is_empty(), |this| {
-                        this.child(div().p(px(16.)).text_center().text_caption(&style).child("Nobody said that"))
+                        this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),
             );
         if self.is_narrow {
@@ -257,7 +257,7 @@ impl Messages {
         let head = div()
             .id("from-before")
             .role(Role::Button)
-            .aria_label("Chats from other apps")
+            .aria_label("Imported chats")
             .flex()
             .flex_none()
             .items_center()
@@ -273,7 +273,7 @@ impl Messages {
                 cx.notify();
             }))
             .child((if is_open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)))
-            .child(div().flex_1().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("From before"))
+            .child(div().flex_1().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Imported chats"))
             .child(div().text_caption(&style).text_color(c.text_tertiary).child(all.len().to_string()))
             .text_color(c.text_secondary);
         let mut lines = vec![head.into_any_element()];
@@ -326,9 +326,9 @@ impl Messages {
         let writers = self.chats.read(cx).writers(chat);
         let words = match (writers.as_slice(), found) {
             (_, Some(found)) => found,
-            ([writer], _) => format!("{} is writing…", first_name(&writer.name)),
-            ([_, ..], _) => "Several are writing…".into(),
-            _ => last_words(chat).unwrap_or_else(|| "Say hello".into()),
+            ([writer], _) => format!("{} is typing…", first_name(&writer.name)),
+            ([_, ..], _) => "Several people are typing…".into(),
+            _ => last_words(chat).unwrap_or_else(|| "No messages yet".into()),
         };
         let entry = Entry {
             title: chat.title.clone().into(),
@@ -350,7 +350,7 @@ impl Messages {
                 cx.listener(move |_, event: &MouseDownEvent, window, cx| {
                     let options = vec![
                         Picked::from("Open").icon(Icon::Comment),
-                        Picked::from("Open in its own window").icon(Icon::Apart),
+                        Picked::from("Open in new window").icon(Icon::Apart),
                     ];
                     let this = cx.weak_entity();
                     let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
@@ -379,10 +379,10 @@ impl Messages {
         let busy = assistant.at_hand().map(|topic| topic.state == ConversationState::Working);
         let words: SharedString = match (found, busy, &last) {
             (Some((_, found)), ..) => found,
-            (_, Some(true), _) => "Is working on it…".into(),
-            (_, Some(false), _) => "Has a question for you".into(),
+            (_, Some(true), _) => "Working on it…".into(),
+            (_, Some(false), _) => "Waiting for your answer".into(),
             (_, _, Some((words, _))) => words.clone(),
-            _ => "Ask me anything".into(),
+            _ => "Ask anything".into(),
         };
         let entry = Entry {
             title: HomeAssistant::name(cx),
@@ -404,10 +404,10 @@ impl Messages {
         let c = &style.colors;
         let names: Vec<&str> = others(chat).map(|member| first_name(&member.name)).collect();
         let words = match (names.len(), chat.gone) {
-            (_, true) if chat.kind == ChatKind::Direct => "Not connected any more".to_owned(),
-            (_, true) => "You are not in it any more".to_owned(),
+            (_, true) if chat.kind == ChatKind::Direct => "No longer connected".to_owned(),
+            (_, true) => "You're no longer in this chat".to_owned(),
             (2.., _) => names.join(", "),
-            _ => "Sealed. Only the two of you can read it".to_owned(),
+            _ => "End-to-end encrypted".to_owned(),
         };
         // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
         let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
@@ -419,7 +419,7 @@ impl Messages {
             div()
                 .id("ai-is-here")
                 .role(Role::Button)
-                .aria_label(format!("{} takes part in this chat", HomeAssistant::begins(cx)))
+                .aria_label(format!("{} is in this chat", HomeAssistant::begins(cx)))
                 .flex()
                 .items_center()
                 .gap(px(7.))
@@ -438,18 +438,18 @@ impl Messages {
                 }))
                 .child(HomeAssistant::face("header-light", px(16.), cx))
                 .children(has_words.then(|| {
-                    let words = format!("{} is here", HomeAssistant::begins(cx));
+                    let words = HomeAssistant::begins(cx);
                     div().text_caption(&style).text_color(c.text).child(words)
                 }))
         });
         let words = if has_ai && names.len() < 2 && !chat.gone {
-            format!("Sealed. The two of you and {} can read it", HomeAssistant::called(cx))
+            format!("End-to-end encrypted. {} can read this chat", HomeAssistant::called(cx))
         } else {
             words
         };
         let words = home.map_or(words.clone(), |home| format!("{home} · {words}"));
         let id = chat.id;
-        let about = if self.shows_details { "Hide the details" } else { "About this chat" };
+        let about = if self.shows_details { "Hide details" } else { "Chat info" };
         let mut toolbar =
             Toolbar::new(chat.title.clone()).sign(div().pr(px(4.)).child(face(chat, px(28.), cx))).detail(words);
         let now = Timestamp::now();
@@ -459,9 +459,9 @@ impl Messages {
         let live: Vec<&Message> = live.collect();
         if let [newest, ..] = live.as_slice() {
             let name = match live.as_slice() {
-                [one] if one.is_mine => "You share where you are".to_owned(),
-                [one] => format!("{} shares where they are", first_name(&one.name)),
-                more => format!("{} share where they are", more.len()),
+                [one] if one.is_mine => "You're sharing your location".to_owned(),
+                [one] => format!("{} is sharing their location", first_name(&one.name)),
+                more => format!("{} people are sharing their location", more.len()),
             };
             let newest = newest.id;
             let lead = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
@@ -478,9 +478,9 @@ impl Messages {
         if let Some(going) = going {
             let people = if going.people == 1 { "1 person".to_owned() } else { format!("{} people", going.people) };
             let words = match room >= px(ROOM_FOR_WORDS) {
-                true if going.is_here => "You are in the call".to_owned(),
+                true if going.is_here => "You're in this call".to_owned(),
                 true => format!("Join the call · {people}"),
-                false if going.is_here => "In the call".to_owned(),
+                false if going.is_here => "Call in progress".to_owned(),
                 false => "Join".to_owned(),
             };
             let green = hub_calls_ui::GREEN;
@@ -513,7 +513,7 @@ impl Messages {
         } else if hub_calls_ui::can_call(chat, cx) {
             toolbar = toolbar
                 .right(
-                    Button::icon_only("call", Icon::Named("call"), "Call")
+                    Button::icon_only("call", Icon::Named("call"), "Voice call")
                         .on_click(move |_, _, cx| hub_calls_ui::call(id, false, cx)),
                 )
                 .right(
@@ -522,7 +522,7 @@ impl Messages {
                 );
         }
         if self.only.is_none() {
-            let apart = Button::icon_only("apart", Icon::Apart, "Open in its own window")
+            let apart = Button::icon_only("apart", Icon::Apart, "Open in new window")
                 .on_click(move |_, _, cx| open_apart(id, cx));
             toolbar = toolbar.inner();
             if room >= px(ROOM_FOR_TOOLS) {
@@ -544,7 +544,7 @@ impl Messages {
         if let Some(words) = chats.trouble() {
             return div()
                 .p(px(40.))
-                .child(Notice::new(Tone::Critical, "Your chats cannot be opened").text(words))
+                .child(Notice::new(Tone::Critical, "Couldn't open your chats").text(words))
                 .into_any_element();
         }
         if !chats.is_open() {
@@ -594,7 +594,7 @@ impl Messages {
             .flex_col()
             .items_center()
             .justify_center()
-            .child(div().relative().text_title(&style).child("Who do you want to talk to?"))
+            .child(div().relative().text_title(&style).child("Select a chat"))
             .child(
                 div()
                     .relative()
@@ -604,18 +604,18 @@ impl Messages {
                     .text_body(&style)
                     .text_size(px(15.))
                     .text_color(style.colors.text_secondary)
-                    .child("What you write to somebody is sealed. Only they can read it, not even the hub."),
+                    .child("Messages are end-to-end encrypted. Only the people in a chat can read them."),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
                 div().relative().mt(px(26.)).child(
-                    Button::new("start-group", "Start a group")
+                    Button::new("start-group", "New group")
                         .icon(Icon::People)
                         .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
                 ),
             )
             .when(is_new, |this| {
-                let bring = Button::new("bring", "Bring old chats along").kind(Kind::Subtle);
+                let bring = Button::new("bring", "Import chats").kind(Kind::Subtle);
                 let bring = bring.icon(Icon::Named("package")).on_click(|_, _, cx| go_to(BRING, cx));
                 this.child(div().relative().mt(px(8.)).child(bring))
             })

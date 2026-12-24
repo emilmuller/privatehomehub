@@ -9,8 +9,8 @@ use std::{
 
 use gpui_kit::{App, SharedString, Window};
 use hub_ui::{
-    Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file, set_taskbar_group, set_taskbar_marks,
-    set_taskbar_tasks,
+    Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file, icon_file_changed, set_taskbar_group,
+    set_taskbar_marks, set_taskbar_tasks,
 };
 
 use crate::{
@@ -88,9 +88,14 @@ fn icon_path(icon: Icon, cx: &App) -> io::Result<PathBuf> {
     let folder = crate::folder().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
     let path = folder.join("icons").join(format!("{}.ico", icon.name()));
     let picture = icon_file(icon, cx).ok_or_else(|| io::Error::other("the icon cannot be painted"))?;
-    if fs::read(&path).ok().as_ref() != Some(&picture) {
+    let before = fs::read(&path).ok();
+    if before.as_ref() != Some(&picture) {
         fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
         fs::write(&path, picture)?;
+        // An update can bring a new drawing. What is pinned leads to the same file, so that has to stay where it is.
+        if before.is_some() {
+            icon_file_changed(&path);
+        }
     }
     Ok(path)
 }

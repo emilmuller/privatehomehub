@@ -43,11 +43,11 @@ pub fn card(
         .justify_between()
         .px(px(12.))
         .pb(px(6.))
-        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("For you to look at"))
+        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Needs attention"))
         .children(more);
     let off = {
         let (today, notice) = (today.clone(), notice.clone());
-        Button::icon_only("wave-off", Icon::Close, "Take it off my list")
+        Button::icon_only("wave-off", Icon::Close, "Dismiss")
             .small()
             .on_click(move |_, _, cx| today.update(cx, |today, cx| today.wave_off(&notice, cx)))
     };
@@ -280,8 +280,8 @@ fn presses(today: &Entity<Today>, notice: &Notice, most: usize) -> Div {
 /// What else can be done about any of them.
 fn choices() -> Vec<Picked> {
     vec![
-        Picked::from("Take it off my list").icon(Icon::Close),
-        Picked::from("Never tell me such things").icon(Icon::Named("bell")),
+        Picked::from("Dismiss").icon(Icon::Close),
+        Picked::from("Don't notify me about this again").icon(Icon::Named("bell")),
     ]
 }
 

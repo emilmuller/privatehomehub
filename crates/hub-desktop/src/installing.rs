@@ -50,7 +50,7 @@ fn install() {
         open.spawn().map(drop)
     };
     if let Err(error) = installed() {
-        tell(NAME, &format!("{NAME} could not be installed.\n\n{error}"));
+        tell(NAME, &format!("Couldn't install {NAME}.\n\n{error}"));
     }
 }
 
@@ -58,16 +58,16 @@ fn remove(quietly: bool) {
     let sorry = |words: &str| if quietly { eprintln!("{words}") } else { tell(NAME, words) };
     // It would take away another one than people think.
     if !hub_setup::is_installed() {
-        return sorry(&format!("This is not the {NAME} that is installed on this computer, so nothing was removed."));
+        return sorry(&format!("This isn't the installed copy of {NAME}, so nothing was removed."));
     }
     let has_hub = hub_setup::has_hub();
     let question = if has_hub {
         format!(
-            "Remove {NAME} from this computer?\n\nThe hub of your home runs here too, and stops for everybody. \
-             Everything in it stays on this computer, and is there again when you install it once more."
+            "Uninstall {NAME}?\n\nThis computer also runs your home's hub. Uninstalling stops it for everyone. Your \
+             data stays on this computer and will be there if you reinstall."
         )
     } else {
-        format!("Remove {NAME} from this computer?\n\nEverything of your home stays on your hub.")
+        format!("Uninstall {NAME}?\n\nYour data stays on your hub.")
     };
     if !quietly && ask(NAME, &question) == Answer::No {
         return;
@@ -75,6 +75,6 @@ fn remove(quietly: bool) {
     single::quit_other();
     drives::remove_all();
     if let Err(error) = hub_setup::take_away() {
-        sorry(&format!("Not everything could be removed.\n\n{error}"));
+        sorry(&format!("Some files couldn't be removed.\n\n{error}"));
     }
 }

@@ -38,7 +38,7 @@ pub fn ask(photos: &[WallPhoto], place: Option<Location>, window: &mut Window, c
             let before = before.date().at(before.hour(), before.minute(), 0, 0);
             let when = date_state(true, window, cx);
             when.update(cx, |when, cx| when.set_date_time(before, window, cx));
-            let place = cx.new(|cx| PlaceSearch::new("Where", "Such as Rome", place, window, cx).towns(first, cx));
+            let place = cx.new(|cx| PlaceSearch::new("Location", "Such as Rome", place, window, cx).towns(first, cx));
             cx.subscribe(&place, |this, _, PlacePicked(place), cx| {
                 this.picked = Some(place.clone());
                 cx.notify();
@@ -47,7 +47,7 @@ pub fn ask(photos: &[WallPhoto], place: Option<Location>, window: &mut Window, c
             WhenAndWhere { photos, when, before, place, picked: None, saving: false, trouble: None }
         })
     };
-    open_dialog("When and where", px(440.), make, window, cx);
+    open_dialog("Edit date and location", px(440.), make, window, cx);
 }
 
 impl WhenAndWhere {
@@ -97,14 +97,11 @@ impl Render for WhenAndWhere {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let others = self.photos.len() - 1;
-        let label = if others > 0 { "The first one was taken" } else { "When" };
+        let label = if others > 0 { "First photo taken" } else { "Date taken" };
         let words = match others {
             0 => None,
-            1 => Some("The other one moves along, so the time between them stays the same.".to_owned()),
-            _ => Some(format!(
-                "The other {} move along, so the time between them stays the same.",
-                words::count(others as u64)
-            )),
+            1 => Some("The other photo is shifted by the same amount.".to_owned()),
+            _ => Some(format!("The other {} photos are shifted by the same amount.", words::count(others as u64))),
         };
         let when = div().flex().flex_col().gap(px(6.)).child(DateField::new(&self.when, label)).children(
             words.map(|words| div().text_caption(&style).text_color(style.colors.text_secondary).child(words)),

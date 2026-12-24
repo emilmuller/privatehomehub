@@ -35,10 +35,10 @@ impl Friends {
 /// Everybody who sees it, in as few words as there is room for beside a time.
 pub fn in_words(names: &[String]) -> String {
     match names {
-        [] => "Only at home".into(),
-        [one] => format!("At home and {one}"),
-        [one, other] => format!("At home, {one} and {other}"),
-        [one, rest @ ..] => format!("At home, {one} and {} more homes", rest.len()),
+        [] => "Only my home".into(),
+        [one] => format!("My home and {one}"),
+        [one, other] => format!("My home, {one} and {other}"),
+        [one, rest @ ..] => format!("My home, {one} and {} more", rest.len()),
     }
 }
 
@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn many_homes_are_counted() {
         let names = |names: &[&str]| in_words(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
-        assert_eq!(names(&[]), "Only at home");
+        assert_eq!(names(&[]), "Only my home");
         assert_eq!(names(&["The Hansens"]), "At home and The Hansens");
         assert_eq!(names(&["The Hansens", "Grandma", "Eva"]), "At home, The Hansens and 2 more homes");
     }

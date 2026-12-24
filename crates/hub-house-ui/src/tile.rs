@@ -270,8 +270,8 @@ fn tools(device: &Rc<Device>, cx: &App) -> Vec<AnyElement> {
     if device.reachable {
         match device.kind {
             DeviceKind::Climate | DeviceKind::Setting if device.can("target") && device.target.is_some() => {
-                let colder = button("less", "minus", "Less", step(device, -1.));
-                let warmer = button("more", "add", "More", step(device, 1.));
+                let colder = button("less", "minus", "Show less", step(device, -1.));
+                let warmer = button("more", "add", "Show more", step(device, 1.));
                 let style = cx.style();
                 let target = words::measure(device.target.unwrap_or_default(), device.unit.as_deref());
                 tools.push(colder.into_any_element());
@@ -312,10 +312,10 @@ pub fn step(device: &Device, turns: f64) -> Command {
 /// Everything about a device that has nothing to do with how it is.
 pub fn menu(device: &Device, place: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let options = vec![
-        Picked::from("Everything it can do").icon(Icon::Named("adjust")),
+        Picked::from("All controls").icon(Icon::Named("adjust")),
         Picked::from("Rename").icon(Icon::Named("rename")).divided(),
         Picked::from("Move to another room").icon(Icon::Named("door")),
-        Picked::from(if device.hidden { "Show it again" } else { "Hide" }).icon(if device.hidden {
+        Picked::from(if device.hidden { "Unhide" } else { "Hide" }).icon(if device.hidden {
             Icon::Eye
         } else {
             Icon::Named("eye-off")
@@ -355,7 +355,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
         rooms.iter().map(|room| Picked::from(room.clone()).chosen(device.room.as_ref() == Some(room))).collect();
     options.push(Picked::from("Another room").icon(Icon::Add).divided());
     if device.room.is_some() {
-        options.push(Picked::from("In no room"));
+        options.push(Picked::from("No room"));
     }
     let pick = move |index: usize, window: &mut Window, cx: &mut App| {
         let to = |room: String| ChangeDevice { room: Some(room), ..Default::default() };
@@ -365,7 +365,7 @@ pub fn ask_room(device: &Device, place: Point<Pixels>, window: &mut Window, cx: 
             change(id, to(String::new()), cx);
         } else {
             let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-                NameForm::new("Name of the room", "Move it there", window, cx, move |room, window, cx| {
+                NameForm::new("Room name", "Move", window, cx, move |room, window, cx| {
                     close_dialog(window, cx);
                     change(id, to(room), cx);
                 })

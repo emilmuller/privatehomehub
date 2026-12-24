@@ -478,16 +478,16 @@ impl MapView {
             .when((!self.follows || self.leading.is_some()) && has_people, |this| {
                 this.child(
                     sheet().child(
-                        button("all", Icon::Named("target"), "Show everybody")
+                        button("all", Icon::Named("target"), "Show everyone")
                             .on_click(cx.listener(|this, _, _, cx| this.show_all(cx))),
                     ),
                 )
             })
             .child(
                 sheet()
-                    .child(button("closer", Icon::Add, "Closer").on_click(step(1.)))
+                    .child(button("closer", Icon::Add, "Zoom in").on_click(step(1.)))
                     .child(div().h(px(1.)).bg(c.divider))
-                    .child(button("further", Icon::Named("minus"), "Further away").on_click(step(-1.))),
+                    .child(button("further", Icon::Named("minus"), "Zoom out").on_click(step(-1.))),
             )
             .into_any_element()
     }
@@ -496,8 +496,8 @@ impl MapView {
     fn waits(&self, cx: &App) -> AnyElement {
         let style = cx.style();
         let words = match self.pieces.read(cx).is_stuck() {
-            true => "The map cannot be fetched right now. The app keeps trying.",
-            false => "Fetching this part of the map",
+            true => "Can't load the map right now. Retrying…",
+            false => "Loading map…",
         };
         let appear = Animation::new(Duration::from_millis(600));
         div()

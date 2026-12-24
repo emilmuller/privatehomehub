@@ -31,10 +31,10 @@ const fn secret(label: &'static str) -> Question {
 }
 
 const AMAZON: &[Question] =
-    &[ask("Name of the bucket", "our-home-backup"), ask("Access key ID", "AKIA…"), secret("Secret access key")];
-const ARCHIVE: &str = "The cheapest there is, for the day when all else is gone. Files come back within two days.";
+    &[ask("Bucket name", "our-home-backup"), ask("Access key ID", "AKIA…"), secret("Secret access key")];
+const ARCHIVE: &str = "Cheapest. Best as a last resort, because restoring takes up to two days.";
 const AMAZON_STEPS: &str =
-    "Create a bucket in this region, and a user with an access key that may use only this bucket.";
+    "Create a bucket in this region, and a user with an access key that only has access to this bucket.";
 const AMAZON_SITE: &str = "https://console.aws.amazon.com/s3/home";
 
 pub const SERVICES: &[Service] = &[
@@ -56,7 +56,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "aws-standard-stockholm",
-        about: "Quick to read, but others do the same for less.",
+        about: "Fast, but more expensive than the others.",
         steps: AMAZON_STEPS,
         site: AMAZON_SITE,
         questions: AMAZON,
@@ -64,12 +64,12 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "backblaze-b2",
-        about: "Quick to read, and the first 10 GB are free.",
-        steps: "Create a private bucket, then an application key that may use only this bucket.",
+        about: "Fast. The first 10 GB are free.",
+        steps: "Create a private bucket, then an application key that only has access to this bucket.",
         site: "https://secure.backblaze.com/b2_buckets.htm",
         questions: &[
-            ask("Name of the bucket", "our-home-backup"),
-            ask("Endpoint of the bucket", "s3.eu-central-003.backblazeb2.com"),
+            ask("Bucket name", "our-home-backup"),
+            ask("Bucket endpoint", "s3.eu-central-003.backblazeb2.com"),
             ask("Key ID", ""),
             secret("Application key"),
         ],
@@ -82,8 +82,8 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "hetzner-storage-box",
-        about: "A fixed price each month, in Germany or Finland.",
-        steps: "Order a storage box, then switch on WebDAV and external access in its settings.",
+        about: "Fixed monthly price. Stored in Germany or Finland.",
+        steps: "Order a Storage Box, then enable WebDAV and external access in its settings.",
         site: "https://console.hetzner.com",
         questions: &[ask("Username", "u123456"), secret("Password")],
         place: |answers| {
@@ -102,11 +102,11 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "cloudflare-r2",
-        about: "Quick to read, and the first 10 GB are free.",
-        steps: "Create a bucket, then an API token that may read and write objects in only this bucket.",
+        about: "Fast. The first 10 GB are free.",
+        steps: "Create a bucket, then an API token with read and write access to only this bucket.",
         site: "https://dash.cloudflare.com/?to=/:account/r2",
         questions: &[
-            ask("Name of the bucket", "our-home-backup"),
+            ask("Bucket name", "our-home-backup"),
             ask("Account ID", ""),
             ask("Access key ID", ""),
             secret("Secret access key"),
@@ -115,7 +115,7 @@ pub const SERVICES: &[Service] = &[
             let account = host(&answers[1]);
             let account = account.split('.').next().unwrap_or_default();
             if account.is_empty() || !account.chars().all(|c| c.is_ascii_alphanumeric()) {
-                return Err("The account ID has only letters and numbers");
+                return Err("The account ID only has letters and numbers");
             }
             let endpoint = format!("https://{account}.r2.cloudflarestorage.com");
             Ok(s3(Some(endpoint), "auto", None, &answers[0], &answers[2], &answers[3]))
@@ -123,7 +123,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "wasabi",
-        about: "Quick to read. It always charges for at least 1 TB.",
+        about: "Fast. You always pay for at least 1 TB.",
         steps: "Create a bucket in Frankfurt (eu-central-2), and a user with an access key for only this bucket.",
         site: "https://console.wasabisys.com",
         questions: AMAZON,
@@ -141,7 +141,7 @@ impl Service {
     pub fn place(&self, answers: &[String]) -> Result<PlaceConfig, &'static str> {
         let answers: Vec<String> = answers.iter().map(|answer| answer.trim().to_owned()).collect();
         if answers.len() != self.questions.len() || answers.iter().any(String::is_empty) {
-            return Err("Something is still missing");
+            return Err("Fill in all fields");
         }
         (self.place)(&answers)
     }

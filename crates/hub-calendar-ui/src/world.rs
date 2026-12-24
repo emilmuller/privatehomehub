@@ -46,7 +46,7 @@ impl Elsewhere {
 fn difference(minutes: i32) -> String {
     let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
     let long = match (hours, rest) {
-        (0, 0) => return "the same time as here".into(),
+        (0, 0) => return "same time as here".into(),
         (0, rest) => format!("{rest} min"),
         (hours, 0) => format!("{hours} h"),
         (hours, rest) => format!("{hours} h {rest} min"),
@@ -96,7 +96,7 @@ impl WorldPlaces {
             let focus = view.read(cx).search.focus_handle(cx);
             Asked::focused(view, focus)
         };
-        open_dialog("Other places in the world", px(440.), make, window, cx);
+        open_dialog("World clock", px(440.), make, window, cx);
     }
 
     fn new(suggested: Vec<Location>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -110,7 +110,7 @@ impl WorldPlaces {
     }
 
     fn field(window: &mut Window, cx: &mut Context<Self>) -> Entity<PlaceSearch> {
-        let search = cx.new(|cx| PlaceSearch::new("Add a place", "Such as Jaipur", None, window, cx));
+        let search = cx.new(|cx| PlaceSearch::new("Add a city", "Such as Jaipur", None, window, cx));
         cx.subscribe_in(&search, window, |this, _, PlacePicked(place), window, cx| {
             if let Some(place) = place.clone() {
                 this.add(place, cx);
@@ -150,7 +150,7 @@ impl WorldPlaces {
         let place = Elsewhere::new(known)?;
         let (now, id) = (Timestamp::now(), known.id);
         let time = region().time(place.zone.to_datetime(now).time());
-        let remove = Button::icon_only(SharedString::from(format!("remove-{id}")), Icon::Close, "Take away")
+        let remove = Button::icon_only(SharedString::from(format!("remove-{id}")), Icon::Close, "Remove")
             .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx)));
         Some(
             div()
@@ -196,7 +196,7 @@ impl Render for WorldPlaces {
                 div()
                     .text_body(&style)
                     .text_color(style.colors.text_secondary)
-                    .child("Their hours and daylight are next to yours in the day and the week. Only you see them."),
+                    .child("Shown next to your own time in the day and week views. Only you see these."),
             )
             .when(!rows.is_empty(), |this| this.child(div().flex().flex_col().children(rows)))
             .child(self.search.clone())
@@ -214,6 +214,6 @@ mod tests {
     fn says_how_far_ahead_it_is() {
         assert_eq!(difference(270), "4 h 30 min ahead");
         assert_eq!(difference(-540), "9 h behind");
-        assert_eq!(difference(0), "the same time as here");
+        assert_eq!(difference(0), "same time as here");
     }
 }

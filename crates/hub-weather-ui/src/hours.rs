@@ -204,7 +204,7 @@ pub fn draw(
         .flex()
         .items_center()
         .gap(px(16.))
-        .child(div().text_subtitle(&style).child("Hour by hour"))
+        .child(div().text_subtitle(&style).child("Hourly forecast"))
         .child(
             div()
                 .flex()
@@ -220,10 +220,10 @@ pub fn draw(
                 .child(div().flex_none().child("Wind in m/s")),
         )
         .child(
-            div().flex().flex_none().child(step("earlier", Icon::Named("chevron-left"), "Earlier", 1.)).child(step(
+            div().flex().flex_none().child(step("earlier", Icon::Named("chevron-left"), "Previous", 1.)).child(step(
                 "later",
                 Icon::Named("chevron-right"),
-                "Later",
+                "Next",
                 -1.,
             )),
         );

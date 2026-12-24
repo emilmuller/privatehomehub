@@ -30,8 +30,8 @@ pub struct Larger {
 pub fn copies(larger: &Larger) -> [Button; 2] {
     let (picture, source) = (larger.clone(), larger.source.clone());
     [
-        Button::icon_only("copy-picture", Icon::Photos, "Copy the picture").on_click(move |_, _, cx| picture.copy(cx)),
-        Button::icon_only("copy-source", Icon::Copy, "Copy the source")
+        Button::icon_only("copy-picture", Icon::Photos, "Copy image").on_click(move |_, _, cx| picture.copy(cx)),
+        Button::icon_only("copy-source", Icon::Copy, "Copy source")
             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(source.to_string()))),
     ]
 }
@@ -205,8 +205,8 @@ impl Render for Stage {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(step("smaller", "zoom-out", "Smaller", 1. / 1.4))
-                .child(step("larger", "zoom-in", "Larger", 1.4))
+                .child(step("smaller", "zoom-out", "Zoom out", 1. / 1.4))
+                .child(step("larger", "zoom-in", "Zoom in", 1.4))
                 .child(div().flex_1())
                 .children(copies(&self.larger)),
         )

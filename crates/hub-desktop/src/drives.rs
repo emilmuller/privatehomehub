@@ -227,8 +227,8 @@ fn follow_out(person: Person, gone: Task<Left>, cx: &App) -> Task<()> {
                 Nudge {
                     id: format!("folder-left-{}", person.username).into(),
                     about: About::App,
-                    title: "Some files are only on this computer".into(),
-                    words: "They could not be sent to your hub, so they are still in the folder.".into(),
+                    title: "Some files haven't been uploaded".into(),
+                    words: "These files are only on this computer. They're still in the folder.".into(),
                     open: Rc::new(move |_| open_folder(&path)),
                     or: None,
                 },
@@ -355,13 +355,12 @@ fn show(person: &Person, now: Now, cx: &mut App) {
             Nudge {
                 id: too_many(person).into(),
                 about: About::App,
-                title: format!("Delete {count} things for everybody?").into(),
+                title: format!("Delete {count} items for everyone?").into(),
                 words:
-                    "They were deleted from the folder with your files on this computer. Until you say so, they stay \
-                        on the hub."
+                    "You deleted them from the Files folder on this computer. They stay on the hub until you confirm."
                         .into(),
                 open: Rc::new(|cx| go_to(FILES_HERE.id, cx)),
-                or: Some(("Bring them back".into(), {
+                or: Some(("Restore".into(), {
                     let person = person.clone();
                     Rc::new(move |cx| {
                         if let Some(at) = self::at(&person, cx)

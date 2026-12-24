@@ -46,7 +46,7 @@ pub fn ribbon(today: &Today, needed: bool, on_click: impl Fn(&mut Window, &mut A
     div()
         .id("ribbon")
         .role(gpui_kit::Role::Button)
-        .aria_label("Everybody's day")
+        .aria_label("Family schedule")
         .absolute()
         .top_0()
         .left_0()

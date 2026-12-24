@@ -26,6 +26,6 @@ pub use words::in_words;
 
 /// Home has a way there, so it is not among the things to open.
 pub const DAY: Section =
-    Section::new("day", "Everybody's day", Icon::Named("sunrise"), |window, cx| page::DayPage::of(window, cx).into())
+    Section::new("day", "Family schedule", Icon::Named("sunrise"), |window, cx| page::DayPage::of(window, cx).into())
         .size(1120., 760.)
         .unlisted();

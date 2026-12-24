@@ -153,15 +153,15 @@ impl Person {
         let words =
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
-            Some(_) if is_me => Some("This is you".to_owned()),
-            Some(account) if account.role == Role::Owner => Some("Runs the hub".to_owned()),
+            Some(_) if is_me => Some("You".to_owned()),
+            Some(account) if account.role == Role::Owner => Some("Owner".to_owned()),
             Some(_) => None,
-            None => looked_after_by(person, people, cx).or_else(|| Some("Has no account".to_owned())),
+            None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
         };
         let words = words.into_iter().chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
         let write = (!is_me && can_write_to(id, cx)).then(|| {
-            Button::new("write", "Write").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
+            Button::new("write", "Message").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
         let invite = (is_owner && !has_account).then(|| self.ask_invite(&person.person.name, cx));
@@ -195,7 +195,7 @@ impl Person {
     /// The button for a birthday. It asks in a small sheet next to it, so that the page stays as it is.
     fn ask_birthday(&self, is_me: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        let trigger = Button::new("birthday", if is_me { "Add your birthday" } else { "Add their birthday" })
+        let trigger = Button::new("birthday", if is_me { "Add your birthday" } else { "Add birthday" })
             .icon(Icon::Named("birthday"));
         let sheet = self.birthday.clone();
         let content = move |_: &mut Window, _: &mut App| div().w(px(320.)).child(sheet.clone());
@@ -216,7 +216,7 @@ impl Person {
     /// person, so everything that is about them stays.
     fn ask_invite(&self, name: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (this, name) = (cx.entity(), first_name(name).to_owned());
-        let trigger = Button::new("invite", format!("Give {name} an account")).icon(Icon::Link);
+        let trigger = Button::new("invite", format!("Create an account for {name}")).icon(Icon::Link);
         let content = {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -225,14 +225,14 @@ impl Person {
                 let words = match (invite, trouble) {
                     (Some(link), _) => {
                         let until = until(link.expires_at);
-                        format!("Send this invitation to {name} and nobody else. It works once, until {until}.")
+                        format!("Send this invitation only to {name}. It works once and expires {until}.")
                     }
                     (None, Some(trouble)) => trouble.to_string(),
-                    (None, None) => format!("Writing an invitation for {name}…"),
+                    (None, None) => format!("Creating an invitation for {name}…"),
                 };
                 let how = match hub_release::app_for_others() {
-                    Some(_) => format!("It tells {name} where to get the app."),
-                    None => format!("{name} pastes it into the app."),
+                    Some(_) => "It includes a link to download the app.".to_owned(),
+                    None => format!("{name} can paste it into the app."),
                 };
                 let copy = this.clone();
                 let copy = Button::new("copy", if *copied { "Copied" } else { "Copy invitation" })
@@ -248,9 +248,9 @@ impl Person {
                     .gap(px(12.))
                     .child(div().min_h(px(40.)).text_body(&style).child(words))
                     .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
-                        "{name} chooses a password and keeps everything that is here already. From then on {name} \
-                         decides alone, and what {name} writes and saves is private, also from whoever looked after \
-                         {name}."
+                        "{name} chooses a password and keeps everything that's here. After that, only {name} can edit \
+                         their profile, and nobody else can see their private data, including {name}'s previous \
+                         manager."
                     )))
                     .child(
                         div()
@@ -277,7 +277,7 @@ impl Person {
 fn invitation(home: &str, link: &str, app: Option<&str>) -> String {
     let get = app.map(|app| format!("1. Get the app for Windows and open it: {app}\n2. ")).unwrap_or_default();
     format!(
-        "Come on in to {home}, on Private Home Hub!\n\n{get}Copy this whole message and paste it into the app.\n\n{link}"
+        "You're invited to join {home} on Private Home Hub.\n\n{get}Copy this whole message and paste it into the app.\n\n{link}"
     )
 }
 
@@ -291,7 +291,7 @@ impl Render for Person {
         };
         let body = match person {
             None => self.people.show(cx, |_| div().into_any_element()),
-            Some(None) => Notice::new(Tone::Info, "This person is not here any more").into_any_element(),
+            Some(None) => Notice::new(Tone::Info, "This person no longer exists").into_any_element(),
             Some(Some(person)) => div()
                 .flex()
                 .flex_col()
@@ -299,7 +299,7 @@ impl Render for Person {
                 .child(self.top(&person, people.as_deref().unwrap_or_default(), cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(part(
-                    "Coming up",
+                    "Upcoming",
                     smooth("next").child(div().mx(px(-12.)).child(self.next.clone())).into_any_element(),
                 ))
                 .child(part("Photos", smooth("photos").child(self.photos.clone()).into_any_element()))

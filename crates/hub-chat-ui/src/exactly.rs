@@ -23,7 +23,7 @@ enum Line {
 }
 
 pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
-    let parts = [("What it did", written(&step.given)), ("What came back", step.output.to_string())];
+    let parts = [(step.kind.input_name(), written(&step.given)), (step.kind.output_name(), step.output.to_string())];
     let mut lines = Vec::new();
     let mut all = String::new();
     for (name, text) in parts.into_iter().filter(|(_, text)| !text.trim().is_empty()) {

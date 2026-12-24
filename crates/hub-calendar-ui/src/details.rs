@@ -150,7 +150,7 @@ impl Details {
         let mut lines = vec![line(Icon::Clock, text(words::when(&o.when, self.known.today)))];
         if let Some(moment) = o.moment {
             let shown = self.known.zone.to_datetime(moment);
-            lines.push(line(Icon::Moon, text(format!("Exactly at {}", region().time(shown.time())))));
+            lines.push(line(Icon::Moon, text(format!("At {}", region().time(shown.time())))));
         }
         if let Some(repeats) = self.event.ready().and_then(|event| event.repeats.clone()) {
             lines.push(line(Icon::Repeat, text(repeats)));
@@ -198,11 +198,7 @@ impl Details {
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
             let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).solid);
             let name = calendar.details.name.clone();
-            let who = if calendar.audience == Audience::OnlyMe {
-                "Only you can see this"
-            } else {
-                "The whole family sees this"
-            };
+            let who = if calendar.audience == Audience::OnlyMe { "Private" } else { "Visible to the family" };
             let content = div()
                 .child(div().flex().items_center().gap(px(8.)).child(dot).child(name))
                 .child(div().text_caption(&style).child(who));
@@ -219,8 +215,8 @@ impl Render for Details {
         let icon = self.occurrence.icon.as_ref().or_else(|| calendar?.details.icon.as_ref());
         let icon = icon.map(|icon| Picture::new(icon).size(px(52.)));
         let buttons = if self.deleting {
-            let labels = ["Only this one", "This and later ones", "All of them"];
-            which("Which ones should go?", labels, Kind::Danger, self.busy, cx, |this, scope, window, cx| {
+            let labels = ["This event", "This and following events", "All events"];
+            which("Delete repeating event", labels, Kind::Danger, self.busy, cx, |this, scope, window, cx| {
                 this.delete(scope, window, cx);
             })
         } else if self.editable {
@@ -257,7 +253,7 @@ impl Render for Details {
             });
             match tasks::done(&self.occurrence).filter(|_| self.occurrence.check.is_some()) {
                 Some(done) => {
-                    let words = if done { "Not done after all" } else { "Done" };
+                    let words = if done { "Mark as not done" } else { "Mark as done" };
                     let tick = Button::new("tick", words)
                         .primary()
                         .icon(Icon::Check)
@@ -277,7 +273,7 @@ impl Render for Details {
             .when(self.elsewhere && !self.deleting, |this| {
                 let day = self.occurrence.when.start().date();
                 this.child(div().flex().child(
-                    Button::new("in-calendar", "Show in the calendar").icon(Icon::Calendar).on_click(
+                    Button::new("in-calendar", "Show in calendar").icon(Icon::Calendar).on_click(
                         move |_, window, cx| {
                             show_day(day, cx);
                             close_dialog(window, cx);
@@ -338,32 +334,27 @@ pub fn ask_which_to_move(
     cx: &mut App,
 ) {
     let longer_or_shorter = moved.when.start() == when.start();
-    let title = format!("{} {}", if longer_or_shorter { "Change" } else { "Move" }, moved.title);
+    let title = format!("{} {}", if longer_or_shorter { "Edit" } else { "Move" }, moved.title);
     open_dialog(title, px(440.), |_, cx| cx.new(|_| Move { moved, when, page }), window, cx);
 }
 
 impl Render for Move {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let labels = ["Only this one", "This and later ones", "All of them"];
+        let labels = ["This event", "This and following events", "All events"];
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
-                div().text_body(&style).child(format!("To {}", words::when(&self.when, ZonedDateTime::now().date()))),
+                div()
+                    .text_body(&style)
+                    .child(format!("New time: {}", words::when(&self.when, ZonedDateTime::now().date()))),
             )
-            .child(which(
-                "It repeats. Which ones should change?",
-                labels,
-                Kind::Standard,
-                false,
-                cx,
-                |this, scope, window, cx| {
-                    let (moved, when) = (this.moved.clone(), this.when.clone());
-                    let _ = this.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));
-                    close_dialog(window, cx);
-                },
-            ))
+            .child(which("Edit repeating event", labels, Kind::Standard, false, cx, |this, scope, window, cx| {
+                let (moved, when) = (this.moved.clone(), this.when.clone());
+                let _ = this.page.update(cx, |page, cx| page.save_move(moved, when, scope, cx));
+                close_dialog(window, cx);
+            }))
     }
 }

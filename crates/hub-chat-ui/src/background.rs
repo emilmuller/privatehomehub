@@ -45,7 +45,7 @@ impl Assistant {
             )
         });
         let stop = is_here.then(|| {
-            Button::icon_only(id("stop"), Icon::Named("stop"), "Stop it").on_click(move |_, _, cx| {
+            Button::icon_only(id("stop"), Icon::Named("stop"), "Stop").on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 Hands::of_the_ai(cx).read(cx).works.stop_command(conversation, number);
             })

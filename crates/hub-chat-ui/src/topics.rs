@@ -72,8 +72,7 @@ impl Assistant {
         let count = (running > 0).then(|| running.to_string().into());
         let jobs = side_item("jobs", Icon::Clock, jobs::NAME, count, false, cx)
             .on_click(cx.listener(|this, _, _, cx| this.show_jobs(cx)));
-        let knows = side_item("knows", Icon::Book, "What I know about you", None, false, cx)
-            .on_click(|_, _, cx| go_to(MIND.id, cx));
+        let knows = side_item("knows", Icon::Book, "Memory", None, false, cx).on_click(|_, _, cx| go_to(MIND.id, cx));
         div()
             .w(px(ABOUT_WIDTH))
             .h_full()
@@ -85,8 +84,10 @@ impl Assistant {
             .child(div().flex_none().flex().flex_col().gap(px(2.)).px(px(8.)).pt(px(10.)).child(jobs).child(knows))
             .child(side_heading("Topics", cx).px(px(18.)))
             .when(has_topics, |this| {
-                let words =
-                    div().text_caption(&style).text_color(c.text_tertiary).child("Choose one to see only that.");
+                let words = div()
+                    .text_caption(&style)
+                    .text_color(c.text_tertiary)
+                    .child("Select a topic to see only its messages.");
                 this.child(words.flex_none().px(px(18.)).pb(px(6.)))
             })
             .children(is_long.then(|| div().flex_none().px(px(10.)).pb(px(6.)).child(field)))
@@ -111,7 +112,7 @@ impl Assistant {
             });
             (field, changes)
         });
-        Field::new(field, "Search in what was said").bare().icon(Icon::Search)
+        Field::new(field, "Search messages").bare().icon(Icon::Search)
     }
 
     /// Asks the hub what was said with these words or about the same thing.
@@ -171,7 +172,7 @@ impl Assistant {
         self.conversations.show(cx, |_| {
             let mut topics = self.topics().peekable();
             if topics.peek().is_none() {
-                let words = "Whatever you talk about is sorted into topics here, so that you can find it again.";
+                let words = "Your messages are sorted into topics here.";
                 return div().px(px(10.)).py(px(4.)).text_caption(&style).child(words).into_any_element();
             }
             let lines: Vec<_> = topics.map(|topic| self.line(topic, selected, cx)).collect();
@@ -189,8 +190,8 @@ impl Assistant {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .when(!named.is_empty(), |this| this.child(self.heading("By name", cx)).children(named))
-            .when(!places.is_empty(), |this| this.child(self.heading("In what was said", cx)).children(places))
+            .when(!named.is_empty(), |this| this.child(self.heading("Topics", cx)).children(named))
+            .when(!places.is_empty(), |this| this.child(self.heading("Messages", cx)).children(places))
             .when(nothing, |this| {
                 this.child(
                     div()
@@ -204,7 +205,7 @@ impl Assistant {
                         .text_body(&style)
                         .text_color(style.colors.text_tertiary)
                         .child(Icon::Search.size(px(20.)))
-                        .child("Nothing found. Try another word."),
+                        .child("No results"),
                 )
             })
             .into_any_element()
@@ -332,7 +333,7 @@ impl Assistant {
         let all = self.conversations.ready().map(Vec::as_slice).unwrap_or_default();
         let Some(conversation) = all.iter().find(|conversation| conversation.id == id) else { return };
         let options = vec![
-            Picked::from("Open in its own window").icon(Icon::Apart),
+            Picked::from("Open in new window").icon(Icon::Apart),
             Picked::from("Rename").icon(Icon::Edit).divided(),
             Picked::from("Delete").icon(Icon::Delete),
         ];
@@ -407,10 +408,10 @@ impl Assistant {
             });
         };
         let words = format!(
-            "Everything you said about “{name}” is deleted for good, with what is planned in it. What the assistant made \
-             or remembered there stays."
+            "This permanently deletes the messages and tasks in “{name}”. Anything the assistant created or \
+             remembered stays."
         );
-        Sure::ask("Delete this topic?", words, "Delete", "Keep it", delete, window, cx);
+        Sure::ask("Delete this topic?", words, "Delete", "Cancel", delete, window, cx);
     }
 }
 
@@ -436,7 +437,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
         |name: &str, note: SharedString, open| Hit { icon: Icon::Sparkle, color: None, title: title(name), note, open };
     let mut hits: Vec<Hit> = Vec::new();
     let mut known = Vec::new();
-    let topic = SharedString::from(format!("Topic with {}", HomeAssistant::called(cx)));
+    let topic = SharedString::from(format!("Chat about {}", HomeAssistant::called(cx)));
     for conversation in listening.read(cx).named(&words).take(4) {
         known.push(conversation.id);
         hits.push(hit(&conversation.title, topic.clone(), show(conversation.id, None)));

@@ -260,7 +260,7 @@ impl Files {
                             .child(hub_app::words::size(file.size as i64)),
                     ),
             )
-            .child(Button::icon_only(("save", number(file.id)), Icon::Download, "Save it").on_click(cx.listener(
+            .child(Button::icon_only(("save", number(file.id)), Icon::Download, "Download").on_click(cx.listener(
                 move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.save(&shown, cx);
@@ -337,7 +337,7 @@ impl Files {
                     .text_body(&style)
                     .text_color(gpui_kit::white().opacity(0.75))
                     .child(file.name.clone())
-                    .child(Button::new("save-viewed", "Save").icon(Icon::Download).on_click(cx.listener(
+                    .child(Button::new("save-viewed", "Download").icon(Icon::Download).on_click(cx.listener(
                         move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.save(&saved, cx);

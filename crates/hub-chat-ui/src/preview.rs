@@ -316,13 +316,13 @@ impl Preview {
             .h(HEAD)
             .pl(px(8.))
             .pr(px(8.))
-            .child(Button::icon_only("again", Icon::Refresh, "Load it again").on_click(cx.listener(
-                |this, _, _, cx| match &this.view {
+            .child(Button::icon_only("again", Icon::Refresh, "Reload").on_click(cx.listener(|this, _, _, cx| {
+                match &this.view {
                     Some(view) => view.reload(),
                     None if this.address.is_empty() => this.watch(None, cx),
                     None => this.watch(Some(this.address.to_string()), cx),
-                },
-            )))
+                }
+            })))
             .child(
                 div()
                     .flex()
@@ -347,13 +347,13 @@ impl Preview {
                     ),
             )
             .child(
-                Button::icon_only("phone", Icon::Phone, if is_phone { "As on a computer" } else { "As on a phone" })
+                Button::icon_only("phone", Icon::Phone, if is_phone { "Desktop size" } else { "Phone size" })
                     .selected(is_phone)
                     .disabled(!has_page)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_phone(!is_phone, cx))),
             )
             .child(
-                Button::icon_only("elsewhere", Icon::Apart, "Open in your browser")
+                Button::icon_only("elsewhere", Icon::Apart, "Open in browser")
                     .disabled(self.address.is_empty())
                     .on_click(move |_, _, cx| cx.open_url(&address)),
             )

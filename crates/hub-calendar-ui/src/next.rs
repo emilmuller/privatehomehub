@@ -34,7 +34,7 @@ pub fn when(occurrence: &Occurrence, now: Timestamp, zone: &TimeZone) -> String 
     let time = region().time(starts.time());
     match (occurrence.starts_at.as_second() - now.as_second() + 59) / 60 {
         ..=0 => format!("until {}", region().time(zone.to_datetime(occurrence.ends_at).time())),
-        1 => "in a minute".into(),
+        1 => "in 1 minute".into(),
         minutes @ 2..60 => format!("in {minutes} minutes"),
         _ if days == 0 => format!("at {time}"),
         _ => format!("{day} at {time}"),
@@ -226,13 +226,11 @@ impl Render for Next {
             .enumerate()
             .map(|(index, found)| line(index, index == 0, found, &now, cx))
             .collect();
-        glance("Next", cx).children(lines).when(is_free, |this| {
+        glance("Upcoming", cx).children(lines).when(is_free, |this| {
             this.child(
-                Tile::new("nothing", "Nothing planned", go)
-                    .child(div().text_body(&style).child("Nothing planned"))
-                    .child(
-                        div().text_body(&style).text_color(c.text_secondary).child("The next two weeks are all yours"),
-                    ),
+                Tile::new("nothing", "No events", go).child(div().text_body(&style).child("No events")).child(
+                    div().text_body(&style).text_color(c.text_secondary).child("No events in the next two weeks"),
+                ),
             )
         })
     }

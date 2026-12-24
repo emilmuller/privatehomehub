@@ -683,6 +683,8 @@ impl Thread {
         if self.path.is_none() {
             self.path = Some(self.account.books.path(talk.head).await?);
         }
+        let wanted = calls.iter().find(|call| call.call.name == tools::SUGGEST && initiative::is_wanted(&call.output));
+        let plan = wanted.map(|call| initiative::plan(self.path(), &call.call.input));
         let results = calls.into_iter().map(|call| Body::Result {
             call: call.call.id,
             name: call.call.name,
@@ -690,7 +692,13 @@ impl Thread {
             failed: call.failed,
             extras: call.extras,
         });
-        self.append(talk, results.collect(), async |tx| {
+        let mut bodies: Vec<_> = results.collect();
+        if let Some(plan) = plan {
+            // Everything it has read by then would have to be read again, and what matters of it stands in the plan.
+            bodies.push(Body::Summary { text: plan, keeps_from: None });
+            bodies.extend(context::news(&self.account, talk, talk.private, None, &[]).await?);
+        }
+        self.append(talk, bodies, async |tx| {
             sqlx::query("delete from calls where conversation_id = $1").bind(id).execute(tx).await?;
             Ok(())
         })
@@ -738,20 +746,14 @@ impl Thread {
             }
             // The computer gets its calls in the order the model wrote them, and keeps to it.
             let (there, here): (Vec<_>, Vec<_>) = ready.into_iter().partition(|call| is_on_the_computer(call));
-            let one_by_one = async |calls: &[&StoredCall]| {
-                for call in calls {
+            let one_by_one = async {
+                for call in &there {
                     self.handle_call(&work, call, speaks_up).await?;
                 }
                 Ok::<_, anyhow::Error>(())
             };
-            let all = futures::future::try_join(one_by_one(&there), async {
-                // Calls that change something run one after another as well.
-                if here.iter().any(|call| changes(call)) {
-                    return one_by_one(&here).await;
-                }
-                futures::future::try_join_all(here.iter().map(|call| self.handle_call(&work, call, speaks_up))).await?;
-                Ok(())
-            });
+            let at_once = here.iter().map(|call| self.handle_call(&work, call, speaks_up));
+            let all = futures::future::try_join(one_by_one, futures::future::try_join_all(at_once));
             tokio::pin!(all);
             loop {
                 tokio::select! {
@@ -975,6 +977,9 @@ impl Thread {
         if input.is_string() {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
+        if work.talk.shown.kind == ConversationKind::Idea && initiative::has_seen_enough(self.path(), tool.name()) {
+            return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
+        }
         if !is_allowed {
             match self.question(work, call).await {
                 Ok(None) => {}
@@ -1087,17 +1092,18 @@ fn is_on_the_computer(call: &StoredCall) -> bool {
     tools::find(&call.call.name).is_some_and(|tool| tool.is_on_the_computer())
 }
 
-/// Which calls have to wait for earlier ones. The computer keeps the order of what it has been given, but it does not
-/// know of a change that still needs a yes, and that a test after it would come too early.
+/// Which calls have to wait for earlier ones. What changes something runs alone, and whatever the model wrote after it sees
+/// the change, also if somebody has to allow it first. The computer keeps the order of what it has been given by itself,
+/// but it does not know of a change that still needs a yes.
 fn held(calls: &[StoredCall]) -> Vec<bool> {
     let is_ahead = |earlier: &StoredCall, call: &StoredCall| {
-        let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. }));
+        // An answer in words can take days, and changes nothing that others look at.
+        let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. } | WaitsFor::Question { .. }));
         let is_open = earlier.state != CallState::Done && !is_given;
-        is_open && is_on_the_computer(earlier) && (changes(earlier) || changes(call))
+        let is_same_place = is_on_the_computer(earlier) == is_on_the_computer(call);
+        is_open && is_same_place && (changes(earlier) || changes(call))
     };
-    let is_held = |(at, call): (usize, &StoredCall)| {
-        is_on_the_computer(call) && calls[..at].iter().any(|earlier| is_ahead(earlier, call))
-    };
+    let is_held = |(at, call): (usize, &StoredCall)| calls[..at].iter().any(|earlier| is_ahead(earlier, call));
     calls.iter().enumerate().map(is_held).collect()
 }
 

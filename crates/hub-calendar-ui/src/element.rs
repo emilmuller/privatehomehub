@@ -212,11 +212,11 @@ impl Seen {
             lines.push(self.line(index, day, one, style));
         }
         if left > 0 {
-            let more = format!("and {left} more in the calendar");
+            let more = format!("{left} more in the calendar");
             lines.push(div().px(px(10.)).py(px(6.)).text_caption(style).child(more).into_any_element());
         }
         if lines.is_empty() {
-            return nothing("Nothing planned", style).into_any_element();
+            return nothing("No events", style).into_any_element();
         }
         div().flex().flex_col().p(px(8.)).children(lines).into_any_element()
     }
@@ -286,7 +286,7 @@ impl Render for Events {
             What::Days { from, until, .. } => seen.days(*from, *until, &style),
             What::Event { .. } => match seen.occurrences.first() {
                 Some(occurrence) => seen.single(occurrence, &style),
-                None => nothing("This event is not in the calendar any more", &style).into_any_element(),
+                None => nothing("This event was deleted", &style).into_any_element(),
             },
         })
     }
