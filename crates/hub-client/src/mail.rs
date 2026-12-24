@@ -2,7 +2,7 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        ChangeThreads, Change, Counts, Draft, DraftContent, FindThreads, FoundService, MailPage, Mailbox,
+        ChangeThreads, Change, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, MailNews, MailPage, Mailbox,
         MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
     },
     papers::Paper,
@@ -57,6 +57,10 @@ impl Session {
 
     pub async fn mail_threads(&self, find: &FindThreads) -> Result<Threads, Error> {
         self.post("/mail/threads/find", find).await
+    }
+
+    pub async fn mail_news(&self, find: &FindNews) -> Result<MailNews, Error> {
+        self.post("/mail/news", find).await
     }
 
     pub async fn mail_thread(&self, id: Uuid) -> Result<Thread, Error> {

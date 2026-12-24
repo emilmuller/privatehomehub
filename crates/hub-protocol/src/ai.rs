@@ -539,6 +539,14 @@ pub enum Watch {
     Private(String),
     /// Somebody who shares where they are.
     Person(PersonWatch),
+    /// New mail for the person.
+    Mail(MailWatch),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailWatch {
+    /// Words that all have to be in it. Empty for any mail.
+    pub words: String,
 }
 
 /// Somebody comes near a place, or leaves it.

@@ -178,6 +178,9 @@ impl Hub {
         let atlas = Atlas::new(data.join("map"), config.map.clone())?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
+        let internet = Internet::new(!config.allow_local_web)?;
+        // Only one, because somebody may be signing in to one of them.
+        let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
             safe: safe.clone(),
@@ -191,6 +194,10 @@ impl Hub {
             calendar_providers: calendar_providers.clone(),
             files: files.clone(),
             atlas: atlas.clone(),
+            has_mail: {
+                let accounts = outside_accounts.clone();
+                Box::new(move |user| hub_mail::is_used_by(&accounts, user))
+            },
         })?;
         files.set_diary(Arc::new(HomeDiary {
             home: databases.home.clone(),
@@ -229,9 +236,6 @@ impl Hub {
             live.clone(),
         )?;
 
-        let internet = Internet::new(!config.allow_local_web)?;
-        // Only one, because somebody may be signing in to one of them.
-        let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),

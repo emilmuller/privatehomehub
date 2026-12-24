@@ -84,7 +84,11 @@ pub struct Setup {
     pub files: Files,
     /// Says in words where something is.
     pub atlas: Atlas,
+    /// Whether an account has a mailbox on the hub.
+    pub has_mail: HasMail,
 }
+
+pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
 /// What the work for all accounts has in common.
 pub struct Shared {
@@ -95,6 +99,7 @@ pub struct Shared {
     home: Space,
     calendar_providers: hub_calendar::Providers,
     files: Files,
+    has_mail: HasMail,
     atlas: Atlas,
     whereabouts: Whereabouts,
     post: Post,
@@ -159,6 +164,7 @@ impl Agents {
             calendar_providers: setup.calendar_providers,
             files: setup.files,
             atlas: setup.atlas,
+            has_mail: setup.has_mail,
             whereabouts: Whereabouts::new(),
             post: Post::default(),
             hands: Default::default(),

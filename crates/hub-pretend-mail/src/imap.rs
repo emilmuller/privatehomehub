@@ -11,7 +11,7 @@ use tokio::{
 use crate::{Folder, Letter, Office, Post};
 
 pub async fn talk(stream: TcpStream, office: Office) {
-    let talk = Talk { stream: BufReader::new(stream), office, me: String::new(), open: None };
+    let talk = Talk { stream: BufReader::new(stream), office, me: String::new(), open: None, heard: (0, None) };
     let _ = talk.serve().await;
 }
 
@@ -21,6 +21,8 @@ struct Talk {
     me: String,
     /// The folder that is open.
     open: Option<String>,
+    /// How many letters were in it and its newest state, as far as they have heard.
+    heard: (usize, Option<u64>),
 }
 
 /// Takes a command apart. Lists in parentheses stay whole.
@@ -155,6 +157,11 @@ impl Talk {
         self.office.post().mailboxes.get(&self.me)?.folders.get(name).map(look)
     }
 
+    fn now(&self) -> (usize, Option<u64>) {
+        let look = |folder: &Folder| (folder.letters.len(), folder.letters.iter().map(|letter| letter.state).max());
+        self.open.as_ref().and_then(|open| self.folder(open, look)).unwrap_or_default()
+    }
+
     fn change<T>(&self, name: &str, change: impl FnOnce(&mut Folder, u64) -> T) -> Option<T> {
         self.office.change(|post: &mut Post| {
             post.state += 1;
@@ -255,6 +262,7 @@ impl Talk {
                     return Ok(done);
                 }
                 self.open = Some(word(0));
+                self.heard = self.now();
                 self.say(format!(
                     "* {there} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen \\Flagged \\Deleted)\r\n\
                      * OK [UIDVALIDITY {validity}] fine\r\n* OK [UIDNEXT {next}] fine\r\n"
@@ -293,14 +301,10 @@ impl Talk {
     }
 
     async fn idle(&mut self, _: &str) -> io::Result<String> {
-        let open = self.open.clone().unwrap_or_default();
         let mut news = self.office.news.subscribe();
+        // What happened since they opened the folder is news as well.
+        news.mark_changed();
         self.say("+ idling\r\n").await?;
-        let count = |talk: &Self| talk.folder(&open, |folder| folder.letters.len()).unwrap_or_default();
-        let marks = |talk: &Self| {
-            talk.folder(&open, |folder| folder.letters.iter().map(|letter| letter.state).max()).flatten()
-        };
-        let (mut before, mut state) = (count(self), marks(self));
         let mut line = String::new();
         loop {
             tokio::select! {
@@ -311,7 +315,7 @@ impl Talk {
                 _ = news.changed() => {
                     // What is written together comes together.
                     tokio::time::sleep(Duration::from_millis(5)).await;
-                    let (now, state_now) = (count(self), marks(self));
+                    let ((before, state), (now, state_now)) = (self.heard, self.now());
                     if now < before {
                         self.say("* 1 EXPUNGE\r\n").await?;
                     } else if now > before {
@@ -319,7 +323,7 @@ impl Talk {
                     } else if state != state_now {
                         self.say("* 1 FETCH (FLAGS ())\r\n").await?;
                     }
-                    (before, state) = (now, state_now);
+                    self.heard = (now, state_now);
                 }
             }
         }
@@ -340,7 +344,9 @@ impl Talk {
                         if ask == "UNDELETED" {
                             return !letter.is("\\Deleted");
                         }
-                        id.as_ref().is_none_or(|id| String::from_utf8_lossy(header(&letter.raw)).contains(id.as_str()))
+                        let head = String::from_utf8_lossy(header(&letter.raw)).to_lowercase();
+                        let line = head.lines().find(|line| line.starts_with("message-id:")).unwrap_or_default();
+                        id.as_ref().is_none_or(|id| line.contains(&id.to_lowercase()))
                     };
                     folder.letters.iter().filter(fits).map(|letter| format!(" {}", letter.uid)).collect::<String>()
                 });

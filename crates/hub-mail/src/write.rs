@@ -219,8 +219,8 @@ impl Mail {
         store.draft(id).await
     }
 
-    /// Sends a draft in a moment.
-    pub async fn send(&self, reader: Reader, id: Uuid) -> Result<Draft> {
+    /// Sends a draft in a moment. With a version, only if it is still the one that somebody has seen.
+    pub async fn send(&self, reader: Reader, id: Uuid, version: Option<Timestamp>) -> Result<Draft> {
         let store = self.store(reader.user).await?;
         let content = store.draft_row(id).await?.content();
         let everybody: Vec<_> = content.to.iter().chain(&content.cc).chain(&content.bcc).collect();
@@ -231,7 +231,7 @@ impl Mail {
             return invalid(format!("{} is not an email address", wrong.address));
         }
         let until = Timestamp::now() + SECOND_THOUGHTS.seconds();
-        let is_ready = store.set_draft_state(id, &["writing", "failed"], &DraftState::Waiting { until }).await?;
+        let is_ready = store.set_state_of(id, version, &["writing", "failed"], &DraftState::Waiting { until }).await?;
         if is_ready {
             self.send_later(reader.user, id, until);
             self.tell(reader.user, DRAFTS);

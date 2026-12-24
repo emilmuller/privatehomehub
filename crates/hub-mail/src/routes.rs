@@ -10,7 +10,7 @@ use hub_protocol::{
     Destination, File,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        ChangeThreads, Counts, Draft, DraftContent, FindThreads, FoundService, LARGEST_MAIL, MailPage, Mailbox,
+        ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, LARGEST_MAIL, MailNews, MailPage, Mailbox,
         MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
     },
     papers::Paper,
@@ -37,6 +37,7 @@ where
         .route("/mail/mailboxes/{id}", put(change_mailbox).delete(remove_mailbox))
         .route("/mail/look", post(look_now))
         .route("/mail/counts", get(counts))
+        .route("/mail/news", post(news))
         .route("/mail/threads/find", post(find))
         .route("/mail/threads/change", post(change))
         .route("/mail/threads/{id}", get(thread))
@@ -134,6 +135,10 @@ async fn find(State(mail): State<Mail>, me: SignedIn, Body(find): Body<FindThrea
     Ok(Json(mail.find(reader(&me), &find).await?))
 }
 
+async fn news(State(mail): State<Mail>, me: SignedIn, Body(find): Body<FindNews>) -> Reply<MailNews> {
+    Ok(Json(mail.news(reader(&me), &find).await?))
+}
+
 async fn change(State(mail): State<Mail>, me: SignedIn, Body(change): Body<ChangeThreads>) -> Done {
     mail.change(reader(&me), &change).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -215,8 +220,18 @@ async fn write(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>, Bod
     Ok(Json(mail.write(reader(&me), id, &wish).await?))
 }
 
-async fn send(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {
-    Ok(Json(mail.send(reader(&me), id).await?))
+#[derive(Deserialize)]
+struct Seen {
+    version: Option<jiff::Timestamp>,
+}
+
+async fn send(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Query(seen): Query<Seen>,
+) -> Reply<Draft> {
+    Ok(Json(mail.send(reader(&me), id, seen.version).await?))
 }
 
 async fn stop_sending(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {

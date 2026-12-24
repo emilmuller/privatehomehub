@@ -192,7 +192,7 @@ pub async fn run(account: Arc<Account>, mut news: Listening) {
                 if changed.is_none() {
                     return; // The hub stops.
                 }
-                if let Err(error) = look_at_data(&account, &["home", "private"]).await {
+                if let Err(error) = look_at_data(&account, &["home", "private", "mail"]).await {
                     tracing::error!("Looking at what is watched failed: {error:#}");
                 }
             }
@@ -308,6 +308,9 @@ async fn fire(account: &Arc<Account>, row: Row) -> anyhow::Result<()> {
         text.push_str(&format!("\n\n{}", row.instructions));
         if let (Some(watch), Some(seen)) = (person, &seen) {
             text.push_str(&format!("\n\n{}", whereabouts::say(watch, seen)));
+        } else if let (Some(seen), Some(Watch::Mail(_))) = (&seen, row.watches.as_ref().map(|watch| &watch.0)) {
+            let mails = seen.split_once('\n').map_or("", |(_, mails)| mails);
+            text.push_str(&format!("\n\nThis mail has come. read_mail reads it.\n{mails}"));
         } else if let (Some(seen), Some(before)) = (&seen, &row.seen) {
             text.push_str(&format!(
                 "\n\nWhat it watches has changed.\nBefore:\n{}\n\nNow:\n{}",
@@ -336,6 +339,9 @@ async fn look(account: &Account, watch: &Watch, before: Option<&str>) -> anyhow:
         Watch::WebPage(address) => account.hub.web.text(address).await,
         Watch::Home(query) => tools::look(&account.home, query).await,
         Watch::Private(query) => tools::look(&account.private, query).await,
+        // Not at the moment, while the hub starts.
+        Watch::Mail(_) if account.hub.hands().is_none() => return Ok(None),
+        Watch::Mail(watch) => tools::news_in_the_mail(account, &watch.words, before).await,
         Watch::Person(watch) => return Ok(account.hub.whereabouts.look(account, watch, before).map(str::to_owned)),
     };
     let seen = seen.map_err(|failure| anyhow::anyhow!(failure.0))?;

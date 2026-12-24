@@ -8,7 +8,7 @@ use hub_app::{
 };
 use hub_client::{
     Error,
-    protocol::ai::{AiEvent, Passing, PersonWatch, Schedule, ScheduleChange, Watch, When},
+    protocol::ai::{AiEvent, Passing, MailWatch, PersonWatch, Schedule, ScheduleChange, Watch, When},
 };
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, Style, StyledText, Tone, row, switch};
 use jiff::{Timestamp, tz::TimeZone};
@@ -243,7 +243,7 @@ pub fn nothing(icon: Icon, title: &'static str, text: &'static str, cx: &App) ->
 fn when(schedule: &Schedule, now: Timestamp) -> String {
     let zone = TimeZone::get(&schedule.time_zone).unwrap_or(TimeZone::system());
     let looks = match (&schedule.watches, &schedule.when) {
-        (Some(Watch::Home(_) | Watch::Private(_) | Watch::Person(_)), When::EveryMinutes(_))
+        (Some(Watch::Home(_) | Watch::Private(_) | Watch::Person(_) | Watch::Mail(_)), When::EveryMinutes(_))
         | (Some(_), When::EveryMinutes(..=10)) => "As soon as it changes".into(),
         (_, when) => often(when),
     };
@@ -254,6 +254,8 @@ fn when(schedule: &Schedule, now: Timestamp) -> String {
         }
         Watch::Home(_) => "Watches your home".into(),
         Watch::Private(_) => "Watches something of yours".into(),
+        Watch::Mail(MailWatch { words }) if words.trim().is_empty() => "When you get mail".into(),
+        Watch::Mail(MailWatch { words }) => format!("When you get mail with “{}”", words.trim()),
         Watch::Person(PersonWatch { name, place, when, .. }) => match when {
             Passing::Comes => format!("When {name} comes near {place}"),
             Passing::Leaves => format!("When {name} leaves {place}"),

@@ -12,6 +12,7 @@ mod data;
 mod delegate;
 mod hub;
 mod library;
+mod mail;
 mod memory;
 mod message;
 mod page;
@@ -26,6 +27,7 @@ mod whereabouts;
 mod words;
 
 pub use data::{look, shape};
+pub use mail::news as news_in_the_mail;
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use web::Web;
@@ -47,7 +49,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::{
-    account::{Account, Space},
+    account::{Account, Space, WorksFor},
     books::{Origin, Talk},
 };
 
@@ -246,6 +248,12 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
         hidden::<hub::UseHub>(),
+        hidden::<mail::FindMail>(),
+        hidden::<mail::ReadMail>(),
+        hidden::<mail::KeepMailFile>(),
+        hidden::<mail::ChangeMail>(),
+        hidden::<mail::WriteMail>(),
+        hidden::<mail::SendMail>(),
         hidden::<message::ReadChat>(),
         hidden::<message::SendMessage>(),
         hidden::<ask::Notify>(),
@@ -275,6 +283,16 @@ const OF_THE_FILES: &[&str] = &[
     <library::ArrangePhotos as Job>::NAME,
 ];
 
+/// What works with the mail of one person, and is there only for them.
+const OF_THE_MAIL: &[&str] = &[
+    <mail::FindMail as Job>::NAME,
+    <mail::ReadMail as Job>::NAME,
+    <mail::KeepMailFile as Job>::NAME,
+    <mail::ChangeMail as Job>::NAME,
+    <mail::WriteMail as Job>::NAME,
+    <mail::SendMail as Job>::NAME,
+];
+
 pub fn find(name: &str) -> Option<&'static dyn Tool> {
     TOOLS.iter().find(|tool| tool.name() == name).map(|tool| &**tool)
 }
@@ -296,7 +314,9 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         [<hub::UseHub as Job>::NAME, <message::ReadChat as Job>::NAME, <message::SendMessage as Job>::NAME]
             .contains(&tool.name());
     let is_question = tool.name() == <ask::AskPerson as Job>::NAME;
+    let is_mail = OF_THE_MAIL.contains(&tool.name());
     tool.is_offered(talk)
+        && (!is_mail || has_mail(account))
         && (!is_search || account.hub.settings.searcher().is_some())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_screen || screen::can_build(account, talk.shown.kind))
@@ -305,6 +325,11 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         && (!is_notice || account.chat().is_none() || talk.shown.kind != ConversationKind::Chat)
         && (!is_piece || account.chat().is_none() || talk.shown.kind == ConversationKind::Chat)
         && (!(is_question || is_for_one) || account.chat().is_none())
+}
+
+/// Never in a chat, also if everybody in it has a mailbox.
+fn has_mail(account: &Account) -> bool {
+    matches!(&account.works_for, WorksFor::Person { user, .. } if (account.hub.has_mail)(*user))
 }
 
 pub fn title(name: &str, input: &Value) -> String {

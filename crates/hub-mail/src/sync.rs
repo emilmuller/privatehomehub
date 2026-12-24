@@ -150,7 +150,8 @@ impl Visit {
     pub async fn has_changed(&mut self, folder: &FolderRow) -> Result<bool, Stopped> {
         let Some(path) = &folder.path else { return Ok(false) };
         let said = self.enter(path).await?;
-        Ok((folder.next_uid, folder.there) != (said.uid_next.map(i64::from), said.exists as i32))
+        let state = said.highest_modseq.map(|state| state as i64).filter(|_| self.can.counts);
+        Ok((folder.next_uid, folder.there, folder.state) != (said.uid_next.map(i64::from), said.exists as i32, state))
     }
 
     /// Takes over what is new in a folder. `closely` also compares what the service does not count.

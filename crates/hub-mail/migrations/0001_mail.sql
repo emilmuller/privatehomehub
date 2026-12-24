@@ -83,10 +83,8 @@ create table mails (
     is_mine         boolean not null default false,
     seen            boolean not null,
     flagged         boolean not null,
-    -- Names and addresses of everybody, also in pieces, for the search.
-    people          text not null default '',
-    words           tsvector generated always as
-                        (to_tsvector('simple', left(subject || ' ' || people || ' ' || body, 200000))) stored,
+    -- Everything in it that a search looks at, in simple small letters.
+    words           tsvector not null,
     unique (mailbox, message_id)
 );
 create index on mails (thread, at);

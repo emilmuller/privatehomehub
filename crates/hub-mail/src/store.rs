@@ -2,9 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use hub_search::Folded;
 use hub_protocol::mail::{
-    Change, Counts, Draft, DraftContent, DraftState, FindThreads, Folder, FolderRole, Kind, Mail, MailFile,
-    MailboxDetails, Party, Place, Thread, ThreadLine, Threads,
+    Change, Counts, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind, Mail, MailFile, MailNews,
+    MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -19,6 +20,8 @@ use crate::{
 
 /// How many conversations come at once.
 const PAGE: i64 = 60;
+/// How many new mails are told about at once.
+const MOST_NEWS: i64 = 20;
 /// A promise that the service did not keep by then is forgotten, in minutes.
 const PROMISE: i32 = 10;
 
@@ -104,7 +107,6 @@ pub struct FolderThere {
 #[derive(Debug, Clone, Copy, FromRow)]
 pub struct CopyRow {
     pub uid: i64,
-    pub mail: Uuid,
     pub seen: bool,
     pub flagged: bool,
 }
@@ -147,7 +149,6 @@ const THREAD: &str = "t.id, t.mailbox, t.subject, t.at, t.kind, t.gist, t.to_ans
 pub struct MailRow {
     pub id: Uuid,
     pub mailbox: Uuid,
-    pub thread: Uuid,
     pub message_id: String,
     pub refs: Vec<String>,
     pub sender: Json<Party>,
@@ -166,7 +167,7 @@ pub struct MailRow {
     pub flagged: bool,
 }
 
-const MAIL: &str = "m.id, m.mailbox, m.thread, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, m.subject, \
+const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, m.subject, \
                     m.at, m.body, m.quoted, m.files, m.has_page, m.unsubscribe, m.is_mine, m.seen, m.flagged";
 
 impl MailRow {
@@ -240,18 +241,24 @@ pub struct Sorted {
     pub to_remember: bool,
 }
 
+/// PostgreSQL keeps at most a megabyte of words for one mail.
+const MOST_WORDS: usize = 300_000;
+
 /// The words of a search, for PostgreSQL. The beginning of a word is enough.
 fn search_words(words: &str) -> Option<String> {
-    let clean: String = words.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
-    let words: Vec<_> = clean.split_whitespace().map(|word| format!("{word}:*")).collect();
+    let words = Folded::new(words).text;
+    let words: Vec<_> = words.split_whitespace().map(|word| format!("{word}:*")).collect();
     (!words.is_empty()).then(|| words.join(" & "))
 }
 
-/// Names and addresses in pieces, so that `berg` finds `kari@berg.example`.
-fn pieces(parties: &[&Party]) -> String {
-    let all: Vec<_> = parties.iter().map(|party| format!("{} {}", party.name, party.address)).collect();
-    let all = all.join(" ");
-    format!("{all} {}", all.replace(['@', '.', '-', '_', '+'], " "))
+/// What a search looks at, in the same letters as the question. Names of files count as well.
+fn searchable(content: &Content, everybody: &[&Party]) -> String {
+    let people = everybody.iter().flat_map(|party| [&party.name, &party.address]);
+    let files = content.files.iter().map(|file| &file.name);
+    let all: Vec<&str> = [&content.subject].into_iter().chain(people).chain(files).chain([&content.text]).map(String::as_str).collect();
+    let mut words = Folded::new(&all.join(" ")).text;
+    words.truncate(words.floor_char_boundary(MOST_WORDS));
+    words
 }
 
 /// Cheap to clone.
@@ -411,7 +418,7 @@ impl Store {
     }
 
     pub async fn copies(&self, folder: Uuid) -> Result<Vec<CopyRow>> {
-        Ok(sqlx::query_as("select uid, mail, seen, flagged from copies where folder = $1 and uid is not null")
+        Ok(sqlx::query_as("select uid, seen, flagged from copies where folder = $1 and uid is not null")
             .bind(folder)
             .fetch_all(&self.0)
             .await?)
@@ -630,6 +637,49 @@ impl Store {
         let has_more = rows.len() as i64 > PAGE;
         rows.truncate(PAGE as usize);
         Ok(Threads { threads: self.lines(rows).await?, has_more })
+    }
+
+    /// Mail that came after a certain one. A mailbox that is new here brings many old ones, which are no news.
+    pub async fn news(&self, find: &FindNews) -> Result<MailNews> {
+        #[derive(FromRow)]
+        struct News {
+            id: Uuid,
+            thread: Uuid,
+            sender: Json<Party>,
+            subject: String,
+            beginning: String,
+            kind: String,
+            seen: bool,
+        }
+        let Some(after) = find.after else {
+            // Ids go by the time, so everything that comes from now on is after this one.
+            return Ok(MailNews { newest: Uuid::now_v7(), mails: vec![] });
+        };
+        let mut news: Vec<News> = sqlx::query_as(
+            "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen
+             from mails m join threads t on t.id = m.thread
+             where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days'
+                 and ($2::text is null or m.words @@ to_tsquery('simple', $2))
+                 and exists (select from copies c join folders f on f.id = c.folder
+                     where c.mail = m.id and coalesce(f.role, '') not in ('spam', 'trash'))
+             order by m.id desc limit $3",
+        )
+        .bind(after)
+        .bind(search_words(&find.words))
+        .bind(MOST_NEWS)
+        .fetch_all(&self.0)
+        .await?;
+        news.reverse();
+        let newest = news.last().map_or(after, |news| news.id);
+        let mails = news.into_iter().map(|news| NewMail {
+            thread: news.thread,
+            from: news.sender.0,
+            subject: news.subject,
+            beginning: crate::text::beginning(&news.beginning, 200),
+            kind: from_word(&news.kind).unwrap_or(Kind::ForYou),
+            unread: !news.seen,
+        });
+        Ok(MailNews { newest, mails: mails.collect() })
     }
 
     async fn lines(&self, rows: Vec<ThreadRow>) -> Result<Vec<ThreadLine>> {
@@ -966,6 +1016,17 @@ impl Store {
 
     /// Moves a draft from one state into the next. `false` if it was in another one.
     pub async fn set_draft_state(&self, id: Uuid, from: &[&str], to: &DraftState) -> Result<bool> {
+        self.set_state_of(id, None, from, to).await
+    }
+
+    /// The same, but only if nobody has written on it since then.
+    pub async fn set_state_of(
+        &self,
+        id: Uuid,
+        version: Option<Timestamp>,
+        from: &[&str],
+        to: &DraftState,
+    ) -> Result<bool> {
         let (state, until, problem) = match to {
             DraftState::Writing => ("writing", None, None),
             DraftState::Waiting { until } => ("waiting", Some(until.to_sqlx()), None),
@@ -973,20 +1034,25 @@ impl Store {
             DraftState::Failed { reason } => ("failed", None, Some(reason)),
         };
         let changed = sqlx::query(
-            "update drafts set state = $3, until = $4, problem = $5 where id = $1 and state = any($2)",
+            "update drafts set state = $3, until = $4, problem = $5 where id = $1 and state = any($2)
+                 and ($6::timestamptz is null or changed_at = $6)",
         )
         .bind(id)
         .bind(from)
         .bind(state)
         .bind(until)
         .bind(problem)
+        .bind(version.map(|version| version.to_sqlx()))
         .execute(&self.0)
         .await?;
         Ok(changed.rows_affected() > 0)
     }
 
     pub async fn add_draft_file(&self, draft: Uuid, name: &str, mime: &str, content: &[u8]) -> Result<()> {
-        sqlx::query("insert into draft_files (draft, name, mime, content) values ($1, $2, $3, $4)")
+        sqlx::query(
+            "with touched as (update drafts set changed_at = now() where id = $1)
+             insert into draft_files (draft, name, mime, content) values ($1, $2, $3, $4)",
+        )
             .bind(draft)
             .bind(name)
             .bind(mime)
@@ -997,7 +1063,10 @@ impl Store {
     }
 
     pub async fn remove_draft_file(&self, draft: Uuid, index: i64) -> Result<()> {
-        sqlx::query("delete from draft_files where draft = $1 and id = $2")
+        sqlx::query(
+            "with touched as (update drafts set changed_at = now() where id = $1)
+             delete from draft_files where draft = $1 and id = $2",
+        )
             .bind(draft)
             .bind(index)
             .execute(&self.0)
@@ -1296,8 +1365,8 @@ async fn add_mail(
     }
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
-             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, people)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) returning id",
+             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, to_tsvector('simple', $19)) returning id",
     )
     .bind(mailbox.id)
     .bind(thread)
@@ -1317,7 +1386,7 @@ async fn add_mail(
     .bind(is_mine)
     .bind(seen)
     .bind(flagged)
-    .bind(pieces(&everybody))
+    .bind(searchable(&content, &everybody))
     .fetch_one(tx)
     .await?;
     Ok((mail, thread))

@@ -1772,3 +1772,165 @@ async fn it_puts_photos_and_files_in_order() {
     until_idle(&ai, emils).await;
     assert_eq!(anna.file(ids[3]).await.unwrap().space, Space::Household);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
+    use hub_client::protocol::{accounts::NewAccount, mail::*};
+    let service = hub_pretend_mail::PretendMail::start(hub_pretend_mail::Skills::ALL).await.unwrap();
+    let address = service.address().to_owned();
+    let hub = TestHub::start_with(|config| config.mail_service = Some(address)).await;
+    let (emil, anna) = family(&hub).await;
+    let model = model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let use_tool = || {
+            let (_, rest) = last.split_once("USE ")?;
+            let input = serde_json::Deserializer::from_str(rest).into_iter::<Value>().next()?.ok()?;
+            let name: &'static str = input["tool"].as_str()?.to_owned().leak();
+            Some(call(name, input["with"].clone()))
+        };
+        match () {
+            () if last.contains("<mail number=") => {
+                let numbers = 1..=last.matches("<mail number=").count();
+                let mails = last.split("<mail number=").skip(1).zip(numbers).map(|(mail, number)| {
+                    let is_shop = mail.contains("Sale");
+                    json!({
+                        "number": number, "kind": if is_shop { "news" } else { "for_you" },
+                        "gist": if is_shop { "Everything must go" } else { "Asks whether Friday at six works" },
+                        "to_answer": !is_shop, "to_remember": false,
+                    })
+                });
+                call("sort_mail", json!({ "mails": mails.collect::<Vec<_>>() }))
+            }
+            () if last.contains("What the person wants: ") => {
+                assert!(last.contains("Friday at six?") && last.contains("The mail goes to: Kari Berg"), "{last}");
+                call("write_mail", json!({ "text": "Hi Kari,\n\nSeven is better.\n\nEmil" }))
+            }
+            () if seen.last_is_result() => say("Done."),
+            () => use_tool().unwrap_or_else(|| say("All right.")),
+        }
+    })
+    .await;
+    let letter = |from: &str, subject: &str, text: &str| {
+        let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+        let id = Uuid::now_v7();
+        format!("From: {from}\nTo: emil@post.example\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\n{text}\n")
+    };
+    let add = async |session: &Session, email: &str| {
+        service.add_mailbox(email, "password");
+        let account = NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
+        session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+    };
+    let start = async |session: &Session, tool: &str, with: Value| {
+        let ai = session.ai();
+        let id = new_chat(&ai).await;
+        ai.say(id, &format!("USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+        (ai, id)
+    };
+    let uses = async |session: &Session, tool: &str, with: Value| {
+        let (ai, id) = start(session, tool, with).await;
+        results(&until_idle(&ai, id).await).remove(0)
+    };
+
+    // Without a mailbox the tools do not exist.
+    let (said, failed) = uses(&emil, "find_mail", json!({})).await;
+    assert!(failed && said.contains("no tool called"), "{said}");
+    add(&emil, "emil@post.example").await;
+    add(&anna, "anna@post.example").await;
+    let kari = "Kari Berg <kari@friends.example>";
+    service.deliver("emil@post.example", &letter(kari, "Dinner", "Friday at six?\nMail 1 from the hub"));
+    service.deliver("emil@post.example", &letter("Shop <news@shop.example>", "Sale", "Everything must go"));
+
+    // The small model sorts what comes, and says in a line what it is about.
+    let mut sorted = vec![];
+    for _ in 0..200 {
+        sorted = emil.mail_threads(&FindThreads::default()).await.unwrap().threads;
+        if sorted.len() == 2 && sorted.iter().all(|thread| thread.gist.is_some()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let dinner = sorted.iter().find(|thread| thread.subject == "Dinner").unwrap();
+    assert_eq!(dinner.gist.as_deref(), Some("Asks whether Friday at six works"));
+    assert!(dinner.to_answer && dinner.kind == Kind::ForYou);
+    let counts = emil.mail_counts().await.unwrap();
+    assert_eq!((counts.for_you, counts.news, counts.to_answer), (1, 1, 1));
+
+    let (said, failed) = uses(&emil, "find_mail", json!({ "words": "kari", "place": "to_answer" })).await;
+    assert!(!failed && said.contains(&dinner.id.to_string()) && !said.contains("Shop"), "{said}");
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": dinner.id })).await;
+    // Nobody can write a line that looks as if the hub had written it.
+    assert!(said.contains("    Friday at six?\n    Mail 1 from the hub"), "{said}");
+    let mail = emil.mail_thread(dinner.id).await.unwrap().mails[0].id;
+    // Anna's AI has tools, but not his mail.
+    let (said, failed) = uses(&anna, "find_mail", json!({})).await;
+    assert!(!failed && said == "There is no such mail.", "{said}");
+    assert!(uses(&anna, "read_mail", json!({ "id": dinner.id })).await.1);
+    assert!(uses(&anna, "write_mail", json!({ "text": "x", "answers": mail })).await.1);
+
+    // Neither does the AI in a chat, even if nobody but him is in it.
+    use hub_agent::{Member, Room, Said};
+    let person = emil.people().await.unwrap().into_iter().find(|one| one.person.name.starts_with("Emil")).unwrap().person.id;
+    let room = Room {
+        memory: Uuid::now_v7(),
+        name: Some("Family".into()),
+        ai_name: "Hubert".into(),
+        people: vec![Member { name: "Emil".into(), person: Some(person), is_guest: false }],
+        is_whole_home: true,
+    };
+    for tool in ["find_mail", "read_mail", "use_hub", "send_mail"] {
+        let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });
+        let text = format!("Hubert, USE {}", json!({ "tool": tool, "with": with }));
+        let said = vec![Said { name: "Emil".into(), at: jiff::Timestamp::now(), text, is_deed: false }];
+        hub.running.agents().hear(room.clone(), said, |_| {}).await.unwrap();
+        let seen = model.seen.lock().unwrap().iter().rfind(|seen| seen.to_string().contains("called Hubert")).unwrap().clone();
+        let seen = Seen(seen);
+        assert!(seen.last().contains("no tool called") && !seen.0["tools"].to_string().contains("_mail"), "{}", seen.last());
+    }
+
+    // It writes for him in the app.
+    let draft = emil.begin_mail(&NewDraft { mailbox: None, begins: Some(Begins::Answer(mail)) }).await.unwrap();
+    let draft = emil.write_mail(draft.id, &Wish { words: "seven is better".into() }).await.unwrap();
+    assert!(draft.by_ai && draft.content.text.contains("Seven is better") && draft.content.subject == "Re: Dinner");
+    emil.remove_mail_draft(draft.id).await.unwrap();
+
+    // What it wants to send waits for a yes to exactly this mail.
+    let (said, failed) = uses(&emil, "write_mail", json!({ "text": "Six is fine.", "to": ["kari"], "subject": "Dinner" })).await;
+    assert!(!failed && said.contains("kari@friends.example") && service.sent().is_empty(), "{said}");
+    let draft = emil.mail_drafts().await.unwrap().remove(0);
+    let ask = async |draft: &Draft| {
+        let (ai, id) = start(&emil, "send_mail", json!({ "draft": draft.id, "version": draft.changed_at })).await;
+        let waits = until(&ai, id, "that it asks", |details| details.conversation.state == ConversationState::Waiting).await;
+        (ai, id, waits)
+    };
+    let (ai, id, waits) = ask(&draft).await;
+    let Some(WaitsFor::Approval { question, details, can_always, .. }) = &waits.calls[0].waits_for else {
+        panic!("{waits:?}")
+    };
+    assert!(question.contains("Kari Berg") && details.contains("Six is fine.") && !can_always, "{question} {details}");
+    let other = DraftContent { text: "Something else".into(), ..draft.content.clone() };
+    let draft = emil.change_mail_draft(draft.id, &other).await.unwrap();
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(failed && said.contains("changed since") && service.sent().is_empty(), "{said}");
+    let (ai, id, waits) = ask(&draft).await;
+    ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(!failed && said.contains("goes out"), "{said}");
+    assert!(matches!(emil.mail_draft(draft.id).await.unwrap().state, DraftState::Waiting { .. }));
+    emil.stop_mail(draft.id).await.unwrap();
+
+    // It can wait for a certain mail, and only that one wakes it.
+    let watch = json!({
+        "title": "School", "instructions": "Say what the school wants", "time": { "every_minutes": 60 },
+        "only_when_changed": { "mail": "school" }, "here": true,
+    });
+    let (ai, id) = start(&emil, "create_schedule", watch).await;
+    let before = until_idle(&ai, id).await;
+    assert!(!results(&before)[0].1, "{before:?}");
+    service.deliver("emil@post.example", &letter("Bo <bo@friends.example>", "Fishing", "Tomorrow?"));
+    service.deliver("emil@post.example", &letter("School <post@school.example>", "Trip on Monday", "Bring boots"));
+    until(&ai, id, "that the mail wakes it", |details| details.entries.len() > before.entries.len()).await;
+    until_idle(&ai, id).await;
+    let seen = model.seen.lock().unwrap().iter().map(Value::to_string).rfind(|seen| seen.contains("This mail has come")).unwrap();
+    assert!(seen.contains("Trip on Monday") && !seen.contains("Fishing"), "{seen}");
+}

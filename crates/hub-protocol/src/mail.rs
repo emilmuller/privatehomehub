@@ -191,6 +191,35 @@ pub struct ThreadLine {
     pub to_remember: bool,
 }
 
+/// Asks for mail that came lately.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindNews {
+    /// Words that all have to be in it.
+    #[serde(default)]
+    pub words: String,
+    /// What was the newest the last time. Nothing is news to whoever asks for the first time.
+    #[serde(default)]
+    pub after: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MailNews {
+    /// To ask again with.
+    pub newest: Uuid,
+    /// The oldest first. Neither what the person sent nor spam.
+    pub mails: Vec<NewMail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewMail {
+    pub thread: Uuid,
+    pub from: Party,
+    pub subject: String,
+    pub beginning: String,
+    pub kind: Kind,
+    pub unread: bool,
+}
+
 /// Somebody with an email address.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Party {

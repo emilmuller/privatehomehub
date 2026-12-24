@@ -43,7 +43,7 @@ use hub_protocol::{
     Destination, NewUpload, UploadState,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     mail::{
-        ChangeThreads, Counts, FindThreads, FoundService, MAIL, MailFile, Mailbox, MailboxDetails, MailboxState,
+        ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailFile, MailNews, Mailbox, MailboxDetails, MailboxState,
         NewMailbox, Party, Thread, Threads,
     },
     papers::Paper,
@@ -225,7 +225,7 @@ impl Mail {
 
     /// Whether a person has a mailbox here.
     pub fn is_used_by(&self, user: Uuid) -> bool {
-        self.accounts_of(user).is_ok_and(|accounts| !accounts.is_empty())
+        is_used_by(self.accounts(), user)
     }
 
     // Mailboxes
@@ -418,6 +418,10 @@ impl Mail {
             return Ok(Threads { threads: vec![], has_more: false });
         }
         self.store(reader.user).await?.find(find).await
+    }
+
+    pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
+        self.store(reader.user).await?.news(find).await
     }
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
@@ -614,6 +618,11 @@ impl Mail {
         }
         Ok(())
     }
+}
+
+/// Whether somebody has mail among their accounts elsewhere.
+pub fn is_used_by(accounts: &Accounts, user: Uuid) -> bool {
+    accounts.of(user).is_ok_and(|accounts| accounts.iter().any(|account| servers_of(account).is_some()))
 }
 
 fn reader_of_papers(reader: Reader) -> hub_papers::Reader {
