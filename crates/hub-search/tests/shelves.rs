@@ -260,3 +260,28 @@ fn others_can_suggest_something() {
     let question = Question { kinds: &["photo"], ..question };
     assert!(search(&[&shelf], &question, &[]).unwrap().hits.is_empty());
 }
+
+#[test]
+fn an_album_does_not_hide_everything_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let photo = |n: u128, title: &str, text: &str| Thing { within: "Road trip".into(), ..thing(n, title, text) };
+    let mut things: Vec<Thing> = (10..60).map(|n| photo(n, &format!("IMG_{n}.jpg"), "a car on a road")).collect();
+    things.push(thing(1, "Road trip", "50 photos"));
+    things.push(thing(2, "Packing list", "What to bring on the road trip in July"));
+    things.push(photo(3, "The map of the trip.jpg", "a map with our road trip"));
+    shelf.change(&things, &[]).unwrap();
+    let find = |skip, most| {
+        search(&[&shelf], &Question { text: "road trip", most, skip, ..Question::default() }, &[]).unwrap()
+    };
+    let hits = find(0, 10);
+    assert_eq!(hits.total, 53);
+    let found = titles(&hits.hits);
+    assert_eq!(found[0], "Road trip");
+    assert!(found[..6].contains(&"Packing list") && found[..6].contains(&"The map of the trip.jpg"), "{found:?}");
+    // All of them are still there, each once.
+    let mut all: Vec<String> = (0..6).flat_map(|page| find(page * 10, 10).hits).map(|hit| hit.title).collect();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 53);
+}

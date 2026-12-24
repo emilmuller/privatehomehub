@@ -1,14 +1,14 @@
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
+    App, AssetSource, Global, Hsla, IntoElement, Pixels, Refineable, RenderImage, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, div, img, prelude::*, px, svg,
 };
 use hub_icons::Layer;
 
 use crate::{ActiveStyle, Style};
 
-/// Icons by meaning. `hub-icons` draws them, and says which are things in full color and which are actions.
+/// Icons by meaning. `hub-icons` draws them, all in lines and those of things also painted in color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Add,
@@ -259,7 +259,7 @@ impl Icon {
     /// Icons are drawn for exactly this size. Those next to words are 16, and 12, 20, 24, 32 and 40 are there for other
     /// places. With only these, all icons in the app belong together.
     pub fn size(self, size: Pixels) -> SizedIcon {
-        SizedIcon { icon: self, size, plain: false, style: StyleRefinement::default() }
+        SizedIcon { icon: self, size, look: Wish::Fitting, style: StyleRefinement::default() }
     }
 }
 
@@ -271,20 +271,38 @@ impl IntoElement for Icon {
     }
 }
 
-/// Things show their own colors, and actions take the color of the text with a detail in the accent color. On a ground
-/// that has a color itself, both are drawn in the color of the text alone.
+/// From this size on, an icon stands for itself. Smaller ones are next to words.
+const LARGE: Pixels = px(28.);
+
+/// Next to words, and wherever it is given a color, an icon is lines in the color of the text with a detail in the accent
+/// color. A large one of a thing, which stands for a part of the app, is painted in its own colors. That is how Windows
+/// does it, and it keeps a page calm: color is only where somebody goes, or where it says something.
 #[derive(IntoElement)]
 pub struct SizedIcon {
     icon: Icon,
     size: Pixels,
-    plain: bool,
+    look: Wish,
     style: StyleRefinement,
+}
+
+/// What a place wants an icon to look like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wish {
+    Fitting,
+    Painted,
+    Plain,
 }
 
 impl SizedIcon {
     /// Only in the color of the text, wherever it is. For icons on a photo, where nothing tells them what is behind them.
     pub fn plain(mut self) -> Self {
-        self.plain = true;
+        self.look = Wish::Plain;
+        self
+    }
+
+    /// In its own colors, also where it is small. For the sign of a window or a place, and for a heart that was given.
+    pub fn painted(mut self) -> Self {
+        self.look = Wish::Painted;
         self
     }
 }
@@ -295,58 +313,57 @@ impl Styled for SizedIcon {
     }
 }
 
-/// How an icon is colored.
+/// How the lines of an icon are colored.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Look {
-    /// In the colors of the thing.
-    Own,
-    /// Lines in the color of the text, details in this one.
+enum Lines {
+    /// In the color of the text, with details in this one.
     Two(Hsla),
     One,
 }
 
-impl Look {
+impl Lines {
     /// `ink` is the color of the text there, which tells what kind of place it is.
-    fn of(is_thing: bool, ink: Hsla, style: &Style) -> Self {
+    fn of(ink: Hsla, style: &Style) -> Self {
         let c = &style.colors;
         // Text on the ground of the window is dark by day and light by night. Any other is on something with a color.
         let is_on_ground = if style.dark { ink.l > 0.4 } else { ink.l < 0.8 };
         let is_enabled = ink != c.text_disabled && ink.a > 0.3;
         let is_quiet = ink.s < 0.3 || ink == c.accent_text;
-        match is_thing {
-            _ if !is_on_ground || !is_enabled => Self::One,
-            true => Self::Own,
-            false if is_quiet => Self::Two(c.accent_text),
-            false => Self::One,
-        }
+        if is_on_ground && is_enabled && is_quiet { Self::Two(c.accent_text) } else { Self::One }
     }
 }
 
 impl RenderOnce for SizedIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { icon, size, plain, mut style } = self;
-        let ink = style.text.color.take().unwrap_or_else(|| window.text_style().color);
+        let Self { icon, size, look, mut style } = self;
+        let given = style.text.color.take();
         let scale = window.scale_factor();
         let pixels = (f32::from(size) * scale).round() as u32;
-        let (name, is_thing) = (icon.name(), hub_icons::is_thing(icon.name()));
-        let look = if plain { Look::One } else { Look::of(is_thing, ink, &cx.style()) };
+        let name = icon.name();
+        let is_painted = hub_icons::is_thing(name)
+            && match look {
+                Wish::Fitting => given.is_none() && size >= LARGE,
+                Wish::Painted => true,
+                Wish::Plain => false,
+            };
         // Exactly as many pixels as it was drawn for, even where the size would end between two.
         let exact = px(pixels as f32 / scale);
-        let part = |layer, color| {
-            svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color).into_any_element()
-        };
-        let parts: Vec<AnyElement> = match look {
-            _ if pixels == 0 => Vec::new(),
-            Look::Own => painted(name, pixels, || hub_icons::svg(name, pixels, Layer::Colors), cx)
-                .map(|image| img(image).size(exact).into_any_element())
-                .into_iter()
-                .collect(),
-            Look::Two(accent) => vec![part(Layer::Ink, ink), part(Layer::Accent, accent)],
-            Look::One => vec![part(Layer::Shape, ink)],
-        };
         let mut place = div().flex_none().relative();
         place.style().refine(&style);
-        place.size(size).children(parts)
+        let place = place.size(size);
+        if pixels == 0 {
+            return place;
+        }
+        if is_painted {
+            let image = painted(name, pixels, || hub_icons::svg(name, pixels, Layer::Colors), cx);
+            return place.children(image.map(|image| img(image).size(exact)));
+        }
+        let ink = given.unwrap_or_else(|| window.text_style().color);
+        let lines = |layer, color| svg().path(path(name, pixels, layer)).absolute().inset_0().size(exact).text_color(color);
+        match if look == Wish::Plain { Lines::One } else { Lines::of(ink, &cx.style()) } {
+            Lines::Two(accent) => place.child(lines(Layer::Ink, ink)).child(lines(Layer::Accent, accent)),
+            Lines::One => place.child(lines(Layer::Shape, ink)),
+        }
     }
 }
 
@@ -454,17 +471,14 @@ mod tests {
             let style = Style::new(Platform::Windows, dark, Accent::from_one(rgb(0x0067c0).into()), &[]);
             let c = &style.colors;
             for ink in [c.text, c.text_secondary, c.text_tertiary, c.accent_text] {
-                assert_eq!(Look::of(true, ink, &style), Look::Own, "{ink:?}, dark: {dark}");
-                assert_eq!(Look::of(false, ink, &style), Look::Two(c.accent_text), "{ink:?}, dark: {dark}");
+                assert_eq!(Lines::of(ink, &style), Lines::Two(c.accent_text), "{ink:?}, dark: {dark}");
             }
-            for ink in [c.on_accent, c.text_disabled] {
-                assert_eq!(Look::of(true, ink, &style), Look::One, "{ink:?}, dark: {dark}");
+            for ink in [c.on_accent, c.text_disabled, c.critical, c.waiting_text] {
+                assert_eq!(Lines::of(ink, &style), Lines::One, "{ink:?}, dark: {dark}");
             }
         }
-        assert_eq!(
-            Look::of(true, white(), &Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), &[])),
-            Look::One
-        );
+        let day = Style::new(Platform::Windows, false, Accent::from_one(rgb(0x0067c0).into()), &[]);
+        assert_eq!(Lines::of(white(), &day), Lines::One);
     }
 
     #[test]

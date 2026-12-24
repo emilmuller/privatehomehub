@@ -141,7 +141,7 @@ impl<'a> Board<'a> {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(weather_icon(sky.sky, sky.night).size(px(22.)))
+                .child(weather_icon(sky.sky, sky.night).size(px(22.)).painted())
                 .child(div().text_caption(&style).child(region().temperature(sky.temperature)));
             Some(cell(*hour, words.into_any_element()))
         });
