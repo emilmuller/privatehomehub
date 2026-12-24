@@ -86,6 +86,7 @@ pub fn is_waiting() -> bool {
 pub fn take_over(asked: &[String]) -> bool {
     let Some(programs) = programs() else { return false };
     let Some(state) = programs.state() else { return false };
+    hub_keeper::no_messages_from_windows();
     let started = programs.begin(None).and_then(|_| start(&[&[ON_TRIAL.to_owned()], asked].concat()));
     let works = started.map_err(|error| error.to_string()).and_then(|mut new| programs.watch(&mut new, PATIENCE));
     let Err(reason) = works else { return true };

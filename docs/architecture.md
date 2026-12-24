@@ -417,7 +417,7 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server start-by-itself on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server autostart on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
 `homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
 
@@ -902,7 +902,7 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 ## Backups
 
-`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server bring-back`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
+`hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
 - A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.
