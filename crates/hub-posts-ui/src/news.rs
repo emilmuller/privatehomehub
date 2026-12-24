@@ -29,11 +29,6 @@ impl News {
         keep(cx, Self::new)
     }
 
-    /// What there is to read, the newest first.
-    pub fn newest(&self) -> impl Iterator<Item = &Post> {
-        self.posts.ready().into_iter().flat_map(|posts| &posts.posts)
-    }
-
     fn new(cx: &mut Context<Self>) -> Self {
         let fetch = |session: hub_client::Session| async move { session.posts(NEWEST).await };
         Loaded::follow(cx, &[CHANGED], |this: &mut Self| &mut this.posts, fetch);

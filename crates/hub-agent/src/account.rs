@@ -82,8 +82,6 @@ pub struct Account {
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
-    /// Held while something finds its topic, so that the next thing somebody says can follow it there.
-    pub placing: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -122,7 +120,6 @@ impl Account {
             asked: Mutex::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
-            placing: tokio::sync::Mutex::default(),
         });
         lock(&account.background).extend([
             tokio::spawn(timer::run(account.clone(), news)),

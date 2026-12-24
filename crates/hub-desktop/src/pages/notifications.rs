@@ -1,5 +1,5 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb};
+use gpui_kit::{App, Context, FontWeight, Window, div, linear_color_stop, linear_gradient, px, rgb};
 use hub_app::{About, Line, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
 use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, logo, on_off, page, row};
 

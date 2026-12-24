@@ -62,7 +62,7 @@ pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, follow, online, runtime};
+pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
@@ -71,7 +71,7 @@ pub use section::{
 };
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
-pub use undo::{can_undo, gone, is_anything_done, undo};
+pub use undo::{can_undo, did_not_work, gone, is_anything_done, undo};
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,

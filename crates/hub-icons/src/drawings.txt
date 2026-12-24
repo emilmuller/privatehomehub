@@ -1684,6 +1684,15 @@ more-vertical: ellipsis-vertical
   !ink circle 12,5 1.7
   !ink circle 12,12 1.7
   !ink circle 12,19 1.7
+apps: all-apps app-launcher
+  *ink rect 3.5,3.5 10,10 1.8
+  ink rect 14,3.5 20.5,10 1.8
+  ink rect 3.5,14 10,20.5 1.8
+  accent rect 14,14 20.5,20.5 1.8
+  blue rect 2.5,2.5 11,11 2.6
+  sky rect 13,2.5 21.5,11 2.6
+  sky rect 2.5,13 11,21.5 2.6
+  deep rect 13,13 21.5,21.5 2.6
 menu:
   ink line 4,6 20,6
   accent line 4,12 20,12
@@ -1784,7 +1793,7 @@ fullscreen-exit: minimize-2
   accent line 14,10 20,4
   ink line 4,14 10,14~0.4 10,20
   ink line 10,14 4,20
-large-icons: grid grid-2x2 apps
+large-icons: grid grid-2x2
   *accent rect 4,4 10,10 1.5
   ink rect 14,4 20,10 1.5
   ink rect 4,14 10,20 1.5

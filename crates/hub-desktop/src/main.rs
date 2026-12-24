@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apps;
 mod code;
 mod commands;
 mod desk;
 mod desktop;
+mod dock;
 mod drives;
 mod home;
 mod hub_details;
@@ -13,6 +15,7 @@ mod lock;
 mod look;
 mod menus;
 mod pages;
+mod passkeys;
 mod remember;
 mod search;
 mod sections;

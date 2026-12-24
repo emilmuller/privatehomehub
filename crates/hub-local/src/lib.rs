@@ -30,9 +30,12 @@ use std::{
 use futures::{StreamExt, future::Either, poll};
 use hub_client::{
     Ai, Error,
-    protocol::ai::{
-        AiEvent, Computer, ComputerCall, ComputerResult, ConversationChange, Freedom,
-        computer::{self, ComputerNews, FileChange},
+    protocol::{
+        ai::{
+            AiEvent, Computer, ComputerCall, ComputerResult, Freedom,
+            computer::{self, ComputerNews, FileChange},
+        },
+        projects::ProjectChange,
     },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -184,21 +187,21 @@ impl Hands {
         }
     }
 
-    /// Whoever signs in again is somebody new to the hub, on a computer that it knows. The conversations about the folders
-    /// here come along.
+    /// Whoever signs in again is somebody new to the hub, on a computer that it knows. The projects with a folder here come
+    /// along.
     async fn come_back(&self) -> Result<(), Error> {
         let mine: Vec<_> =
             self.tools.folders.mine().iter().map(|chosen| this_computer(self.device_id, chosen)).collect();
         if mine.is_empty() {
             return Ok(());
         }
-        for conversation in self.ai.conversations().await? {
-            let Some(was) = &conversation.computer else { continue };
+        for project in self.ai.projects().await? {
+            let Some(was) = &project.computer else { continue };
             let is_here = mine.iter().any(|here| here.name == was.name && here.folder == was.folder);
             if is_here && was.device_id != self.device_id {
                 let now = Computer { device_id: self.device_id, ..was.clone() };
-                let change = ConversationChange { computer: Some(now), ..Default::default() };
-                self.ai.change(conversation.id, &change).await?;
+                let change = ProjectChange { computer: Some(now), ..Default::default() };
+                self.ai.change_project(project.id, &change).await?;
             }
         }
         Ok(())
@@ -214,7 +217,7 @@ impl Hands {
                     if !is_back {
                         match self.come_back().await {
                             Ok(()) => is_back = true,
-                            Err(error) => tracing::warn!("Conversations about this computer stay behind: {error}"),
+                            Err(error) => tracing::warn!("Projects on this computer stay behind: {error}"),
                         }
                     }
                     let known = lock(&self.running).keys().copied().collect();

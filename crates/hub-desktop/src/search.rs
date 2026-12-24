@@ -10,19 +10,13 @@ use gpui_kit::{
     WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
 };
 use hub_app::{Account, Hit, bring_back, gather, go_to_and, open_window_set, show_twice, window_sets};
-use hub_screens_ui::Screens;
 use hub_ui::{
     ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet,
     motion::{PAGE, settle},
     remove_system_shadow, see_through,
 };
 
-use crate::{
-    commands::keys,
-    desk,
-    sections::{places, sections},
-    window_menu,
-};
+use crate::{commands::keys, desk, dock, sections::sections, window_menu};
 
 actions!(finder, [Up, Down, Take, Leave]);
 
@@ -311,19 +305,22 @@ fn known(cx: &mut App) -> Vec<Hit> {
         note,
         open,
     };
-    let mine = || sections().filter(|section| section.is_for_me(cx));
     let mut known = Vec::new();
     known.push(hit(Icon::Home, "Home".into(), keys("Ctrl+1").into(), Rc::new(|_, cx| desk::show_home(cx))));
-    let mut places = places(cx);
-    // What is part of another one, or not on Home, can be gone to as well, but has no number.
-    let numbered = places.len();
-    places.extend(mine().filter(|section| section.within.is_some() || section.unlisted));
-    for (index, section) in places.into_iter().enumerate() {
-        let number = index + 2;
-        let note = if index < numbered && number <= 9 { keys(&format!("Ctrl+{number}")) } else { String::new() };
-        let id = section.id;
-        known.push(hit(section.icon, section.name.into(), note.into(), Rc::new(move |_, cx| hub_app::go_to(id, cx))));
+    // What is pinned comes first and has a number. The others say what they are for.
+    let pinned = dock::pinned(cx);
+    let has_keys = |index: usize| index < pinned.len().min(8);
+    let others = dock::all(cx).into_iter().filter(|entry| pinned.iter().all(|other| other.key != entry.key));
+    for (index, entry) in pinned.iter().cloned().chain(others).enumerate() {
+        let note = if has_keys(index) { keys(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
+        let key = entry.key;
+        known.push(hit(entry.icon, entry.name, note, Rc::new(move |_, cx| desk::open(&key, cx))));
     }
+    for section in sections().filter(|section| section.unlisted && section.is_for_me(cx)) {
+        let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
+        known.push(hit(section.icon, section.name.into(), "".into(), Rc::new(go)));
+    }
+    let mine = || sections().filter(|section| section.is_for_me(cx));
     for section in mine() {
         if let Some(create) = section.create {
             let id = section.id;
@@ -334,12 +331,6 @@ fn known(cx: &mut App) -> Vec<Hit> {
         }
     }
     let settings: Vec<_> = mine().filter(|section| section.setting).copied().collect();
-    let screens = Screens::all(cx).read(cx).list().to_vec();
-    for screen in screens {
-        let id = screen.id;
-        let icon = hub_screens_ui::icon(&screen.icon);
-        known.push(hit(icon, screen.name.into(), "".into(), Rc::new(move |_, cx| hub_app::go_to_screen(id, cx))));
-    }
     for section in settings {
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(section.id, cx);
         known.push(hit(section.icon, section.name.into(), "Settings".into(), Rc::new(go)));

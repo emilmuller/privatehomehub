@@ -62,6 +62,12 @@ where
     say(words.into(), true, cx);
 }
 
+/// Says that something did not work, for what has no place of its own to say it. `what` is a sentence.
+pub fn did_not_work(what: &str, error: &Error, cx: &mut App) {
+    let why = failure(error, cx);
+    say(format!("{what} {why}").into(), false, cx);
+}
+
 /// Takes back what somebody did last.
 pub fn undo(cx: &mut App) {
     let done = cx.default_global::<Done>();
@@ -71,10 +77,7 @@ pub fn undo(cx: &mut App) {
     cx.refresh_windows();
     cx.spawn(async move |cx| {
         if let Err(error) = answer.await {
-            cx.update(|cx| {
-                let why = failure(&error, cx);
-                say(format!("Couldn't undo. {why}").into(), false, cx);
-            });
+            cx.update(|cx| did_not_work("Couldn't undo.", &error, cx));
         }
     })
     .detach();

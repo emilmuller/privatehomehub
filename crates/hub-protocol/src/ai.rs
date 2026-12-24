@@ -425,7 +425,10 @@ pub struct Conversation {
     pub problem: Option<String>,
     /// Set when it does not use the default model.
     pub model: Option<String>,
-    /// The computer whose files this conversation may work on.
+    /// The [project](crate::projects::Project) it belongs to.
+    #[serde(default)]
+    pub project: Option<Uuid>,
+    /// The folder of its project, if that has one for this person. The AI works there.
     pub computer: Option<Computer>,
     pub archived: bool,
     pub created_at: Timestamp,
@@ -470,12 +473,12 @@ pub enum Freedom {
     Everything,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NewConversation {
     pub title: Option<String>,
     pub model: Option<String>,
-    pub computer: Option<Computer>,
+    pub project: Option<Uuid>,
 }
 
 /// Fields that are missing stay as they are.
@@ -487,9 +490,9 @@ pub struct ConversationChange {
     /// An empty name goes back to the default model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// An empty folder ends the work on a computer.
+    /// Nil takes it out of its project.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub computer: Option<Computer>,
+    pub project: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
 }
@@ -523,12 +526,11 @@ pub struct Queued {
     pub content: Vec<Content>,
 }
 
-/// Where something went that was said without naming a conversation.
+/// A new conversation, and its first message on its way to the AI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Placed {
+pub struct Begun {
     pub conversation: Conversation,
-    /// Nothing when it was the answer to a question there.
-    pub queued: Option<Queued>,
+    pub queued: Queued,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,6 +558,14 @@ pub struct NewMessage {
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
+}
+
+/// A conversation that begins with a message, so that there is never one with nothing in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FirstWords {
+    #[serde(default)]
+    pub conversation: NewConversation,
+    pub message: NewMessage,
 }
 
 /// One step of a conversation. Entries never change.
@@ -1012,6 +1022,9 @@ pub enum AiEvent {
     SchedulesChanged,
     IdeasChanged,
     SkillsChanged,
+    /// What this person has of a project is different, such as its folder. What everybody has of it is a topic of
+    /// [`Changed`](crate::Changed).
+    ProjectsChanged,
     /// Only sent to the computer that should do it.
     ComputerCall {
         call: ComputerCall,

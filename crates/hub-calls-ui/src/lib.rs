@@ -21,7 +21,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
-use hub_app::{Account, HubIs, Loaded, Online, StaysOn, Watched, follow, others_watch, stay_on};
+use hub_app::{Account, HubIs, Loaded, Online, StaysOn, Watched, follow, others_watch, run_with, stay_on};
 use hub_call_in::{Phone, others};
 use hub_calls::{CallView, Caller, Devices, Ending, Look, Setup, Stage};
 use hub_client::{
@@ -104,15 +104,15 @@ impl Calls {
         let look = chosen::look(cx);
         phone.caller.use_look(look.clone());
         let mut news = follow(cx, news(&phone.caller, ended));
-        cx.spawn(async move |this, cx| {
+        let hears = cx.spawn(async move |this, cx| {
             while let Some(news) = news.recv().await {
                 let heard = this.update(cx, |this, cx| this.hear(news, cx));
                 if heard.is_err() {
                     return;
                 }
             }
-        })
-        .detach();
+        });
+        run_with(hears, cx);
         Loaded::follow(
             cx,
             &[CALLS],

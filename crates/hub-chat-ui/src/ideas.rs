@@ -12,7 +12,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, row};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::{jobs::ShowTopic, page::Assistant};
+use crate::{assistant::Assistant, jobs::ShowChat};
 
 /// Older ones only show on request.
 const AT_FIRST: usize = 4;
@@ -30,7 +30,7 @@ pub struct Noticed {
     is_looking: bool,
 }
 
-impl EventEmitter<ShowTopic> for Noticed {}
+impl EventEmitter<ShowChat> for Noticed {}
 
 impl Noticed {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -205,7 +205,6 @@ impl Noticed {
         );
         let line = div()
             .id(("idea", number))
-            .cursor_pointer()
             .hover(|this| this.bg(c.subtle_hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.opened = if this.opened == Some(id) { None } else { Some(id) };
@@ -231,7 +230,7 @@ impl Noticed {
         if !idea.is_shared {
             let conversation = idea.conversation;
             let open = Button::new(("open", number), "Open chat");
-            buttons.push(open.on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowTopic(conversation)))));
+            buttons.push(open.on_click(cx.listener(move |_, _, _, cx| cx.emit(ShowChat(conversation)))));
         }
         let text = if text.is_empty() && idea.is_shared { "Nothing had to be done.".into() } else { text };
         let details = div()
