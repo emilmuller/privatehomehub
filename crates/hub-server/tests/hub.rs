@@ -129,13 +129,70 @@ async fn staying_signed_in_and_recovering() {
     assert!(maintenance.recover("nobody").await.is_err());
     let link = maintenance.recover("Emil").await.unwrap();
     maintenance.close().await.unwrap();
+    session.choose_code("4711").await.unwrap();
     let found = FoundHub::from_link(&link).await.unwrap();
     assert_eq!(found.inspect(&link).await.unwrap().username.as_deref(), Some("emil"));
     let recovered = found.sign_up(&link, form("", "", "a new password")).await.unwrap();
     assert_eq!(recovered.me().await.unwrap().person.name, "Emil Müller");
     assert!(session.me().await.unwrap_err().is_signed_out());
     assert!(matches!(found.sign_in("emil", "correct horse").await, Err(Error::WrongPassword)));
+    assert!(matches!(found.sign_in_with_code(&session.save(), "4711").await, Err(Error::NoCode)));
     found.sign_in("emil", "a new password").await.unwrap();
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_code_gets_in_on_a_shared_device() {
+    let hub = TestHub::start().await;
+    let session = owner(&hub).await;
+    let found = FoundHub::find(&hub.running.address.to_string()).await.unwrap();
+    // Leaving only locks where something leads back.
+    assert!(matches!(session.lock().await, Err(Error::Refused(problem)) if problem.code == ProblemCode::NotFound));
+
+    session.choose_code("4711").await.unwrap();
+    let stored = serde_json::to_string(&session.save()).unwrap();
+    assert!(stored.len() < 2_560, "Windows cannot store {} bytes", stored.len());
+    session.lock().await.unwrap();
+    assert!(session.me().await.unwrap_err().is_signed_out());
+
+    let locked = session.save().locked();
+    assert!(locked.has_code() && !locked.is_open());
+    let again = found.sign_in_with_code(&locked, "4711").await.unwrap();
+    assert_eq!(again.me().await.unwrap().username, "emil");
+    assert_eq!(again.account_key().as_bytes(), session.account_key().as_bytes());
+    assert_eq!(again.devices().await.unwrap().len(), 1);
+
+    // It is of no use on another device, not even next to the key of that one.
+    let other = found.sign_in("emil", "correct horse").await.unwrap();
+    let mut elsewhere = serde_json::to_value(other.save().locked()).unwrap();
+    elsewhere["code"] = serde_json::to_value(&locked).unwrap()["code"].clone();
+    let elsewhere = serde_json::from_value::<SavedSession>(elsewhere).unwrap();
+    assert!(matches!(found.sign_in_with_code(&elsewhere, "4711").await, Err(Error::NoCode)));
+
+    // Five wrong ones, and not even the right one gets in any more, until the password does.
+    let locked = again.save().locked();
+    for left in (0..5).rev() {
+        let wrong = found.sign_in_with_code(&locked, "0000").await;
+        assert!(matches!(wrong, Err(Error::WrongCode { left: now }) if now == left), "{left}: {:?}", wrong.err());
+    }
+    assert!(matches!(found.sign_in_with_code(&locked, "4711").await, Err(Error::NoCode)));
+    let back = found.sign_in_again(&locked, "correct horse").await.unwrap().save().locked();
+    let back = found.sign_in_with_code(&back, "4711").await.unwrap();
+
+    // Another code takes its place, and what the one before had sealed is worth nothing.
+    back.choose_code("1234").await.unwrap();
+    assert!(matches!(found.sign_in_with_code(&locked, "1234").await, Err(Error::NoCode)));
+    let back = found.sign_in_with_code(&back.save().locked(), "1234").await.unwrap();
+
+    // Signed out from somewhere else, as somebody does with a computer that is gone.
+    let (gone, here) = (back.save().locked(), back.me().await.unwrap().device_id);
+    other.sign_out_device(here).await.unwrap();
+    assert!(matches!(found.sign_in_with_code(&gone, "1234").await, Err(Error::NoCode)));
+
+    // Nobody has to keep it.
+    other.choose_code("9876").await.unwrap();
+    other.forget_code().await.unwrap();
+    assert!(!other.save().has_code());
     hub.running.stop().await.unwrap();
 }
 

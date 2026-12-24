@@ -15,10 +15,14 @@ pub fn explain(error: &Error) -> SharedString {
              them for a new link."
         }
         Error::WrongPassword => "That username and password don't match. Try again.",
+        Error::WrongCode { left: 0 } | Error::NoCode => "Only your password gets you in now. After that, the code works again.",
+        Error::WrongCode { left: 1 } => "That is not your code. You have one more try.",
+        Error::WrongCode { left } => return format!("That is not your code. You have {left} more tries.").into(),
         Error::Disk(_) => "A file on this device could not be read or saved. Check that there is room for it.",
         Error::Protocol => "The hub and this app don't understand each other. Update both and try again.",
         Error::Refused(problem) => match problem.code {
             ProblemCode::WrongPassword => "That username and password don't match. Try again.",
+            ProblemCode::NoCode => "Only your password gets you in now.",
             ProblemCode::SlowDown => "Too many tries. Wait a minute, then try again.",
             ProblemCode::LinkNotValid => {
                 "This link doesn't work any more. Links can be used once and only for a while. Ask for a new one."
