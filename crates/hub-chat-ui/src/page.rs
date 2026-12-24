@@ -386,7 +386,7 @@ impl Assistant {
     }
 
     pub(crate) fn show_jobs(&mut self, cx: &mut Context<Self>) {
-        self.jobs(cx);
+        self.jobs(cx).update(cx, |jobs, cx| jobs.come_back(cx));
         self.shows_jobs = true;
         cx.notify();
     }
