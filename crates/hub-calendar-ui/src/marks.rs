@@ -49,7 +49,6 @@ pub fn marks(page: &CalendarPage, day: Date, size: f32, room: f32, cx: &mut Cont
             .items_center()
             .gap(px(4.))
             .rounded(px(4.))
-            .cursor_pointer()
             .hover(|this| this.opacity(0.75))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();

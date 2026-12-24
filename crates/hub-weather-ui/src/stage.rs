@@ -5,8 +5,9 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window, canvas, div, px,
+    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window, canvas, div,
+    px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo};
@@ -25,6 +26,8 @@ const YR: &str = "https://www.yr.no";
 /// The line that says who made the forecast.
 const THANKS: f32 = 26.;
 const INSIDE: f32 = 8.;
+/// With less than this from side to side, only what has to be said about where the forecast is from has room.
+const ROOM_FOR_UNITS: f32 = 500.;
 /// The glass with everything in it.
 const GLASS: f32 = INSIDE + week::HEIGHT + 6. + strip::HEIGHT + THANKS;
 /// A window lower than this has no room for the facts, and one even lower none for the days either.
@@ -78,6 +81,11 @@ impl Stage {
             focus: cx.focus_handle(),
             _clock: every_minute(cx),
         }
+    }
+
+    /// Lets the keys go through the forecast, whichever button was pressed last.
+    fn take_keys(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
     }
 
     pub fn sky(&self) -> Entity<LivingSky> {
@@ -156,7 +164,7 @@ impl Stage {
         cx.notify();
     }
 
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         if keys.modifiers.alt || keys.modifiers.platform || self.track.steps.is_empty() {
             return;
@@ -170,7 +178,8 @@ impl Stage {
             "right" => self.step(1, cx),
             "home" => self.go(None, cx),
             "escape" if !self.time.is_now() => self.go(None, cx),
-            "space" => self.play(cx),
+            // On a button, it presses the button.
+            "space" if self.focus.is_focused(window) => self.play(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -204,7 +213,7 @@ impl Stage {
     }
 
     fn take(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
+        self.take_keys(window, cx);
         if self.track.steps.is_empty() {
             return;
         }
@@ -284,10 +293,12 @@ impl Stage {
             .flex()
             .flex_none()
             .gap(px(8.))
-            .children(
-                (!self.time.is_now())
-                    .then(|| Button::new("to-now", "Now").on_click(cx.listener(|this, _, _, cx| this.go(None, cx)))),
-            )
+            .children((!self.time.is_now()).then(|| {
+                Button::new("to-now", "Now").on_click(cx.listener(|this, _, window, cx| {
+                    this.take_keys(window, cx);
+                    this.go(None, cx);
+                }))
+            }))
             .child(
                 Button::new("time-lapse", if self.time.is_playing { "Pause" } else { "Play" })
                     .icon(if self.time.is_playing { Icon::Named("pause") } else { Icon::Play })
@@ -311,8 +322,11 @@ impl Stage {
         let day = |at: f64| zone.to_datetime(timestamp(at)).date();
         let inside = width - ASIDE_GLASS.as_f32() * 2.;
         let this = cx.entity().downgrade();
-        let pick = move |day: Date, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| this.go_to_day(day, cx));
+        let pick = move |day: Date, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.take_keys(window, cx);
+                this.go_to_day(day, cx);
+            });
         };
         let days = has_days.then(|| {
             let shown = (day(now), day(self.time.aim(now)));
@@ -335,7 +349,12 @@ impl Stage {
             .h(px(THANKS))
             .px(px(14.))
             .text_caption(&style)
-            .child(div().flex_1().min_w_0().truncate().child("Precipitation in mm, wind in m/s"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children((width >= ROOM_FOR_UNITS).then_some("Precipitation in mm, wind in m/s")),
+            )
             .child("Forecast from")
             .child(Link::new("yr", "Yr", |_, _, cx| cx.open_url(YR)))
             .child(format!("by MET Norway and NRK, updated {}", words::clock(forecast.made_at, zone)));
@@ -363,6 +382,12 @@ impl Stage {
 
 fn glass_height(has_days: bool) -> f32 {
     if has_days { GLASS } else { strip::HEIGHT + THANKS }
+}
+
+impl Focusable for Stage {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl Render for Stage {
@@ -429,7 +454,7 @@ impl Render for Stage {
             .size_full()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
+            .on_key_down(cx.listener(|this, event, window, cx| this.key(event, window, cx)))
             .on_scroll(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.take(event, window, cx)))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {

@@ -20,6 +20,7 @@ clap.workspace = true
 dirs.workspace = true
 futures.workspace = true
 hub-client.workspace = true
+hub-dates.workspace = true
 hub-pretend-mail.workspace = true
 hub-server.workspace = true
 image.workspace = true

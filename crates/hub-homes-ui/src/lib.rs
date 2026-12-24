@@ -1,6 +1,6 @@
-//! The screen for the homes of friends that are connected with this one.
+//! The homes of friends that are connected with this one. They are a part of the window with the people.
 //!
-//! [`page`] shows them as a [`village`] and lists what each may see, with [`one`] for each of them. [`invite`] makes an
+//! [`page`] shows all of them as a [`village`], or what there is to know about [`one`] of them. [`invite`] makes an
 //! invitation, and [`accept`] uses one that somebody sent. [`tell`] notices when a home comes or goes.
 
 mod accept;
@@ -17,7 +17,10 @@ use hub_ui::Icon;
 
 const TOPICS: &[&str] = &[HOMES];
 
+pub use look::sign;
+pub use page::{HomesPage, Wish};
+
 pub const OTHER_HOMES: Section =
-    Section::new("homes", "Homes", Icon::Named("homes"), |window, cx| page::HomesPage::of(window, cx).into())
-        .size(980., 800.)
+    Section::new("homes", "Other homes", Icon::Named("homes"), |window, cx| HomesPage::of(window, cx).into())
+        .within("people", |window, cx| HomesPage::of(window, cx).update(cx, |homes, cx| homes.come_forward(None, cx)))
         .starts(|cx| drop(keep(cx, tell::Tell::new)));

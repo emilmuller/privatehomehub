@@ -1,23 +1,20 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{Context, Entity, SharedString, Window, div, px};
 use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
 use hub_client::{
     Error,
     protocol::{AWAY, Role, StartByItself, clean_name},
 };
-use hub_files_ui::PhotoOfTheDay;
-use hub_ui::{
-    ActiveStyle, Appearance, Button, Card, Field, Icon, Notice, Segmented, StyledText, Tone, page, row, smooth, switch,
-};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row, smooth, switch};
 
-use crate::{locate, look};
+use crate::locate;
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .setting();
 
-/// What the home is called, where it is, and how the app looks.
+/// What the home is called, where it is, and what else is the same for everybody in it.
 pub struct YourHome {
     name: Entity<InputState>,
     saving: bool,
@@ -26,7 +23,6 @@ pub struct YourHome {
     /// Whether devices find the hub when they are not at home. The owner decides that.
     from_anywhere: Loaded<bool>,
     trouble: Option<SharedString>,
-    photo: Entity<PhotoOfTheDay>,
 }
 
 impl YourHome {
@@ -56,9 +52,7 @@ impl YourHome {
                 |session| async move { session.is_open_from_anywhere().await },
             );
         }
-        let photo = cx.new(PhotoOfTheDay::new);
-        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
-        Self { name, saving: false, starts: Loaded::Loading, from_anywhere: Loaded::Loading, trouble: None, photo }
+        Self { name, saving: false, starts: Loaded::Loading, from_anywhere: Loaded::Loading, trouble: None }
     }
 
     /// The new name, if there is one.
@@ -217,54 +211,6 @@ impl YourHome {
             cx,
         )
     }
-
-    fn look(&self, cx: &mut Context<Self>) -> Card {
-        const LOOKS: [Appearance; 4] = [Appearance::System, Appearance::Sky, Appearance::Light, Appearance::Dark];
-        let style = cx.style();
-        let current = *cx.global::<Appearance>();
-        let words = match current {
-            Appearance::System => "Follows your system setting.",
-            Appearance::Sky => "Light during the day, dark after sunset.",
-            Appearance::Light => "Always light.",
-            Appearance::Dark => "Always dark.",
-        };
-        let selected = LOOKS.iter().position(|look| *look == current).unwrap_or(0);
-        let pick =
-            Segmented::new("look", &["System", "Sunset to sunrise", "Light", "Dark"], selected, |index, _, cx| {
-                look::set_appearance(LOOKS[index], cx);
-            });
-        Card::new()
-            .flush()
-            .child(row(
-                Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-                "Theme",
-                words,
-                vec![pick.into_any_element()],
-                true,
-                cx,
-            ))
-            .children(self.photo_on_home(cx))
-    }
-}
-
-impl YourHome {
-    fn photo_on_home(&self, cx: &App) -> Vec<AnyElement> {
-        const ROWS: [(Icon, &str, &str); 2] = [
-            (
-                Icon::Photos,
-                "Photo on Home",
-                "Only you see your choice. Private photos aren't used unless you select them.",
-            ),
-            (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
-        ];
-        PhotoOfTheDay::choices(&self.photo, cx)
-            .into_iter()
-            .zip(ROWS)
-            .map(|(choice, (icon, title, words))| {
-                row(icon.size(px(24.)), title, words, vec![choice], false, cx).into_any_element()
-            })
-            .collect()
-    }
 }
 
 impl Render for YourHome {
@@ -273,7 +219,7 @@ impl Render for YourHome {
         page(
             "your-home",
             "Your home",
-            "Name, location and appearance.",
+            "Name, location and remote access.",
             div()
                 .flex()
                 .flex_col()
@@ -284,8 +230,7 @@ impl Render for YourHome {
                         .in_gap(px(16.))
                         .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
                 )
-                .child(self.home(cx))
-                .child(self.look(cx)),
+                .child(self.home(cx)),
             cx,
         )
     }

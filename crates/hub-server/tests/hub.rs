@@ -47,7 +47,9 @@ async fn setting_up_signing_in_and_inviting() {
     let locked = second.save().locked();
     assert!(!locked.is_open() && Session::restore(locked.clone()).await.is_err());
     assert!(matches!(found.sign_in_again(&locked, "wrong horse").await, Err(Error::WrongPassword)));
+    let device = second.me().await.unwrap().device_id;
     let again = found.sign_in_again(&locked, "correct horse").await.unwrap();
+    assert_eq!(again.me().await.unwrap().device_id, device);
     assert!(second.me().await.unwrap_err().is_signed_out());
     assert_eq!(again.devices().await.unwrap().len(), 2);
     let second = again;

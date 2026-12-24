@@ -120,7 +120,6 @@ impl Render for HowLong {
                 .border_color(if is_on { c.selected_border } else { c.control_border })
                 .bg(if is_on { c.selected } else { c.control })
                 .when(!is_on, |this| this.hover(|this| this.bg(c.control_hover)))
-                .cursor_pointer()
                 .text_caption(&style)
                 .text_color(if is_on { c.text } else { c.text_secondary })
                 .font_weight(FontWeight::MEDIUM)
@@ -144,7 +143,7 @@ impl Render for HowLong {
                 .bg(c.subtle_hover)
                 .child(switch(
                     "ai-knows",
-                    format!("Share with {}", HomeAssistant::begins(cx)),
+                    format!("Share with {}", HomeAssistant::called(cx)),
                     self.with_ai,
                     cx,
                     move |on, _, cx| {

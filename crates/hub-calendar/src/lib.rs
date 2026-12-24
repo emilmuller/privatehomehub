@@ -26,10 +26,13 @@ use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_internet::Internet;
 use hub_live::Live;
-use hub_protocol::calendar::{
-    Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent,
-    Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
-    TouchProvided,
+use hub_protocol::{
+    calendar::{
+        Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar,
+        EditEvent, Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview,
+        SpecialDay, TouchProvided,
+    },
+    colors,
 };
 use jiff::{civil::Date, tz::TimeZone};
 use serde_json::Value;
@@ -83,9 +86,6 @@ pub struct Calendars {
     live: Live,
     worker: outside::Worker,
 }
-
-/// Quiet, because nobody chose it.
-const OFFERED_COLOR: &str = "#7A8794";
 
 /// The two databases one person can see.
 struct Stores {
@@ -231,10 +231,11 @@ impl Calendars {
         for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
             let store = stores.of(audience);
             if store.is_first_offer(&offer.id).await? {
+                let there = stores.calendars().await?;
                 let details = CalendarDetails {
                     name: offer.name.clone(),
                     description: String::new(),
-                    color: OFFERED_COLOR.into(),
+                    color: colors::free(there.iter().map(|calendar| calendar.details.color.as_str())).into(),
                     icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
                     people: vec![],
                     content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },

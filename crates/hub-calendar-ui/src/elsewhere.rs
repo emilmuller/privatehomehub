@@ -11,6 +11,7 @@ use hub_client::{
         Role,
         accounts::{FinishSignIn, NewAccount, Service, SignIn},
         calendar::*,
+        colors,
     },
 };
 use hub_ui::{
@@ -21,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     page::Known,
-    tint::{COLORS, Tint, color_dots},
+    tint::{Tint, color_dots},
     words,
 };
 
@@ -116,10 +117,9 @@ impl Elsewhere {
         Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.calendar_services().await });
         let session = Account::session(cx);
         Loaded::fetch(cx, |this: &mut Self| &mut this.accounts, async move { session.calendar_accounts().await });
-        let used: Vec<&String> = known.calendars.iter().map(|calendar| &calendar.details.color).collect();
-        let free = COLORS.iter().find(|color| !used.iter().any(|used| used.eq_ignore_ascii_case(color)));
+        let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
-            color: free.unwrap_or(&COLORS[0]).to_string(),
+            color: free.to_owned(),
             known,
             step: Step::Begin,
             turn: 0,
@@ -312,7 +312,6 @@ impl Elsewhere {
                 .py(px(8.))
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(style.colors.subtle_hover))
-                .cursor_pointer()
                 .child(service_tile(&account.service, px(30.), cx))
                 .child(
                     div()
@@ -475,17 +474,15 @@ impl Elsewhere {
                 .px(px(10.))
                 .rounded(style.metrics.control_radius)
                 .when(!is_here, |this| {
-                    this.cursor_pointer().hover(|this| this.bg(c.subtle_hover)).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Step::Pick { picked, .. } = &mut this.step {
-                                match picked.iter().position(|one| *one == address) {
-                                    Some(index) => _ = picked.remove(index),
-                                    None => picked.push(address.clone()),
-                                }
+                    this.hover(|this| this.bg(c.subtle_hover)).on_click(cx.listener(move |this, _, _, cx| {
+                        if let Step::Pick { picked, .. } = &mut this.step {
+                            match picked.iter().position(|one| *one == address) {
+                                Some(index) => _ = picked.remove(index),
+                                None => picked.push(address.clone()),
                             }
-                            cx.notify();
-                        },
-                    ))
+                        }
+                        cx.notify();
+                    }))
                 })
                 .when(is_here, |this| this.opacity(0.6))
                 .child(

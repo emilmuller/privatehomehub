@@ -15,6 +15,7 @@ hub-dates.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-protocol.workspace = true
+hub-astronomy-ui.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
 serde_json.workspace = true

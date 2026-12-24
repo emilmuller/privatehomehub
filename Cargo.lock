@@ -6639,6 +6639,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-astronomy"
+version = "0.1.0"
+dependencies = [
+ "astro-rust",
+ "hub-dates",
+ "hub-protocol",
+ "jiff 1.1.1",
+]
+
+[[package]]
+name = "hub-astronomy-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-astronomy",
+ "hub-client",
+ "hub-ui",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-atlas"
 version = "0.1.0"
 dependencies = [
@@ -6665,6 +6686,7 @@ dependencies = [
  "rubato",
  "thiserror 2.0.21",
  "tracing",
+ "wasapi",
 ]
 
 [[package]]
@@ -6818,6 +6840,7 @@ dependencies = [
  "gpui-kit",
  "hub-accounts-ui",
  "hub-app",
+ "hub-astronomy-ui",
  "hub-client",
  "hub-dates",
  "hub-elements-ui",
@@ -6876,11 +6899,13 @@ dependencies = [
  "hub-audio",
  "hub-call",
  "hub-line",
+ "hub-looks",
  "hub-protocol",
  "hub-relay",
  "hub-sockets",
  "hub-sound",
  "hub-video",
+ "image",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6901,7 +6926,10 @@ dependencies = [
  "hub-call-in",
  "hub-calls",
  "hub-client",
+ "hub-media",
  "hub-ui",
+ "image",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
@@ -7088,6 +7116,7 @@ dependencies = [
  "hub-app",
  "hub-apps-ui",
  "hub-calendar-ui",
+ "hub-calls-ui",
  "hub-chat-ui",
  "hub-client",
  "hub-day-ui",
@@ -7127,6 +7156,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "glam",
+ "hub-astronomy",
  "hub-gpu",
  "image",
  "jiff 1.1.1",
@@ -7521,6 +7551,22 @@ dependencies = [
  "uuid",
  "which",
  "zstd",
+]
+
+[[package]]
+name = "hub-looks"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "half",
+ "image",
+ "pollster 1.0.3",
+ "serde",
+ "serde_json",
+ "tracing",
+ "wgpu",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -8416,6 +8462,7 @@ dependencies = [
  "dirs 7.0.0",
  "futures",
  "hub-client",
+ "hub-dates",
  "hub-pretend-mail",
  "hub-server",
  "image",
@@ -8540,6 +8587,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "hub-astronomy",
  "hub-calendar",
  "hub-dates",
  "hub-home",
@@ -18253,6 +18301,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
+]
+
+[[package]]
+name = "wasapi"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32e4ed60842571ae526fc0acb9b6fdba517eb22d32611ab1f5b7bec128e12425"
+dependencies = [
+ "log",
+ "num-integer",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

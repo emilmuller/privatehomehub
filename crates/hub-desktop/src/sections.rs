@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// In the order in which Home lists them. A new feature adds its section here.
-pub static SECTIONS: &[Section] = &[
+static PLACES: &[Section] = &[
     hub_messages_ui::MESSAGES,
     hub_posts_ui::POSTS,
     hub_chat_ui::ASSISTANT,
@@ -25,33 +25,36 @@ pub static SECTIONS: &[Section] = &[
     hub_chat_ui::WORKSHOP,
     hub_homes_ui::OTHER_HOMES,
     pages::PEOPLE,
-    // In the window with the settings.
-    pages::YOUR_HOME,
-    pages::DEVICES,
-    pages::FILES_HERE,
-    hub_import_ui::BRING,
-    pages::NOTIFICATIONS,
-    hub_chat_ui::MIND,
-    hub_chat_ui::MODELS,
-    hub_house_ui::PLUGINS,
-    hub_apps_ui::CONNECTED_APPS,
-    hub_files_ui::BACKUPS,
-    pages::RESTORE_POINTS,
-    pages::UPDATES,
 ];
+
+/// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings
+/// first, and not a dozen names.
+pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
+    ("You", &[pages::APPEARANCE, pages::DEVICES, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
+    ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
+    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
+    (
+        "Your hub",
+        &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::RESTORE_POINTS, pages::UPDATES],
+    ),
+];
+
+/// All of them, the settings last.
+pub fn sections() -> impl Iterator<Item = &'static Section> {
+    PLACES.iter().chain(SETTINGS_FOR.iter().flat_map(|(_, settings)| *settings))
+}
 
 /// The key of the settings. Which one is open stands behind a colon.
 pub const SETTINGS: &str = "settings";
 
 /// The sections that have windows of their own, for whoever is signed in.
 pub fn places(cx: &App) -> Vec<&'static Section> {
-    let has_windows =
-        |section: &&Section| !section.setting && !section.unlisted && section.within.is_none() && section.is_for_me(cx);
-    SECTIONS.iter().filter(has_windows).collect()
+    let has_window = |section: &&Section| !section.unlisted && section.within.is_none() && section.is_for_me(cx);
+    PLACES.iter().filter(has_window).collect()
 }
 
 pub fn section(id: &str) -> Option<&'static Section> {
-    SECTIONS.iter().find(|section| section.id == id)
+    sections().find(|section| section.id == id)
 }
 
 /// Whatever has this key, to show it in a window or a tab.

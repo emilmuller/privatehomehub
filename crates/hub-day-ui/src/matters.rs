@@ -1,12 +1,11 @@
 //! What needs somebody, and what can be done about it with one press.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, MouseButton, Pixels, SharedString, Window, div, px};
 use hub_client::protocol::notices::{Notice, Weight};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, motion::Rise, open_menu, smooth,
+    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, glance_with, menu, motion::Rise, open_menu,
+    plate, smooth, two_lines,
 };
 
 use crate::{Today, open};
@@ -31,20 +30,17 @@ pub fn card(
     let more = (count > 1).then(|| {
         div()
             .id("all-notices")
-            .role(gpui_kit::Role::Link)
+            .role(gpui_kit::Role::Button)
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(style.metrics.control_radius)
             .text_caption(&style)
-            .cursor_pointer()
-            .hover(|this| this.underline())
+            .hover(|this| this.bg(style.colors.subtle_hover))
+            .active(|this| this.bg(style.colors.subtle_pressed))
             .on_click(move |_, window, cx| all(window, cx))
             .child(format!("{} more", count - 1))
+            .into_any_element()
     });
-    let heading = div()
-        .flex()
-        .justify_between()
-        .px(px(12.))
-        .pb(px(6.))
-        .child(div().text_caption(&style).font_weight(FontWeight::SEMIBOLD).child("Needs attention"))
-        .children(more);
     let off = {
         let (today, notice) = (today.clone(), notice.clone());
         Button::icon_only("wave-off", Icon::Close, "Dismiss")
@@ -58,7 +54,7 @@ pub fn card(
         .h(px(CARD))
         .px(px(12.))
         .py(px(8.))
-        .child(div().flex_none().child(Picture::new(&notice.icon).size(px(32.))))
+        .child(sign(notice, cx))
         .child(
             div()
                 .flex()
@@ -88,11 +84,7 @@ pub fn card(
     };
     let card = with_menu(card, today, notice).on_hover(looks);
     Some(
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .child(heading)
+        glance_with("Needs attention", more, cx)
             // The next one takes its place when this one is settled.
             .child(card.rise(SharedString::from(notice.id.clone()), 0))
             .into_any_element(),
@@ -102,7 +94,6 @@ pub fn card(
 /// The first one of those that are only good to know, on two lines like everything beside it. It has no buttons: it can
 /// come where the cross of a [`card`] was a moment ago, and a click too many must not settle anything.
 pub fn tile(today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
-    let style = cx.style();
     let notice = today.read(cx).in_front().into_iter().find(|notice| notice.weight == Weight::Note)?;
     let thing = notice.opens.clone().or_else(|| notice.about.clone());
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -110,15 +101,14 @@ pub fn tile(today: &Entity<Today>, cx: &App) -> Option<AnyElement> {
             open(thing, window, cx);
         }
     };
-    let words = div()
-        .flex_1()
-        .min_w_0()
-        .text_body(&style)
-        .child(div().truncate().child(notice.title.clone()))
-        .child(div().truncate().text_color(style.colors.text_secondary).child(notice.text.clone()));
-    let line = Tile::new("notice", format!("{}. {}", notice.title, notice.text), go)
-        .child(div().flex().items_center().gap(px(12.)).child(Picture::new(&notice.icon).size(px(32.))).child(words));
+    let words = two_lines(sign(&notice, cx), notice.title.clone(), notice.text.clone(), false, cx);
+    let line = Tile::new("notice", format!("{}. {}", notice.title, notice.text), go).child(words);
     Some(with_menu(div().w_full().child(line), today, &notice).into_any_element())
+}
+
+/// Its picture, on a plate like everything else that has no face.
+fn sign(notice: &Notice, cx: &App) -> Div {
+    plate(Picture::new(&notice.icon).size(px(20.)), cx.style().colors.text.opacity(0.13))
 }
 
 /// All of them side by side. Each one keeps its column for as long as it is there, so that nothing jumps when another one
@@ -255,8 +245,7 @@ fn title(notice: &Notice, cx: &App) -> gpui_kit::Stateful<Div> {
     match thing {
         Some(thing) => words
             .role(gpui_kit::Role::Link)
-            .cursor_pointer()
-            .hover(|this| this.underline())
+            .hover(|this| this.text_color(style.colors.accent_text))
             .on_click(move |_, window, cx| open(&thing, window, cx)),
         None => words,
     }

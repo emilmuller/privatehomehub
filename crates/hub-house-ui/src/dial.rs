@@ -116,7 +116,6 @@ impl RenderOnce for Dial {
             .relative()
             .flex_none()
             .size(px(SIZE))
-            .cursor_pointer()
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 let away = event.position - clicked.get().center();
                 // Only on the ring. The number in the middle is there to be read.

@@ -1,10 +1,16 @@
 //! Microphones and loudspeakers.
 //!
 //! [`Speakers`] mix any number of [`Player`]s. [`Microphone`] gives sound without echo and noise, see `hub-sound`. It is
-//! off until somebody opens one, and that may only happen after a person asked for it.
+//! off until somebody opens one, and that may only happen after a person asked for it. [`Playback`] is what the computer
+//! plays, for whoever shares a screen.
 
 mod microphone;
 mod pieces;
+#[cfg(windows)]
+mod playback;
+#[cfg(not(windows))]
+#[path = "no_playback.rs"]
+mod playback;
 mod speakers;
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -16,6 +22,7 @@ use cpal::{
 
 pub use microphone::Microphone;
 pub use pieces::Pieces;
+pub use playback::{Playback, Plays};
 pub use speakers::{Player, Speakers};
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +83,25 @@ fn device(id: Option<&str>, input: bool) -> Result<Device> {
     let chosen = id.and_then(|id| host.device_by_id(&id.parse().ok()?));
     let usual = || if input { host.default_input_device() } else { host.default_output_device() };
     chosen.or_else(usual).ok_or(AudioError::None)
+}
+
+/// The device that [`device`] finds, by its id.
+fn in_use(id: Option<&str>, input: bool) -> Option<String> {
+    Some(device(id, input).ok()?.id().ok()?.to_string())
+}
+
+/// A microphone and speakers, by their ids. `None` if there are none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pair {
+    pub microphone: Option<String>,
+    pub speakers: Option<String>,
+}
+
+impl Pair {
+    /// What would open now for these choices. That changes when somebody connects something or turns it off.
+    pub fn now(microphone: Option<&str>, speakers: Option<&str>) -> Self {
+        Self { microphone: in_use(microphone, true), speakers: in_use(speakers, false) }
+    }
 }
 
 /// A stream says so when something is wrong with it. Most of it passes.

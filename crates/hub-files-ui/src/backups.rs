@@ -810,7 +810,6 @@ fn option(id: (&'static str, usize), chosen: bool, style: &hub_ui::Style) -> gpu
         .py(px(12.))
         .rounded(style.metrics.card_radius)
         .border_1()
-        .cursor_pointer()
         .border_color(if chosen { c.accent } else { c.control_border })
         .bg(if chosen { c.selected } else { c.control })
         .when(!chosen, |this| this.hover(|this| this.bg(c.control_hover)))

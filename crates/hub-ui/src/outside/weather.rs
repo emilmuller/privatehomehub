@@ -13,18 +13,18 @@ pub struct Weather {
 }
 
 impl Weather {
-    /// Such as `It is −3° and snowing.`
+    /// Such as `−3°, snow`.
     pub(crate) fn words(self) -> String {
-        let is = if self.thunder {
-            "there's thunder"
+        let sky = if self.thunder {
+            "thunderstorm"
         } else if self.snow > 0.0 {
-            "snowing"
+            "snow"
         } else if self.rain > 0.3 {
-            "raining"
+            "rain"
         } else if self.rain > 0.0 {
-            "drizzling"
+            "drizzle"
         } else if self.fog {
-            "foggy"
+            "fog"
         } else if self.clouds > 0.85 {
             "cloudy"
         } else if self.clouds > 0.3 {
@@ -32,6 +32,6 @@ impl Weather {
         } else {
             "clear"
         };
-        format!("It is {} and {is}.", region().temperature(self.temperature))
+        format!("{}, {sky}", region().temperature(self.temperature))
     }
 }
