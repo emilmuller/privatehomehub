@@ -45,8 +45,9 @@ impl Computer {
         self.engine.as_mut().unwrap()
     }
 
-    fn deletes(&self) -> Option<u64> {
-        self.engine.as_ref().unwrap().state().deletes
+    /// How many files and folders wait for a word.
+    fn deletes(&self) -> Option<(u64, u64)> {
+        self.engine.as_ref().unwrap().state().deletes.map(|gone| (gone.files, gone.folders))
     }
 
     fn is_settled(&self) -> bool {
@@ -82,11 +83,11 @@ async fn deleting_a_lot_waits_for_a_word() {
     computer.sync().await;
     assert_eq!((computer.on_hub(), computer.is_settled()), (many + 1, true));
 
-    // With everything in it, the folder is one more. Something else goes on in the meantime.
+    // Something else goes on in the meantime.
     computer.disk.delete("Only me/Trips").unwrap();
     computer.disk.write("Only me/list.txt", b"milk and bread").unwrap();
     computer.sync().await;
-    assert_eq!(computer.deletes(), Some(MANY + 21));
+    assert_eq!(computer.deletes(), Some((MANY + 20, 1)));
     assert_eq!(computer.on_hub(), many + 1);
     assert!(!computer.is_settled());
 
@@ -109,7 +110,7 @@ async fn deleting_a_lot_waits_for_a_word() {
         computer.disk.delete(&format!("Only me/{n}.txt")).unwrap();
     }
     computer.sync().await;
-    assert_eq!(computer.deletes(), Some(MANY + 20));
+    assert_eq!(computer.deletes(), Some((MANY + 20, 0)));
 }
 
 #[tokio::test]
@@ -154,11 +155,11 @@ async fn deleting_a_lot_one_after_the_other_waits_for_a_word_too() {
             computer.sync().await;
         }
     }
-    assert_eq!((computer.on_hub(), computer.deletes()), (many - MANY as usize, Some(50)));
+    assert_eq!((computer.on_hub(), computer.deletes()), (many - MANY as usize, Some((50, 0))));
     // Nobody at the computer is not a yes.
     advance(Duration::from_secs(3600)).await;
     computer.sync().await;
-    assert_eq!((computer.on_hub(), computer.deletes()), (many - MANY as usize, Some(50)));
+    assert_eq!((computer.on_hub(), computer.deletes()), (many - MANY as usize, Some((50, 0))));
     computer.engine().delete_them();
     computer.sync().await;
     assert_eq!((computer.on_hub(), computer.deletes(), computer.is_settled()), (150, None, true));

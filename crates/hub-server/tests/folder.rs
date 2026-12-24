@@ -603,3 +603,139 @@ async fn like_any_other_folder_in_windows() {
     let (left, files) = one.leave().await;
     assert_eq!(left, Left::Nothing, "{files:?}");
 }
+
+/// Programs look through all folders whenever they like, to look for viruses or to find things, also while this one
+/// goes away or comes back. None of them may get stuck.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_who_looks_through_it_gets_stuck() {
+    use std::{
+        path::Path,
+        process::{Child, Command, Stdio},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+
+    /// What it looks at, since when, and what it has seen there.
+    type Look = Arc<Mutex<(PathBuf, Instant, Vec<String>)>>;
+
+    fn look(folder: &Path, now: &Look) {
+        *now.lock().unwrap() = (folder.into(), Instant::now(), Vec::new());
+        let mut folders = Vec::new();
+        for entry in std::fs::read_dir(folder).into_iter().flatten() {
+            // Whatever goes wrong with one, most programs ask for the next.
+            let seen = match &entry {
+                Ok(entry) => entry.file_name().to_string_lossy().into_owned(),
+                Err(error) => error.to_string(),
+            };
+            let mut now = now.lock().unwrap();
+            now.2.push(seen);
+            let count = now.2.len();
+            assert!(count < 10_000, "{} never ends: {:?}", folder.display(), &now.2[count - 10..]);
+            drop(now);
+            if let Ok(entry) = entry
+                && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            {
+                folders.push(entry.path());
+            }
+        }
+        for folder in folders {
+            look(&folder, now);
+        }
+    }
+
+    struct Stops(Child);
+
+    impl Drop for Stops {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    for number in 0..12 {
+        let new =
+            NewFolder { space: Space::Household, parent: None, name: format!("{number}"), keep_out_of_photos: false };
+        let folder = emil.create_folder(&new).await.unwrap();
+        for file in 0..10 {
+            let there = Destination { space: Space::Household, parent: Some(folder.id) };
+            upload(&emil, there, &format!("{number} {file}.txt"), CONTENTS[0]).await;
+        }
+    }
+    let mut one = Computer::new(emil.clone(), "Emil");
+    one.has("For everyone/11/11 9.txt").await;
+    one.settled().await;
+
+    let now: Look = Arc::new(Mutex::new((PathBuf::new(), Instant::now(), Vec::new())));
+    let is_over = Arc::<AtomicBool>::default();
+    let looking = {
+        let (path, now, is_over) = (one.place.path.clone(), now.clone(), is_over.clone());
+        std::thread::spawn(move || {
+            while !is_over.load(Ordering::SeqCst) {
+                look(&path, &now);
+            }
+        })
+    };
+    // And one that does it in another way. It writes a line each time it is through.
+    let lines = tempfile::NamedTempFile::new().unwrap();
+    let script = format!(
+        "while ($true) {{ $all = @(Get-ChildItem -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath '{}'); \
+         [Console]::Out.WriteLine($all.Count); [Console]::Out.Flush() }}",
+        one.place.path.display()
+    );
+    let mut other = Stops(
+        Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .stdout(lines.reopen().unwrap())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let count = || std::fs::read_to_string(lines.path()).unwrap_or_default().lines().count();
+    let begin = Instant::now();
+    while count() == 0 {
+        assert!(begin.elapsed() < SOON, "PowerShell does not begin");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let mut stuck = Vec::new();
+    for turn in 0..8 {
+        // Some programs hold on to a folder, so it may take a second try until all of it is gone.
+        let left = one.drive.take().unwrap().leave().await;
+        let gone = one.place.path.clone();
+        eprintln!("{turn}: {left:?}, there is still one: {}", gone.exists());
+        let before = count();
+        let begin = Instant::now();
+        while count() < before + 2 && begin.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if count() < before + 2 {
+            stuck.push(format!("turn {turn}: PowerShell, after {left:?}"));
+        }
+        let (folder, since, seen) = now.lock().unwrap().clone();
+        if since.elapsed() > Duration::from_secs(5) {
+            stuck.push(format!("turn {turn}: {} after {} things", folder.display(), seen.len()));
+        }
+        if !stuck.is_empty() {
+            break;
+        }
+        one.start();
+        one.has("For everyone/11/11 9.txt").await;
+        one.settled().await;
+    }
+    is_over.store(true, Ordering::SeqCst);
+    let ended = other.0.try_wait().unwrap();
+    drop(other);
+    assert!(stuck.is_empty() && ended.is_none(), "{stuck:#?} {ended:?}");
+    looking.join().unwrap();
+    if one.drive.is_none() {
+        one.start();
+    }
+    one.settled().await;
+    let (left, files) = one.leave().await;
+    assert_eq!(left, Left::Nothing, "{files:?}");
+}

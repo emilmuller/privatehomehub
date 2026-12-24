@@ -15,7 +15,10 @@ use std::{
 use gpui_kit::{App, Global, Task};
 use hub_app::{About, Account, Nudge, go_to, nudge, online, runtime, take_back};
 use hub_client::{SavedSession, Session};
-use hub_sync::drive::{Drive, Going, Left, Now, Place};
+use hub_sync::{
+    drive::{Drive, Going, Left, Now, Place},
+    engine::Gone,
+};
 
 use crate::{
     pages::FILES_HERE,
@@ -342,6 +345,14 @@ fn free_path(person: &Person) -> Option<PathBuf> {
     })
 }
 
+/// A lot of it, so there is never just one.
+pub fn how_much(gone: Gone) -> String {
+    match gone {
+        Gone { files: 0, folders } => format!("{folders} folders"),
+        Gone { files, .. } => format!("{files} files"),
+    }
+}
+
 fn too_many(person: &Person) -> String {
     format!("folder-deletes-{}", person.username)
 }
@@ -351,11 +362,11 @@ fn show(person: &Person, now: Now, cx: &mut App) {
     let Some(at) = at(person, cx) else { return };
     let before = std::mem::replace(&mut cx.global_mut::<Drives>().0[at].now, now.clone());
     match now.state.deletes {
-        Some(count) if before.state.deletes.is_none() => nudge(
+        Some(gone) if before.state.deletes.is_none() => nudge(
             Nudge {
                 id: too_many(person).into(),
                 about: About::App,
-                title: format!("Delete {count} things for everybody?").into(),
+                title: format!("Delete {} for everybody?", how_much(gone)).into(),
                 words:
                     "They were deleted from the folder with your files on this computer. Until you say so, they stay \
                         on the hub."

@@ -25,7 +25,12 @@ use windows::Win32::{
     Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES},
 };
 
-use super::{WindowsDisk, answers::Answers, lock, plain};
+use super::{
+    WindowsDisk,
+    answers::Answers,
+    lock, plain,
+    tell::{Told, tell},
+};
 use crate::{
     disk::clear,
     drive::{Going, Left, News, Now, Place, Show, Shown},
@@ -152,6 +157,9 @@ impl Show for Explorer {
             fetching: Arc::default(),
         };
         let connection = Listening::new().connect(path, answers).map_err(plain)?;
+        if !is_there {
+            tell(Told::NewFolder, path);
+        }
         Ok(Mounted { connection, disk })
     }
 
@@ -171,7 +179,9 @@ impl Show for Explorer {
             drop(mounted);
             forget_ghost(&id);
         }
-        Ok(if gone(&place.path) { Left::Nothing } else { Left::Files })
+        let left = if gone(&place.path) { Left::Nothing } else { Left::Files };
+        tell(if left == Left::Nothing { Told::NoFolder } else { Told::ChangedInside }, &place.path);
+        Ok(left)
     }
 }
 

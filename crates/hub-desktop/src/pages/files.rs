@@ -3,7 +3,7 @@ use gpui_kit::{Context, SharedString, Window, div, px};
 use hub_app::Section;
 use hub_sync::{
     drive::{Drive, Going, Now},
-    engine::Why,
+    engine::{Gone, Why},
 };
 use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, page, row, switch};
 
@@ -99,7 +99,7 @@ impl FilesHere {
     }
 
     /// So much is gone from the folder that it could be a mistake.
-    fn many_deletes(count: u64, cx: &mut Context<Self>) -> Card {
+    fn many_deletes(gone: Gone, cx: &mut Context<Self>) -> Card {
         let actions = vec![
             Button::new("bring-back", "Bring them back")
                 .primary()
@@ -111,7 +111,7 @@ impl FilesHere {
                 .into_any_element(),
         ];
         let words = "They were deleted from the folder. Until you decide, they are still on the hub.";
-        let title = format!("{count} things are gone from here");
+        let title = format!("{} are gone from here", drives::how_much(gone));
         Card::new().flush().child(row(Icon::Delete.size(px(24.)), title, words, actions, true, cx))
     }
 
@@ -143,6 +143,7 @@ fn how_it_does(now: &Now) -> SharedString {
         (Going::Away, 0) => "Your hub is out of reach. What is on this computer still opens.".into(),
         (Going::Away, _) => "Your hub is out of reach. Your changes are sent when it is back.".into(),
         (Going::SignedOut | Going::Broken(_), _) => "Not up to date at the moment.".into(),
+        (Going::Well, _) if now.state.deletes.is_some() => "Waiting for your answer.".into(),
         (Going::Well, 1) => "Sending one file…".into(),
         (Going::Well, 2..) => format!("Sending {} files…", now.state.busy).into(),
         (Going::Well, 0) if now.is_settled => "Everything is up to date.".into(),
@@ -169,7 +170,7 @@ impl Render for FilesHere {
                 .gap(px(16.))
                 .text_body(&style)
                 .children(now.map(Self::notices).unwrap_or_default())
-                .children(now.and_then(|now| now.state.deletes).map(|count| Self::many_deletes(count, cx)))
+                .children(now.and_then(|now| now.state.deletes).map(|gone| Self::many_deletes(gone, cx)))
                 .child(Self::folder(mine.as_ref(), cx))
                 .children(now.and_then(|now| Self::troubles(now, cx)))
                 .child(how),
