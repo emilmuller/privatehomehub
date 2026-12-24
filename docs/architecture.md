@@ -885,7 +885,7 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 
 - Everybody at home sees a post. Its author says for each one which other homes do as well. That is a row in the shares of `hub-homes`, so it is listed on the Homes page and ends with the connection.
 - The photos in a post are a *set* of `hub-files` with the same id as the post. They stay where they are among the photos. A photo that only its owner saw belongs to everybody at home from then on, which the app says before.
-- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them.
+- All posts at home can be found, also by what people say about them and also those of other homes (`find.rs`). They stand on the shelf of the family, because everybody at home sees them. As soon as somebody from another home wrote a part of it, a post has the label `OUTSIDE`, so nobody takes it for something the family knows.
 - Other homes keep the words and the list of photos, and compare them with ours when something changes. The photos themselves come from our hub when somebody looks at them, without the place where they were taken.
 - In the app, photos from a computer are only uploaded once somebody presses *Post*. So nobody sees what somebody only tried.
 
