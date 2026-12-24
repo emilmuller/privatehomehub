@@ -38,6 +38,7 @@ pub use element::{Shown, element, photos_of};
 pub use files::FILES;
 pub use mosaic::Room;
 pub use photos::{PHOTOS, show_only};
+pub use pictures::Pictures;
 pub use portrait::choose_picture;
 pub use shelf::{Shelf, show_photos};
 pub use shot::{Here, Shot, bring_home};

@@ -182,7 +182,7 @@ flowchart LR
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, and what there is to see in the sky. No I/O. |
 | `hub-map` | Reads the map, says in words where something is, and draws it. No I/O. |
-| `hub-atlas` | Gets the parts of the map that somebody looks at, and keeps them for the home |
+| `hub-atlas` | Gets the parts of the map that somebody looks at, with the addresses and businesses in them, keeps them for the home, and searches them |
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
@@ -817,7 +817,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **What the AI knows about it.** With each position goes a second one, sealed for the AI of the home, unless the person has switched that off. Everybody in the chat sees whether it is on. The AI keeps the newest in memory (`hub-agent/src/whereabouts.rs`), and its tool `whereabouts` only answers about shares that everybody it is working for can see themselves. The tool says places and distances instead of coordinates, and makes the conversation private. A schedule can wait for somebody to come near a place or leave it, and ends with the share.
 
-**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`).
+**The map** is OpenStreetMap, as Protomaps publishes it. `hub-atlas` reads only the parts that are needed from one large file on the internet, and in pieces so large (a whole town) that they do not tell where in it somebody is. All apps get them from the hub. The app draws them itself, in its own colours (`hub-map`). House numbers and businesses that OpenStreetMap lacks come from Overture Maps, the same way: `hub-atlas` keeps an index of the large files and reads only the rows of the square, about 20 km wide. Searching the map is answered from what the hub has, so nobody outside learns what somebody looks for.
 
 **A group without an admin** goes to whoever has been in it for the longest time. Every device works that out by itself and refuses any other choice.
 

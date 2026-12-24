@@ -39,6 +39,34 @@ impl Atlas {
         found.into_iter().map(|(_, place)| place).take(MOST).collect()
     }
 
+    /// The place that somebody wrote down for something, such as an event. `None` if the words are none that the map knows
+    /// for sure: "Grandma's kitchen" is no restaurant called Kitchen.
+    pub(crate) async fn find(&self, words: &str, here: Spot) -> Option<MapPlace> {
+        // A link to a video call.
+        if words.contains("://") || words.len() > 200 {
+            return None;
+        }
+        let wanted = Folded::new(words).text;
+        let is_it = |place: &MapPlace| {
+            let rest = wanted.strip_prefix(&Folded::new(&place.name).text);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        };
+        self.search(words, here).await.into_iter().find(is_it)
+    }
+
+    /// What is at this place: the business with this name, or else the nearest address.
+    pub(crate) async fn look(&self, spot: Spot, name: &str) -> MapPlace {
+        let town = self.ready(Town::with(spot)).await;
+        let found = town.and_then(|town| look(&town, spot, name));
+        if let Some(found) = found {
+            return found;
+        }
+        let address = self.describe(spot, 0.).await.unwrap_or_default();
+        let Spot { latitude, longitude } = spot;
+        let (name, address) = if name.is_empty() { (address, String::new()) } else { (name.into(), address) };
+        MapPlace { name, kind: String::new(), address, latitude, longitude, phone: None, website: None }
+    }
+
     /// In the square with this place and those around it. `far` also fetches those around it if nothing else helps.
     async fn search_around(&self, query: &Query, middle: Spot, here: Spot, far: bool) -> Vec<Found> {
         let square = Town::with(middle);
@@ -179,6 +207,51 @@ impl Query {
 /// Whether it can be the number of a house.
 fn is_number(word: &str) -> bool {
     word.starts_with(|first: char| first.is_ascii_digit())
+}
+
+/// A name on the map is often a little away from where a business says it is.
+const NEAR: f64 = 150.;
+/// Whoever clicks further away from a house than this does not mean it.
+const AT_A_HOUSE: f64 = 45.;
+
+fn look(town: &Town, spot: Spot, name: &str) -> Option<MapPlace> {
+    let house = town.nearest_house(spot).filter(|(_, _, away)| *away < AT_A_HOUSE);
+    let Spot { latitude, longitude } = spot;
+    let nothing = MapPlace {
+        name: String::new(),
+        kind: String::new(),
+        address: String::new(),
+        latitude,
+        longitude,
+        phone: None,
+        website: None,
+    };
+    if name.is_empty() {
+        let (house, street, _) = house?;
+        return Some(MapPlace { name: street.with_number(&house.number), address: street.town(), ..nothing });
+    }
+    let address = house.map(|(house, street, _)| format!("{}, {}", street.with_number(&house.number), street.town()));
+    let wanted = Folded::new(name).text;
+    let is_it = |business: &&Business| {
+        let theirs = Folded::new(&business.name).text;
+        !theirs.is_empty()
+            && (theirs.contains(&wanted) || wanted.contains(&theirs))
+            && spot.distance(business.at.into()) < NEAR
+    };
+    let away = |business: &&Business| spot.distance(business.at.into());
+    let business = town.businesses.iter().filter(is_it).min_by(|a, b| away(a).total_cmp(&away(b)));
+    let Some(business) = business else {
+        return Some(MapPlace { name: name.into(), address: address?, ..nothing });
+    };
+    let known = Some(business.address.clone()).filter(|address| !address.is_empty());
+    Some(MapPlace {
+        name: name.into(),
+        kind: business.kind.clone(),
+        address: known.or(address).unwrap_or_default(),
+        phone: business.phone.clone(),
+        website: business.website.clone(),
+        ..nothing
+    })
 }
 
 fn search(town: &Town, query: &Query, here: Spot) -> Vec<Found> {
@@ -326,6 +399,15 @@ mod tests {
         assert_eq!(names("coffee"), ["Kafé Bjørn"]);
         assert_eq!(names("17 mai plassen 3"), ["17. mai-plassen 3"]);
         assert_eq!(names("nothing like it"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn says_what_is_there() {
+        let at = |latitude, name: &str| look(&town(), Spot { latitude, longitude: 0. }, name);
+        assert_eq!(at(59.940_01, "").unwrap().name, "Tuengen allé 12");
+        assert_eq!(at(59.940_01, "Kafé Bjørn").unwrap().kind, "Coffee shop");
+        assert_eq!(at(59.940_01, "Bench").unwrap().address, "Tuengen allé 12, 0374 Oslo");
+        assert!(at(59.95, "").is_none());
     }
 
     #[test]

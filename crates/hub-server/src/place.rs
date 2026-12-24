@@ -5,20 +5,25 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::StatusCode,
-    routing::get,
+    routing::{get, put},
 };
-use hub_home::Home;
-use hub_protocol::Location;
+use hub_home::{Home, PrivateHomes};
+use hub_protocol::{Location, NewPerson, NewPlace, SavePlace, SavedPlace, calendar::Audience};
 use hub_web::{ApiError, Owner, SignedIn};
 use reqwest::Client;
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::app::App;
 
 pub fn router() -> Router<App> {
-    Router::new().route("/home/location", get(location).put(set_location)).route("/locations", get(search))
+    Router::new()
+        .route("/home/location", get(location).put(set_location))
+        .route("/locations", get(search))
+        .route("/places", get(places).post(save_place))
+        .route("/places/{id}", put(rename_place).delete(remove_place))
 }
 
 async fn location(State(home): State<Home>, _: SignedIn) -> Result<Json<Option<Location>>, ApiError> {
@@ -30,13 +35,81 @@ async fn set_location(
     _: Owner,
     Json(mut location): Json<Location>,
 ) -> Result<StatusCode, ApiError> {
-    location.address = location.address.split_whitespace().collect::<Vec<_>>().join(" ");
+    location.address = tidy(&location.address);
     if !location.is_on_earth() || location.address.is_empty() || location.address.len() > 500 {
         return Err(ApiError::bad_request("a location needs an address and coordinates on Earth"));
     }
     location.country = location.country.and_then(|country| country_code(&country));
     home.set_location(&location).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Those of the family, and those that only this person can see.
+async fn places(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn(me): SignedIn,
+) -> Result<Json<Vec<SavedPlace>>, ApiError> {
+    let family = home.places().await?.into_iter().map(|place| (Audience::Family, place));
+    let mine = private.open(me.user_id).await?.home.places().await?;
+    let all = family.chain(mine.into_iter().map(|place| (Audience::OnlyMe, place)));
+    let mut all: Vec<_> = all.map(|(audience, (id, place))| SavedPlace { id, audience, place }).collect();
+    all.sort_by_key(|saved| saved.place.name.to_lowercase());
+    Ok(Json(all))
+}
+
+async fn save_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn(me): SignedIn,
+    Json(SavePlace { audience, place }): Json<SavePlace>,
+) -> Result<Json<SavedPlace>, ApiError> {
+    let NewPlace { name, address, latitude, longitude } = place;
+    let place = NewPlace { name: one_line(&name)?, address: tidy(&address), latitude, longitude };
+    let on_earth = (-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude);
+    if !on_earth || place.address.len() > 500 {
+        return Err(ApiError::bad_request("a place needs coordinates on Earth"));
+    }
+    let home = match audience {
+        Audience::Family => home,
+        Audience::OnlyMe => private.open(me.user_id).await?.home,
+    };
+    Ok(Json(SavedPlace { id: home.add_place(&place).await?, audience, place }))
+}
+
+async fn rename_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+    Json(NewPerson { name }): Json<NewPerson>,
+) -> Result<StatusCode, ApiError> {
+    let name = one_line(&name)?;
+    let is_done =
+        home.rename_place(id, &name).await? || private.open(me.user_id).await?.home.rename_place(id, &name).await?;
+    if is_done { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found()) }
+}
+
+async fn remove_place(
+    State(home): State<Home>,
+    State(private): State<PrivateHomes>,
+    SignedIn(me): SignedIn,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let is_done = home.remove_place(id).await? || private.open(me.user_id).await?.home.remove_place(id).await?;
+    if is_done { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found()) }
+}
+
+fn tidy(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn one_line(name: &str) -> Result<String, ApiError> {
+    let name = tidy(name);
+    match name.len() {
+        1..=200 => Ok(name),
+        _ => Err(ApiError::bad_request("a place needs a name")),
+    }
 }
 
 #[derive(Deserialize)]

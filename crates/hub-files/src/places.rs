@@ -4,10 +4,11 @@
 use std::collections::HashMap;
 
 use hub_places::Atlas;
+use hub_protocol::{MapArea, PhotosThere};
 use hub_search::Folded;
 use uuid::Uuid;
 
-use crate::{Files, Result, facts::full_name};
+use crate::{Files, FilesError, Result, Viewer, facts::full_name};
 
 /// So many photos get the name of their place at once.
 const BATCH: i64 = 5000;
@@ -48,6 +49,39 @@ impl Files {
             .execute(&self.0.pool)
             .await?;
         }
+    }
+
+    /// Groups of photos in a part of the map. The newest ones come first, and with too many the oldest are left out.
+    pub async fn photos_on_map(&self, viewer: &Viewer, area: MapArea) -> Result<Vec<PhotosThere>> {
+        let MapArea { south, west, north, east, apart } = area;
+        if !(apart > 0. && south < north && west < east) {
+            return Err(FilesError::BadRequest("this is no part of the map".into()));
+        }
+        // Degrees of latitude take more room on a map, the closer to the poles.
+        let apart_down = apart * ((south + north) / 2.).to_radians().cos().max(0.05);
+        let rows: Vec<(f64, f64, i64, Uuid, f64, f64, f64, f64)> = sqlx::query_as(
+            "select avg(latitude), avg(longitude), count(*), (array_agg(id order by taken_at desc))[1],
+                    min(latitude), min(longitude), max(latitude), max(longitude)
+             from items
+             where audience = any($1) and kind in ('photo', 'video') and trashed_at is null and not out_of_photos
+               and latitude between $2 and $3 and longitude between $4 and $5
+             group by floor(latitude / $6), floor(longitude / $7)
+             order by max(taken_at) desc limit 200",
+        )
+        .bind(viewer.audiences())
+        .bind(south)
+        .bind(north)
+        .bind(west)
+        .bind(east)
+        .bind(apart_down)
+        .bind(apart)
+        .fetch_all(&self.0.pool)
+        .await?;
+        let there = |(latitude, longitude, count, photo, south, west, north, east)| {
+            let area = MapArea { south, west, north, east, apart: 0. };
+            PhotosThere { latitude, longitude, count: count as u32, photo, area }
+        };
+        Ok(rows.into_iter().map(there).collect())
     }
 
     /// The places that a text names, of those where the photos of these audiences were taken, and the words that are not

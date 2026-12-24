@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::{PhotoSort, Photos, WallPhoto};
+use hub_protocol::{MapArea, PhotoSort, Photos, WallPhoto};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
@@ -71,6 +71,22 @@ impl Files {
             .fetch_all(&self.0.pool)
             .await?;
         Ok(rows.into_iter().map(|row| (row.id, row.show(viewer))).collect())
+    }
+
+    /// The newest photos from a part of the map, up to its very edges.
+    pub async fn photos_from(&self, viewer: &Viewer, area: MapArea) -> Result<Vec<WallPhoto>> {
+        let rows: Vec<Row> = sqlx::query_as(rows!(
+            "and i.latitude between $2 and $3 and i.longitude between $4 and $5
+             order by i.taken_at desc, i.id desc limit 500"
+        ))
+        .bind(viewer.audiences())
+        .bind(area.south)
+        .bind(area.north)
+        .bind(area.west)
+        .bind(area.east)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(rows.into_iter().map(|row| row.show(viewer)).collect())
     }
 
     /// Photos that were set apart.
