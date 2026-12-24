@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, Context, SharedString, Window};
-use hub_app::{About, Account, Nudge, failure, go_to_and, nudge, online, take_back};
+use hub_app::{About, Account, HomeAssistant, Nudge, Says, failure, go_to_and, line, nudge, online, take_back};
 use hub_client::protocol::ai::Notification;
 use uuid::Uuid;
 
@@ -70,8 +70,11 @@ impl Assistant {
         let shown = Nudge {
             id: card(id),
             about: About::Assistant,
-            title: news.title.clone().into(),
-            words: beginning(&news.text),
+            // Its title says what it is about, so that is not only a name.
+            says: Says {
+                everything: line(news.title.clone(), beginning(&news.text)),
+                ..Says::from(HomeAssistant::name(cx), "", "New message")
+            },
             open: Rc::new(move |cx| {
                 let open = move |window: &mut Window, cx: &mut App| {
                     Self::of(window, cx).update(cx, Self::show_all);
