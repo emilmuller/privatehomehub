@@ -1,7 +1,7 @@
 //! The thread that decides. It never waits for anything but its own inputs, so nothing can hold up the voice.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     net::SocketAddr,
     sync::mpsc::{self, RecvTimeoutError},
     time::{Duration, Instant},
@@ -10,6 +10,7 @@ use std::{
 use hub_audio::Pair;
 use hub_call::{
     budget::Showing,
+    guests::{Guest, Hosting},
     keys::{CallKey, Kind, Part, new_part},
     ring::{Act, Call, Ending, From, Giving, Here, Joining, Rings, Says, Signal, Stage},
     talk::{Event, Picture, Talk},
@@ -20,7 +21,7 @@ use hub_video::Coding;
 use uuid::Uuid;
 
 use crate::{
-    CallView, Chats, Devices, Entered, Entering, Person, Quality, Setup, Trouble, Views,
+    CallView, Chats, Devices, Entered, Entering, Person, Present, Quality, Setup, ToGuest, Trouble, Views,
     pictures::{self, Opening, Sending, Source},
     sound::{Looking, Opened, Playing, Saying},
     tones::Tone,
@@ -33,9 +34,18 @@ pub enum Input {
         chat: Uuid,
         video: bool,
     },
+    Meet {
+        chat: Uuid,
+        video: bool,
+    },
     Answer {
         call: Uuid,
         video: bool,
+    },
+    /// Lets a guest in, or removes them.
+    Decide {
+        guest: Uuid,
+        is_in: bool,
     },
     HangUp {
         call: Uuid,
@@ -57,6 +67,10 @@ pub enum Input {
     Moved,
     /// What the hub says about going into a call there, by the number of the try. `None` if it did not work.
     Entered(Uuid, Option<Entered>),
+    /// Who came to a chat with a link.
+    Guests(Uuid, Vec<Guest>),
+    /// The hub could not be told something for this guest of a call.
+    NotTold(Uuid, Uuid),
     // From the threads of a call. Each says for which one, because the last one may be over.
     Arrived {
         from: SocketAddr,
@@ -90,6 +104,8 @@ const NEXT_TRY: Duration = Duration::from_secs(5);
 const TOGETHER: Duration = Duration::from_millis(70);
 /// How long nobody else is in the call of a group before it ends.
 const ALONE: Duration = Duration::from_secs(8);
+/// The same when others can still come with a link. It has an end, so that nobody forgets that the camera is on.
+const WAITS: Duration = Duration::from_secs(30 * 60);
 /// The bits a second a camera is likely to want, until it says so itself.
 const EXPECTED: u32 = 8_000_000;
 
@@ -140,6 +156,7 @@ struct Group {
     alone: Option<Instant>,
     /// The last time this device asked to be let in. What the hub said to earlier ones does not matter any more.
     asked: Uuid,
+    hosting: Hosting<Vec<Present>>,
 }
 
 impl Going {
@@ -252,7 +269,15 @@ impl Engine {
     fn take(&mut self, now: Instant, input: Input) {
         match input {
             Input::Call { chat, video } => self.call(now, chat, video),
+            Input::Meet { chat, video } => self.meet_in(now, chat, video),
             Input::Answer { call, video } => self.answer(now, call, video),
+            Input::Guests(chat, guests) => self.guests(now, chat, guests),
+            Input::Decide { guest, is_in } => self.decide(now, guest, is_in),
+            Input::NotTold(call, guest) => {
+                if let Some(group) = self.going_in(call).and_then(|going| going.group.as_mut()) {
+                    group.hosting.failed(guest);
+                }
+            }
             Input::HangUp { call } => self.hang_up(now, call),
             Input::Heard(from, signal) => {
                 let acts = self.rings.hear(now, from, signal);
@@ -377,7 +402,23 @@ impl Engine {
         self.replace(going);
         let acts = self.rings.call(now, id, chat, video, joining);
         self.act(now, acts);
+        self.rings.open(chat, self.chats.is_open(chat));
         self.show(now);
+    }
+
+    fn meet_in(&mut self, now: Instant, chat: Uuid, video: bool) {
+        if let Some(call) = self.rings.calls().iter().find(|call| call.chat == chat) {
+            // It rings here, or this device is in it already.
+            let (id, rings) = (call.id, call.stage == Stage::Ringing);
+            return if rings {
+                self.answer(now, id, video)
+            };
+        }
+        let id = Uuid::new_v4();
+        let Some((going, joining)) = self.prepare(now, id, chat, video, true) else { return };
+        let acts = self.rings.meet(now, id, chat, video);
+        self.act(now, acts);
+        self.enter(now, going, joining);
     }
 
     fn answer(&mut self, now: Instant, call: Uuid, video: bool) {
@@ -399,7 +440,9 @@ impl Engine {
 
     /// Begins a call that goes through the hub.
     fn enter(&mut self, now: Instant, going: Going, joining: Joining) {
+        let chat = going.chat;
         self.replace(going);
+        self.rings.open(chat, self.chats.is_open(chat));
         self.ask_hub(joining, false);
         self.show(now);
     }
@@ -408,8 +451,8 @@ impl Engine {
     fn ask_hub(&mut self, joining: Joining, again: bool) {
         let Some(going) = &mut self.going else { return };
         let (asked, inputs) = (Uuid::new_v4(), self.inputs.clone());
-        let is_in = going.group.as_ref().is_some_and(|group| group.is_in);
-        going.group = Some(Group { is_in, alone: None, asked });
+        let group = going.group.take().unwrap_or_default();
+        going.group = Some(Group { alone: None, asked, ..group });
         let terms = serde_json::to_value(&joining.terms).expect("plain data");
         let (chat, call, video) = (going.chat, going.call, going.video);
         let entering = Entering { chat, call, video, part: joining.part, terms, again };
@@ -471,7 +514,7 @@ impl Engine {
             if let Some(Entered { chat, .. }) = entered
                 && !stays(chat)
             {
-                self.chats.leave(chat, false);
+                self.chats.leave(chat, false, false);
             }
             return;
         };
@@ -492,7 +535,8 @@ impl Engine {
             tracing::warn!("The hub cannot be reached: {error}");
         }
         (going.agreed, going.until) = (true, now);
-        going.group = Some(Group { is_in: true, alone: None, asked });
+        let group = going.group.take().unwrap_or_default();
+        going.group = Some(Group { is_in: true, alone: None, ..group });
         if call != before
             && let Some((epoch, secret)) = self.chats.key(going.chat, call)
         {
@@ -508,7 +552,9 @@ impl Engine {
     /// Says to a group that this device is here, and what it lets the others hear and see.
     fn introduce(&mut self, answers: bool) {
         let Some(going) = &self.going else { return };
-        let here = Here { part: going.part, giving: going.giving(), opens: pictures::opens() };
+        let call = self.rings.active().filter(|call| call.id == going.call);
+        let guests = call.map(|call| call.admitted.all()).unwrap_or_default();
+        let here = Here { part: going.part, giving: going.giving(), opens: pictures::opens(), guests };
         let signal = Signal { call: going.call, says: Says::Here { here, answers } };
         self.signal(going.chat, &signal);
     }
@@ -594,7 +640,7 @@ impl Engine {
             // Closes the microphone, the camera and the sockets.
             self.playing.stop_voice();
             if going.group.is_some_and(|group| group.is_in) {
-                self.chats.leave(call.chat, call.video);
+                self.chats.leave(call.chat, call.video, call.is_meeting);
             }
         }
         // In a group, the last one to leave says it.
@@ -610,6 +656,7 @@ impl Engine {
     /// Somebody came to the chat or left it, so there is a new key.
     fn renew(&mut self, now: Instant) {
         let Some(going) = &mut self.going else { return };
+        self.rings.open(going.chat, self.chats.is_open(going.chat));
         match self.chats.key(going.chat, going.call) {
             Some((epoch, secret)) if epoch != going.epoch => {
                 going.epoch = epoch;
@@ -618,6 +665,72 @@ impl Engine {
                 self.act(now, again.into_iter().collect());
             }
             _ => {}
+        }
+        self.show(now);
+    }
+
+    // Guests
+
+    fn guests(&mut self, now: Instant, chat: Uuid, guests: Vec<Guest>) {
+        let is_anybody = !guests.is_empty();
+        self.rings.at_door(now, chat, guests);
+        let talks = |call: &&Call| call.chat == chat && !call.group && matches!(call.stage, Stage::Talking { .. });
+        if let Some(call) = self.rings.active().filter(talks).filter(|_| is_anybody).map(|call| call.id) {
+            // Two devices that talk directly go to the hub, because that is where guests come.
+            let acts = self.rings.go_to_hub(call);
+            self.act(now, acts);
+        }
+        self.meet();
+        self.show(now);
+    }
+
+    fn decide(&mut self, now: Instant, guest: Uuid, is_in: bool) {
+        let Some(chat) = self.rings.active().map(|call| call.chat) else { return };
+        let acts = self.rings.decide(now, guest, is_in);
+        self.act(now, acts);
+        self.chats.decide(chat, guest, is_in);
+        self.meet();
+        self.show(now);
+    }
+
+    /// Looks after the guests of the call, if it is the turn of this device.
+    fn host(&mut self, now: Instant) {
+        let Some(going) = &mut self.going else { return };
+        let Some(group) = going.group.as_mut().filter(|group| group.is_in) else { return };
+        let Some(call) = self.rings.active().filter(|call| call.id == going.call) else { return };
+        let (chat, epoch, hosting) = (call.chat, going.epoch, &mut group.hosting);
+        let guests = self.rings.guests(chat).iter().filter(|guest| call.admitted.has(guest.id));
+        hosting.look(epoch, guests.clone().map(|guest| guest.id).collect::<BTreeSet<_>>());
+        let mut members = call.others.iter().filter(|other| other.guest.is_none() && other.part.is_some());
+        if members.any(|other| other.device < self.setup.device) {
+            return;
+        }
+        if hosting.needs_key(epoch) {
+            self.chats.new_key(chat, epoch);
+        }
+        let me = Present { account: self.setup.account, part: going.part, giving: going.told, guest: None };
+        let others = call.others.iter().filter_map(|other| {
+            let (account, giving, guest) = (other.account, other.giving, other.guest.clone());
+            Some(Present { account, part: other.part?, giving, guest })
+        });
+        let people: Vec<Present> = [me].into_iter().chain(others).collect();
+        for guest in guests {
+            if !guest.is_admitted {
+                // Such as somebody who loaded the page again.
+                if hosting.admits(now, guest.id) {
+                    self.chats.decide(chat, guest.id, true);
+                }
+            } else if hosting.tells(guest.id, epoch, people.clone())
+                && let Some((epoch, key)) = self.chats.key(chat, call.id)
+            {
+                let (guest, call, inputs) = (guest.id, call.id, self.inputs.clone());
+                let answer = move |is_told: bool| {
+                    if !is_told {
+                        _ = inputs.send(Input::NotTold(call, guest));
+                    }
+                };
+                self.chats.tell_guest(ToGuest { chat, guest, epoch, key, people: people.clone() }, Box::new(answer));
+            }
         }
     }
 
@@ -820,7 +933,8 @@ impl Engine {
             let talks = matches!(self.rings.active(), Some(Call { stage: Stage::Talking { .. }, .. }));
             let is_alone = talks && going.connected && going.talk.others().next().is_none();
             group.alone = is_alone.then(|| group.alone.unwrap_or(now));
-            if group.alone.is_some_and(|since| now >= since + ALONE) {
+            let patience = if self.rings.active().is_some_and(|call| call.is_open) { WAITS } else { ALONE };
+            if group.alone.is_some_and(|since| now >= since + patience) {
                 return Some(call);
             }
         }
@@ -853,7 +967,9 @@ impl Engine {
         }
     }
 
-    fn show(&mut self, _: Instant) {
+    /// Shows the person and the guests how things are.
+    fn show(&mut self, now: Instant) {
+        self.host(now);
         let view = |call: &Call| {
             let going = self.going.as_ref().filter(|going| going.call == call.id);
             let mut trouble = going.map(|going| going.trouble.clone()).unwrap_or_default();
@@ -868,12 +984,14 @@ impl Engine {
                     room: split.camera + split.screen + split.small,
                 }
             });
+            let has_guests = call.others.iter().any(|other| other.guest.is_some());
             let others = call.others.iter().map(|other| {
                 let sits = |(_, part): &(u16, Part)| Some(*part) == other.part;
                 let seat = going.and_then(|going| going.talk.others().find(sits)).map(|(seat, _)| seat);
                 Person {
                     account: other.account,
                     device: other.device,
+                    guest: other.guest.clone(),
                     seat,
                     giving: other.giving,
                     speaks: going.zip(seat).is_some_and(|(going, seat)| going.talk.speaks(seat)),
@@ -889,7 +1007,8 @@ impl Engine {
                 stage: call.stage,
                 interrupted: going.is_some_and(|going| going.interrupted.is_some()),
                 giving: going.map(Going::meant).unwrap_or_default(),
-                group: call.group && self.chats.is_group(call.chat),
+                group: call.group && (self.chats.is_group(call.chat) || call.is_open || has_guests),
+                is_open: call.is_open,
                 others: others.collect(),
                 trouble,
                 quality: quality.unwrap_or_default(),

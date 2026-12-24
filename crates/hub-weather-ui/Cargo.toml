@@ -12,6 +12,7 @@ gpui-kit.workspace = true
 hub-app.workspace = true
 hub-client.workspace = true
 hub-dates.workspace = true
+hub-sky.workspace = true
 hub-ui.workspace = true
 jiff.workspace = true
 serde_json.workspace = true

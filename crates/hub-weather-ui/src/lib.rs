@@ -1,17 +1,23 @@
 //! The screens of the weather.
 //!
-//! [`page`] holds the places and fetches their forecasts. What is next to it only draws: [`now`], [`hours`], [`days`]
-//! and [`sun`].
+//! [`page`] holds the places and fetches their forecasts. [`stage`] shows one of them: [`living`] is the sky behind
+//! everything, [`front`] what the weather is like at the moment that [`time`] says, and [`week`] and [`strip`] are the
+//! days and the hours to go to another one. [`table`] has all of it in numbers.
 
-mod days;
-mod hours;
-mod now;
+mod front;
+mod living;
 mod page;
-mod sky;
-mod sun;
-mod vista;
+mod stage;
+mod strip;
+mod table;
+mod time;
+mod track;
+mod week;
 mod words;
 
+use std::time::Duration;
+
+use gpui_kit::{Context, Task};
 use hub_app::Section;
 use hub_ui::Icon;
 pub use words::{icon, warmth};
@@ -21,4 +27,16 @@ const TOPICS: &[&str] = &["weather", "places", "calendars"];
 
 pub const WEATHER: Section =
     Section::new("weather", "Weather", Icon::Named("weather"), |window, cx| page::WeatherPage::of(window, cx).into())
-        .size(1060., 780.);
+        .size(1180., 800.);
+
+/// Draws a view again every minute, because time goes on.
+fn every_minute<V: 'static>(cx: &mut Context<V>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(60)).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
+        }
+    })
+}

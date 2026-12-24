@@ -34,10 +34,11 @@ use hub_sound::Wanted;
 
 pub use hub_audio::{Choice, microphones, speakers};
 pub use hub_call::{
+    guests::Guest,
     keys::{Kind, Part},
     ring::{Ending, From, Giving, Stage},
 };
-pub use hub_video::Image;
+pub use hub_video::{Coding, Image};
 use serde::{Deserialize, Serialize};
 pub use testing::{SoundTest, Testing};
 use tokio::sync::watch;
@@ -77,8 +78,46 @@ pub trait Chats: Send + 'static {
     }
 
     /// This device is not in a call on the hub any more. If it was the last one of a group, the chat should know of the
-    /// call. Between two people, [`Chats::over`] says so.
-    fn leave(&self, _chat: Uuid, _video: bool) {}
+    /// call, unless it was a meeting to which nobody came. Between two people, [`Chats::over`] says so.
+    fn leave(&self, _chat: Uuid, _video: bool, _is_meeting: bool) {}
+
+    /// Whether people without an account can join the calls of a chat with a link at the moment.
+    fn is_open(&self, _chat: Uuid) -> bool {
+        false
+    }
+
+    /// Tells the hub that a guest may come in, or has to go.
+    fn decide(&self, _chat: Uuid, _guest: Uuid, _is_in: bool) {}
+
+    /// Gives a guest the key and says who else is there. In the order in which it is called. `answer` hears whether it
+    /// got to the hub.
+    fn tell_guest(&self, _: ToGuest, answer: Box<dyn FnOnce(bool) + Send>) {
+        answer(false);
+    }
+
+    /// Makes another key for the calls of a chat, if this is still the newest epoch.
+    fn new_key(&self, _chat: Uuid, _epoch: u64) {}
+}
+
+/// What a guest needs to take part in a call.
+#[derive(Debug, Clone)]
+pub struct ToGuest {
+    pub chat: Uuid,
+    /// See [`Guest::id`].
+    pub guest: Uuid,
+    pub epoch: u64,
+    pub key: Zeroizing<[u8; 32]>,
+    pub people: Vec<Present>,
+}
+
+/// Somebody in a call, as guests see them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Present {
+    pub account: Uuid,
+    pub part: Part,
+    pub giving: Giving,
+    /// What a guest calls themselves.
+    pub guest: Option<String>,
 }
 
 /// What the hub needs to know to let a device into a call.
@@ -174,6 +213,8 @@ pub struct CallView {
     pub giving: Giving,
     /// More than one other person may take part.
     pub group: bool,
+    /// People can still join with a link.
+    pub is_open: bool,
     /// Who else is in it. While it rings, that is whoever called.
     pub others: Vec<Person>,
     pub trouble: Vec<Trouble>,
@@ -186,6 +227,8 @@ pub struct Person {
     pub account: Uuid,
     /// Somebody can be there with two devices.
     pub device: Uuid,
+    /// What a guest calls themselves, whom only this call knows. Then the account is [`Guest::id`].
+    pub guest: Option<String>,
     /// For [`Place`]. `None` as long as nothing comes from there.
     pub seat: Option<u16>,
     pub giving: Giving,
@@ -294,6 +337,26 @@ impl Caller {
     /// Calls everybody in a chat, with the camera on or off.
     pub fn call(&self, chat: Uuid, video: bool) {
         self.tell(Input::Call { chat, video });
+    }
+
+    /// Begins a meeting in a chat, or joins the call that goes on there. It does not ring at the others.
+    pub fn meet(&self, chat: Uuid, video: bool) {
+        self.tell(Input::Meet { chat, video });
+    }
+
+    /// The hub says who came to a chat with a link. Those who still wait are in there as well.
+    pub fn guests(&self, chat: Uuid, guests: Vec<Guest>) {
+        self.tell(Input::Guests(chat, guests));
+    }
+
+    /// Lets a guest into the call of this moment.
+    pub fn admit(&self, guest: Uuid) {
+        self.tell(Input::Decide { guest, is_in: true });
+    }
+
+    /// Removes a guest from the call of this moment.
+    pub fn remove(&self, guest: Uuid) {
+        self.tell(Input::Decide { guest, is_in: false });
     }
 
     /// Lets a call that comes in be heard. Until then it is only shown, because this may be a bad moment.

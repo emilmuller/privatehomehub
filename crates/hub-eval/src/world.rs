@@ -81,6 +81,7 @@ impl World {
             listen: "127.0.0.1:0".parse()?,
             addresses: vec![],
             relays: vec![],
+            guest_page: None,
             homes_only_here: true,
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,

@@ -3,16 +3,20 @@ use axum::{
     extract::{DefaultBodyLimit, FromRef, Path, Query, State},
     http::{StatusCode, header::CONTENT_LENGTH},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use futures::{StreamExt, TryStreamExt};
-use hub_protocol::chats::*;
+use hub_protocol::{
+    Bytes,
+    chats::*,
+    meet::{Decision, Guest, GuestDoor, NewGuestLink},
+};
 use hub_reach::FlowsWith;
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Messages, Sender};
+use crate::{GuestWish, Messages, Sender};
 
 /// The door of a chat with hundreds of devices is a few megabytes.
 pub(crate) const LARGEST_LETTER: usize = 8 * 1024 * 1024;
@@ -34,6 +38,12 @@ where
         .route("/chats/{id}/signals", post(signal))
         .route("/chats/calls", get(going_calls))
         .route("/chats/{id}/call", post(join_call).delete(leave_call))
+        .route("/chats/guests", get(guests))
+        .route("/chats/{id}/guests/door", get(guest_door))
+        .route("/chats/{id}/guests/links", post(keep_link))
+        .route("/chats/{id}/guests/links/{link}", delete(revoke_link))
+        .route("/chats/{id}/guests/{guest}", put(decide_guest))
+        .route("/chats/{id}/guests/{guest}/room", put(tell_guest))
         .route("/old-chats", get(old_chats))
         .route("/old-chats/{id}", post(begin_old_chat).put(cover_old_chat).delete(delete_old_chat))
         .route("/old-chats/{id}/pages/{page}", get(old_page).put(put_old_page))
@@ -177,6 +187,53 @@ async fn join_call(
 
 async fn leave_call(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<LeftCall>> {
     Ok(Json(messages.leave_call(sender(&messages, &me), chat).await?))
+}
+
+async fn guest_door(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<GuestDoor>> {
+    Ok(Json(messages.guest_door(sender(&messages, &me), chat).await?))
+}
+
+async fn guests(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<Guest>>> {
+    Ok(Json(messages.guests(sender(&messages, &me)).await?))
+}
+
+async fn keep_link(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path(chat): Path<Uuid>,
+    Body(link): Body<NewGuestLink>,
+) -> Result<StatusCode> {
+    messages.with_guests(sender(&messages, &me), chat, GuestWish::Link(link)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn revoke_link(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, link)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode> {
+    messages.with_guests(sender(&messages, &me), chat, GuestWish::Revoke(link)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn decide_guest(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, guest)): Path<(Uuid, Uuid)>,
+    Body(decision): Body<Decision>,
+) -> Result<StatusCode> {
+    messages.with_guests(sender(&messages, &me), chat, GuestWish::Decide { guest, decision }).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn tell_guest(
+    State(messages): State<Messages>,
+    me: SignedIn,
+    Path((chat, guest)): Path<(Uuid, Uuid)>,
+    Body(room): Body<Bytes>,
+) -> Result<StatusCode> {
+    messages.with_guests(sender(&messages, &me), chat, GuestWish::Tell { guest, room }).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn archive(

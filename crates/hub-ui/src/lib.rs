@@ -15,6 +15,7 @@
 mod busy;
 mod button;
 mod choose;
+mod code_colors;
 mod code_field;
 mod colors;
 mod copyable;
@@ -58,6 +59,7 @@ pub use button::{Button, Kind, Link};
 pub use choose::{
     Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
 };
+pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
@@ -78,7 +80,7 @@ pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
-pub use on_photo::{OnPhoto, by_night, on_photo};
+pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Sky, Weather, expect_earth};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;

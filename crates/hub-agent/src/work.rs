@@ -977,8 +977,16 @@ impl Thread {
         if input.is_string() {
             return Ok(Some(Err(Failure("The input is not valid JSON".into()))));
         }
-        if work.talk.shown.kind == ConversationKind::Idea && initiative::has_seen_enough(self.path(), tool.name()) {
-            return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
+        if work.talk.shown.kind == ConversationKind::Idea {
+            let calls = self.account.books.calls(call.conversation).await?;
+            let same_step = calls.iter().take_while(|one| one.id != call.id).map(|one| one.call.name.as_str());
+            let before = self.path().iter().filter_map(|entry| match &entry.body {
+                Body::Result { name, .. } => Some(name.as_str()),
+                _ => None,
+            });
+            if initiative::has_seen_enough(before.chain(same_step), tool.name()) {
+                return Ok(Some(Err(Failure(initiative::ENOUGH.into()))));
+            }
         }
         if !is_allowed {
             match self.question(work, call).await {

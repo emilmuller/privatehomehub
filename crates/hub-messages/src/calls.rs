@@ -24,7 +24,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{Messages, MessagesError, Result, Sender, between::By};
+use crate::{Messages, MessagesError, Result, Sender, between::By, hub_key};
 
 /// Even somebody who says nothing sends something every few seconds. After this long, they are gone.
 const SILENCE: Duration = Duration::from_secs(30);
@@ -56,6 +56,7 @@ impl From<RelayError> for MessagesError {
             RelayError::Full => "There are too many devices in this call",
             RelayError::Terms(_) => "The hub cannot reach this device",
             RelayError::Closed => "Calls do not work at the moment",
+            RelayError::Empty => "There is no call",
         })
     }
 }
@@ -220,17 +221,21 @@ impl Messages {
             return Ok(Vec::new());
         }
         // Only the keeper knows about the calls of a chat.
-        let chats: HashMap<Uuid, Vec<u8>> = sqlx::query_as(
+        let chats = self.keepers(me).await?;
+        let is_mine = |(keeper, call): &(HubKey, GoingCall)| chats.get(&call.chat) == Some(keeper);
+        Ok(going.into_iter().filter(is_mine).map(|(_, call)| call).collect())
+    }
+
+    /// The chats of this person, with the home that keeps each.
+    pub(crate) async fn keepers(&self, me: Sender) -> Result<HashMap<Uuid, HubKey>> {
+        let chats: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
             "select c.id, c.keeper from members m join chats c on c.id = m.chat where m.home = $1 and m.account = $2",
         )
         .bind(&me.address.home.0[..])
         .bind(me.address.account)
         .fetch_all(&self.0.pool)
-        .await?
-        .into_iter()
-        .collect();
-        let is_mine = |(keeper, call): &(HubKey, GoingCall)| chats.get(&call.chat).is_some_and(|it| it[..] == keeper.0);
-        Ok(going.into_iter().filter(is_mine).map(|(_, call)| call).collect())
+        .await?;
+        Ok(chats.into_iter().map(|(chat, keeper)| (chat, hub_key(keeper))).collect())
     }
 
     async fn going_here(&self) -> Vec<GoingCall> {
@@ -257,18 +262,20 @@ impl Messages {
     /// Tells the members of a chat whenever somebody comes into its call or leaves it.
     pub(crate) async fn follow_calls(self, mut changed: UnboundedReceiver<Uuid>) {
         while let Some(chat) = changed.recv().await {
-            if let Err(error) = self.tell_of_call(chat).await {
+            self.0.guests.look_at_calls(&self.0.calls.going().await);
+            if let Err(error) = self.tell_chat_and_homes(chat, CALLS).await {
                 tracing::warn!("Nobody hears of a change in a call: {error}");
             }
         }
     }
 
-    async fn tell_of_call(&self, chat: Uuid) -> Result<()> {
-        self.tell_here(chat, CALLS).await?;
+    /// Tells everybody in a chat that is kept here that there is something new about a topic.
+    pub(crate) async fn tell_chat_and_homes(&self, chat: Uuid, topic: &str) -> Result<()> {
+        self.tell_here(chat, topic).await?;
         let members = self.members(chat).await?;
         let homes = self.0.homes.connected().into_iter();
         for home in homes.filter(|home| members.iter().any(|who| who.home == home.key)) {
-            self.0.homes.tell(home.id, CALLS);
+            self.0.homes.tell(home.id, topic);
         }
         Ok(())
     }
