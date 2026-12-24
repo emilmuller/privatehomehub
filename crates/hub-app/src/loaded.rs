@@ -119,6 +119,13 @@ impl<T: Send + 'static> Loaded<T> {
         })
     }
 
+    pub fn ready_mut(&mut self) -> Option<&mut T> {
+        match self {
+            Self::Ready(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub fn ready(&self) -> Option<&T> {
         match self {
             Self::Ready(value) => Some(value),

@@ -11,6 +11,7 @@
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
+mod autonomy;
 mod background;
 pub mod bubble;
 mod changes;
