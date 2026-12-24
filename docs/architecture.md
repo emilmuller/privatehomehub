@@ -77,6 +77,7 @@ flowchart LR
     dates --> protocol
     files --> vision[hub-vision]
     files --> reader[hub-reader]
+    files --> search[hub-search]
     reader --> vision
     files --> web
     server --> agent[hub-agent]
@@ -126,6 +127,7 @@ flowchart LR
 | `hub-agent` | The AI at work: conversations, tools, schedules, permissions, and what it learns |
 | `hub-icons` | Our own icons, and draws them for an exact number of pixels |
 | `hub-screens` | Screens that the AI builds: runs their programs and says what is to be seen |
+| `hub-search` | Finds things by their words and by what they mean, on shelves that hold what the same people may see. Knows nothing about people or the hub. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-messages` | The post office for chats: keeps sealed letters in order and passes them on, without being able to open them |

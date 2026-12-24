@@ -4,11 +4,12 @@ use std::collections::HashSet;
 
 use hub_places::{Atlas, Place};
 use hub_protocol::{Location, PhotoFacts, TakenIn};
+use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
 
-use crate::{Files, FilesError, Result, Viewer, fold::Folded};
+use crate::{Files, FilesError, Result, Viewer};
 
 /// More of them come in several parts.
 const MOST: usize = 5000;
