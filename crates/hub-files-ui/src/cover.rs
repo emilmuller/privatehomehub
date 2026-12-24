@@ -26,6 +26,19 @@ pub fn photo(
     layers(photo, large, pictures, window, cx, |image| filling(image, radius, zoom))
 }
 
+/// The same, but all of it can be seen, which matters for a chart or a drawing.
+pub fn whole(
+    photo: &WallPhoto,
+    radius: Pixels,
+    pictures: &Entity<Pictures>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    layers(photo, false, pictures, window, cx, |image| {
+        framed(image, radius, |frame, size| ObjectFit::Contain.get_bounds(frame, size))
+    })
+}
+
 /// The same, but close to a face in it.
 pub fn portrait(
     photo: &WallPhoto,

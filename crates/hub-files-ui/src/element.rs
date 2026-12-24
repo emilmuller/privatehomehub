@@ -62,7 +62,7 @@ async fn fetch(session: Session, ids: Vec<Uuid>, search: Option<String>) -> Resu
         }
     }
     if let Some(words) = search {
-        let found = session.search(None, &words).await?.files;
+        let found = session.search(None, &words, None).await?.files;
         files.extend(
             found.into_iter().filter(|found| !files.iter().any(|file| file.id == found.id)).collect::<Vec<_>>(),
         );
@@ -82,8 +82,9 @@ impl Shown {
                 div().relative().flex_none().size(px(36.)).child(picture).into_any_element()
             });
             let note = match file.kind {
-                FileKind::Folder => "Folder".to_owned(),
-                _ => words::size(file.size as i64),
+                _ if let Some(within) = &file.within => within.written(),
+                FileKind::Folder => format!("Folder · {}", words::ago(file.added_at)),
+                _ => format!("{} · {}", words::size(file.size as i64), words::ago(file.added_at)),
             };
             let sign = || {
                 div()
@@ -101,7 +102,7 @@ impl Shown {
             div()
                 .id(("file", index))
                 .role(Role::Button)
-                .aria_label(file.name.clone())
+                .aria_label(file.title().to_owned())
                 .flex()
                 .items_center()
                 .gap(px(12.))
@@ -117,9 +118,13 @@ impl Shown {
                         .flex_1()
                         .min_w_0()
                         .child(
-                            div().truncate().text_body(&style).font_weight(FontWeight::MEDIUM).child(file.name.clone()),
+                            div()
+                                .truncate()
+                                .text_body(&style)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(file.title().to_owned()),
                         )
-                        .child(div().text_caption(&style).child(format!("{note} · {}", words::ago(file.added_at)))),
+                        .child(div().truncate().text_caption(&style).child(note)),
                 )
                 .into_any_element()
         });

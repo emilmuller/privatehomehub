@@ -208,27 +208,38 @@ impl Files {
                 written.1.push(source);
             }
         }
-        // Whose name, folder, albums, people and text contain all words.
+        // Whose name, folder, albums, people and text contain all words. For what is in a document, also its caption.
         let named = sqlx::query_as(
             "with words as (select * from unnest($2::text[]) with ordinality words (word, n)),
              said as (
-                 select w.n, i.id from words w join items i on strpos(lower(i.name), w.word) > 0
+                 select w.n, i.id, true as own from words w join items i on strpos(lower(i.name), w.word) > 0
                  where i.audience = any($1) and i.trashed_at is null
+                   and (i.kind <> 'enclosed' or i.name not like 'Picture %')
                  union
-                 select w.n, i.id from words w join items f on f.kind = 'folder' and strpos(lower(f.name), w.word) > 0
+                 select w.n, i.id, true from words w join items f on f.kind = 'folder' and strpos(lower(f.name), w.word) > 0
                  join items i on i.parent = f.id
                  where f.audience = any($1)
                  union
-                 select w.n, ai.item from words w join albums a on strpos(lower(a.name), w.word) > 0
+                 select w.n, ai.item, true from words w join albums a on strpos(lower(a.name), w.word) > 0
                  join album_items ai on ai.album = a.id
                  union
-                 select w.n, t.item from words w join tags t on strpos(lower(t.name), w.word) > 0
+                 select w.n, t.item, true from words w join tags t on strpos(lower(t.name), w.word) > 0
                  union
-                 select w.n, i.id from unnest($4::bigint[], $5::bytea[]) w (n, source) join items i on i.blob = w.source
+                 select w.n, i.id, true from unnest($4::bigint[], $5::bytea[]) w (n, source)
+                 join items i on i.blob = w.source
                  where i.audience = any($1) and i.trashed_at is null
+                 union
+                 select w.n, e.item, true from words w join enclosed e
+                   on strpos(lower(concat_ws(' ', e.about, e.under)), w.word) > 0
+                 union
+                 -- The name of a document is no reason to show all pictures in it, but it helps to say which one.
+                 select w.n, i.id, false from words w join items d on strpos(lower(d.name), w.word) > 0
+                 join items i on i.parent = d.id and i.kind = 'enclosed'
+                 where d.audience = any($1)
              )
              select i.id, i.blob, true
-             from (select id from said group by id having count(*) = cardinality($2)) all_said
+             from (select id from said group by id
+                   having count(distinct n) = cardinality($2) and bool_or(own)) all_said
              join items i on i.id = all_said.id
              where i.audience = any($1) and i.trashed_at is null and i.kind <> 'part'
              order by i.taken_at desc limit $3",

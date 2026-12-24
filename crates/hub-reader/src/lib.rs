@@ -3,22 +3,27 @@
 //! What is text already is taken as it is. Only what is a picture is looked at, because that takes seconds a page on
 //! the small computers that homes run on.
 
+mod book;
+mod drawing;
+mod enclosed;
+mod flow;
+mod mail;
 mod office;
 mod pdf;
+mod web;
+
+pub use enclosed::{Contents, Enclosed, VERSION as TAKEN_WITH, can_enclose, enclosed, place};
 
 use hub_vision::{Words, text_of};
 use image::DynamicImage;
-use mail_parser::MessageParser;
 
 /// Goes up when this reads something better, so that what was read before is read again.
-pub const VERSION: i32 = 1;
+pub const VERSION: i32 = 2;
 
 /// A longer book is only searched by its beginning.
 const MOST_TEXT: usize = 4_000_000;
 /// As many pages of a scan are looked at.
 const MOST_SCANNED: usize = 200;
-/// A mail in a mail in a mail is enough.
-const DEEPEST: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
@@ -30,11 +35,12 @@ pub enum ReadError {
     Words(#[from] hub_vision::VisionError),
 }
 
-/// A page of a document, a slide, a sheet, or an attachment.
+/// A page of a document, a slide, a sheet, or a chapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Page {
-    /// What to call it if it is more than a number: the name of a sheet or an attachment.
+    /// What to call it if it is more than a number: the name of a sheet, or the first heading in the contents of a book.
     pub name: Option<String>,
+    /// Headings begin with `#` like in Markdown, where the document says which lines are headings.
     pub text: String,
     /// Whether the words were read from a picture, so that some may be wrong.
     pub seen: bool,
@@ -59,6 +65,8 @@ pub enum Kind {
     Slides,
     OpenDocument,
     Sheets,
+    Book,
+    Web,
     Picture,
     Text,
 }
@@ -74,11 +82,15 @@ impl Kind {
             "pptx" | "pptm" | "ppsx" => Self::Slides,
             "odt" | "odp" => Self::OpenDocument,
             "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Self::Sheets,
+            "epub" => Self::Book,
+            "html" | "htm" | "xhtml" => Self::Web,
             "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "yaml" | "yml" | "toml" | "ini" | "log" | "ics" | "vcf" => {
                 Self::Text
             }
             _ if mime == "application/pdf" => Self::Pdf,
             _ if mime == "message/rfc822" => Self::Mail,
+            _ if mime == "application/epub+zip" => Self::Book,
+            _ if mime == "text/html" => Self::Web,
             // Drawings are text only to a computer.
             _ if mime.starts_with("image/svg") => return None,
             _ if mime.starts_with("image/") => Self::Picture,
@@ -92,7 +104,7 @@ impl Kind {
 /// does no harm. Without `words`, only what is text already is read.
 pub fn read(name: &str, mime: &str, bytes: &[u8], words: Option<&Words>) -> Result<Reading, ReadError> {
     let mut reader = Reader { words, reading: Reading::default(), text: 0, scanned: 0 };
-    reader.add(name, mime, bytes, 0)?;
+    reader.add(name, mime, bytes)?;
     Ok(reader.reading)
 }
 
@@ -104,21 +116,35 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn add(&mut self, name: &str, mime: &str, bytes: &[u8], depth: usize) -> Result<(), ReadError> {
+    fn add(&mut self, name: &str, mime: &str, bytes: &[u8]) -> Result<(), ReadError> {
         match Kind::of(name, mime).ok_or(ReadError::Unknown)? {
             Kind::Pdf => self.add_pdf(bytes)?,
-            Kind::Mail => self.add_mail(bytes, depth)?,
-            Kind::Word => self.add_text(None, &office::word(bytes).ok_or(ReadError::Damaged)?, false),
-            Kind::OpenDocument => self.add_text(None, &office::open_document(bytes).ok_or(ReadError::Damaged)?, false),
+            Kind::Mail => self.add_text(None, &mail::text(bytes).ok_or(ReadError::Damaged)?, false),
+            Kind::Word => self.add_text(None, &office::word::text(bytes).ok_or(ReadError::Damaged)?, false),
+            Kind::OpenDocument => {
+                for page in office::open::texts(bytes).ok_or(ReadError::Damaged)? {
+                    self.add_text(None, &page, false);
+                }
+            }
             Kind::Slides => {
-                for slide in office::slides(bytes).ok_or(ReadError::Damaged)? {
+                for slide in office::slides::texts(bytes).ok_or(ReadError::Damaged)? {
                     self.add_text(None, &slide, false);
                 }
             }
             Kind::Sheets => {
-                for (name, rows) in office::sheets(bytes, MOST_TEXT).ok_or(ReadError::Damaged)? {
+                for (name, rows) in office::sheets::texts(bytes, MOST_TEXT).ok_or(ReadError::Damaged)? {
                     self.add_text(Some(name), &rows, false);
                 }
+            }
+            Kind::Book => {
+                for (_, chapter) in book::Book::open(bytes).ok_or(ReadError::Damaged)?.chapters() {
+                    self.add_text(chapter.title().map(str::to_owned), &chapter.text(), false);
+                }
+            }
+            Kind::Web => {
+                let page = plain(bytes);
+                let text = web::flow(&page).map(|flow| flow.text());
+                self.add_text(None, &text.unwrap_or(page), false);
             }
             Kind::Picture => {
                 if self.words.is_none() {
@@ -136,7 +162,8 @@ impl Reader<'_> {
     fn add_text(&mut self, name: Option<String>, text: &str, seen: bool) {
         // Databases can't keep these, and they mean nothing.
         let text = text.replace('\0', "");
-        let text = text.trim();
+        // Tabs at the start keep a table in its columns.
+        let text = text.trim_end().trim_start_matches(['\n', '\r', ' ']);
         let end = text.floor_char_boundary(MOST_TEXT.saturating_sub(self.text));
         self.reading.is_cut |= end < text.len();
         self.text += end;
@@ -160,64 +187,25 @@ impl Reader<'_> {
 
     fn add_pdf(&mut self, bytes: &[u8]) -> Result<(), ReadError> {
         let document = pdf::Document::open(bytes).ok_or(ReadError::Damaged)?;
+        let headings = document.headings();
         let mut pages = document.pages();
         while let Some(page) = pages.next_page() {
             if self.text >= MOST_TEXT {
                 self.reading.is_cut = true;
                 break;
             }
+            let name = page.heading(&headings);
             match page.text() {
-                Some(text) => self.add_text(None, &text, false),
+                Some(text) => self.add_text(name, &text, false),
                 None if self.words.is_some() && self.scanned < MOST_SCANNED => match page.picture() {
-                    Some(picture) => self.look(None, picture)?,
-                    None => self.add_text(None, "", true),
+                    Some(picture) => self.look(name, picture)?,
+                    None => self.add_text(name, "", true),
                 },
                 None => {
                     self.reading.is_cut |= self.words.is_some();
                     self.reading.unseen |= self.words.is_none();
-                    self.add_text(None, "", true);
+                    self.add_text(name, "", true);
                 }
-            }
-        }
-        Ok(())
-    }
-
-    fn add_mail(&mut self, bytes: &[u8], depth: usize) -> Result<(), ReadError> {
-        let mail = MessageParser::default().parse(bytes).ok_or(ReadError::Damaged)?;
-        let mut text = String::new();
-        for (word, people) in [("From", mail.from()), ("To", mail.to())] {
-            let people = people.into_iter().flat_map(|people| people.mailboxes());
-            let people =
-                people.map(|one| [one.name(), one.address()].into_iter().flatten().collect::<Vec<_>>().join(" "));
-            let people = people.collect::<Vec<_>>().join(", ");
-            if !people.is_empty() {
-                text += &format!("{word}: {people}\n");
-            }
-        }
-        if let Some(date) = mail.date() {
-            text += &format!("Date: {}\n", date.to_rfc3339());
-        }
-        if let Some(subject) = mail.subject() {
-            text += &format!("Subject: {subject}\n");
-        }
-        text += "\n";
-        text += &mail.body_text(0).unwrap_or_default();
-        self.add_text(None, &text, false);
-        for part in mail.attachments() {
-            let nested = part.nested().map(|nested| format!("{}.eml", nested.subject().unwrap_or("Forwarded email")));
-            let name = nested.or_else(|| part.attachment_name().map(str::to_owned)).unwrap_or("Attachment".into());
-            let (_, mime) = hub_media::kind("", &name);
-            let bytes = part.decoded();
-            // Logos and what counts whether somebody opened it.
-            const SMALL: usize = 20_000;
-            if depth == DEEPEST || mime.starts_with("image/") && bytes.len() < SMALL {
-                continue;
-            }
-            let before = self.reading.pages.len();
-            // One that is broken does not make the rest unreadable.
-            let _ = self.add(&name, &mime, &bytes, depth + 1);
-            for page in &mut self.reading.pages[before..] {
-                page.name = Some(page.name.take().map_or(name.clone(), |inner| format!("{name}, {inner}")));
             }
         }
         Ok(())
@@ -225,7 +213,7 @@ impl Reader<'_> {
 }
 
 /// Text as computers save it: mostly UTF-8, sometimes UTF-16, and the old way of Windows in Western Europe.
-fn plain(bytes: &[u8]) -> String {
+pub(crate) fn plain(bytes: &[u8]) -> String {
     let wide = |of: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|pair| of([pair[0], pair[1]])).collect();
         String::from_utf16_lossy(&units)
@@ -248,15 +236,99 @@ mod tests {
         read(name, "", bytes, None).unwrap().pages
     }
 
+    /// Name, pages, about and words of everything in a document.
+    fn inside(name: &str, bytes: &[u8]) -> Vec<(String, Vec<u32>, String)> {
+        let contents = enclosed(name, "", bytes, Ok::<_, ReadError>).unwrap();
+        contents.all.into_iter().map(|one| (one.name, one.pages, one.about)).collect()
+    }
+
+    /// A photo of nothing in particular.
+    fn photo() -> Vec<u8> {
+        let picture =
+            image::RgbImage::from_fn(200, 100, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 13 % 256) as u8, 90]));
+        let mut jpeg = Vec::new();
+        DynamicImage::from(picture).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        jpeg
+    }
+
     #[test]
-    fn a_mail_brings_its_attachments() {
+    fn a_mail_and_its_attachments() {
         let mail = "From: Skolen <post@skolen.example>\r\nDate: Mon, 4 Jan 2027 09:00:00 +0100\r\nSubject: Tur\r\n\
             Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\
             Vi drar på tur.\r\n--b\r\nContent-Type: text/plain; name=\"liste.txt\"\r\n\
             Content-Disposition: attachment; filename=\"liste.txt\"\r\n\r\nMatpakke og regntøy\r\n--b--\r\n";
         let pages = text("Tur.eml", mail.as_bytes());
         assert!(pages[0].text.contains("Skolen post@skolen.example") && pages[0].text.ends_with("Vi drar på tur."));
-        assert_eq!((pages[1].name.as_deref(), pages[1].text.as_str()), (Some("liste.txt"), "Matpakke og regntøy"));
+        assert_eq!(pages.len(), 1);
+        assert_eq!(inside("Tur.eml", mail.as_bytes()), [("liste.txt".into(), vec![1], String::new())]);
+    }
+
+    #[test]
+    fn a_picture_in_a_document_keeps_its_caption() {
+        let blip = "<a:inline><a:docPr descr='Et rødt hus'/><a:blip r:embed='p1'/></a:inline>";
+        let paragraph = |inner: &str| format!("<w:p>{inner}</w:p>");
+        let words = |text: &str| paragraph(&format!("<w:t>{text}</w:t>"));
+        let document = format!(
+            "<w:d xmlns:w='w' xmlns:a='a' xmlns:r='r'>{}{}{}{}</w:d>",
+            words("Huset ble bygget i 1952."),
+            paragraph(blip),
+            words("Figur 1: Sett fra hagen"),
+            paragraph(blip),
+        );
+        let places = b"<R><Relationship Id='p1' Target='media/image1.jpg'/></R>";
+        let parts = [
+            ("word/document.xml", document.as_bytes()),
+            ("word/_rels/document.xml.rels", places),
+            ("word/media/image1.jpg", &photo()),
+        ];
+        let document = office::tests::archive(&parts);
+        let about = "Figur 1: Sett fra hagen Et rødt hus".to_owned();
+        assert_eq!(inside("Takst.docx", &document), [("Picture 1.jpg".into(), vec![], about)]);
+    }
+
+    #[test]
+    fn a_book_has_chapters() {
+        let container = b"<c><rootfile full-path='O/book.opf'/></c>";
+        let package = b"<package><manifest><item id='a' href='Text/one.xhtml'/><item id='b' href='Text/two.xhtml'/>\
+            </manifest><spine><itemref idref='a'/><itemref idref='b'/></spine></package>";
+        let one =
+            b"<html><head><title>x</title></head><body><h1>The   sea</h1><p>It was&nbsp;<i>blue</i>.</p></body></html>";
+        let two = b"<html><body><h2>Land</h2><figure><img src='../Images/a.jpg'/><figcaption>A field</figcaption>\
+            </figure><img src='../Images/a.jpg'/></body></html>";
+        let book = office::tests::archive(&[
+            ("META-INF/container.xml", container),
+            ("O/book.opf", package),
+            ("O/Text/one.xhtml", one),
+            ("O/Text/two.xhtml", two),
+            ("O/Images/a.jpg", &photo()),
+        ]);
+        let pages = text("Sea.epub", &book);
+        assert_eq!(
+            (pages[0].name.as_deref(), pages[0].text.as_str()),
+            (Some("The sea"), "# The sea\nIt was\u{a0}blue.")
+        );
+        assert_eq!(pages[1].text, "## Land\nA field");
+        assert_eq!(inside("Sea.epub", &book), [("Picture 1.jpg".into(), vec![2], "A field".into())]);
+    }
+
+    #[test]
+    fn says_where_something_is() {
+        assert_eq!(place("Manual.pdf", "", &[3], Some("Pipes")), "Page 3");
+        assert_eq!(place("Talk.pptx", "", &[2, 5], None), "Slides 2 and 5");
+        assert_eq!(place("Talk.odp", "", &[1, 2, 3], None), "Slide 1 and 2 more");
+        assert_eq!(place("Costs.xlsx", "", &[2], Some("Photos")), "Photos");
+        assert_eq!(place("Takst.docx", "", &[], Some("Kjøkken")), "Kjøkken");
+        assert_eq!(place("Sea.epub", "", &[2], None), "Chapter 2");
+        assert_eq!(place("Takst.docx", "", &[], None), "");
+    }
+
+    #[test]
+    fn a_web_page_that_was_saved_whole() {
+        use base64::prelude::*;
+        let picture = BASE64_STANDARD.encode(photo());
+        let page = format!("<p>Pannekaker<br>3 egg</p><img alt='Stekt' src='data:image/jpeg;base64,{picture}'>");
+        assert_eq!(text("a.html", page.as_bytes())[0].text, "Pannekaker\n3 egg");
+        assert_eq!(inside("a.html", page.as_bytes()), [("Picture 1.jpg".into(), vec![], "Stekt".into())]);
     }
 
     #[test]

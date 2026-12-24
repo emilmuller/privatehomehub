@@ -92,7 +92,7 @@ impl Files {
                                 longitude, uploaded_by, live_name, motion_at, motion_len)
              select audience, $2, case when $5 then 'part' when kind = 'part' then $6 else kind end, $3, mime, blob, width, height, seconds, taken_at, latitude, longitude, $4,
                     live_name, motion_at, motion_len
-             from items where blob = $1 order by added_at limit 1 returning id",
+             from items where blob = $1 and kind <> 'enclosed' order by added_at limit 1 returning id",
         )
         .bind(blob)
         .bind(new.parent)
@@ -139,7 +139,7 @@ impl Files {
                  taken_at = case when $3 in ('photo', 'video') then o.taken_at else coalesce($5, now()) end,
                  latitude = o.latitude, longitude = o.longitude,
                  live_name = o.live_name, motion_at = o.motion_at, motion_len = o.motion_len
-             from (select * from items where blob = $2 order by added_at limit 1) o where i.id = $1",
+             from (select * from items where blob = $2 and kind <> 'enclosed' order by added_at limit 1) o where i.id = $1",
         )
         .bind(replaces.file)
         .bind(blob)
@@ -152,6 +152,7 @@ impl Files {
             return Ok(None);
         }
         tx.commit().await?;
+        self.0.new_documents.notify_one();
         self.home_changed();
         self.file(viewer, replaces.file).await.map(Some)
     }
@@ -357,7 +358,8 @@ struct Now {
 async fn unchanged(tx: &mut PgConnection, audience: Uuid, replaces: &Replaces) -> Result<Now> {
     let now: Option<(String, Option<Uuid>)> = sqlx::query_as(
         "select i.name, i.parent from items i join blobs b on b.id = i.blob
-         where i.id = $1 and i.audience = $2 and i.trashed_at is null and b.content = $3 for update of i",
+         where i.id = $1 and i.audience = $2 and i.trashed_at is null and i.kind <> 'enclosed' and b.content = $3
+         for update of i",
     )
     .bind(replaces.file)
     .bind(audience)

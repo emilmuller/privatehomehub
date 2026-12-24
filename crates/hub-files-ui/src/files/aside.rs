@@ -1,13 +1,16 @@
 //! What is chosen, at the side: how it looks, what it is, and the first lines of a text.
 
+use std::sync::Arc;
+
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
 use hub_app::{Account, online, words};
 use hub_client::protocol::{File, FileKind, PreviewSize};
-use hub_ui::{ActiveStyle, Edge, FileIcon, StyledText, side, side_width};
+use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, StyledText, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
-use super::{ASIDE, Explorer, order, places::Where, things};
+use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
+use crate::cover::{photo, whole};
 
 /// How much of a text is fetched. Nobody reads more in a narrow column.
 const LINES: u64 = 6_000;
@@ -25,6 +28,7 @@ impl Explorer {
             return;
         }
         let Some(file) = self.all_chosen().pop() else { return };
+        self.look_into(&file, cx);
         if !order::is_text(&file) || self.lines.as_ref().is_some_and(|(id, _)| *id == file.id) {
             return;
         }
@@ -43,6 +47,121 @@ impl Explorer {
             });
         })
         .detach();
+    }
+
+    /// Fetches what is in a document. What was there before stays until then.
+    fn look_into(&mut self, file: &File, cx: &mut Context<Self>) {
+        if self.enclosed.as_ref().is_some_and(|(id, _)| *id != file.id) {
+            (self.enclosed, self.all_enclosed) = (None, false);
+        }
+        if !matches!(file.kind, FileKind::File | FileKind::Enclosed) || file.is_picture() || file.trashed_at.is_some() {
+            return;
+        }
+        let (session, id) = (Account::session(cx), file.id);
+        let answer = online(cx, async move { session.details(id).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(details) = answer.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.chosen.len() == 1 && this.chosen.contains(&id) {
+                    this.enclosed = Some((id, Arc::new(details.inside)));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The pictures of a document with their captions, and the files in it.
+    fn enclosed(&self, files: &Arc<Vec<File>>, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        const GAP: f32 = 10.;
+        /// So many are shown at first.
+        const FEW: usize = 8;
+        let style = cx.style();
+        let c = style.colors.clone();
+        let (pictures, others): (Vec<&File>, Vec<&File>) =
+            files.iter().partition(|file| file.has_preview && as_photo(file).is_some());
+        // A little less, because the line at the side takes some.
+        let width = ((room - GAP) / 2.).floor() - 1.;
+        let shown = if self.all_enclosed { pictures.len() } else { FEW.min(pictures.len()) };
+        let mut cards = Vec::new();
+        for file in &pictures[..shown] {
+            let Some(it) = as_photo(file) else { continue };
+            let picture = match file.mime.as_str() {
+                "image/jpeg" | "image/heic" | "image/avif" => photo(&it, false, px(5.), 1., &self.pictures, window, cx),
+                _ => whole(&it, px(3.), &self.pictures, window, cx),
+            };
+            let place = file.within.as_ref().map(|within| within.place.clone()).unwrap_or_default();
+            let (id, all) = (file.id, files.clone());
+            let words: SharedString = file.title().to_owned().into();
+            cards.push(
+                div()
+                    .id(("enclosed", file.id.as_u128() as u64))
+                    .role(Role::Button)
+                    .aria_label(words.clone())
+                    .w(px(width))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| this.look_at(all.to_vec(), id, window, cx)))
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px((width * 0.72).round()))
+                            .rounded(px(5.))
+                            .overflow_hidden()
+                            .bg(c.subtle_hover)
+                            .child(picture),
+                    )
+                    .child(
+                        div()
+                            .pt(px(5.))
+                            .text_caption(&style)
+                            .text_color(c.text)
+                            .text_ellipsis()
+                            .line_clamp(2)
+                            .child(words),
+                    )
+                    .child(div().text_caption(&style).truncate().child(place)),
+            );
+        }
+        let rows = others.iter().map(|file| {
+            let to_open = (*file).clone();
+            div()
+                .id(("enclosed", file.id.as_u128() as u64))
+                .role(Role::Button)
+                .aria_label(file.name.clone())
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h(px(34.))
+                .px(px(6.))
+                .mx(px(-6.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(|this| this.bg(c.subtle_hover))
+                .on_click(cx.listener(move |this, _, window, cx| this.click(&to_open, window, cx)))
+                .child(FileIcon::of(&file.name).size(px(20.)))
+                .child(div().flex_1().min_w_0().truncate().text_caption(&style).child(file.name.clone()))
+                .child(div().flex_none().text_caption(&style).child(words::size(file.size as i64)))
+        });
+        let rows: Vec<_> = rows.collect();
+        let more = (shown < pictures.len()).then(|| {
+            let words = format!("Show all {} pictures", pictures.len());
+            Button::new("all-enclosed", words).kind(Kind::Subtle).on_click(cx.listener(|this, _, _, cx| {
+                this.all_enclosed = true;
+                cx.notify();
+            }))
+        });
+        div()
+            .w_full()
+            .mt(px(18.))
+            .pt(px(14.))
+            .border_t_1()
+            .border_color(c.divider)
+            .child(div().pb(px(10.)).text_strong(&style).child("In this document"))
+            .children((!rows.is_empty()).then(|| div().pb(px(10.)).children(rows)))
+            .child(div().flex().flex_wrap().gap(px(GAP)).children(cards))
+            .children(more.map(|more| div().flex().ml(px(-10.)).pt(px(6.)).child(more)))
+            .into_any_element()
     }
 
     pub fn aside(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -123,12 +242,22 @@ impl Explorer {
         match file.kind {
             FileKind::Photo | FileKind::Video => facts.push(("Taken", moment(file.taken_at))),
             FileKind::File | FileKind::Part => facts.push(("Changed", moment(file.taken_at))),
-            FileKind::Folder => {}
+            FileKind::Folder | FileKind::Enclosed => {}
         }
-        facts.push(("Added", moment(file.added_at)));
+        match &file.within {
+            Some(within) => {
+                facts.push(("Document", within.name.clone().into()));
+                if !within.place.is_empty() {
+                    facts.push(("Place", within.place.clone().into()));
+                }
+            }
+            None => facts.push(("Added", moment(file.added_at))),
+        }
         if let Some(trashed) = file.trashed_at {
             facts.push(("Deleted", moment(trashed)));
         }
+        let enclosed = self.enclosed.as_ref().filter(|(id, files)| *id == file.id && !files.is_empty());
+        let enclosed = enclosed.map(|(_, files)| files.clone()).map(|files| self.enclosed(&files, room, window, cx));
         let folders = self.folders.read(cx);
         facts.push(("Where", folders.written(&Where::around(file)).replace('/', " › ").into()));
         div()
@@ -136,8 +265,9 @@ impl Explorer {
             .flex_col()
             .items_center()
             .child(div().flex().w_full().min_h(px(120.)).items_center().justify_center().child(shown))
-            .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.name.clone()))
+            .child(div().w_full().pt(px(14.)).text_strong(&style).child(file.title().to_owned()))
             .child(facts_of(facts, cx))
+            .children(enclosed)
     }
 }
 

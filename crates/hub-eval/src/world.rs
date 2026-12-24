@@ -353,7 +353,7 @@ impl World {
         std::fs::write(&path, content)?;
         let id = who.upload(&path, space, None, |_| {}).await?.id;
         for _ in 0..600 {
-            if who.search(None, word).await?.files.iter().any(|file| file.id == id) {
+            if who.search(None, word, None).await?.files.iter().any(|file| file.id == id) {
                 return Ok(id);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

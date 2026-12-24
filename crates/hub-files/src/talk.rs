@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::{FileDetails, Person};
+use hub_protocol::{FileDetails, FileKind, Person};
 use hub_talk::{Books, Me, Subject, TalkError, Thing, talk};
 use uuid::Uuid;
 
@@ -101,11 +101,16 @@ impl Files {
             .bind(id)
             .fetch_all(pool);
         let (albums, parts) = tokio::try_join!(albums, parts)?;
+        let inside = match file.kind {
+            FileKind::File | FileKind::Enclosed => self.enclosed_in(viewer, id).await?,
+            _ => Vec::new(),
+        };
         Ok(FileDetails {
             edited: self.edit_of(id).await?,
             tags: self.tags(viewer, id).await?,
             file,
             parts: parts.into_iter().map(|part| part.show(viewer)).collect(),
+            inside,
             albums,
             talk,
         })
