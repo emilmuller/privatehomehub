@@ -245,6 +245,7 @@ What people would want to know before they ask, such as a letter that waits for 
 - `Weight::Matters` is for what goes wrong if nobody does anything. Everything else is a `Note`.
 - Set `private` if it comes from something that only this person can see.
 - `look` runs often, so it reads what is there and asks no AI. If an AI has to judge, do that when the thing itself changes, and keep what it said.
+- An error from `look` means that nobody knows, and an empty list that nothing is the matter. After an error, people go on seeing what the feature said last, for a few minutes at most.
 - Tables of `home` and the private databases tell by themselves that something changed. Everything else calls `Notices::changed`.
 
 A screen that the AI builds does the same with a function `notices()`, see its guide.
@@ -487,6 +488,8 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 ## The day at a glance
 
 **Noticing** has one place (`hub-notice`). It asks every part of the hub what is the matter for one person, and puts it in order: what matters first, then what can be settled with a press, then what comes first. If two parts noticed the same thing, it is there once. Home shows what matters, the assistant reads the same list (`notices.list` and the others in `deeds.rs`), and whatever one of them settles is gone for both. Somebody can wave a notice off or turn off its kind. A kind that they wave off three times without ever using it moves to the end by itself. All that is remembered is in their private database.
+
+A part of the hub can have trouble for a moment, or take too long, such as on a slow device while a restore point is made. Its cards stay where they are then, instead of vanishing and coming back. The hub keeps in memory what each part said last to each person, for five minutes, and has the apps look again soon. A button on such a card still asks the part itself whether it is offered.
 
 **Whose time something takes** is said by `Occurrence::whose`: the people in the event who did not decline, or else whoever the calendar is about (`CalendarDetails::people`, which the hub guesses from the name, such as “Alice's work”), or else the owner of a private calendar. Everything below depends on it, so the app and the hub use the same function.
 

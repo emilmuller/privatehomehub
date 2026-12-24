@@ -1,10 +1,12 @@
 //! What the hub noticed for somebody: that nobody is free to fetch a child, that a letter waits, that a chore is late.
 //!
 //! Every part of the hub can notice something. It implements [`Lookout`], and says what is the matter for one person at
-//! the moment they look. Nothing is kept and no model is asked, so looking is cheap and never out of date. [`Notices`]
-//! puts what they all found in one order, leaves out what the person has waved off, and learns from it.
+//! the moment they look. No model is asked, so looking is cheap and never out of date. [`Notices`] puts what they all
+//! found in one order, leaves out what the person has waved off, and learns from it. When a part cannot answer for a
+//! moment, what it said last stands in for it.
 
 mod asked;
+mod memory;
 mod order;
 mod routes;
 mod store;
@@ -23,11 +25,14 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub use asked::{Asked, Here};
+use memory::Memory;
 pub use routes::router;
 use store::Store;
 
 /// Longer than this, nobody waits for one of the parts.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// Until the apps look again after a part had trouble.
+const RECOVERY: Duration = Duration::from_secs(5);
 
 /// An error is a sentence for people.
 pub type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
@@ -90,6 +95,7 @@ pub struct Notices {
     lookouts: Arc<RwLock<Vec<Arc<dyn Lookout>>>>,
     private: PrivateHomes,
     live: Live,
+    memory: Memory,
 }
 
 /// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
@@ -100,7 +106,7 @@ pub async fn furnish(home: Home) -> Result<()> {
 impl Notices {
     /// Begins with nobody on the lookout, because the parts that notice something may need this first.
     pub fn new(private: PrivateHomes, live: Live) -> Self {
-        Self { lookouts: Arc::default(), private, live }
+        Self { lookouts: Arc::default(), private, live, memory: Memory::default() }
     }
 
     pub fn add(&self, lookout: impl Lookout) {
@@ -120,10 +126,30 @@ impl Notices {
     /// [`in_front`](hub_protocol::notices::in_front).
     pub async fn of(&self, asked: &Asked) -> Result<Vec<Notice>> {
         let lookouts = self.lookouts();
-        let (found, store) =
-            futures::join!(join_all(lookouts.iter().map(|lookout| look(&**lookout, asked))), self.store(asked.user));
+        let looks = lookouts.iter().map(|lookout| look(&**lookout, asked));
+        let (found, store) = futures::join!(join_all(looks), self.store(asked.user));
         let known = store?.known().await?;
-        Ok(order::arrange(found.into_iter().flatten().collect(), &known, asked.now))
+        let mut notices = Vec::new();
+        for (lookout, answer) in lookouts.iter().zip(found) {
+            let (found, is_sure) = recall(&self.memory, lookout.id(), asked, answer);
+            notices.extend(found);
+            if !is_sure {
+                self.look_again(asked.user);
+            }
+        }
+        Ok(order::arrange(notices, &known, asked.now))
+    }
+
+    /// Nothing else would tell the apps when a part is over its trouble.
+    fn look_again(&self, user: Uuid) {
+        if self.memory.begin_to_wait(user) {
+            let notices = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(RECOVERY).await;
+                notices.memory.waited(user);
+                notices.changed(To::User(user));
+            });
+        }
     }
 
     pub async fn press(&self, asked: &Asked, press: &PressNotice) -> Result<Pressed> {
@@ -134,7 +160,10 @@ impl Notices {
                 if !notice.presses.iter().any(|press| offers(&press.does)) {
                     return Err(NoticeError::Gone);
                 }
-                in_time(lookout.press(asked, &own(&*lookout, &notice), with)).await.map_err(NoticeError::Invalid)?
+                let own = own(&*lookout, &notice);
+                let pressed = in_time(lookout.press(asked, &own, with)).await.map_err(NoticeError::Invalid)?;
+                self.memory.settled(asked, lookout.id(), &notice.id);
+                pressed
             }
             None => Pressed::default(),
         };
@@ -153,7 +182,12 @@ impl Notices {
 
     /// Leaves one out from now on. When it is no longer there anyway, nothing happens.
     pub async fn wave_off(&self, asked: &Asked, id: &str) -> Result<()> {
-        let Some((lookout, notice)) = self.find(asked, id).await? else { return Ok(()) };
+        let found = match self.find(asked, id).await {
+            // It is not acted upon, so what the part said last is good enough.
+            Err(NoticeError::Invalid(why)) => Some(self.remember(asked, id).ok_or(NoticeError::Invalid(why))?),
+            found => found?,
+        };
+        let Some((lookout, notice)) = found else { return Ok(()) };
         self.store(asked.user).await?.wave_off(&notice).await?;
         tell(&*lookout, asked, &notice, Reaction::WavedOff).await;
         Ok(())
@@ -161,7 +195,8 @@ impl Notices {
 
     pub async fn bring_back(&self, asked: &Asked, id: &str) -> Result<()> {
         self.store(asked.user).await?.bring_back(id).await?;
-        if let Some((lookout, notice)) = self.find(asked, id).await? {
+        // It is back already. This is only for what the part may learn from it.
+        if let Ok(Some((lookout, notice))) = self.find(asked, id).await {
             tell(&*lookout, asked, &notice, Reaction::BroughtBack).await;
         }
         Ok(())
@@ -190,23 +225,49 @@ impl Notices {
     /// Asks its part whether it is still the matter, so that nobody can press what is not offered to them.
     async fn find(&self, asked: &Asked, id: &str) -> Result<Option<(Arc<dyn Lookout>, Notice)>> {
         let Some(lookout) = self.lookout_of(id) else { return Ok(None) };
-        let notice = look(&*lookout, asked).await.into_iter().find(|notice| notice.id == id);
-        Ok(notice.map(|notice| (lookout, notice)))
+        let notices = look(&*lookout, asked).await.map_err(NoticeError::Invalid)?;
+        Ok(notices.into_iter().find(|notice| notice.id == id).map(|notice| (lookout, notice)))
+    }
+
+    /// The same without asking. It may have been settled in the meantime.
+    fn remember(&self, asked: &Asked, id: &str) -> Option<(Arc<dyn Lookout>, Notice)> {
+        let lookout = self.lookout_of(id)?;
+        let notice = self.memory.last(asked, lookout.id())?.into_iter().find(|notice| notice.id == id)?;
+        Some((lookout, notice))
     }
 }
 
-/// What one part found, with its name in front of the ids. A part that has trouble must not cost people the rest.
-async fn look(lookout: &dyn Lookout, asked: &Asked) -> Vec<Notice> {
+/// What one part found, with its name in front of the ids.
+async fn look(lookout: &dyn Lookout, asked: &Asked) -> Result<Vec<Notice>, String> {
     let part = lookout.id();
-    let mut notices = in_time(lookout.look(asked)).await.unwrap_or_else(|error| {
-        tracing::warn!("{part} cannot say what is the matter: {error}");
-        vec![]
-    });
+    let mut notices = in_time(lookout.look(asked)).await?;
     for notice in &mut notices {
         notice.id = format!("{part}:{}", notice.id);
         notice.kind = format!("{part}:{}", notice.kind);
     }
-    notices
+    Ok(notices)
+}
+
+/// A part that has trouble must not cost people the rest, and its own cards stay where they are for a while. The answer
+/// also says whether this is final. If not, it is worth looking again soon.
+fn recall(
+    memory: &Memory,
+    part: &'static str,
+    asked: &Asked,
+    answer: Result<Vec<Notice>, String>,
+) -> (Vec<Notice>, bool) {
+    match answer {
+        Ok(notices) => {
+            memory.keep(asked, part, &notices);
+            (notices, true)
+        }
+        Err(error) => {
+            tracing::warn!("{part} cannot say what is the matter: {error}");
+            let last = memory.last(asked, part);
+            let is_sure = last.is_none();
+            (last.unwrap_or_default(), is_sure)
+        }
+    }
 }
 
 /// A notice the way its part made it.
@@ -224,4 +285,92 @@ async fn tell(lookout: &dyn Lookout, asked: &Asked, notice: &Notice, reaction: R
 async fn in_time<T>(answer: Answer<'_, T>) -> Result<T, String> {
     let late = |_| Err("This takes too long at the moment".into());
     tokio::time::timeout(PATIENCE, answer).await.unwrap_or_else(late)
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::notices::Weight;
+    use jiff::{Timestamp, ToSpan, tz::TimeZone};
+
+    use super::*;
+
+    fn asked(user: Uuid, minute: i64) -> Asked {
+        let now = Timestamp::UNIX_EPOCH + minute.minutes();
+        Asked { user, person: user, now, zone: TimeZone::UTC, clock_24: true }
+    }
+
+    fn notice(id: &str) -> Notice {
+        Notice {
+            id: id.into(),
+            kind: "late".into(),
+            icon: "🧹".into(),
+            title: "The kitchen waits".into(),
+            text: String::new(),
+            weight: Weight::Note,
+            at: None,
+            people: vec![],
+            private: false,
+            about: None,
+            opens: None,
+            presses: vec![],
+        }
+    }
+
+    /// What somebody sees, and whether that is final.
+    fn seen(memory: &Memory, asked: &Asked, answer: Result<&[&str], &str>) -> (Vec<String>, bool) {
+        let answer = answer.map(|ids| ids.iter().map(|id| notice(id)).collect()).map_err(str::to_owned);
+        let (notices, is_sure) = recall(memory, "chores", asked, answer);
+        (notices.into_iter().map(|notice| notice.id).collect(), is_sure)
+    }
+
+    #[test]
+    fn what_a_part_said_stays_while_it_has_trouble_but_not_for_long() {
+        let (memory, bob) = (Memory::default(), Uuid::from_u128(1));
+        let trouble = Err("the database is away");
+        assert_eq!(
+            seen(&memory, &asked(bob, 0), Ok(&["dishes", "bins"])),
+            (vec!["dishes".into(), "bins".into()], true)
+        );
+        assert_eq!(seen(&memory, &asked(bob, 1), trouble), (vec!["dishes".into(), "bins".into()], false));
+        // The next answer counts, also if it is that nothing is the matter any more.
+        assert_eq!(seen(&memory, &asked(bob, 2), Ok(&[])), (vec![], true));
+        assert_eq!(seen(&memory, &asked(bob, 3), trouble), (vec![], false));
+
+        seen(&memory, &asked(bob, 4), Ok(&["dishes"]));
+        assert_eq!(seen(&memory, &asked(bob, 8), trouble), (vec!["dishes".into()], false));
+        assert_eq!(seen(&memory, &asked(bob, 9), trouble), (vec![], true));
+    }
+
+    #[test]
+    fn a_part_that_never_answered_is_asked_again_for_a_while() {
+        let (memory, bob) = (Memory::default(), Uuid::from_u128(1));
+        assert_eq!(seen(&memory, &asked(bob, 0), Err("not yet")), (vec![], false));
+        assert_eq!(seen(&memory, &asked(bob, 4), Err("not yet")), (vec![], false));
+        assert_eq!(seen(&memory, &asked(bob, 5), Err("not yet")), (vec![], true));
+    }
+
+    #[test]
+    fn nobody_is_shown_what_was_said_to_somebody_else() {
+        let (memory, bob, alice) = (Memory::default(), Uuid::from_u128(1), Uuid::from_u128(2));
+        seen(&memory, &asked(bob, 0), Ok(&["a letter"]));
+        assert_eq!(seen(&memory, &asked(alice, 0), Err("the database is away")), (vec![], false));
+    }
+
+    #[test]
+    fn what_somebody_settled_does_not_come_back_while_its_part_has_trouble() {
+        let (memory, bob) = (Memory::default(), asked(Uuid::from_u128(1), 0));
+        seen(&memory, &bob, Ok(&["dishes", "bins"]));
+        memory.settled(&bob, "chores", "dishes");
+        assert_eq!(seen(&memory, &bob, Err("the database is away")), (vec!["bins".into()], false));
+    }
+
+    #[test]
+    fn several_apps_that_wait_for_the_same_person_wait_once() {
+        let (memory, bob, alice) = (Memory::default(), Uuid::from_u128(1), Uuid::from_u128(2));
+        assert!(memory.begin_to_wait(bob));
+        assert!(!memory.begin_to_wait(bob));
+        assert!(memory.begin_to_wait(alice));
+        memory.waited(bob);
+        assert!(memory.begin_to_wait(bob));
+    }
 }

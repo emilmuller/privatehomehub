@@ -42,6 +42,8 @@ impl Screens {
                         let people = noticed.person.as_deref().and_then(person).into_iter().collect();
                         Notice { people, private, ..notice(&row, noticed, asked) }
                     })),
+                    // Then nobody knows what is the matter, which is not the same as nothing.
+                    Err(error @ (ScreenError::Home(_) | ScreenError::Database(_))) => return Err(error),
                     // The rest of the day has nothing to do with it.
                     Err(error) => tracing::warn!("The screen {} cannot say what it noticed: {error}", row.name),
                 }

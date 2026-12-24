@@ -112,7 +112,15 @@ pub async fn run(
         tries += 1;
         match once(reach, code, &about, &task).await {
             Err(Failure::Home(trouble)) if trouble.is_disconnect() && tries < TRIES => {}
-            Err(Failure::Home(trouble)) => return Err(ScreenError::Broken(trouble.to_string())),
+            Err(Failure::Home(trouble)) => {
+                let is_away = trouble.is_disconnect();
+                return Err(match trouble {
+                    // Nothing is wrong with the program.
+                    Trouble::Home(error) => ScreenError::Home(error),
+                    Trouble::Database(error) if is_away => ScreenError::Database(error),
+                    trouble => ScreenError::Broken(trouble.to_string()),
+                });
+            }
             Err(Failure::Refused(words)) => return Err(ScreenError::Refused(words)),
             Err(Failure::Program(problem)) => return Err(ScreenError::Broken(problem)),
             Ok(Seen { refused: Some(words), .. }) => return Err(ScreenError::Refused(words)),
