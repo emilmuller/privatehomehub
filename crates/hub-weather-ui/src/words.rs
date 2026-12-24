@@ -40,10 +40,16 @@ pub fn weather(hour: &WeatherHour) -> Weather {
         (true, false) => 1.,
         (false, _) => 0.,
     };
+    // The words and the symbol leave thin clouds out, and the sky has to look like what they say.
+    let most = match hour.sky.kind {
+        Sky::Clear => 0.12,
+        Sky::Fair => 0.35,
+        _ => 1.,
+    };
     Weather {
-        low: layers.low.max(least) as f32,
-        middle: layers.middle as f32,
-        high: layers.high as f32,
+        low: layers.low.max(least).min(most) as f32,
+        middle: layers.middle.min(most) as f32,
+        high: layers.high.min(most) as f32,
         rain: rain as f32,
         snow: snow as f32,
         fog: if hour.sky.kind == Sky::Fog { 0.9 } else { (layers.fog * 0.6) as f32 },

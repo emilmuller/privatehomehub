@@ -31,7 +31,7 @@ static PLACES: &[Section] = &[
 /// first, and not a dozen names.
 pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
     ("You", &[pages::APPEARANCE, pages::DEVICES, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
-    ("This computer", &[pages::NOTIFICATIONS, pages::START_AND_LOCK, pages::FILES_HERE]),
+    ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
     (
         "Your hub",

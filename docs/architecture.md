@@ -789,6 +789,12 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **The voice** is Opus with up to 96 kbit/s, in packets of 10 or 20 ms. NetEQ from WebRTC holds back as little as the network allows. When packets get lost, the ones after them bring the last second again in very few bits (DRED), so at 20 % loss only 2 % has to be made up instead of 17 %.
 
+**Music.** Somebody who turns noise cancellation off wants everything to be heard, such as an instrument. Then the voice uses the encoder of Opus for music, because the one for voices cuts deep notes.
+
+**The sound of a shared screen** goes along with its pictures, in stereo and with up to 160 kbit/s (`hub-audio/src/playback.rs`). Windows records what all programs play except this app, so nobody hears their own voice again. It has a lane of its own and comes after the voices: the hub only passes it on to devices that have room for it, and silence is not sent. The pictures of the screen wait for their sound, so that lips fit.
+
+**Devices.** People choose them in Settings, under *Calls*, or in the menu of a call. Whoever chose none gets what Windows uses, and a call moves along when a headset is connected or removed: `hub-calls` looks every three seconds, on a thread of its own. The settings page records a few seconds and plays them back through the same echo and noise filters as in a call (`hub-calls/src/testing.rs`), so people hear what others would hear. Nothing opens a microphone or a camera before somebody selects *Test*.
+
 **The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
 
 **The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. Another size takes a new compressor, which begins with a whole picture that is a little less sharp, but another pace does not (`hub-video/src/pacing.rs`). A new line, such as after the hub was started again, is a new beginning.
@@ -820,7 +826,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **The windows** (`hub-calls-ui`) only draw what `hub-calls` says. A picture stays on the graphics card's own path: opened there, made as large as it is drawn, and shown as a texture, so a call costs the rest of the app nothing. A call that comes in while a game, a film or a presentation fills the screen does not ring. The chat says afterwards that somebody called.
 
-`HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
+`HOMEHUB_PRETEND_CALLS=1` makes calls with made-up sound and pictures. No microphone and no camera is opened then. It also works on Linux without a screen: the app runs under `Xvfb` with `mesa-vulkan-drivers`. `cargo run --release -p hub-calls --example call_check` does the same without the app, in numbers.
 
 **Other homes.** The call of a chat is always on the hub that keeps the chat. A device of another home cannot reach that hub and does not try: its own hub opens a port for it and passes the packets on, as they are, over the connection that the two homes have anyway (`hub_relay::Passing`, `Homes::flow`). Both ends of the line are the device and the keeper, so what the device measures is the whole way, and the hub in the middle learns nothing. The addresses inside a home never leave it. Two people of different homes also talk like this, although it looks like any call between two to them: it is over when one of them says no or hangs up. A hub only speaks for its own people, devices are told apart together with their home, and the keeper tells the hubs of the members when somebody comes or goes, so *Join* appears in every home. `hub-server/tests/far_calls.rs` tries all of it with two complete hubs.
 

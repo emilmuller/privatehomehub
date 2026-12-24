@@ -12,7 +12,7 @@ use hub_call::{
     talk::{Event, Picture, Talk},
     voice::Hearing,
 };
-use hub_sound::Frame;
+use hub_sound::{Frame, Stereo};
 
 struct Pair {
     now: Instant,
@@ -92,6 +92,20 @@ fn hum(piece: usize) -> Frame {
     std::array::from_fn(|n| ((piece * 480 + n) as f32 * 220. / 48_000. * std::f32::consts::TAU).sin() * 0.2)
 }
 
+/// Something else on the left than on the right.
+fn film(piece: usize) -> Stereo {
+    let tone = |n, pitch: f32| ((piece * 480 + n) as f32 * pitch / 48_000. * std::f32::consts::TAU).sin() * 0.2;
+    std::array::from_fn(|n| [tone(n, 440.), tone(n, 1000.)])
+}
+
+/// How much of a tone there is, as its loudness.
+fn tone(sound: &[f32], pitch: f32) -> f32 {
+    let turn = |n: usize| (n as f32 * pitch / 48_000. * std::f32::consts::TAU).sin_cos();
+    let parts = sound.iter().enumerate().map(|(n, x)| (x * turn(n).0, x * turn(n).1));
+    let (sin, cos) = parts.fold((0., 0.), |sum, part| (sum.0 + part.0, sum.1 + part.1));
+    f32::hypot(sin, cos) * 2. / sound.len() as f32
+}
+
 fn power(sound: &[f32]) -> f32 {
     sound.iter().map(|x| x * x).sum::<f32>() / sound.len() as f32
 }
@@ -104,7 +118,7 @@ fn key(epoch: u64) -> CallKey {
 fn people_hear_and_see_each_other_at_home() {
     let mut pair = Pair::new(Weather::HOME, [key(1), key(1)]);
     pair.connect();
-    pair.talks[0].show(Showing { camera: 10_000_000, screen: 0 });
+    pair.talks[0].show(Showing { camera: 10_000_000, ..Showing::default() });
     let (start, mut heard, mut sent) = (pair.now, Vec::new(), Vec::new());
     for piece in 0..500 {
         if pair.talks[0].has_room(pair.now, Kind::Camera) {
@@ -122,6 +136,41 @@ fn people_hear_and_see_each_other_at_home() {
     let seen = |two: (&Picture, &Picture)| two.0.data == two.1.data && two.0.at.abs_diff(two.1.at).as_millis() == 0;
     assert!(sent.len() > 440 && pair.pictures.len() >= sent.len() - 2, "{} of {}", pair.pictures.len(), sent.len());
     assert!(sent.iter().zip(&pair.pictures).all(seen));
+}
+
+#[test]
+fn a_shared_screen_sounds_like_the_original() {
+    let far = Weather { room: 8_000_000, delay: Duration::from_millis(30), loss: 0.02, ..Weather::HOME };
+    for weather in [Weather::HOME, far] {
+        let mut pair = Pair::new(weather, [key(1), key(1)]);
+        pair.connect();
+        pair.talks[0].show(Showing { screen: 4_000_000, sound: true, ..Showing::default() });
+        let mut heard: Vec<Option<Stereo>> = Vec::new();
+        for piece in 0..900 {
+            // It plays for a while, stops, and goes on.
+            let sound = if (400..650).contains(&piece) { [[0.; 2]; 480] } else { film(piece) };
+            pair.talks[0].play_along(pair.now, &sound).unwrap();
+            // The new key comes in the middle of it.
+            if piece == 200 {
+                let now = pair.now;
+                pair.talks.iter_mut().for_each(|talk| talk.renew(now, key(2)));
+            }
+            pair.pass(&hum(piece));
+            heard.push(pair.talks[1].hear_along());
+        }
+        for part in [&heard[150..390], &heard[750..890]] {
+            let sound: Vec<[f32; 2]> = part.iter().flat_map(|sound| sound.expect("something plays")).collect();
+            for (side, pitch, other) in [(0, 440., 1000.), (1, 1000., 440.)] {
+                // In short parts, because a clock that is corrected moves the tone.
+                let one: Vec<f32> = sound.iter().map(|both| both[side]).collect();
+                let mean =
+                    |pitch| one.chunks(4800).map(|part| tone(part, pitch)).sum::<f32>() / (one.len() / 4800) as f32;
+                let (right, wrong) = (mean(pitch), mean(other));
+                assert!(right > 0.16 && right < 0.24 && wrong < 0.02, "{right} and {wrong} on side {side}");
+            }
+        }
+        assert!(heard[620..650].iter().all(Option::is_none), "nothing is sent while nothing plays");
+    }
 }
 
 #[test]
@@ -176,7 +225,7 @@ fn a_line_that_breaks_is_noticed_at_once_and_comes_back() {
 fn begins(weather: Weather) -> (Vec<u32>, Hearing) {
     let mut pair = Pair::new(weather, [key(1), key(1)]);
     pair.connect();
-    pair.talks[0].show(Showing { camera: 10_000_000, screen: 0 });
+    pair.talks[0].show(Showing { camera: 10_000_000, ..Showing::default() });
     let start = pair.now;
     let mut gets = Vec::new();
     for piece in 0..800 {

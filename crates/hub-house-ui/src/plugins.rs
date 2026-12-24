@@ -155,11 +155,11 @@ impl PluginsPage {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_strong(&style).child("Other"))
+                .child(div().text_strong(&style).child("Create a plugin with AI"))
                 .child(div().text_caption(&style).child(
                 "Describe what you want to connect. The AI writes the plugin, and you can see what it has access to.",
             ));
-        let button = Button::new("build", "Ask the AI").disabled(is_empty);
+        let button = Button::new("build", "Create").disabled(is_empty);
         Card::new()
             .child(div().flex().items_center().gap(px(16.)).child(Light::new("wish-light", px(24.))).child(words))
             .child(
@@ -167,7 +167,7 @@ impl PluginsPage {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().flex_1().min_w_0().child(Field::new(&self.wish, "Available plugins").bare()))
+                    .child(div().flex_1().min_w_0().child(Field::new(&self.wish, "What to connect").bare()))
                     .child(button.on_click(cx.listener(|this, _, _, cx| this.build(cx)))),
             )
     }

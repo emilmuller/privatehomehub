@@ -30,6 +30,7 @@ mod naming;
 mod news;
 pub mod offers;
 mod page;
+mod places;
 mod preview;
 mod setup;
 pub mod talk;
@@ -44,7 +45,7 @@ use hub_app::{Section, go_to_and};
 use hub_ui::Icon;
 
 pub use glance::AtHand;
-pub use hub_elements_ui::{look, written};
+pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
