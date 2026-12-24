@@ -2,6 +2,7 @@
 //! people say or look like.
 //!
 //! - [`line`] is the way between two devices, or between a device and the hub.
+//! - [`browser`] is the way between the hub and a guest's browser, and [`disguise`] is how sealed pictures get through it.
 //! - [`again`] brings lost sound back on a short way.
 //! - [`jam`] notices within a moment that a line became too narrow.
 //! - [`pieces`] cuts pictures into packets and puts them together again.
@@ -12,6 +13,9 @@
 //! Nothing in here opens a socket, looks at a clock or waits.
 
 pub mod again;
+pub mod browser;
+pub mod disguise;
+mod end;
 pub mod jam;
 pub mod line;
 pub mod pieces;

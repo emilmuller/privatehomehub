@@ -80,6 +80,11 @@ impl Secrets {
         Ok(*self.key("away")?.as_bytes())
     }
 
+    /// What relays know this hub by when people without an account join a meeting. Links have the other half of it.
+    pub fn guests(&self) -> anyhow::Result<[u8; 32]> {
+        Ok(*self.key("guests")?.as_bytes())
+    }
+
     /// Who the AI is in chats. It has an account key like everybody else.
     pub fn ai_account(&self) -> anyhow::Result<AccountKey> {
         let secret = self.get("ai-account", || Ok(AccountKey::generate().as_bytes().to_vec()))?;
