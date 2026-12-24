@@ -10,7 +10,14 @@ const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 #[test]
 fn every_look_can_be_painted() {
-    let Ok(gpu) = Gpu::find() else { return };
+    for is_strong in [false, true] {
+        let Ok(mut gpu) = Gpu::find() else { return };
+        gpu.is_strong = is_strong;
+        paint_all(gpu);
+    }
+}
+
+fn paint_all(gpu: Gpu) {
     let mut studio = Studio::open(gpu, FORMAT).unwrap();
     let room = RgbaImage::from_fn(320, 180, |x, y| Rgba([90 + (x / 4) as u8, 80 + (y / 2) as u8, 100, 255]));
     let own = std::env::temp_dir().join(format!("hub-looks-{}.png", std::process::id()));

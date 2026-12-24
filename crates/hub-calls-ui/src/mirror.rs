@@ -42,7 +42,7 @@ impl Mirror {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PATIENCE).await;
             _ = this.update(cx, |this: &mut Self, cx| {
-                this.trouble = this.trouble.or(Some(Trouble::NoCamera));
+                this.trouble = this.trouble.or(Some(Trouble::CameraBusy));
                 cx.notify();
             });
         })

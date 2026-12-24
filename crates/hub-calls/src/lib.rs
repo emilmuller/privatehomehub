@@ -195,6 +195,8 @@ pub enum Trouble {
     MicrophoneNotAllowed,
     NoSpeakers,
     NoCamera,
+    /// There is one, but it gives no pictures. Most of the time another app uses it.
+    CameraBusy,
     CameraNotAllowed,
     NoScreen,
     /// The background can't be hidden on this computer, so the camera is off.

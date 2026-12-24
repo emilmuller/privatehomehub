@@ -155,9 +155,10 @@ impl Sending {
                 tracing::warn!("{:?} ended: {error}", film.kind);
                 let trouble = match (film.kind, &error) {
                     (Kind::Screen, _) => Trouble::NoScreen,
-                    _ if film.dressing.is_given_up() => Trouble::NoEffects,
+                    _ if film.dressing.is_given_up() && film.views.look().hides() => Trouble::NoEffects,
                     (_, VideoError::NotAllowed) => Trouble::CameraNotAllowed,
-                    _ => Trouble::NoCamera,
+                    _ if cameras().is_empty() => Trouble::NoCamera,
+                    _ => Trouble::CameraBusy,
                 };
                 _ = film.inputs.send(Input::NoPictures(film.call, film.kind, trouble));
             }

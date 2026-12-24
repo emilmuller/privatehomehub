@@ -16,6 +16,8 @@ use crate::app::App;
 
 /// Said by whatever signs a device in or out.
 pub const DEVICES: &str = "devices";
+/// Said when somebody gets, renames, uses or loses a passkey.
+pub const PASSKEYS: &str = "passkeys";
 /// Said when somebody gets an account, and when the hub gets another name.
 pub const ACCOUNTS: &str = "accounts";
 

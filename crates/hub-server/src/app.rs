@@ -38,7 +38,7 @@ use tower_http::trace::TraceLayer;
 use crate::{
     addresses, auth,
     away::{self, Away},
-    live, manage, place,
+    live, manage, passkeys, place,
     start_by_itself::{self, StartByItself},
 };
 
@@ -78,6 +78,7 @@ pub struct App {
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
+    pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
 }
 
@@ -131,6 +132,7 @@ pub fn router(app: App) -> Router {
     let small_requests = Router::new()
         .route("/hub", get(hub_info))
         .merge(auth::router())
+        .merge(passkeys::router())
         .merge(manage::router())
         .merge(place::router())
         .merge(hub_weather::router())
