@@ -2760,7 +2760,9 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         service.add_mailbox(email, "password");
         let account =
             NewAccount { service: "other".into(), address: None, username: email.into(), password: "password".into() };
-        session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+        let mailbox = session.add_mailbox(&NewMailbox { account, sends: None }).await.unwrap();
+        assert!(!mailbox.details.sorts, "nobody has allowed that yet");
+        session.change_mailbox(mailbox.id, &MailboxDetails { sorts: true, ..mailbox.details }).await.unwrap();
     };
     let start = async |session: &Session, tool: &str, with: Value| {
         let ai = session.ai();
@@ -2866,7 +2868,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     let (ai, id, waits) = ask(&draft).await;
     ai.answer(waits.calls[0].id, &Answer::AllowOnce).await.unwrap();
     let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
-    assert!(!failed && said.contains("goes out"), "{said}");
+    assert!(!failed && said.contains("will be sent"), "{said}");
     assert!(matches!(emil.mail_draft(draft.id).await.unwrap().state, DraftState::Waiting { .. }));
     emil.stop_mail(draft.id).await.unwrap();
 

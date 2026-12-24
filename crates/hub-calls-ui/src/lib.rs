@@ -4,21 +4,26 @@
 //! for the call itself. The work is done by `hub-calls`, on threads of its own, so a call goes on undisturbed whatever
 //! the app is busy with.
 
+mod backgrounds;
 mod chosen;
+mod devices;
+mod effects;
 mod grid;
+mod mirror;
 mod picture;
 mod quiet;
 mod ringing;
+mod settings;
 mod window;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{Stream, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
 use hub_app::{Account, HubIs, Loaded, Online, StaysOn, follow, stay_on};
 use hub_call_in::{Phone, others};
-use hub_calls::{CallView, Caller, Devices, Ending, Setup, Stage};
+use hub_calls::{CallView, Caller, Devices, Ending, Look, Setup, Stage};
 use hub_client::{
     Chats as Client,
     messenger::{ChatView, MemberView, Reach},
@@ -27,9 +32,12 @@ use hub_client::{
 use tokio::sync::mpsc::UnboundedReceiver;
 use uuid::Uuid;
 
+pub use effects::open_effects;
 pub use ringing::GREEN;
+pub use settings::CALL_SETTINGS;
 
-/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then.
+/// Set this to try calls with made-up sound and pictures. No microphone and no camera is opened then. If it is the path of
+/// a photo, that is what the made-up camera sees.
 const PRETEND: &str = "HOMEHUB_PRETEND_CALLS";
 
 /// The calls of whoever is signed in.
@@ -45,6 +53,7 @@ pub struct Calls {
     window: Option<AnyWindowHandle>,
     is_opening: bool,
     devices: Devices,
+    look: Look,
     /// How the last call that began here ended.
     ending: Option<Ending>,
     /// The computer does not go to sleep in the middle of a call.
@@ -53,7 +62,8 @@ pub struct Calls {
     going: Loaded<Vec<GoingCall>>,
 }
 
-struct Now(WeakEntity<Calls>);
+/// The calls of whoever is signed in. `None` if this computer cannot make any, and not there at all until that is known.
+struct Now(Option<WeakEntity<Calls>>);
 
 impl Global for Now {}
 
@@ -76,16 +86,21 @@ fn news(caller: &Caller, ended: UnboundedReceiver<Ending>) -> impl Stream<Item =
 impl Calls {
     /// Listens for calls in these chats, for as long as somebody holds what comes back. `None` if this device cannot call.
     pub fn listen(client: Client, cx: &mut App) -> Option<Entity<Self>> {
-        let pretend = std::env::var_os(PRETEND).is_some();
-        let setup = Setup { pretend, devices: chosen::load(), ..Setup::default() };
+        let pretend = std::env::var_os(PRETEND).map(PathBuf::from);
+        let pretend_view = pretend.clone().filter(|view| view.is_file());
+        let setup = Setup { pretend: pretend.is_some(), pretend_view, devices: chosen::devices(), ..Setup::default() };
         let phone = Phone::start(Account::session(cx), client.clone(), setup, &Online::handle(cx));
-        let (phone, ended) = phone.inspect_err(|error| tracing::error!(%error, "there can be no calls")).ok()?;
-        let calls = cx.new(|cx| Self::new(client, phone, ended, cx));
-        cx.set_global(Now(calls.downgrade()));
-        Some(calls)
+        let calls = phone
+            .inspect_err(|error| tracing::error!(%error, "there can be no calls"))
+            .ok()
+            .map(|(phone, ended)| cx.new(|cx| Self::new(client, phone, ended, cx)));
+        cx.set_global(Now(calls.as_ref().map(Entity::downgrade)));
+        calls
     }
 
     fn new(client: Client, phone: Phone, ended: UnboundedReceiver<Ending>, cx: &mut Context<Self>) -> Self {
+        let look = chosen::look(cx);
+        phone.caller.use_look(look.clone());
         let mut news = follow(cx, news(&phone.caller, ended));
         cx.spawn(async move |this, cx| {
             while let Some(news) = news.recv().await {
@@ -126,7 +141,8 @@ impl Calls {
             seen: Vec::new(),
             window: None,
             is_opening: false,
-            devices: chosen::load(),
+            devices: chosen::devices(),
+            look,
             ending: None,
             stays_on: None,
             going: Loaded::Loading,
@@ -199,10 +215,24 @@ impl Calls {
         self.calls.iter().find(|call| call.id == id)
     }
 
-    fn use_devices(&mut self, change: impl FnOnce(&mut Devices)) {
+    /// Those of whoever is signed in. Nothing if this device cannot call, or not yet.
+    fn here(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<Now>()?.0.as_ref()?.upgrade()
+    }
+
+    fn use_devices(&mut self, change: impl FnOnce(&mut Devices), cx: &mut Context<Self>) {
         change(&mut self.devices);
-        chosen::save(&self.devices);
+        cx.notify();
+        chosen::save_devices(&self.devices);
         self.caller.use_devices(self.devices.clone());
+    }
+
+    /// Others see it with the next picture.
+    fn change_look(&mut self, change: impl FnOnce(&mut Look), cx: &mut Context<Self>) {
+        change(&mut self.look);
+        chosen::save_look(&self.look, cx);
+        self.caller.use_look(self.look.clone());
+        cx.notify();
     }
 
     fn chat(&self, id: Uuid) -> Option<Arc<ChatView>> {
@@ -283,7 +313,7 @@ impl Calls {
 
 /// What goes on in a chat, or `None` if nobody talks there. It changes with [`Calls::everywhere`].
 pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
-    let calls = cx.try_global::<Now>()?.0.upgrade()?;
+    let calls = Calls::here(cx)?;
     let calls = calls.read(cx);
     if let Some(active) = calls.active().filter(|call| call.chat == chat) {
         return Some(Going { people: active.others.len() + 1, video: active.video, is_here: true });
@@ -297,7 +327,7 @@ pub fn going(chat: Uuid, cx: &App) -> Option<Going> {
 
 /// Calls everybody in a chat, or shows the call that is going on there.
 pub fn call(chat: Uuid, video: bool, cx: &mut App) {
-    let Some(calls) = cx.try_global::<Now>().and_then(|now| now.0.upgrade()) else { return };
+    let Some(calls) = Calls::here(cx) else { return };
     let this = calls.read(cx);
     this.caller.call(chat, video);
     if let Some(window) = this.window {

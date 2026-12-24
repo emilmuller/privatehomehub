@@ -128,7 +128,7 @@ fn target(device: &Device, cx: &App) -> Option<AnyElement> {
             .large()
             .on_click(move |_, window, cx| act(&of, step(&of, turns), window, cx))
     };
-    let (less, more) = (stepper("less", "minus", "Less", -1.), stepper("more", "add", "More", 1.));
+    let (less, more) = (stepper("less", "minus", "Decrease", -1.), stepper("more", "add", "Increase", 1.));
     let big = words::measure(target, unit);
     // The nearest step to wherever somebody points.
     let nearest = {
@@ -209,7 +209,7 @@ fn deeds(device: &Device) -> Vec<Button> {
         button(device, "dock", "Return to dock", "home"),
         button(device, "lock", "Lock", "lock").filter(|_| device.is_on != Some(false)),
         button(device, "unlock", "Unlock", "unlock").filter(|_| device.is_on != Some(true)),
-        button(device, "disarm", "Turn off", "unlock").filter(|_| device.is_on != Some(false)),
+        button(device, "disarm", "Disarm", "unlock").filter(|_| device.is_on != Some(false)),
         button(device, "run", "Run", "play"),
     ];
     known.into_iter().flatten().collect()

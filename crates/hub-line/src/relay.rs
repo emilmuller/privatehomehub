@@ -191,6 +191,8 @@ struct Getting {
     screen: Share,
     /// The same for the screen.
     screen_narrow: Option<Instant>,
+    /// Since when there is no room for what their screen plays.
+    silent: Option<Instant>,
     passing: HashMap<Kind, Passing>,
 }
 
@@ -436,7 +438,10 @@ impl Relay {
                 sits.streams.entry(kind).or_default().flow.add(now, data.len() + AROUND);
             }
             for (_, other) in self.seats.iter_mut().filter(|(other, _)| **other != seat) {
-                other.send(now, out, time, true, data.clone());
+                let is_silent = other.getting.get(&seat).is_some_and(|getting| getting.silent.is_some());
+                if kind == Kind::Voice || !is_silent {
+                    other.send(now, out, time, true, data.clone());
+                }
             }
             return;
         }
@@ -526,6 +531,7 @@ impl Relay {
                 sits.streams.iter().map(rate)
             })
             .collect();
+        self.share_sounds(now);
         let mut begins = Vec::new();
         let rooms: Vec<u32> = self.seats.keys().map(|seat| self.for_pictures(*seat, now)).collect();
         for ((&seat, sits), room) in self.seats.iter_mut().zip(rooms) {
@@ -540,14 +546,38 @@ impl Relay {
         }
     }
 
-    /// What is left for pictures on the way to a device, once it can hear everybody and what their screens play.
-    fn for_pictures(&self, seat: u16, now: Instant) -> u32 {
+    /// What is left on the way to a device once it can hear everybody.
+    fn after_voices(&self, seat: u16, now: Instant) -> u32 {
         let others = self.seats.iter().filter(|(other, _)| **other != seat);
-        let rate = |sits: &Seat, kind, unknown| {
-            sits.streams.get(&kind).map_or(unknown, |stream: &Stream| stream.flow.rate(now, unknown))
-        };
-        let sounds = others.map(|(_, sits)| rate(sits, Kind::Voice, VOICE) + rate(sits, Kind::ScreenSound, 0)).sum();
-        (self.seats.get(&seat).map_or(0, |sits| sits.room) / 10 * 9).saturating_sub(sounds)
+        let voices = others.map(|(_, sits)| sits.sounds(now, Kind::Voice).unwrap_or(VOICE)).sum();
+        (self.seats.get(&seat).map_or(0, |sits| sits.room) / 10 * 9).saturating_sub(voices)
+    }
+
+    /// What is left for pictures, once it also hears what their screens play.
+    fn for_pictures(&self, seat: u16, now: Instant) -> u32 {
+        let is_heard = |(_, getting): &(&u16, &Getting)| getting.silent.is_none();
+        let getting = self.seats.get(&seat).into_iter().flat_map(|sits| sits.getting.iter().filter(is_heard));
+        let screens = getting.filter_map(|(whose, _)| self.seats.get(whose)?.sounds(now, Kind::ScreenSound)).sum();
+        self.after_voices(seat, now).saturating_sub(screens)
+    }
+
+    /// Decides who hears what screens play. A film without its sound is worth little, so it comes before all pictures.
+    fn share_sounds(&mut self, now: Instant) {
+        let sounds: BTreeMap<u16, u32> =
+            self.seats.iter().filter_map(|(seat, sits)| Some((*seat, sits.sounds(now, Kind::ScreenSound)?))).collect();
+        let rooms: Vec<u32> = self.seats.keys().map(|seat| self.after_voices(*seat, now)).collect();
+        for (sits, mut left) in self.seats.values_mut().zip(rooms) {
+            for (whose, getting) in &mut sits.getting {
+                let needs = sounds.get(whose).copied().unwrap_or_default();
+                let fits = needs <= left
+                    && getting.silent.is_none_or(|since| {
+                        // Coming and going would be worse than nothing.
+                        now >= since + SETTLED && needs + needs / 2 <= left
+                    });
+                getting.silent = if fits { None } else { getting.silent.or(Some(now)) };
+                left -= if fits { needs } else { 0 };
+            }
+        }
     }
 
     /// Somebody came or went, which nobody should have to wait for.
@@ -665,6 +695,11 @@ impl Seat {
 
     fn gets(&self, lane: Lane) -> bool {
         self.getting.get(&lane.whose).is_some_and(|getting| getting.of(lane.kind) != Share::Nothing)
+    }
+
+    /// How much a sound from this device needs at the moment, in bits a second.
+    fn sounds(&self, now: Instant, kind: Kind) -> Option<u32> {
+        self.streams.get(&kind).map(|stream| stream.flow.rate(now, VOICE))
     }
 
     /// The most that each voice may need that this device hears.

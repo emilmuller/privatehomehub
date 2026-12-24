@@ -15,7 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::family::{Family, sign_in};
+use crate::family::{Family, sign_in, sign_in_again};
 
 /// Somebody with an open app.
 struct Phone {
@@ -39,6 +39,20 @@ impl Phone {
             async move { session.keep_up(&chats).await }
         });
         Ok(Self { session, chats, app })
+    }
+
+    /// The phone that somebody had the last time as well, with everything it remembers. Otherwise a new one.
+    async fn keep(hub: SocketAddr, name: &str, folder: &Path) -> anyhow::Result<Self> {
+        tokio::fs::create_dir_all(folder).await?;
+        let file = folder.join("device.json");
+        let known = tokio::fs::read(&file).await.ok().and_then(|saved| serde_json::from_slice(&saved).ok());
+        let session = match known {
+            Some(saved) => sign_in_again(hub, &saved).await?,
+            None => sign_in(hub, name).await?,
+        };
+        // By this the hub recognises the phone. Nobody gets in with it without the password.
+        tokio::fs::write(&file, serde_json::to_vec(&session.save().locked())?).await?;
+        Self::open(&session, folder).await
     }
 
     fn address(&self) -> Address {
@@ -219,10 +233,8 @@ pub async fn fill(family: &Family, data: &Path) -> anyhow::Result<()> {
 
 /// Emma and Rose are there for as long as the test home runs.
 pub async fn stay(hub: SocketAddr, data: &Path) -> anyhow::Result<()> {
-    let folder = tempdir(data)?;
     for (name, words, way) in [("emma", EMMA, TO_THE_PALACE), ("rose", ROSE, AT_THE_CAFE)] {
-        let session = sign_in(hub, name).await?;
-        let phone = Arc::new(Phone::open(&session, &folder).await?);
+        let phone = Arc::new(Phone::keep(hub, name, &data.join("phones").join(name)).await?);
         tokio::spawn({
             let phone = phone.clone();
             async move { phone.answer(words).await }
@@ -264,14 +276,24 @@ impl Phone {
         };
         self.sees(|view| view.online && view.chats.iter().any(|chat| chat.title == "Family")).await?;
         let view = self.chats.view().borrow().clone();
-        // What the phone shared before the test home was started again.
+        let family = view.chats.iter().find(|chat| chat.title == "Family").context("there is no chat of the family")?;
+        let until = Some(Timestamp::now() + SignedDuration::from_hours(8));
+        // What the phone shared before the test home was started again goes on, so that nobody gets a message each time.
+        let mut goes_on = false;
         for (chat, message, sharing) in view.sharing(Timestamp::now()) {
-            if message.is_mine {
+            if !message.is_mine {
+                continue;
+            }
+            if chat.id == family.id && sharing.is_from_here && !goes_on {
+                self.chats.share_location_until(chat.id, sharing.id, until)?;
+                goes_on = true;
+            } else {
                 self.chats.stop_sharing_location(chat.id, sharing.id)?;
             }
         }
-        let family = view.chats.iter().find(|chat| chat.title == "Family").context("there is no chat of the family")?;
-        self.chats.share_location(family.id, Some(Timestamp::now() + SignedDuration::from_hours(8)), true)?;
+        if !goes_on {
+            self.chats.share_location(family.id, until, true)?;
+        }
 
         let back: Vec<_> = way.iter().rev().skip(1).copied().collect();
         let round: Vec<_> = way.iter().copied().chain(back).collect();

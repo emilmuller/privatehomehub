@@ -79,7 +79,7 @@ fn join(calls: Calls, chat: Uuid, part: Part, key: [u8; 32], pitch: f32, camera:
     let sockets = Sockets::open(Some(&here()), move |from, to, data| arrive.send((from, to, data)).is_ok());
     let start = Instant::now();
     let mut talk = Talk::new(start, part, CallKey::new(1, key), &sockets.places(), true).unwrap();
-    talk.show(Showing { camera: 2_000_000, screen: 0 });
+    talk.show(Showing { camera: 2_000_000, ..Showing::default() });
     let terms = serde_json::to_value(talk.terms()).unwrap();
     let who = Address { home: HubKey([1; 32]), account: Uuid::new_v4() };
     let joining = Joining { chat, call: chat, video: true, who, device: Uuid::new_v4(), part, terms };

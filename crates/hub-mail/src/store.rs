@@ -294,13 +294,16 @@ impl Store {
             .ok_or(MailError::NotFound)
     }
 
+    /// The AI reads nothing in it by itself until its person wants that.
     pub async fn add_mailbox(&self, id: Uuid, address: &str, name: &str) -> Result<()> {
-        sqlx::query("insert into mailboxes (id, address, name) values ($1, $2, $3) on conflict do nothing")
-            .bind(id)
-            .bind(address)
-            .bind(name)
-            .execute(&self.0)
-            .await?;
+        sqlx::query(
+            "insert into mailboxes (id, address, name, sorts) values ($1, $2, $3, false) on conflict do nothing",
+        )
+        .bind(id)
+        .bind(address)
+        .bind(name)
+        .execute(&self.0)
+        .await?;
         Ok(())
     }
 

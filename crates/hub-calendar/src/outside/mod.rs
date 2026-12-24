@@ -16,13 +16,14 @@ mod work;
 
 use std::collections::BTreeMap;
 
-use hub_accounts::{Account, Part};
+use hub_accounts::{Account, Part, typed_name, typed_passwords};
 use hub_protocol::{
     accounts::{BeginSignIn, FinishSignIn, NewAccount, Registration, SignIn, SignInPage},
     calendar::{
         AccountCalendars, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, ConnectCalendars,
         FoundCalendar, Occurrence, OutsideCalendar,
     },
+    colors,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -38,12 +39,6 @@ use caldav::{Client, Found, Trouble};
 
 /// The part of the hub this is, for [`Account::used_for`].
 const PART: &str = "calendar";
-
-/// Colors for calendars whose service has none.
-const COLORS: [&str; 12] = [
-    "#3F7AE0", "#00A3BF", "#12A383", "#4CAF50", "#A0B52B", "#E8B021", "#F0803C", "#E5534B", "#E0559A", "#A45BD6",
-    "#6D66E3", "#7A8794",
-];
 
 /// Which calendars here belong to an account, by their ids.
 type Uses = BTreeMap<Uuid, Use>;
@@ -102,13 +97,15 @@ impl Calendars {
     pub async fn finish_sign_in(&self, viewer: Viewer, finish: &FinishSignIn) -> Result<AccountCalendars> {
         let account = self.accounts.finish(viewer.user, finish).await?;
         let places = self.accounts.place_for_calendars(&account).into_iter().collect();
-        self.keep_account(viewer, account, places).await
+        let found = self.look_into(&account, &places).await.map_err(told)?;
+        self.keep_account(viewer, account, places, found).await
     }
 
     /// Signs in to an account, or again to one that is here already.
     pub async fn add_account(&self, viewer: Viewer, new: NewAccount) -> Result<AccountCalendars> {
-        let username = new.username.trim();
-        if username.is_empty() || new.password.is_empty() {
+        let username = &typed_name(&new.username);
+        let passwords = typed_passwords(&new.password);
+        if username.is_empty() || passwords.is_empty() {
             return invalid("Enter a username and a password");
         }
         match self.accounts.service(&new.service, Part::Calendars).map(|service| service.sign_in) {
@@ -116,20 +113,34 @@ impl Calendars {
             Some(_) => return invalid("This provider doesn't allow signing in with a password"),
             None => return invalid("The hub doesn't support this provider"),
         }
-        // Apple shows its passwords in groups, and people copy the spaces around them.
-        let password = new.password.trim();
-        let account = Account::new(viewer.user, &new.service, username, password);
         let places = hub_accounts::places_for_calendars(&new.service, new.address.as_deref(), username);
         if places.is_empty() {
             return invalid("Enter the CalDAV address of the calendar. You can find it on the provider's help pages");
         }
-        self.keep_account(viewer, account, places).await
+        let mut refused = None;
+        for password in passwords {
+            let account = Account::new(viewer.user, &new.service, username, &password);
+            match self.look_into(&account, &places).await {
+                Ok(found) => return self.keep_account(viewer, account, places, found).await,
+                Err(trouble @ Trouble::SignIn(_)) => refused = Some(trouble),
+                Err(other) => return Err(told(other)),
+            }
+        }
+        Err(refused.map_or(CalendarError::NotFound, told))
+    }
+
+    async fn look_into(&self, account: &Account, places: &Places) -> std::result::Result<Vec<Found>, Trouble> {
+        Client { internet: &self.internet, key: self.accounts.key(account).await? }.calendars(places).await
     }
 
     /// Keeps an account if there are calendars in it. If it is here already, this is a new way into it.
-    async fn keep_account(&self, viewer: Viewer, mut account: Account, places: Places) -> Result<AccountCalendars> {
-        let client = Client { internet: &self.internet, key: self.accounts.key(&account).await? };
-        let found = client.calendars(&places).await.map_err(told)?;
+    async fn keep_account(
+        &self,
+        viewer: Viewer,
+        mut account: Account,
+        places: Places,
+        found: Vec<Found>,
+    ) -> Result<AccountCalendars> {
         let known = self.accounts.of(viewer.user)?.into_iter().find(|known| {
             (&known.service, &known.username) == (&account.service, &account.username)
                 && known.used_for::<Places>(PLACES) == places
@@ -165,13 +176,10 @@ impl Calendars {
     /// What is in an account that is here already.
     async fn calendars_in(&self, account: &Account) -> std::result::Result<Vec<Found>, Trouble> {
         let places = account.used_for::<Places>(PLACES);
-        let look = async |account: &Account| {
-            Client { internet: &self.internet, key: self.accounts.key(account).await? }.calendars(&places).await
-        };
-        match look(account).await {
+        match self.look_into(account, &places).await {
             // The next key may still work.
             Err(Trouble::SignIn(_)) if self.accounts.was_refused(account)? => {
-                look(&self.accounts.get(account.user, account.id)?).await
+                self.look_into(&self.accounts.get(account.user, account.id)?, &places).await
             }
             found => found,
         }
@@ -196,15 +204,18 @@ impl Calendars {
             Err(trouble) => (vec![], Some(trouble.to_string())),
         };
         // One without a color gets one that this person sees nowhere else yet.
-        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.to_uppercase()).collect();
+        let mut taken: Vec<String> = there.iter().map(|calendar| calendar.details.color.clone()).collect();
         taken.extend(found.iter().filter_map(|found| found.color.clone()));
-        let mut free =
-            COLORS.iter().filter(|color| !taken.iter().any(|taken| taken == *color)).chain(COLORS.iter().cycle());
+        let mut free = || {
+            let color = colors::free(taken.iter().map(String::as_str)).to_owned();
+            taken.push(color.clone());
+            color
+        };
         let calendars = found.into_iter().map(|found| OutsideCalendar {
             calendar: here(&found.address),
             address: found.address,
             name: found.name,
-            color: found.color.or_else(|| free.next().map(|color| (*color).to_owned())).unwrap_or_default(),
+            color: found.color.unwrap_or_else(&mut free),
             can_write: found.can_write,
         });
         Ok(AccountCalendars {

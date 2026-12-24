@@ -194,7 +194,12 @@ fn line(occurrence: &Occurrence, found: &Overview, zone: &TimeZone) -> String {
     }
     parts.extend(found.calendars.iter().find(|c| c.id == occurrence.calendar).map(|c| c.details.name.clone()));
     if !occurrence.location.is_empty() {
-        parts.push(format!("at {}", occurrence.location));
+        // What another part of the hub says there is often not a place.
+        let at = if occurrence.event.is_some() { "at " } else { "" };
+        parts.push(format!("{at}{}", occurrence.location));
+    }
+    if !occurrence.notes.is_empty() {
+        parts.push(occurrence.notes.clone());
     }
     let names: Vec<&str> = occurrence
         .people
