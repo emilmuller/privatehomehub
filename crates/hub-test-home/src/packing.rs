@@ -45,9 +45,9 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let shared = Lists { session: bob, screen: place.id };
     shared.make("A week on Crete", Some((on(-171), on(-164))), BEFORE).await?;
     shared.make("Weekend with the Larsens", Some((on(8), on(10))), SOON).await?;
-    shared.from_the_calendar("mountains", IN_THE_CALENDAR).await?;
+    shared.planned("mountains", IN_THE_CALENDAR).await?;
     let mine = Lists { session: bob, screen: place.mine.context("Bob has no lists of their own")? };
-    mine.from_the_calendar("mountains", ONLY_BOB).await
+    mine.planned("mountains", ONLY_BOB).await
 }
 
 /// The program of the lists, used the way people do.
@@ -63,7 +63,7 @@ impl Lists<'_> {
         self.put(look, things).await
     }
 
-    async fn from_the_calendar(&self, trip: &str, things: Things) -> anyhow::Result<()> {
+    async fn planned(&self, trip: &str, things: Things) -> anyhow::Result<()> {
         let look = serde_json::to_value(self.session.screen(self.screen, &Touch::default()).await?)?;
         let Some(begin) = offered(&look, trip) else { return Ok(()) };
         self.put(self.run(Map::new(), "begin", begin).await?, things).await
