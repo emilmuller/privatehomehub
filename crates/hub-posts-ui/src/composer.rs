@@ -6,7 +6,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, FocusHandle,
     Focusable, Pixels, Role, SharedString, Subscription, Window, black, div, px, white,
 };
-use hub_app::{Account, DraggedFiles, ask_files, failure, online};
+use hub_app::{Account, DraggedFiles, ask_files, failure, half_written, keep_half_written, online};
 use hub_client::{
     Source,
     protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, Post, WallPhoto},
@@ -26,6 +26,8 @@ use crate::{
 
 const FACE: Pixels = px(42.);
 const TILE: Pixels = px(84.);
+/// Where a new post waits that somebody has begun to write.
+const NEW: &str = "post";
 /// Below this, who sees a post gets a line of its own.
 pub const NARROW: Pixels = px(560.);
 
@@ -58,12 +60,16 @@ impl Composer {
         let name = &cx.global::<Account>().me.person.name;
         let first = name.split_whitespace().next().unwrap_or(name);
         let asks = format!("What is new, {first}?");
-        let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks));
+        let text = cx.new(|cx| {
+            let text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
+            text.default_value(half_written(NEW, cx).unwrap_or_default())
+        });
         let typing = cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
             // Enter begins a new line here, because people write more than one.
             InputEvent::PressEnter { secondary: true, .. } => this.done(window, cx),
             InputEvent::Change => {
                 this.trouble = None;
+                this.keep(cx);
                 cx.notify();
             }
             _ => cx.notify(),
@@ -92,8 +98,8 @@ impl Composer {
                 let mut this = Self::new(window, cx);
                 let shots = post.photos.iter().cloned().map(Shot::Hub).collect();
                 let draft = Draft { id: post.id, text: post.text.clone(), shots, homes: post.homes.clone() };
-                this.fill(draft, window, cx);
                 this.changes = Some(post);
+                this.fill(draft, window, cx);
                 this
             });
             let focus = composer.focus_handle(cx);
@@ -118,8 +124,17 @@ impl Composer {
             text.insert(draft.text, window, cx);
         });
         (self.shots, self.homes) = (draft.shots, draft.homes);
+        self.keep(cx);
         self.focus(window, cx);
         cx.notify();
+    }
+
+    /// Whoever comes back later finds what they have begun to write.
+    fn keep(&self, cx: &mut Context<Self>) {
+        if self.changes.is_none() {
+            let text = self.text.read(cx).value();
+            keep_half_written(NEW, text, cx);
+        }
     }
 
     fn done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -136,6 +151,7 @@ impl Composer {
             return self.save(post.id, text, window, cx);
         }
         self.text.update(cx, |field, cx| field.set_value("", window, cx));
+        self.keep(cx);
         let draft = Draft {
             id: Uuid::now_v7(),
             text,

@@ -11,8 +11,8 @@ use std::{
 };
 
 use futures::{StreamExt, stream};
-use gpui_kit::{App, Context, Entity, SharedString, Task};
-use hub_app::{Account, HubIs, failure, keep, online};
+use gpui_kit::{App, Context, Entity, Global, SharedString, Task};
+use hub_app::{Account, HubIs, failure, keep, online, stay_on};
 use hub_client::{
     Error,
     protocol::{NewPost, Post, Talk, Who},
@@ -140,6 +140,13 @@ impl Leaving {
 /// looks at something else.
 pub struct Outbox(Vec<(Leaving, Option<Task<()>>)>);
 
+/// What had not arrived yet when somebody last left the app, such as because it locked, for each user. Only in memory, like
+/// what people have begun to write.
+#[derive(Default)]
+struct Unsent(HashMap<Uuid, Vec<Draft>>);
+
+impl Global for Unsent {}
+
 /// How long one stays after it has arrived.
 const STAYS: Duration = Duration::from_secs(30);
 /// Between two looks whether the hub is back.
@@ -147,7 +154,24 @@ const PAUSE: Duration = Duration::from_secs(2);
 
 impl Outbox {
     pub fn of(cx: &mut App) -> Entity<Self> {
-        keep(cx, |_| Self(Vec::new()))
+        keep(cx, |cx| {
+            let me = cx.global::<Account>().me.user_id;
+            let unsent = cx.default_global::<Unsent>().0.remove(&me).unwrap_or_default();
+            let mut this = Self(Vec::new());
+            for draft in unsent.into_iter().rev() {
+                this.send(draft, cx);
+            }
+            this
+        })
+    }
+
+    /// Whoever leaves the app now finds what has not arrived when they come back.
+    fn remember(&self, cx: &mut App) {
+        let has_arrived = |leaving: &Leaving| matches!(leaving.state, State::Arrived(_));
+        let unsent = self.0.iter().map(|(leaving, _)| leaving).filter(|leaving| !has_arrived(leaving));
+        let unsent = unsent.map(|leaving| leaving.draft.clone()).collect();
+        let me = cx.global::<Account>().me.user_id;
+        cx.default_global::<Unsent>().0.insert(me, unsent);
     }
 
     pub fn all(&self) -> Vec<Leaving> {
@@ -172,6 +196,7 @@ impl Outbox {
     pub fn try_again(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let work = cx.spawn(async move |this, cx| {
             loop {
+                let awake = cx.update(|cx| stay_on("Sending a post", false, cx));
                 let Ok(Some(photos)) = this.update(cx, |this, cx| this.bring_photos(id, cx)) else { return };
                 let answer = match photos.await {
                     Ok(()) => {
@@ -180,6 +205,7 @@ impl Outbox {
                     }
                     Err(error) => Err(error),
                 };
+                drop(awake);
                 match answer {
                     Ok(post) => {
                         let _ = this.update(cx, |this, cx| this.is_now(id, State::Arrived(Box::new(post)), cx));
@@ -226,13 +252,16 @@ impl Outbox {
         if let Some((leaving, _)) = self.find_mut(id) {
             leaving.state = state;
         }
+        self.remember(cx);
         cx.notify();
     }
 
     /// Takes one out, such as to write it differently.
     pub fn take(&mut self, id: Uuid, cx: &mut Context<Self>) -> Option<Draft> {
         let at = self.0.iter().position(|(leaving, _)| leaving.draft.id == id)?;
+        let (taken, _) = self.0.remove(at);
+        self.remember(cx);
         cx.notify();
-        Some(self.0.remove(at).0.draft)
+        Some(taken.draft)
     }
 }

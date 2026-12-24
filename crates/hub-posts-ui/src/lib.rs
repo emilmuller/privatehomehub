@@ -28,7 +28,11 @@ const TOPICS: &[&str] = &[CHANGED, TALK, HOMES];
 pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| feed::Feed::of(window, cx).into())
     .size(820., 900.)
     .glance(|_, cx| cx.new(glance::Glance::new).into())
-    .starts(|cx| drop(news::News::of(cx)))
+    .starts(|cx| {
+        news::News::of(cx);
+        // What was not sent yet when the app locked goes on.
+        outbox::Outbox::of(cx);
+    })
     .things(alone::thing)
     .creates("Write a post", |window, cx| {
         feed::Feed::of(window, cx).update(cx, |feed, cx| feed.write(window, cx));

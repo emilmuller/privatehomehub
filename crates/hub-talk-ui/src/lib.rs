@@ -15,7 +15,7 @@ use gpui_kit::{
     SharedString, Subscription, Window, canvas, div, point, px,
 };
 use hub_app::{
-    Account, failure, online,
+    Account, failure, half_written, keep_half_written, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -60,6 +60,8 @@ pub struct Conversation {
     /// Counts how often somebody gave a heart here, which makes it beat.
     beats: usize,
     trouble: Option<SharedString>,
+    /// What waits for the field until it is drawn, because only then there is a window.
+    begun: Option<SharedString>,
     /// When somebody last had the end of it in front of them.
     seen: Option<Instant>,
     _typing: Subscription,
@@ -71,6 +73,10 @@ impl Conversation {
         let entry = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true));
         let typing = cx.subscribe_in(&entry, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.say(window, cx),
+            InputEvent::Change => {
+                this.keep(cx);
+                cx.notify();
+            }
             _ => cx.notify(),
         });
         Self {
@@ -85,6 +91,7 @@ impl Conversation {
             emoji: None,
             beats: 0,
             trouble: None,
+            begun: None,
             seen: None,
             _typing: typing,
         }
@@ -109,6 +116,7 @@ impl Conversation {
             self.about = Some(about);
             self.pending = Pending::default();
             (self.beats, self.trouble) = (0, None);
+            self.begun = Some(half_written(place(about), cx).unwrap_or_default());
             // One that is hidden behind words as long as itself may as well be there.
             let hidden = match self.is_whole || talk.comments.len() <= SHOWN + 1 {
                 true => 0,
@@ -165,10 +173,20 @@ impl Conversation {
         self.entry.update(cx, |entry, cx| entry.focus(window, cx));
     }
 
+    /// Whoever comes back later finds what they have begun to write.
+    fn keep(&self, cx: &mut Context<Self>) {
+        // Until it is drawn, there are the words about something else in the field.
+        if let Some(about) = self.about.filter(|_| self.begun.is_none()) {
+            let text = self.entry.read(cx).value();
+            keep_half_written(place(about), text, cx);
+        }
+    }
+
     fn say(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.entry.read(cx).value().trim().to_owned();
         let Some(about) = self.about.filter(|_| !text.is_empty()) else { return };
         self.entry.update(cx, |entry, cx| entry.set_value("", window, cx));
+        self.keep(cx);
         self.trouble = None;
         let id = Uuid::now_v7();
         self.pending.say(Comment {
@@ -184,13 +202,20 @@ impl Conversation {
         let answer = online(cx, async move { session.add_comment_as(about, id, &words).await });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
-            this.update_in(cx, |this, window, cx| {
+            // Nobody has to write it again, also if they look at something else by now.
+            if answer.is_err() {
+                cx.update(|_, cx| {
+                    if half_written(place(about), cx).is_none() {
+                        keep_half_written(place(about), text.into(), cx);
+                    }
+                })?;
+            }
+            this.update_in(cx, |this, _, cx| {
                 this.pending.said(id, answer.is_ok());
                 if let Err(error) = answer {
                     this.trouble = Some(failure(&error, cx));
-                    // Nobody has to write it again.
-                    if this.about == Some(about) && this.entry.read(cx).value().is_empty() {
-                        this.entry.update(cx, |entry, cx| entry.set_value(text, window, cx));
+                    if this.about == Some(about) {
+                        this.begun = half_written(place(about), cx);
                     }
                 }
                 cx.notify();
@@ -424,8 +449,16 @@ impl Focusable for Conversation {
     }
 }
 
+/// Where a comment waits that somebody has begun to write.
+fn place(about: Topic) -> String {
+    format!("comment:{}", about.id())
+}
+
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(begun) = self.begun.take().filter(|begun| *begun != self.entry.read(cx).value()) {
+            self.entry.update(cx, |entry, cx| entry.set_value(begun, window, cx));
+        }
         let style = cx.style();
         let c = &style.colors;
         let (earlier, comments): (Vec<Comment>, Vec<Comment>) =
