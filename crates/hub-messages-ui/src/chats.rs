@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -10,7 +11,9 @@ use std::{
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{About, Account, Nudge, Own, follow, keep, nudge, nudge_all, online, set_badge, shown_in, take_back};
+use hub_app::{
+    About, Account, Nudge, follow, keep, nudge, nudge_all, online, own_folder, set_badge, shown_in, take_back,
+};
 use hub_calls_ui::Calls;
 use hub_chat_ui::Assistant;
 use hub_client::{
@@ -74,10 +77,11 @@ impl Chats {
     }
 
     fn new(cx: &mut Context<Self>) -> Self {
-        let Account { session, me } = cx.global::<Account>().clone();
+        let session = Account::session(cx);
+        let folder = own_folder(cx).unwrap_or_else(std::env::temp_dir).join("chats");
         let assistant = Assistant::listening(cx);
         cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
-        let opened = online(cx, open(session.clone(), me.user_id));
+        let opened = online(cx, open(session.clone(), folder));
         cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
@@ -357,8 +361,7 @@ fn in_the_corner(chat: &ChatView, last: &Message) -> Nudge {
     }
 }
 
-async fn open(session: Session, account: Uuid) -> Result<Client, Error> {
-    let folder = Own::Chats.of(account).unwrap_or_else(|| std::env::temp_dir().join(account.to_string()));
+async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
     let mut tries = 0;
     loop {
         match session.chats(&folder).await {

@@ -8,6 +8,7 @@
 //!   window that has it already. [`now_showing`] says that a page shows something else now.
 //! - [`keep`] holds on to something for as long as somebody is signed in, and [`keep_in`] for as long as its tab is open.
 //! - [`keep_half_written`] remembers what somebody has begun to write, for when they come back to it.
+//! - [`own_folder`] is where the app keeps what belongs to whoever is signed in.
 //! - [`can_undo`] lets people take back what they did, and [`gone`] also says so.
 //! - [`Account`] is who is signed in.
 //! - [`HubIs`] says whether the hub answers.
@@ -56,7 +57,7 @@ pub use loaded::Loaded;
 pub use news::{HubIs, on_any_change, on_change};
 pub use nudge::{About, Nudge, nudge, nudge_all, nudges, take_back, tell_about, tells_about};
 pub use online::{Online, follow, online, runtime};
-pub use own::{Own, forget_account};
+pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use section::{
     BRING, Badges, Create, Destination, Find, Goal, Hit, Section, go_to, go_to_and, go_to_screen, go_to_screen_called,
@@ -141,7 +142,7 @@ pub fn test_account() -> Option<TestAccount> {
     Some(TestAccount { username: username.into(), password: password.into(), hub: hub.into() })
 }
 
-/// Where the app keeps its own files.
+/// Where the app keeps its own files. What belongs to somebody goes in [`own_folder`].
 pub fn folder() -> Option<std::path::PathBuf> {
     match std::env::var_os("HOMEHUB_APP_DATA") {
         Some(folder) => Some(folder.into()),

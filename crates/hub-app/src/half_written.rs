@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs, io, path::PathBuf, time::Duration};
 use gpui_kit::{App, Context, Entity, SharedString, Task};
 use hub_client::Locker;
 
-use crate::{Account, keep, own::Own};
+use crate::{Account, keep, own_folder};
 
 /// For how long somebody writes on before it is saved.
 const SAVE: Duration = Duration::from_secs(1);
@@ -36,8 +36,8 @@ impl HalfWritten {
             async {}
         })
         .detach();
-        let Account { session, me } = cx.global::<Account>();
-        let (file, locker) = (Own::HalfWritten.of(me.user_id), session.locker("half written"));
+        let file = own_folder(cx).map(|folder| folder.join("half-written"));
+        let locker = Account::session(cx).locker("half written");
         let words = file.as_ref().and_then(|file| fs::read(file).ok()).and_then(|sealed| open(&locker, &sealed));
         Self { words: words.unwrap_or_default(), file, locker, saving: None }
     }
@@ -65,7 +65,6 @@ impl HalfWritten {
         }
         let write = || {
             let file = self.file.as_ref().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
-            fs::create_dir_all(file.parent().unwrap_or(file))?;
             // A computer that loses power halfway must not lose what was there before.
             let new = file.with_extension("new");
             fs::write(&new, seal(&self.locker, &self.words))?;
