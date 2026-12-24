@@ -37,10 +37,12 @@ pub struct ModelArgs {
     #[arg(long, value_enum, default_value = "medium")]
     effort: HowMuch,
 
-    #[arg(long, default_value_t = 200_000)]
+    /// The same as in a hub that was set up in the app.
+    #[arg(long, default_value_t = 300_000)]
     window: u32,
 
-    #[arg(long, default_value_t = 32_000)]
+    /// The same as in a hub that was set up in the app.
+    #[arg(long, default_value_t = 64_000)]
     max_output: u32,
 
     /// A model at the same address that turns texts into vectors.

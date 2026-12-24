@@ -10,6 +10,7 @@ mod tasks;
 mod acts;
 mod alone;
 mod chats;
+mod judgment;
 mod library;
 mod opinion;
 mod papers;
@@ -18,6 +19,7 @@ mod workshop;
 mod world;
 
 use std::{
+    cell::Cell,
     path::PathBuf,
     sync::{
         Arc,
@@ -30,6 +32,7 @@ use anyhow::Context;
 use clap::Parser;
 use futures::{FutureExt, StreamExt};
 use hub_ai::Price;
+use hub_client::Session;
 use serde::Serialize;
 use tracing_subscriber::EnvFilter;
 
@@ -63,7 +66,8 @@ struct Args {
     #[arg(long, default_value_t = 4)]
     at_once: usize,
 
-    /// Starts no more tasks once this many dollars are spent, by an estimate from the tokens used.
+    /// Ends once this many dollars are spent, by an estimate from the tokens used. Tasks that are running end then as
+    /// well, after the answer that the model is writing.
     #[arg(long, default_value_t = 1.0)]
     budget: f64,
 
@@ -114,6 +118,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(workshop::ALL.iter().map(|task| (Place::Workshop, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
+        .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
@@ -123,17 +128,14 @@ async fn start() -> anyhow::Result<()> {
     let folder = args.out.join(jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S").to_string());
     std::fs::create_dir_all(&folder).with_context(|| format!("cannot write to {}", folder.display()))?;
 
-    // In millionths of a dollar, because there is no atomic number with a fraction.
-    let spent = AtomicU64::new(0);
-    let limit = (args.budget * 1e6) as u64;
+    let purse = Purse { limit: (args.budget * 1e6) as u64, spent: AtomicU64::new(0) };
     let runs = chosen.iter().enumerate().map(|(number, &task)| {
-        let (models, folder, spent, programs) = (models.clone(), &folder, &spent, &args.postgres_programs);
+        let (models, folder, purse, programs) = (models.clone(), &folder, &purse, &args.postgres_programs);
         async move {
-            if spent.load(Ordering::Relaxed) >= limit {
+            if purse.is_empty() {
                 return None;
             }
-            let (outcome, conversations) = run(task, &models, programs).await;
-            spent.fetch_add((outcome.dollars * 1e6) as u64, Ordering::Relaxed);
+            let (outcome, conversations) = run(task, &models, programs, purse).await;
             show(&outcome);
             let file = folder.join(format!("{number:03}-{}.md", task.name));
             if let Err(error) = std::fs::write(&file, conversations) {
@@ -153,7 +155,41 @@ async fn start() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run(task: &'static Task, models: &model::Models, programs: &std::path::Path) -> (Outcome, String) {
+/// What all tasks may cost together, and what they have cost so far. In millionths of a dollar, because there is no atomic
+/// number with a fraction.
+struct Purse {
+    limit: u64,
+    spent: AtomicU64,
+}
+
+impl Purse {
+    fn is_empty(&self) -> bool {
+        self.spent.load(Ordering::Relaxed) >= self.limit
+    }
+
+    /// Notes that a task has cost `now` in all by now, and no longer only `before`.
+    fn pay(&self, before: &Cell<f64>, now: f64) {
+        let more = (now - before.replace(now)).max(0.0);
+        self.spent.fetch_add((more * 1e6) as u64, Ordering::Relaxed);
+    }
+
+    /// Watches what the hub of this owner spends, until nothing is left.
+    async fn watch(&self, owner: &Session, known: &Cell<f64>) {
+        while !self.is_empty() {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if let Ok(spending) = owner.ai().spending().await {
+                self.pay(known, spending.dollars.max(known.get()));
+            }
+        }
+    }
+}
+
+async fn run(
+    task: &'static Task,
+    models: &model::Models,
+    programs: &std::path::Path,
+    purse: &Purse,
+) -> (Outcome, String) {
     let start = Instant::now();
     let mut outcome = Outcome {
         task: task.name,
@@ -175,12 +211,16 @@ async fn run(task: &'static Task, models: &model::Models, programs: &std::path::
             return (outcome, String::new());
         }
     };
+    let (owner, known) = (world.emil.clone(), Cell::new(0.0));
     let work = std::panic::AssertUnwindSafe((task.run)(&mut world)).catch_unwind();
-    outcome.problem = match tokio::time::timeout(LONGEST_TASK, work).await {
-        Ok(Ok(Ok(()))) => None,
-        Ok(Ok(Err(error))) => Some(format!("{error:#}")),
-        Ok(Err(_)) => Some("the task itself panicked".into()),
-        Err(_) => Some("it took too long".into()),
+    outcome.problem = tokio::select! {
+        result = tokio::time::timeout(LONGEST_TASK, work) => match result {
+            Ok(Ok(Ok(()))) => None,
+            Ok(Ok(Err(error))) => Some(format!("{error:#}")),
+            Ok(Err(_)) => Some("the task itself panicked".into()),
+            Err(_) => Some("it took too long".into()),
+        },
+        () = purse.watch(&owner, &known) => Some("the budget was used up".into()),
     };
     outcome.seconds = start.elapsed().as_secs_f64();
     let (conversations, steps, mut dollars) = match world.conversations(&models.price).await {
@@ -188,6 +228,7 @@ async fn run(task: &'static Task, models: &model::Models, programs: &std::path::
         Err(error) => (format!("The conversations could not be read: {error:#}"), Default::default(), 0.0),
     };
     dollars += world.judging();
+    purse.pay(&known, dollars);
     outcome.steps = steps.count;
     outcome.input_tokens = steps.usage.input;
     outcome.cached_tokens = steps.usage.cached;
@@ -234,7 +275,7 @@ fn summarize(outcomes: &[Outcome], skipped: usize) {
     let dollars: f64 = outcomes.iter().map(|outcome| outcome.dollars).sum();
     println!("Cost: about ${dollars:.2}");
     if skipped > 0 {
-        println!("{skipped} tasks were left out because the budget was used up");
+        println!("{skipped} tasks didn't start because the budget was used up");
     }
 }
 

@@ -248,7 +248,8 @@ pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
 async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
     let account =
         NewAccount { service: "other".into(), address: None, username: address.into(), password: PASSWORD.into() };
-    person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    let mailbox = person.add_mailbox(&NewMailbox { account, sends: None }).await?;
+    person.change_mailbox(mailbox.id, &MailboxDetails { sorts: true, ..mailbox.details }).await?;
     Ok(())
 }
 

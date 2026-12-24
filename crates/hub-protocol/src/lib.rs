@@ -26,6 +26,7 @@ mod messages;
 mod names;
 pub mod notices;
 pub mod papers;
+pub mod passkeys;
 mod place;
 pub mod plugins;
 mod posts;

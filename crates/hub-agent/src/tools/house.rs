@@ -3,13 +3,16 @@
 use std::time::Duration;
 
 use futures::{StreamExt, stream};
-use hub_protocol::house::{Command, Device};
+use hub_protocol::{
+    ai::Area,
+    house::{Command, Device},
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::{Failure, Job, Output, Request, Work};
-use crate::account::Account;
+use crate::{account::Account, unasked::Back};
 
 pub const USE_DEVICES: &str = "use_devices";
 const AT_ONCE: usize = 8;
@@ -110,6 +113,28 @@ fn plan(all: &[Device], orders: &[Order]) -> Result<Vec<(Device, Command)>, Fail
     if plan.is_empty() { Err(Failure("There is nothing to do".into())) } else { Ok(plan) }
 }
 
+/// What brings a device back to how it is now, after this command. None if nothing does.
+fn way_back(device: &Device, command: &Command) -> Option<Vec<Command>> {
+    let to = |name: &str, value: Option<f64>| Some(vec![Command::to(name, value?)]);
+    let old = match command.name.as_str() {
+        "on" | "off" | "level" | "open" | "close" => {
+            let (on, off) = if device.can("open") { ("open", "close") } else { ("on", "off") };
+            match (device.is_on?, device.level.filter(|_| device.can("level"))) {
+                (true, Some(level)) => vec![Command::to("level", level)],
+                (true, None) => vec![Command::new(on)],
+                (false, _) => vec![Command::new(off)],
+            }
+        }
+        "target" => to("target", device.target)?,
+        "warmth" => to("warmth", device.details.warmth)?,
+        "color" => vec![Command::to("color", device.details.color.clone()?)],
+        "mode" => vec![Command::to("mode", device.mode.clone()?)],
+        _ => return None,
+    };
+    let is_possible = |command: &Command| device.can(&command.name) && !device.needs_care(&command.name);
+    old.iter().all(is_possible).then_some(old)
+}
+
 pub struct UseDevices;
 
 impl Job for UseDevices {
@@ -121,6 +146,7 @@ impl Job for UseDevices {
         afterwards. To do something later or when something happens, such as when a door stays open, plan it with \
         create_schedule.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Devices);
 
     fn title(input: &Self::Input) -> String {
         input.what.clone()
@@ -149,6 +175,17 @@ impl Job for UseDevices {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let plugins = &work.account.hub.plugins;
         let plan = plan(&plugins.devices().await?, &input.orders)?;
+        if work.is_unasked() {
+            let ways = plan.iter().map(|(device, command)| {
+                let commands = way_back(device, command).ok_or_else(|| {
+                    Failure(format!("“{}” cannot be undone for {}, so suggest it instead.", command.name, device.name))
+                })?;
+                Ok(Back::Device { id: device.id, commands })
+            });
+            for back in ways.collect::<Result<Vec<_>, Failure>>()? {
+                work.can_go_back(back).await?;
+            }
+        }
         let done = stream::iter(plan)
             .map(|(device, command)| async move {
                 let done = plugins.use_device(device.id, command, true).await;

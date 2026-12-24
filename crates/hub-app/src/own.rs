@@ -77,6 +77,14 @@ fn move_in(account: Uuid, from: &Path, to: &Path) -> io::Result<()> {
         all.retain(|other, _| *other == account);
         fs::write(to.join(folders), serde_json::to_vec_pretty(&all)?)?;
     }
+    // What somebody did not want to hear about was the same for everybody.
+    let (quiet, chosen) = (from.join("quiet.json"), to.join("notifications.json"));
+    if let Ok(off) = fs::read(quiet)
+        && !chosen.exists()
+    {
+        let off: serde_json::Value = serde_json::from_slice(&off)?;
+        fs::write(chosen, serde_json::json!({ "off": off }).to_string())?;
+    }
     for gone in ["heard", &format!("browser-{account}")] {
         let _ = fs::remove_dir_all(from.join(gone));
     }

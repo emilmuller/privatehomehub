@@ -37,10 +37,11 @@ pub use ask::AnswerFor;
 pub use calendar::coming_up;
 pub use data::{look, shape};
 pub use house::{USE_DEVICES, known as known_devices};
+pub use message::is_person;
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use plugin::known as known_plugins;
-pub use suggest::SuggestInput;
+pub use suggest::{ReportInput, SuggestInput};
 pub use toolbox::{OPEN_TOOLS, definitions, opened_by};
 pub use web::Web;
 pub use words::Words;
@@ -55,7 +56,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
-use hub_protocol::ai::{ConversationKind, WaitsFor};
+use hub_protocol::ai::{Area, Autonomy, ConversationKind, WaitsFor};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -103,6 +104,10 @@ impl Work {
 
     /// Written down before the AI sees the private data.
     pub async fn mark_private(&self) -> sqlx::Result<()> {
+        // Whoever works for everyone only gets to see what everyone may see.
+        if matches!(self.account.works_for, WorksFor::Home) {
+            return Ok(());
+        }
         if !self.private.swap(true, Ordering::SeqCst) {
             self.account.books.mark_private(self.talk.shown.id).await?;
         }
@@ -176,6 +181,15 @@ trait Job: Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// Where it may also change something that nobody has asked for. The hub has to be able to undo it then, so it writes
+    /// down the way back with [`Work::can_go_back`].
+    const UNASKED: Option<Area> = None;
+
+    /// Why the hub could not undo this call, for the AI. Only asked if there is an area.
+    fn cannot_undo(_work: &Work, _input: &Self::Input) -> Option<String> {
+        None
+    }
+
     /// Set when somebody else does the job. Then `run` is not called and their answer is the result.
     fn waits_for(_work: &Work, _input: &Self::Input) -> Option<WaitsFor> {
         None
@@ -194,6 +208,8 @@ pub trait Tool: Send + Sync {
     /// Empty when the input makes no sense.
     fn title(&self, input: &Value) -> String;
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
+    fn unasked(&self) -> Option<Area>;
+    fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
     fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
 }
@@ -201,6 +217,11 @@ pub trait Tool: Send + Sync {
 struct Hidden<J>(PhantomData<fn() -> J>);
 
 fn read<T: DeserializeOwned>(input: &Value) -> Result<T, Failure> {
+    if let Some(text) = input.as_str()
+        && let Err(error) = serde_json::from_str::<Value>(text)
+    {
+        return Err(Failure(format!("The input isn't valid JSON, so nothing was done: {error}")));
+    }
     T::deserialize(input).map_err(|error| Failure(format!("The input is invalid: {error}")))
 }
 
@@ -234,6 +255,14 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>> {
         Box::pin(async move { J::permission(work, &read(input)?).await })
+    }
+
+    fn unasked(&self) -> Option<Area> {
+        J::UNASKED
+    }
+
+    fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure> {
+        Ok(J::cannot_undo(work, &read(input)?))
     }
 
     fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure> {
@@ -299,6 +328,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<ask::AskPerson>(),
         hidden::<ask::AnswerFor>(),
         hidden::<suggest::Suggest>(),
+        hidden::<suggest::Report>(),
         hidden::<delegate::Delegate>(),
         hidden::<delegate::AskHome>(),
         hidden::<delegate::HandOver>(),
@@ -335,6 +365,25 @@ const FOR_PEOPLE: &[&str] = &[
     <skill::RemoveSkill as Job>::NAME,
 ];
 
+/// What the AI of the household does without, because it takes somebody whom it is for.
+const ONLY_OF_SOMEBODY: &[&str] = &[
+    <hub::UseHub as Job>::NAME,
+    <message::ReadChat as Job>::NAME,
+    <schedule::CreateSchedule as Job>::NAME,
+    <schedule::ListSchedules as Job>::NAME,
+    <schedule::ChangeSchedule as Job>::NAME,
+    <ask::AskPerson as Job>::NAME,
+    <delegate::Delegate as Job>::NAME,
+    <delegate::AskHome as Job>::NAME,
+    <delegate::HandOver as Job>::NAME,
+    <plugin::LookAtPlugins as Job>::NAME,
+    <plugin::SavePlugin as Job>::NAME,
+    <piece::Show as Job>::NAME,
+    <screen::OpenScreen as Job>::NAME,
+    <screen::SaveScreen as Job>::NAME,
+    <screen::RemoveScreen as Job>::NAME,
+];
+
 /// What is useful besides the tools for the computer while it works in a folder. Everything else would only be in the
 /// way there, and [`delegate::AskHome`] reaches it.
 const IN_A_FOLDER: &[&str] = &[
@@ -352,9 +401,9 @@ const IN_A_FOLDER: &[&str] = &[
     <delegate::AskHome as Job>::NAME,
 ];
 
-/// What the AI may do for an idea of its own besides reading. Nobody has asked for it, so nothing can change before
-/// somebody says yes.
-const FOR_IDEAS: &[&str] = &[SUGGEST, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
+/// What the AI may always do for an idea of its own besides reading. Nobody has asked for it, so everything else is up to
+/// [`Job::UNASKED`], and to how much of that people want.
+const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <script::RunScript as Job>::NAME];
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
@@ -383,6 +432,7 @@ pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;
 pub const SEARCH_WEB: &str = <web::SearchWeb as Job>::NAME;
 
 pub const SUGGEST: &str = <suggest::Suggest as Job>::NAME;
+pub const REPORT: &str = <suggest::Report as Job>::NAME;
 
 /// The permission to write where everybody at home can read.
 pub const WRITE_HOME: &str = "home:write";
@@ -420,13 +470,17 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         let model = talk.shown.model.as_deref();
         talk.shown.kind == ConversationKind::Task && account.hub.settings.is_for_routine(model)
     };
+    let may_change = || tool.unasked().is_some_and(|area| account.may_change(area));
+    let is_report = tool.name() == REPORT;
     tool.is_offered(talk)
+        && (!is_report || account.autonomy() >= Autonomy::HelpsOut)
         && (!is_mail || has_mail(account))
         && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
-        && (!matches!(account.works_for, WorksFor::Home) || is_tidying && !FOR_PEOPLE.contains(&tool.name()))
-        && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()))
+        && (!matches!(account.works_for, WorksFor::Home)
+            || !FOR_PEOPLE.contains(&tool.name()) && (is_tidying || !ONLY_OF_SOMEBODY.contains(&tool.name())))
+        && (!is_idea || !tool.changes() || FOR_IDEAS.contains(&tool.name()) || may_change())
         && (!is_screen || screen::can_build(account, talk.shown.kind))
         && (!(is_calendar || is_reading || is_house) || account.chat().is_none_or(|chat| !chat.has_guests()))
         // What it says there is the notification.
@@ -490,11 +544,27 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
     Ok(request.keys.is_empty().then_some(request))
 }
 
+/// Why a call has to wait until somebody asks for it, or says yes to a suggestion.
+pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failure> {
+    if !work.is_unasked() || !tool.changes() || FOR_IDEAS.contains(&tool.name()) {
+        return Ok(());
+    }
+    match tool.cannot_undo(work, input)? {
+        None => Ok(()),
+        Some(why) => Err(Failure(format!(
+            "{why}, and nobody has asked for it. Do without, or make it a part of what you suggest."
+        ))),
+    }
+}
+
 /// Runs a call that needs no permission or already has it. Private results leave their mark before anybody sees them.
 pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
     let output = tool.run(work, input).await?;
     if output.private {
         work.mark_private().await?;
+    }
+    if work.is_unasked() && tool.changes() && !FOR_IDEAS.contains(&tool.name()) {
+        work.did(&tool.title(input)).await?;
     }
     Ok(output.text)
 }

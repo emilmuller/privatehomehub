@@ -20,8 +20,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # At the same time as the builds, which take as long. scripts/release.ps1 signs nothing before all of it has passed.
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Test how versions are installed and replaced
@@ -30,7 +32,6 @@ jobs:
         run: cargo test --locked -p hub-server --lib --test updates
 
   draft:
-    needs: test
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     steps:
@@ -43,9 +44,9 @@ jobs:
               --title "Private Home Hub ${GITHUB_REF_NAME#v}" --notes "Not signed yet."
 
   build:
-    needs: [test, draft]
+    needs: draft
     # There is no draft when somebody started this by hand.
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.draft.result != 'failure' }}
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,6 +56,7 @@ jobs:
           - { on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
     runs-on: ${{ matrix.on }}
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
