@@ -53,12 +53,14 @@ function place(element, x, y, wide, high) {
 class Tile {
   #sound;
   #meter;
+  #gives = false;
 
   constructor(isScreen) {
     this.isScreen = isScreen;
     this.video = element("video", "");
     // The sound comes out of its own element, so that it goes on while the camera is off.
     Object.assign(this.video, { playsInline: true, autoplay: true, muted: true });
+    this.video.onloadeddata = () => this.#light();
     this.face = element("span", "face");
     this.label = element("span", "name");
     this.muted = icon("mic-off");
@@ -74,10 +76,10 @@ class Tile {
     }
     this.muted.toggleAttribute("hidden", this.isScreen || gives.voice);
     const picture = slot && (this.isScreen ? slot.screen?.picture : slot.picture);
-    const has = !!picture && (this.isScreen || gives.camera);
-    this.root.classList.toggle("dark", !has);
+    this.#gives = !!picture && (this.isScreen || gives.camera);
     this.root.classList.toggle("lost", !this.isScreen && !slot);
     if (this.video.srcObject !== (picture ?? null)) this.video.srcObject = picture ?? null;
+    this.#light();
     const sound = slot && (this.isScreen ? slot.screen?.sound : slot.sound);
     if (sound && sound !== this.#sound?.srcObject) {
       this.#sound ??= Object.assign(new Audio(), { autoplay: true });
@@ -85,6 +87,11 @@ class Tile {
       this.#sound.play().catch(() => {});
       this.#meter = this.isScreen ? null : new Meter(context, sound);
     }
+  }
+
+  /** The face stays until there is something to see. */
+  #light() {
+    this.root.classList.toggle("dark", !this.#gives || this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA);
   }
 
   listen() {

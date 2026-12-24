@@ -711,11 +711,20 @@ impl Messages {
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
-                div().relative().mt(px(26.)).child(
-                    Button::new("start-group", "New group")
-                        .icon(Icon::People)
-                        .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
-                ),
+                div()
+                    .relative()
+                    .mt(px(26.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        Button::new("start-group", "New group")
+                            .icon(Icon::People)
+                            .on_click(cx.listener(|this, _, window, cx| this.start(Vec::new(), window, cx))),
+                    )
+                    .when(*cx.global::<HubIs>() == HubIs::There, |this| {
+                        let meet = Button::new("start-meeting", "New meeting").icon(Icon::Named("video-call"));
+                        this.child(meet.on_click(|_, window, cx| NewMeeting::ask(window, cx)))
+                    }),
             )
             .when(is_new, |this| {
                 let bring = Button::new("bring", "Import chats").kind(Kind::Subtle);

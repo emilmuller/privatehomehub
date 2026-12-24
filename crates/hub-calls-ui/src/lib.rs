@@ -21,7 +21,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, WeakEntity};
+use gpui_kit::{AnyWindowHandle, App, Context, Entity, Global, SharedString, WeakEntity};
 use hub_app::{Account, HubIs, Loaded, Online, StaysOn, follow, on_change, stay_on};
 use hub_call_in::{Phone, Waiting, others};
 use hub_calls::{CallView, Caller, Devices, Ending, Look, Person, Setup, Stage};
@@ -271,7 +271,7 @@ impl Calls {
     /// Somebody in a call. Guests choose their names themselves, so it says that they are guests.
     fn member(&self, call: &CallView, who: &Person) -> Other {
         if let Some(name) = &who.guest {
-            return Other { name: format!("{name} (guest)"), ..Other::default() };
+            return Other { name: name.clone(), is_guest: true, ..Other::default() };
         }
         let chat = self.chat(call.chat);
         let member = chat.as_ref().and_then(|it| it.members.iter().find(|member| member.address.mark() == who.account));
@@ -290,6 +290,8 @@ struct Other {
     person: Option<Uuid>,
     /// The name of the chat, if there are more people in it.
     group: Option<String>,
+    /// Came with a link and chose the name themselves.
+    is_guest: bool,
 }
 
 impl Other {
@@ -297,11 +299,16 @@ impl Other {
     fn title(&self) -> &str {
         self.group.as_deref().unwrap_or(&self.name)
     }
+
+    /// What it says at their picture.
+    fn label(&self) -> SharedString {
+        if self.is_guest { format!("{} (guest)", self.name).into() } else { self.name.clone().into() }
+    }
 }
 
 impl std::convert::From<&MemberView> for Other {
     fn from(member: &MemberView) -> Self {
-        Self { name: member.name.clone(), person: member.person, group: None }
+        Self { name: member.name.clone(), person: member.person, ..Self::default() }
     }
 }
 

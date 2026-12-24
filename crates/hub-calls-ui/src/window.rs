@@ -604,6 +604,9 @@ impl CallWindow {
     /// Everybody in a group who may come, as long as nobody is there.
     fn faces(&self, wide: Pixels) -> Div {
         const MOST: usize = 5;
+        if self.invited.is_empty() {
+            return div().child(Avatar::new(self.other.title().to_owned()).size(wide * 0.8));
+        }
         let each = wide * if self.invited.len() > 2 { 0.6 } else { 0.8 };
         let faces = self.invited.iter().take(MOST).enumerate().map(|(turn, other)| {
             div()
@@ -756,7 +759,7 @@ fn tile(turn: usize, sits: Sits, picture: Option<AnyElement>, space: Size<Pixels
         .line_height(px(if is_tiny { 16. } else { 20. }))
         .text_color(gpui_kit::white())
         .when(is_quiet, |this| this.child(quiet))
-        .when(has_name, |this| this.child(div().min_w_0().truncate().child(who.name.clone())));
+        .when(has_name, |this| this.child(div().min_w_0().truncate().child(who.label())));
     let inside = match picture {
         Some(picture) => div().absolute().inset_0().child(picture),
         None => {
