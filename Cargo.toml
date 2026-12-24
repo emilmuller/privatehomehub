@@ -62,6 +62,7 @@ hub-local = { path = "crates/hub-local" }
 hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
+hub-written = { path = "crates/hub-written" }
 hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }

@@ -14,6 +14,7 @@ use hub_client::{
     Topic, Topics,
     protocol::{Said, SaidSince, TALK},
 };
+use hub_written::in_short;
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -137,15 +138,6 @@ impl Listener {
         news.reverse();
         news
     }
-}
-
-fn in_short(text: &str) -> String {
-    const LONGEST: usize = 160;
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if words.chars().count() <= LONGEST {
-        return words;
-    }
-    words.chars().take(LONGEST).chain(['…']).collect()
 }
 
 fn nudge_of(thing: Uuid) -> SharedString {
