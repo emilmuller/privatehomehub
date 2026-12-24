@@ -1,7 +1,7 @@
 //! One voice for the whole app: short, friendly, and always with what to do next.
 
 use gpui_kit::SharedString;
-use hub_client::{Error, protocol::ProblemCode};
+use hub_client::{Error, passkey, protocol::ProblemCode};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 pub fn explain(error: &Error) -> SharedString {
@@ -18,12 +18,24 @@ pub fn explain(error: &Error) -> SharedString {
         Error::WrongCode { left: 0 } => "Enter your password. After that, you can use your PIN again.",
         Error::WrongCode { left: 1 } => "Wrong PIN. 1 try left.",
         Error::WrongCode { left } => return format!("Wrong PIN. {left} tries left.").into(),
+        Error::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
+        Error::Passkey(trouble) => match trouble {
+            passkey::Error::Cancelled => "The passkey wasn't used. Try again.",
+            passkey::Error::AlreadyThere => "This device already has a passkey for your account.",
+            passkey::Error::NoSecret if cfg!(windows) => {
+                "This passkey can't unlock your encrypted data. Install the latest Windows updates, or use a phone or \
+                 a security key."
+            }
+            passkey::Error::NoSecret => "This passkey can't unlock your encrypted data. Use another device.",
+            passkey::Error::Failed(_) => "Couldn't use the passkey. Try again.",
+        },
         Error::Disk(_) => "Couldn't read or save a file on this device. Check that there's enough free space.",
         Error::NewVersion(_) => "The app update was damaged and wasn't installed. Your hub will try again later.",
         Error::Protocol => "The app and the hub have incompatible versions. Update both and try again.",
         Error::Refused(problem) => match problem.code {
             ProblemCode::WrongPassword => "Wrong username or password. Try again.",
             ProblemCode::NoCode => "Enter your password.",
+            ProblemCode::NoPasskey => "This passkey no longer works with this hub. Sign in with your password.",
             ProblemCode::SlowDown => "Too many attempts. Wait a minute and try again.",
             ProblemCode::LinkNotValid => "This link has expired or was already used. Ask for a new one.",
             ProblemCode::UsernameTaken => "This username is taken. Choose another one.",

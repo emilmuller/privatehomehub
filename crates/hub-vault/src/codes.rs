@@ -69,14 +69,15 @@ impl Vault {
         Ok(row.map(|(user_id, record, tries)| Code { user_id, record, left: (TRIES - tries).try_into().unwrap_or(0) }))
     }
 
-    /// Ends the session, but not for good: the device stays among those of the user, and their code gets in again. Without
-    /// a code this is an error, because nothing would lead back.
+    /// Ends the session, but not for good: the device stays among those of the user, and their code or passkey gets in
+    /// again. Without either this is an error, because only the password would lead back.
     pub async fn lock(&self, device: &SignedInDevice) -> Result<()> {
         // No token has this hash.
         let nobody: [u8; 32] = hub_crypto::secret::random_bytes();
         let locked = sqlx::query(
             "update devices d set token_hash = $2 where d.id = $1
-               and exists (select from codes c where c.user_id = d.user_id and c.key_thumbprint = d.key_thumbprint)",
+               and (exists (select from codes c where c.user_id = d.user_id and c.key_thumbprint = d.key_thumbprint)
+                 or exists (select from passkeys p where p.user_id = d.user_id))",
         )
         .bind(device.device_id)
         .bind(nobody.as_slice())

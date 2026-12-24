@@ -13,6 +13,7 @@ mod install;
 mod live;
 mod manage;
 mod nearby;
+mod passkeys;
 mod place;
 mod program;
 mod programs;
@@ -156,6 +157,7 @@ impl Hub {
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
         let passwords = secrets.passwords(&identity)?;
+        let passkeys = passkeys::Passkeys::new(&identity.key())?;
 
         // Taken first: if another hub is already running here, nothing else should be touched.
         let (listener, address) = listen(config.listen)?;
@@ -425,6 +427,7 @@ impl Hub {
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
+            passkeys: Arc::new(passkeys),
             about,
         };
         let between_homes = app::between_homes(app.clone());
