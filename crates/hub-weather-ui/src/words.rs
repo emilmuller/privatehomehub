@@ -150,7 +150,7 @@ mod tests {
         let now: Timestamp = "2026-12-23T18:20:00Z".parse().unwrap();
         let say = |wet: &[bool]| coming(&forecast(wet), now, &TimeZone::UTC).unwrap();
         assert!(say(&[false, false, true]).ends_with(", then light snow."));
-        assert!(say(&[true, true, false]).starts_with("It stops around "));
+        assert!(say(&[true, true, false]).starts_with("Stops around "));
         let mut tomorrow = [false; 24];
         tomorrow[8] = true;
         assert!(say(&tomorrow).contains(" tomorrow, then"));

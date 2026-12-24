@@ -6,7 +6,7 @@ use std::{cell::Cell, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent, Task, Window, canvas, div, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Task, Window, canvas, div, px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
 use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo};
@@ -176,7 +176,7 @@ impl Stage {
         cx.stop_propagation();
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
         if self.track.steps.is_empty() {
             return;
         }
@@ -430,7 +430,7 @@ impl Render for Stage {
             .overflow_hidden()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
-            .on_scroll_wheel(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
+            .on_scroll(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.take(event, window, cx)))
             .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
                 this.sky.update(cx, |sky, _| sky.touch());

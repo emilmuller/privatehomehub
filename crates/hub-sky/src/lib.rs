@@ -144,8 +144,8 @@ impl Sky {
         let picture = canvas.print.paint(
             gpu,
             &[
-                (&self.airs, &[(&self.air, &[view.clone()])]),
-                (&self.lights, &[(&self.on_clouds, &[view.clone()])]),
+                (&self.airs, &[(&self.air, std::slice::from_ref(&view))]),
+                (&self.lights, &[(&self.on_clouds, std::slice::from_ref(&view))]),
                 (
                     now,
                     &[(
