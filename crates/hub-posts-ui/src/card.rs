@@ -16,7 +16,9 @@ use hub_client::{
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
 use hub_talk_ui::Conversation;
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, StyledText, Sure, menu, smooth};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Card, Icon, Kind, Link, Picked, RightClickMenu, StyledText, Sure, menu, smooth,
+};
 
 use crate::{
     audience::{Friends, in_words},
@@ -151,13 +153,35 @@ impl PostCard {
         Sure::ask("Delete this post?", words, "Delete", "Cancel", act, window, cx);
     }
 
+    /// What somebody can do with this post. Only what is about the post itself, so nothing for those of other homes.
+    fn deeds(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>)> {
+        let post = &self.post;
+        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        if self.leaves.is_some() || post.author.home.is_some() || !(post.is_mine || is_owner) {
+            return None;
+        }
+        let edit = post.is_mine.then(|| Picked::from("Edit").icon(Icon::Edit));
+        let deletes = usize::from(post.is_mine);
+        let options = edit.into_iter().chain([Picked::from("Delete").icon(Icon::Delete)]).collect();
+        let this = cx.weak_entity();
+        let run = move |index: usize, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| match index == deletes {
+                true => this.delete(window, cx),
+                false => Composer::change(this.post.clone(), window, cx),
+            });
+        };
+        Some((options, run))
+    }
+
     // Drawing
 
     fn head(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let post = &self.post;
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let when = match (&self.leaves, post.edited) {
             (Some(Leaves::Failed(_) | Leaves::Waits), _) => "not posted yet".to_owned(),
             (_, true) => format!("{} · edited", ago(post.at)),
@@ -168,23 +192,9 @@ impl PostCard {
             None if post.homes.is_empty() => (Icon::Home, in_words(&[])),
             None => (Icon::Named("homes"), in_words(&self.friends.read(cx).names(&post.homes))),
         };
-        // Only what is about this post, so nothing for posts of other homes.
-        let can_delete = post.author.home.is_none() && (post.is_mine || is_owner);
-        let more = (self.leaves.is_none() && can_delete).then(|| {
-            let mut options = Vec::new();
-            if post.is_mine {
-                options.push(Picked::from("Edit").icon(Icon::Edit));
-            }
-            options.push(Picked::from("Delete").icon(Icon::Delete));
-            let deletes = options.len() - 1;
-            let this = cx.weak_entity();
+        let more = self.deeds(cx).map(|(options, run)| {
             let button = Button::icon_only("more-button", Icon::More, "More").kind(Kind::Subtle);
-            menu("more", button, Anchor::TopRight, options, move |index, window, cx| {
-                let _ = this.update(cx, |this, cx| match index == deletes {
-                    true => this.delete(window, cx),
-                    false => Composer::change(this.post.clone(), window, cx),
-                });
-            })
+            menu("more", button, Anchor::TopRight, options, run)
         });
         div()
             .flex()
@@ -346,7 +356,7 @@ impl Render for PostCard {
         let leaving = self.leaving(window, cx);
         let talk = leaving.is_none().then(|| self.conversation.clone());
         let trouble = self.trouble.clone();
-        Card::new()
+        let card = Card::new()
             .child(head)
             .children(words)
             .children(photos)
@@ -354,7 +364,8 @@ impl Render for PostCard {
             .child(smooth("below").children(leaving).children(talk))
             .child(smooth("trouble").in_gap(px(12.)).children(
                 trouble.map(|words| div().text_caption(&style).text_color(style.colors.critical).child(words)),
-            ))
+            ));
+        div().when_some(self.deeds(cx), |this, deeds| this.right_click_menu(move |_, _| deeds.clone())).child(card)
     }
 }
 

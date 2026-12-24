@@ -34,7 +34,6 @@ pub fn who(
             .border_color(if picked { c.accent } else { c.control_border })
             .when(picked, |this| this.bg(c.selected))
             .hover(|this| this.bg(c.subtle_hover))
-            .cursor_pointer()
             .text_body(&style)
             .on_click(move |_, window, cx| on_pick(&id, window, cx))
             .child(Avatar::new(person.name.clone()).of(id).size(px(24.)))

@@ -20,7 +20,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    audience::{Friends, chip},
+    audience::{Friends, in_words},
     outbox::{Draft, Load, bring_all, ids},
 };
 
@@ -343,7 +343,6 @@ impl Composer {
                     .size(px(22.))
                     .rounded_full()
                     .bg(black().opacity(0.55))
-                    .cursor_pointer()
                     .hover(|this| this.bg(black().opacity(0.8)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -394,25 +393,34 @@ impl Composer {
         div().flex().flex_none().items_center().gap(px(4.)).child(photos).child(emoji).into_any_element()
     }
 
-    /// Who will see it. Other homes are there to press.
-    fn audience(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut chips = vec![chip("home", Icon::Home, "My home".into(), true, None::<fn(&mut Window, &mut App)>, cx)];
-        let homes: Vec<_> = self.friends.read(cx).connected().map(|home| (home.id, home.name.clone())).collect();
-        for (id, name) in homes {
-            let is_on = self.homes.contains(&id);
-            let this = cx.weak_entity();
-            let turn = move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    match this.homes.iter().position(|home| *home == id) {
-                        Some(at) => drop(this.homes.remove(at)),
-                        None => this.homes.push(id),
-                    }
-                    cx.notify();
-                });
-            };
-            chips.push(chip(id, Icon::Named("homes"), name, is_on, Some(turn), cx));
+    /// Who will see it. Home always does, and other homes if somebody ticks them.
+    fn audience(&self, cx: &mut Context<Self>) -> AnyElement {
+        let friends = self.friends.read(cx);
+        let homes: Vec<_> = friends.connected().map(|home| (home.id, home.name.clone())).collect();
+        let names = friends.names(&self.homes);
+        let words = if names.is_empty() { "My home".into() } else { in_words(&names) };
+        if homes.is_empty() {
+            return div().text_caption(&cx.style()).child("Only people in your home can see posts.").into_any_element();
         }
-        chips
+        let icon = if self.homes.is_empty() { Icon::Home } else { Icon::Named("homes") };
+        let button = Button::new("who-sees-it", words).icon(icon).opens_menu();
+        let options = homes
+            .iter()
+            .map(|(id, name)| Picked::from(name.clone()).icon(Icon::Named("homes")).chosen(self.homes.contains(id)));
+        let options = [Picked::from("My home").icon(Icon::Home).chosen(true)].into_iter().chain(options).collect();
+        let this = cx.weak_entity();
+        let button = menu("audience", button, Anchor::TopLeft, options, move |index, _, cx| {
+            let Some((id, _)) = index.checked_sub(1).and_then(|index| homes.get(index)) else { return };
+            let _ = this.update(cx, |this, cx| {
+                match this.homes.iter().position(|home| home == id) {
+                    Some(at) => drop(this.homes.remove(at)),
+                    None => this.homes.push(*id),
+                }
+                cx.notify();
+            });
+        });
+        let words = div().flex_none().text_caption(&cx.style()).child("Visible to");
+        div().flex().items_center().gap(px(8.)).child(words).child(button).into_any_element()
     }
 
     /// What somebody should know before others see it.
@@ -465,13 +473,14 @@ impl Render for Composer {
             }
             false => (Some(div().flex_none().self_end().child(done)), None),
         };
-        let chips = div().flex().flex_wrap().gap(px(6.)).children(self.audience(cx));
+        let audience = div().flex().items_center().child(self.audience(cx));
         let foot = div().flex().gap(px(12.)).pt(px(12.));
         let foot = match page_width(window, cx) < NARROW {
-            true => {
-                foot.flex_col().child(chips).child(div().flex().justify_between().child(self.tools(cx)).children(done))
-            }
-            false => foot.items_center().child(self.tools(cx)).child(chips.flex_1().min_w_0()).children(done),
+            true => foot
+                .flex_col()
+                .child(audience)
+                .child(div().flex().justify_between().child(self.tools(cx)).children(done)),
+            false => foot.items_center().child(self.tools(cx)).child(audience.flex_1().min_w_0()).children(done),
         };
         let note = self.note().map(|words| {
             let icon = Icon::Lock.size(px(14.)).flex_none().text_color(c.text_secondary);

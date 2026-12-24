@@ -106,7 +106,6 @@ fn light(device: &Device, cx: &App) -> Vec<AnyElement> {
                 .border_2()
                 .border_color(if is_now { ring } else { gpui_kit::transparent_black() })
                 .p(px(2.))
-                .cursor_pointer()
                 .hover(|this| this.opacity(0.8))
                 .on_click(move |_, window, cx| act(&of, Command::to("color", name.clone()), window, cx))
                 .child(div().size_full().rounded_full().bg(rgb(color)))

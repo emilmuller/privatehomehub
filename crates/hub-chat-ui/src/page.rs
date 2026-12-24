@@ -11,8 +11,7 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId,
-    div, px,
+    App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId, div, px,
 };
 use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
 use hub_client::protocol::ai::{
@@ -996,16 +995,9 @@ impl Render for Assistant {
         }
         let shows_about = self.shows_about && self.is_chat() && !self.shows_jobs;
         let beside = Beside::new("about", shows_about, ABOUT_WIDTH, LEAST, room, window, cx);
-        self.is_about_over = beside.is_over();
-        let this = cx.weak_entity();
-        let away = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                this.shows_about = false;
-                cx.notify();
-            });
-        };
+        self.is_about_over = beside.is_alone();
         let about = beside.is_there().then(|| self.about(window, cx).into_any_element());
-        let body = beside.lay(main, about, away, cx);
+        let body = beside.lay(main, about, cx);
         pane.child(self.toolbar(window, cx)).child(div().flex_1().min_h_0().w_full().child(body))
     }
 }

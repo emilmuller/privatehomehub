@@ -313,7 +313,6 @@ impl RenderOnce for Door {
             .child(words)
             .when_some(self.on_click, |this, on_click| {
                 this.role(Role::Button)
-                    .cursor_pointer()
                     .track_focus(&focus.handle)
                     .on_hover(move |over, _, cx| {
                         hovered.update(cx, |hovered, cx| {

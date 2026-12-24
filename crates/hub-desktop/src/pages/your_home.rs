@@ -6,9 +6,7 @@ use hub_client::{
     Error,
     protocol::{AWAY, Role, StartByItself, clean_name},
 };
-use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row, smooth, switch,
-};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, page, row, smooth, switch};
 
 use crate::locate;
 
@@ -16,7 +14,7 @@ pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
         .setting();
 
-/// What the home is called, and where it is.
+/// What the home is called, where it is, and what else is the same for everybody in it.
 pub struct YourHome {
     name: Entity<InputState>,
     saving: bool,
@@ -221,7 +219,7 @@ impl Render for YourHome {
         page(
             "your-home",
             "Your home",
-            "Name and location.",
+            "Name, location and remote access.",
             div()
                 .flex()
                 .flex_col()

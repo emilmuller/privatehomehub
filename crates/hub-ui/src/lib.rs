@@ -62,14 +62,17 @@ mod window_icon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu, options, switch,
+    Choice, DateField, Picked, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer, open_menu,
+    options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};
 pub use copyable::Copyable;
-pub use dialog::{Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog};
-pub use drawer::{AfterClick, Beside, list_folds, list_room, with_list};
+pub use dialog::{
+    Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
+};
+pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
@@ -125,6 +128,8 @@ pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     style::init(cx);
     dialog::init(cx);
+    // Before the menus, so that it knows whether Escape was for one of those.
+    drawer::init(cx);
     choose::init(cx);
     cx.set_global(Faces::default());
 }

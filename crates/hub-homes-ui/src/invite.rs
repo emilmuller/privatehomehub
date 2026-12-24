@@ -143,8 +143,7 @@ impl Invite {
     fn send(&self, invitation: &HomeInvitation, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let message = format!(
-            "Let's connect our homes! In Private Home Hub, open Homes, choose “Use an invitation” and paste this \
-             message:\n\n{}",
+            "Let's connect our homes! In Private Home Hub, open People and Other homes, choose “Use an invitation” and paste this message:\n\n{}",
             invitation.link
         );
         let copy = if self.was_copied {

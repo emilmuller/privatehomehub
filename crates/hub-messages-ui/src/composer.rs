@@ -345,8 +345,7 @@ impl Composer {
             .rounded_full()
             .bg(c.subtle_hover)
             .when(is_ready, |this| {
-                this.cursor_pointer()
-                    .hover(|this| this.opacity(0.92))
+                this.hover(|this| this.opacity(0.92))
                     .active(|this| this.opacity(0.78))
                     .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
             })
@@ -464,7 +463,7 @@ impl Composer {
                 )
             })
             .when(has_failed, |this| {
-                this.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                this.on_click(cx.listener(move |this, _, window, cx| {
                     this.upload(id, window, cx);
                     cx.notify();
                 }))
@@ -483,7 +482,6 @@ impl Composer {
                     .justify_center()
                     .rounded_full()
                     .bg(gpui_kit::black().opacity(0.55))
-                    .cursor_pointer()
                     .hover(|this| this.bg(gpui_kit::black().opacity(0.8)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

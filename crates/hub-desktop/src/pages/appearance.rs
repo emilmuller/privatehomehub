@@ -149,7 +149,7 @@ impl AppearancePage {
             .flush()
             .child(row(
                 Icon::Moon.size(px(24.)).text_color(style.colors.text_secondary),
-                "Light or dark",
+                "Mode",
                 words,
                 vec![pick.into_any_element()],
                 true,
@@ -163,7 +163,7 @@ impl AppearancePage {
             (
                 Icon::Photos,
                 "Photo on Home",
-                "Only you see your choice. Private photos aren't used unless you select them.",
+                "Private photos aren't used unless you select them.",
             ),
             (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
         ];
@@ -277,7 +277,7 @@ impl Render for AppearancePage {
         page(
             "appearance",
             "Appearance",
-            "Your theme is used on all your devices.",
+            "Your theme is used on all your devices. Only you see it.",
             div()
                 .flex()
                 .flex_col()

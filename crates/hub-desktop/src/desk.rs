@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyWindowHandle, App, Global, Task, WeakEntity, Window, WindowOptions, px, size};
 use hub_app::{
     Account, Destination, Goal, Section, SignedOut, Things, app_id, begin_to_use, close_own_windows, keep_in,
-    keep_windows_for_later, online, reopen_windows, show, show_and, show_window, shown_in, usual_place,
+    keep_windows_for_later, online, own_section, reopen_windows, show, show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::Screens;
 use hub_ui::close_dialogs;
@@ -18,7 +18,7 @@ use crate::{
     menus,
     remember::{self, Known},
     search, sections,
-    sections::{SECTIONS, section, thing},
+    sections::{section, sections, thing},
     settings::Settings,
     single::Ask,
     welcome::{Again, Arrival, Start, try_again},
@@ -232,7 +232,9 @@ pub fn open_settings(section: Option<&'static Section>, cx: &mut App) {
         })
     });
     match turn {
-        Some(turn) => show_and(sections::settings(section), Some(turn), cx),
+        // One window has all of them, so what is open in it already does not matter.
+        Some(turn) if own_section(sections::SETTINGS, cx) => show_and(sections::settings(None), Some(turn), cx),
+        Some(_) => show(sections::settings(section), cx),
         None => show(sections::settings(None), cx),
     }
 }
@@ -255,7 +257,7 @@ pub fn come_in(cx: &mut App) {
 
 fn start_sections(cx: &mut App) {
     remember::keep_up(cx);
-    for section in SECTIONS {
+    for section in sections() {
         if let Some(start) = section.start.filter(|_| section.is_for_me(cx)) {
             start(cx);
         }

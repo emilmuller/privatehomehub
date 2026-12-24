@@ -342,7 +342,6 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 .children(cells.collect::<Vec<_>>());
             let line = match row.press.clone() {
                 Some(press) => line
-                    .cursor_pointer()
                     .hover(|this| this.bg(c.subtle_hover))
                     .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx))),
                 None => line,

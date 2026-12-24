@@ -158,7 +158,7 @@ impl Conversation {
                 .line_height(px(17.))
                 .text_color(quiet)
                 .child(Light::new(("location-light", number(sharing.id)), px(11.)))
-                .child(format!("Also shared with {}", HomeAssistant::begins(cx)))
+                .child(format!("Also shared with {}", HomeAssistant::called(cx)))
         });
         let mine = message.is_mine.then(|| self.steer(sharing, cx));
         let trouble = lost.map(|lost| {
