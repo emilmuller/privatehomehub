@@ -272,7 +272,7 @@ impl IntoElement for Icon {
 }
 
 /// From this size on, an icon stands for itself. Smaller ones are next to words.
-const LARGE: Pixels = px(20.);
+const LARGE: Pixels = px(28.);
 
 /// Next to words, and wherever it is given a color, an icon is lines in the color of the text with a detail in the accent
 /// color. A large one of a thing, which stands for a part of the app, is painted in its own colors. That is how Windows

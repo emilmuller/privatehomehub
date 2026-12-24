@@ -77,7 +77,7 @@ fn row(
         .px(px(18.))
         .when(!is_first, |this| this.border_t_1().border_color(c.divider))
         .child(div().flex_none().w(px(88.)).text_strong(&style).child(name))
-        .child(icon.size(px(26.)))
+        .child(icon.size(px(26.)).painted())
         .when(!is_narrow, |this| {
             let words = div().w(px(148.)).flex_none().truncate().text_body(&style).text_color(c.text_secondary);
             this.child(words.child(day.sky.words()))
