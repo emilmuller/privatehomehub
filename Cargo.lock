@@ -6649,7 +6649,7 @@ dependencies = [
  "jiff 1.1.1",
  "occur",
  "occur-icu",
- "regex-lite",
+ "regex",
  "say-when",
  "serde",
  "serde_json",
