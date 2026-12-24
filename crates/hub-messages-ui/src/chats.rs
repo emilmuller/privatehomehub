@@ -12,7 +12,8 @@ use std::{
 use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
-    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, set_badge, shown_in, take_back,
+    About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, run_with, set_badge, shown_in,
+    take_back,
 };
 use hub_calls_ui::Calls;
 use hub_chat_ui::Assistant;
@@ -82,7 +83,7 @@ impl Chats {
         let assistant = Assistant::listening(cx);
         cx.observe(&assistant, |this, _, cx| this.count(cx)).detach();
         let opened = online(cx, open(session.clone(), folder));
-        cx.spawn(async move |this, cx| {
+        let keeps_up = cx.spawn(async move |this, cx| {
             let client = match opened.await {
                 Ok(client) => client,
                 Err(error) => {
@@ -117,8 +118,9 @@ impl Chats {
                 this.update(cx, |this, cx| this.hear(news, cx))?;
             }
             Ok(())
-        })
-        .detach();
+        });
+        // The file with the chats is closed when somebody signs out, so that they can open it when they come back.
+        run_with(keeps_up, cx);
         Self {
             client: None,
             _calls: None,

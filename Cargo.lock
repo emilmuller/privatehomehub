@@ -7262,6 +7262,7 @@ dependencies = [
  "hub-weather-ui",
  "interprocess",
  "jiff 1.1.1",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",

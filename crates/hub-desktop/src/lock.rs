@@ -1,14 +1,11 @@
-//! Locks the app when nobody has used it for a while, for those who come back with a code.
+//! Locks the app when nobody has used it for a while, for those who come back with a code or a passkey.
 
 use std::time::Duration;
 
 use gpui_kit::App;
 use hub_app::{Account, all_doing, longest_pause};
 
-use crate::{
-    desk,
-    remember::{self, WayIn},
-};
+use crate::{desk, remember};
 
 pub fn init(cx: &mut App) {
     const LOOKS: Duration = Duration::from_secs(10);
@@ -27,9 +24,7 @@ fn look(cx: &mut App) {
     if pause < Duration::from_secs(30) || !Account::is_in(cx) || !all_doing(cx).is_empty() {
         return;
     }
-    let Some(person) = remember::known(&Account::session(cx)).filter(|person| person.way_in == WayIn::Code) else {
-        return;
-    };
+    let Some(person) = remember::known(&Account::session(cx)).filter(|person| person.way_in.locks()) else { return };
     if person.locks_after.time().is_some_and(|time| pause >= time) {
         desk::lock(cx);
     }

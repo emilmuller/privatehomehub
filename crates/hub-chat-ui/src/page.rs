@@ -13,7 +13,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, WeakEntity, Window, WindowId, div, px,
 };
-use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, show};
+use hub_app::{Account, HomeAssistant, Loaded, Thing, failure, follow, keep, keep_in, now_showing, online, run_with, show};
 use hub_client::protocol::ai::{
     AiEvent, AiStatus, Answer, Computer, Content, Conversation, ConversationChange, ConversationKind,
     ConversationState, Freedom, Notification, Placed,
@@ -131,7 +131,7 @@ impl Assistant {
     pub fn listening(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
             let mut events = follow(cx, Account::session(cx).ai().events());
-            cx.spawn(async move |this, cx| {
+            let hears = cx.spawn(async move |this, cx| {
                 while let Some(event) = events.recv().await {
                     let heard = this.update(cx, |this: &mut Self, cx| {
                         this.apply(event.clone(), cx);
@@ -141,8 +141,8 @@ impl Assistant {
                         break;
                     }
                 }
-            })
-            .detach();
+            });
+            run_with(hears, cx);
             Self::new(true, Place::Chat, cx)
         })
     }
