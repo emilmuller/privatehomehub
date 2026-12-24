@@ -23,6 +23,7 @@ mod pretend_ai;
 mod pretend_yr;
 mod real_ai;
 mod story;
+mod wiki;
 mod workshop;
 
 use std::{fs, net::SocketAddr, path::Path};
@@ -150,6 +151,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
     mail::fill(family, post).await?;
+    wiki::fill(family).await?;
     pretend_ai::move_in(&family.bob).await
 }
 

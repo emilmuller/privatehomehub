@@ -18,11 +18,14 @@ use axum::{
 use futures::Stream;
 use hub_client::{
     Session,
-    protocol::ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+    protocol::{
+        ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+        wiki::WikiOf,
+    },
 };
 use serde_json::{Value, json};
 
-use crate::{day, ideas, letters, mail, workshop};
+use crate::{day, ideas, letters, mail, wiki, workshop};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -287,8 +290,14 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You write the one line that greets somebody") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
     }
+    if is_told("and you look after the wiki of a chat") {
+        return Say { text: "The wiki is up to date.", ..Say::default() };
+    }
     if is_told("and you look after the wiki of") {
-        return Say { text: "There is nothing that has to change.", ..Say::default() };
+        let of = if is_told("the wiki of a family") { WikiOf::Home } else { WikiOf::Mine };
+        let results: Vec<String> =
+            messages[since..].iter().filter(|message| message["role"] == "tool").map(text).collect();
+        return wiki::keep(of, &question, &results.join("\n"), turn);
     }
     if is_told("Decide whether there is one thing it should get ready") {
         return ideas::noticed(&question);
