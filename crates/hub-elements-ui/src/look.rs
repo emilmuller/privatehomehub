@@ -1,9 +1,9 @@
 //! What the pieces of a conversation look like.
 
-use gpui_kit::component::{highlighter::HighlightTheme, text::TextViewStyle};
+use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, FontWeight, HighlightStyle, Overflow, Pixels, StyleRefinement, div, px, rems};
-use hub_ui::Style;
+use hub_ui::{Style, code_colors};
 
 /// A little larger than elsewhere in the app, because this is for reading.
 pub fn text_size(style: &Style) -> Pixels {
@@ -21,11 +21,31 @@ pub fn exact(style: &Style) -> Div {
         .px(px(12.))
         .py(px(10.))
         .rounded(px(10.))
-        .bg(style.colors.field)
+        .bg(style.colors.subtle_hover)
         .font_family(style.mono_font.clone())
         .text_size(px(12.))
         .line_height(px(18.))
         .text_color(style.colors.text_secondary)
+}
+
+/// Code inside such a surface, which needs none of its own.
+pub fn bare(style: &Style) -> StyleRefinement {
+    StyleRefinement::default()
+        .m_0()
+        .p_0()
+        .rounded_none()
+        .border_0()
+        .bg(gpui_kit::transparent_black())
+        .font_family(style.mono_font.clone())
+        .text_size(px(12.))
+        .line_height(px(18.))
+}
+
+/// The same, in the colors of its language.
+pub fn bare_code(style: &Style) -> TextViewStyle {
+    TextViewStyle { highlight_theme: code_colors(style.dark), is_dark: style.dark, ..TextViewStyle::default() }
+        .paragraph_gap(rems(0.))
+        .code_block(bare(style))
 }
 
 pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
@@ -52,28 +72,24 @@ pub fn markdown(style: &Style, _: &App) -> TextViewStyle {
         .border_1()
         .border_color(edge)
         .bg(c.subtle_hover);
-    TextViewStyle {
-        highlight_theme: if style.dark { HighlightTheme::default_dark() } else { HighlightTheme::default_light() },
-        is_dark: style.dark,
-        ..TextViewStyle::default()
-    }
-    .paragraph_gap(rems(0.8))
-    .heading_font_size(|level, base| match level {
-        1 => base + px(8.),
-        2 => base + px(4.),
-        3 => base + px(2.),
-        _ => base,
-    })
-    .code_block(code)
-    .table(table)
-    .table_head(
-        StyleRefinement::default()
-            .bg(gpui_kit::transparent_black())
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(c.text_secondary),
-    )
-    .table_cell(StyleRefinement::default().px(px(14.)).py(px(9.)))
-    .inline_code(HighlightStyle { background_color: Some(c.subtle_pressed), ..Default::default() })
+    TextViewStyle { highlight_theme: code_colors(style.dark), is_dark: style.dark, ..TextViewStyle::default() }
+        .paragraph_gap(rems(0.8))
+        .heading_font_size(|level, base| match level {
+            1 => base + px(8.),
+            2 => base + px(4.),
+            3 => base + px(2.),
+            _ => base,
+        })
+        .code_block(code)
+        .table(table)
+        .table_head(
+            StyleRefinement::default()
+                .bg(gpui_kit::transparent_black())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text_secondary),
+        )
+        .table_cell(StyleRefinement::default().px(px(14.)).py(px(9.)))
+        .inline_code(HighlightStyle { background_color: Some(c.subtle_pressed), ..Default::default() })
 }
 
 /// The button that leads to the newest message. It lies over words, so it needs a surface of its own.

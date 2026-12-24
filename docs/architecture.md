@@ -690,7 +690,7 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see. If a screen breaks later, because a table changed, people can hand it to the AI with one press.
 - Every version stays, so each change can be undone.
 
-**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. The Workshop is the same page in another place (`Place::Workshop`): its conversations are listed by folder instead of being one long chat. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
+**In the app** (`hub-chat-ui`), `talk` turns what the hub sends into rows and draws nothing. Pieces of an answer say where they belong in it, so an app that opens in the middle neither misses nor repeats anything. The AI looks the same everywhere: `hub_ui::Light`, which breathes while it works. The Workshop is the same page in another place (`Place::Workshop`): its conversations are listed by folder instead of being one long chat. `changes.rs` shows which lines are different, `terminal.rs` what a command prints, `code.rs` which language the input and output of a tool are in (`code_colors` in `hub-ui` has the syntax colors for the whole app), `background.rs` what goes on meanwhile, and `preview.rs` the page that is being made.
 
 ## Plugins
 

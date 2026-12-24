@@ -13,6 +13,7 @@ use hub_icons::Lead;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    code_colors::code_colors,
     colors::Colors,
     outside::{Place, Sky, Weather},
     system::{self, Accent, System},
@@ -337,6 +338,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     Theme::change(theme, None, cx);
     Theme::update(cx, |theme| {
         let colors = &style.colors;
+        theme.highlight_theme = code_colors(style.dark);
         theme.font_family = style.text_font.clone();
         theme.mono_font_family = style.mono_font.clone();
         theme.font_size = style.metrics.body;

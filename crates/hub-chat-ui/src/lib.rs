@@ -14,6 +14,7 @@
 mod background;
 pub mod bubble;
 mod changes;
+mod code;
 mod composer;
 pub mod days;
 mod exactly;
@@ -21,6 +22,7 @@ mod glance;
 mod hands;
 mod ideas;
 mod jobs;
+mod json;
 mod mind;
 mod model;
 pub mod motion;

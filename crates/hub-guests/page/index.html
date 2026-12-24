@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Join a meeting</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- Relays can be anywhere. Everything else comes from here. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; connect-src wss: ws://localhost:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'"
+    />
+    <link rel="icon" href="favicon.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body data-view="none">
+    <main id="lobby">
+      <section class="mirror" aria-label="Your camera">
+        <video id="preview" playsinline autoplay muted></video>
+        <div class="nothing"><span class="face" id="own-face"></span></div>
+        <p class="hint" id="trouble" role="status"></p>
+        <div class="buttons">
+          <button type="button" class="round" data-gives="voice"><svg><use /></svg><i class="level"></i></button>
+          <button type="button" class="round" data-gives="camera"><svg><use /></svg></button>
+        </div>
+      </section>
+      <section class="ask">
+        <h1 id="title">Join the meeting</h1>
+        <p id="host"></p>
+        <form id="form">
+          <input id="name" type="text" maxlength="60" autocomplete="name" placeholder="Your name" aria-label="Your name" required />
+          <button type="submit" class="main" id="join">Ask to join</button>
+        </form>
+        <div class="waits">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <p id="waits" role="status"></p>
+          <button type="button" class="plain" id="cancel">Cancel</button>
+        </div>
+        <p class="lock"><svg><use href="icons.svg#lock" /></svg>End-to-end encrypted</p>
+      </section>
+    </main>
+
+    <main id="call">
+      <div id="tiles">
+        <div class="tile mine" id="mine">
+          <video id="self" playsinline autoplay muted></video>
+          <span class="face" id="mine-face"></span>
+        </div>
+      </div>
+      <header>
+        <h2 id="call-title"></h2>
+        <p id="state" role="status"></p>
+      </header>
+      <footer class="buttons">
+        <button type="button" class="round" data-gives="voice"><svg><use /></svg></button>
+        <button type="button" class="round" data-gives="camera"><svg><use /></svg></button>
+        <button type="button" class="round" data-gives="screen"><svg><use /></svg></button>
+        <button type="button" class="round red" id="leave" title="Leave call" aria-label="Leave call">
+          <svg><use href="icons.svg#hang-up" /></svg>
+        </button>
+      </footer>
+    </main>
+
+    <main id="message">
+      <h1 id="message-title"></h1>
+      <p id="message-text"></p>
+      <button type="button" class="main" id="again"></button>
+    </main>
+    <noscript>This page needs JavaScript.</noscript>
+  </body>
+</html>
