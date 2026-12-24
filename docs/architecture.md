@@ -316,7 +316,11 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **What it costs** counts as well, because the app is open all day. The picture is only drawn again when something in it moves, and only while the window is the one in use. Two things to know about gpui: a view inside `.cached(...)` loses its window buttons on Windows, so only what lies below the title bar may be in one.
 
-**Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Whoever changes to another person decides whether the first one stays signed in.
+**Several people on one computer** each have their own place in the app (`hub-desktop/src/remember.rs`), with their own device key and session, kept in the credential store of the system. Everybody chooses what it takes to come back (`WayIn`): a code of four digits, their password, or nothing. Without anything, their session stays in the store. Otherwise the hub ends it as soon as they leave, so nobody gets in with what is on the disk.
+
+**A code** is another way to sign in, only for one person on one device (`hub-vault/src/codes.rs`). It works like the password: with OPAQUE, so the hub never sees it, and it opens a copy of the account key that is only on this device. The hub counts the tries. After five wrong ones in a row only the password gets in, and with it the code works again. Signing the device out from another one ends it, and so does a new password from a link. The price of four digits is that somebody with the files of the hub *and* the unlocked credential store of the device can try all of them. Either of the two is not enough.
+
+**It locks by itself** when somebody with a code has not used the app for a while (`lock.rs`). `hub-app/src/in_use.rs` notices keys and the pointer in our own windows, because on a shared computer somebody else may be busy in another app. Whatever people look at or listen to without touching anything, such as a film or a call, holds `stay_on`: then the app stays open, and the computer stays awake.
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
 

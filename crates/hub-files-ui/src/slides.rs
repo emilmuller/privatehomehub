@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Bounds, Context, Pixels, Task, Window, point, px, size};
+use hub_app::{StaysOn, stay_on};
 use hub_client::protocol::{PreviewSize, WallPhoto};
 
 use crate::{pictures::Pictures, viewer::Viewer};
@@ -24,21 +25,12 @@ pub struct Slides {
     /// None while somebody has it wait.
     clock: Option<Task<()>>,
     /// The screen stays on as long as this is there.
-    _awake: Option<keepawake::KeepAwake>,
+    _awake: StaysOn,
 }
 
 impl Slides {
     pub fn new(back: bool, cx: &mut Context<Viewer>) -> Self {
-        let awake = keepawake::Builder::default()
-            .display(true)
-            .reason("Showing photos")
-            .app_name("Home Hub")
-            .app_reverse_domain("com.privatehomehub.desktop")
-            .create();
-        if let Err(error) = &awake {
-            tracing::warn!(%error, "the screen may turn off during the slideshow");
-        }
-        Self { back, leaving: None, clock: Some(Self::wait(cx)), _awake: awake.ok() }
+        Self { back, leaving: None, clock: Some(Self::wait(cx)), _awake: stay_on("Showing photos", true, cx) }
     }
 
     fn wait(cx: &mut Context<Viewer>) -> Task<()> {

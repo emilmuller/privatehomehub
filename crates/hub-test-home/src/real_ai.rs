@@ -9,7 +9,7 @@ use std::{net::SocketAddr, path::PathBuf};
 use anyhow::Context;
 use hub_client::{
     Hub, Session,
-    protocol::ai::{AiModel, AiProtocol, AiProvider, AiSettings},
+    protocol::ai::{AiModel, AiProtocol, AiProvider, AiSettings, ScheduleChange},
 };
 
 use crate::{family::PASSWORD, pretend_ai};
@@ -53,6 +53,7 @@ impl RealAi {
     async fn change(&self, owner: &Session) -> anyhow::Result<()> {
         let ai = owner.ai();
         let mut settings = ai.settings().await?;
+        let was_pretend = settings.providers.iter().any(|provider| provider.name == pretend_ai::NAME);
         if let Some(file) = &self.ai_key_file {
             let text = std::fs::read_to_string(file).with_context(|| format!("cannot read {}", file.display()))?;
             // People write a label in front of a key.
@@ -68,6 +69,13 @@ impl RealAi {
         }
         // What the pretend one has begun would go on with the real one, which costs money for nothing.
         pretend_ai::rest(owner).await?;
+        if was_pretend {
+            // The same goes for its plans, which would cost something every day. Whoever wants to see one switches it on.
+            let rests = ScheduleChange { enabled: Some(false), ..Default::default() };
+            for schedule in ai.schedules().await?.into_iter().filter(|schedule| schedule.enabled) {
+                ai.change_schedule(schedule.id, &rests).await?;
+            }
+        }
         ai.change_settings(&settings).await?;
         let limit =
             settings.monthly_dollars.map_or("without a limit".into(), |dollars| format!("up to ${dollars} a month"));

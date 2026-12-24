@@ -189,11 +189,12 @@ async fn a_code_gets_in_on_a_shared_device() {
     let (gone, here) = (back.save().locked(), back.me().await.unwrap().device_id);
     other.sign_out_device(here).await.unwrap();
     assert!(matches!(found.sign_in_with_code(&gone, "1234").await, Err(Error::NoCode)));
+    assert!(!found.sign_in_again(&gone, "correct horse").await.unwrap().has_code());
 
     // Nobody has to keep it.
     other.choose_code("9876").await.unwrap();
     other.forget_code().await.unwrap();
-    assert!(!other.save().has_code());
+    assert!(!other.has_code() && !other.save().has_code());
     hub.running.stop().await.unwrap();
 }
 

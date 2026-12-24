@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Button, Kind, Platform, Style, StyledText, choose::menu_layer, frame::drag_area, smooth::take_to_come,
-    window::close_button,
+    system::has_material, window::close_button,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -218,7 +218,8 @@ impl Render for DialogWindow {
             }))
             .size_full()
             .overflow_y_scroll()
-            .bg(c.flyout)
+            // Made of the same as the pages, where the system lets something of the desktop through.
+            .bg(if has_material(cx) { c.pane } else { c.flyout })
             .font_family(style.text_font.clone())
             .text_body(&style)
             .when(!cfg!(any(target_os = "windows", target_os = "macos")), |this| {

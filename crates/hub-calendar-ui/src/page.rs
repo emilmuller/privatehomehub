@@ -45,6 +45,10 @@ use crate::{
 
 actions!(calendar, [GoToday, GoBack, GoOn, ShowDay, ShowWeek, ShowMonth, ShowAgenda, NewEvent]);
 
+/// With less, the name of the month needs the room that the tools take.
+const ROOM_FOR_VIEW: f32 = 460.;
+/// With this much, all the views fit beside each other.
+const ROOM_FOR_VIEWS: f32 = 800.;
 /// News that come together are one reason to look again.
 const SOON: Duration = Duration::from_millis(250);
 const KEYS: &str = "Calendar";
@@ -753,23 +757,31 @@ impl CalendarPage {
             Button::icon_only("new", Icon::Add, "New event").on_click(new)
         };
         toolbar = match folds {
-            true => toolbar.right(self.view_menu(view, cx)).right(new),
-            false => toolbar.right(div().pr(px(4.)).child(views)).right(div().pr(px(4.)).child(new)),
+            true if room < px(ROOM_FOR_VIEW) => toolbar.right(self.view_menu(view, true, cx)),
+            _ if folds || room < px(ROOM_FOR_VIEWS) => toolbar.right(self.view_menu(view, false, cx)).right(new),
+            _ => toolbar.right(div().pr(px(4.)).child(views)).right(div().pr(px(4.)).child(new)),
         };
         if shows_panel { toolbar.inner() } else { toolbar }
     }
 
-    /// The same as a menu, where there is no room for all of it.
-    fn view_menu(&self, view: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The same as a menu, where there is no room for all of it. `is_all` has everything else in it as well.
+    fn view_menu(&self, view: usize, is_all: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut options: Vec<Picked> = VIEW_NAMES.iter().map(|name| Picked::from(*name)).collect();
         options[view] = options[view].clone().chosen(true);
         options.push(Picked::from("Go to today").icon(Icon::Calendar).divided());
+        let trigger = match is_all {
+            true => {
+                options.push(Picked::from("New event").icon(Icon::Add));
+                Button::icon_only("view-button", Icon::More, "More")
+            }
+            false => Button::new("view-button", VIEW_NAMES[view]),
+        };
         let this = cx.weak_entity();
-        let trigger = Button::new("view-button", VIEW_NAMES[view]);
-        menu("view-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
+        menu("view-menu", trigger, Anchor::TopRight, options, move |index, window, cx| {
             let _ = this.update(cx, |this, cx| match VIEWS.get(index) {
                 Some(view) => this.show(*view, cx),
-                None => this.go(this.today, cx),
+                None if index == VIEWS.len() => this.go(this.today, cx),
+                None => this.new_event_now(window, cx),
             });
         })
     }

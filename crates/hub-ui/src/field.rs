@@ -190,6 +190,13 @@ impl RenderOnce for Field {
     }
 }
 
+/// Whether somebody searches in this field: they are in it, or have written something. Until then it can be a button
+/// where there is little room.
+pub fn is_searching(search: &Entity<InputState>, window: &Window, cx: &App) -> bool {
+    let search = search.read(cx);
+    search.focus_handle(cx).is_focused(window) || !search.value().is_empty()
+}
+
 /// A field for more than a line, with its label.
 #[derive(IntoElement)]
 pub struct LongField {

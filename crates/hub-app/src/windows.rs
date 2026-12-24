@@ -16,17 +16,17 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString,
-    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, deferred, div, point, px, size,
+    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
     ActiveStyle, Button, Faces, Icon, Light, Picked, Sign, Style, StyledText, app_window_options, drag_area, face_icon,
-    forget_window, has_material, keep_on_top, menu_layer, motion::Rise, open_menu, page_bounds, set_corner, set_rail,
-    set_strip, set_window_face, set_window_icon, show_window_menu, window_buttons, window_menu_button,
+    forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip, set_window_face,
+    set_window_icon, show_window_menu, smooth, window_buttons, window_menu_button,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Account, HubIs, kept, taskbar, test_account, undo};
+use crate::{Account, HubIs, in_use::notice_use, kept, taskbar, test_account, undo};
 
 /// How the system knows the app. One that keeps its files apart from the real one is another app to it, so that trying
 /// things out changes nothing about what somebody pinned or allowed.
@@ -966,7 +966,13 @@ impl HubWindow {
         let shows = Shows { keys: self.tabs.iter().map(|tab| tab.key.clone()).collect(), active: self.active };
         cx.global_mut::<Open>().shows.insert(window.window_handle().window_id(), shows);
         cx.set_global(Shown);
-        window.set_window_title(&self.shown().title);
+        // As programs do it: what is open, and then in what.
+        let Tab { key, title, .. } = self.shown();
+        let title = match thing(section_of(key), cx).filter(|whole| whole.title != *title) {
+            Some(whole) => format!("{title} - {}", whole.title),
+            None => title.to_string(),
+        };
+        window.set_window_title(&title);
         self.show_sign(window, cx);
     }
 
@@ -980,14 +986,17 @@ impl HubWindow {
         };
         let now = (sign.clone(), whole, window.scale_factor());
         // Tabs have their own signs, so the corner of the window says what they all are.
-        let corner = of_whole.filter(|_| self.has_strip()).unwrap_or_else(|| now.0.clone());
+        let corner = of_whole.clone().filter(|_| self.has_strip()).unwrap_or_else(|| now.0.clone());
         set_corner(corner, window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
         }
-        match &now.0 {
-            Sign::Icon(icon) => set_window_icon(*icon, window, cx),
-            Sign::Face { name, person } => {
+        match (&now.0, of_whole) {
+            // The system lists our windows beside those of other programs. Who somebody writes with tells them apart there,
+            // but the icon of a place would hide what part of the app it is.
+            (Sign::Icon(_), Some(Sign::Icon(whole))) => set_window_icon(whole, window, cx),
+            (Sign::Icon(icon), _) => set_window_icon(*icon, window, cx),
+            (Sign::Face { name, person }, _) => {
                 set_window_face(name, |pixels, cx| face_icon((*person)?, pixels, cx), window, cx);
             }
         }
@@ -1439,30 +1448,22 @@ fn window_under(at: Point<Pixels>, window: &Window, cx: &mut App) -> Option<(Any
 pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::Div {
     let style = cx.style();
     let c = &style.colors;
-    let top = page_bounds(window, cx).top() + style.metrics.title_bar_height + px(8.);
-    // It floats, so that no page has to move when the hub goes away or comes back.
-    let looking = (*cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx)).then(|| {
-        let words = div()
+    let is_looking = *cx.global::<HubIs>() == HubIs::Away && Account::is_in(cx);
+    // Below the page like the status of any other program, because over it something would be hidden.
+    let looking = is_looking.then(|| {
+        div()
             .flex()
             .items_center()
             .gap(px(8.))
             .h(px(28.))
             .px(px(14.))
-            .rounded_full()
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow_md()
+            .border_t_1()
+            .border_color(c.divider)
             .text_caption(&style)
-            .text_color(c.text)
             .child(Light::new("looking", px(10.)).working(true))
-            .child("Your hub does not answer. Looking for it.")
-            .rise("looking-for-hub", 0);
-        // Under the title bar, because people write and press buttons at the bottom.
-        let place = div().absolute().left_0().right_0().top(top).flex().justify_center().child(words);
-        deferred(place).with_priority(2)
+            .child(div().min_w_0().truncate().child("Your hub does not answer. Looking for it."))
     });
-    plain_frame(content, window, cx).children(looking)
+    plain_frame(content, window, cx).child(div().flex_none().w_full().child(smooth("hub-is-away").children(looking)))
 }
 
 /// The same for a window that says itself how the connection is.
@@ -1481,6 +1482,7 @@ pub fn plain_frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui
         .children(undo::line(window, cx))
         .children(menu_layer(window, cx))
         .child(drags_go_on())
+        .child(notice_use())
 }
 
 #[cfg(test)]
