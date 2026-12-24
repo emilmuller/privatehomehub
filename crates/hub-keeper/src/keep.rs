@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{KEEPER, SERVER, Update, file_name, files::remove, no_messages_from_windows};
+use crate::{KEEPER, SERVER, Update, file_name, files::remove, no_messages_from_windows, why_not_started};
 
 /// Tells the hub that somebody keeps it running. It then writes its log into files, stops when the keeper is gone, and
 /// can ask for an update.
@@ -102,7 +102,7 @@ fn keep_with(programs: &Path, arguments: &[String], first_break: Duration) -> io
                 }
             }
             Err(error) if is_new => {
-                put_back(&update, &format!("Couldn't start the new version: {error}"));
+                put_back(&update, &why_not_started(&error));
                 continue;
             }
             Err(error) => format!("Couldn't start the hub: {error}"),
@@ -344,6 +344,8 @@ mod tests {
         fs::write(update.new_programs().join(SERVER), [0, 1, 2]).unwrap();
         assert_eq!(programs.keep(), Asked::Stop);
         assert_eq!(programs.log(), "old\n");
+        let reason = update.state().unwrap().reason.unwrap();
+        assert_eq!(reason, "The new version isn't compatible with this computer");
     }
 
     #[test]

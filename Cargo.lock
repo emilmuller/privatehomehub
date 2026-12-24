@@ -6859,7 +6859,9 @@ dependencies = [
  "futures",
  "hub-calls",
  "hub-client",
+ "hub-meet",
  "hub-relay",
+ "jiff 1.1.1",
  "serde_json",
  "tokio",
  "tracing",
@@ -8661,6 +8663,13 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "hub-wording"
+version = "0.1.0"
+dependencies = [
+ "regex",
 ]
 
 [[package]]

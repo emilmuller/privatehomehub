@@ -15,7 +15,7 @@ use hub_elements_ui::look;
 use hub_files_ui::{Shelf, Shot, choose_photos};
 use hub_ui::{
     ActiveStyle, Asked, Avatar, Button, EmojiPicker, Icon, Picked, PickedEmoji, StyledText, close_dialog,
-    dialog_buttons, flyout, menu, open_dialog, page_width, smooth, well,
+    dialog_buttons, flyout, go_on_with, menu, open_dialog, page_width, smooth, well,
 };
 use uuid::Uuid;
 
@@ -61,8 +61,9 @@ impl Composer {
         let first = name.split_whitespace().next().unwrap_or(name);
         let asks = format!("What's new, {first}?");
         let text = cx.new(|cx| {
-            let text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
-            text.default_value(half_written(NEW, cx).unwrap_or_default())
+            let mut text = TextareaState::new(window, cx).auto_grow(2, 16).placeholder(asks);
+            go_on_with(half_written(NEW, cx).unwrap_or_default(), &mut text, window, cx);
+            text
         });
         let typing = cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
             // Enter begins a new line here, because people write more than one.

@@ -47,11 +47,11 @@ impl Job for ReadPage {
     type Input = ReadInput;
     const NAME: &'static str = "read_page";
     const ABOUT: &'static str = "Reads a page of the wiki or one of your skills. Every line of the wiki has a number and \
-        says where it is known from. Look at the source itself, by its id, before somebody relies on a line for \
+        says where it is known from. Look at the source itself, by its id, before someone relies on a line for \
         something that matters. Read a skill before work that it is about.";
 
     fn title(input: &Self::Input) -> String {
-        format!("Reading its notes “{}”", input.name)
+        format!("Reading the page “{}”", input.name)
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -177,7 +177,7 @@ fn in_words(source: &WikiSource, zone: &TimeZone) -> String {
     about.extend(source.by.clone());
     about.extend(source.at.map(|at| zone.to_datetime(at).strftime("%-d %B %Y").to_string()));
     if source.outside {
-        about.push("by somebody from outside".into());
+        about.push("by someone from outside".into());
     }
     about.extend(source.address.clone());
     // What another part of the hub keeps is read there, and that part knows it by its own id.
@@ -315,14 +315,14 @@ impl Job for WritePage {
     type Input = WriteInput;
     const NAME: &'static str = "write_page";
     const ABOUT: &'static str = "Writes a page of the wiki, line by line. It is for what people come back to: who \
-        somebody is, the house, the car, a school, a trip, a plan. Read the page first if there is one. Every line rests \
+        someone is, the house, the car, a school, a trip, a plan. Read the page first if there is one. Every line rests \
         on a source with its own words. So first remember what a person said, and use the id of that memo. Write no more \
         than the source says, with its doubts, and nothing that you only think. What a person wrote on the page stays. If \
         something else says otherwise, add a line against it.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Writing in the wiki: {}", input.name)
+        format!("Editing the wiki: {}", input.name)
     }
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
@@ -332,7 +332,7 @@ impl Job for WritePage {
         let mut details: Vec<&str> = input.about.iter().map(|about| about.text.as_str()).collect();
         details.extend(input.steps.iter().map(|step| step.text.as_str()));
         details.push(&input.why);
-        let question = format!("Write on the page “{}”, which everybody at home reads?", input.name);
+        let question = format!("Edit the page “{}”, which everyone at home can read?", input.name);
         Ok(sharing(work, &question, details.join("\n")))
     }
 
@@ -343,7 +343,7 @@ impl Job for WritePage {
             return Err(Failure("While tidying up you only change pages of this wiki".into()));
         }
         let shelf = match input.for_everybody && !own.is_of_the_home {
-            true => account.shelf_of_the_home().ok_or_else(|| Failure("Somebody here does not live here".into()))?,
+            true => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
             false => own,
         };
         let known = match shelf.wiki.page_called(&input.name, shelf.sight).await {

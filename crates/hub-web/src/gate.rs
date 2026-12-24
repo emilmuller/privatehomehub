@@ -163,7 +163,7 @@ where
         if device.role == Role::Owner {
             Ok(Self(device))
         } else {
-            Err(ApiError::new(ProblemCode::NotAllowed, "Only the owner of the hub can do this"))
+            Err(ApiError::new(ProblemCode::NotAllowed, "Only the hub's owner can do this"))
         }
     }
 }

@@ -44,7 +44,7 @@ impl Printed {
         match self.start.get(from..) {
             Some(start) if self.left_out == 0 => readable(&[start, end].concat()),
             Some(start) if !start.is_empty() => {
-                format!("{}\n[… {} bytes were not kept …]\n{}", readable(start), self.left_out, readable(end))
+                format!("{}\n[… {} bytes omitted …]\n{}", readable(start), self.left_out, readable(end))
             }
             _ => readable(end),
         }
@@ -66,7 +66,7 @@ impl Printed {
         let line = self.text(0).len() - text.len();
         let line = self.text(0)[..line].lines().count() + start.lines().count() + 1;
         format!(
-            "{start}[… {lines} lines are left out. look_at_command shows them with number {number} and from_line {line}, \
+            "{start}[… {lines} lines omitted. look_at_command shows them with number {number} and from_line {line}, \
              or with find …]\n{end}"
         )
     }
@@ -79,7 +79,7 @@ impl Printed {
         let wanted = text.lines().enumerate().skip(from.saturating_sub(1));
         for (at, line) in wanted.filter(|(_, line)| find.is_none_or(|find| find.is_match(line))) {
             if out.len() > SHOWN_START + SHOWN_END {
-                let _ = writeln!(out, "[There is more. Go on with from_line {}, it has {all} lines]", at + 1);
+                let _ = writeln!(out, "[There is more. Continue with from_line {}, it has {all} lines]", at + 1);
                 break;
             }
             let _ = writeln!(out, "{}\t{}", at + 1, short(line));
@@ -169,7 +169,7 @@ mod tests {
         (0..20).for_each(|_| printed.add(&block));
         assert_eq!(printed.count(), 20 * 1024 * 1024);
         assert!(printed.end.len() <= 2 * END);
-        assert!(printed.text(0).contains("were not kept"));
+        assert!(printed.text(0).contains("bytes omitted"));
         assert_eq!(printed.text(printed.count() - 3), "xxx");
     }
 }

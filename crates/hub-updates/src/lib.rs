@@ -114,11 +114,11 @@ impl Updates {
     fn obstacle(&self) -> Option<&'static str> {
         match &self.0.setup.programs {
             _ if !hub_release::trusts_somebody() => {
-                Some("Somebody built this hub by hand, so it does not know whose new versions to trust.")
+                Some("This hub was built from source, so it can't update automatically.")
             }
-            None => Some("This hub was not installed, so new versions do not reach it."),
+            None => Some("This hub wasn't installed with the setup program, so it can't update automatically."),
             Some(programs) if !programs.is_possible() => {
-                Some("The hub may not change its own programs. They get new versions the way they were installed.")
+                Some("The hub has no permission to change its own programs. Update it the way it was installed.")
             }
             Some(_) => None,
         }
@@ -202,7 +202,7 @@ impl Updates {
                 Ok(())
             }
             Err(error) => {
-                let error = anyhow::Error::new(error).context("The hub could not look for a new version");
+                let error = anyhow::Error::new(error).context("The hub couldn't check for updates");
                 self.change(|now| (now.doing, now.trouble) = (before, Some(format!("{error:#}"))));
                 Err(error)
             }
@@ -214,8 +214,8 @@ impl Updates {
         if matches!(self.now().doing, Doing::Ready { .. }) {
             return Ok(());
         }
-        let programs = self.0.setup.programs.as_ref().context("nobody could replace this hub")?;
-        let release = self.now().newest.clone().context("there is no newer version")?;
+        let programs = self.0.setup.programs.as_ref().context("this hub can't update itself")?;
+        let release = self.now().newest.clone().context("there is no update")?;
         let package = release.package(Part::Hub)?;
         self.change(|now| (now.doing, now.trouble) = (Doing::Getting { done: 0. }, None));
         tracing::info!("Getting version {}", release.version);
@@ -239,7 +239,7 @@ impl Updates {
             })
         };
         if let Err(error) = got.await {
-            let error = error.context("The hub could not get the new version");
+            let error = error.context("The hub couldn't download the update");
             self.change(|now| (now.doing, now.trouble) = (Doing::Nothing, Some(format!("{error:#}"))));
             return Err(error);
         }
@@ -277,7 +277,9 @@ impl Updates {
             match room(data) {
                 Some(free) if free < needed => {
                     let missing = (needed - free).div_ceil(1_000_000);
-                    bail!("There is no room for a copy of your data from before the update. {missing} MB are missing.")
+                    bail!(
+                        "There isn't enough space to back up your data before the update. {missing} MB more are needed."
+                    )
                 }
                 _ => Ok(()),
             }
@@ -293,8 +295,8 @@ impl Updates {
     /// After the hub has stopped: says that the new version may come as soon as this program is gone.
     pub fn hand_over(&self) -> anyhow::Result<()> {
         let Setup { data, left_out, programs, .. } = &self.0.setup;
-        let programs = programs.as_ref().context("nobody could replace this hub")?;
-        let to = self.0.books.read().ready.context("the new version is not here")?;
+        let programs = programs.as_ref().context("this hub can't update itself")?;
+        let to = self.0.books.read().ready.context("the update hasn't been downloaded")?;
         Ok(programs.is_ready(hub_release::VERSION, &to.to_string(), data, Some(left_out))?)
     }
 

@@ -39,7 +39,7 @@ pub const PARTS: &str = include_str!("parts.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
-    #[error("There is no such screen")]
+    #[error("This screen doesn't exist")]
     NotFound,
     /// The program does not work. The text says why.
     #[error("{0}")]
@@ -122,7 +122,7 @@ struct First {
 const CHORES: First = First {
     name: "Chores",
     icon: "chores",
-    about: "What has to be done at home",
+    about: "Household chores",
     tables: include_str!("chores.sql"),
     code: include_str!("chores.js"),
 };
@@ -130,15 +130,15 @@ const CHORES: First = First {
 const PACKING: First = First {
     name: "Packing",
     icon: "suitcase",
-    about: "What to take along on each trip",
+    about: "Things to pack for each trip",
     tables: include_str!("packing.sql"),
     code: include_str!("packing.js"),
 };
 
 /// Why there is a version that came with the hub. Whatever else is written there was done by the family or the AI.
-const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Every home begins with it"];
-const BEGINNING: &str = "It is there from the beginning";
-const BETTER: &str = "A newer hub came with a better one";
+const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Included with every home"];
+const BEGINNING: &str = "Included from the start";
+const BETTER: &str = "Replaced by the version from a hub update";
 
 /// What every home has from the first day, and every person for themselves. It belongs to them and the AI, who may change
 /// it or throw it out like any other screen. Then it stays the way they want it. As long as nobody did, it gets better

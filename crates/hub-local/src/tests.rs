@@ -90,7 +90,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
         name: "list_files".into(),
         input: json!({}),
     };
-    assert!(other.perform(call).await.unwrap_err().contains("not chosen"));
+    assert!(other.perform(call).await.unwrap_err().contains("hasn't selected this folder"));
 
     here.put("notes/a.md", "one\n");
     let secret = here.place.path().join("secret.txt");
@@ -105,7 +105,7 @@ async fn it_works_in_chosen_folders_and_nowhere_else() {
     here.put("apps/server/secrets/identity", "secret of the hub");
     let list = here.does("list_files", json!({ "depth": 9 })).await.unwrap();
     assert!(list.contains("apps/") && !list.contains("server"), "{list}");
-    assert_eq!(here.does("search_files", json!({ "pattern": "of the hub" })).await.unwrap(), "Nothing was found");
+    assert_eq!(here.does("search_files", json!({ "pattern": "of the hub" })).await.unwrap(), "No results");
     let path = json!({ "path": "apps/server/secrets/identity" });
     assert!(here.does("read_file", path).await.unwrap_err().contains("hub itself"));
     let new = json!({ "path": "apps/server/new", "text": "x" });
@@ -132,7 +132,7 @@ async fn it_finds_its_way_around() {
     assert_eq!(list, ".gitignore (7 bytes)\nnotes/\nnotes/a.md (34 bytes)\nsrc/\nsrc/deep/");
     assert_eq!(here.does("list_files", json!({ "files": "*.rs" })).await.unwrap(), "src/deep/b.rs (25 bytes)");
     let none = here.does("list_files", json!({ "files": "src/*.rs" })).await.unwrap();
-    assert_eq!(none, "No file fits src/*.rs");
+    assert_eq!(none, "No file matches src/*.rs");
 
     let found = here.does("search_files", json!({ "pattern": "(?i)T(wo|hree)$" })).await.unwrap();
     assert_eq!(found, "notes/a.md\n2: two\n3: three\n\nsrc/deep/b.rs\n1: let two = 1 + 1; // (two");
@@ -142,12 +142,12 @@ async fn it_finds_its_way_around() {
     let names = here.does("search_files", json!({ "pattern": "two", "only_names": true })).await.unwrap();
     assert_eq!(names, "notes/a.md (2)\nsrc/deep/b.rs (1)");
     let as_it_is = here.does("search_files", json!({ "pattern": "(two" })).await.unwrap();
-    assert!(as_it_is.contains("no regular expression") && as_it_is.contains("b.rs"), "{as_it_is}");
+    assert!(as_it_is.contains("isn't a valid regular expression") && as_it_is.contains("b.rs"), "{as_it_is}");
     let over_lines = here.does("search_files", json!({ "pattern": "two\\nthree" })).await.unwrap();
     assert_eq!(over_lines, "notes/a.md\n2: two\n3: three");
 
     let missing = here.does("read_file", json!({ "path": "notes/A.txt" })).await.unwrap_err();
-    assert_eq!(missing, "There is no notes/A.txt. Next to it there is a.md");
+    assert_eq!(missing, "There is no notes/A.txt. The same folder has a.md");
 }
 
 #[tokio::test]
@@ -160,7 +160,8 @@ async fn it_reads_long_files_in_parts_and_learns_the_rules_on_the_way() {
     assert!(first.starts_with("1\tline 1\n2\t") && first.len() < 30_000, "{}", first.len());
     assert!(first.contains("[Rules for everything in app, from app/AGENTS.md:]\nOnly tabs here"));
     assert!(!first.contains("For everything"));
-    let next: usize = first.split("Go on with from_line ").nth(1).unwrap().split(']').next().unwrap().parse().unwrap();
+    let next: usize =
+        first.split("Continue with from_line ").nth(1).unwrap().split(']').next().unwrap().parse().unwrap();
     let second =
         here.does("read_file", json!({ "path": "app/long.txt", "from_line": next, "lines": 1 })).await.unwrap();
     assert!(second.starts_with(&format!("{next}\tline {next}\n[")) && !second.contains("Only tabs"), "{second}");
@@ -295,7 +296,7 @@ async fn commands_end_with_everything_they_started() {
     let here = computer();
     let hello = if cfg!(windows) { "Write-Output 'blåbær'" } else { "echo blåbær" };
     assert_eq!(here.does("run_command", json!({ "command": hello })).await.unwrap().trim_end(), "blåbær");
-    assert_eq!(here.does("run_command", json!({ "command": "exit 3" })).await.unwrap_err(), "[It ended with code 3]");
+    assert_eq!(here.does("run_command", json!({ "command": "exit 3" })).await.unwrap_err(), "[Exit code 3]");
     let slow = if cfg!(windows) {
         // The program that starts the slow one is gone long before the time is up.
         let late = "Start-Sleep 4; Set-Content late x";
@@ -306,7 +307,7 @@ async fn commands_end_with_everything_they_started() {
     };
     let slow = here.does("run_command", json!({ "command": slow, "seconds": 1 })).await.unwrap();
     assert!(slow.starts_with("started") && slow.contains("in the background as command 3"), "{slow}");
-    assert!(here.does("stop_command", json!({ "number": 3 })).await.unwrap().contains("stopped"));
+    assert!(here.does("stop_command", json!({ "number": 3 })).await.unwrap().contains("Stopped"));
     // Whoever stops waiting stops it as well.
     let command = if cfg!(windows) { "Start-Sleep 4; Set-Content late x" } else { "sleep 2; touch late" };
     let waiting = here.does("run_command", json!({ "command": command }));
@@ -321,11 +322,11 @@ async fn it_works_with_what_runs_in_the_background() {
     let mut here = computer();
     let command = "echo ready; while read line; do echo got $line; done; echo bye; exit 4";
     let started = here.does("run_command", json!({ "command": command, "background": true })).await.unwrap();
-    assert!(started.starts_with("ready\n[It goes on in the background as command 1"), "{started}");
+    assert!(started.starts_with("ready\n[Still running in the background as command 1"), "{started}");
     let typed = here.does("look_at_command", json!({ "number": 1, "type_in": "hello\n" })).await.unwrap();
-    assert!(typed.starts_with("got hello\n[It has been running for"), "{typed}");
+    assert!(typed.starts_with("got hello\n[Running for"), "{typed}");
     let quiet = here.does("look_at_command", json!({ "number": 1 })).await.unwrap();
-    assert!(quiet.starts_with("Nothing new"), "{quiet}");
+    assert!(quiet.starts_with("No new output"), "{quiet}");
     let all = here.does("look_at_command", json!({ "number": 1, "find": "e" })).await.unwrap();
     assert!(all.starts_with("1\tready\n2\tgot hello\n"), "{all}");
     let unknown = here.does("look_at_command", json!({ "number": 7 })).await.unwrap_err();
@@ -341,7 +342,7 @@ async fn it_works_with_what_runs_in_the_background() {
             Told::News(_, news) => break news,
         }
     };
-    assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended with code 4"), "{}", news.text);
+    assert!(news.now && news.text.contains("Command 2") && news.text.contains("ended. Exit code 4"), "{}", news.text);
     assert!(news.text.ends_with("done"), "{}", news.text);
     assert!(seen.contains(&(1, CommandState::Running, "ready\n".into())), "{seen:?}");
     assert!(seen.contains(&(2, CommandState::Ended { code: Some(4) }, "go\ndone\n".into())), "{seen:?}");
@@ -384,7 +385,7 @@ async fn it_sees_what_it_makes() {
         "{}",
         seen.output
     );
-    assert!(seen.output.contains("wanted something from api.example.com"), "{}", seen.output);
+    assert!(seen.output.contains("tried to load something from api.example.com"), "{}", seen.output);
     assert_eq!(seen.pictures.len(), 1);
     // Its number is the only one.
     let seen = here.step("", "use_page", json!({ "steps": [{ "click": 1 }, { "click": 1 }] })).await.unwrap();
@@ -398,6 +399,6 @@ async fn it_sees_what_it_makes() {
     assert!(here.step("", "use_page", json!({ "open": "../secret.html" })).await.is_err());
     assert!(here.step("", "use_page", json!({ "open": "missing.html" })).await.is_err());
     let nobody = here.step("", "use_page", json!({ "open": "localhost:47999" })).await.unwrap();
-    assert!(nobody.output.contains("Nothing answers at localhost:47999"), "{}", nobody.output);
+    assert!(nobody.output.contains("Connection refused by localhost:47999"), "{}", nobody.output);
     here.tools.pages.stop().await;
 }

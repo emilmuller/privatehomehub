@@ -45,7 +45,7 @@ async fn calendar(session: &Session, name: &str, audience: Audience) {
 async fn a_calendar_program_sees_what_its_person_allowed() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    calendar(&emil, "Dinner with everybody", Audience::Family).await;
+    calendar(&emil, "Dinner with everyone", Audience::Family).await;
     calendar(&emil, "Present for Anna", Audience::OnlyMe).await;
     calendar(&anna, "Present for Emil", Audience::OnlyMe).await;
     let (http, feed) = (http(), format!("{}/calendar.ics", door(&hub)));
@@ -53,7 +53,7 @@ async fn a_calendar_program_sees_what_its_person_allowed() {
     let shared = emil.connect_app("Thunderbird", calendars(false)).await.unwrap();
     let open = |username: &str, password: &str| http.get(&feed).basic_auth(username, Some(password)).send();
     let text = open(&shared.username, &shared.password).await.unwrap().text().await.unwrap();
-    assert!(text.contains("Dinner with everybody") && !text.contains("Present"), "{text}");
+    assert!(text.contains("Dinner with everyone") && !text.contains("Present"), "{text}");
 
     // Allowing more works at once, and never opens what belongs to somebody else.
     emil.change_app(shared.app.id, &calendars(true)).await.unwrap();
@@ -302,7 +302,7 @@ fn event_file(lines: &str) -> String {
 async fn a_calendar_program_changes_what_its_person_allowed() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    calendar(&emil, "Dinner with everybody", Audience::Family).await;
+    calendar(&emil, "Dinner with everyone", Audience::Family).await;
     calendar(&emil, "Present for Anna", Audience::OnlyMe).await;
     let made = emil.connect_app("Thunderbird", calendars(false)).await.unwrap();
     let program = Program { http: http(), door: door(&hub), username: made.username, password: made.password };
@@ -314,13 +314,10 @@ async fn a_calendar_program_changes_what_its_person_allowed() {
         (StatusCode::MOVED_PERMANENTLY, &b"/calendars/"[..])
     );
     let (_, home) = program.ask("PROPFIND", "/calendars/", &[("depth", "1")], "").await;
-    assert!(
-        home.contains("Dinner with everybody") && home.contains("Birthdays") && !home.contains("Present"),
-        "{home}"
-    );
+    assert!(home.contains("Dinner with everyone") && home.contains("Birthdays") && !home.contains("Present"), "{home}");
     let shown = emil.calendars().await.unwrap();
     let id = |name: &str| shown.iter().find(|calendar| calendar.details.name == name).unwrap().id;
-    let shared = format!("/calendars/{}", id("Dinner with everybody"));
+    let shared = format!("/calendars/{}", id("Dinner with everyone"));
     let hidden = format!("/calendars/{}/", id("Present for Anna"));
     assert_eq!(program.ask("PROPFIND", &hidden, &[], "").await.0, StatusCode::NOT_FOUND);
 

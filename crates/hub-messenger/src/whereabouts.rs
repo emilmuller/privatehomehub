@@ -303,7 +303,7 @@ impl Positions {
         let message = to_sign(chat, id, known.sharing.device, signed);
         crypto
             .verify_signature(SUITE.signature_algorithm(), &message, known.signer.as_ref(), signature)
-            .map_err(|_| Error::Forged("a position from somebody else"))?;
+            .map_err(|_| Error::Forged("a position from someone else"))?;
         let Signed { number, position } =
             serde_json::from_slice(signed).map_err(|_| Error::Forged("a position that makes no sense"))?;
         if !position.is_on_earth() {

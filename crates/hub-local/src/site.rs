@@ -99,12 +99,15 @@ async fn answer(request: &Request<Incoming>, folders: &Folders) -> Response<Body
     let folder = host.split_once(".localhost").and_then(|(name, _)| lock(folders).get(name).cloned());
     let Some(folder) = folder else { return words(StatusCode::NOT_FOUND, "There is nothing here.") };
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
-        return words(StatusCode::METHOD_NOT_ALLOWED, "This only shows files. Nothing can be sent to it.");
+        return words(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "This server only serves files and doesn't accept requests that send data.",
+        );
     }
     let path = percent_encoding::percent_decode_str(request.uri().path()).decode_utf8_lossy().into_owned();
     let asked = path.trim_start_matches('/').to_owned();
     let found = tokio::task::spawn_blocking(move || find(&folder, &asked)).await;
-    let Ok(found) = found else { return words(StatusCode::INTERNAL_SERVER_ERROR, "This could not be read.") };
+    let Ok(found) = found else { return words(StatusCode::INTERNAL_SERVER_ERROR, "This couldn't be read.") };
     match found {
         // Without it, the page would look for everything in the folder above.
         Ok(place) if place.is_dir => {
@@ -132,7 +135,7 @@ struct Place {
 fn find(folder: &Path, asked: &str) -> Result<Place, String> {
     let path = place::inside(folder, asked)?;
     if asked.split('/').any(|part| part.eq_ignore_ascii_case(".git")) {
-        return Err("What git keeps for itself is not part of a website.".into());
+        return Err("Files in .git aren't part of a website.".into());
     }
     if !path.is_dir() {
         let there = path.is_file();

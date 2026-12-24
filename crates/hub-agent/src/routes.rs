@@ -475,7 +475,7 @@ async fn go_on(mine: Mine, Path(id): Path<Uuid>) -> Reply<()> {
     if books.run(id).await?.is_none() {
         let path = books.path(talk.head).await?;
         if matches!(context::last_said(&path), Some(Body::Ai { .. }) | None) || tools::is_end(&path) {
-            let letter = NewLetter::notice(Origin::Person, "Go on where you stopped.".into(), false);
+            let letter = NewLetter::notice(Origin::Person, "Continue".into(), false);
             Books::post(&mut *books.pool.acquire().await?, id, &letter).await?;
         } else if let Err(error) = books.start_run(id, Origin::Person).await {
             // Pressed on two devices at the same moment.
@@ -493,11 +493,11 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
     let call = mine.account.books.call(id).await?.ok_or_else(ApiError::not_found)?;
     match (&call.waits_for, &answer) {
         (Some(WaitsFor::Approval { can_always: false, .. }), Answer::AllowAlways) => {
-            return Err(ApiError::bad_request("This has to be allowed each time"));
+            return Err(ApiError::bad_request("This needs approval each time"));
         }
         (Some(WaitsFor::Approval { .. }), _) => {}
         (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
-        (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("This question needs an answer")),
+        (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("Enter an answer")),
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
@@ -645,7 +645,7 @@ async fn skill_go_back(mine: Mine, to: Sent<SkillGoBack>) -> Reply<()> {
 }
 
 async fn remove_skill(mine: Mine, skill: Sent<SkillName>) -> Reply<()> {
-    let why = "Removed by the person".to_owned();
+    let why = "Deleted by the person".to_owned();
     if skills::remove(&mine.account, &skill?.0, why).await? { Ok(Json(())) } else { Err(ApiError::not_found()) }
 }
 

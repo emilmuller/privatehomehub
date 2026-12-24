@@ -81,14 +81,14 @@ use Effect::{Final, Looks, Mine, Shared};
 
 pub static DEEDS: &[Deed] = &[
     // People
-    deed("people.list", "GET", "/people", Looks, "", "Everybody at home, and who has an account.").open(),
+    deed("people.list", "GET", "/people", Looks, "", "Everyone at home, and who has an account.").open(),
     deed(
         "people.add",
         "POST",
         "/people",
         Shared,
         "{ name: string }",
-        "Adds somebody without an account, such as a child.",
+        "Adds someone without an account, such as a child.",
     )
     .open(),
     deed(
@@ -97,7 +97,7 @@ pub static DEEDS: &[Deed] = &[
         "/people/{id}/name",
         Shared,
         "{ id, name: string }",
-        "Take it back with the old name.",
+        "Undo it with the old name.",
     )
     .open(),
     deed(
@@ -109,7 +109,7 @@ pub static DEEDS: &[Deed] = &[
         "Their birthday, which the calendar shows every year.",
     )
     .open(),
-    deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for somebody without an account.").open(),
+    deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
     // Calendars
@@ -147,7 +147,7 @@ pub static DEEDS: &[Deed] = &[
         "{ audience: \"family\" | \"only_me\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
-        "Take it back with calendars.delete.",
+        "Undo it with calendars.delete.",
     ),
     deed(
         "calendars.change",
@@ -155,7 +155,7 @@ pub static DEEDS: &[Deed] = &[
         "/calendars/{id}",
         Shared,
         "{ id, version: number, and everything calendars.add takes except for audience }",
-        "Give all of it as calendars.list shows it, with what should be different. Take it back the same way.",
+        "Give all of it as calendars.list shows it, with what should be different. Undo it the same way.",
     ),
     deed(
         "calendars.share",
@@ -173,8 +173,7 @@ pub static DEEDS: &[Deed] = &[
         "/notices?time_zone",
         Looks,
         "",
-        "What is the matter for the person in the days ahead, the most important first: clashes, nobody free to fetch a \
-         child, letters that wait, chores that are late. Do not tell others what is private.",
+        "What is the matter for the person in the days ahead, the most important first: conflicts, nobody free to pick up a child, documents to review, overdue chores. Do not tell others what is private.",
     ),
     deed(
         "notices.press",
@@ -182,7 +181,7 @@ pub static DEEDS: &[Deed] = &[
         "/notices/press?time_zone",
         Shared,
         "{ id, with: what is in `touch` of one of its presses }",
-        "Does what a button on a notice does. What it answers under `back` takes it back with notices.take_back.",
+        "Does what a button on a notice does. What it answers under `back` undoes it with notices.take_back.",
     ),
     deed(
         "notices.take_back",
@@ -190,7 +189,7 @@ pub static DEEDS: &[Deed] = &[
         "/notices/take-back?time_zone",
         Shared,
         "{ id, with: what notices.press answered under `back` }",
-        "Takes back what a press did.",
+        "Undoes what a press did.",
     ),
     deed(
         "notices.wave_off",
@@ -198,7 +197,7 @@ pub static DEEDS: &[Deed] = &[
         "/notices/wave-off?time_zone",
         Mine,
         "{ id }",
-        "Leaves one notice out from now on. Take it back with notices.bring_back.",
+        "Leaves one notice out from now on. Undo it with notices.bring_back.",
     ),
     deed(
         "notices.bring_back",
@@ -241,7 +240,7 @@ pub static DEEDS: &[Deed] = &[
         "/papers",
         Looks,
         "",
-        "Letters, invoices and invitations that somebody handed in, and what the hub proposes to add because of them.",
+        "Letters, invoices and invitations that someone handed in, and what the hub proposes to add because of them.",
     ),
     deed(
         "letters.hand_in",
@@ -257,7 +256,7 @@ pub static DEEDS: &[Deed] = &[
         "/papers/{id}/accept",
         Mine,
         "{ id, body: { proposal: id }[] }",
-        "Adds what a letter leads to. Take it back with letters.take_back.",
+        "Adds what a letter leads to. Undo it with letters.take_back.",
     ),
     deed(
         "letters.dismiss",
@@ -303,9 +302,9 @@ pub static DEEDS: &[Deed] = &[
         "{ id }",
         "Tells whoever sends a newsletter to stop.",
     ),
-    deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everybody at home."),
+    deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everyone at home."),
     // Photos and files, for which there are also tools that take many at once
-    deed("photos.order", "GET", "/photos/order/spaces", Looks, "", "Whether the hub keeps photos in order by itself."),
+    deed("photos.order", "GET", "/photos/order/spaces", Looks, "", "Whether the hub organizes photos automatically."),
     deed(
         "photos.keep_order",
         "PUT",
@@ -323,8 +322,8 @@ pub static DEEDS: &[Deed] = &[
         "{ id, keep_out_of_photos: boolean }",
         "Keeps what is in a folder out of Photos, such as scans of letters, or shows it there again.",
     ),
-    deed("photos.heart", "PUT", "/files/{id}/heart", Shared, "{ id }", "Take it back with photos.no_heart."),
-    deed("photos.no_heart", "DELETE", "/files/{id}/heart", Shared, "{ id }", "Takes the person's heart back."),
+    deed("photos.heart", "PUT", "/files/{id}/heart", Shared, "{ id }", "Undo it with photos.no_heart."),
+    deed("photos.no_heart", "DELETE", "/files/{id}/heart", Shared, "{ id }", "Removes the person's like."),
     deed(
         "photos.details",
         "GET",
@@ -350,7 +349,7 @@ pub static DEEDS: &[Deed] = &[
         "/posts",
         Final,
         "{ text: string, photos?: ids of photos, homes?: ids of other homes that see it too, from homes.list }",
-        "Writes a post in the name of the person. Everybody at home sees it at once, also photos that were private.",
+        "Writes a post in the name of the person. Everyone at home sees it at once, also photos that were private.",
     ),
     deed(
         "posts.change",
@@ -376,7 +375,7 @@ pub static DEEDS: &[Deed] = &[
         Shared,
         "{ id, turns: 0 to 3 quarters clockwise, tilt: -45 to 45 degrees, crop: { x, y, width, height } }",
         "Turns, straightens and crops a photo, with crop in shares of 1 after turning. The original is kept: turns 0, \
-         tilt 0 and the whole crop bring it back.",
+         tilt 0 and the whole crop restore it.",
     ),
     deed(
         "photos.on_home",
@@ -414,7 +413,7 @@ pub static DEEDS: &[Deed] = &[
         "/home/location",
         Shared,
         "{ address: string, latitude: number, longitude: number, country?: \"NO\" }",
-        "Where the home is, for the weather, holidays and maps. Only the owner. Take it back with the old place.",
+        "Where the home is, for the weather, holidays and maps. Only the owner. Undo it with the old place.",
     )
     .open(),
     deed(
@@ -433,8 +432,7 @@ pub static DEEDS: &[Deed] = &[
         "/house/{id}",
         Shared,
         "{ id, name?: string, room?: string, hidden?: boolean }",
-        "Calls a device something else for everybody, puts it in another room, or hides it. An empty name brings back the \
-         one it came with.",
+        "Calls a device something else for everyone, puts it in another room, or hides it. An empty name restores the original one.",
     ),
     deed(
         "plugins.pause",
@@ -525,7 +523,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/{home}/found",
         Final,
         "{ home: string, person: string, on: boolean }",
-        "Lets somebody of this home be found from another one, with name and picture, or not any more.",
+        "Lets someone of this home be found from another one, with name and picture, or not any more.",
     ),
     deed(
         "photos.share_album",
@@ -541,7 +539,7 @@ pub static DEEDS: &[Deed] = &[
         "/albums/{album}/homes/{home}",
         Shared,
         "{ album: string, home: string }",
-        "Takes back that another home may see an album.",
+        "Stops sharing an album with another home.",
     ),
     deed(
         "homes.stop_sharing",
@@ -549,7 +547,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/{home}/shares/{share}",
         Shared,
         "{ home: string, share: string }",
-        "Takes back something that another home may see.",
+        "Stops sharing something with another home.",
     ),
     deed(
         "homes.end",
@@ -557,7 +555,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/{home}",
         Final,
         "{ home: string }",
-        "Ends the connection with another home. Everything shared with it is taken back. Only for the owner.",
+        "Ends the connection with another home. Everything shared with it is unshared. Only for the owner.",
     ),
 ];
 

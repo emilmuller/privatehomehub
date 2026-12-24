@@ -272,7 +272,7 @@ impl Doors {
             } else if let Some(body) = &asked.body {
                 sent = sent.body(secrets.fill(body));
             }
-            let silent = || format!("{name} does not answer");
+            let silent = || format!("{name} isn't responding");
             let answer = timeout_at(until, sent.send()).await.map_err(|_| silent())?;
             let answer = answer.map_err(|error| why(&name, &error))?;
             let status = answer.status();
@@ -290,7 +290,7 @@ impl Doors {
             let body = body.map_err(|error| error.to_string())?;
             return Ok(json!({ "status": status.as_u16(), "headers": said, "text": String::from_utf8_lossy(&body) }));
         }
-        Err("It sends its visitors around in circles".into())
+        Err("It redirects too many times".into())
     }
 
     pub async fn connect(&self, address: &str, headers: &Map<String, Value>, secrets: &Secrets) -> Result<Line> {
@@ -327,9 +327,9 @@ impl Doors {
             Ok(Ok(stream)) => Ok(Line { name, stream, heard: Instant::now(), asked: false }),
             Ok(Err(error)) => {
                 tracing::debug!("{name} does not let a plugin connect: {error}");
-                Err(format!("{name} does not answer as it should"))
+                Err(format!("{name} sent an invalid response"))
             }
-            Err(_) => Err(format!("{name} does not answer")),
+            Err(_) => Err(format!("{name} isn't responding")),
         }
     }
 }
@@ -340,15 +340,15 @@ fn why(name: &str, error: &reqwest::Error) -> String {
     tracing::debug!("{name} did not answer a plugin: {cause}");
     let small = cause.to_lowercase();
     if small.contains("certificate") {
-        return format!("{name} does not prove who it is, its certificate is not valid");
+        return format!("{name} can't be trusted, because its certificate is invalid");
     }
     if small.contains("refused") {
-        return format!("There is nothing at {name}, or it is not running");
+        return format!("There is nothing at {name}, or it isn't running");
     }
     if small.contains("dns") || small.contains("lookup") || small.contains("not known") {
-        return format!("{name} cannot be found");
+        return format!("{name} can't be found");
     }
-    format!("{name} does not answer")
+    format!("{name} isn't responding")
 }
 
 fn headers(given: &Map<String, Value>, secrets: &Secrets) -> Result<HeaderMap> {

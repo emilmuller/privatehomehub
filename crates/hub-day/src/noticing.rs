@@ -105,7 +105,7 @@ fn who_takes_the_child(known: &Known, found: &mut Vec<Notice>) {
             let when = known.asked.on(plan.day());
             let made = if are_busy(there) || are_busy(back) {
                 let (way, moment) =
-                    if are_busy(there) { ("take", plan.span().start) } else { ("fetch", plan.span().end) };
+                    if are_busy(there) { ("take", plan.span().start) } else { ("pick up", plan.span().end) };
                 let then = if way == "take" { there } else { back };
                 let title = format!("Nobody can {way} {} at {}", child.first_name(), known.asked.clock(moment));
                 let text = format!("{what} {when}. {}.", reasons(known, &takers, |who| known.keeps(who, then, plan)));
@@ -218,20 +218,20 @@ fn two_at_once(known: &Known, found: &mut Vec<Notice>) {
                 }
                 let day = known.asked.on(second.day());
                 let (title, own) = if person == me {
-                    (format!("You have two things at once {day}"), "I")
+                    (format!("You have a schedule conflict {day}"), "I")
                 } else {
-                    (format!("{} has two things at once {day}", known.first_name(person)), known.first_name(person))
+                    (format!("{} has a schedule conflict {day}", known.first_name(person)), known.first_name(person))
                 };
                 let text = if one.start == other.start {
                     format!(
-                        "{} and {} both begin at {}.",
+                        "{} and {} both start at {}.",
                         first.it.title,
                         second.it.title,
                         known.asked.clock(one.start)
                     )
                 } else {
                     format!(
-                        "{} is until {}, and {} begins at {}.",
+                        "{} ends at {}, and {} starts at {}.",
                         first.it.title,
                         known.asked.clock(one.end),
                         second.it.title,
@@ -292,7 +292,7 @@ fn nobody_home(known: &Known, found: &mut Vec<Notice>) {
                 plan.it.title,
                 known.asked.on(plan.day())
             );
-            made.presses.push(Press { label: "Find a way".into(), does: Does::Ask(ask) });
+            made.presses.push(Press { label: "Get suggestions".into(), does: Does::Ask(ask) });
         }
         found.push(made);
     }
@@ -395,13 +395,13 @@ fn birthdays(known: &Known, found: &mut Vec<Notice>) {
             made.text = "Today.".into();
             if person.has_account {
                 let text = format!("Happy birthday, {}! 🎉", person.first_name());
-                made.presses.push(Press { label: "Congratulate".into(), does: Does::Write { to: person.id, text } });
+                made.presses.push(Press { label: "Send a message".into(), does: Does::Write { to: person.id, text } });
             }
         } else {
             made.text = format!("{}.", sentence(&known.asked.on(mark.day)));
             if known.has_ai {
-                let ask = format!("{} {}. Suggest a few presents.", mark.title, known.asked.on(mark.day));
-                made.presses.push(Press { label: "Ideas for a present".into(), does: Does::Ask(ask) });
+                let ask = format!("{} {}. Suggest a few gifts.", mark.title, known.asked.on(mark.day));
+                made.presses.push(Press { label: "Gift ideas".into(), does: Does::Ask(ask) });
             }
         }
         found.push(made);
@@ -421,14 +421,14 @@ fn weather_to_mind(known: &Known, found: &mut Vec<Notice>) {
         ("storm", "💨", "Storm", Weight::Matters, &|hour| {
             hour.wind >= 17. || hour.gusts.is_some_and(|gusts| gusts >= 24.)
         }),
-        ("thunder", "⛈", "Thunder", Weight::Note, &|hour| hour.sky.thunder),
+        ("thunder", "⛈", "Thunderstorm", Weight::Note, &|hour| hour.sky.thunder),
         ("heavy-rain", "🌧", "Heavy rain", Weight::Note, &|hour| {
             hour.sky.kind == Sky::Rain && hour.precipitation >= 5.
         }),
         ("heavy-snow", "🌨", "Heavy snow", Weight::Matters, &|hour| {
             hour.sky.kind == Sky::Snow && hour.precipitation >= 1.5
         }),
-        ("ice", "🧊", "It freezes", Weight::Note, &is_ice),
+        ("ice", "🧊", "Freezing temperatures", Weight::Note, &is_ice),
     ];
     for (kind, icon, words, weight, is_it) in rules {
         let Some(begins) = hours.iter().position(|hour| is_it(hour)) else { continue };
@@ -436,10 +436,10 @@ fn weather_to_mind(known: &Known, found: &mut Vec<Notice>) {
         let from = hours[begins].from;
         let title = if from <= now { words.to_owned() } else { format!("{words} from {}", known.asked.clock(from)) };
         let text = match ends {
-            Some(ends) if kind == "ice" => format!("Until {}. Mind the roads.", known.asked.clock(ends)),
+            Some(ends) if kind == "ice" => format!("Until {}. Roads may be slippery.", known.asked.clock(ends)),
             Some(ends) => format!("Until {}.", known.asked.clock(ends)),
-            None if kind == "ice" => "The roads can be slippery.".into(),
-            None => "It goes on into the next day.".into(),
+            None if kind == "ice" => "Roads may be slippery.".into(),
+            None => "Continues the next day.".into(),
         };
         let mut made = notice(kind, known.asked.day_of(from), icon, title, text);
         made.weight = weight;
@@ -459,8 +459,8 @@ fn clocks_change(known: &Known, found: &mut Vec<Notice>) {
     let (way, sleep) = if hours > 0 { ("forward", "less") } else { ("back", "more") };
     let long = if hours.abs() == 60 { "an hour".to_owned() } else { format!("{} minutes", hours.abs()) };
     let night = known.asked.on(known.asked.day_of(change.timestamp()));
-    let title = format!("The clocks go {way} {long}");
-    let text = format!("{}, so there is {long} {sleep} to sleep.", sentence(&night));
+    let title = format!("Clocks go {way} {long}");
+    let text = format!("{}. You get {long} {sleep} sleep.", sentence(&night));
     let mut made = notice("clocks", known.asked.day_of(change.timestamp()), "🕰", title, text);
     made.at = Some(change.timestamp());
     found.push(made);

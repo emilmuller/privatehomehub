@@ -167,6 +167,8 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
         }
         Event::AiCame => format!("{who} added the assistant"),
         Event::AiWent => format!("{who} removed the assistant"),
+        Event::LinkCreated => format!("{who} created a meeting link"),
+        Event::LinkTurnedOff => format!("{who} turned off the meeting link"),
         Event::NewKeys { who: changed, name } => {
             let person = call(changed, name);
             capital(&format!("{person} {} using a new safety number after a password reset", is(&person)))
@@ -302,6 +304,7 @@ mod tests {
             title: String::new(),
             emoji: String::new(),
             members: vec![member(1), member(0)],
+            link: None,
             messages: messages.into(),
             forgotten: vec![],
             growing: vec![],

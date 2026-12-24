@@ -43,7 +43,7 @@ impl Files {
         let Some(history) = &new.history else { return Ok(None) };
         if new.space != Space::Private {
             // Sharing is a decision of its own.
-            return Err(FilesError::BadRequest("What comes along is private at first".into()));
+            return Err(FilesError::BadRequest("Imported files have to be private at first".into()));
         }
         let private = viewer.audience(Space::Private);
         let mark = self.content_mark(private, content).await?;
@@ -176,7 +176,7 @@ impl Files {
     ) -> Result<Option<Uuid>> {
         new.name = clean_file_name(&new.name)?;
         if new.history.is_none() || new.replaces.is_some() {
-            return Err(FilesError::BadRequest("Only what comes along can be brought".into()));
+            return Err(FilesError::BadRequest("Only imported files can be added here".into()));
         }
         let (upload, name_there) = self.open_upload(viewer, new.clone()).await?;
         let brought = async {

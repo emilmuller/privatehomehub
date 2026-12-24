@@ -170,7 +170,7 @@ impl Job for CreateSchedule {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Planning: {}", input.title)
+        format!("Creating a task: {}", input.title)
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -218,7 +218,7 @@ impl Job for ListSchedules {
     const ABOUT: &'static str = "Shows everything that is planned for this person, with the ids.";
 
     fn title(_: &Self::Input) -> String {
-        "Looking at what is planned".into()
+        "Checking the tasks".into()
     }
 
     async fn run(work: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -277,9 +277,9 @@ impl Job for ChangeSchedule {
 
     fn title(input: &Self::Input) -> String {
         match input {
-            Self::Input { remove: true, .. } => "Removing a schedule".into(),
-            Self::Input { enabled: Some(false), .. } => "Pausing a schedule".into(),
-            _ => "Changing a schedule".into(),
+            Self::Input { remove: true, .. } => "Deleting a task".into(),
+            Self::Input { enabled: Some(false), .. } => "Pausing a task".into(),
+            _ => "Editing a task".into(),
         }
     }
 

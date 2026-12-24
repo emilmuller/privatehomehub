@@ -27,7 +27,7 @@ impl Job for Notify {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Letting you know: {}", input.title)
+        format!("Notifying you: {}", input.title)
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -90,7 +90,7 @@ impl AnswerFor {
 
     pub async fn take(work: &Work, answer: &str) -> Result<String, Failure> {
         let (name, still_waits) = work.account.hub.post.answer(&work.account, work.talk.shown.id, answer).await?;
-        let late = if still_waits { "" } else { ", who does not need it any more" };
+        let late = if still_waits { "" } else { ", who no longer needs it" };
         Ok(format!("{}{name}{late}: {answer}", Self::PASSED_ON))
     }
 
@@ -102,7 +102,7 @@ impl AnswerFor {
 impl Job for AnswerFor {
     type Input = AskInput;
     const NAME: &'static str = "answer_for";
-    const ABOUT: &'static str = "Asks the person something for somebody else at home.";
+    const ABOUT: &'static str = "Asks the person something for someone else at home.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

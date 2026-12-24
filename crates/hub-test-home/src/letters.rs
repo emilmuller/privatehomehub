@@ -50,7 +50,7 @@ pub fn sorted(letter: &str) -> Value {
         return json!({
             "title": "Engineer visit from FibreNet",
             "sender": "FibreNet",
-            "summary": "An engineer comes on the morning of 18 February. Somebody over 18 has to be at home.",
+            "summary": "An engineer comes on the morning of 18 February. Someone over 18 has to be at home.",
             "things": [{
                 "kind": "event",
                 "title": "FibreNet engineer",

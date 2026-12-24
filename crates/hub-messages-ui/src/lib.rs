@@ -41,6 +41,7 @@ use hub_ui::Icon;
 pub const MESSAGES: Section =
     Section::new("messages", "Messages", Icon::Named("messages"), |window, cx| page::Messages::of(window, cx).into())
         .size(980., 720.)
+        .comes_back()
         .things(page::thing)
         .finds(page::find_everywhere)
         .creates("New chat", |window, cx| {

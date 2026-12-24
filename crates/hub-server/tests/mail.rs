@@ -285,7 +285,7 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
         })
         .await
     };
-    assert!(reason.contains("Outlook does not let"), "{reason}");
+    assert!(reason.contains("Outlook doesn't allow"), "{reason}");
     hub.running.stop().await.unwrap();
 }
 
@@ -431,7 +431,7 @@ async fn mail_that_waits_is_noticed_and_settled_with_one_press() {
     assert!(waits(&emil).await.is_empty());
     emil.change_mail(vec![id], Change::ToAnswer(true)).await.unwrap();
     let notice = waits(&emil).await.remove(0);
-    assert!(notice.private && notice.title == "Kari Berg waits for your answer", "{notice:?}");
+    assert!(notice.private && notice.title == "Kari Berg is waiting for your reply", "{notice:?}");
     assert_eq!(notice.about.unwrap().id, id.to_string());
     assert!(waits(&anna).await.is_empty());
 

@@ -227,7 +227,13 @@ impl Assistant {
             let answer = answer.await;
             this.update(cx, |this, cx| {
                 match answer {
-                    Ok(all) => this.conversations = Loaded::Ready(all),
+                    Ok(all) => {
+                        // It may have been deleted while this app did not hear of it.
+                        if this.topic(cx).is_some_and(|open| all.iter().all(|one| one.id != open)) {
+                            this.leave_topic();
+                        }
+                        this.conversations = Loaded::Ready(all);
+                    }
                     Err(error) => {
                         let words = failure(&error, cx);
                         if this.conversations.ready().is_none() {
@@ -430,6 +436,11 @@ impl Assistant {
         if !matches!(self.place, Place::Topic(_)) {
             (self.open, self.timeline, self.shows_jobs) = (None, None, false);
         }
+    }
+
+    /// The topic that is shown on its own.
+    pub fn topic(&self, cx: &App) -> Option<Uuid> {
+        self.open.as_ref()?.read(cx).id
     }
 
     /// Shows the whole chat.

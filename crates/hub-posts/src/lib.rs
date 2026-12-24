@@ -139,7 +139,7 @@ pub(crate) fn title(text: &str) -> String {
 fn checked(text: &str) -> Result<String> {
     let text = text.trim();
     if text.chars().count() > LONGEST_POST {
-        return Err(PostsError::BadRequest(format!("A post has at most {LONGEST_POST} characters")));
+        return Err(PostsError::BadRequest(format!("A post can have up to {LONGEST_POST} characters")));
     }
     Ok(text.into())
 }
@@ -280,7 +280,7 @@ impl Posts {
 
     fn checked_photos(photos: &[Uuid]) -> Result<()> {
         if photos.len() > MOST_IN_A_POST {
-            return Err(PostsError::BadRequest(format!("A post has room for {MOST_IN_A_POST} photos and videos")));
+            return Err(PostsError::BadRequest(format!("A post can have up to {MOST_IN_A_POST} photos and videos")));
         }
         Ok(())
     }
@@ -296,14 +296,14 @@ impl Posts {
         match self.author(id).await {
             // The answer got lost the last time.
             Ok(author) if author == me.person => return self.post(me, id).await,
-            Ok(_) => return Err(PostsError::BadRequest("This post is there already".into())),
+            Ok(_) => return Err(PostsError::BadRequest("This post already exists".into())),
             Err(PostsError::NotFound) => {}
             Err(error) => return Err(error),
         }
         let text = checked(&new.text)?;
         Self::checked_photos(&new.photos)?;
         if text.is_empty() && new.photos.is_empty() {
-            return Err(PostsError::BadRequest("There is nothing in this post".into()));
+            return Err(PostsError::BadRequest("This post is empty".into()));
         }
         self.checked_homes(&new.homes)?;
         let person = self.0.home.person(me.person).await?.ok_or(PostsError::NotFound)?;
@@ -329,14 +329,14 @@ impl Posts {
         let ChangePost { text, photos, homes } = change;
         let before = self.post(me, id).await?;
         if !before.is_mine {
-            return Err(PostsError::NotAllowed("Only whoever wrote a post can change it"));
+            return Err(PostsError::NotAllowed("Only the author of a post can edit it"));
         }
         let text = text.as_deref().map(checked).transpose()?.unwrap_or_else(|| before.text.clone());
         let had: Vec<Uuid> = before.photos.iter().map(|photo| photo.id).collect();
         let photos = photos.unwrap_or_else(|| had.clone());
         Self::checked_photos(&photos)?;
         if text.is_empty() && photos.is_empty() {
-            return Err(PostsError::BadRequest("There is nothing left in this post. Delete it instead".into()));
+            return Err(PostsError::BadRequest("This post would be empty. Delete it instead".into()));
         }
         // Homes that do not see it any more must not get the new words, and new ones must not get the old words.
         if let Some(homes) = &homes {
@@ -381,7 +381,7 @@ impl Posts {
     /// do that too, because somebody has to be able to.
     pub async fn remove(&self, me: &Me, id: Uuid) -> Result<()> {
         if self.author(id).await? != me.person && !me.is_owner {
-            return Err(PostsError::NotAllowed("Only whoever wrote a post can delete it"));
+            return Err(PostsError::NotAllowed("Only the author of a post can delete it"));
         }
         self.0.homes.stop_sharing_everywhere(POSTS, &id.to_string()).await?;
         sqlx::query("delete from posts where id = $1").bind(id).execute(&self.0.pool).await?;

@@ -70,7 +70,7 @@ everything the hub knows, compare, work out, write drafts, and put things into c
 anything now. Decide whether there is one thing it should get ready for them by itself.
 
 It has to be something that
-- helps this person soon, and that they would be glad somebody thought of: something to arrange, book, buy, decide, \
+- helps this person soon, and that they would be glad someone thought of: something to arrange, book, buy, decide, \
 prepare or find out in time, or two things that do not go together,
 - comes from what stands below, with names and dates, and not from what people in general need,
 - takes work that the assistant can do. Only telling them about something that is in their calendar, or that the hub tells \
@@ -433,7 +433,7 @@ pub fn is_wanted(output: &str) -> bool {
     output == THEY_WANT_IT
 }
 
-/// What the AI has to know when somebody wants what it suggested.
+/// What the AI has to know when someone wants what it suggested.
 pub fn plan(path: &[Entry], input: &Value) -> String {
     let lead = path.iter().find_map(|entry| match &entry.body {
         Body::Notice { text, .. } => Some(text.as_str()),
@@ -441,7 +441,7 @@ pub fn plan(path: &[Entry], input: &Value) -> String {
     });
     let part = |name: &str| input[name].as_str().unwrap_or_default();
     format!(
-        "You looked into something by yourself: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
+        "You looked into something on your own: {}\n\nThen you suggested this to them:\n{}\n{}\n[{}]\n\nYour plan for \
          when they say yes:\n{}\n\n{GO_ON}",
         lead.unwrap_or_default(),
         part("title"),
@@ -622,14 +622,14 @@ impl Lookout for Suggestions {
 
     fn press<'a>(&'a self, asked: &'a Asked, notice: &'a Notice, with: &'a Value) -> Noticed<'a, Pressed> {
         Box::pin(async {
-            let gone = || "This is no longer open".to_owned();
+            let gone = || "This is no longer available".to_owned();
             let account = self.account(asked).await?.ok_or_else(gone)?;
             let call: Uuid = serde_json::from_value(with["yes"].clone()).map_err(|_| gone())?;
             let button = notice.presses.first().map(|press| press.label.clone()).unwrap_or_default();
             let answer = serde_json::to_value(Answer::Text { text: button }).map_err(|error| error.to_string())?;
             let talk = account.books.answer_call(call, &answer).await.map_err(|error| error.to_string())?;
             account.nudge(talk.ok_or_else(gone)?);
-            Ok(Pressed { said: Some("I'm on it".into()), back: None })
+            Ok(Pressed { said: Some("I'll do it".into()), back: None })
         })
     }
 

@@ -58,6 +58,8 @@ pub struct Thing {
     tabbed: bool,
     /// The page of a whole section, where it can show anything it has.
     whole: bool,
+    /// See [`Thing::comes_back`].
+    comes_back: bool,
     /// What a list takes on its left that is not part of the page, see [`set_rail`].
     rail: Pixels,
     make: Make,
@@ -80,6 +82,7 @@ impl Thing {
             least: size(px(340.), px(300.)),
             tabbed: false,
             whole: false,
+            comes_back: false,
             rail: px(0.),
             make: Rc::new(move |window, cx| make(window, cx).into()),
         }
@@ -103,6 +106,24 @@ impl Thing {
     pub fn whole(mut self) -> Self {
         self.whole = true;
         self
+    }
+
+    /// For the page of a whole section that people want to find as they left it, also after they closed its window. What
+    /// it says to [`now_showing`] is what they left.
+    pub fn comes_back(mut self) -> Self {
+        self.comes_back = true;
+        self
+    }
+
+    /// The name under which its place on the screen is remembered. A whole section has one place, whatever it shows, and
+    /// so has everything of one kind.
+    fn place_name(&self, shown: &str) -> String {
+        if self.whole { section_of(shown) } else { kind(shown) }.to_owned()
+    }
+
+    /// While its window opens, it is known by this. That of a whole section can turn to anything else in it.
+    fn opens_as(&self) -> SharedString {
+        if self.whole { section_of(&self.key).to_owned().into() } else { self.key.clone() }
     }
 }
 
@@ -183,6 +204,8 @@ pub struct Places {
     windows: BTreeMap<String, Place>,
     /// By person, because others may use the same computer.
     open: HashMap<Uuid, Vec<Saved>>,
+    /// What the page of a section showed last, by its id. For those that open there again.
+    left: HashMap<Uuid, BTreeMap<String, String>>,
     sets: HashMap<Uuid, Vec<Set>>,
     sides: HashMap<String, f32>,
     #[serde(skip)]
@@ -371,7 +394,7 @@ fn beside(from: Bounds<Pixels>, wanted: Size<Pixels>, cx: &App) -> Bounds<Pixels
 
 /// Where a new window for this goes.
 fn place_for(thing: &Thing, cx: &mut App) -> WindowBounds {
-    let name = kind(&thing.key);
+    let name = &thing.place_name(&thing.key);
     let used = cx.global::<Open>().used.clone();
     let taken: Vec<_> = used.iter().filter_map(|window| bounds_of(*window, cx)).collect();
     // A section has its place. What belongs to one opens next to where somebody found it.
@@ -438,15 +461,26 @@ pub fn show_and(thing: Thing, then: Option<Then>, cx: &mut App) {
             });
             return;
         }
-        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.key) {
+        if let Some(waiting) = cx.global_mut::<Open>().opening.get_mut(&thing.opens_as()) {
             waiting.extend(then);
             return;
         }
+        // Whoever comes for something else does not have to see what was there before.
+        let thing = if then.is_none() { as_left(thing, cx) } else { thing };
         let place = place_for(&thing, cx);
-        let key = thing.key.clone();
-        cx.global_mut::<Open>().opening.insert(key.clone(), then.into_iter().collect());
+        cx.global_mut::<Open>().opening.insert(thing.opens_as(), then.into_iter().collect());
         open(vec![thing], 0, place, false, cx);
     });
+}
+
+/// The page of a section with what this person saw there last, if it is one that comes back.
+fn as_left(thing: Thing, cx: &mut App) -> Thing {
+    if !thing.comes_back || !Account::is_in(cx) {
+        return thing;
+    }
+    let me = cx.global::<Account>().me.user_id;
+    let left = cx.global::<Places>().left.get(&me).and_then(|left| left.get(&*thing.key)).cloned();
+    left.and_then(|key| self::thing(&key, cx).filter(|left| left.key == key)).unwrap_or(thing)
 }
 
 /// Opens something in a new window, also if another one shows it already.
@@ -482,6 +516,11 @@ pub fn now_showing(
             let Some(shown) = view.tabs.iter_mut().find(|shown| shown.id == tab) else { return };
             if shown.key != key || shown.title != title || shown.sign != sign {
                 (shown.key, shown.title, shown.sign) = (key, title, sign);
+                if shown.made.comes_back && Account::is_in(cx) {
+                    let me = cx.global::<Account>().me.user_id;
+                    let left = cx.global_mut::<Places>().left.entry(me).or_default();
+                    left.insert(section_of(&shown.key).to_owned(), shown.key.to_string());
+                }
                 view.tell(window, cx);
                 save_soon(cx);
                 cx.notify();
@@ -609,7 +648,7 @@ fn open(things: Vec<Thing>, active: usize, at: WindowBounds, on_top: bool, cx: &
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| {
-            let then = cx.global_mut::<Open>().opening.remove(&first.key).unwrap_or_default();
+            let then = cx.global_mut::<Open>().opening.remove(&first.opens_as()).unwrap_or_default();
             match opened {
                 Ok((handle, _)) => {
                     let _ = handle.update(cx, |_, window, cx| {
@@ -780,13 +819,23 @@ pub fn open_window_set(name: &str, cx: &mut App) {
     let me = cx.global::<Account>().me.user_id;
     let sets = cx.global::<Places>().sets.get(&me);
     let Some(set) = sets.and_then(|sets| sets.iter().find(|set| set.name == name)).cloned() else { return };
+    // The page of a section is the same one, whatever it shows at the moment.
+    let same_as = |key: &str, whole: bool| if whole { section_of(key).to_owned() } else { key.to_owned() };
+    let sets: Vec<Vec<String>> = set
+        .windows
+        .iter()
+        .map(|saved| {
+            let is_whole = |key: &str, cx: &mut App| thing(key, cx).is_some_and(|thing| thing.whole);
+            saved.tabs.iter().map(|key| same_as(key, is_whole(key, cx))).collect()
+        })
+        .collect();
     let same: Vec<_> = cx
         .global::<Open>()
         .windows
         .iter()
         .filter(|(_, view)| {
             let tabs = &view.read(cx).tabs;
-            set.windows.iter().any(|saved| tabs.iter().all(|tab| saved.tabs.iter().any(|key| *key == tab.key)))
+            sets.iter().any(|saved| tabs.iter().all(|tab| saved.contains(&same_as(&tab.key, tab.made.whole))))
         })
         .map(|(window, _)| *window)
         .collect();
@@ -829,10 +878,14 @@ fn save(cx: &mut App) {
         places.open.insert(me, open);
     }
     places.sides.extend(sides);
+    write(places);
+}
+
+fn write(places: &Places) {
     let write = || {
         let file = file().ok_or_else(|| io::Error::other("this user has no folder for app data"))?;
         fs::create_dir_all(file.parent().unwrap_or(&file))?;
-        fs::write(file, serde_json::to_vec_pretty(&*places)?)
+        fs::write(file, serde_json::to_vec_pretty(places)?)
     };
     if let Err(error) = write() {
         tracing::warn!(%error, "the places of the windows could not be saved");
@@ -842,6 +895,15 @@ fn save(cx: &mut App) {
 /// Writes down where everything is, before the app closes.
 pub fn save_windows(cx: &mut App) {
     save(cx);
+}
+
+/// Forgets what somebody had open. They must not be signed in.
+pub(crate) fn forget_account(account: Uuid, cx: &mut App) {
+    let places = cx.global_mut::<Places>();
+    places.open.remove(&account);
+    places.left.remove(&account);
+    places.sets.remove(&account);
+    write(places);
 }
 
 fn file() -> Option<PathBuf> {
@@ -923,7 +985,7 @@ impl HubWindow {
         let moved = cx.observe_window_bounds(window, |this, window, cx| {
             let place = Place::of(window);
             this.place = Some(place);
-            let name = kind(&this.shown().key).to_owned();
+            let name = this.shown().made.place_name(&this.shown().key);
             cx.global_mut::<Places>().windows.insert(name, place);
             save_soon(cx);
             // Another screen may want it in another size.

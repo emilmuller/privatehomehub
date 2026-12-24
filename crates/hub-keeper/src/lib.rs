@@ -29,7 +29,7 @@ use std::{
 pub use aside::Aside;
 pub use files::{remove, rename};
 pub use keep::{Asked, KEPT, UPDATE, ask_to_stop, is_kept, keep, wait_until_gone};
-pub use update::{State, Step, Update};
+pub use update::{State, Step, Update, why_not_started};
 
 /// The program that keeps the hub running. It is replaced last, by itself.
 pub const KEEPER: &str = "homehub-background";

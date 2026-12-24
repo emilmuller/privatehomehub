@@ -2,7 +2,11 @@ use std::path::Path;
 
 use futures::StreamExt;
 use hub_messenger::{Address, Messenger, Post, PostError};
-use hub_protocol::{ProblemCode, chats::*};
+use hub_protocol::{
+    Bytes, ProblemCode,
+    chats::*,
+    meet::{Decision, Guest, GuestDoor, NewGuestLink},
+};
 use reqwest::Method;
 use serde::Serialize;
 use uuid::Uuid;
@@ -21,17 +25,32 @@ impl HubPost {
     }
 }
 
+const LETTERS: &str = "letters";
+
+/// Whoever signs out and in again comes with a new device. Nobody can go on with the letters of the one before.
+fn remove_others(file: &Path) {
+    for other in file.parent().and_then(|folder| folder.read_dir().ok()).into_iter().flatten().flatten() {
+        let path = other.path();
+        if path != file && path.extension().is_some_and(|ending| ending == LETTERS) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 impl Session {
-    /// Opens the chats this device remembers. `folder` is where it keeps them, the same one every time.
+    /// Opens the chats this device remembers. `folder` is where it keeps those of this user, the same one every time.
     ///
     /// They only move while [`Session::keep_up`] runs.
     pub async fn chats(&self, folder: &Path) -> Result<Chats, Error> {
         let me = self.me().await?;
         let address = Address { home: self.hub().key(), account: me.user_id };
-        let file = folder.join(me.user_id.to_string()).join(format!("{}.letters", me.device_id));
+        let file = folder.join(format!("{}.{LETTERS}", me.device_id));
         let (session, key) = (self.clone(), self.account_key().clone());
-        let opened =
-            tokio::task::spawn_blocking(move || Messenger::open(HubPost(session), &file, address, me.device_id, &key));
+        let opened = tokio::task::spawn_blocking(move || {
+            let chats = Messenger::open(HubPost(session), &file, address, me.device_id, &key)?;
+            remove_others(&file);
+            Ok::<_, hub_messenger::Error>(chats)
+        });
         opened.await.map_err(|_| Error::Protocol)?.map_err(|error| {
             tracing::error!("The chats on this device cannot be opened: {error}");
             Error::Protocol
@@ -61,6 +80,37 @@ impl Session {
     /// The calls that go on in the groups of this person.
     pub async fn going_calls(&self) -> Result<Vec<GoingCall>, Error> {
         self.get("/chats/calls").await
+    }
+
+    /// Everybody who wants to join a chat of this person with a link, or did.
+    pub async fn guests(&self) -> Result<Vec<Guest>, Error> {
+        self.get("/chats/guests").await
+    }
+
+    /// What it takes to make a link for a chat.
+    pub async fn guest_door(&self, chat: Uuid) -> Result<GuestDoor, Error> {
+        self.get(&format!("/chats/{chat}/guests/door")).await
+    }
+
+    /// Lets people knock with a link.
+    pub async fn keep_guest_link(&self, chat: Uuid, link: &NewGuestLink) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/chats/{chat}/guests/links"), |request| request.json(link)).await.map(drop)
+    }
+
+    pub async fn revoke_guest_link(&self, chat: Uuid, link: Uuid) -> Result<(), Error> {
+        let path = format!("/chats/{chat}/guests/links/{link}");
+        self.send(Method::DELETE, &path, |request| request).await.map(drop)
+    }
+
+    pub async fn decide_guest(&self, chat: Uuid, guest: Uuid, decision: Decision) -> Result<(), Error> {
+        let path = format!("/chats/{chat}/guests/{guest}");
+        self.send(Method::PUT, &path, |request| request.json(&decision)).await.map(drop)
+    }
+
+    /// Gives a guest something that only they can open.
+    pub async fn tell_guest(&self, chat: Uuid, guest: Uuid, sealed: &Bytes) -> Result<(), Error> {
+        let path = format!("/chats/{chat}/guests/{guest}/room");
+        self.send(Method::PUT, &path, |request| request.json(sealed)).await.map(drop)
     }
 
     async fn tell(&self, method: Method, path: &str, body: &(impl Serialize + Sync)) -> Result<(), PostError> {

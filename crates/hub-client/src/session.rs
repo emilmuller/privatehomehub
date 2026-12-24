@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::Stream;
-use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, password::Registration};
+use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
     AllowWeather, Bytes, Carers, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey, InviteCreated,
     Location, Me, NewHubName, NewPerson, NewRestorePoint, NewWay, Outside, Person, PersonPicture, PersonSummary, Place,
@@ -212,6 +212,11 @@ impl Session {
     /// The root of this user's end-to-end encryption.
     pub fn account_key(&self) -> &AccountKey {
         &self.0.account_key
+    }
+
+    /// Seals what a device keeps for this user, so that nobody else who uses it can read it. `purpose` says what it is.
+    pub fn locker(&self, purpose: &str) -> Locker {
+        Locker::new(&self.account_key().derive(purpose))
     }
 
     pub async fn me(&self) -> Result<Me, Error> {

@@ -23,7 +23,7 @@ pub struct ReadInput {
 pub struct ReadConversation;
 
 /// Without this, reading an old conversation would bring back what people deleted on purpose.
-const REMOVED: &str = "\n[This was taken back since. Do not remember it again by yourself.]";
+const REMOVED: &str = "\n[This was removed since. Do not remember it again on your own.]";
 
 impl Job for ReadConversation {
     type Input = ReadInput;

@@ -86,7 +86,7 @@ impl Signals {
         let crypto = device.provider.crypto();
         crypto
             .verify_signature(SUITE.signature_algorithm(), &message, &device_key, signature)
-            .map_err(|_| Error::Forged("a signal from somebody else"))?;
+            .map_err(|_| Error::Forged("a signal from someone else"))?;
         let Signed { number, data } =
             serde_json::from_slice(signed).map_err(|_| Error::Forged("a signal that makes no sense"))?;
         let sent = Timestamp::from_microsecond(number).map_err(|_| Error::Forged("a signal from no time"))?;

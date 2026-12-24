@@ -3,7 +3,7 @@ function view() {
     const done = all.filter(i => i.bought).length;
     return [
         progress(all.length ? done / all.length : 0, { label: "Bought", end: `${done} of ${all.length}`, color: "green" }),
-        form([field("name", "", { placeholder: "Add something to buy" })], "add", { button: "Add" }),
+        form([field("name", "", { placeholder: "Add an item" })], "add", { button: "Add" }),
         list(all.map(i => ({
             title: i.name, checked: i.bought, check: act("tick", { id: i.id, bought: !i.bought }),
             buttons: [button("Remove", act("remove", { id: i.id }), { icon: "delete" })],

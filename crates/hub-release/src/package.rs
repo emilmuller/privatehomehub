@@ -57,7 +57,7 @@ pub fn pack(files: &[&Path], package: &Path) -> Result<()> {
 
 /// Takes the programs out of a package that has been checked. `folder` is there only if all of it worked.
 pub fn unpack(package: &Path, folder: &Path) -> Result<()> {
-    let parent = folder.parent().ok_or_else(|| io::Error::other("there is no room for the new version"))?;
+    let parent = folder.parent().ok_or_else(|| io::Error::other("there isn't enough space for the update"))?;
     fs::create_dir_all(parent)?;
     let new = tempfile::Builder::new().prefix("unpacking-").tempdir_in(parent)?;
     let mut archive = tar::Archive::new(zstd::Decoder::new(fs::File::open(package)?)?);

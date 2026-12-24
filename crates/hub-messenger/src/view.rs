@@ -18,7 +18,7 @@ use crate::{
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
-    state::{ChatKind, Member, MemberRole},
+    state::{ChatKind, MeetingLink, Member, MemberRole},
     whereabouts::{Shares, Sharing},
 };
 
@@ -62,6 +62,8 @@ pub struct ChatView {
     pub emoji: String,
     /// The person who looks at this comes last.
     pub members: Vec<MemberView>,
+    /// With this, people without an account can ask to join the calls of the chat.
+    pub link: Option<MeetingLink>,
     pub messages: Arc<Vec<Message>>,
     /// The memos that somebody here took back.
     pub forgotten: Vec<Uuid>,
@@ -220,7 +222,7 @@ impl Names<'_> {
         match (self.contact(address), self.row.state.member(address)) {
             (Some(contact), _) => contact.name.clone(),
             (None, Some(member)) => member.name.clone(),
-            (None, None) => "Somebody".into(),
+            (None, None) => "Someone".into(),
         }
     }
 }
@@ -292,6 +294,7 @@ pub(crate) fn chat<'a>(
         kind: row.state.kind,
         title,
         emoji: row.state.emoji.clone(),
+        link: row.state.link.clone().filter(|_| !row.gone),
         members,
         unread: if row.gone { 0 } else { messages.iter().filter(is_new).count() },
         read,

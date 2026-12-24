@@ -65,7 +65,8 @@ impl Posts {
         }
         type Row = (Uuid, Uuid, String, String, SqlTimestamp, bool);
         let rows: Vec<Row> = sqlx::query_as(
-            "select id, author, name, text, at, edited_at is not null from posts where id = any($1) order by at desc, id",
+            "select id, author, name, text, at, edited_at is not null from posts where id = any($1) order by at desc, \
+             id",
         )
         .bind(&shared)
         .fetch_all(&self.0.pool)
@@ -189,7 +190,7 @@ impl Posts {
 
     /// Nothing from another home is believed without a look at it.
     async fn keep(&self, home: Uuid, version: &str, mut post: LentPost) -> Result<()> {
-        let name = clean_name(&post.name).unwrap_or_else(|_| "Somebody".into());
+        let name = clean_name(&post.name).unwrap_or_else(|_| "Someone".into());
         let text: String = post.text.chars().take(LONGEST_POST).collect();
         post.photos.truncate(MOST_IN_A_POST);
         // First, so that nobody sees the post without them.

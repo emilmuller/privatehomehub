@@ -196,12 +196,12 @@ impl WeatherService {
             }
             Ok(Answer::Same { next }) => kept.next = yr::sensible(next, now),
             Ok(Answer::Refused(status)) => {
-                tracing::warn!(%status, "Yr does not want to answer");
+                tracing::warn!(%status, "Yr rejected the request");
                 kept.next = now + REFUSED;
             }
             Err(error) => {
                 // Without the address, which says where somebody is.
-                tracing::warn!(error = %error.without_url(), "Yr does not answer");
+                tracing::warn!(error = %error.without_url(), "Yr isn't responding");
                 kept.next = now + TRY_AGAIN;
             }
         }

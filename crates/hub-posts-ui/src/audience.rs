@@ -100,7 +100,7 @@ mod tests {
     fn many_homes_are_counted() {
         let names = |names: &[&str]| in_words(&names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
         assert_eq!(names(&[]), "Only my home");
-        assert_eq!(names(&["The Hansens"]), "At home and The Hansens");
-        assert_eq!(names(&["The Hansens", "Grandma", "Eva"]), "At home, The Hansens and 2 more homes");
+        assert_eq!(names(&["The Hansens"]), "My home and The Hansens");
+        assert_eq!(names(&["The Hansens", "Grandma", "Eva"]), "My home, The Hansens and 2 more");
     }
 }

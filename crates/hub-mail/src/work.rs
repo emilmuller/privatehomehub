@@ -116,7 +116,8 @@ impl Mail {
             match draft.state {
                 DraftState::Waiting { until } => self.send_later(user, draft.id, until),
                 DraftState::Sending => {
-                    let reason = "The hub was switched off while it sent this. Look under Sent whether it went out";
+                    let reason =
+                        "The hub was turned off while sending this. Check your Sent folder to see if it was sent";
                     let failed = DraftState::Failed { reason: reason.into() };
                     store.set_draft_state(draft.id, &["sending"], &failed).await?;
                 }

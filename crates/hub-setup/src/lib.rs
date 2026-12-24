@@ -52,9 +52,9 @@ pub fn tell(title: &str, words: &str) {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("this computer does not answer")]
+    #[error("this computer isn't responding")]
     Unreachable,
-    #[error("the user name or the password is not right")]
+    #[error("the username or password is incorrect")]
     WrongPassword,
     /// The hub cannot run there. Says why, in words for people.
     #[error("{0}")]
@@ -64,7 +64,7 @@ pub enum Error {
     Hub(String),
     #[error(transparent)]
     Release(#[from] hub_release::Error),
-    #[error("the connection broke: {0}")]
+    #[error("the connection was lost: {0}")]
     Ssh(#[from] russh::Error),
     #[error(transparent)]
     Disk(#[from] std::io::Error),

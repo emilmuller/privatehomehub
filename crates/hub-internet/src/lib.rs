@@ -43,18 +43,18 @@ pub enum Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoAddress => f.write_str("This is not a web address"),
+            Self::NoAddress => f.write_str("This isn't a web address"),
             Self::NotTheWeb => f.write_str("Only web pages can be opened"),
             Self::NotPublic(problem) => problem.fmt(f),
-            Self::Unreachable(cause) => write!(f, "The page cannot be reached: {cause}"),
-            Self::Circles => f.write_str("The page sends its visitors around in circles"),
+            Self::Unreachable(cause) => write!(f, "The page can't be reached: {cause}"),
+            Self::Circles => f.write_str("The page redirects too many times"),
             Self::NotPrivate => {
-                f.write_str("The address has to begin with https://, so that nobody can read the password")
+                f.write_str("The address has to start with https://, so that nobody can read the password")
             }
             Self::ElsewhereWithKey => {
-                f.write_str("This address leads to another service. Enter the address of that one instead")
+                f.write_str("This address redirects to another service. Enter the address of that service instead")
             }
-            Self::TooLarge => f.write_str("There is more at this address than the hub can take"),
+            Self::TooLarge => f.write_str("The file at this address is too large"),
         }
     }
 }
@@ -64,7 +64,7 @@ impl std::error::Error for Problem {}
 impl From<reqwest::Error> for Problem {
     fn from(error: reqwest::Error) -> Self {
         let cause = std::iter::successors(std::error::Error::source(&error), |error| error.source()).last();
-        Self::Unreachable(cause.map_or("no answer".into(), ToString::to_string))
+        Self::Unreachable(cause.map_or("no response".into(), ToString::to_string))
     }
 }
 

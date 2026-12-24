@@ -3,12 +3,16 @@
 //!
 //! Like the calls, links are on the hub that keeps the chat. Other homes ask it.
 
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::PoisonError,
+};
 
 use hub_guests::Link;
+use hub_homes::FromHome;
 use hub_meet::sealed::Key;
 use hub_protocol::{
-    Bytes,
+    Bytes, HubKey,
     meet::{Decision, GUESTS, Guest, GuestDoor, NewGuestLink},
 };
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -32,8 +36,6 @@ const LARGEST_ROOM: usize = 64 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GuestWish {
-    /// Only wants to know who is there.
-    Look,
     /// Makes a link work, or changes when it does.
     Link(NewGuestLink),
     Revoke(Uuid),
@@ -61,15 +63,64 @@ impl Messages {
         Ok(GuestDoor { page: self.0.guest_page.clone(), key: self.0.guests.key().to_vec().into(), relay })
     }
 
-    /// Does what somebody wants, and returns the guests of the chat after it.
-    pub async fn with_guests(&self, me: Sender, chat: Uuid, wish: GuestWish) -> Result<Vec<Guest>> {
+    /// Everybody who wants to join a chat of this person with a link, or did.
+    pub async fn guests(&self, me: Sender) -> Result<Vec<Guest>> {
+        let here = self.guests_here().into_iter().map(|guest| (self.0.key, guest));
+        let mut guests: Vec<(HubKey, Guest)> = here.collect();
+        {
+            let far = self.0.far_guests.lock().unwrap_or_else(PoisonError::into_inner);
+            for home in self.0.homes.connected() {
+                guests.extend(far.get(&home.id).into_iter().flatten().map(|guest| (home.key, guest.clone())));
+            }
+        }
+        if !guests.is_empty() {
+            let chats = self.keepers(me).await?;
+            guests.retain(|(keeper, guest)| chats.get(&guest.chat) == Some(keeper));
+        }
+        Ok(guests.into_iter().map(|(_, guest)| guest).collect())
+    }
+
+    fn guests_here(&self) -> Vec<Guest> {
+        self.0.guests.chats().into_iter().flat_map(|chat| self.0.guests.of(chat)).collect()
+    }
+
+    /// Those that people of another home may let in.
+    pub(crate) async fn guests_for(&self, home: &FromHome) -> Result<Vec<Guest>> {
+        let mut guests = self.guests_here();
+        if !guests.is_empty() {
+            let theirs = self.visited(home).await?;
+            guests.retain(|guest| theirs.iter().any(|(chat, _)| *chat == guest.chat));
+        }
+        Ok(guests)
+    }
+
+    /// Asks another home who is at the door there.
+    pub(crate) async fn learn_guests(&self, home: Uuid) -> Result<()> {
+        let guests: Vec<Guest> = self.0.homes.get(home, "/chats/guests").await?;
+        self.keep_guests(home, guests).await;
+        Ok(())
+    }
+
+    /// Notes who is at the door of another home, which is nobody if it cannot be reached.
+    pub(crate) async fn keep_guests(&self, home: Uuid, guests: Vec<Guest>) {
+        let mut chats: HashSet<Uuid> = guests.iter().map(|guest| guest.chat).collect();
+        let before = self.0.far_guests.lock().unwrap_or_else(PoisonError::into_inner).insert(home, guests);
+        chats.extend(before.into_iter().flatten().map(|guest| guest.chat));
+        for chat in chats {
+            if let Err(error) = self.tell_here(chat, GUESTS).await {
+                tracing::warn!("Nobody hears of a guest in another home: {error}");
+            }
+        }
+    }
+
+    /// Does what somebody in a chat wants.
+    pub async fn with_guests(&self, me: Sender, chat: Uuid, wish: GuestWish) -> Result<()> {
         self.require_member(me, chat).await?;
         if let Some(keeper) = self.keeper(chat).await? {
             let path = format!("/chats/{chat}/guests");
             return Ok(self.0.homes.post(keeper, &path, &By { by: me, what: wish }).await?);
         }
         let is_done = match wish {
-            GuestWish::Look => true,
             GuestWish::Link(link) => {
                 self.keep_link(chat, &link).await?;
                 true
@@ -77,17 +128,17 @@ impl Messages {
             GuestWish::Revoke(link) => self.revoke_link(chat, link).await?,
             GuestWish::Decide { guest, decision } => self.0.guests.decide(chat, guest, decision),
             GuestWish::Tell { room, .. } if room.0.len() > LARGEST_ROOM => {
-                return Err(MessagesError::bad("That is too large"));
+                return Err(MessagesError::bad("This is too large"));
             }
             GuestWish::Tell { guest, room } => self.0.guests.tell(chat, guest, room),
         };
-        if is_done { Ok(self.0.guests.of(chat)) } else { Err(MessagesError::NotFound) }
+        if is_done { Ok(()) } else { Err(MessagesError::NotFound) }
     }
 
     async fn keep_link(&self, chat: Uuid, link: &NewGuestLink) -> Result<()> {
         let NewGuestLink { id, key, card, relay, times } = link;
         if key.0.len() != 32 || card.0.len() > LARGEST_CARD || times.len() > MOST_TIMES || !self.0.guests.uses(relay) {
-            return Err(MessagesError::bad("That is not a meeting link"));
+            return Err(MessagesError::bad("This isn't a meeting link"));
         }
         let mut tx = self.0.pool.begin().await?;
         let others: i64 = sqlx::query_scalar(

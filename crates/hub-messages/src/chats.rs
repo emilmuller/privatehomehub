@@ -201,7 +201,7 @@ impl Messages {
     /// devices ignore what is not.
     async fn change(&self, tx: &mut PgConnection, me: Sender, chat: Uuid, change: &Change) -> Result<()> {
         if !change.members.contains(&me.address) {
-            return Err(MessagesError::bad("Nobody can put themselves out of a chat"));
+            return Err(MessagesError::bad("You can't remove yourself from a chat. Leave it instead"));
         }
         let before: HashSet<Address> = members_of(tx, chat).await?.into_iter().collect();
         let mut members = Vec::new();
@@ -209,14 +209,14 @@ impl Messages {
             if before.contains(who) || self.may_come_in(tx, me, *who).await? {
                 members.push(*who);
             } else if self.home_with(who.home).is_ok() {
-                return Err(MessagesError::bad("Somebody in this chat cannot be reached"));
+                return Err(MessagesError::bad("Someone in this chat can't be reached"));
             }
             // Whoever lives in a home that is not connected any more stays in the group, and gets nothing.
         }
         let keys: HashMap<Address, &[u8]> =
             change.door.keys.iter().map(|key| (key.address, key.key.0.as_slice())).collect();
         if !members.iter().all(|who| keys.contains_key(who)) {
-            return Err(MessagesError::bad("Somebody in this chat cannot be reached"));
+            return Err(MessagesError::bad("Someone in this chat can't be reached"));
         }
         sqlx::query("update chats set door = $2 where id = $1")
             .bind(chat)
@@ -282,7 +282,7 @@ impl Messages {
             .execute(&mut *tx)
             .await?;
             if put.rows_affected() == 0 {
-                return Err(MessagesError::bad("This device is somebody else's"));
+                return Err(MessagesError::bad("This device belongs to someone else"));
             }
         }
         touch(tx, chat).await
@@ -295,7 +295,7 @@ impl Messages {
                 return self.post_there(keeper, me, chat, letter).await;
             }
         } else if self.0.vault.all_devices().await?.iter().any(|(device, _)| *device == me.device) {
-            return Err(MessagesError::bad("This device is somebody else's"));
+            return Err(MessagesError::bad("This device belongs to someone else"));
         }
         let in_use = self.devices_in_use().await?;
         let mut tx = self.0.pool.begin().await?;

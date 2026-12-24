@@ -48,7 +48,7 @@ async fn is_away(session: &Session) {
 
 /// Until somebody can be written to.
 async fn finds(one: &Person, other: &Person) {
-    one.sees("somebody to write to", |view| {
+    one.sees("someone to write to", |view| {
         view.contacts.iter().find(|it| it.address == other.address && it.identity.is_some()).map(drop)
     })
     .await;

@@ -33,7 +33,7 @@ function Invoke-Program([string]$path, [string[]]$arguments) {
 if ($Remove) {
     $app = Join-Path $env:LOCALAPPDATA 'Programs\PrivateHomeHub\homehub.exe'
     if (Test-Path $app) { Start-Process $app '--uninstall', '--quiet' -Wait }
-    Write-Host 'Private Home Hub is gone. Its data is still in' (Join-Path $env:LOCALAPPDATA 'PrivateHomeHub')
+    Write-Host 'Private Home Hub was uninstalled. Your data is still in' (Join-Path $env:LOCALAPPDATA 'PrivateHomeHub')
     return
 }
 
@@ -49,4 +49,4 @@ if (-not $AppOnly) {
 }
 # Puts itself in place and opens from there.
 Start-Process (Join-Path $built 'homehub.exe') '--install' -Wait
-Write-Host 'Private Home Hub is in your Start menu.'
+Write-Host 'Private Home Hub was installed. Open it from the Start menu.'

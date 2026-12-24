@@ -154,7 +154,7 @@ impl Sessions {
             .filter_map(|(id, session)| {
                 let stage = match session.says.stage {
                     Stage::Waiting => GuestStage::Waiting,
-                    Stage::Admitted | Stage::Full | Stage::Ended => GuestStage::Admitted,
+                    Stage::Admitted | Stage::Full => GuestStage::Admitted,
                     _ => return None,
                 };
                 let visitor = session.visitor.clone()?;
@@ -223,6 +223,10 @@ impl Sessions {
                 return acts;
             }
             if says.visitor != session.visitor {
+                if session.says.stage == Stage::Ended && says.visitor.is_some() {
+                    // They want to join again. That is up to the people in the next call.
+                    session.says.stage = Stage::Open;
+                }
                 session.visitor = says.visitor;
                 acts.push(Act::Changed { chat });
             }
@@ -244,8 +248,8 @@ impl Sessions {
         let (by_link, opens) = link.stage(now.clock);
         let stage = match session.says.stage {
             // Nobody who was let in is sent out because it is late.
-            Stage::Admitted if session.is_in_call && !is_running => Stage::Ended,
-            Stage::Ended | Stage::Full if session.join.is_some() => Stage::Admitted,
+            Stage::Admitted | Stage::Full if session.says.is_running && !is_running => Stage::Ended,
+            Stage::Full if session.join.is_some() => Stage::Admitted,
             stage @ (Stage::Admitted | Stage::Ended | Stage::Full | Stage::Denied | Stage::Removed) => stage,
             _ if by_link != Stage::Open => by_link,
             _ if session.visitor.is_some() => Stage::Waiting,
@@ -324,7 +328,7 @@ impl Sessions {
         let session = self.guests.get_mut(&guest).filter(|it| self.links[&it.link].chat == chat)?;
         let stage = match (decision, session.says.stage) {
             // They are in already.
-            (Decision::Admit, Stage::Admitted | Stage::Full | Stage::Ended) => return Some(Vec::new()),
+            (Decision::Admit, Stage::Admitted | Stage::Full) => return Some(Vec::new()),
             (Decision::Admit, _) => Stage::Admitted,
             // Somebody else was faster.
             (Decision::Deny, Stage::Denied | Stage::Removed) => return Some(Vec::new()),
@@ -350,7 +354,7 @@ impl Sessions {
     /// A device tells a guest about the call. Only the guest can open it.
     pub fn tell(&mut self, now: Now, chat: Uuid, guest: Uuid, room: Bytes) -> Option<Vec<Act>> {
         let session = self.guests.get_mut(&guest).filter(|it| self.links[&it.link].chat == chat)?;
-        if !matches!(session.says.stage, Stage::Admitted | Stage::Full | Stage::Ended) {
+        if !matches!(session.says.stage, Stage::Admitted | Stage::Full) {
             return None;
         }
         session.says.room = Some(room);
@@ -512,6 +516,11 @@ mod tests {
         let acts = door.sessions.look_at_calls(door.now, &[]);
         assert_eq!(door.hear(acts), [Act::Changed { chat }]);
         assert_eq!(door.knows.stage, Stage::Ended);
+        assert_eq!(door.sessions.of(chat), []);
+        // Whoever is in the next call decides again.
+        let acts = door.say(|says| says.visitor = Some(vec![7].into()));
+        door.hear(acts);
+        assert_eq!((door.knows.stage, door.sessions.of(chat)[0].stage), (Stage::Waiting, GuestStage::Waiting));
     }
 
     #[test]

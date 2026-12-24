@@ -38,7 +38,7 @@ where
         .route("/chats/{id}/signals", post(signal))
         .route("/chats/calls", get(going_calls))
         .route("/chats/{id}/call", post(join_call).delete(leave_call))
-        .route("/chats/{id}/guests", get(guests))
+        .route("/chats/guests", get(guests))
         .route("/chats/{id}/guests/door", get(guest_door))
         .route("/chats/{id}/guests/links", post(keep_link))
         .route("/chats/{id}/guests/links/{link}", delete(revoke_link))
@@ -193,8 +193,8 @@ async fn guest_door(State(messages): State<Messages>, me: SignedIn, Path(chat): 
     Ok(Json(messages.guest_door(sender(&messages, &me), chat).await?))
 }
 
-async fn guests(State(messages): State<Messages>, me: SignedIn, Path(chat): Path<Uuid>) -> Result<Json<Vec<Guest>>> {
-    Ok(Json(messages.with_guests(sender(&messages, &me), chat, GuestWish::Look).await?))
+async fn guests(State(messages): State<Messages>, me: SignedIn) -> Result<Json<Vec<Guest>>> {
+    Ok(Json(messages.guests(sender(&messages, &me)).await?))
 }
 
 async fn keep_link(

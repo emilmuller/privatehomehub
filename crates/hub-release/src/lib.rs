@@ -54,7 +54,7 @@ pub fn version() -> Version {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("this version is not signed by the people who make Private Home Hub")]
+    #[error("this version isn't signed by the makers of Private Home Hub")]
     NotGenuine,
     #[error("the download is damaged")]
     Damaged,
@@ -62,9 +62,9 @@ pub enum Error {
     NothingForThisSystem,
     #[error("there is no version here yet")]
     Nothing,
-    #[error("the release key is not right")]
+    #[error("the release key is incorrect")]
     Key,
-    #[error("new versions cannot be downloaded: {0}")]
+    #[error("updates can't be downloaded: {0}")]
     Web(#[from] reqwest::Error),
     #[error(transparent)]
     Disk(#[from] std::io::Error),
