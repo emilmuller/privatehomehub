@@ -16,9 +16,11 @@ use tokio::sync::broadcast;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{Outcome, lock, pictures, place, site::Sites};
+use crate::{Outcome, diff::differences, lock, pictures, place, site::Sites};
 
 const PART: usize = 20_000;
+/// Texts up to this length are repeated when something in them has changed.
+const SHORT: usize = 1500;
 
 /// Pages get fonts, libraries and pictures to try things out with from here. Whoever runs these hosts learns which
 /// ones are used, but nobody else does, so a page cannot carry anything out this way.
@@ -51,6 +53,8 @@ pub struct Pages {
     allowed: Mutex<HashMap<Uuid, HashSet<String>>>,
     /// What people look at, apart from the pages themselves, because the AI may be using those for a while.
     views: Mutex<HashMap<Uuid, View>>,
+    /// The text the AI has got of a page the last time, by conversation.
+    texts: Mutex<HashMap<Uuid, String>>,
     /// A conversation in which the AI has opened a page.
     opened: broadcast::Sender<Uuid>,
 }
@@ -64,6 +68,7 @@ impl Pages {
             sites: Sites::default(),
             allowed: Mutex::default(),
             views: Mutex::default(),
+            texts: Mutex::default(),
             opened: broadcast::Sender::new(16),
         }
     }
@@ -122,6 +127,7 @@ impl Pages {
     pub async fn close(&self, conversation: Uuid) {
         lock(&self.allowed).remove(&conversation);
         lock(&self.views).remove(&conversation);
+        lock(&self.texts).remove(&conversation);
         self.browsers().close(conversation).await;
     }
 
@@ -169,10 +175,14 @@ impl Pages {
             tab.go_to(address).await.map_err(wrong)?;
         }
         let problem = tab.act(&input.steps).await.err().map(|error| error.to_string());
-        self.see(&mut tab, input.part, problem).await
+        if address.is_some() || input.part.is_some() {
+            // It wants to have all of it.
+            lock(&self.texts).remove(&conversation);
+        }
+        self.see(conversation, &mut tab, input.part, problem).await
     }
 
-    async fn see(&self, tab: &mut Tab, part: Option<usize>, problem: Option<String>) -> Outcome {
+    async fn see(&self, conversation: Uuid, tab: &mut Tab, part: Option<usize>, problem: Option<String>) -> Outcome {
         let seen = tab.look().await.map_err(|error| error.to_string())?;
         let number = part.unwrap_or(1).max(1);
         let parts = seen.text.chars().count().div_ceil(PART).max(1);
@@ -189,8 +199,10 @@ impl Pages {
         if !seen.console.is_empty() {
             lines.push(format!("\nIn the console since you last looked:\n{}", seen.console.join("\n")));
         }
-        lines.push(if parts > 1 { format!("\n[Part {number} of {parts}]") } else { String::new() });
-        lines.push(if text.is_empty() { "The page has no text.".into() } else { text });
+        let before = lock(&self.texts).insert(conversation, seen.text.clone());
+        let news = before.and_then(|before| news(&before, &seen.text));
+        lines.push(if parts > 1 && news.is_none() { format!("\n[Part {number} of {parts}]") } else { String::new() });
+        lines.push(news.unwrap_or_else(|| if text.is_empty() { "The page has no text.".into() } else { text }));
         let width = tab.view().size().width;
         let picture = tab.picture().await.map_err(|error| error.to_string()).and_then(|taken| {
             pictures::of_a_page(&taken, width).inspect_err(|error| tracing::warn!("A page cannot be shown: {error}"))
@@ -249,6 +261,16 @@ impl Pages {
     }
 }
 
+/// What to say of a text when the AI has got the one before, unless it is simpler to repeat all of it.
+fn news(before: &str, now: &str) -> Option<String> {
+    if before == now {
+        return Some("The text is the same as before.".into());
+    }
+    let differences = differences(before, now);
+    let is_simpler = now.len() > SHORT && differences.len() < now.len() / 2;
+    is_simpler.then(|| format!("Only this is different in the text:\n{}", differences.trim_end()))
+}
+
 fn host(address: &str) -> Option<String> {
     Some(Url::parse(address).ok()?.host_str()?.to_owned())
 }
@@ -257,5 +279,23 @@ pub fn size(device: Device) -> Size {
     match device {
         Device::Computer => Size::default(),
         Device::Phone => Size { width: 390, height: 844, is_phone: true },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::news;
+
+    #[test]
+    fn long_texts_are_not_repeated() {
+        let page = |total: u32| {
+            let rows: Vec<String> = (0..200).map(|row| format!("Groceries on day {row}: {} kr", row * 7)).collect();
+            format!("Total: {total} kr\n{}\n[1 button: Show all]\n", rows.join("\n"))
+        };
+        assert_eq!(news(&page(10), &page(10)).unwrap(), "The text is the same as before.");
+        let different = news(&page(10), &page(20)).unwrap();
+        assert!(different.contains("-Total: 10 kr\n+Total: 20 kr") && different.len() < 200, "{different}");
+        assert_eq!(news(&page(10), "Something else"), None);
+        assert_eq!(news(&page(10), &page(10).replace("day", "night")), None);
     }
 }
