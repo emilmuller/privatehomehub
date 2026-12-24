@@ -1,0 +1,23 @@
+[package]
+name = "hub-scenes"
+description = "The places that a theme can show, drawn live by the graphics card"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+glam = { workspace = true, features = ["bytemuck"] }
+hub-earth.workspace = true
+hub-gpu.workspace = true
+hub-themes.workspace = true
+image.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

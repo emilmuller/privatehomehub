@@ -8041,6 +8041,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-scenes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "glam",
+ "hub-earth",
+ "hub-gpu",
+ "hub-themes",
+ "image",
+ "jiff 1.1.1",
+ "serde_json",
+]
+
+[[package]]
 name = "hub-screens"
 version = "0.1.0"
 dependencies = [
@@ -8358,6 +8373,14 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "hub-themes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

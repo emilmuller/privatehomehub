@@ -16,7 +16,7 @@ pub struct Spot {
 
 impl Spot {
     /// From the middle of the earth, with the north pole on z and the meridian of Greenwich on x.
-    pub(crate) fn direction(self) -> Vec3 {
+    pub fn direction(self) -> Vec3 {
         let (north, up) = self.latitude.to_radians().sin_cos();
         let (east, ahead) = self.longitude.to_radians().sin_cos();
         Vec3::new((up * ahead) as f32, (up * east) as f32, north as f32)

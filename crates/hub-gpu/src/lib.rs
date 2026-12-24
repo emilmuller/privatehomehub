@@ -227,6 +227,29 @@ impl Gpu {
         format: wgpu::TextureFormat,
         specks: Option<&[u8]>,
     ) -> Painter {
+        let add = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let blend = specks.is_some().then_some(wgpu::BlendState { color: add, alpha: add });
+        self.blending(module, [corner, pixel], format, specks, blend)
+    }
+
+    /// Fills the whole picture too, but what was painted before shows where the alpha of a pixel is below 1. Colours come
+    /// multiplied by it already.
+    pub fn over(&self, module: &wgpu::ShaderModule, entries: [&str; 2], format: wgpu::TextureFormat) -> Painter {
+        self.blending(module, entries, format, None, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING))
+    }
+
+    fn blending(
+        &self,
+        module: &wgpu::ShaderModule,
+        [corner, pixel]: [&str; 2],
+        format: wgpu::TextureFormat,
+        specks: Option<&[u8]>,
+        blend: Option<wgpu::BlendState>,
+    ) -> Painter {
         let layout = [Some(wgpu::VertexBufferLayout {
             array_stride: SPECK,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -235,11 +258,6 @@ impl Gpu {
                 wgpu::VertexAttribute { format: wgpu::VertexFormat::Unorm16x2, offset: 4, shader_location: 1 },
             ],
         })];
-        let add = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::Add,
-        };
         let is_specks = specks.is_some();
         let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
@@ -266,7 +284,7 @@ impl Gpu {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: is_specks.then_some(wgpu::BlendState { color: add, alpha: add }),
+                    blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
