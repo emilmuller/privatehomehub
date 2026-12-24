@@ -147,7 +147,7 @@ impl<E: std::fmt::Display> From<E> for Failure {
 /// Something a person has to allow first.
 pub struct Request {
     /// They remember the permission, and all of them are needed. Each covers more than the single call, such as
-    /// everything on one website.
+    /// everything on one website. Without any, it is asked for every time.
     pub keys: Vec<String>,
     pub question: String,
     pub details: String,
@@ -536,6 +536,9 @@ pub fn about_permission(key: &str) -> String {
     }
     if let Some((_, name)) = key.strip_prefix("message:").and_then(|rest| rest.split_once(':')) {
         return format!("Message {name}");
+    }
+    if let Some(address) = key.strip_prefix(hub_protocol::mail::SENDS_TO) {
+        return format!("Send emails to {address}");
     }
     if let Some(host) = key.strip_prefix("web:") {
         return format!("Use {host} after reading private information");

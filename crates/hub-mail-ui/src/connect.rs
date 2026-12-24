@@ -4,18 +4,20 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_accounts_ui::{PlaceField, Purpose, SignInForm, Went, service_head, service_tiles};
-use hub_app::{Account, HomeAssistant, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, online};
 use hub_client::{
     Error, Session, SignInFor,
     protocol::{
         accounts::{FinishSignIn, NewAccount, Service},
-        mail::{FoundService, Mailbox, MailboxDetails, NewMailbox},
+        mail::{FoundService, MailAccess, Mailbox, MailboxDetails, NewMailbox},
     },
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Kind, LongField, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise, open_dialog, switch,
+    dialog_content, motion::Rise, open_dialog,
 };
+
+use crate::access::{Allowed, choice};
 
 /// The hub brings the mail of an account home.
 struct ForMail;
@@ -72,7 +74,8 @@ pub struct Connect {
     email: Entity<InputState>,
     name: Entity<InputState>,
     signature: Entity<TextareaState>,
-    sorts: bool,
+    access: MailAccess,
+    allowed: Entity<Allowed>,
     /// Somebody wants to disconnect it, until they are sure.
     is_leaving: bool,
     busy: bool,
@@ -146,7 +149,8 @@ impl Connect {
             email: field("you@example.com", window, cx),
             name: field("Your name", window, cx),
             signature: cx.new(|cx| TextareaState::new(window, cx).placeholder("Optional")),
-            sorts: true,
+            access: MailAccess::default(),
+            allowed: cx.new(Allowed::new),
             is_leaving: false,
             busy: false,
             trouble: None,
@@ -246,7 +250,7 @@ impl Connect {
         let details = mailbox.details.clone();
         self.name.update(cx, |state, cx| state.set_value(details.name, window, cx));
         self.signature.update(cx, |state, cx| state.set_value(details.signature, window, cx));
-        self.sorts = details.sorts;
+        self.access = details.access;
         self.show(Step::Details { mailbox: Box::new(mailbox), is_new }, cx);
         self.name.focus_handle(cx).focus(window, cx);
     }
@@ -256,7 +260,7 @@ impl Connect {
         let details = MailboxDetails {
             name: self.name.read(cx).value().trim().to_owned(),
             signature: self.signature.read(cx).value().trim().to_owned(),
-            sorts: self.sorts,
+            access: self.access,
         };
         if details == mailbox.details {
             return close_dialog(window, cx);
@@ -302,21 +306,19 @@ impl Connect {
     }
 
     fn details(&self, mailbox: &Mailbox, is_new: bool, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
         let caption = match is_new {
             true => "Your mail is syncing, newest first.".to_owned(),
             false => mailbox.service.name.clone(),
         };
-        let change = cx.listener(|this, on: &bool, _, cx| {
-            this.sorts = *on;
-            cx.notify();
-        });
-        let assistant = HomeAssistant::begins(cx);
-        let sorts = switch("sorts", "Sort new mail", self.sorts, cx, move |on, window, cx| change(&on, window, cx));
-        let about = format!(
-            "{assistant} reads new mail, moves newsletters out of your inbox, summarizes messages and flags what \
-             needs a reply. Nobody else at home can see it."
-        );
+        let this = cx.weak_entity();
+        let pick = move |access, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.access = access;
+                cx.notify();
+            });
+        };
+        let access = choice(mailbox.id, "Assistant access", self.access, pick, cx);
+        let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
         div()
             .flex()
             .flex_col()
@@ -324,17 +326,8 @@ impl Connect {
             .child(service_head(&mailbox.service, mailbox.address.clone(), caption, cx))
             .child(Field::new(&self.name, "Your name").hint("Shown to recipients."))
             .child(LongField::new(&self.signature, "Signature"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .p(px(14.))
-                    .rounded(style.metrics.card_radius)
-                    .bg(style.colors.subtle_hover)
-                    .child(sorts)
-                    .child(div().text_caption(&style).child(about)),
-            )
+            .child(access)
+            .children(allowed)
             .into_any_element()
     }
 

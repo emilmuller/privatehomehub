@@ -15,7 +15,6 @@ static PLACES: &[Section] = &[
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
-    hub_day_ui::DAY,
     hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
@@ -32,10 +31,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
     ("You", &[pages::APPEARANCE, pages::DEVICES, pages::PASSKEYS, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
-    (
-        "Your hub",
-        &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::RESTORE_POINTS, pages::UPDATES],
-    ),
+    ("Your hub", &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
 ];
 
 /// All of them, the settings last.
