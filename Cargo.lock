@@ -8211,6 +8211,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-sky"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "hub-dates",
+ "hub-earth",
+ "hub-gpu",
+ "image",
+ "jiff 1.1.1",
+]
+
+[[package]]
 name = "hub-sockets"
 version = "0.1.0"
 dependencies = [
