@@ -24,7 +24,9 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let land = spot(n, 0.0);
     let cover = covers(eye, ray);
 
-    let base = pow(textureSampleGrad(colour_map, around, land.uv, land.dx, land.dy).rgb, vec3f(2.2));
+    // The map of the moon is only grey.
+    let map = textureSampleGrad(colour_map, around, land.uv, land.dx, land.dy).rgb;
+    let base = mix(pow(map.rrr, vec3f(1.55)) * 1.35, pow(map, vec3f(2.2)), is_mars);
     let tilt = vec2f(
         slope(textureSampleGrad(slopes_east, around, land.uv, land.dx, land.dy).r),
         slope(textureSampleGrad(slopes_north, around, land.uv, land.dx, land.dy).r));
@@ -35,11 +37,13 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let p = n * 420.0;
     let rough = vec2f(noise(p + east * 0.5) - noise(p - east * 0.5), noise(p + north * 0.5) - noise(p - north * 0.5))
         + 0.6 * vec2f(noise(p * 2.7 + east) - noise(p * 2.7 - east), noise(p * 2.7 + north) - noise(p * 2.7 - north));
-    let steep = tilt * mix(1.05, 1.5, is_mars) + rough * close * mix(0.10, 0.05, is_mars);
+    let steep = tilt * mix(0.62, 1.5, is_mars) + rough * close * mix(0.07, 0.05, is_mars);
     let normal = normalize(n - east * steep.x - north * steep.y);
 
     let up = dot(n, sun);
-    let into = max(dot(normal, sun), 0.0);
+    // Shadows of mountains have soft edges.
+    let faces = dot(normal, sun);
+    let into = 0.5 * (faces + sqrt(faces * faces + 0.006)) * smoothstep(-0.12, 0.04, up);
     // The sun is not a point, so the last light goes softly. High ground keeps it a little longer.
     let day = smoothstep(-0.035, 0.06, up + dot(normal - n, sun) * 0.12);
     let out = max(dot(normal, -ray), 0.0);
@@ -47,11 +51,12 @@ fn ball(in: Corner) -> @location(0) vec4f {
     let dusty = 2.0 * into / (into + out + 0.05);
     let lit = mix(dusty * 0.62 + into * 0.5, into * 1.12, is_mars) * day;
     let warm = mix(vec3f(1.0, 0.985, 0.96), vec3f(1.0, 0.93, 0.85), is_mars);
-    let ground = mix(base * 1.45, mix(base, dot(base, vec3f(0.3, 0.6, 0.1)) * vec3f(1.25, 0.92, 0.70), 0.42) * vec3f(1.24, 1.12, 0.95), is_mars);
+    let ground = mix(base * 1.9, mix(base, dot(base, vec3f(0.3, 0.6, 0.1)) * vec3f(1.25, 0.92, 0.70), 0.42) * vec3f(1.24, 1.12, 0.95), is_mars);
     var light = ground * lit * warm * 1.75;
     // Light from the earth, so that the rest is not only black.
     light += ground * vec3f(0.55, 0.72, 1.0) * mix(0.011, 0.004, is_mars) * (0.35 + 0.65 * max(dot(n, -ray), 0.0));
-    light *= cover;
+    // Close to the ground it fills the picture, and words lie on it.
+    light *= cover * mix(1.0, 0.62, smoothstep(2.4, 1.4, length(eye)));
 
     if is_mars > 0.5 {
         // Dust in the air is bright towards the edge, and blue close to where the sun sets.

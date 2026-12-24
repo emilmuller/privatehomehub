@@ -13,6 +13,8 @@ pub struct Lead {
 /// The hue of the blue in the drawings. The lighter ones are a little greener and the darker ones a little redder, and they
 /// keep that distance.
 const BLUE: u16 = 254;
+/// How colorful a color is that needs all the strength there is.
+const STRONG: f32 = 0.13;
 
 impl Default for Lead {
     fn default() -> Self {
@@ -25,6 +27,15 @@ impl Lead {
     /// is grey, to 1, which is as colorful as our blue.
     pub fn new(hue: f32, strength: f32) -> Self {
         Self { hue: hue.rem_euclid(360.).round() as u16 % 360, strength: (strength.clamp(0., 1.) * 100.).round() as u8 }
+    }
+
+    /// The lead that goes with a color such as `#a5452f`. On something as large as an icon, yellow and what is close to it
+    /// look like mustard, so those get a warm orange.
+    pub fn like(color: &str) -> Option<Self> {
+        let [_, a, b] = read(color)?;
+        let hue = b.atan2(a).to_degrees().rem_euclid(360.);
+        let hue = if (58. ..120.).contains(&hue) { 58. } else { hue };
+        Some(Self::new(hue, (a.hypot(b) / STRONG).min(1.)))
     }
 
     /// The same color with this lead instead of blue. It looks as light as before, so everything stays as easy to see.
@@ -79,6 +90,15 @@ fn to_rgb([lightness, a, b]: [f32; 3]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goes_with_a_color() {
+        let blue = Lead::like("#1f78d8").unwrap();
+        assert!(blue.hue.abs_diff(BLUE) < 6 && blue.strength == 100, "{blue:?}");
+        assert!(Lead::like("#868c97").unwrap().strength < 20);
+        assert_eq!(Lead::like("#a07d45").unwrap().hue, 58);
+        assert_eq!(Lead::like("mustard"), None);
+    }
 
     #[test]
     fn turns_a_color_and_keeps_how_light_it_is() {

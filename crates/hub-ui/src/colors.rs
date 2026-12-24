@@ -1,15 +1,19 @@
 //! The colour system. Every colour in the app has one meaning, and it is the same in every window:
 //!
-//! - **Neutral** is the rule: text, surfaces, lines and controls. It follows the greys of the system.
-//! - **Accent** is the colour somebody chose for their computer. It says "this is you": what you can press, what you have
-//!   selected, what you said, and today.
+//! - **Neutral** is the rule: text, surfaces, lines and controls. It follows the greys of the system, or the tones of the
+//!   theme that somebody chose.
+//! - **Accent** is the colour of the theme, or the one somebody chose for their computer. It says "this is you": what you
+//!   can press, what you have selected, what you said, and today.
 //! - **Waiting** is the only orange. Something is new, or needs you.
 //! - **Critical** is the only red. It is about to be gone, or it went wrong.
+//!
+//! The last two are the same in every theme, and a theme has no say in how well anything can be read.
 //!
 //! No page has colours of its own. Only what belongs to something carries another one: the colour somebody gave a
 //! calendar, a face, a photo, an icon.
 
 use gpui_kit::{Hsla, Rgba, rgba};
+use hub_themes::Tones;
 
 use crate::{
     motion::blend,
@@ -112,11 +116,31 @@ impl Greys {
         };
         Self { window, pane, side, flyout }
     }
+
+    /// The same layers in the tone of a theme: the closer, the lighter. People and the AI write themes, so a tone that is
+    /// too light for the night or too dark for the day gets as far as it has to.
+    fn toned(tones: &Tones, dark: bool) -> Self {
+        if dark {
+            let window = legible(rgb(tones.night.0), rgb(WHITE), 14.);
+            // Half white and half the tone itself, so that the layers stay as colorful.
+            let light = blend(rgb(WHITE), Hsla { l: 0.6, ..window }, 0.5);
+            let [pane, side, flyout] = [0.065, 0.03, 0.09].map(|amount| blend(window, light, amount));
+            Self { window, pane, side, flyout }
+        } else {
+            let window = legible(rgb(tones.day.0), rgb(BLACK), 14.);
+            let [pane, side, flyout] = [0.78, 0.44, 0.9].map(|amount| blend(window, rgb(WHITE), amount));
+            Self { window, pane, side, flyout }
+        }
+    }
 }
 
 impl Colors {
-    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent) -> Self {
-        let greys = Greys::of(platform, dark);
+    /// `accent` is the one of the system. The tones of a theme bring another one.
+    pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, tones: Option<&Tones>) -> Self {
+        let (greys, accent) = match tones {
+            Some(tones) => (Greys::toned(tones, dark), Accent::from_one(rgb(tones.accent.0))),
+            None => (Greys::of(platform, dark), accent),
+        };
         // What text stands on in the end.
         let ground = over(greys.pane, greys.window);
         // Lines and shades are the text colour, seen through.
@@ -156,7 +180,7 @@ impl Colors {
             control_disabled: ink(either_f(dark, 0.03, 0.04)),
             control_border: ink(either_f(dark, 0.12, 0.09)),
             field: either(clear(WHITE, 0.8), ink(0.062)),
-            field_focused: either(rgb(WHITE), clear(0x1e1e1e, 0.7)),
+            field_focused: either(rgb(WHITE), tones.map_or(clear(0x1e1e1e, 0.7), |_| greys.window.opacity(0.7))),
             field_edge: ink(either_f(dark, 0.15, 0.12)),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),
             subtle_pressed: ink(either_f(dark, 0.03, 0.045)),
@@ -169,7 +193,10 @@ impl Colors {
             flyout: greys.flyout,
             flyout_border: ink(either_f(dark, 0.1, 0.11)),
             shadow: clear(BLACK, either_f(dark, 0.16, 0.42)),
-            glass: either(clear(0xf4f7fb, 0.8), clear(0x14181f, 0.68)),
+            glass: match tones {
+                Some(_) => greys.side.opacity(either_f(dark, 0.8, 0.68)),
+                None => either(clear(0xf4f7fb, 0.8), clear(0x14181f, 0.68)),
+            },
             glass_edge: clear(WHITE, either_f(dark, 0.6, 0.12)),
             focus_outer: if platform == Platform::Windows { ink(0.9) } else { fill },
             focus_inner: either(clear(WHITE, 0.9), clear(BLACK, 0.7)),
@@ -249,31 +276,55 @@ pub fn legible(color: Hsla, with: Hsla, least: f32) -> Hsla {
 
 #[cfg(test)]
 mod tests {
+    use hub_themes::{Colour, builtin};
+
     use super::*;
+
+    fn reads_well(c: &Colors, what: &str) {
+        let ground = over(c.pane, c.window);
+        let pairs = [
+            (over(c.text, ground), ground, 7.),
+            (over(c.text_secondary, ground), ground, 4.5),
+            (over(c.text_tertiary, ground), ground, 4.),
+            (over(c.text_secondary, c.window), c.window, 4.5),
+            (over(c.text, c.flyout), c.flyout, 7.),
+            (c.accent_text, ground, 4.45),
+            (c.on_accent, c.accent, 4.4),
+            (c.on_said, c.said, 4.4),
+            (c.on_waiting, c.waiting, 7.),
+            (c.critical, ground, 4.5),
+            (c.waiting_text, ground, 4.5),
+        ];
+        for (i, (front, back, least)) in pairs.into_iter().enumerate() {
+            let is = contrast(front, back);
+            assert!(is >= least, "pair {i} {what}: {is}");
+        }
+    }
 
     #[test]
     fn everything_reads_well_with_any_accent() {
         for accent in [0x0078d4, 0xffb900, 0xe81123, 0x00cc6a, 0x000000, 0xffffff, 0x767676, 0xff8cff] {
             for platform in [Platform::Windows, Platform::MacOs, Platform::Gnome] {
                 for dark in [false, true] {
-                    let c = Colors::new(platform, dark, Accent::from_one(rgb(accent)));
-                    let ground = over(c.pane, c.window);
-                    let pairs = [
-                        (over(c.text, ground), ground, 7.),
-                        (over(c.text_secondary, ground), ground, 4.5),
-                        (over(c.text_tertiary, ground), ground, 4.),
-                        (c.accent_text, ground, 4.45),
-                        (c.on_accent, c.accent, 4.4),
-                        (c.on_said, c.said, 4.4),
-                        (c.on_waiting, c.waiting, 7.),
-                        (c.critical, ground, 4.5),
-                        (c.waiting_text, ground, 4.5),
-                    ];
-                    for (i, (front, back, least)) in pairs.into_iter().enumerate() {
-                        let is = contrast(front, back);
-                        assert!(is >= least, "pair {i} with {accent:06x} on {platform:?}, dark {dark}: {is}");
-                    }
+                    let colors = Colors::new(platform, dark, Accent::from_one(rgb(accent)), None);
+                    reads_well(&colors, &format!("with {accent:06x} on {platform:?}, dark {dark}"));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn everything_reads_well_with_any_theme() {
+        let accent = Accent::from_one(rgb(0x0078d4));
+        let odd = [[0xffffff, 0x000000, 0xffff00], [0x804020, 0x804020, 0x804020], [0xff0000, 0x00ff00, 0x0000ff]];
+        let odd = odd.map(|[night, day, accent]| {
+            ("odd".to_owned(), Tones { night: Colour(night), day: Colour(day), accent: Colour(accent) })
+        });
+        let own = builtin().into_iter().filter_map(|theme| Some((theme.id, theme.tones?)));
+        for (id, tones) in own.chain(odd) {
+            for dark in [false, true] {
+                let colors = Colors::new(Platform::Windows, dark, accent, Some(&tones));
+                reads_well(&colors, &format!("in {id}, dark {dark}"));
             }
         }
     }

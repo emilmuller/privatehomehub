@@ -5,7 +5,7 @@ use gpui_kit::{App, BorrowAppContext, Global, Hsla, Window};
 
 use crate::{
     colors::{legible, rgb},
-    style::Platform,
+    style::{Platform, worn},
 };
 
 /// The two shades of an accent that an app needs.
@@ -72,9 +72,10 @@ fn learn(system: System, cx: &mut App) {
     }
 }
 
-/// Whether the system shows its material wherever a window draws nothing.
+/// Whether the system shows its material wherever a window draws nothing. A theme with colours of its own does without,
+/// because the material has those of the desktop.
 pub fn has_material(cx: &App) -> bool {
-    cx.global::<System>().material
+    cx.global::<System>().material && worn(cx).tones.is_none()
 }
 
 /// Puts the material of the system behind a window, and tells the system whether the window is dark. Its shadow, its
@@ -88,7 +89,7 @@ pub(crate) fn dress(dark: bool, window: &mut Window, cx: &mut App) {
         if crate::window::floats(window, cx) {
             return;
         }
-        let material = cx.global::<System>().material;
+        let material = has_material(cx);
         window.set_background_appearance(if material { MicaAltBackdrop } else { Opaque });
         crate::window::paint_root(!material, window, cx);
         windows_11::darken(dark, window);

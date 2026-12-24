@@ -39,7 +39,7 @@ fn aurora(eye: vec3f, ray: vec3f, far: f32, chance: f32) -> vec3f {
             let from_oval = abs(latitude) - 1.17;
             if dark * step(abs(from_oval), 0.2) == 0.0 { continue; }
             let q = p * 7.0;
-            let slow = view.life * 0.035;
+            let slow = view.life * 0.09;
             let bend = (noise(q + vec3f(slow, 0.0, slow * 0.6)) - 0.5) * 0.13 + (noise(q * 3.1 - vec3f(0.0, slow * 1.7, 0.0)) - 0.5) * 0.045;
             let first = exp(-pow((from_oval + bend) / 0.011, 2.0)) * 0.55;
             let second = exp(-pow((from_oval - 0.045 - bend * 0.8) / 0.016, 2.0)) * 0.3;

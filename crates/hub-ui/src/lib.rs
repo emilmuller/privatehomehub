@@ -1,12 +1,14 @@
 //! The look and feel of the desktop apps.
 //!
-//! The app is at home on the system it runs on: its accent colour, its font, its greys, its corners and the material
-//! behind its windows all come from there. What is its own is the picture on Home, the icons and the light of the AI.
+//! The app is at home on the system it runs on: its font, its corners and its window buttons come from there. Its colours
+//! come from the theme that somebody chose, see [`wear`]. A plain one takes them from the system as well, together with the
+//! material behind its windows.
 //!
 //! - What each colour means is written down in [`Colors`]. Pages never make up their own.
 //! - Colours, sizes and fonts come from `cx.style()`. Text gets them with [`StyledText`].
 //! - Things that belong together go in a [`Card`], or on [`glass`] in front of a picture. A [`Tile`] leads somewhere.
 //! - The light of a day, from night to night, is in [`daylight`].
+//! - What the graphics card draws and what moves by itself is a [`live::Live`].
 //! - What appears uses [`motion::Rise`]. Controls bring their own movement.
 //!
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
@@ -32,6 +34,7 @@ mod icon;
 mod icon_choice;
 mod lasso;
 mod light;
+pub mod live;
 pub mod motion;
 mod name;
 mod on_photo;
@@ -93,8 +96,8 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, font_for_pictures, home_place, outlook, set_night,
-    set_place, set_weather,
+    ActiveStyle, Appearance, Metrics, Platform, Style, StyledText, first_theme, font_for_pictures, home_place, outlook,
+    set_night, set_place, set_weather, wear, worn,
 };
 pub use system::has_material;
 pub use taskbar::{
