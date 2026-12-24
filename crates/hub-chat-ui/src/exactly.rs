@@ -1,6 +1,9 @@
-//! All of the input and output of a step, in a window of its own: with colors, line numbers and a search.
+//! All of the input and output of a step, or a file of a project, in a window of its own: with colors, line numbers and a
+//! search.
 
-use gpui_kit::component::input::{Editor, EditorState};
+use std::path::{Path, PathBuf};
+
+use gpui_kit::component::input::{Editor, EditorState, Position};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_ui::{ActiveStyle, Button, Icon, Segmented, open_beside};
@@ -11,10 +14,16 @@ use crate::{
     talk::Step,
 };
 
+/// Longer files are for other programs.
+const LONGEST: u64 = 4 << 20;
+
+#[derive(Default)]
 struct Exactly {
     given: Given,
     /// Everything that is long, one of them in view.
     parts: Vec<(SharedString, Code, Entity<EditorState>)>,
+    /// The file that it comes from, if it is one on this computer.
+    file: Option<PathBuf>,
     shown: usize,
     is_copied: bool,
 }
@@ -30,24 +39,64 @@ pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
     }
     let make = move |window: &mut Window, cx: &mut App| {
         let parts = parts.into_iter().map(|(name, code)| {
-            let state = cx.new(|cx| {
-                let is_json = code.is_json();
-                let state = EditorState::new(window, cx).soft_wrap(true);
-                // Other numbers than those of the file would be wrong.
-                let state = state.line_number(code.language.is_some() && code.first_line == 1);
-                let state = state.language(code.language.clone().unwrap_or_default());
-                let mut state = state.default_value(code.text.clone());
-                if is_json {
-                    state.set_highlighter_factory(json::highlighter(), cx);
-                }
-                state
-            });
+            let state = editor(&code, window, cx);
             (name, code, state)
         });
-        let view = Exactly { given, parts: parts.collect(), shown: 0, is_copied: false };
+        let view = Exactly { given, parts: parts.collect(), ..Exactly::default() };
         cx.new(|_| view)
     };
     open_beside(step.title.clone(), px(860.), make, window, cx);
+}
+
+/// Shows a file, at this line of it. What is not a text is only shown where it is.
+pub fn open_file(file: PathBuf, line: Option<usize>, window: &mut Window, cx: &mut App) {
+    let there = file.clone();
+    let read = cx.background_spawn(async move { text_of(&there) });
+    let window = window.window_handle();
+    cx.spawn(async move |cx| {
+        let text = read.await;
+        let shown = window.update(cx, |_, window, cx| match text {
+            Some(text) => show_file(file, text, line, window, cx),
+            None => cx.reveal_path(&file),
+        });
+        let _ = shown;
+    })
+    .detach();
+}
+
+fn text_of(file: &Path) -> Option<String> {
+    let is_short = std::fs::metadata(file).is_ok_and(|about| about.len() <= LONGEST);
+    std::fs::read_to_string(file).ok().filter(|text| is_short && !text.contains('\0'))
+}
+
+fn show_file(file: PathBuf, text: String, line: Option<usize>, window: &mut Window, cx: &mut App) {
+    let name = SharedString::from(file.file_name().unwrap_or_default().to_string_lossy().into_owned());
+    let title = name.clone();
+    let make = move |window: &mut Window, cx: &mut App| {
+        let code = Code::file(&name, text);
+        let state = editor(&code, window, cx);
+        if let Some(line) = line {
+            let place = Position::new(line.saturating_sub(1) as u32, 0);
+            state.update(cx, |state, cx| state.set_cursor_position(place, window, cx));
+        }
+        let view = Exactly { parts: vec![(name, code, state)], file: Some(file), ..Exactly::default() };
+        cx.new(|_| view)
+    };
+    open_beside(title, px(960.), make, window, cx);
+}
+
+fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorState> {
+    cx.new(|cx| {
+        let state = EditorState::new(window, cx).soft_wrap(true);
+        // Other numbers than those of the file would be wrong.
+        let state = state.line_number(code.language.is_some() && code.first_line == 1);
+        let state = state.language(code.language.clone().unwrap_or_default());
+        let mut state = state.default_value(code.text.clone());
+        if code.is_json() {
+            state.set_highlighter_factory(json::highlighter(), cx);
+        }
+        state
+    })
 }
 
 impl Render for Exactly {
@@ -73,6 +122,9 @@ impl Render for Exactly {
                 this.is_copied = true;
                 cx.notify();
             }));
+        let folder = self.file.clone().map(|file| {
+            Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
+        });
         let editor = self.parts.get(self.shown).map(|(_, code, state)| {
             // As high as its lines, but never higher than what fits on every screen.
             let lines: usize = code.text.lines().map(|line| 1 + line.chars().count() / 110).sum();
@@ -85,12 +137,8 @@ impl Render for Exactly {
                 .text_size(px(12.5));
             div().rounded(px(10.)).overflow_hidden().bg(c.subtle_hover).px(px(6.)).py(px(6.)).child(editor)
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .children(self.given.draw_values(cx))
-            .children(editor)
-            .child(div().flex().items_center().justify_between().child(div().children(names)).child(copy))
+        div().flex().flex_col().gap(px(12.)).children(self.given.draw_values(cx)).children(editor).child(
+            div().flex().items_center().justify_between().child(div().children(names).children(folder)).child(copy),
+        )
     }
 }

@@ -253,7 +253,7 @@ fn pocket_money(turn: usize) -> Say {
         }
         3 => Say { calls: vec![run("python3 test_money.py -v", "Runs the checks again.")], ..Say::default() },
         _ => Say {
-            text: "All three checks pass now. The mistake was in `money.py`, line 7: `>` had to be `>=`, so that the \
+            text: "All three checks pass now. The mistake was in `money.py:7`: `>` had to be `>=`, so that the \
                    new amount begins on the birthday.",
             ..Say::default()
         },
