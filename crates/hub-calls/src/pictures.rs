@@ -79,11 +79,18 @@ struct Wish {
     /// Whether one more picture would leave at once.
     room: AtomicBool,
     whole: AtomicBool,
+    /// The line is a new one.
+    begins: AtomicBool,
 }
 
 impl Default for Wish {
     fn default() -> Self {
-        Self { bits: AtomicU32::new(0), room: AtomicBool::new(false), whole: AtomicBool::new(true) }
+        Self {
+            bits: AtomicU32::new(0),
+            room: AtomicBool::new(false),
+            whole: AtomicBool::new(true),
+            begins: AtomicBool::new(false),
+        }
     }
 }
 
@@ -167,6 +174,12 @@ impl Sending {
 
     pub fn want_whole(&self, kind: Kind) {
         self.wishes.of(kind).whole.store(true, Relaxed);
+    }
+
+    /// The line works now, for the first time or again. What an old one had room for says nothing about it.
+    pub fn begin(&self, kind: Kind) {
+        self.wishes.of(kind).begins.store(true, Relaxed);
+        self.want_whole(kind);
     }
 }
 
@@ -334,6 +347,10 @@ impl Making {
     ) -> Result<(), VideoError> {
         let wish = wishes.of(self.kind);
         let bits = wish.bits.load(Relaxed);
+        // The same goes for whoever comes after nobody was there.
+        if wish.begins.swap(false, Relaxed) || bits == 0 {
+            self.sizing = Sizing::default();
+        }
         if bits == 0 || !wish.room.load(Relaxed) || at < self.next {
             return Ok(());
         }

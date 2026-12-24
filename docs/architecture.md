@@ -514,7 +514,7 @@ Two people talk directly from device to device, so what they say never makes a d
 
 **The way** is WebRTC without a browser and without SDP (`str0m`): it tries all addresses, resends what got lost, and measures how much fits through. `budget` splits that. The voice comes first and always gets what it needs.
 
-**The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size.
+**The size of pictures** (`hub-calls/src/sizing.rs`) follows the room for them, and changes rarely, because each change is seen. In the beginning it may grow every quarter of a second. After it once had to shrink, it waits three seconds before it grows again. Size and pace are chosen together, so that more room never gives a smaller picture: 60 pictures a second only come once there is room for them at the same size. A new line, such as after the hub was started again, is a new beginning.
 
 **Pictures** say how many pictures back the one is that they build on. Nothing builds on every second one, so when one of those is lost, nobody notices, and nobody has to ask for a new beginning. When there is little room, there are fewer pictures instead of blurred ones.
 
