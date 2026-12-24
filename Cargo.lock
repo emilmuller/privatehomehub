@@ -6762,6 +6762,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-day-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-calendar-ui",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-mail-ui",
+ "hub-messages-ui",
+ "hub-papers-ui",
+ "hub-ui",
+ "hub-weather-ui",
+ "jiff 1.1.1",
+ "uuid",
+]
+
+[[package]]
 name = "hub-desktop"
 version = "0.1.0"
 dependencies = [
@@ -6775,6 +6793,7 @@ dependencies = [
  "hub-calendar-ui",
  "hub-chat-ui",
  "hub-client",
+ "hub-day-ui",
  "hub-elements-ui",
  "hub-files-ui",
  "hub-homes-ui",

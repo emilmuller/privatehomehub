@@ -4,7 +4,7 @@ use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Task, Window, div, px};
-use hub_app::{Account, Loaded};
+use hub_app::{Account, Loaded, online};
 use hub_client::{
     Error, Session,
     protocol::{Person, calendar::*},
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     TOPICS,
     next::{self, Found},
+    tasks::{self, shows_what_ai_made},
     words,
 };
 
@@ -41,6 +42,10 @@ async fn ahead(session: Session) -> Result<next::Known, Error> {
         tokio::try_join!(session.agenda(&request), session.calendars(), session.people())?;
     let people = people.into_iter().map(|person| person.person).collect();
     Ok(next::Known { occurrences: agenda.occurrences, calendars, people })
+}
+
+fn follow<V: 'static>(cx: &mut Context<V>, place: impl Fn(&mut V) -> &mut Loaded<next::Known> + Clone + 'static) {
+    Loaded::follow_closely(cx, TOPICS, place, ahead, |known| shows_what_ai_made(&known.calendars));
 }
 
 /// What is still to come for somebody, the first thing first. Something that repeats counts once, the next time it is
@@ -66,7 +71,7 @@ fn with<'a>(
 /// What is on with somebody in the next weeks.
 pub fn next_with(person: Uuid, cx: &mut App) -> Entity<With> {
     cx.new(|cx| {
-        Loaded::follow(cx, TOPICS, |this: &mut With| &mut this.known, ahead);
+        follow(cx, |this: &mut With| &mut this.known);
         With { person, known: Loaded::Loading }
     })
 }
@@ -110,7 +115,7 @@ pub struct Everybody {
 
 pub fn next_for_everybody(cx: &mut App) -> Entity<Everybody> {
     cx.new(|cx| {
-        Loaded::follow(cx, TOPICS, |this: &mut Everybody| &mut this.known, ahead);
+        follow(cx, |this: &mut Everybody| &mut this.known);
         // Things are over at some time, without anybody changing them.
         let clock = cx.spawn(async move |this, cx| {
             loop {
@@ -188,6 +193,34 @@ impl Everybody {
         let is_on = |it: &&Occurrence| it.starts_at < to && (it.ends_at > from || it.starts_at >= from);
         let is_on = |it: &&Occurrence| it.status != EventStatus::Cancelled && is_on(it);
         Some(known.occurrences.iter().filter(is_on).filter_map(plan).collect())
+    }
+
+    /// Ticks something off, or takes the tick away again. It looks like that right away.
+    pub fn tick(&mut self, task: &Occurrence, cx: &mut Context<Self>) {
+        let Look::Task { done } = task.look else { return };
+        let is_it = |other: &Occurrence, task: &Occurrence| {
+            (other.calendar, other.event, other.starts_at) == (task.calendar, task.event, task.starts_at)
+                && other.title == task.title
+        };
+        let mark = move |this: &mut Self, task: &Occurrence, done: bool| {
+            let Loaded::Ready(known) = &mut this.known else { return };
+            for other in known.occurrences.iter_mut().filter(|other| is_it(other, task)) {
+                other.look = Look::Task { done };
+            }
+        };
+        mark(self, task, !done);
+        cx.notify();
+        let call = online(cx, tasks::tick(&Account::session(cx), task));
+        let task = task.clone();
+        cx.spawn(async move |this, cx| {
+            if call.await.is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    mark(this, &task, done);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Everybody at home, whoever is signed in first.

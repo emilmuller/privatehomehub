@@ -49,8 +49,8 @@ function notices() {
     const since = c => days_until(c.due) === -1 ? "It was for yesterday" : `It was for ${day(c.due)}`;
     const late = open.filter(c => days_until(c.due) < 0), soon = open.filter(c => !c.who && days_until(c.due) >= 0);
     const all = late.length > 2
-        ? [{ id: `late-${late.map(c => c.id).join("-")}`, kind: "late", weight: "matters", title: `${late.length} chores are late`, text: late.map(c => c.name).join(", ") }]
-        : late.map(c => ({ id: `late-${c.id}-${c.due}`, kind: "late", weight: "matters", title: c.name, text: since(c), day: c.due, buttons: [done(c), !c.who && mine(c)] }));
+        ? [{ id: `late-${late.map(c => c.id).join("-")}`, kind: "late", title: `${late.length} chores are late`, text: late.map(c => c.name).join(", ") }]
+        : late.map(c => ({ id: `late-${c.id}-${c.due}`, kind: "late", title: c.name, text: since(c), day: c.due, buttons: [done(c), !c.who && mine(c)] }));
     return [...all, soon.map(c => ({
         id: `nobody-${c.id}`, kind: "nobody", title: c.name, text: `${day(c.due)}, and nobody does it yet`, day: c.due, buttons: [mine(c)],
     }))];

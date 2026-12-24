@@ -20,6 +20,7 @@ hub-apps-ui.workspace = true
 hub-calendar-ui.workspace = true
 hub-chat-ui.workspace = true
 hub-client.workspace = true
+hub-day-ui.workspace = true
 hub-elements-ui.workspace = true
 hub-files-ui.workspace = true
 hub-homes-ui.workspace = true

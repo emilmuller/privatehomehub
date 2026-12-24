@@ -42,10 +42,11 @@ pub fn arrange(mut notices: Vec<Notice>, known: &Known, now: Timestamp) -> Vec<N
             notice.weight = Weight::Note;
         }
     }
-    // What has a time comes before what has none, the next one first. What has begun counts as now.
+    // What can be settled comes before what there is only to know. Then what has a time comes before what has none, the
+    // next one first. What has begun counts as now.
     notices.sort_by_cached_key(|notice| {
         let at = notice.at.map_or(Timestamp::MAX, |at| at.max(now));
-        (std::cmp::Reverse(notice.weight), is_tired_of(notice), at, notice.id.clone())
+        (std::cmp::Reverse(notice.weight), is_tired_of(notice), notice.presses.is_empty(), at, notice.id.clone())
     });
 
     let mut arranged: Vec<Notice> = Vec::new();
@@ -74,7 +75,7 @@ fn is_about_the_same(one: &Notice, other: &Notice) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::notices::{Thing, ThingKind};
+    use hub_protocol::notices::{Does, Press, Thing, ThingKind};
 
     use super::*;
 
@@ -121,6 +122,16 @@ mod tests {
         let arranged = arrange(notices, &Known::default(), NOW);
         let expected = ["day:nobody-free#1", "day:two-at-once#1", "day:two-at-once#2", "letters:waits#1", "day:rain#1"];
         assert_eq!(ids(&arranged), expected);
+    }
+
+    #[test]
+    fn what_can_be_settled_comes_before_what_there_is_only_to_know() {
+        let ask = Press { label: "Ask Rose".into(), does: Does::Ask("Can Rose take Leo?".into()) };
+        let lift = Notice { presses: vec![ask], ..at(notice("day:nobody-free#1", Weight::Matters), 9) };
+        let snow = |weight| at(notice("day:snow#1", weight), 5);
+        let arranged = |weight| arrange(vec![snow(weight), lift.clone()], &Known::default(), NOW);
+        assert_eq!(ids(&arranged(Weight::Matters)), ["day:nobody-free#1", "day:snow#1"]);
+        assert_eq!(ids(&arranged(Weight::Urgent)), ["day:snow#1", "day:nobody-free#1"]);
     }
 
     #[test]

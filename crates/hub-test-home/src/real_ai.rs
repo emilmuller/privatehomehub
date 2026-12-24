@@ -8,11 +8,11 @@ use std::{net::SocketAddr, path::PathBuf};
 
 use anyhow::Context;
 use hub_client::{
-    Hub, Session,
+    Session,
     protocol::ai::{AiModel, AiProtocol, AiProvider, AiSettings, ScheduleChange},
 };
 
-use crate::{family::PASSWORD, pretend_ai};
+use crate::{family::sign_in, pretend_ai};
 
 #[derive(clap::Args)]
 pub struct RealAi {
@@ -43,8 +43,7 @@ impl RealAi {
 
     /// Makes the hub use the real models, if there are any.
     pub async fn take_over(&self, hub: SocketAddr) -> anyhow::Result<()> {
-        let hub = Hub::find(&format!("127.0.0.1:{}", hub.port())).await?;
-        let owner = hub.sign_in("bob", PASSWORD).await.context("only Bob can change the AI")?;
+        let owner = sign_in(hub, "bob").await.context("only Bob can change the AI")?;
         let done = self.change(&owner).await;
         owner.sign_out().await?;
         done

@@ -53,6 +53,8 @@ pub struct Section {
     /// Whether this system can do it.
     pub possible: bool,
     pub glance: Option<Open>,
+    /// Home leaves it out where there is little room.
+    pub glance_can_wait: bool,
     pub start: Option<fn(&mut App)>,
     pub things: Option<fn(&str, &mut App) -> Option<Thing>>,
     pub size: (f32, f32),
@@ -83,6 +85,7 @@ impl Section {
             unlisted: false,
             possible: true,
             glance: None,
+            glance_can_wait: false,
             start: None,
             things: None,
             size: (1080., 740.),
@@ -122,6 +125,13 @@ impl Section {
     pub const fn glance(mut self, glance: Open) -> Self {
         self.glance = Some(glance);
         self
+    }
+
+    /// The same for what is nice to see, but not what somebody has to know. In a window without much room it gives way
+    /// to what is new, what is next and what needs somebody.
+    pub const fn glance_in_room(mut self, glance: Open) -> Self {
+        self.glance_can_wait = true;
+        self.glance(glance)
     }
 
     /// What it does as soon as somebody signs in, without being opened, such as reminding them of things. Something has

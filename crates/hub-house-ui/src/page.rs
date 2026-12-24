@@ -27,6 +27,10 @@ use crate::{
 
 const LIST: &str = "house-rooms-list";
 const WIDE: f32 = 210.;
+/// The page does not get wider than this.
+const WIDEST: f32 = 1180.;
+/// Between two small rooms that share a line.
+const BETWEEN: f32 = 28.;
 /// From this many devices without a room on, it is work to sort them.
 const MANY: usize = 4;
 
@@ -147,7 +151,7 @@ impl HousePage {
         side(LIST, Edge::Left, WIDE, content, cx).into_any_element()
     }
 
-    fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let owned = room.name.map(str::to_owned);
@@ -231,7 +235,9 @@ impl HousePage {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
-                .when(!usable.is_empty(), |this| this.child(Tiles::new(format!("{key} rest"), of(&usable))))
+                .when(!usable.is_empty(), |this| {
+                    this.child(Tiles::new(format!("{key} rest"), of(&usable)).as_wide_as(width))
+                })
                 .children(readings(&key, &others, cx))
         });
         div()
@@ -242,7 +248,7 @@ impl HousePage {
             .children(readings(&key, &room.readings, cx))
             // Those that belong to no room are at the top of the page.
             .children(room.name.and_then(|_| scenes(&room.scenes)))
-            .when(!room.tiles.is_empty(), |this| this.child(Tiles::new(key.clone(), of(&room.tiles))))
+            .when(!room.tiles.is_empty(), |this| this.child(Tiles::new(key.clone(), of(&room.tiles)).as_wide_as(width)))
             .child(smooth(SharedString::from(format!("{key} unfolds"))).in_gap(px(10.)).children(rest))
             .children(more.map(|more| div().flex().child(more)))
             .rise(SharedString::from(format!("{key} rises")), turn)
@@ -424,33 +430,37 @@ impl Render for HousePage {
         let scenes = rooms.iter().find(|room| room.name.is_none() && !is_alone).and_then(|room| scenes(&room.scenes));
         // Rooms with little in them share a line, or most of the page would be empty.
         let is_small = |room: &Room<'_>| room.tiles.len() <= 2;
-        let room_for_two = page_width(window, cx) - px(list_room(LIST, WIDE, window, cx)) > px(740.);
+        let room = page_width(window, cx).as_f32() - list_room(LIST, WIDE, window, cx);
+        let room_for_two = room > 740.;
+        let edge = if page_width(window, cx) < px(560.) { 16. } else { 28. };
+        let width = (room - 2. * edge).min(WIDEST);
         let mut sections: Vec<AnyElement> = Vec::new();
         let mut left = shown.as_slice();
         while let [first, rest @ ..] = left {
             let turn = sections.len() + 1;
-            let one = self.room(first, turn, is_alone, cx);
             match rest {
                 [second, others @ ..] if room_for_two && is_small(first) && is_small(second) => {
-                    let other = self.room(second, turn, is_alone, cx);
-                    let half = |room| div().flex_1().min_w_0().child(room);
-                    sections.push(div().flex().gap(px(28.)).child(half(one)).child(half(other)).into_any_element());
+                    let mut half = |room| {
+                        let room = self.room(room, turn, is_alone, (width - BETWEEN) / 2., cx);
+                        div().flex_1().min_w_0().child(room)
+                    };
+                    let (one, other) = (half(first), half(second));
+                    sections.push(div().flex().gap(px(BETWEEN)).child(one).child(other).into_any_element());
                     left = others;
                 }
                 _ => {
-                    sections.push(one);
+                    sections.push(self.room(first, turn, is_alone, width, cx));
                     left = rest;
                 }
             }
         }
         let known = known(notes(&here_now), &all, cx);
-        let is_narrow = page_width(window, cx) < px(560.);
         let content = div()
             .id("house")
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(px(if is_narrow { 16. } else { 28. }))
+            .px(px(edge))
             .pt(px(18.))
             .pb(px(32.))
             .child(
@@ -458,7 +468,7 @@ impl Render for HousePage {
                     .flex()
                     .flex_col()
                     .gap(px(26.))
-                    .max_w(px(1180.))
+                    .max_w(px(WIDEST))
                     .mx_auto()
                     .child(smooth("known").in_gap(px(26.)).children(known))
                     .children(scenes)

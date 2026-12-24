@@ -1,11 +1,14 @@
-use std::{cell::Cell, future::Future, rc::Rc};
+use std::{cell::Cell, future::Future, rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, div, px};
 use hub_client::{Error, Session};
 use hub_ui::{Notice, Tone, progress_ring};
 
-use crate::{Account, failure, on_change, online};
+use crate::{Account, failure, news::on_news, on_change, online};
+
+/// Changes that come so close to each other are one.
+const A_MOMENT: Duration = Duration::from_millis(250);
 
 /// Something that comes from the hub.
 #[derive(Clone, Default)]
@@ -40,6 +43,38 @@ impl<T: Send + 'static> Loaded<T> {
         let fetch = Self::fetcher(place, call);
         fetch(cx);
         on_change(cx, topics, move |_, cx| fetch(cx));
+    }
+
+    /// The same for what may show anything the hub knows, such as a calendar that the AI made. While `any` says so, it is
+    /// also fetched again a moment after every other change.
+    pub fn follow_closely<V: 'static, F: Future<Output = Result<T, Error>> + Send + 'static>(
+        cx: &mut Context<V>,
+        topics: &'static [&'static str],
+        place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
+        call: impl Fn(Session) -> F + 'static,
+        any: impl Fn(&T) -> bool + 'static,
+    ) {
+        let there = place.clone();
+        let fetch = Rc::new(Self::fetcher(place, call));
+        fetch(cx);
+        let waits = Rc::new(Cell::new(false));
+        on_news(cx, move |this, changed, cx| {
+            if changed.concerns(topics) {
+                return fetch(cx);
+            }
+            let is_worth_it = !changed.is_sealed() && there(this).ready().is_some_and(&any);
+            // Many changes in a row are one.
+            if !is_worth_it || waits.replace(true) {
+                return;
+            }
+            let (fetch, waits) = (fetch.clone(), waits.clone());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(A_MOMENT).await;
+                waits.set(false);
+                let _ = this.update(cx, |_, cx| fetch(cx));
+            })
+            .detach();
+        });
     }
 
     /// Fetches it and puts it in place every time it is called, for a page that decides itself when that is. An answer

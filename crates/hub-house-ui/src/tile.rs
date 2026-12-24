@@ -33,11 +33,18 @@ const ROUND: f32 = 12.;
 pub struct Tiles {
     id: SharedString,
     devices: Vec<Device>,
+    width: Option<f32>,
 }
 
 impl Tiles {
     pub fn new(id: impl Into<SharedString>, devices: Vec<Device>) -> Self {
-        Self { id: id.into(), devices }
+        Self { id: id.into(), devices, width: None }
+    }
+
+    /// Who knows how wide they are says so. Then they are right at once, also while somebody makes the window narrower.
+    pub fn as_wide_as(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
     }
 }
 
@@ -47,6 +54,13 @@ fn columns(width: f32) -> u16 {
 
 impl RenderOnce for Tiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tiles = |count: u16| {
+            let tiles = self.devices.into_iter().map(|device| DeviceTile { device });
+            div().w_full().grid().grid_cols(count).gap(px(GAP)).children(tiles)
+        };
+        if let Some(width) = self.width {
+            return tiles(columns(width));
+        }
         // How many fit is known once it has been laid out. Until then this is a good guess.
         let room = window.use_keyed_state(SharedString::from(format!("{} room", self.id)), cx, |_, _| 3_u16);
         let count = *room.read(cx);
@@ -54,21 +68,19 @@ impl RenderOnce for Tiles {
             move |bounds, _, cx| {
                 let fits = columns(bounds.size.width.as_f32());
                 if fits != count {
-                    room.update(cx, |room, cx| {
-                        *room = fits;
-                        cx.notify();
+                    // While a window is drawn, it does not hear that it has to be drawn again.
+                    let room = room.clone();
+                    cx.defer(move |cx| {
+                        room.update(cx, |room, cx| {
+                            *room = fits;
+                            cx.notify();
+                        });
                     });
                 }
             },
             |_, (), _, _| {},
         );
-        div().relative().w_full().child(measure.absolute().inset_0()).child(
-            div()
-                .grid()
-                .grid_cols(count)
-                .gap(px(GAP))
-                .children(self.devices.into_iter().map(|device| DeviceTile { device })),
-        )
+        div().relative().w_full().child(measure.absolute().inset_0()).child(tiles(count))
     }
 }
 

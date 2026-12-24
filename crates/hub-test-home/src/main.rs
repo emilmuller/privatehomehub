@@ -14,6 +14,7 @@ mod friends;
 mod house;
 mod letters;
 mod mail;
+mod newer;
 mod packing;
 mod photos;
 mod posts;
@@ -94,9 +95,9 @@ async fn main() -> anyhow::Result<()> {
         let family = Family::move_in(link).await?;
         fill(&family, config.listen, &data, &post).await?;
         family.leave().await?;
-    } else if let Err(error) = house::build_later(hub.address, &data).await {
+    } else if let Err(error) = newer::bring(hub.address, &data, &post).await {
         // Such as when somebody has chosen another password meanwhile.
-        tracing::warn!("The house has no devices to try: {error:#}");
+        tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
     chats::stay(hub.address, &data).await?;
@@ -117,6 +118,7 @@ async fn main() -> anyhow::Result<()> {
 
 /// What there is to see. Every feature adds its own.
 async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {
+    newer::has_everything(data)?;
     let home = Location {
         address: "Skogveien 7, 0758 Oslo, Norge".into(),
         latitude: 60.0204,
@@ -126,7 +128,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
-    house::build(&family.bob, data).await?;
+    house::build(&family.bob).await?;
     calendar::fill(family).await?;
     packing::fill(family).await?;
     let samples = data.join("samples");

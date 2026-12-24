@@ -105,6 +105,11 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether the home has the pretend one, and not one that costs money.
+pub async fn is_used(owner: &Session) -> anyhow::Result<bool> {
+    Ok(owner.ai().settings().await?.providers.iter().any(|provider| provider.name == NAME))
+}
+
 /// Leaves only what is not pretended.
 pub fn take_out(settings: &mut AiSettings) {
     settings.providers.retain(|provider| ![NAME, ELSEWHERE].contains(&provider.name.as_str()));
