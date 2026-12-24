@@ -23,7 +23,9 @@ use hub_client::{
     protocol::{Comment, Talk, Who},
 };
 use hub_elements_ui::written::Writings;
-use hub_ui::{ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, flyout, smooth, well};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, flyout, go_on_with, smooth, well,
+};
 use jiff::Timestamp;
 use std::{
     collections::HashSet,
@@ -206,7 +208,7 @@ impl Conversation {
             if answer.is_err() {
                 cx.update(|_, cx| {
                     if half_written(place(about), cx).is_none() {
-                        keep_half_written(place(about), text.into(), cx);
+                        keep_half_written(place(about), text, cx);
                     }
                 })?;
             }
@@ -457,7 +459,7 @@ fn place(about: Topic) -> String {
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(begun) = self.begun.take().filter(|begun| *begun != self.entry.read(cx).value()) {
-            self.entry.update(cx, |entry, cx| entry.set_value(begun, window, cx));
+            self.entry.update(cx, |entry, cx| go_on_with(begun, entry, window, cx));
         }
         let style = cx.style();
         let c = &style.colors;

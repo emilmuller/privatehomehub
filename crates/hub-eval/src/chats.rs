@@ -57,7 +57,7 @@ impl Drop for Phone {
 
 impl Phone {
     pub async fn open(session: &Session, world: &World) -> anyhow::Result<Self> {
-        let chats = session.chats(&world.folder().join("phones")).await?;
+        let chats = session.chats(&world.folder().join("phones").join(session.username())).await?;
         let (session, open) = (session.clone(), chats.clone());
         let app = tokio::spawn(async move { session.keep_up(&open).await });
         Ok(Self { chats, app })

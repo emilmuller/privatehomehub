@@ -18,7 +18,9 @@ use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
 };
-use hub_ui::{ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, progress_ring_on, well};
+use hub_ui::{
+    ActiveStyle, Button, EmojiPicker, Icon, PickedEmoji, StyledText, flyout, go_on_with, progress_ring_on, well,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -82,7 +84,9 @@ impl Composer {
     pub fn new(chat: Uuid, chats: Entity<Chats>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| {
             let text = TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true);
-            text.placeholder("Write a message").default_value(half_written(place(chat), cx).unwrap_or_default())
+            let mut text = text.placeholder("Write a message");
+            go_on_with(half_written(place(chat), cx).unwrap_or_default(), &mut text, window, cx);
+            text
         });
         let picker = cx.new(|cx| EmojiPicker::new(window, cx));
         let changes = [
@@ -127,7 +131,7 @@ impl Composer {
         self.forget_about(window, cx);
         let before = self.text.read(cx).value().trim_end().to_owned();
         let text = if before.is_empty() { words.to_owned() } else { format!("{before}\n{words}") };
-        self.text.update(cx, |field, cx| field.set_value(text, window, cx));
+        self.text.update(cx, |field, cx| go_on_with(text, field, window, cx));
         self.keep(cx);
         self.focus(window, cx);
     }
@@ -147,7 +151,7 @@ impl Composer {
         self.forget_about(window, cx);
         if let About::Edit { text, .. } = &about {
             self.draft = self.text.read(cx).value();
-            self.text.update(cx, |field, cx| field.set_value(text.clone(), window, cx));
+            self.text.update(cx, |field, cx| go_on_with(text.clone(), field, window, cx));
         }
         self.about = Some(about);
         self.focus(window, cx);
@@ -157,7 +161,7 @@ impl Composer {
     fn forget_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(About::Edit { .. }) = self.about.take() {
             let draft = std::mem::take(&mut self.draft);
-            self.text.update(cx, |text, cx| text.set_value(draft, window, cx));
+            self.text.update(cx, |field, cx| go_on_with(draft, field, window, cx));
         }
         cx.notify();
     }

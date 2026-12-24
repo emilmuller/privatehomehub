@@ -110,7 +110,10 @@ impl Conversation {
         let files = cx.new(|cx| Files::new(id, cx));
         let places = Places::of(cx);
         let changes = [
-            cx.observe(&chats, |this, _, cx| this.arrange(cx)),
+            cx.observe_in(&chats, window, |this, _, window, cx| {
+                this.mark_new(window, cx);
+                this.arrange(cx);
+            }),
             cx.observe(&places, |this, _, cx| {
                 if this.has_live_locations() {
                     this.keep_locations(cx);
@@ -155,6 +158,17 @@ impl Conversation {
         self.new_after = chat.filter(|chat| chat.unread > 0).map(|chat| chat.read);
         self.popup = None;
         self.arrange(cx);
+    }
+
+    /// What comes while nobody looks gets a line above it as well.
+    fn mark_new(&mut self, window: &Window, cx: &App) {
+        let chats = self.chats.read(cx);
+        let Some(chat) = chats.view().chat(self.id).filter(|chat| chat.unread > 0) else { return };
+        // What was said while the app was closed comes in several steps, and the line stays above the first.
+        let catches_up = self.new_after.is_none() && chats.is_catching_up();
+        if catches_up || !window.is_window_active() {
+            self.new_after = Some(chat.read);
+        }
     }
 
     /// Finds out what changed and only touches that.

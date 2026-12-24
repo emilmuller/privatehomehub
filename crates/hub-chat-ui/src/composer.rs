@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, DraggedFiles, Offer, ask_files, ask_folder, half_written, keep_half_written};
 use hub_client::protocol::ai::{Computer, Content};
-use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, menu, smooth, well};
+use hub_ui::{ActiveStyle, Button, Icon, Picked, StyledText, go_on_with, menu, smooth, well};
 
 use crate::{hands::Hands, look, motion::quick, transcript::WIDTH};
 
@@ -52,8 +52,11 @@ const LARGEST_PICTURE: usize = 5_000_000;
 impl Composer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let begun = half_written(PLACE, cx).unwrap_or_default();
-        let text =
-            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true).default_value(begun));
+        let text = cx.new(|cx| {
+            let mut text = TextareaState::new(window, cx).auto_grow(1, 10).submit_on_enter(true);
+            go_on_with(begun, &mut text, window, cx);
+            text
+        });
         let typing = cx.subscribe_in(&text, window, |this, _, event, window, cx| match event {
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
             InputEvent::PressEnter { .. } => {}
@@ -95,7 +98,7 @@ impl Composer {
         let words = (!words.is_empty()).then_some(Content::Text { text: words });
         cx.emit(Said::Send(pictures.chain(words).collect()));
         self.text.update(cx, |text, cx| text.set_value("", window, cx));
-        keep_half_written(PLACE, "".into(), cx);
+        keep_half_written(PLACE, "", cx);
         cx.notify();
     }
 

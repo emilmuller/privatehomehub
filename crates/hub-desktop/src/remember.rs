@@ -7,7 +7,7 @@ use std::{fs, io, path::PathBuf, time::Duration};
 
 use futures::StreamExt;
 use gpui_kit::{App, Task};
-use hub_app::{Account, forget_face, online};
+use hub_app::{Account, forget_account, forget_face, online};
 use hub_client::{Hub, KnownHub, SavedSession, Session, protocol::Me};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -20,6 +20,9 @@ pub struct Person {
     /// Missing for those who came in before the app wrote it down.
     #[serde(default)]
     pub id: Option<Uuid>,
+    /// Missing for them as well.
+    #[serde(default)]
+    pub account: Option<Uuid>,
     pub name: String,
     /// How they want to get in here the next time.
     #[serde(default)]
@@ -188,6 +191,7 @@ pub fn came_in(session: &Session, me: &Me, way_in: WayIn, cx: &App) -> Task<()> 
         hub: session.hub().known(),
         username: me.username.clone(),
         id: Some(me.person.id),
+        account: Some(me.user_id),
         name: me.person.name.clone(),
         way_in,
         locks_after: known.as_ref().map(|known| known.locks_after).unwrap_or_default(),
@@ -283,6 +287,9 @@ pub fn lock(session: &Session, cx: &App) -> Task<()> {
 pub fn forget(person: &Person, cx: &mut App) -> Task<()> {
     if let Some(id) = person.id {
         forget_face(person.hub.key, id, cx);
+    }
+    if let Some(account) = person.account {
+        forget_account(account, cx);
     }
     let mut people = people();
     people.retain(|other| !other.is_same(person));
