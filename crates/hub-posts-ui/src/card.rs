@@ -45,6 +45,7 @@ pub struct PostCard {
 
 enum Leaves {
     On(Load),
+    Waits,
     Failed(SharedString),
 }
 
@@ -108,6 +109,7 @@ impl PostCard {
         self.leaves = match &leaving.state {
             State::Arrived(post) => return self.show(post, cx),
             State::Leaves(load) => Some(Leaves::On(load.clone())),
+            State::Waits => Some(Leaves::Waits),
             State::Failed(words) => Some(Leaves::Failed(words.clone())),
         };
         self.shots.clone_from(&leaving.draft.shots);
@@ -157,7 +159,7 @@ impl PostCard {
         let post = &self.post;
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
         let when = match (&self.leaves, post.edited) {
-            (Some(Leaves::Failed(_)), _) => "not sent".to_owned(),
+            (Some(Leaves::Failed(_) | Leaves::Waits), _) => "not sent yet".to_owned(),
             (_, true) => format!("{}, changed later", ago(post.at)),
             _ => ago(post.at),
         };
@@ -264,6 +266,8 @@ impl PostCard {
     fn leaving(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let style = cx.style();
         let c = &style.colors;
+        let differently =
+            Button::new("change", "Write it differently").on_click(cx.listener(|_, _, _, cx| cx.emit(WriteAgain)));
         Some(match self.leaves.as_ref()? {
             Leaves::On(load) => {
                 let share = load.share();
@@ -287,6 +291,18 @@ impl PostCard {
                     )
                     .into_any_element()
             }
+            Leaves::Waits => div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_body(&style)
+                        .text_color(c.text_secondary)
+                        .child("Nobody sees this yet. It goes out by itself as soon as your hub answers."),
+                )
+                .child(div().flex().child(differently))
+                .into_any_element(),
             Leaves::Failed(words) => {
                 let id = self.post.id;
                 let retry = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -304,10 +320,7 @@ impl PostCard {
                             .flex()
                             .gap(px(8.))
                             .child(Button::new("again", "Try again").primary().on_click(retry))
-                            .child(
-                                Button::new("change", "Write it differently")
-                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WriteAgain))),
-                            ),
+                            .child(differently),
                     )
                     .into_any_element()
             }

@@ -86,9 +86,10 @@ pub async fn between_friends(bob: &Session, kari: &Session, nils: &Session) -> a
     bob.add_comment(ours, "You always know a cabin 😄").await?;
 
     let cabin = from(kari, "At the cabin", &[0, 1, 2, 3, 4, 5]).await?;
-    let words = "We made it to the cabin! No signal, no meetings, only snow and a lot of cocoa.";
+    let words =
+        "Found these from our autumn week at the cabin. No signal, no meetings, only colours and a lot of cocoa.";
     write(kari, 2, words, cabin, homes(kari).await?).await?;
-    bob.add_comment(arrives(bob, words).await?, "Now I am jealous").await?;
+    bob.add_comment(arrives(bob, words).await?, "Next year we are coming along").await?;
     Ok(())
 }
 

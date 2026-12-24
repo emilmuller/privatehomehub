@@ -12,7 +12,7 @@ use std::{
 
 use futures::{StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString, Task};
-use hub_app::{Account, failure, keep, online};
+use hub_app::{Account, HubIs, failure, keep, online};
 use hub_client::{
     Error,
     protocol::{NewPost, Post, Talk, Who},
@@ -100,6 +100,8 @@ pub fn ids(shots: &[Shot]) -> Vec<Uuid> {
 #[derive(Clone)]
 pub enum State {
     Leaves(Load),
+    /// The hub does not answer. It goes on by itself once the hub is back.
+    Waits,
     /// The hub has it. It stays here for a while, until every page has heard of it too.
     Arrived(Box<Post>),
     Failed(SharedString),
@@ -140,6 +142,8 @@ pub struct Outbox(Vec<(Leaving, Option<Task<()>>)>);
 
 /// How long one stays after it has arrived.
 const STAYS: Duration = Duration::from_secs(30);
+/// Between two looks whether the hub is back.
+const PAUSE: Duration = Duration::from_secs(2);
 
 impl Outbox {
     pub fn of(cx: &mut App) -> Entity<Self> {
@@ -166,41 +170,61 @@ impl Outbox {
     }
 
     pub fn try_again(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let Some(leaving) = self.find(id) else { return };
-        let shots = leaving.draft.shots.clone();
-        let (load, all) = bring_all(&shots, move |this: &mut Self| Some(&mut this.find_mut(id)?.0.draft.shots), cx);
         let work = cx.spawn(async move |this, cx| {
-            let answer = match all.await {
-                Ok(()) => {
-                    let asked = this.update(cx, |this, cx| {
-                        let Draft { id, text, shots, homes } = this.find(id)?.draft.clone();
-                        let new = NewPost { id: Some(id), text, photos: ids(&shots), homes, at: None };
-                        let session = Account::session(cx);
-                        Some(online(cx, async move { session.write_post(&new).await }))
-                    });
-                    let Ok(Some(asked)) = asked else { return };
-                    asked.await
-                }
-                Err(error) => Err(error),
-            };
-            let has_arrived = answer.is_ok();
-            let _ = this.update(cx, |this, cx| {
-                let state = match answer {
-                    Ok(post) => State::Arrived(Box::new(post)),
-                    Err(error) => State::Failed(failure(&error, cx)),
+            loop {
+                let Ok(Some(photos)) = this.update(cx, |this, cx| this.bring_photos(id, cx)) else { return };
+                let answer = match photos.await {
+                    Ok(()) => {
+                        let Ok(Some(answer)) = this.update(cx, |this, cx| this.write(id, cx)) else { return };
+                        answer.await
+                    }
+                    Err(error) => Err(error),
                 };
-                if let Some((leaving, _)) = this.find_mut(id) {
-                    leaving.state = state;
+                match answer {
+                    Ok(post) => {
+                        let _ = this.update(cx, |this, cx| this.is_now(id, State::Arrived(Box::new(post)), cx));
+                        cx.background_executor().timer(STAYS).await;
+                        let _ = this.update(cx, |this, cx| this.take(id, cx));
+                        return;
+                    }
+                    Err(Error::Unreachable) => {
+                        let _ = this.update(cx, |this, cx| this.is_now(id, State::Waits, cx));
+                        loop {
+                            cx.background_executor().timer(PAUSE).await;
+                            if cx.update(|cx| *cx.global::<HubIs>() == HubIs::There) {
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| this.is_now(id, State::Failed(failure(&error, cx)), cx));
+                        return;
+                    }
                 }
-                cx.notify();
-            });
-            if has_arrived {
-                cx.background_executor().timer(STAYS).await;
-                let _ = this.update(cx, |this, cx| this.take(id, cx));
             }
         });
-        if let Some((leaving, doing)) = self.find_mut(id) {
-            (leaving.state, *doing) = (State::Leaves(load), Some(work));
+        if let Some((_, doing)) = self.find_mut(id) {
+            *doing = Some(work);
+        }
+    }
+
+    fn bring_photos(&mut self, id: Uuid, cx: &mut Context<Self>) -> Option<Task<Result<(), Error>>> {
+        let shots = self.find(id)?.draft.shots.clone();
+        let (load, all) = bring_all(&shots, move |this: &mut Self| Some(&mut this.find_mut(id)?.0.draft.shots), cx);
+        self.is_now(id, State::Leaves(load), cx);
+        Some(all)
+    }
+
+    fn write(&self, id: Uuid, cx: &App) -> Option<Task<Result<Post, Error>>> {
+        let Draft { id, text, shots, homes } = self.find(id)?.draft.clone();
+        let new = NewPost { id: Some(id), text, photos: ids(&shots), homes, at: None };
+        let session = Account::session(cx);
+        Some(online(cx, async move { session.write_post(&new).await }))
+    }
+
+    fn is_now(&mut self, id: Uuid, state: State, cx: &mut Context<Self>) {
+        if let Some((leaving, _)) = self.find_mut(id) {
+            leaving.state = state;
         }
         cx.notify();
     }

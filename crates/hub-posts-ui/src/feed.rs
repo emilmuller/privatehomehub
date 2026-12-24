@@ -179,11 +179,11 @@ impl Feed {
         let all: Vec<Post> = leaving.iter().map(|leaving| leaving.as_post(cx)).chain(posts).collect();
 
         for post in &all {
-            if !self.cards.contains_key(&post.id) {
+            self.cards.entry(post.id).or_insert_with(|| {
                 let card = cx.new(|cx| PostCard::new(post.clone(), window, cx));
                 cx.subscribe_in(&card, window, Self::write_again).detach();
-                self.cards.insert(post.id, card);
-            }
+                card
+            });
             let is_new = post.is_new || self.new.contains(&post.id);
             self.cards[&post.id].update(cx, |card, cx| {
                 match leaving.iter().find(|leaving| leaving.draft.id == post.id) {
