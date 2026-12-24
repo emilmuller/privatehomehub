@@ -7,7 +7,7 @@ use hub_live::{Live, Rows, To};
 use sqlx::{PgConnection, PgPool, postgres::PgListener};
 use uuid::Uuid;
 
-use crate::{Result, restore::Gate};
+use crate::{Result, restore::Gate, undo};
 
 /// Says which tables changed, and the other one which rows.
 const TABLES: &str = "hub";
@@ -117,17 +117,22 @@ const LISTEN_IN: &str = "
 
 /// Makes every table say when it changes. Call it again after new tables were made.
 pub(crate) async fn give_voice(connection: &mut PgConnection) -> Result<()> {
-    // A hub that is newer than its database may have another one.
-    let body = TELL.split("$$").nth(1);
-    let same: Option<bool> =
-        sqlx::query_scalar("select prosrc = $1 from pg_proc where oid = to_regprocedure('hub.tell_rows()')")
-            .bind(body)
-            .fetch_optional(&mut *connection)
-            .await?;
-    if same != Some(true) {
-        sqlx::raw_sql(TELL).execute(&mut *connection).await?;
+    for functions in [TELL, undo::FUNCTIONS] {
+        // A hub that is newer than its database may have others.
+        let bodies: Vec<_> = functions.split("$$").skip(1).step_by(2).collect();
+        let same: i64 = sqlx::query_scalar(
+            "select count(distinct prosrc) from pg_proc
+             where pronamespace = to_regnamespace('hub') and prosrc = any($1)",
+        )
+        .bind(&bodies)
+        .fetch_one(&mut *connection)
+        .await?;
+        if same < bodies.len() as i64 {
+            sqlx::raw_sql(functions).execute(&mut *connection).await?;
+        }
     }
-    sqlx::raw_sql(LISTEN_IN).execute(connection).await?;
+    sqlx::raw_sql(LISTEN_IN).execute(&mut *connection).await?;
+    sqlx::raw_sql(undo::TRIGGERS).execute(connection).await?;
     Ok(())
 }
 

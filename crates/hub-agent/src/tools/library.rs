@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use hub_files::{Only, Viewer};
 use hub_protocol::{
     ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort, Space,
+    ai::Area,
 };
 use jiff::{
     ToSpan,
@@ -21,7 +22,7 @@ use super::{
     reading::{about, viewer},
     sharing,
 };
-use crate::{account::WorksFor, clock};
+use crate::{account::WorksFor, clock, unasked::Back};
 
 const USUALLY: usize = 40;
 const MOST: usize = 200;
@@ -408,6 +409,7 @@ impl Job for ChangeFiles {
     const ABOUT: &'static str = "Renames, moves, copies and trashes photos, files and folders of the home hub, restores them from the trash, and creates folders. Moving to home shares something with everyone at home, moving to \
         private takes it away from the others. Only people can delete for good. If someone asked for it, do it and \
         say how to undo it. If you think of it yourself and it is about many files, ask first.";
+    const UNASKED: Option<Area> = Some(Area::Files);
 
     fn title(input: &Self::Input) -> String {
         let files = many(input.ids.len(), "file");
@@ -443,6 +445,7 @@ impl Job for ChangeFiles {
             FileChange::Rename => {
                 let [id] = ids[..] else { return Err(Failure("Rename one at a time".into())) };
                 let before = files.file(viewer, id).await?.name;
+                work.can_go_back(Back::RenameFile { id, name: before.clone() }).await?;
                 let change = ChangeFile { name: Some(needed(input.name, "a name")?), ..Default::default() };
                 let file = files.change(viewer, id, change).await?;
                 (vec![file], String::new(), format!("It was called “{before}”."))
@@ -454,6 +457,8 @@ impl Job for ChangeFiles {
                 for file in those(work, viewer, ids).await {
                     let folder = file.parent.map_or("at the top".into(), |folder| format!("in folder {folder}"));
                     before += &format!("\n{} was {folder} of {}", file.id, whose(file.space));
+                    let to = Destination { space: file.space, parent: file.parent };
+                    work.can_go_back(Back::MoveFile { id: file.id, to }).await?;
                 }
                 let change = || ChangeFile { move_to: Some(to), whole: true, ..Default::default() };
                 let (moved, failed) = each(ids, |id| files.change(viewer, id, change())).await?;
@@ -462,6 +467,9 @@ impl Job for ChangeFiles {
             FileChange::Copy => {
                 let to = input.destination(work, viewer).await?;
                 let (copies, failed) = each(ids, |id| files.copy_beside(viewer, id, to)).await?;
+                for copy in &copies {
+                    work.can_go_back(Back::ToTrash { id: copy.id }).await?;
+                }
                 (copies, failed, "These are the copies.".into())
             }
             FileChange::Trash => {
@@ -470,17 +478,25 @@ impl Job for ChangeFiles {
                     files.file(viewer, id).await
                 };
                 let (gone, failed) = each(ids, gone).await?;
+                for file in &gone {
+                    work.can_go_back(Back::FromTrash { id: file.id }).await?;
+                }
                 (gone, failed, "They are in the trash. bring_back restores them.".into())
             }
             FileChange::BringBack => {
                 let (back, failed) = each(ids, |id| files.bring_back(viewer, id)).await?;
+                for file in &back {
+                    work.can_go_back(Back::ToTrash { id: file.id }).await?;
+                }
                 (back, failed, "They are restored.".into())
             }
             FileChange::CreateFolder => {
                 let Destination { space, parent } = input.destination(work, viewer).await?;
                 let name = needed(input.name, "a name")?;
                 let folder = files.create_folder(viewer, NewFolder { space, parent, name, keep_out_of_photos: false });
-                (vec![folder.await?], String::new(), "The folder is empty.".into())
+                let folder = folder.await?;
+                work.can_go_back(Back::ToTrash { id: folder.id }).await?;
+                (vec![folder], String::new(), "The folder is empty.".into())
             }
         };
         let text = format!("Done with {}:\n{}{hint}{failed}", changed.len(), lines(&changed, &zone));
@@ -565,6 +581,13 @@ impl Job for ArrangePhotos {
         screenshots and pictures of papers out, chooses the best of nearly equal photos, and undoes what the hub did automatically. The hub learns from it. Look at the photos you found with find_photos_and_files before you put \
         them into an album, and leave out what does not belong there. Nothing is deleted, so do it and say \
         what you did instead of asking first. Only tag people if someone told you who it is.";
+    const UNASKED: Option<Area> = Some(Area::Files);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        use Arrangement::{AddToAlbum, CreateAlbum, RemoveFromAlbum, RenameAlbum};
+        let can = matches!(input.change, CreateAlbum | AddToAlbum | RemoveFromAlbum | RenameAlbum);
+        (!can).then(|| "Of all this, only albums can be undone".into())
+    }
 
     fn title(input: &Self::Input) -> String {
         let photos = many(input.photos.len(), "photo");
@@ -615,6 +638,7 @@ impl Job for ArrangePhotos {
                 let space = space(work, needed(input.place, "a place")?)?;
                 let name = needed(input.name, "a name")?;
                 let album = files.create_album(viewer, NewAlbum { space, name }).await?;
+                work.can_go_back(Back::RemoveAlbum { id: album.id }).await?;
                 let made = format!("Made the album “{}” in {}, id {}.", album.name, whose(space), album.id);
                 if photos.is_empty() {
                     return Ok(Output { text: made, private: space == Space::Private });
@@ -626,17 +650,25 @@ impl Job for ArrangePhotos {
             }
             Arrangement::AddToAlbum => {
                 let album = needed(input.album, "an album")?;
+                let before = files.those_in_album(viewer, album, &photos).await?;
+                let new = photos.iter().filter(|photo| !before.contains(photo)).copied().collect();
+                work.can_go_back(Back::RemoveFromAlbum { album, photos: new }).await?;
                 let (added, failed) = each(photos, |id| files.add_to_album(viewer, album, id)).await?;
                 done(added.len(), failed, "remove_from_album takes them out again.")
             }
             Arrangement::RemoveFromAlbum => {
                 let album = needed(input.album, "an album")?;
+                let before = files.those_in_album(viewer, album, &photos).await?;
+                work.can_go_back(Back::AddToAlbum { album, photos: before }).await?;
                 let (gone, failed) = each(photos, |id| files.remove_from_album(viewer, album, id)).await?;
                 done(gone.len(), failed, "add_to_album puts them in again.")
             }
             Arrangement::RenameAlbum => {
                 let album = needed(input.album, "an album")?;
                 let before = files.albums(viewer).await?.into_iter().find(|other| other.id == album);
+                if let Some(before) = &before {
+                    work.can_go_back(Back::RenameAlbum { id: album, name: before.name.clone() }).await?;
+                }
                 files.rename_album(viewer, album, &needed(input.name, "a name")?).await?;
                 format!("Done. It was called “{}”.", before.map(|album| album.name).unwrap_or_default())
             }

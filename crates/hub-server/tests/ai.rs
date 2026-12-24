@@ -19,10 +19,10 @@ use hub_client::{
     protocol::{
         KeepsOrder, Location, ProblemCode, Space,
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Computer,
-            Content, ConversationChange, ConversationDetails, ConversationKind, ConversationState, EntryBody, Freedom,
-            IdeaOutcome, Initiative, Instead, NOT_NOW, NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor,
-            computer::CommandState,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
+            AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
+            ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
+            NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor, computer::CommandState,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
@@ -185,6 +185,23 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
         Ok::<_, std::convert::Infallible>(axum::response::sse::Event::default().data(chunk.to_string()))
     });
     axum::response::sse::Sse::new(events).into_response()
+}
+
+fn at(level: Autonomy) -> AutonomySettings {
+    AutonomySettings { level, asks: vec![] }
+}
+
+/// Lets the AI look around, and waits until it is through with what it found.
+async fn idea(ai: &Ai) -> Idea {
+    assert!(ai.look_around().await.unwrap().found);
+    for _ in 0..200 {
+        let idea = ai.ideas().await.unwrap().ideas[0].clone();
+        if idea.outcome.is_some() || idea.suggestion.as_ref().is_some_and(|suggestion| suggestion.call.is_some()) {
+            return idea;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nothing came of it: {:#?}", ai.ideas().await);
 }
 
 /// Waits until a condition holds, looking at the conversation again and again.
@@ -795,7 +812,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
 
     // Nobody waits for anything or wants the AI to act by itself, so what the family does is not kept.
-    ai.set_initiative(Initiative::Never).await.unwrap();
+    ai.choose_autonomy(&at(Autonomy::OnlyWhenAsked)).await.unwrap();
     sqlx::raw_sql("delete from happenings").execute(&mut books).await.unwrap();
     day(&emil, Audience::Family, "Dentist").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
@@ -868,6 +885,8 @@ async fn it_suggests_something_that_nobody_asked_for() {
     })
     .await;
     let ai = emil.ai();
+    let nobody = HouseholdAutonomy { shared: at(Autonomy::OnlyWhenAsked), ..HouseholdAutonomy::default() };
+    ai.choose_household_autonomy(&nobody).await.unwrap();
     let (before, _) = (new_chat(&ai).await, new_chat(&anna.ai()).await);
     let day = async |session: &Session, audience: Audience, title: &str| {
         session.add_event(&whole_day(session, audience, title).await).await.unwrap();
@@ -967,11 +986,144 @@ async fn it_suggests_something_that_nobody_asked_for() {
     assert_eq!(model.seen.lock().unwrap().len(), requests);
 
     // With nobody who wants anything, nothing is written down.
-    ai.set_initiative(Initiative::Never).await.unwrap();
+    ai.choose_autonomy(&at(Autonomy::OnlyWhenAsked)).await.unwrap();
     day(&emil, Audience::Family, "Garage opens").await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!noted(&mut books).await.iter().any(|noted| noted.contains("Garage opens")));
     assert!(ai.conversation(before).await.unwrap().entries.is_empty());
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_does_by_itself_only_what_can_be_undone() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let steps = |seen: &Seen| {
+        seen.messages().iter().filter(|message| message["role"] == "tool").map(Seen::text).collect::<Vec<_>>()
+    };
+    let add = |database: &str, sql: &str| {
+        call("change_data", json!({ "database": database, "summary": "Adding the bags", "statements": [sql] }))
+    };
+    const BAGS: &str = "insert into entities (kind, name) values ('thing', 'Bags for the plastic waste')";
+    let model = model(&emil, 100_000, move |seen| {
+        let all = seen.all();
+        let results = steps(seen);
+        match seen.last() {
+            last if last.contains("Go on then") => say("Done."),
+            // The household comes first, and then the person who asks.
+            last if last.contains("Is there something to get ready for them?") => match () {
+                () if last.contains("You work for everyone at home") && last.contains("Collection of plastic") => {
+                    match last.contains("The waste is ready") || last.contains("being looked into") {
+                        false => say("Plastic waste is collected tomorrow. Get what is needed for it ready."),
+                        true => say("nothing"),
+                    }
+                }
+                () if last.contains("Secret of Anna") && !last.contains("My own list") => {
+                    say("Anna needs a list for what only she knows about. Make her one.")
+                }
+                () => say("nothing"),
+            },
+            _ if all.contains("Plastic waste is collected") => match results.len() {
+                0 => add("home", "drop table if exists links"),
+                1 => add("home", BAGS),
+                _ => call("report", json!({ "title": "The waste is ready", "text": "The bags are on the list." })),
+            },
+            _ if all.contains("Anna needs a list") => match results.len() {
+                0 => add("home", BAGS),
+                1 => add("private", "insert into entities (kind, name) values ('list', 'Presents')"),
+                2 => call("use_hub", json!({ "action": "people.add", "input": { "name": "Somebody new" } })),
+                _ => call("report", json!({ "title": "My own list", "text": "It is for the presents." })),
+            },
+            _ => say("Done."),
+        }
+    })
+    .await;
+    let (ai, annas) = (emil.ai(), anna.ai());
+    new_chat(&ai).await;
+    new_chat(&annas).await;
+    let day = async |session: &Session, audience: Audience, title: &str| {
+        session.add_event(&whole_day(session, audience, title).await).await.unwrap();
+    };
+    day(&anna, Audience::OnlyMe, "Secret of Anna").await;
+    day(&emil, Audience::Family, "Collection of plastic").await;
+
+    // It begins carefully, and only the owner decides for everyone.
+    let ideas = annas.ideas().await.unwrap();
+    assert_eq!(
+        (ideas.autonomy.level, ideas.household.shared.level, ideas.household.most),
+        (Autonomy::Suggests, Autonomy::Suggests, Autonomy::WorksFreely)
+    );
+    let mut household = HouseholdAutonomy { shared: at(Autonomy::HelpsOut), most: Autonomy::Suggests };
+    assert!(annas.choose_household_autonomy(&household).await.is_err());
+    ai.choose_household_autonomy(&household).await.unwrap();
+    annas.choose_autonomy(&at(Autonomy::WorksFreely)).await.unwrap();
+
+    // What a drop would destroy cannot come back, so only the bags are there. Everyone sees what it did.
+    let done = idea(&ai).await;
+    assert!(done.is_shared && done.outcome == Some(IdeaOutcome::Done), "{done:?}");
+    let report = done.report.unwrap();
+    assert_eq!((report.title.as_str(), report.can_undo), ("The waste is ready", true));
+    assert_eq!(report.did, ["Adding the bags"]);
+    let mut home = hub.home().await;
+    let has = async |home: &mut sqlx::PgConnection, name: &str| -> bool {
+        sqlx::query_scalar("select exists (select from entities where name = $1)")
+            .bind(name)
+            .fetch_one(home)
+            .await
+            .unwrap()
+    };
+    assert!(has(&mut home, "Bags for the plastic waste").await);
+    sqlx::raw_sql("select from links").execute(&mut home).await.expect("nothing is destroyed");
+    let requests = || model.seen.lock().unwrap().clone();
+    let of_the_household: Vec<_> =
+        requests().into_iter().filter(|seen| seen.to_string().contains("look after what they share")).collect();
+    assert!(!of_the_household.is_empty());
+    let offered = of_the_household[0]["tools"].to_string();
+    assert!(offered.contains("\"change_data\"") && offered.contains("\"report\""), "{offered}");
+    assert!(!offered.contains("\"use_hub\"") && !offered.contains("\"create_schedule\""), "{offered}");
+    let refused = of_the_household.iter().any(|seen| seen.to_string().contains("can be undone, and not"));
+    assert!(refused, "{of_the_household:#?}");
+    assert!(!of_the_household.iter().any(|seen| seen.to_string().contains("Secret of Anna")));
+    // What Anna has chosen is more than what the owner allows.
+    assert_eq!(annas.ideas().await.unwrap().autonomy.level, Autonomy::WorksFreely);
+
+    // One press on the notice undoes it, for everyone at home.
+    let notices = anna.notices().await.unwrap();
+    let notice = notices.iter().find(|notice| notice.kind == "assistant:report").unwrap();
+    assert_eq!((notice.title.as_str(), notice.presses[0].label.as_str()), ("The waste is ready", "Undo"));
+    let Does::Touch(with) = &notice.presses[0].does else { panic!("{notice:?}") };
+    let pressed = anna.press_notice(&PressNotice { id: notice.id.clone(), with: Some(with.clone()) }).await.unwrap();
+    assert_eq!(pressed.said.as_deref(), Some("Undone"));
+    assert!(!has(&mut home, "Bags for the plastic waste").await);
+    assert_eq!(ai.ideas().await.unwrap().ideas[0].outcome, Some(IdeaOutcome::Undone));
+    assert!(ai.undo_idea(done.id).await.is_err(), "once is enough");
+
+    // In her own things, Anna's changes only what nobody else sees.
+    household.shared = at(Autonomy::OnlyWhenAsked);
+    household.most = Autonomy::WorksFreely;
+    ai.choose_household_autonomy(&household).await.unwrap();
+    let done = idea(&annas).await;
+    assert!(!done.is_shared && done.report.as_ref().is_some_and(|report| report.can_undo), "{done:#?}");
+    assert_eq!(done.report.unwrap().did, ["Adding the bags"]);
+    assert!(!has(&mut home, "Bags for the plastic waste").await && !has(&mut home, "Somebody new").await);
+    let mut hers = common::database(&hub, "private", anna.me().await.unwrap().user_id).await;
+    assert!(has(&mut hers, "Presents").await);
+    assert!(ai.ideas().await.unwrap().ideas.iter().all(|idea| idea.is_shared), "Emil does not hear of it");
+    assert!(ai.undo_idea(done.id).await.is_err(), "and cannot undo it");
+    assert_eq!(annas.undo_idea(done.id).await.unwrap().stayed, 0);
+    assert!(!has(&mut hers, "Presents").await);
+
+    // Where it asks first, it has nothing to change it with.
+    let careful = AutonomySettings { level: Autonomy::WorksFreely, asks: vec![Area::Plans] };
+    annas.choose_autonomy(&careful).await.unwrap();
+    let id = done.conversation;
+    let before = requests().len();
+    annas.say(id, "Go on then").await.unwrap();
+    until_idle(&annas, id).await;
+    let seen = requests()[before..].last().unwrap()["tools"].to_string();
+    assert!(seen.contains("\"change_data\""), "now she has asked for it");
+    let read = requests()[before..].last().unwrap()["messages"].to_string();
+    assert!(read.contains("Someone has undone what you did here."), "{read}");
     hub.running.stop().await.unwrap();
 }
 

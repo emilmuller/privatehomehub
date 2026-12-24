@@ -1,4 +1,4 @@
-use hub_protocol::ai::{Passing, PersonWatch, ScheduleChange, Watch, When};
+use hub_protocol::ai::{Area, Passing, PersonWatch, ScheduleChange, Watch, When};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -12,6 +12,7 @@ use crate::{
     books::Talk,
     clock,
     timer::{self, NewSchedule},
+    unasked::Back,
 };
 
 /// Fill in exactly one of the fields. Times are local times of the person.
@@ -168,6 +169,7 @@ impl Job for CreateSchedule {
     const ABOUT: &'static str = "Makes you work later or regularly, without the person having to be there. Also use \
         it to wait: schedule a look in a while instead of asking the person to come back.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Plans);
 
     fn title(input: &Self::Input) -> String {
         format!("Creating a task: {}", input.title)
@@ -195,13 +197,15 @@ impl Job for CreateSchedule {
         };
         let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
         let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private };
-        let conversation = input.here.then_some(work.talk.shown.id);
+        // What nobody has asked for ends here, and what is planned goes on.
+        let conversation = (input.here && !work.is_unasked()).then_some(work.talk.shown.id);
         let mut model = work.talk.shown.model.clone();
         if input.routine {
             let chosen = account.chosen(&work.talk.shown).await?;
             model = account.hub.settings.routine(chosen.as_deref()).or(model);
         }
         let schedule = timer::create(account, new, conversation, model.as_deref()).await?;
+        work.can_go_back(Back::Schedule { id: schedule.id }).await?;
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
     }

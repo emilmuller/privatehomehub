@@ -83,7 +83,6 @@ impl World {
             relays: vec![],
             guest_page: None,
             homes_only_here: true,
-            guest_page: None,
             unlisted: true,
             apps_listen: "127.0.0.1:0".parse()?,
             apps_addresses: vec![],
@@ -412,7 +411,7 @@ impl World {
             .collect();
         names.sort();
         for name in names {
-            let person = people.get(&name).copied().unwrap_or("In a chat");
+            let person = people.get(&name).copied().unwrap_or("The household or a chat");
             let Ok(mut books) = self.connect(&name, &name).await else { continue };
             let entries = sqlx::query_as::<_, (Uuid, String, String, sqlx::types::Json<Value>)>(
                 "select c.id, c.kind || ' \"' || c.title || '\"', e.kind, e.body
