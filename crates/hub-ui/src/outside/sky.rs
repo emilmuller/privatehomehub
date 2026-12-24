@@ -51,16 +51,16 @@ impl Sky {
             }
             let half_day = half_day.acos() / TAU * 24.0;
             let (rise, set) = (12.0 - half_day, 12.0 + half_day);
-            let clock = |solar_hour: f64| {
+            let next = |solar_hour: f64| {
                 let ahead = (solar_hour - solar).rem_euclid(24.0);
-                let moment = moment.saturating_add(Span::new().seconds((ahead * 3600.0) as i64));
-                region().time(moment.time())
+                moment.saturating_add(Span::new().seconds((ahead * 3600.0) as i64))
             };
             if (rise..set).contains(&solar) {
-                format!("The sun sets at {}.", clock(set))
-            } else {
-                format!("The sun is up at {}.", clock(rise))
+                return format!("The sun sets at {}.", region().time(next(set).time()));
             }
+            let rises = next(rise);
+            let day = if rises.date() > moment.date() { " tomorrow" } else { "" };
+            format!("The sun rises{day} at {}.", region().time(rises.time()))
         });
         let words: Vec<String> = moon.into_iter().chain(sun).collect();
         (!words.is_empty()).then(|| words.join(" "))
@@ -168,6 +168,8 @@ mod tests {
         let oslo = |moment| words(moment, 59.91, 10.75);
         assert!([12, 13].iter().any(|minute| oslo("2026-12-22T12:00[Europe/Oslo]").contains(&clock(15, *minute))));
         assert!([18, 19].iter().any(|minute| oslo("2026-12-22T05:00[Europe/Oslo]").contains(&clock(9, *minute))));
+        assert!(oslo("2026-12-22T05:00[Europe/Oslo]").starts_with("The sun rises at "));
+        assert!(oslo("2026-12-22T17:00[Europe/Oslo]").starts_with("The sun rises tomorrow at "));
         assert_eq!(words("2026-12-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun stays below the horizon today.");
         assert_eq!(words("2026-06-22T12:00[Europe/Oslo]", 69.65, 18.96), "The sun does not set today.");
     }
