@@ -33,6 +33,8 @@ pub struct Databases {
     pub posts: PgPool,
     /// For `hub-plugins`, the same.
     pub plugins: PgPool,
+    /// For `hub-wiki`, the same.
+    pub wiki: PgPool,
 }
 
 /// What every private database starts with. A feature that keeps private things adds itself here, and to
@@ -66,7 +68,7 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets, live).await {
-            Ok((vault, home, restore_points, [files, messages, sources, homes, posts, plugins])) => {
+            Ok((vault, home, restore_points, [files, messages, sources, homes, posts, plugins, wiki])) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
@@ -85,6 +87,7 @@ impl Databases {
                     homes,
                     posts,
                     plugins,
+                    wiki,
                 })
             }
             Err(error) => {
@@ -100,7 +103,7 @@ impl Databases {
         admin: &PgConnectOptions,
         secrets: &Secrets,
         live: &Live,
-    ) -> anyhow::Result<(Vault, Home, RestorePoints, [PgPool; 6])> {
+    ) -> anyhow::Result<(Vault, Home, RestorePoints, [PgPool; 7])> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
         let password = secrets.database_password("home")?;
@@ -117,6 +120,8 @@ impl Databases {
         let posts = Database { name: "posts", role: "hub_posts", password: &password, max_connections: 10 };
         let password = secrets.database_password("plugins")?;
         let plugins = Database { name: "plugins", role: "hub_plugins", password: &password, max_connections: 5 };
+        let password = secrets.database_password("wiki")?;
+        let wiki = Database { name: "wiki", role: "hub_wiki", password: &password, max_connections: 20 };
 
         // Not the settings for the pools below: this role is only for creating databases and copying them.
         let administrator = PgPoolOptions::new()
@@ -133,6 +138,7 @@ impl Databases {
         homes.ensure(&administrator).await?;
         posts.ensure(&administrator).await?;
         plugins.ensure(&administrator).await?;
+        wiki.ensure(&administrator).await?;
         administrator.close().await;
 
         let restore_points = RestorePoints::new(admin.clone(), &home);
@@ -143,7 +149,7 @@ impl Databases {
         hub_calendar::furnish(home.clone(), Audience::Family).await?;
         hub_screens::furnish(&home).await?;
         hub_day::furnish(home.clone(), Audience::Family).await?;
-        let pools = [files, messages, sources, homes, posts, plugins].map(|database| database.pool(admin));
+        let pools = [files, messages, sources, homes, posts, plugins, wiki].map(|database| database.pool(admin));
         Ok((vault, home, restore_points, pools))
     }
 

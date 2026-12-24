@@ -1,0 +1,32 @@
+[package]
+name = "hub-keeper"
+description = "Keeps the hub running, puts new versions in place, and goes back when one does not work"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "homehub-background"
+path = "src/bin/background.rs"
+
+[dependencies]
+dirs.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[build-dependencies]
+hub-stamp.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

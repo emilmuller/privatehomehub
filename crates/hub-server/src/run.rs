@@ -1,19 +1,33 @@
 use std::io;
 
-use crate::{Config, Hub, control::Control, write_private};
+use tokio::sync::oneshot;
+
+use crate::{Config, Hub, control::Control, programs, trial, write_private};
 
 /// Says why the hub is not there, for an app on the same computer. Nobody reads the log of a program without a window.
-const TROUBLE_FILE: &str = "trouble.txt";
+pub const TROUBLE_FILE: &str = "trouble.txt";
+
+/// Why the hub is not there any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Stopped,
+    /// The new version is there and waits to be put in place.
+    Update,
+}
 
 /// Runs a hub until the system, the user or an update wants it to stop. `started` hears when it is ready. Does nothing
 /// when the same hub is running already, so starting it twice is fine.
-pub async fn run(config: &Config, started: impl FnOnce(&Hub)) -> anyhow::Result<()> {
+pub async fn run(config: &Config, started: impl FnOnce(&Hub)) -> anyhow::Result<End> {
     let data = config.data()?;
     std::fs::create_dir_all(&data)?;
     let Some(control) = Control::open(&data).await? else {
         tracing::info!("This hub is already running");
-        return Ok(());
+        return Ok(End::Stopped);
     };
+    let programs = programs::of_this_hub();
+    if let Some(programs) = &programs {
+        programs::sort_out(programs, config, &data).await?;
+    }
     let trouble = data.join(TROUBLE_FILE);
     let _ = std::fs::remove_file(&trouble);
     let hub = match Hub::start(config).await {
@@ -22,18 +36,47 @@ pub async fn run(config: &Config, started: impl FnOnce(&Hub)) -> anyhow::Result<
             if let Err(error) = write_private(&trouble, &format!("{error:#}")) {
                 tracing::warn!(%error, "an app on this computer will not hear why the hub is not there");
             }
+            if let Some(programs) = programs.filter(|programs| programs.is_on_trial(hub_release::VERSION, &data)) {
+                programs.does_not_work(&format!("{error:#}"))?;
+            }
             return Err(error);
         }
     };
     tracing::info!("The hub is running on {}, identity {}", hub.address, hub.key.short());
     tracing::info!("Other apps can connect at http://{}", hub.apps_address);
     started(&hub);
-    let _waiting = tokio::select! {
-        signal = stop_signal() => { signal?; None }
-        stream = control.asked_to_stop() => Some(stream),
+    let updates = hub.updates.clone();
+    let (end, _waiting) = tokio::select! {
+        signal = stop_signal() => { signal?; (End::Stopped, None) }
+        stream = control.asked_to_stop() => (End::Stopped, Some(stream)),
+        () = keeper_is_gone(), if config.kept => (End::Stopped, None),
+        () = updates.wants_to_leave() => (End::Update, None),
     };
+    if end == End::Update {
+        let troubles = hub.troubles().await.inspect_err(|error| tracing::warn!("Nobody knows what works: {error:#}"));
+        trial::remember(&data, &troubles.unwrap_or_default())?;
+    }
     tracing::info!("Stopping");
-    hub.stop().await
+    hub.stop().await?;
+    if end == End::Update {
+        // If this fails, the keeper finds nothing new and starts this version again.
+        if let Err(error) = tokio::task::spawn_blocking(move || updates.hand_over()).await? {
+            tracing::error!("The update did not begin: {error:#}");
+        }
+    }
+    Ok(end)
+}
+
+/// Whoever keeps the hub running holds the other end of its input for as long as they are there. This waits in a thread of
+/// its own, because one of tokio would not let the hub end before the input does.
+async fn keeper_is_gone() {
+    let (say, said) = oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin(), &mut io::sink());
+        drop(say);
+    });
+    let _ = said.await;
+    tracing::warn!("Nobody keeps the hub running any more");
 }
 
 #[cfg(unix)]

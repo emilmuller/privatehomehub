@@ -76,6 +76,12 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
+/// Whether there is something to see, or nobody has asked for it.
+pub fn has_arrived(cx: &App) -> bool {
+    let desk = cx.global::<Desk>();
+    desk.home.is_some() || desk.quiet.is_some() || desk.is_quiet
+}
+
 /// Brings Home to the front, or opens it. Until somebody is in, it is the door.
 pub fn show_home(cx: &mut App) {
     match cx.global::<Desk>().home {

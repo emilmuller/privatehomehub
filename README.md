@@ -28,9 +28,9 @@ On Linux the app also needs `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayl
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. The owner can switch that off in the app, under Settings, Your home. Its log is in the `logs` folder of its data. Add `-NoAutomaticStart` if you would rather start the hub yourself, with "Start the hub" in the Start menu, `-AppOnly` on a computer that uses the hub of another one, and `-Remove` to take the programs away again. Your data stays where it is either way.
+This installs what you have in this folder for your Windows user, or updates it. The app is then in the Start menu, and the hub runs without a window from the moment you sign in to Windows. The owner can switch that off in the app, under Settings, Your home. Its log is in the `logs` folder of its data. Add `-NoAutomaticStart` if the hub should only start when you ask the app for it, and `-AppOnly` on a computer that uses the hub of another one. To take the programs away again, use the settings of Windows like for any other app, or `-Remove`. Your data stays where it is either way.
 
-On Linux and on a Mac, build with `cargo build --release` and run `homehub-server start-by-itself on` from where you keep the programs.
+There is no version to download yet. Once there is one, everybody else only opens `PrivateHomeHubSetup.exe`, the app sets up the hub, and both keep themselves up to date. How that works is in [docs/architecture.md](docs/architecture.md#updates).
 
 ### Keep it on a small device
 
@@ -43,7 +43,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
 cargo build --release --target aarch64-unknown-linux-gnu --bin homehub-server --bin homehub-background
 ```
 
-Copy both programs from `target/aarch64-unknown-linux-gnu/release` to one folder on the device and run `./homehub-server start-by-itself on` there, as a user that is not root. The hub then runs whenever the device is on. The link that makes a new hub yours is in `setup-link.txt`, in the folder of its data. To move a home that exists already, bring it back there from its backup with `homehub-server bring-back`.
+Copy both programs from `target/aarch64-unknown-linux-gnu/release` to one folder on the device and run `./homehub-server install` there, as a user that is not root. The hub then runs whenever the device is on, and you get the link that makes it yours. To move a home that exists already, bring it back there from its backup with `homehub-server bring-back`.
 
 ## Try things out
 

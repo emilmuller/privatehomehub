@@ -1,0 +1,13 @@
+[package]
+name = "hub-stamp"
+description = "Gives the programs for Windows their icon, name and version while they are built"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+embed-resource.workspace = true
+
+[lints]
+workspace = true

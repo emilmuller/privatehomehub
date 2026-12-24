@@ -59,6 +59,7 @@ use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::ai::{Absence, AiTrouble};
 use hub_safe::Safe;
+use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
 
@@ -99,6 +100,8 @@ pub struct Setup {
     pub plugins: Plugins,
     /// Everything that can be found.
     pub index: Index,
+    /// What everybody knows. The AI writes it, and asks it before every conversation.
+    pub wikis: Wikis,
     /// What all parts of the hub noticed for somebody.
     pub notices: Notices,
 }
@@ -119,6 +122,7 @@ pub struct Shared {
     atlas: Atlas,
     plugins: Plugins,
     index: Index,
+    wikis: Wikis,
     notices: Notices,
     whereabouts: Whereabouts,
     post: Post,
@@ -221,6 +225,7 @@ impl Agents {
             has_mail: setup.has_mail,
             plugins: setup.plugins,
             index: setup.index,
+            wikis: setup.wikis,
             notices: setup.notices,
             whereabouts: Whereabouts::new(),
             post: Post::default(),

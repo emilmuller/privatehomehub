@@ -1,0 +1,62 @@
+<#
+.SYNOPSIS
+Signs a version that GitHub has built, and publishes it if you say so.
+
+.DESCRIPTION
+1. Write what is new into NEWS.md, commit it, and push a tag such as v0.2.0. GitHub builds the programs for all systems
+   into a draft, which nobody else sees.
+2. Run this. It gets the draft, checks that GitHub has built every file from this repository, and signs all of them with
+   your release key. The key never leaves this computer.
+3. Run it again with -Publish. From then on, every hub gets the version by itself.
+
+Needs the command line program of GitHub, https://cli.github.com, signed in as somebody who may write to the repository.
+
+.PARAMETER Version
+Such as 0.2.0.
+
+.PARAMETER Key
+The file with your release key. `cargo run --bin homehub-release -- new-key <file>` has made it.
+
+.PARAMETER Publish
+Makes a signed draft public.
+#>
+param([Parameter(Mandatory)][string]$Version, [string]$Key, [switch]$Publish)
+
+$ErrorActionPreference = 'Stop'
+$repository = 'emilmuller/privatehomehub'
+$tag = "v$Version"
+
+function Invoke-Program([string]$path, [string[]]$arguments) {
+    & $path @arguments
+    if ($LASTEXITCODE -ne 0) { throw "$path $($arguments[0]) failed" }
+}
+
+Push-Location (Split-Path $PSScriptRoot)
+try {
+    if ($Publish) {
+        $files = gh release view $tag --repo $repository --json assets --jq '.assets[].name'
+        if ($files -notcontains 'release.json') { throw "Version $Version is not signed yet." }
+        Invoke-Program 'gh' @('release', 'edit', $tag, '--repo', $repository, '--draft=false', '--latest')
+        Write-Host "Version $Version is out."
+        return
+    }
+    if (-not $Key) { throw 'Say where your release key is, with -Key.' }
+
+    $folder = Join-Path 'target' "release-$Version"
+    if (Test-Path $folder) { Remove-Item $folder -Recurse }
+    New-Item $folder -ItemType Directory | Out-Null
+    Invoke-Program 'gh' @('release', 'download', $tag, '--repo', $repository, '--dir', $folder)
+    # Such as one that was signed before.
+    Remove-Item (Join-Path $folder 'release.json'), (Join-Path $folder 'install.sh') -ErrorAction SilentlyContinue
+    foreach ($file in Get-ChildItem $folder) {
+        Invoke-Program 'gh' @('attestation', 'verify', $file.FullName, '--repo', $repository, '--source-ref',
+            "refs/tags/$tag", '--signer-workflow', "$repository/.github/workflows/release.yml")
+    }
+    Invoke-Program 'cargo' @('run', '--release', '--bin', 'homehub-release', '--', 'sign', $folder, '--version',
+        $Version, '--key', $Key)
+    Copy-Item 'scripts\install.sh' $folder
+    Invoke-Program 'gh' @('release', 'upload', $tag, (Join-Path $folder 'release.json'),
+        (Join-Path $folder 'install.sh'), '--repo', $repository, '--clobber')
+    Write-Host "Version $Version is signed. Nobody sees it before you run this again with -Publish."
+}
+finally { Pop-Location }

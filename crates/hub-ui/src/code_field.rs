@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use gpui_kit::component::input::OtpState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Animation, AnimationExt, App, ElementId, Entity, Focusable, Pixels, SharedString, Window, div, px};
+use gpui_kit::{
+    Animation, AnimationExt, App, ClickEvent, ElementId, Entity, Focusable, MouseDownEvent, Pixels, SharedString,
+    Window, div, px,
+};
 
 use crate::{
     ActiveStyle, Icon, StyledText,
@@ -109,17 +112,24 @@ impl RenderOnce for CodeField {
         let input = gpui_kit::base::OtpInput::new(&self.state).disabled(self.busy).child(boxes);
         let click = {
             let focus = focus.clone();
-            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| focus.focus(window, cx)
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| focus.focus(window, cx)
+        };
+        // Typing goes on after a click beside it. There is nothing else to type where it is.
+        let beside = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+            let focus = focus.clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
         };
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(div().id(("code", id)).aria_label(self.label).on_click(click).child(if self.busy {
-                div().child(input).late("busy", |this, t| this.opacity(1. - 0.55 * t)).into_any_element()
-            } else {
-                input.into_any_element()
-            }))
+            .child(div().id(("code", id)).aria_label(self.label).on_click(click).on_mouse_down_out(beside).child(
+                if self.busy {
+                    div().child(input).late("busy", |this, t| this.opacity(1. - 0.55 * t)).into_any_element()
+                } else {
+                    input.into_any_element()
+                },
+            ))
             // There is always room for them, so that nothing moves away from somebody who tries again.
             .child(div().h(px(20.)).children(words))
     }

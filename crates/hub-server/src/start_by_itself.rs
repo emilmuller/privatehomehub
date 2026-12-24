@@ -1,14 +1,19 @@
 //! Starts the hub without a window whenever its user signs in to the computer. The owner can switch that on and off, in
 //! the app as well as with `homehub-server start-by-itself`.
 
-use anyhow::Context;
-use auto_launch::{AutoLaunch, AutoLaunchBuilder, LinuxLaunchMode, WindowsEnableMode};
+#[cfg_attr(target_os = "linux", path = "start_by_itself/systemd.rs")]
+#[cfg_attr(not(target_os = "linux"), path = "start_by_itself/sign_in.rs")]
+mod entry;
+
+use std::path::{Path, PathBuf};
+
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use hub_live::{Live, To};
 use hub_protocol::StartByItself as Setting;
 use hub_web::{ApiError, Owner};
 
-use crate::{app::App, config::Config};
+use crate::{app::App, config::Config, install::start_alone, programs};
+use entry::Entry;
 
 /// Said when it changes.
 const START_BY_ITSELF: &str = "start-by-itself";
@@ -34,51 +39,43 @@ async fn set(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The program without a window, with the settings of a hub.
 #[derive(Clone)]
-pub struct StartByItself(AutoLaunch);
+pub struct StartByItself {
+    program: PathBuf,
+    arguments: Vec<String>,
+    entry: Entry,
+}
 
 impl StartByItself {
     /// Starts the program without a window that is next to this one, with the same settings. `None` when there is no
     /// such program, or when this is not a hub to keep.
     pub fn of(config: &Config) -> anyhow::Result<Option<Self>> {
-        const HUBS: [&str; 2] = ["homehub-server", "homehub-background"];
-        let this = std::env::current_exe()?;
-        if !this.file_stem().is_some_and(|name| HUBS.iter().any(|hub| name == *hub)) {
-            return Ok(None);
-        }
-        let program = this.with_file_name(format!("{}{}", HUBS[1], std::env::consts::EXE_SUFFIX));
-        let Some(arguments) = config.arguments()?.filter(|_| program.exists()) else { return Ok(None) };
-        let entry = AutoLaunchBuilder::new()
-            .set_app_name("PrivateHomeHub")
-            .set_app_path(program.to_str().context("this program is in a folder with an unusual name")?)
-            .set_args(&arguments)
-            .set_windows_enable_mode(WindowsEnableMode::CurrentUser)
-            .set_linux_launch_mode(LinuxLaunchMode::Systemd)
-            .build()?;
-        Ok(Some(Self(entry)))
+        let Some(programs) = programs::of_this_hub() else { return Ok(None) };
+        Self::in_folder(programs.programs(), config)
+    }
+
+    /// The same for the programs in a folder.
+    pub fn in_folder(programs: &Path, config: &Config) -> anyhow::Result<Option<Self>> {
+        let Some(arguments) = config.arguments()? else { return Ok(None) };
+        let program = programs.join(hub_keeper::file_name(hub_keeper::KEEPER));
+        let entry = Entry::new(&program, &arguments)?;
+        Ok(Some(Self { program, arguments, entry }))
     }
 
     pub fn is_on(&self) -> anyhow::Result<bool> {
-        Ok(self.0.is_enabled()?)
+        self.entry.is_on()
     }
 
     pub fn set(&self, on: bool) -> anyhow::Result<()> {
-        if !on {
-            return Ok(self.0.disable()?);
-        }
-        self.0.enable()?;
-        #[cfg(target_os = "linux")]
-        start_without_anybody();
-        Ok(())
+        self.entry.set(on)
     }
-}
 
-/// Nobody ever signs in to a small device that only runs the hub. This has systemd start what belongs to this user as
-/// soon as the device is on.
-#[cfg(target_os = "linux")]
-fn start_without_anybody() {
-    let done = std::process::Command::new("loginctl").arg("enable-linger").status();
-    if !done.is_ok_and(|status| status.success()) {
-        tracing::warn!("The hub starts when its user signs in, and not before. `loginctl enable-linger` changes that.");
+    /// Starts it now, the way it starts by itself if it does that.
+    pub fn start_now(&self) -> anyhow::Result<()> {
+        if self.is_on().unwrap_or(false) && self.entry.start()? {
+            return Ok(());
+        }
+        start_alone(&self.program, &self.arguments)
     }
 }

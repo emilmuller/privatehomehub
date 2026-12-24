@@ -1,0 +1,244 @@
+//! Whether a line says no more than its sources do, as far as a program can tell.
+//!
+//! What a model writes is often a little different from what it read: a number is off, or a “maybe” is gone. So the words
+//! that a line rests on have to be in the source, letter by letter, and so does every number of the line.
+
+use std::collections::HashSet;
+
+use hub_search::Folded;
+use jiff::civil::Date;
+
+/// What a line rests on.
+pub struct Ground<'a> {
+    /// Everything that the source says.
+    pub says: &'a str,
+    /// The words in it that say what the line says.
+    pub quote: &'a str,
+    /// The day on which it was said or written.
+    pub on: Option<Date>,
+}
+
+const DIGITS: [char; 10] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+
+/// Fewer letters are in nearly every text.
+const SHORTEST_QUOTE: usize = 3;
+
+const MONTHS: [[&str; 2]; 12] = [
+    ["january", "januar"],
+    ["february", "februar"],
+    ["march", "mars"],
+    ["april", "april"],
+    ["may", "mai"],
+    ["june", "juni"],
+    ["july", "juli"],
+    ["august", "august"],
+    ["september", "september"],
+    ["october", "oktober"],
+    ["november", "november"],
+    ["december", "desember"],
+];
+
+/// Words that make a statement weaker, or turn it around.
+const DOUBTS: &[&str] = &[
+    "maybe",
+    "perhaps",
+    "might",
+    "probably",
+    "possibly",
+    "unsure",
+    "guess",
+    "if",
+    "kanskje",
+    "muligens",
+    "antagelig",
+    "antakelig",
+    "sannsynligvis",
+    "tror",
+    "usikker",
+    "hvis",
+    "dersom",
+    "måske",
+    "kanske",
+    "vielleicht",
+    "wahrscheinlich",
+    "falls",
+    "wenn",
+    "peutetre",
+    "probablement",
+    "quiza",
+    "quizas",
+];
+const DENIALS: &[&str] = &[
+    "not",
+    "never",
+    "no",
+    "none",
+    "without",
+    "nobody",
+    "nothing",
+    "cannot",
+    "dont",
+    "doesnt",
+    "didnt",
+    "isnt",
+    "arent",
+    "wasnt",
+    "wont",
+    "cant",
+    "ikke",
+    "aldri",
+    "ingen",
+    "intet",
+    "uten",
+    "ingenting",
+    "ikkje",
+    "inte",
+    "aldrig",
+    "nicht",
+    "nie",
+    "kein",
+    "keine",
+    "ohne",
+    "pas",
+    "jamais",
+    "sans",
+    "nunca",
+    "sin",
+];
+
+/// Says what is wrong with the line, in words for whoever wrote it.
+pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
+    if grounds.is_empty() {
+        return Err("It has no source. Every line needs one".into());
+    }
+    let mut numbers = HashSet::new();
+    let mut has_quote = false;
+    for ground in grounds {
+        let says = Folded::new(ground.says).text;
+        let quote = Folded::new(ground.quote).text;
+        if !quote.is_empty() {
+            if quote.chars().count() < SHORTEST_QUOTE || !has_words(&says, &quote) {
+                return Err(format!(
+                    "The source does not say “{}”. Quote its own words, without leaving any out",
+                    ground.quote.trim()
+                ));
+            }
+            has_quote = true;
+        }
+        numbers.extend(numbers_in(&says));
+        if let Some(on) = ground.on {
+            numbers.extend([i32::from(on.year()), i32::from(on.month()), i32::from(on.day())].map(|n| n.to_string()));
+        }
+    }
+    if !has_quote {
+        return Err("Quote the words of the source that say it".into());
+    }
+    let line = Folded::new(line).text;
+    if let Some(number) = numbers_in(&line).find(|number| !numbers.contains(number)) {
+        return Err(format!(
+            "The number {number} is in none of the sources. Write numbers and days as they were said, such as “next \
+             Friday”, said on 3 March"
+        ));
+    }
+    Ok(())
+}
+
+/// What somebody should look at once more, because the source sounds less sure than the line.
+pub fn doubt(line: &str, grounds: &[Ground]) -> Option<String> {
+    let line = Folded::new(line).text;
+    let has = |text: &str, words: &[&str]| -> Option<String> {
+        text.split(' ').find(|word| words.contains(word)).map(str::to_owned)
+    };
+    grounds.iter().find_map(|ground| {
+        let sentence = Folded::new(sentence_around(ground.says, ground.quote)?).text;
+        // Folding makes two words of “don't”.
+        let sentence = sentence.replace(" t ", "t ");
+        [DOUBTS, DENIALS].iter().find_map(|words| {
+            let word = has(&sentence, words)?;
+            has(&line, words).is_none().then(|| format!("The source says “{word}” there, and the line does not"))
+        })
+    })
+}
+
+/// Whether these words are in the text, without looking at signs and capitals.
+pub fn says(text: &str, words: &str) -> bool {
+    has_words(&Folded::new(text).text, &Folded::new(words).text)
+}
+
+fn sentence_around<'a>(says: &'a str, quote: &str) -> Option<&'a str> {
+    let folded = Folded::new(says);
+    let quote = Folded::new(quote).text;
+    let at = folded.text.find(&quote).filter(|_| !quote.is_empty())?;
+    let (start, end) = (folded.original(at), folded.original(at + quote.len() - 1));
+    let is_end = |letter: char| matches!(letter, '.' | '!' | '?' | '\n' | ';');
+    let start = says[..start].rfind(is_end).map_or(0, |at| at + 1);
+    let end = says[end..].find(is_end).map_or(says.len(), |at| end + at);
+    Some(&says[start..end])
+}
+
+/// Whether these words are in the text, one after the other, and none of them only as a part of another one.
+fn has_words(text: &str, words: &str) -> bool {
+    text.match_indices(words).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + words.len()..]);
+        (before.is_empty() || before.ends_with(' ')) && (after.is_empty() || after.starts_with(' '))
+    })
+}
+
+/// Every number, without the zeros in front, and the months as numbers.
+fn numbers_in(folded: &str) -> impl Iterator<Item = String> {
+    let words: Vec<&str> = folded.split(' ').collect();
+    let has_number = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| word.contains(DIGITS));
+    // “She may come” is not about a month.
+    let is_other = |at: usize| words[at] == "may" && !has_number(at.checked_sub(1)) && !has_number(Some(at + 1));
+    let months: Vec<Option<usize>> = (0..words.len())
+        .map(|at| MONTHS.iter().position(|names| names.contains(&words[at])).filter(|_| !is_other(at)))
+        .collect();
+    words.into_iter().zip(months).flat_map(|(word, month)| {
+        let month = month.map(|month| (month + 1).to_string());
+        let parts = word.split(|letter: char| !letter.is_ascii_digit()).filter(|part| !part.is_empty());
+        let numbers = parts.map(|part| match part.trim_start_matches('0') {
+            "" => "0".to_owned(),
+            number => number.to_owned(),
+        });
+        month.into_iter().chain(numbers).collect::<Vec<_>>()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LETTER: &str = "Dear parents, Oskar maybe has an allergy to nuts. The check is on 3 March at 09:30.\n\
+                          He can't swim yet.";
+
+    fn ground(quote: &str) -> [Ground<'_>; 1] {
+        [Ground { says: LETTER, quote, on: Some(jiff::civil::date(2026, 2, 14)) }]
+    }
+
+    #[test]
+    fn a_line_says_what_its_source_says() {
+        assert!(proven("The check is on 3 March.", &ground("the check is on 3 march")).is_ok());
+        assert!(proven("Kontrollen er 3. mars klokken 9.30.", &ground("on 3 March at 09:30")).is_ok());
+        assert!(proven("Said on 14 February 2026.", &ground("dear parents")).is_ok());
+        assert!(proven("The parents may come.", &ground("dear parents")).is_ok());
+        for (line, quote) in [
+            ("The check is on 4 March.", "The check is on 3 March"),
+            ("The check is on 3 April.", "The check is on 3 March"),
+            ("The check is on 3 May.", "The check is on 3 March"),
+            ("Oskar has an allergy to nuts.", "has an allergy to all nuts"),
+            ("Oskar has an allergy to nuts.", ""),
+            ("He has one.", "all"),
+        ] {
+            assert!(proven(line, &ground(quote)).is_err(), "{line} {quote}");
+        }
+        assert!(proven("Anything", &[]).is_err());
+    }
+
+    #[test]
+    fn a_doubt_is_not_lost() {
+        assert!(doubt("Oskar has an allergy to nuts.", &ground("has an allergy to nuts")).unwrap().contains("maybe"));
+        assert!(doubt("Oskar is perhaps allergic to nuts.", &ground("has an allergy to nuts")).is_none());
+        assert!(doubt("Oskar can swim.", &ground("swim yet")).unwrap().contains("cant"));
+        assert!(doubt("The check is on 3 March.", &ground("The check is on 3 March")).is_none());
+    }
+}

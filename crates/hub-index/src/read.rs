@@ -1,0 +1,60 @@
+//! For parts of the hub that rest on what others keep, such as the wiki, which says where it knows something from.
+
+use std::collections::{HashMap, HashSet};
+
+use hub_search::{Key, Thing};
+use uuid::Uuid;
+
+use crate::{
+    Audience, Index, Reader, Source,
+    source::{is_private, mark},
+};
+
+impl Index {
+    /// The whole of these things as they are now, for whoever may see them. The others are missing.
+    pub async fn things(&self, reader: &Reader, keys: &[Key]) -> anyhow::Result<Vec<(Audience, Thing)>> {
+        let mut things = Vec::new();
+        for (name, ids) in by_source(keys) {
+            let Some(source) = self.source(&name) else { continue };
+            for audience in reader.audiences() {
+                let read = source.read(*audience, &ids).await?;
+                things.extend(read.into_iter().map(|mut thing| {
+                    mark(*audience, &mut thing);
+                    (*audience, thing)
+                }));
+            }
+        }
+        things.retain(|(_, thing)| !reader.only_open || !is_private(thing));
+        Ok(things)
+    }
+
+    /// Which of these are still there for this reader. If nobody can say, they are not.
+    pub async fn are_there(&self, reader: &Reader, keys: &[Key]) -> HashSet<Key> {
+        let sources = by_source(keys).into_iter().filter_map(|(name, ids)| Some((self.source(&name)?, ids)));
+        let asked = sources.flat_map(|(source, ids)| {
+            reader.audiences().iter().map(move |audience| {
+                let (source, ids) = (source.clone(), ids.clone());
+                async move { there(&*source, *audience, &ids).await }
+            })
+        });
+        futures::future::join_all(asked).await.into_iter().flatten().collect()
+    }
+}
+
+async fn there(source: &dyn Source, audience: Audience, ids: &[Uuid]) -> Vec<Key> {
+    match source.still_there(audience, ids).await {
+        Ok(there) => there.into_iter().map(|id| Key::new(source.name(), id)).collect(),
+        Err(error) => {
+            tracing::error!("Nobody knows whether something from {} is still there: {error:#}", source.name());
+            Vec::new()
+        }
+    }
+}
+
+fn by_source(keys: &[Key]) -> HashMap<String, Vec<Uuid>> {
+    let mut by_source: HashMap<String, Vec<Uuid>> = HashMap::new();
+    for key in keys {
+        by_source.entry(key.source.to_string()).or_default().push(key.id);
+    }
+    by_source
+}

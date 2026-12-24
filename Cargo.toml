@@ -67,6 +67,7 @@ hub-local = { path = "crates/hub-local" }
 hub-browser = { path = "crates/hub-browser" }
 hub-vision = { path = "crates/hub-vision" }
 hub-web = { path = "crates/hub-web" }
+hub-wiki = { path = "crates/hub-wiki" }
 hub-written = { path = "crates/hub-written" }
 hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
@@ -96,6 +97,11 @@ hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-papers = { path = "crates/hub-papers" }
 hub-reader = { path = "crates/hub-reader" }
+hub-release = { path = "crates/hub-release" }
+hub-updates = { path = "crates/hub-updates" }
+hub-setup = { path = "crates/hub-setup" }
+hub-stamp = { path = "crates/hub-stamp" }
+hub-keeper = { path = "crates/hub-keeper" }
 hub-plugins = { path = "crates/hub-plugins" }
 hub-chat-ui = { path = "crates/hub-chat-ui" }
 hub-app = { path = "crates/hub-app" }
@@ -201,9 +207,13 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "h
 rfd = "0.18.0"
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "random"] }
 rten-tensor = "0.28.0"
+russh = { version = "0.67.1", default-features = false, features = ["aws-lc-rs", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa"] }
+rustix = { version = "1.1.7", features = ["fs", "process"] }
 rustls-platform-verifier = "0.7.1"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "logging"] }
 say-when = "0.1.3"
+self-replace = "1.5.1"
+semver = { version = "1.0.28", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sonora = "0.3.0"
@@ -245,7 +255,7 @@ windows-registry = "0.101.0"
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
-zstd = "0.14.5"
+zstd = { version = "0.14.5", features = ["zstdmt"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

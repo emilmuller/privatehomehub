@@ -1,0 +1,92 @@
+name: Release
+
+# Builds a version for every system when somebody pushes a tag such as v0.2.0. All of it goes into a draft that only
+# the owner of this repository sees. No hub accepts it before scripts/release.ps1 has signed it, with a key that GitHub
+# never gets.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  # For the proof that this workflow has built a file, and from what.
+  id-token: write
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Private Home Hub ${GITHUB_REF_NAME#v}" --notes "Not signed yet."
+
+  build:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { on: windows-2025, target: x86_64-pc-windows-msvc }
+          # The oldest ones, so that the programs also start on systems that are a few years old.
+          - { on: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { on: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.on }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without a cache, so that nothing but this version gets into it.
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          # A Windows that nobody installed anything on does not have the libraries of the compiler.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          export HOMEHUB_VERSION="${GITHUB_REF_NAME#v}"
+          programs="--bin homehub-server --bin homehub-background"
+          case "$TARGET" in *windows*) programs="$programs --bin homehub" ;; esac
+          cargo build --release --locked $programs
+          # It packs with the highest level, which takes long without this.
+          cargo build --release --locked --bin homehub-release
+
+      - name: Get the libraries of Microsoft that PostgreSQL needs
+        if: runner.os == 'Windows'
+        run: |
+          studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)"
+          libraries="$(ls -d "$(cygpath "$studio")"/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT | sort -V | tail -1)"
+          cp "$libraries"/{msvcp140,vcruntime140,vcruntime140_1}.dll target/release/
+
+      - name: Pack
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          pack="target/release/homehub-release pack --target $TARGET --from target/release --to out"
+          $pack --part hub
+          case "$TARGET" in
+            *windows*)
+              $pack --part app
+              cp target/release/homehub.exe out/PrivateHomeHubSetup.exe
+              ;;
+            *)
+              gzip -9 < target/release/homehub-server > "out/homehub-server-$TARGET.gz"
+              ;;
+          esac
+
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: out/*
+
+      - name: Put it into the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" out/* --clobber

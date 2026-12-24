@@ -1,0 +1,147 @@
+//! What a new version does before anybody uses it.
+//!
+//! It has opened the databases by then and changed them to its own needs. If anything here fails, the old version comes
+//! back, together with the data as it was. So this is the moment to look at everything that could turn out to be broken
+//! later, when people have changed something and there is no way back.
+
+use std::{fs, path::Path};
+
+use anyhow::bail;
+use hub_agent::{Hands, HubRequest};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{databases::Databases, hands::Inside};
+
+/// Something that does not work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Trouble {
+    /// For whom. Nobody means that it is about the whole home.
+    pub user: Option<Uuid>,
+    /// In words. Says nothing about what is in the home.
+    pub what: String,
+}
+
+/// What did not work in the old version either.
+const KNOWN: &str = "updates/troubles.json";
+
+/// Something out of every part of the home, by the crate that knows it. Everybody gets an answer to all of it, also when
+/// there is nothing yet, and none of it costs anything or changes something.
+const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
+    (
+        "hub-agent",
+        &[
+            "/ai/status",
+            "/ai/conversations",
+            "/ai/schedules",
+            "/ai/memories",
+            "/ai/pages",
+            "/ai/permissions",
+            "/ai/notifications",
+        ],
+    ),
+    ("hub-apps", &["/apps"]),
+    ("hub-calendar", &["/calendars", "/calendar/providers", "/calendar/accounts"]),
+    // Asking for the day makes the AI write about it. What it is made of comes from the others.
+    ("hub-day", &[]),
+    (
+        "hub-files",
+        &[
+            "/folders",
+            "/files?space=household",
+            "/files?space=private",
+            "/files/recent",
+            "/files/tree",
+            "/trash",
+            "/photos",
+            "/photos/home?today=2026-12-24",
+            "/photos/order",
+            "/photos/people",
+            "/albums",
+        ],
+    ),
+    ("hub-home", &["/people", "/home/location", "/restore-points"]),
+    ("hub-homes", &["/homes"]),
+    ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
+    ("hub-messages", &["/chats", "/chats/archive", "/chats/contacts", "/chats/calls", "/old-chats"]),
+    ("hub-notice", &["/notices?time_zone=UTC"]),
+    ("hub-papers", &["/papers"]),
+    ("hub-plugins", &["/house", "/plugins"]),
+    ("hub-posts", &["/posts"]),
+    ("hub-screens", &["/screens"]),
+    ("hub-sources", &["/sources"]),
+    ("hub-vault", &["/me", "/devices", "/people/pictures"]),
+    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=mine", "/wiki/questions"]),
+];
+
+/// Looks at everything once with the eyes of everybody who lives here.
+pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<Vec<Trouble>> {
+    let mut troubles = Vec::new();
+    let mut lacks = |user, missing: Vec<String>| {
+        if !missing.is_empty() {
+            troubles.push(Trouble { user, what: format!("The database lacks {}", missing.join(", ")) });
+        }
+    };
+    lacks(None, databases.home.missing_parts().await?);
+    for (user, _) in databases.vault.owners().await? {
+        // Changes this one as well, which otherwise happens when somebody comes in.
+        lacks(Some(user), databases.private_homes.open(user).await?.home.missing_parts().await?);
+    }
+    for (user, _) in databases.vault.owners().await? {
+        for question in FIRST_QUESTIONS.iter().flat_map(|(_, questions)| *questions) {
+            let request = HubRequest { method: "GET", path: (*question).into(), body: None };
+            let what = match inside.ask(user, request).await {
+                // Some things are only for the owner, who is asked as well.
+                Ok((200 | 403, _)) => continue,
+                Ok((status, _)) => format!("{question} answers with {status}"),
+                Err(error) => format!("{question} has no answer: {error:#}"),
+            };
+            troubles.push(Trouble { user: Some(user), what });
+        }
+    }
+    Ok(troubles)
+}
+
+/// Before the old version goes. The AI may change tables as well, so something can be broken that no version is to blame
+/// for. That must not keep a home from ever getting a new one.
+pub fn remember(data: &Path, troubles: &[Trouble]) -> anyhow::Result<()> {
+    Ok(fs::write(data.join(KNOWN), serde_json::to_vec(troubles)?)?)
+}
+
+/// Fails if there is anything that worked in the old version.
+pub fn is_no_worse(data: &Path, troubles: Vec<Trouble>) -> anyhow::Result<()> {
+    let known: Vec<Trouble> =
+        fs::read(data.join(KNOWN)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+    match troubles.into_iter().find(|trouble| !known.contains(trouble)) {
+        Some(Trouble { what, .. }) => bail!(what),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_part_of_the_home_is_asked() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for part in fs::read_dir(crates).unwrap().flatten().filter(|part| part.path().join("migrations").is_dir()) {
+            let name = part.file_name().into_string().unwrap();
+            let is_asked = FIRST_QUESTIONS.iter().any(|(part, _)| *part == name);
+            assert!(is_asked, "{name} has tables of its own. Which question shows that they still work?");
+        }
+    }
+
+    #[test]
+    fn only_what_worked_before_counts() {
+        let data = tempfile::tempdir().unwrap();
+        fs::create_dir(data.path().join("updates")).unwrap();
+        let trouble = |what: &str| Trouble { user: None, what: what.into() };
+        assert!(is_no_worse(data.path(), vec![trouble("/papers answers with 500")]).is_err());
+        remember(data.path(), &[trouble("/papers answers with 500")]).unwrap();
+        is_no_worse(data.path(), vec![trouble("/papers answers with 500")]).unwrap();
+        is_no_worse(data.path(), vec![]).unwrap();
+        let worse = vec![trouble("/papers answers with 500"), trouble("/photos answers with 500")];
+        assert_eq!(is_no_worse(data.path(), worse).unwrap_err().to_string(), "/photos answers with 500");
+    }
+}

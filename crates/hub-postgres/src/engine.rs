@@ -79,6 +79,25 @@ impl Engine {
         Ok(())
     }
 
+    /// Ends whatever PostgreSQL still runs in this folder, also one of another version. Afterwards its files can be moved.
+    /// Nothing is lost, but the next start takes longer.
+    pub async fn halt(folder: &Path, programs: Option<&Path>) -> anyhow::Result<()> {
+        let Ok(entries) = fs::read_dir(folder) else { return Ok(()) };
+        for data in entries.flatten().map(|entry| entry.path()).filter(|path| path.join("postmaster.pid").exists()) {
+            let version = fs::read_to_string(data.join("PG_VERSION"))?;
+            let home = match programs {
+                Some(programs) => programs.to_owned(),
+                None => install::installed(&folder.join("programs"), version.trim())
+                    .with_context(|| format!("PostgreSQL {} is not here any more", version.trim()))?,
+            };
+            let engine = Self { home, data, admin: PgConnectOptions::new_without_pgpass(), stops: false };
+            if engine.pg_ctl(&["status"]).await.is_ok() {
+                engine.pg_ctl(&["stop", "--mode=immediate", "--wait", "--timeout=60"]).await?;
+            }
+        }
+        Ok(())
+    }
+
     async fn initialize(&self, password: &str) -> anyhow::Result<()> {
         tracing::info!("Creating the database");
         // Left over from an attempt that was interrupted. There is no PG_VERSION, so it never held any data.
@@ -186,6 +205,14 @@ impl Engine {
         }
         #[cfg(windows)]
         {
+            // The libraries that it needs come with the hub, for a Windows without them.
+            if let Ok(this) = std::env::current_exe() {
+                let others = std::env::var_os("PATH").unwrap_or_default();
+                let folders = std::env::split_paths(&others).chain(this.parent().map(Into::into));
+                if let Ok(path) = std::env::join_paths(folders) {
+                    command.env("PATH", path);
+                }
+            }
             // Without a console of its own, PostgreSQL would be hit by Ctrl+C at the same moment as the hub.
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);

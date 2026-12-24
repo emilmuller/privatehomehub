@@ -115,9 +115,20 @@ flowchart LR
     agent --> index
     index --> search
     index --> web
+    server --> wiki[hub-wiki]
+    agent --> wiki
+    wiki --> index
     posts --> index
     reader --> vision
     files --> web
+    server --> updates[hub-updates]
+    updates --> keeper[hub-keeper]
+    updates --> release[hub-release]
+    updates --> web
+    desktop --> setup[hub-setup]
+    setup --> keeper
+    setup --> release
+    client --> release
     server --> agent[hub-agent]
     server --> apps[hub-apps]
     apps --> web
@@ -194,10 +205,17 @@ flowchart LR
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
+| `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, and commands |
 | `hub-browser` | A browser without a window, for the AI: reads pages as text with numbers, clicks and types |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
+| `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
+| `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
+| `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
+| `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
+| `hub-publish` | `homehub-release`, which packs and signs a version |
+| `hub-stamp` | Puts the icon and the version into the programs for Windows |
 | `hub-server` | Puts the server together |
 | `hub-client` | Everything an app needs to talk to a hub, without a user interface |
 | `hub-sync` | The files of the hub as a folder of the system: files come when they are opened, and changes go both ways |
@@ -227,7 +245,7 @@ flowchart LR
 
 ### Adding a feature
 
-Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities.
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
 
 ### Making something findable
 
@@ -287,6 +305,8 @@ One PostgreSQL holds several databases that cannot reach each other. Each has it
 
 **`posts`** has the posts and what people say about them. Only the server uses it, so that nobody can put words into the mouth of somebody else, and it is not rolled back.
 
+**`wiki`** has the pages of the family, and each account and each chat with the AI has one of its own. Only the server uses them, so the AI cannot get around the rules for writing pages. They are not rolled back, because every version of a page is there anyway, and what somebody took back must not return.
+
 **`home`** is the family's shared data. It belongs to the role `hub_ai`, which may change anything in it, including the tables. Every thing is a row in `entities`, whatever its kind, and `links` connects any two of them. Kinds with details of their own have a table whose `id` refers to `entities`. Each feature names the columns it relies on with `Home::needs` and brings its tables with `Home::update`, which keeps a list of migrations per feature.
 
 Rules:
@@ -319,6 +339,22 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
+
+## The wiki
+
+`hub-wiki` keeps what the family and each person know, after Andrej Karpathy's idea of an [LLM wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f): the AI reads what comes in and keeps pages up to date, so that nobody has to work out the same thing twice. It does not cover everything. The search does that. The pages are about what people come back to, and they are a map: for anything that matters, the AI looks at the source.
+
+**Everything rests on something.** A source is a *memo* (what was kept from a talk, with the very words), a thing that another part of the hub keeps, named by its id and never by its path or name, a page on the web with a copy of what it said, or a person who wrote it down themselves. Pages, conversations with the AI and its memories are no sources, or it would prove itself right. When the keeper writes a line, it quotes the words of the source, and `check.rs` refuses a quote that is not there and a number or day that no source has.
+
+**A page is a list of lines.** A line never changes. It ends, and another one begins, each with the version of the page in which that happened. So every version can be shown, and nothing is ever written over. The keeper changes single lines, only its own, and cannot touch what a person wrote. If a source says otherwise, it adds a line *against* it, and a person says which one is right.
+
+**Many at once** (`edit.rs`, `person.rs`). Whoever changes a page holds its row in the database, and the others wait for a few milliseconds. An app sends the text together with the numbers of the lines that the person had in front of them. What they did is worked out from that and done to the page as it is by then. If two people changed the same line, both lines are there afterwards and one is against the other. Nothing is ever refused because somebody else was faster. The test `a_storm_of_changes` lets 24 people and six keepers change one page while others take back what it rests on.
+
+**Who may see what.** The family has one wiki, and each account and each chat with the AI has its own database. A line is only shown to whoever may see all of its sources, now and in earlier versions, and the search finds only those lines. Lines from private conversations have a mark. Where the AI works on something that others will see, they are not there, and nothing private can be written on an open line.
+
+**Taking back.** When a memo is taken back, because somebody presses the button, deletes the message or leaves the chat, every line that rests on it is deleted from all versions, and the other sources of those lines are looked at again. A thing that is gone from the hub hides its lines at once, and after 30 days they are deleted.
+
+**In mind.** At the beginning of a conversation, the AI knows the pages that are always in mind, the memos that no page has yet, and the names of all others (`mind.rs`). What strangers wrote, such as a letter, never gets in there by itself.
 
 ## Everything is live
 
@@ -372,13 +408,46 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 
 ## Keeping the hub running
 
-`homehub-background` is the hub without a window. `homehub-server start-by-itself on` starts it when the user signs in to the computer, with the settings it is given at that moment, and the owner has a switch for that in the app, and `homehub-server stop` asks the running one to stop properly, over a pipe that only the same user can open. `scripts/install.ps1` uses both to put a new version in place.
+`homehub-background` is a small program without a window, the keeper. It starts `homehub-server` next to it with the settings it got itself, starts it again when it ends by itself, and takes care of updates. The hub notices when its keeper is gone, and stops then. `homehub-server start-by-itself on` makes the system start the keeper: on Windows and on a Mac when the user signs in, on Linux as a service of systemd that belongs to the user and also runs when nobody is signed in. The owner has a switch for that in the app. `homehub-server stop` asks both to stop properly, over a pipe that only the same user can open.
 
 `homehub-test-home` listens on ports of its own (7444, and 7481 for other apps), so it can run next to a real hub. An app started with `HOMEHUB_SIGN_IN` goes there and keeps its files in a folder of its own.
 
 A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
 
+The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
+
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
+
+## Installing
+
+Everything that is installed belongs to the user who installs it, so nothing asks for an administrator, and the programs can replace themselves later. They are in `%LOCALAPPDATA%\Programs\PrivateHomeHub` on Windows and in `~/.local/lib/private-home-hub` on Linux. The data is elsewhere, and nothing that installs, updates or removes programs touches it.
+
+- **The app.** `PrivateHomeHubSetup.exe` is the app itself under another name. When somebody opens it, it puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
+- **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
+- **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.
+
+## Updates
+
+A new version must never cost a family anything: not their data, not their evening, and not a call to whoever set it up. So the hub gets new versions by itself, and goes back by itself when one does not work.
+
+**What a version is.** A folder with one package for each part and system, and `release.json`. That file says what is new and holds the fingerprint of every package. It is signed twice, with Ed25519 and with ML-DSA-65, so a quantum computer cannot forge it. Both keys come from one secret of 32 bytes, which only the person who publishes has, in a file. Programs know the fingerprint of the public keys (`TRUSTED` in `hub-release`) and take nothing that is not signed with them, wherever it comes from: GitHub, a website (`--updates-from`) or a memory stick. There can be two fingerprints for a while, so that one key can follow another.
+
+**The hub.** It looks for a new version once a day, checks and unpacks it, and installs it between three and five at night, unless somebody is in a call. The owner can do it at once, or switch the nights off, under Settings, Updates.
+
+1. The old version writes down what does not work already, stops, and copies its data aside. Photos, files and models are not part of the copy, because no version changes them, so this takes seconds.
+2. The keeper moves the old programs aside and starts the new ones.
+3. The new version changes the databases to its needs and then asks itself for something out of every part of the home, with the eyes of everybody who lives there (`trial.rs` in `hub-server`). Until all of that works, it lets nobody in. So nobody can have written anything yet.
+4. If it ends, takes too long, or the computer goes off before that, the old programs and the old data come back, and the owner reads why under Updates. That version is not tried again by itself.
+
+Once a version has let people in, nothing brings old data back by itself, because that would take away what they did since. If a version ends again and again later on and has left the databases as they were, the old programs come back alone.
+
+The keeper is the one that watches, so it is never the one that is new. It is replaced after the new hub works, by starting the new keeper in its own place.
+
+**The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
+
+**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
+
+To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the fingerprint of your key) and, if they come from somewhere else, `HOMEHUB_RELEASES` for the build.
 
 ## Files
 

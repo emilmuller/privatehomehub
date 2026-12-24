@@ -1,0 +1,445 @@
+//! Pages the way somebody may see them.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use hub_index::{Key, Thing};
+use hub_protocol::wiki::{WikiCard, WikiCite, WikiEdit, WikiLine, WikiPage, WikiSource};
+use jiff::{Timestamp, tz::TimeZone};
+use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
+use serde::{Deserialize, Serialize};
+use sqlx::{FromRow, PgConnection, PgExecutor, types::Json};
+use uuid::Uuid;
+
+use crate::{
+    Result, Wiki, WikiError,
+    check::says,
+    text::{self, Written, heading, links},
+};
+
+/// What was private when it was written is only there for somebody who may know private things.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sight {
+    Open,
+    All,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct PageRow {
+    pub id: Uuid,
+    pub folder: String,
+    pub name: String,
+    pub known_as: String,
+    pub former: Vec<String>,
+    pub always: bool,
+    pub version: i32,
+}
+
+pub(crate) fn known_as(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+impl PageRow {
+    /// Whether a link to this name leads here.
+    fn is_called(&self, name: &str) -> bool {
+        let name = known_as(name);
+        self.known_as == name || self.former.contains(&name)
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct Line {
+    pub id: Uuid,
+    pub page: Uuid,
+    pub number: i32,
+    pub place: String,
+    pub about: bool,
+    pub text: String,
+    pub gap: bool,
+    pub by_person: Option<Uuid>,
+    pub by_name: String,
+    pub private: bool,
+    pub made_in: i32,
+    pub made_at: SqlTimestamp,
+    pub against: Option<Uuid>,
+    pub check_on: Option<SqlDate>,
+    /// Read together with the line. If they were read a moment later and somebody took a source back in between, the line
+    /// would look like one that rests on nothing.
+    pub cites: Json<Vec<Cited>>,
+}
+
+/// What a line rests on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Cited {
+    pub source: Uuid,
+    /// The words that say so.
+    pub quote: String,
+    /// What the source was like then.
+    pub version: Option<i64>,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub(crate) struct Source {
+    pub id: Uuid,
+    pub kind: String,
+    pub part: Option<String>,
+    pub thing: Option<Uuid>,
+    pub address: Option<String>,
+    pub title: String,
+    pub text: String,
+    pub quote: String,
+    pub said_by: Option<Uuid>,
+    pub said_by_name: String,
+    pub said_at: Option<SqlTimestamp>,
+    pub talk: Option<Uuid>,
+    pub message: Option<Uuid>,
+    pub is_chat: bool,
+    pub private: bool,
+    pub outside: bool,
+    pub added_at: SqlTimestamp,
+}
+
+pub(crate) const PAGE: &str = "id, folder, name, known_as, former, always, version";
+pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
+                               made_at, against, check_on,
+                               (select coalesce(jsonb_agg(jsonb_build_object(
+                                           'source', source, 'quote', quote, 'version', version) order by nth), '[]')
+                                from line_sources where line = lines.id) as cites";
+pub(crate) const SOURCE: &str = "id, kind, part, thing, address, title, text, quote, said_by, said_by_name, \
+                                 said_at, talk, message, is_chat, private, outside, added_at";
+
+impl Source {
+    /// What the search calls it, for what another part of the hub keeps.
+    pub fn key(&self) -> Option<Key> {
+        Some(Key::new(self.part.clone()?, self.thing?))
+    }
+
+    /// Everything that it says, for what the wiki keeps itself.
+    pub fn says(&self) -> String {
+        [self.title.as_str(), &self.text, &self.quote].join("\n")
+    }
+
+    /// In a few words, for a footnote and for the AI.
+    pub fn in_words(&self, zone: &TimeZone) -> String {
+        let mut words = Vec::new();
+        match self.kind.as_str() {
+            "memo" => words.push(format!("“{}”", short(if self.quote.is_empty() { &self.text } else { &self.quote }))),
+            "hand" => words.push("written here".into()),
+            kind => words.push(format!("{} ({kind})", short(&self.title))),
+        }
+        if !self.said_by_name.is_empty() {
+            words.push(self.said_by_name.clone());
+        }
+        if let Some(at) = self.said_at {
+            words.push(zone.to_datetime(at.to_jiff()).strftime("%-d %B %Y").to_string());
+        }
+        words.extend(self.address.clone());
+        words.join(", ")
+    }
+
+    fn shown(&self) -> WikiSource {
+        WikiSource {
+            id: self.id,
+            kind: self.kind.clone(),
+            title: self.title.clone(),
+            part: self.part.clone(),
+            thing: self.thing,
+            address: self.address.clone(),
+            text: if self.quote.is_empty() { self.text.clone() } else { self.quote.clone() },
+            by: (!self.said_by_name.is_empty()).then(|| self.said_by_name.clone()),
+            at: self.said_at.map(SqlTimestamp::to_jiff),
+            talk: self.talk,
+            message: self.message,
+            is_chat: self.is_chat,
+            outside: self.outside,
+        }
+    }
+}
+
+fn short(text: &str) -> String {
+    const LONGEST: usize = 120;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.char_indices().nth(LONGEST) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text,
+    }
+}
+
+/// Lines with their sources, after leaving out what this reader may not see.
+pub(crate) struct Seen {
+    pub lines: Vec<Line>,
+    pub sources: HashMap<Uuid, Source>,
+    /// Lines with a source that does not say that any more.
+    pub changed: HashSet<(Uuid, Uuid)>,
+}
+
+pub(crate) async fn sources_by_id(ids: &[Uuid], on: impl PgExecutor<'_>) -> sqlx::Result<HashMap<Uuid, Source>> {
+    let query = format!("select {SOURCE} from sources where id = any($1)");
+    let rows: Vec<Source> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(ids).fetch_all(on).await?;
+    Ok(rows.into_iter().map(|source| (source.id, source)).collect())
+}
+
+/// A source can change without taking back what it was named for.
+fn is_different(cite: &Cited, now: &Thing) -> bool {
+    cite.version.is_some_and(|known| known != now.version.cast_signed())
+        && (cite.quote.is_empty() || !says(&text_of(now), &cite.quote))
+}
+
+/// Everything that can be read of a thing.
+pub(crate) fn text_of(thing: &Thing) -> String {
+    let parts = thing.parts.iter().map(|part| part.text.as_str());
+    [thing.title.as_str(), &thing.within].into_iter().chain(parts).collect::<Vec<_>>().join("\n")
+}
+
+/// A heading without a line below it is not shown.
+pub(crate) fn without_empty_headings(lines: Vec<Line>) -> Vec<Line> {
+    let levels: Vec<Option<usize>> = lines.iter().map(|line| heading(&line.text)).collect();
+    let holds = |at: usize, level: usize| {
+        let below = levels[at + 1..].iter().take_while(|other| other.is_none_or(|other| other > level));
+        below.into_iter().any(Option::is_none)
+    };
+    let keep: Vec<bool> =
+        levels.iter().enumerate().map(|(at, level)| level.is_none_or(|level| holds(at, level))).collect();
+    lines.into_iter().zip(keep).filter_map(|(line, keep)| keep.then_some(line)).collect()
+}
+
+impl Wiki {
+    /// Leaves out what may not be seen. `lines` are of one page or of many, in the order of the pages.
+    pub(crate) async fn seen(&self, lines: Vec<Line>, sight: Sight, look_closely: bool) -> Result<Seen> {
+        self.seen_by(&mut *self.pool.acquire().await?, lines, sight, look_closely).await
+    }
+
+    /// The same for whoever is changing a page. If they waited for another connection as well, and others with a connection
+    /// for the page, nobody would get on.
+    pub(crate) async fn seen_by(
+        &self,
+        on: &mut PgConnection,
+        mut lines: Vec<Line>,
+        sight: Sight,
+        look_closely: bool,
+    ) -> Result<Seen> {
+        lines.retain(|line| sight == Sight::All || !line.private);
+        let named: HashSet<Uuid> = lines.iter().flat_map(|line| line.cites.iter()).map(|cite| cite.source).collect();
+        let sources = sources_by_id(&named.into_iter().collect::<Vec<_>>(), &mut *on).await?;
+
+        let keys: Vec<Key> = sources.values().filter_map(Source::key).collect();
+        let mut changed = HashSet::new();
+        let there: HashSet<Key> = if look_closely {
+            let things = self.index().things(&self.reader, &keys).await.map_err(WikiError::Source)?;
+            let now: HashMap<Key, Thing> = things.into_iter().map(|(_, thing)| (thing.key.clone(), thing)).collect();
+            for (line, cite) in lines.iter().flat_map(|line| line.cites.iter().map(|cite| (line.id, cite))) {
+                let thing = sources.get(&cite.source).and_then(Source::key).and_then(|key| now.get(&key));
+                if thing.is_some_and(|thing| is_different(cite, thing)) {
+                    changed.insert((line, cite.source));
+                }
+            }
+            now.into_keys().collect()
+        } else {
+            self.index().are_there(&self.reader, &keys).await
+        };
+        let is_there = |source: &Uuid| {
+            sources.get(source).is_some_and(|source| {
+                source.key().is_none_or(|key| there.contains(&key)) && (sight == Sight::All || !source.private)
+            })
+        };
+        lines.retain(|line| line.cites.iter().all(|cite| is_there(&cite.source)));
+        let mut pages: Vec<Vec<Line>> = Vec::new();
+        for line in lines {
+            match pages.last_mut().filter(|page| page[0].page == line.page) {
+                Some(page) => page.push(line),
+                None => pages.push(vec![line]),
+            }
+        }
+        let lines = pages.into_iter().flat_map(without_empty_headings).collect();
+        Ok(Seen { lines, sources, changed })
+    }
+
+    /// The lines of a page now, or as they were in an earlier version.
+    pub(crate) async fn lines_of(&self, page: Uuid, version: Option<i32>) -> Result<Vec<Line>> {
+        let query = format!(
+            "select {LINE} from lines where page = $1
+                 and case when $2::int is null then gone_in is null
+                          else made_in <= $2 and (gone_in is null or gone_in > $2) end
+             order by about desc, place, number"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).bind(version).fetch_all(&self.pool).await?)
+    }
+
+    pub(crate) async fn page_row(&self, page: Uuid) -> Result<PageRow> {
+        let query = format!("select {PAGE} from pages where id = $1 and gone_at is null");
+        let row = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page).fetch_optional(&self.pool).await?;
+        row.ok_or(WikiError::NotFound)
+    }
+
+    /// The page with this name, whatever letters are large.
+    pub async fn page_called(&self, name: &str, sight: Sight) -> Result<WikiPage> {
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "select id from pages where gone_at is null and (known_as = $1 or $1 = any(former))
+             order by known_as <> $1 limit 1",
+        )
+        .bind(known_as(name))
+        .fetch_optional(&self.pool)
+        .await?;
+        self.page(id.ok_or(WikiError::NotFound)?, None, sight).await
+    }
+
+    /// A page as it is, or as it was in an earlier version. Whoever may not see any of it does not learn that it is there.
+    pub async fn page(&self, id: Uuid, version: Option<u32>, sight: Sight) -> Result<WikiPage> {
+        let row = self.page_row(id).await?;
+        let lines = self.lines_of(id, version.map(|version| version as i32)).await?;
+        let seen = self.seen(lines, sight, true).await?;
+        if seen.lines.is_empty() {
+            return Err(WikiError::NotFound);
+        }
+        let cards = self.cards(sight).await?;
+        let mut card = cards.iter().find(|card| card.id == id).cloned().unwrap_or_else(|| self.empty_card(&row));
+        let (about, lines): (Vec<&Line>, Vec<&Line>) = seen.lines.iter().partition(|line| line.about);
+        card.about = about.first().map(|line| line.text.clone()).unwrap_or_default();
+
+        let mut order: Vec<Uuid> = Vec::new();
+        for cite in lines.iter().flat_map(|line| line.cites.iter()) {
+            if !order.contains(&cite.source) {
+                order.push(cite.source);
+            }
+        }
+        let place = |source: Uuid| order.iter().position(|known| *known == source).map_or(0, |at| at as u32 + 1);
+        let numbers: BTreeMap<Uuid, u32> = lines.iter().map(|line| (line.id, line.number as u32)).collect();
+        let shown: Vec<WikiLine> = lines
+            .iter()
+            .map(|line| WikiLine {
+                number: line.number as u32,
+                text: line.text.clone(),
+                gap: line.gap,
+                by: line.by_person.map(|_| line.by_name.clone()),
+                at: line.made_at.to_jiff(),
+                sources: line
+                    .cites
+                    .iter()
+                    .map(|cite| WikiCite {
+                        source: place(cite.source),
+                        quote: cite.quote.clone(),
+                        changed: seen.changed.contains(&(line.id, cite.source)),
+                    })
+                    .collect(),
+                private: line.private,
+                against: line.against.and_then(|against| numbers.get(&against).copied()),
+                check_on: line.check_on.map(SqlDate::to_jiff),
+            })
+            .collect();
+        let zone = TimeZone::UTC;
+        let named: Vec<&Source> = order.iter().filter_map(|id| seen.sources.get(id)).collect();
+        let written: Vec<Written> = shown.iter().map(written).collect();
+        let linked_from = self.linking_to(&row, &cards, sight).await?;
+        Ok(WikiPage {
+            version: version.unwrap_or(row.version as u32),
+            text: text::write(&written, &named.iter().map(|source| source.in_words(&zone)).collect::<Vec<_>>()),
+            sources: named.iter().map(|source| source.shown()).collect(),
+            lines: shown,
+            linked_from,
+            card,
+        })
+    }
+
+    fn empty_card(&self, row: &PageRow) -> WikiCard {
+        WikiCard {
+            of: self.of(),
+            id: row.id,
+            folder: row.folder.clone(),
+            name: row.name.clone(),
+            about: String::new(),
+            changed_at: Timestamp::now(),
+            changed_by: None,
+            always: row.always,
+            lines: 0,
+            open: 0,
+        }
+    }
+
+    async fn linking_to(&self, page: &PageRow, cards: &[WikiCard], sight: Sight) -> Result<Vec<WikiCard>> {
+        let query = format!(
+            "select {LINE} from lines where gone_in is null and page <> $1 and strpos(text, '[[') > 0
+             order by page, about desc, place, number"
+        );
+        let lines: Vec<Line> = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(page.id).fetch_all(&self.pool).await?;
+        let lines = lines.into_iter().filter(|line| links(&line.text).iter().any(|link| page.is_called(link)));
+        let seen = self.seen(lines.collect(), sight, false).await?;
+        let from: HashSet<Uuid> = seen.lines.iter().map(|line| line.page).collect();
+        Ok(cards.iter().filter(|card| from.contains(&card.id)).cloned().collect())
+    }
+
+    /// Every page of which this reader may see something, by folder and name.
+    pub async fn cards(&self, sight: Sight) -> Result<Vec<WikiCard>> {
+        let mut pages = self.rows().await?;
+        pages.sort_by_cached_key(|page| (page.folder.to_lowercase(), page.known_as.clone()));
+        let seen = self.seen(self.all_lines().await?, sight, false).await?;
+        let mut lines: HashMap<Uuid, Vec<&Line>> = HashMap::new();
+        for line in &seen.lines {
+            lines.entry(line.page).or_default().push(line);
+        }
+        let there: HashSet<Uuid> = seen.lines.iter().map(|line| line.id).collect();
+        Ok(pages
+            .iter()
+            .filter_map(|row| {
+                let lines = lines.get(&row.id)?;
+                let last = lines.iter().max_by_key(|line| (line.made_in, line.number))?;
+                let is_open = |line: &&&Line| line.against.is_some_and(|against| there.contains(&against));
+                Some(WikiCard {
+                    about: lines.iter().find(|line| line.about).map(|line| line.text.clone()).unwrap_or_default(),
+                    changed_at: last.made_at.to_jiff(),
+                    changed_by: last.by_person.map(|_| last.by_name.clone()),
+                    lines: lines.iter().filter(|line| !line.about).count() as u32,
+                    open: lines.iter().filter(is_open).count() as u32,
+                    ..self.empty_card(row)
+                })
+            })
+            .collect())
+    }
+
+    pub(crate) async fn rows(&self) -> Result<Vec<PageRow>> {
+        let query = format!("select {PAGE} from pages where gone_at is null");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?)
+    }
+
+    /// The lines of all pages as they are now.
+    pub(crate) async fn all_lines(&self) -> Result<Vec<Line>> {
+        let query = format!("select {LINE} from lines where gone_in is null order by page, about desc, place, number");
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).fetch_all(&self.pool).await?)
+    }
+
+    pub(crate) async fn lines_on(&self, pages: &[Uuid]) -> Result<Vec<Line>> {
+        let query = format!(
+            "select {LINE} from lines where gone_in is null and page = any($1)
+             order by page, about desc, place, number"
+        );
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(pages).fetch_all(&self.pool).await?)
+    }
+
+    /// What was done to a page, or to all of them, the last first.
+    pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
+        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp);
+        let rows: Vec<Row> = sqlx::query_as(
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at
+             from edits e join pages p on p.id = e.page
+             where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
+             order by e.at desc, e.version desc limit $2",
+        )
+        .bind(page)
+        .bind(i64::from(most))
+        .bind(sight == Sight::All)
+        .fetch_all(&self.pool)
+        .await?;
+        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at)| WikiEdit {
+            of: self.of(),
+            page,
+            name,
+            version: version as u32,
+            by: by.map(|_| by_name),
+            why,
+            at: at.to_jiff(),
+        });
+        Ok(edits.collect())
+    }
+}
+
+pub(crate) fn written(line: &WikiLine) -> Written {
+    Written { text: line.text.clone(), gap: line.gap, notes: line.sources.iter().map(|cite| cite.source).collect() }
+}
