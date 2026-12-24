@@ -1212,7 +1212,7 @@ impl Viewer {
             .hover(|this| this.bg(faint(0.14)))
             .on_click(cx.listener(|this, _, _, cx| this.love(cx)))
             .child(if loved {
-                Icon::Loved.size(px(16.)).text_color(hsla(0.98, 0.9, 0.68, 1.))
+                Icon::Loved.size(px(16.)).painted()
             } else {
                 Icon::Heart.size(px(16.)).plain().text_color(white())
             })

@@ -663,7 +663,7 @@ impl MailPage {
                 Some(share_ring(share, px(14.), c.accent).into_any_element())
             }
             MailboxState::SignIn { .. } | MailboxState::Trouble { .. } => {
-                Some(Icon::Warning.size(px(14.)).into_any_element())
+                Some(Icon::Warning.size(px(14.)).text_color(c.waiting_text).into_any_element())
             }
         };
         let front = div().flex_none().child(service_tile(&mailbox.service, px(16.), cx));
