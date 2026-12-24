@@ -1,3 +1,4 @@
+mod appearance;
 mod devices;
 mod files;
 mod notifications;
@@ -6,6 +7,7 @@ mod restore_points;
 mod updates;
 mod your_home;
 
+pub use appearance::APPEARANCE;
 pub use devices::DEVICES;
 pub use files::FILES_HERE;
 pub use notifications::NOTIFICATIONS;

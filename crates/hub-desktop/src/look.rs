@@ -6,7 +6,7 @@ use gpui_kit::{App, BorrowAppContext, Global};
 use hub_app::HomeThemes;
 use hub_themes::{Scene, Themes};
 use hub_ui::{Appearance, Place, home_place, set_place};
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use serde::{Deserialize, Serialize};
 
 use hub_app::folder;
@@ -42,7 +42,7 @@ pub fn first_scene() -> Scene {
     let Look { sky, themes, .. } = load();
     let latitude = sky.unwrap_or_else(Place::of_this_computer).latitude;
     let themes = themes.unwrap_or_else(Themes::first);
-    themes.on(Zoned::now().date(), latitude).map(|theme| theme.scene.clone()).unwrap_or_default()
+    themes.on(ZonedDateTime::now().date(), latitude).map(|theme| theme.scene.clone()).unwrap_or_default()
 }
 
 pub fn set_appearance(appearance: Appearance, cx: &mut App) {

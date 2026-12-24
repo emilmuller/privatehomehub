@@ -26,6 +26,7 @@ pub static SECTIONS: &[Section] = &[
     hub_homes_ui::OTHER_HOMES,
     pages::PEOPLE,
     // In the window with the settings.
+    pages::APPEARANCE,
     pages::YOUR_HOME,
     pages::DEVICES,
     pages::FILES_HERE,

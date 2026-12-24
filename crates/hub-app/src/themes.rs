@@ -3,7 +3,7 @@ use std::{sync::Arc, time::Duration};
 use gpui_kit::{App, Global};
 use hub_themes::{Choice, Themes};
 use hub_ui::{Place, first_theme, home_place, wear};
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 
 use crate::{Account, failure, online};
 
@@ -73,6 +73,6 @@ impl HomeThemes {
 /// Gives the app the theme that it has today. It depends on where the home is, too.
 pub(crate) fn dress(cx: &mut App) {
     let home = home_place(cx).unwrap_or_else(Place::of_this_computer);
-    let theme = HomeThemes::get(cx).on(Zoned::now().date(), home.latitude).cloned();
+    let theme = HomeThemes::get(cx).on(ZonedDateTime::now().date(), home.latitude).cloned();
     wear(theme.map_or_else(first_theme, Arc::new), cx);
 }

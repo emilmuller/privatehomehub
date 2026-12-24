@@ -9,7 +9,7 @@ use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
     Tone, home_place, page, page_width, row, smooth, switch, worn,
 };
-use jiff::{Zoned, civil::Date};
+use jiff::{ZonedDateTime, civil::Date};
 
 use crate::look;
 
@@ -252,7 +252,7 @@ impl AppearancePage {
         let Themes { all, choice, .. } = HomeThemes::get(cx).clone();
         let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
         let latitude = home_place(cx).unwrap_or_else(Place::of_this_computer).latitude;
-        let words = if Season::at(Zoned::now().date(), latitude).is_some() {
+        let words = if Season::at(ZonedDateTime::now().date(), latitude).is_some() {
             "Winter, Spring, Summer and Autumn, based on your home's location."
         } else {
             "There are no four seasons at your home's location, so your theme stays the same."
