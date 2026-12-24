@@ -87,7 +87,10 @@ pub enum Task {
 pub enum Outcome {
     Done(Value),
     /// Somebody has to enter something.
-    Asks { setting: String, why: String },
+    Asks {
+        setting: String,
+        why: String,
+    },
     /// The other side does not want to or cannot, in words for people.
     Refused(String),
     /// A mistake in the program, in words for whoever wrote it.
@@ -126,7 +129,13 @@ pub async fn read(code: String, only_public: bool) -> Result<Manifest, String> {
 }
 
 /// Runs a task to its end. It ends early when `stop` says so or the time is over.
-pub async fn run(code: Arc<str>, world: World, task: Task, stop: CancellationToken, limit: Option<Duration>) -> Outcome {
+pub async fn run(
+    code: Arc<str>,
+    world: World,
+    task: Task,
+    stop: CancellationToken,
+    limit: Option<Duration>,
+) -> Outcome {
     let (done, outcome) = oneshot::channel();
     let ends = limit.map(|limit| tokio::time::Instant::now() + limit);
     // Whoever waited for this may be gone, and then it should be over as well.
@@ -399,7 +408,9 @@ impl Host {
             return Err(No::Outside("The connection is closed".into()));
         };
         let answer = match what {
-            "send" => self.wait_for(async { line.send(said, secrets).await.map_err(No::Outside) }).map(|()| Value::Null),
+            "send" => {
+                self.wait_for(async { line.send(said, secrets).await.map_err(No::Outside) }).map(|()| Value::Null)
+            }
             "receive" => {
                 let wait = Duration::from_secs_f64(seconds.unwrap_or(60.).clamp(0., LONGEST_WAIT));
                 self.wait_for(async { line.receive(wait).await.map_err(No::Outside) }).map(Value::from)
@@ -475,7 +486,10 @@ mod tests {
     #[tokio::test]
     async fn a_program_ends_in_one_of_a_few_ways() {
         assert_eq!(does("return 'Bob'").await, Outcome::Done(json!("Bob")));
-        assert_eq!(does("throw new Error('The door is blocked')").await, Outcome::Refused("The door is blocked".into()));
+        assert_eq!(
+            does("throw new Error('The door is blocked')").await,
+            Outcome::Refused("The door is blocked".into())
+        );
         let asks = Outcome::Asks { setting: "code".into(), why: "What does it say?".into() };
         assert_eq!(does("ask_for('code', 'What does it say?')").await, asks);
         for broken in ["nothing.at.all", "save('devices', {})", "return (async () => 1)()", "keep('a b', 1)"] {
@@ -529,7 +543,10 @@ mod tests {
             ("const plugin = { name: 'A', icon: 'mail', about: 'B' }", "does nothing"),
             ("const plugin = { name: 'A', icon: 'mail', about: 'B', colour: 1 }", "colour"),
             ("const plugin = { name: 'A', icon: 'mail', about: 'B', reaches: ['192.168.1.1'] }", "public"),
-            ("const plugin = { name: 'A', icon: 'mail', about: 'B', actions: { a: { about: 'C' } } }", "needs a function"),
+            (
+                "const plugin = { name: 'A', icon: 'mail', about: 'B', actions: { a: { about: 'C' } } }",
+                "needs a function",
+            ),
         ] {
             let error = read(code).await.unwrap_err();
             assert!(error.contains(why), "{code}: {error}");

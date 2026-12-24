@@ -6683,6 +6683,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-homes-ui",
+ "hub-house-ui",
  "hub-import-ui",
  "hub-messages-ui",
  "hub-papers-ui",
@@ -6893,6 +6894,21 @@ dependencies = [
  "hub-client",
  "hub-ui",
  "jiff 1.1.1",
+ "uuid",
+]
+
+[[package]]
+name = "hub-house-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-chat-ui",
+ "hub-client",
+ "hub-elements-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde_json",
  "uuid",
 ]
 

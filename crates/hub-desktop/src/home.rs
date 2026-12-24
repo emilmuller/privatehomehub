@@ -10,6 +10,7 @@ use hub_app::{
 use hub_chat_ui::AtHand;
 use hub_client::protocol::{PersonSummary, Role};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
+use hub_house_ui::{AtHome, HOUSE};
 use hub_messages_ui::SharingPill;
 use hub_screens_ui::Screens;
 use hub_ui::{
@@ -86,6 +87,7 @@ impl Home {
             cx.notify();
         })
         .detach();
+        hub_house_ui::follow_house(cx);
         let at_hand = cx.new(AtHand::new);
         Self {
             backdrop,
@@ -148,7 +150,7 @@ impl Home {
     }
 
     /// What there is to know at home: the one thing about each screen that the AI made, and what is left to set up.
-    fn at_home(&self, cx: &Context<Self>) -> Option<Div> {
+    fn at_home(&self, cx: &mut Context<Self>) -> Option<Div> {
         let mut lines: Vec<AnyElement> = Vec::new();
         // The hub works without it, but much of what it says about the day only fits once it knows.
         let nobody_said = *cx.global::<HomeLocation>() == HomeLocation::Nowhere;
@@ -166,6 +168,10 @@ impl Home {
         if self.people.ready().is_some_and(|people| people.len() == 1) {
             let invite = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(PEOPLE.id, cx);
             lines.push(line("invite", Icon::People, "Invite the others", "Only you so far", invite, cx));
+        }
+        if let Some(AtHome { icon, big, small }) = hub_house_ui::at_home(cx) {
+            let open = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(HOUSE.id, cx);
+            lines.push(line("house", icon, big, small, open, cx));
         }
         for (screen, known) in self.screens.read(cx).glances() {
             let id = screen.id;

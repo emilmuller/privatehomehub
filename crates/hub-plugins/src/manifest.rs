@@ -95,7 +95,8 @@ impl Manifest {
         if !has.keep_up && !has.control && actions.is_empty() {
             return Err("The plugin does nothing. It needs keep_up, control or actions".into());
         }
-        let about = About { name: name.trim().into(), icon: icon.into(), about: about.trim().into(), settings, reaches };
+        let about =
+            About { name: name.trim().into(), icon: icon.into(), about: about.trim().into(), settings, reaches };
         Ok(Self { about, tables, actions, has, hosts })
     }
 
@@ -109,14 +110,13 @@ impl Manifest {
         for (name, value) in given {
             let Some(setting) = self.setting(&name) else { return Err(format!("There is no setting {name}")) };
             // A password may begin or end with a space.
-            let value = if setting.kind == SettingKind::Secret && setting.once { value } else { value.trim().to_owned() };
+            let value =
+                if setting.kind == SettingKind::Secret && setting.once { value } else { value.trim().to_owned() };
             if value.contains('\0') || value.len() > 10_000 {
                 return Err(format!("{} does not fit", setting.label));
             }
             let value = match setting.kind {
-                SettingKind::Address if !value.is_empty() => {
-                    address(&value)?.as_str().trim_end_matches('/').to_owned()
-                }
+                SettingKind::Address if !value.is_empty() => address(&value)?.as_str().trim_end_matches('/').to_owned(),
                 SettingKind::Choice if !value.is_empty() && !setting.options.iter().any(|it| it.value == value) => {
                     return Err(format!("“{value}” is not one of the choices for {}", setting.label));
                 }

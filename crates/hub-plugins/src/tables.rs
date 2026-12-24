@@ -399,8 +399,10 @@ impl Tables {
             let (columns, table) = (columns.join(", "), quote_name(table));
             format!("select r.key, to_jsonb(r) - 'key' from (select key, {columns} from {table} where plugin = $1) r")
         };
-        let rows: Vec<(String, Json<Row>)> =
-            sqlx::query_as(AssertSqlSafe(statement)).bind(self.plugin).fetch_all(&mut *self.home.connection().await?).await?;
+        let rows: Vec<(String, Json<Row>)> = sqlx::query_as(AssertSqlSafe(statement))
+            .bind(self.plugin)
+            .fetch_all(&mut *self.home.connection().await?)
+            .await?;
         Ok(rows
             .into_iter()
             .map(|(key, Json(mut row))| {
@@ -509,12 +511,7 @@ impl Tables {
         Ok(tx.commit().await?)
     }
 
-    async fn write_devices(
-        &self,
-        tx: &mut PgConnection,
-        rows: Vec<Value>,
-        gone: &[String],
-    ) -> Result<(), TableError> {
+    async fn write_devices(&self, tx: &mut PgConnection, rows: Vec<Value>, gone: &[String]) -> Result<(), TableError> {
         if !gone.is_empty() {
             // It may only be away for a while, and people have connected things with it.
             sqlx::query(
@@ -687,10 +684,16 @@ mod tests {
 
     #[test]
     fn only_what_is_new_counts() {
-        let (one, other) = (row(json!({ "value": 21, "details": { "least": 5 } })), row(json!({ "value": 21.0, "details": { "least": 5.0 } })));
+        let (one, other) = (
+            row(json!({ "value": 21, "details": { "least": 5 } })),
+            row(json!({ "value": 21.0, "details": { "least": 5.0 } })),
+        );
         assert!(same_row(&one, &other));
         assert!(only_measured(&row(json!({ "value": 1, "name": "a" })), &row(json!({ "value": 2, "name": "a" }))));
-        assert!(!only_measured(&row(json!({ "value": 1, "state": "on" })), &row(json!({ "value": 2, "state": "off" }))));
+        assert!(!only_measured(
+            &row(json!({ "value": 1, "state": "on" })),
+            &row(json!({ "value": 2, "state": "off" }))
+        ));
         // Somebody waits for what a lamp does.
         assert!(!only_measured(&row(json!({ "level": 1 })), &row(json!({ "level": 2 }))));
     }
@@ -717,7 +720,9 @@ mod tests {
             super::check(&[(name.into(), about)].into()).is_ok()
         };
         assert!(table("parcels", "carrier"));
-        for (name, column) in [("devices", "a"), ("house_devices", "a"), ("a b", "a"), ("Parcels", "a"), ("a", "key"), ("a", "b\"c")] {
+        for (name, column) in
+            [("devices", "a"), ("house_devices", "a"), ("a b", "a"), ("Parcels", "a"), ("a", "key"), ("a", "b\"c")]
+        {
             assert!(!table(name, column), "{name} {column}");
         }
     }

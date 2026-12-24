@@ -10,6 +10,7 @@ mod chats;
 mod family;
 mod files;
 mod friends;
+mod house;
 mod letters;
 mod photos;
 mod pretend_ai;
@@ -115,6 +116,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path) -> anyhow::Result<(
     family.bob.set_location(&home).await?;
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
+    house::build(family).await?;
     calendar::fill(family).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {

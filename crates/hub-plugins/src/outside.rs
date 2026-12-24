@@ -140,9 +140,8 @@ pub struct Host {
 
 impl Host {
     pub fn read(text: &str, only_public: bool) -> Result<Self> {
-        let wrong = || {
-            Err(format!("“{text}” is not the name of a service. Write it like api.example.com or *.example.com"))
-        };
+        let wrong =
+            || Err(format!("“{text}” is not the name of a service. Write it like api.example.com or *.example.com"));
         let (all, rest) = match text.trim().strip_prefix("*.") {
             Some(rest) => (true, rest),
             None => (false, text.trim()),
@@ -269,9 +268,7 @@ impl Doors {
                     let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
                     body.append_pair(key, &secrets.fill(&text));
                 }
-                sent = sent
-                    .header("content-type", "application/x-www-form-urlencoded")
-                    .body(body.finish());
+                sent = sent.header("content-type", "application/x-www-form-urlencoded").body(body.finish());
             } else if let Some(body) = &asked.body {
                 sent = sent.body(secrets.fill(body));
             }

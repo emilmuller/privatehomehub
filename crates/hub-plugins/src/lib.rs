@@ -34,8 +34,8 @@ use hub_live::{Live, To};
 use hub_protocol::{
     house::{ChangeDevice, Command, Device},
     plugins::{
-        About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram, PluginState,
-        Plugins as List, SettingKind, Step,
+        About, ActionAbout, BuildPlugin, ChangePlugin, Given, NewPlugin, Offer, PLUGINS, Plugin, PluginProgram,
+        PluginState, Plugins as List, SettingKind, Step,
     },
 };
 use hub_safe::Safe;
@@ -407,7 +407,9 @@ impl Plugins {
         if !row.ready && manifest.missing(true, has).is_none() {
             let code: Arc<str> = new.code.as_str().into();
             // If this does not work, somebody has to look at the settings.
-            if let Ok(Ok((ready, kept))) = self.set_up(row.clone(), &code, &manifest, Given::new(), secrets.clone()).await {
+            if let Ok(Ok((ready, kept))) =
+                self.set_up(row.clone(), &code, &manifest, Given::new(), secrets.clone()).await
+            {
                 (row, to_keep) = (ready, Some(kept));
             }
         }

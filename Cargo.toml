@@ -38,6 +38,7 @@ hub-bridge = { path = "crates/hub-bridge" }
 hub-reach = { path = "crates/hub-reach" }
 hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }
+hub-house-ui = { path = "crates/hub-house-ui" }
 hub-blobs = { path = "crates/hub-blobs" }
 hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
