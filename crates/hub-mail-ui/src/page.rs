@@ -559,8 +559,8 @@ impl MailPage {
         }
         let drafts = self.post.read(cx).drafts.clone();
         let find = |id: &Uuid| drafts.iter().find(|draft| draft.id == *id);
-        let stopped = self.leaving.iter().filter_map(find);
-        let stopped = stopped.rfind(|draft| matches!(draft.state, DraftState::Writing)).cloned();
+        let is_writing = |draft: &&Draft| matches!(draft.state, DraftState::Writing);
+        let stopped = self.leaving.iter().filter_map(find).rfind(is_writing).cloned();
         self.leaving.retain(|id| {
             find(id).is_some_and(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending))
         });

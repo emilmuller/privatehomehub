@@ -2292,7 +2292,8 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     service.deliver("emil@post.example", &letter("School <post@school.example>", "Trip on Monday", "Bring boots"));
     until(&ai, id, "that the mail wakes it", |details| details.entries.len() > before.entries.len()).await;
     until_idle(&ai, id).await;
-    let seen = model.seen.lock().unwrap().iter().map(Value::to_string).rfind(|seen| seen.contains("it has happened")).unwrap();
+    let seen =
+        model.seen.lock().unwrap().iter().map(Value::to_string).rfind(|seen| seen.contains("it has happened")).unwrap();
     assert!(seen.contains("Trip on Monday") && !seen.contains("Fishing"), "{seen}");
 }
 

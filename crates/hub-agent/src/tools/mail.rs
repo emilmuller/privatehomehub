@@ -6,8 +6,8 @@
 use hub_protocol::{
     Destination, File, Space,
     mail::{
-        Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Last,
-        Mail, Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
+        Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Last, Mail,
+        Mailbox, NewDraft, Party, Place, Thread, ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};

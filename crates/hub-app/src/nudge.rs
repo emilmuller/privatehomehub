@@ -266,15 +266,8 @@ pub fn nudges(cx: &App) -> Vec<SharedString> {
 
 /// Takes all of them away, so that nobody reads what was meant for somebody else.
 pub(crate) fn hush(cx: &mut App) {
-    let all = [
-        About::Messages,
-        About::Mail,
-        About::Reminders,
-        About::Assistant,
-        About::Homes,
-        About::Posts,
-        About::App,
-    ];
+    let all =
+        [About::Messages, About::Mail, About::Reminders, About::Assistant, About::Homes, About::Posts, About::App];
     for about in all {
         forget_kind(about, cx);
     }

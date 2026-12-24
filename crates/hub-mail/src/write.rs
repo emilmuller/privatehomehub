@@ -451,10 +451,11 @@ impl Mail {
                 "required": ["text"],
             }),
         };
-        let reply = (self.0.setup.writer)(reader.user, WRITER, &[tool], &[Message::user(facts)]).await.map_err(|error| {
-            tracing::warn!("The AI could not write a mail: {error:#}");
-            MailError::Service("The AI is not there right now".into())
-        })?;
+        let reply =
+            (self.0.setup.writer)(reader.user, WRITER, &[tool], &[Message::user(facts)]).await.map_err(|error| {
+                tracing::warn!("The AI could not write a mail: {error:#}");
+                MailError::Service("The AI is not there right now".into())
+            })?;
         if reply.stop == Stop::Refused {
             return Err(MailError::Service("The AI did not want to write this".into()));
         }
