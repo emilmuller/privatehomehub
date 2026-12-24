@@ -28,7 +28,7 @@ mod whereabouts;
 mod words;
 
 pub use data::{look, shape};
-pub use house::known as known_devices;
+pub use house::{USE_DEVICES, known as known_devices};
 pub use page::known_things;
 pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words};
 pub use plugin::known as known_plugins;

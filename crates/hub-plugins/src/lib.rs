@@ -560,6 +560,13 @@ impl Plugins {
         Ok(())
     }
 
+    /// Whether somebody has to confirm this, if the device can do it at all.
+    pub async fn check(&self, id: Uuid, command: &Command) -> Result<bool> {
+        let (device, _) = house::one(&self.0.home, id).await?;
+        let command = command.clone().check(&device).map_err(PluginsError::Refused)?;
+        Ok(device.needs_care(&command.name))
+    }
+
     /// What plugins can do for the AI besides devices, without those that are off.
     pub fn abilities(&self) -> Vec<Ability> {
         let on = self.added().into_iter().filter(|added| added.row.ready && !added.row.paused);

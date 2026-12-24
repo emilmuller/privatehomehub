@@ -179,7 +179,7 @@ impl Hub {
             !config.allow_local_web,
         )
         .await?;
-        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone());
+        let screens = Screens::new(databases.home.clone(), databases.private_homes.clone(), plugins.clone());
         let calendar_providers = hub_calendar::Providers::new(vec![
             Arc::new(screens.clone()),
             Arc::new(weather.clone()),

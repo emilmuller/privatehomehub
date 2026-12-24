@@ -7219,6 +7219,7 @@ dependencies = [
  "hub-emoji",
  "hub-home",
  "hub-icons",
+ "hub-plugins",
  "hub-protocol",
  "hub-web",
  "jiff 1.1.1",

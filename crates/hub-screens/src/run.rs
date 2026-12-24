@@ -16,7 +16,11 @@ use hub_home::{
     Home, HomeConnection,
     sql::{self, Trouble},
 };
-use hub_protocol::screens::{Dated, Doing, Glance, Look};
+use hub_plugins::Plugins;
+use hub_protocol::{
+    house::Command,
+    screens::{Dated, Doing, Glance, Look},
+};
 use jiff::{Timestamp, ToSpan, ZonedDateTime, civil::Date, tz::TimeZone};
 use rquickjs::{CatchResultExt, Context, Ctx, Exception, Function, Runtime, context::EvalOptions};
 use serde::Deserialize;
@@ -45,6 +49,8 @@ pub struct Reach<'a> {
     /// What a private screen can read as well. A shared one has nothing here, because then somebody could see through
     /// it what others keep to themselves.
     pub family: Option<&'a Home>,
+    /// The house that it can switch things in. Nothing in a chat with guests.
+    pub house: Option<&'a Plugins>,
 }
 
 /// Who looks, and from where.
@@ -103,6 +109,7 @@ pub async fn run(
         match once(reach, code, &about, &task).await {
             Err(Failure::Home(trouble)) if trouble.is_disconnect() && tries < TRIES => {}
             Err(Failure::Home(trouble)) => return Err(ScreenError::Broken(trouble.to_string())),
+            Err(Failure::Refused(words)) => return Err(ScreenError::Refused(words)),
             Err(Failure::Program(problem)) => return Err(ScreenError::Broken(problem)),
             Ok(Seen { refused: Some(words), .. }) => return Err(ScreenError::Refused(words)),
             Ok(seen) => return check::read(seen, matches!(*task, Task::Try(_))),
@@ -115,6 +122,8 @@ enum Failure {
     Home(Trouble),
     /// Something is wrong with the program, in words for whoever wrote it.
     Program(String),
+    /// Words for people.
+    Refused(String),
 }
 
 impl<E: Into<Trouble>> From<E> for Failure {
@@ -158,9 +167,20 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
     let (code, about, given) = (code.to_owned(), about.to_string(), task.clone());
     let mut program = tokio::task::spawn_blocking(move || execute(&code, &about, &given, queries, abandoned));
     let mut lost = None;
+    let mut orders = Vec::new();
     let result = loop {
         tokio::select! {
             Some(query) = incoming.recv() => {
+                if query.place == "device" {
+                    let order = if changes { order(reach.house, &query.input).await } else {
+                        Err("A screen can only use devices inside an action".into())
+                    };
+                    let _ = query.reply.send(order.map(|order| {
+                        orders.push(order);
+                        "null".into()
+                    }));
+                    continue;
+                }
                 let connection = match query.place.as_str() {
                     "own" => Some(&mut *own_tx),
                     _ => family_tx.as_deref_mut(),
@@ -200,12 +220,33 @@ async fn once(reach: Reach<'_>, code: &str, about: &Value, task: &Arc<Task>) -> 
         seen.missing = things;
     }
     if matches!(**task, Task::Act(_)) && seen.refused.is_none() {
+        // First, because if a door is blocked nothing else should look as if it were open.
+        for (device, command) in orders {
+            let Some(house) = reach.house else { continue };
+            house.use_device(device, command, false).await.map_err(|error| Failure::Refused(error.to_string()))?;
+        }
         own_tx.commit().await?;
     }
     Ok(seen)
 }
 
-/// The events, photos and files that are shown by their ids.
+/// Something for a device to do, once the program is through. Says right away if it cannot.
+async fn order(house: Option<&Plugins>, input: &str) -> std::result::Result<(Uuid, Command), String> {
+    #[derive(Deserialize)]
+    struct Order {
+        id: Uuid,
+        #[serde(flatten)]
+        command: Command,
+    }
+    let Order { id, command } = serde_json::from_str(input).map_err(|error| format!("use_device: {error}"))?;
+    let house = house.ok_or("There are no devices here")?;
+    if house.check(id, &command).await.map_err(|error| error.to_string())? {
+        return Err(format!("“{}” has to be confirmed, so show the device with devices([id]) instead", command.name));
+    }
+    Ok((id, command))
+}
+
+/// The events, photos, files and devices that are shown by their ids.
 fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
     let id = |value: &Value| value.as_str().and_then(|id| id.parse::<Uuid>().ok());
     match shown {
@@ -213,7 +254,7 @@ fn referred_to(shown: &Value, found: &mut Vec<Uuid>) {
         Value::Object(part) => {
             match part.get("part").and_then(Value::as_str) {
                 Some("event") => found.extend(part.get("id").and_then(id)),
-                Some("photos" | "files") => {
+                Some("photos" | "files" | "devices") => {
                     found.extend(part.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(id))
                 }
                 _ => {}

@@ -14,9 +14,10 @@ use crate::{
 };
 
 pub fn reach(account: &Account, place: Place) -> Reach<'_> {
+    let house = account.chat().is_none_or(|chat| !chat.has_guests()).then_some(&account.hub.plugins);
     match place {
-        Place::Home => Reach { own: &account.home.home, family: None },
-        Place::Private => Reach { own: &account.private.home, family: Some(&account.home.home) },
+        Place::Home => Reach { own: &account.home.home, family: None, house },
+        Place::Private => Reach { own: &account.private.home, family: Some(&account.home.home), house },
     }
 }
 

@@ -9,16 +9,17 @@
 
     // So that a problem with the database is never mistaken for something the program says on purpose.
     class DataError extends Error {}
-    const query = place => (strings, ...values) => {
-        const input = json({ strings: Array.isArray(strings) ? strings : [String(strings)], values });
-        let rows;
+    const call_hub = (place, input) => {
+        let answer;
         try {
-            rows = call(place, input);
+            answer = call(place, json(input));
         } catch (error) {
             throw new DataError(error.message);
         }
-        return JSON.parse(rows);
+        return JSON.parse(answer);
     };
+    const query = place => (strings, ...values) =>
+        call_hub(place, { strings: Array.isArray(strings) ? strings : [String(strings)], values });
 
     // QuickJS knows no countries. Thin spaces between thousands are understood in all of them.
     Number.prototype.toLocaleString = function (_, { minimumFractionDigits: least = 0, maximumFractionDigits: most } = {}) {
@@ -64,6 +65,7 @@
     Object.assign(globalThis, {
         sql: query('own'),
         family_sql: query('family'),
+        use_device: (id, command, to = null) => call_hub('device', { id, do: command, to }),
 
         text: (text, more = {}) => ({ part: 'text', text, ...more }),
         heading: text => ({ part: 'text', text, size: 'heading' }),
@@ -103,6 +105,7 @@
         agenda: (from, until, more = {}) => ({ part: 'agenda', from, until, ...more }),
         photos: (which, more) => ({ part: 'photos', ...found(which), ...more }),
         files: (which, more) => ({ part: 'files', ...found(which), ...more }),
+        devices: (which = {}, more) => ({ part: 'devices', ...(Array.isArray(which) ? { ids: which } : which), ...more }),
         drawing: (svg, about = '') => ({ part: 'drawing', svg, about }),
 
         field,

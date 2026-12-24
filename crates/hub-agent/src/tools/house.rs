@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::{Failure, Job, Output, Request, Work};
 use crate::account::Account;
 
+pub const USE_DEVICES: &str = "use_devices";
 const AT_ONCE: usize = 8;
 /// Until a device has usually done what it should and said so.
 const A_MOMENT: Duration = Duration::from_millis(1200);
@@ -112,7 +113,7 @@ pub struct UseDevices;
 
 impl Job for UseDevices {
     type Input = UseInput;
-    const NAME: &'static str = "use_devices";
+    const NAME: &'static str = USE_DEVICES;
     const ABOUT: &'static str = "Does something with devices in the house, as many as you like in one call: lamps, \
         heating, blinds, locks, speakers, scenes. What there is and how it is now is in house_devices in home, together \
         with entities, and its column can has the commands each one understands. Just do it when somebody asks. The hub \

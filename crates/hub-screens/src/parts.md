@@ -3,6 +3,8 @@
 
 `me` is `{ id, name }` of whoever looks; id is their row in people. `today` is "2026-12-24", `now` an exact time in UTC. `day(date)` says it in words, such as "Tomorrow" or "24 Dec". `days_until(date)`, `add_days(date, n)`.
 
+An action can also switch something in the house: `use_device(id, "on")`, `use_device(id, "level", 40)`. It happens when the action is through. Commands in the column careful of house_devices cannot be used this way, because a person has to confirm them.
+
 ## Parts
 `more` is always an object and optional.
 - `text(text, { size: "small" | "normal" | "heading" | "big", color })`, `heading(text)`, `markdown(text)`, `divider()`
@@ -19,6 +21,7 @@
 - `form([fields], act, { title, button })`. `field(name, label, { kind, value, options, placeholder, optional })`, kind is "text", "long", "number", "date", "time", "choice" or "switch". Options are texts or `{ value, label }`. Fields that are not optional have to be filled in.
 - `event(id, { day })` one event of the calendar, which people open and change right there. `day` says which one of those that repeat. `agenda(from, until, { calendars, text })` is what is on between two days. Both are always up to date, so do not write events out by hand.
 - `photos([ids], { title })` or `photos("Emma on the beach")`, which finds them by what is on them, by names and by places. `files(…)` does the same with other files. Everybody only sees what they may see.
+- `devices([ids])`, `devices({ room: "Kitchen" })` or `devices({ kind: "light" })` shows devices of the house as they are right now, with everything to switch and set them. ids are from house_devices in home. Do not build switches yourself.
 - `drawing("<svg viewBox=…>…</svg>", "what it shows")` for what no other part can show, such as a floor plan or who sits where. Use `currentColor` for lines and text, so that it can be read by day and by night. No scripts, styles from elsewhere or links to pictures.
 - `tabs(name, [options])` and `search(name, placeholder)` keep their value in `state[name]`, and `state[name]` is undefined until somebody uses them.
 
