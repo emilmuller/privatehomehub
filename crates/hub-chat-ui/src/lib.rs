@@ -62,6 +62,7 @@ pub mod tasks;
 mod terminal;
 mod timeline;
 mod transcript;
+mod uses;
 mod watch;
 mod websites;
 

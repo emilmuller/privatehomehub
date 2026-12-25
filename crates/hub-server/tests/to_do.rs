@@ -396,11 +396,14 @@ async fn it_says_what_is_left_to_pack_the_day_before() {
     assert_eq!(leaving(&anna).await, hers);
 }
 
-/// As if an older hub had made its pages, with something on them.
-const BEFORE: &str = "
+/// As if the page To-do had never been there.
+const WITHOUT: &str = "
     delete from entities where kind = 'list';
     drop table to_dos, to_do_lists;
-    delete from screens;
+    delete from screens;";
+
+/// As if an older hub had made its pages, with something on them.
+const BEFORE: &str = "
     create table chores (id uuid primary key references entities on delete cascade, who uuid, due date, done_at timestamptz);
     create table packing_lists (id uuid primary key references entities on delete cascade, event uuid, starts date, ends date);
     create table packing_items (
@@ -412,14 +415,15 @@ const BEFORE: &str = "
     with made as (insert into entities (kind, name) values ('packing list', 'Lisbon') returning id)
     insert into packing_lists (id, starts) select id, current_date + 3 from made;
     insert into packing_items (list, name, packed_at) select id, 'Passports', now() from packing_lists;
-    insert into screens (screen, name, icon, code, why) values
-        ('01900000-0000-7000-8000-000000000001', 'Chores', 'chores', 'const view = () => [''old'']', 'Included from the start'),
-        ('01900000-0000-7000-8000-000000000002', 'Packing', 'suitcase', 'const view = () => [''old'']', 'Included from the start');";
+    insert into screens (screen, name, icon, code, why, from_hub) values
+        ('01900000-0000-7000-8000-000000000001', 'Chores', 'chores', 'const view = () => [''old'']', 'Included from the start', true),
+        ('01900000-0000-7000-8000-000000000002', 'Packing', 'suitcase', 'const view = () => [''old'']', 'Included from the start', true);";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_newer_hub_moves_the_former_pages_into_one() {
     let hub = TestHub::start().await;
     let emil = common::owner(&hub).await;
+    sqlx::raw_sql(WITHOUT).execute(&mut hub.home().await).await.unwrap();
     sqlx::raw_sql(BEFORE).execute(&mut hub.home().await).await.unwrap();
     // The assistant has added something to them.
     let more = "alter table chores add column room text;
@@ -455,11 +459,32 @@ async fn a_newer_hub_moves_the_former_pages_into_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn former_pages_beside_the_new_one_move_as_well() {
+    let hub = TestHub::start().await;
+    let emil = common::owner(&hub).await;
+    let id = to_do(&emil).await.id;
+    // The first hubs worded it differently that a page came with them, so the next ones took it for a page of the family.
+    sqlx::raw_sql(BEFORE).execute(&mut hub.home().await).await.unwrap();
+    let as_once = "update screens set from_hub = null, why = case name
+            when 'Chores' then 'Every home begins with it' when 'Packing' then 'A newer hub came with a better one' else why end";
+    sqlx::raw_sql(as_once).execute(&mut hub.home().await).await.unwrap();
+    let hub = hub.restart().await;
+    let screens = emil.screens().await.unwrap();
+    assert_eq!(screens.iter().map(|screen| (screen.id, screen.name.as_str())).collect::<Vec<_>>(), [(id, "To-do")]);
+    let seen = look(&emil, id).await;
+    assert_eq!(names(&below(&seen, "Lists")), ["Chores", "Shopping"]);
+    assert_eq!(below(&seen, "Lists")[0].end.as_deref(), Some("1"));
+    assert_eq!(below(&seen, "Packing")[0].end.as_deref(), Some("1 of 1"));
+    drop(hub);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_somebody_changed_stays_as_it_is() {
     let hub = TestHub::start().await;
     let emil = common::owner(&hub).await;
     // The family has changed one of the pages, and the assistant shows the lists of the other one somewhere else.
     let mut home = hub.home().await;
+    sqlx::raw_sql(WITHOUT).execute(&mut home).await.unwrap();
     sqlx::raw_sql(BEFORE).execute(&mut home).await.unwrap();
     sqlx::raw_sql(
         "insert into screens (screen, name, icon, code, why)

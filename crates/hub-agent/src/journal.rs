@@ -107,7 +107,6 @@ pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, mi
         milliseconds,
         costs: costs(model, request, usage),
         instead: None,
-        is_simple: false,
     }
 }
 

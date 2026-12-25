@@ -27,6 +27,7 @@ use crate::{
     jobs::{edges, nothing},
     naming::Naming,
     skill,
+    uses::OwnUses,
     websites::Websites,
 };
 
@@ -39,6 +40,7 @@ pub const MIND: Section =
             Part::of("Signed-in websites", Icon::Globe).entered(|window, cx| Mind::enter(WEBSITES, window, cx)),
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
+            Part::of("Models by task", Icon::Chip).entered(|window, cx| Mind::enter(USES, window, cx)),
         ]);
 
 pub struct Mind {
@@ -46,6 +48,7 @@ pub struct Mind {
     skills: Loaded<Vec<Skill>>,
     memos: Loaded<Vec<WikiMemo>>,
     how_much: Entity<HowMuch>,
+    uses: Entity<OwnUses>,
     permissions: Loaded<Vec<Permission>>,
     websites: Entity<Websites>,
     new_memo: Entity<InputState>,
@@ -54,10 +57,11 @@ pub struct Mind {
     _typing: Subscription,
 }
 
-const PARTS: [&str; 3] = ["Permissions", "Websites", "Memory"];
+const PARTS: [&str; 4] = ["Permissions", "Websites", "Memory", "Models"];
 const PERMISSIONS: usize = 0;
 const WEBSITES: usize = 1;
 const MEMORY: usize = 2;
+const USES: usize = 3;
 
 impl Mind {
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -85,6 +89,7 @@ impl Mind {
             skills: Loaded::Loading,
             memos: Loaded::Loading,
             how_much: cx.new(|cx| HowMuch::new(true, cx)),
+            uses: cx.new(OwnUses::new),
             permissions: Loaded::Loading,
             websites: cx.new(|cx| Websites::new(window, cx)),
             new_memo,
@@ -298,6 +303,18 @@ impl Mind {
             .into_any_element()
     }
 
+    /// Which model does what for whoever looks at it.
+    fn uses(&self, cx: &Context<Self>) -> AnyElement {
+        let words = "A local model keeps what it reads in your home.";
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(heading("Models by task", words, cx))
+            .child(self.uses.clone())
+            .into_any_element()
+    }
+
     /// Everything it may do.
     fn may(&self, cx: &Context<Self>) -> AnyElement {
         let autonomy = "How much your assistant does without being asked. Even at the highest level, it asks before \
@@ -352,6 +369,7 @@ impl Render for Mind {
         let shown = match self.part {
             PERMISSIONS => self.may(cx),
             WEBSITES => self.websites.clone().into_any_element(),
+            USES => self.uses(cx),
             _ => self.knowledge(cx),
         };
         let body = div()
@@ -362,6 +380,6 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page("mind", "Assistant", "Name, permissions, websites and memory.", body, cx)
+        page("mind", "Assistant", "Name, permissions, websites, memory and models.", body, cx)
     }
 }

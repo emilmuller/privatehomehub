@@ -156,22 +156,16 @@ impl Drop for Open<'_> {
 }
 
 /// What people have from a [job](Request::job).
-fn what_for(job: &str) -> AiUse {
+pub fn what_for(job: &str) -> AiUse {
     match job {
-        "answer"
-        | "whether they want to share it"
-        | "simple answer"
-        | "helper"
-        | "search"
-        | "title"
-        | "notes"
-        | "the same question about many things"
-        | "whether a step needs a yes" => AiUse::Assistant,
+        "answer" | "helper" | "search" | "notes" | "the same question about many things" => AiUse::Assistant,
+        "coding" => AiUse::Coding,
         "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
         "task" | "whether it waits for this" => AiUse::Tasks,
         "idea" | "search for an idea" | "whether there is something to do" => AiUse::Suggestions,
         "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
-        "part of the hub" | "few words" => AiUse::Reading,
+        "part of the hub" | "few words" | "whether an email says too much" => AiUse::Reading,
+        "title" | "whether they want to share it" | "whether a step needs a yes" => AiUse::Small,
         _ => AiUse::Other,
     }
 }

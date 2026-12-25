@@ -33,7 +33,7 @@ use crate::{
     previews::consequences,
     recorder::Recorder,
     secrecy::Secrecy,
-    show, simple, spending,
+    show, spending,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, BrowserTakeOver, Failure, Work, consent::SAID_NO},
@@ -108,8 +108,6 @@ struct Shift {
     standin: Option<(String, Instead)>,
     /// Those who cannot do something with this conversation, such as a model that knows no pictures.
     failed: HashSet<String>,
-    /// Whether the small model has had a look at the message.
-    was_tried: bool,
 }
 
 impl Thread {
@@ -340,14 +338,6 @@ impl Thread {
         if run.origin() != Origin::Person && books.tokens_today().await? >= hub.settings.daily_tokens() {
             return self.wait_for_room(talk, run, &DAY).await;
         }
-        if run.steps == 0 && !std::mem::replace(&mut self.shift.was_tried, true) {
-            // In a box, because it happens only once.
-            let answer = Box::pin(simple::answer(&account, talk, self.path())).await?;
-            if let Some((reply, made)) = answer {
-                self.take_answer(talk, run, reply, made).await?;
-                return Ok(Next::Again);
-            }
-        }
         let now = (talk.secrecy.clone(), context::in_use(self.path()));
         if talk.shown.computer.is_none() && self.told.as_ref() != Some(&now) {
             let scene = Scene::of(&account, talk).await?;
@@ -374,6 +364,7 @@ impl Thread {
         let who = (Model { web_search: false, ..model.clone() }, choice.clone());
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
+            _ if talk.shown.computer.is_some() => "coding",
             ConversationKind::Chat => "answer",
             ConversationKind::Task => "task",
             ConversationKind::Helper => "helper",

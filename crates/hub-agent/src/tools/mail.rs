@@ -6,7 +6,7 @@
 
 use hub_protocol::{
     Audience, Destination, File,
-    ai::Area,
+    ai::{AiUse, Area},
     mail::{
         Begins, Change, ChangeThreads, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label,
         Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
@@ -242,8 +242,14 @@ impl Job for BrowseMail {
             }
             None => place,
         };
-        let find =
-            FindThreads { place, mailbox, words: input.fits.unwrap_or_default(), unread: input.only_unread, after };
+        let find = FindThreads {
+            place,
+            mailbox,
+            words: input.fits.unwrap_or_default(),
+            unread: input.only_unread,
+            person: None,
+            after,
+        };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         let closed = closed(mailboxes.iter().filter(|one| mailbox.is_none_or(|id| id == one.id)));
         if found.threads.is_empty() {
@@ -624,13 +630,13 @@ pub struct WriteMailInput {
 async fn receiver(work: &Work, written: &str) -> Result<Party, Failure> {
     let written = written.trim();
     if let Some((name, address)) = written.trim_end_matches('>').rsplit_once('<') {
-        return Ok(Party { name: name.trim().trim_matches('"').into(), address: address.trim().into() });
+        return Ok(Party::new(name.trim().trim_matches('"'), address.trim()));
     }
     let mut found: Vec<Party> = get(work, format!("/mail/people?beginning={}", in_an_address(written))).await?;
     if written.contains('@') {
         // With the name that they know.
         let known = found.into_iter().find(|party| party.address.eq_ignore_ascii_case(written));
-        return Ok(known.unwrap_or_else(|| Party { name: String::new(), address: written.into() }));
+        return Ok(known.unwrap_or_else(|| Party::new("", written)));
     }
     match found.len() {
         1 => Ok(found.remove(0)),
@@ -885,7 +891,7 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         cut(&told.collect::<Vec<_>>().join("\n\n"), OF_A_MAIL),
         letter.whole()
     );
-    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.part_of(&work.talk.shown, "Checked an email for private information");
     let job = "whether an email says too much";
     let answer = chat::ask(account, &line, job, &occasion, SAYS_TOO_MUCH, question).await;

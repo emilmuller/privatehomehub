@@ -47,8 +47,6 @@ pub struct Look {
     pub horizon: f32,
     /// The glass holds the table, and takes nearly all of the window.
     pub has_table: bool,
-    /// How wide the list of places is, which lies on the left side of the sky. Nothing else is in front of that part.
-    pub list: Pixels,
 }
 
 pub struct LivingSky {
@@ -123,7 +121,6 @@ impl Shown {
         self.moment += way;
         let hours = (way / 3600.) as f32;
         self.weather = self.weather.towards(self.look.weather, follow);
-        let list = self.look.list.as_f32();
         let mut shot = Shot {
             size,
             scale,
@@ -134,8 +131,7 @@ impl Shown {
             drift: self.drift,
             horizon: self.look.horizon,
             glass: Glass::default(),
-            words: Some([(list + (width - list) * 0.6) / width, 0.55]),
-            list: list * scale,
+            words: Some([0.6, 0.55]),
         };
         if moves {
             let wind = shot.wind();
@@ -152,7 +148,7 @@ impl Shown {
                 (far < 1.).then_some((before, since))
             });
             shot.glass = Glass {
-                left: (list + aside) * scale,
+                left: aside * scale,
                 top: (height - aside - high) * scale,
                 right: (width - aside) * scale,
                 bottom: (height - aside) * scale,
@@ -212,8 +208,7 @@ impl Render for LivingSky {
                 .inset_0()
                 .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.9)))
                 .children(look.glass.map(|(high, aside, round)| {
-                    let glass =
-                        div().absolute().left(look.list + aside).right(aside).bottom(aside).h(high).rounded(round);
+                    let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
                     glass.bg(gpui_kit::black().opacity(0.5))
                 }));
             match began {

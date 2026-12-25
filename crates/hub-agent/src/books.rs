@@ -1,13 +1,15 @@
 //! The harness's own database about one account. Whatever happens is written here first and shown afterwards, so
 //! that the AI can go on exactly where it was when the hub is restarted.
 
+use std::collections::BTreeMap;
+
 use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
 use hub_protocol::{
     Era,
     activity::Sent,
     ai::{
-        Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+        AiUse, Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture},
         record::{Kept, Record},
     },
@@ -19,7 +21,7 @@ use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
-use crate::{previews::Planned, secrecy::Secrecy, tools};
+use crate::{previews::Planned, secrecy::Secrecy, settings::Wishes, tools};
 
 type Result<T> = sqlx::Result<T>;
 
@@ -929,15 +931,31 @@ impl Books {
         sqlx::query_scalar("select nullif(time_zone, 'UTC') from settings").fetch_one(&self.pool).await
     }
 
-    /// The model this person has chosen.
-    pub async fn model(&self) -> Result<Option<String>> {
-        sqlx::query_scalar("select model from settings").fetch_one(&self.pool).await
+    /// The models this person has chosen.
+    pub async fn wishes(&self) -> Result<Wishes> {
+        let (model, Json(uses)): (_, Json<BTreeMap<AiUse, String>>) =
+            sqlx::query_as("select model, uses from settings").fetch_one(&self.pool).await?;
+        Ok(Wishes { model, uses })
     }
 
-    /// Goes for conversations that began with another one, too.
+    /// Chooses a model for one kind of work, or leaves it to the home again.
+    pub async fn set_model_for(&self, what: AiUse, name: Option<&str>) -> Result<()> {
+        sqlx::query("update settings set uses = jsonb_strip_nulls(uses || jsonb_build_object($1::text, $2::text))")
+            .bind(word(&what))
+            .bind(name)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Chooses the model for everything that has none of its own, among it what somebody says in a chat right now. Goes for
+    /// conversations that began with another one, too.
     pub async fn set_model(&self, name: Option<&str>) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("update settings set model = $1").bind(name).execute(&mut *tx).await?;
+        sqlx::query("update settings set model = $1, uses = uses - array['assistant', 'coding']")
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("update conversations set model = null where model is not null").execute(&mut *tx).await?;
         tx.commit().await
     }
