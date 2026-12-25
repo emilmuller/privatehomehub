@@ -6,7 +6,8 @@ use std::{
 
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol, Usage};
 use hub_protocol::ai::{
-    AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, ChosenBy, HouseholdAutonomy,
+    AiChoice, AiEffort, AiModel, AiProtocol, AiProvider, AiSettings, AiUse, ChosenBy, HouseholdAutonomy, SearchEngine,
+    WebSearch,
 };
 use hub_safe::{Safe, write_file};
 
@@ -53,6 +54,13 @@ impl Settings {
             }
             provider.has_key = provider.key.is_some();
         }
+        if current.web_search.has_key {
+            match safe.get(&of_search(&current.web_search)) {
+                Ok(key) => current.web_search.key = key.map(|key| key.to_string()),
+                Err(error) => tracing::error!("There is no key for the web search right now: {error}"),
+            }
+            current.web_search.has_key = current.web_search.key.is_some();
+        }
         let settings = Self { file, safe, current: RwLock::default() };
         if has_open_keys {
             // Written before there was a safe.
@@ -73,6 +81,7 @@ impl Settings {
         for provider in &mut settings.providers {
             provider.has_key = provider.key.take().is_some();
         }
+        settings.web_search.has_key = settings.web_search.key.take().is_some();
         settings.daily_tokens.get_or_insert(DAILY_TOKENS);
         settings
     }
@@ -91,9 +100,25 @@ impl Settings {
         provider
     }
 
+    /// The same for the web search.
+    fn with_known_search_key(&self, new: WebSearch) -> WebSearch {
+        let known = self.get();
+        let known = &known.web_search;
+        let keeps = new.has_key && known.engine == new.engine && known.address == new.address;
+        let filled = |text: Option<String>| text.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+        let key = filled(new.key).or_else(|| known.key.clone().filter(|_| keeps));
+        let (address, key) = match new.engine {
+            SearchEngine::Parallel => (None, None),
+            SearchEngine::Brave => (None, key),
+            SearchEngine::Searxng => (filled(new.address), None),
+        };
+        WebSearch { engine: new.engine, address, has_key: key.is_some(), key }
+    }
+
     /// The error says what a person has to correct.
     pub fn change(&self, mut new: AiSettings) -> Result<(), String> {
         new.providers = new.providers.into_iter().map(|provider| self.with_known_key(provider)).collect();
+        new.web_search = self.with_known_search_key(new.web_search);
         // Whoever changes the models may have opened the page before this was changed.
         new.household = self.household();
         self.set(new)
@@ -126,6 +151,13 @@ impl Settings {
                 }
                 keys.insert(name);
             }
+        }
+        if let Some(key) = settings.web_search.key.take() {
+            let name = of_search(&settings.web_search);
+            if self.safe.get(&name).ok().flatten().is_none_or(|known| *known != key) {
+                self.safe.put(&name, &key)?;
+            }
+            keys.insert(name);
         }
         write_file(&self.file, &serde_json::to_vec_pretty(&settings).map_err(std::io::Error::from)?)?;
         for old in self.safe.names(IN_SAFE).into_iter().filter(|name| !keys.contains(name)) {
@@ -208,14 +240,18 @@ impl Settings {
         (line, by)
     }
 
-    /// Who searches the web for the others: the small one if it can, because there is a lot to read.
-    pub fn searching_line(&self) -> Vec<Candidate> {
+    /// Who searches the web for the model with this name: one of the same provider if any of those can, and then the others.
+    /// Of each provider it is the small one if possible, because there is a lot to read.
+    pub fn searching_line(&self, model: Option<&str>) -> Vec<Candidate> {
         let settings = self.get();
         let all = candidates(&settings);
+        let provider = named(&all, model).or(all.first()).map(|(_, choice)| choice.provider.as_str());
         let small = named(&all, settings.small_model.as_deref());
         let standins = settings.standins.iter().filter_map(|name| named(&all, Some(name)));
-        let line = line_up(false, small.into_iter().chain(all.first()).chain(standins));
-        with_effort(Effort::Medium, line.into_iter().filter(|(model, _)| model.web_search).collect())
+        let mut line = line_up(false, small.into_iter().chain(all.first()).chain(standins).chain(&all));
+        line.retain(|(model, _)| model.web_search);
+        line.sort_by_key(|(_, choice)| Some(choice.provider.as_str()) != provider);
+        with_effort(Effort::Medium, line)
     }
 
     /// In dollars.
@@ -234,6 +270,11 @@ const IN_SAFE: &str = "ai/";
 /// Contains the address, because a key only ever goes to the one it was entered for.
 fn in_safe(provider: &AiProvider) -> String {
     format!("{IN_SAFE}{} at {}", provider.name, provider.address.as_deref().unwrap_or("its usual address"))
+}
+
+/// Where the key of the web search is in the safe.
+fn of_search(search: &WebSearch) -> String {
+    format!("{IN_SAFE}web search with {:?}", search.engine)
 }
 
 fn candidates(settings: &AiSettings) -> Vec<Candidate> {
@@ -344,7 +385,16 @@ fn check(settings: &AiSettings) -> Result<(), String> {
     if settings.uses.values().any(|name| !models.contains(name)) {
         return Err("A model that was chosen for a task isn't in the list".into());
     }
-    Ok(())
+    let search = &settings.web_search;
+    let is_address =
+        |address: &String| reqwest::Url::parse(address).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+    match search.engine {
+        SearchEngine::Brave if search.key.is_none() => Err("Brave Search needs an API key".into()),
+        SearchEngine::Searxng if !search.address.as_ref().is_some_and(is_address) => {
+            Err("SearXNG needs its URL, such as http://192.168.1.20:8080".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -381,8 +431,21 @@ mod tests {
         assert_eq!(key(&open()).as_deref(), Some("sk-secret"));
         let mut elsewhere = settings.shown();
         elsewhere.providers[0].address = Some("https://example.com".into());
+        // The web search has a key of its own, which stays when other things change.
+        elsewhere.web_search =
+            WebSearch { engine: SearchEngine::Brave, key: Some("brave-secret".into()), ..WebSearch::default() };
         settings.change(elsewhere).unwrap();
         assert_eq!(key(&open()), None);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("brave-secret"));
+        let settings = open();
+        assert!(settings.shown().web_search.key.is_none());
+        settings.change(settings.shown()).unwrap();
+        assert_eq!(open().get().web_search.key.as_deref(), Some("brave-secret"));
+        let mut without = settings.shown();
+        without.web_search.has_key = false;
+        assert!(settings.change(without.clone()).is_err(), "Brave needs a key");
+        without.web_search = WebSearch::default();
+        settings.change(without).unwrap();
         assert!(open().safe.names(IN_SAFE).is_empty());
     }
 }

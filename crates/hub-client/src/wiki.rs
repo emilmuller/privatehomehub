@@ -1,7 +1,8 @@
 use hub_protocol::{
     Audience,
     wiki::{
-        NewWikiMemo, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage, WikiQuestion,
+        NewWikiMemo, NewWikiSource, SaveWikiPage, SavedWikiPage, SettleWiki, WikiCard, WikiEdit, WikiMemo, WikiPage,
+        WikiQuestion, WikiSource,
     },
 };
 use reqwest::Method;
@@ -27,6 +28,11 @@ impl Session {
     /// Makes a page, or changes one. What others did at the same time stays.
     pub async fn save_wiki_page(&self, change: &SaveWikiPage) -> Result<SavedWikiPage, Error> {
         self.post("/wiki/pages", change).await
+    }
+
+    /// For the next change of a page, which names it by its id. The hub keeps what a page on the web says now.
+    pub async fn add_wiki_source(&self, of: Audience, new: &NewWikiSource) -> Result<WikiSource, Error> {
+        self.post(&format!("/wiki/{of}/sources"), new).await
     }
 
     /// It can be brought back with [`go_back_in_wiki`](Self::go_back_in_wiki).

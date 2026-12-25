@@ -158,7 +158,7 @@ impl Source {
         words.join(", ")
     }
 
-    fn shown(&self) -> WikiSource {
+    pub fn shown(&self) -> WikiSource {
         WikiSource {
             id: self.id,
             kind: self.kind.clone(),

@@ -85,8 +85,8 @@ pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
 pub use kept::{keep, keep_in, kept, let_go};
 pub use live::{
-    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live,
-    shows_live, when_live,
+    Deed, Front, Live, LiveAbout, Shown, all_live, choose_live, close_live, end_live, on_live, show_live, shows_live,
+    when_live,
 };
 pub use loaded::{Loaded, TryAgain, could_not_load};
 pub use news::{HubIs, every_minute, fetch_again, last_heard, on_any_change, on_change, on_fetch_again};
@@ -97,7 +97,7 @@ pub use nudge::{
 pub use online::{Online, ask_hub, follow, online, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
-pub use reference::{Go, Reference, Ways, icon_of_kind};
+pub use reference::{Go, Reference, Ways, icon_of_kind, kind_in_words};
 pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
@@ -113,10 +113,11 @@ pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, 
 pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
-    follow_window, forget_window_set, frame, gather, is_on_top, is_test_copy, keep_windows_for_later, new_tab, next_tab,
-    on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame, remember_window,
-    reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in, stay_on_top,
-    tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets, window_used_last,
+    follow_window, forget_window_set, frame, gather, is_on_top, is_test_copy, keep_windows_for_later, new_tab,
+    next_tab, on_windows_change, open_tab, open_window, open_window_set, own_section, own_window, plain_frame,
+    remember_window, reopen_windows, save_window_set, save_windows, show, show_and, show_twice, show_window, shown_in,
+    stay_on_top, tab_count, tab_to_window, thing, usual_place, when_none_is_left, window_count, window_sets,
+    window_used_last,
 };
 
 use gpui_kit::{App, BorrowAppContext, Global, SharedString};

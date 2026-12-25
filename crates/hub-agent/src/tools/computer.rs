@@ -142,8 +142,8 @@ macro_rules! on_the_computer {
                 permission(work, input)
             }
 
-            fn waits_for(work: &Work, _: &Self::Input) -> Option<WaitsFor> {
-                device(work)
+            async fn waits_for(work: &Work, _: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+                Ok(device(work))
             }
 
             async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {

@@ -1,6 +1,7 @@
 //! The wiki with a real database, and a drawer of papers that stands for the rest of the hub.
 
 mod share;
+mod sources;
 
 use std::{
     collections::HashMap,
@@ -12,6 +13,7 @@ use std::{
 use futures::future::BoxFuture;
 use hub_home::Circles;
 use hub_index::{Audience, Index, Key, OUTSIDE, Reader, Source, Thing, version_of};
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
@@ -119,8 +121,11 @@ impl Kit {
         let index = Index::new(folder.path().join("index"));
         let live = Live::default();
         let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
-        let wikis = Wikis::open(database.pool(&admin), &accounts, circles.clone(), index.clone(), live.clone());
+        let internet = Internet::new(false).unwrap();
+        let pool = database.pool(&admin);
+        let wikis = Wikis::open(pool, &accounts, circles.clone(), index.clone(), internet, live.clone());
         let wikis = wikis.await.unwrap();
+        index.add_circles(circles.clone());
         let drawer = Drawer::default();
         index.add(Arc::new(drawer.clone()));
         hub_wiki::add_to(&index, &wikis);
@@ -432,12 +437,13 @@ async fn one_answer_names_everything_that_is_wrong() {
         add("Wears size 39", is_size()),
         add("Likes red", from(Evidence::Unknown("memo-1".into()), "red")),
         add("Plays handball", is_sport()),
+        add("- *Is it 38 or 39?*", is_size()),
     ];
     let about = Some(("Her shoes and sports".into(), vec![]));
     let bad = Write { name: Some("Emma".into()), about: about.clone(), ..write(None, steps) };
     let Err(WikiError::Refused(why)) = wiki.write(bad).await else { panic!("it was written") };
-    for part in ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"]
-    {
+    let parts = ["Nothing is written", "needs a folder", "“Shoes”", "begin with ##", "number 39", "source “memo-1”"];
+    for part in parts.into_iter().chain(["39?*” is a question"]) {
         assert!(why.contains(part), "{part}: {why}");
     }
     assert!(!why.contains("handball") && !why.contains("Her shoes"), "{why}");
@@ -513,7 +519,12 @@ async fn people_have_the_last_word() {
         let house = page(&wiki, "The house").await;
         assert_eq!(texts(&house).contains(&"The hedge is cut in June"), stays);
         if stays {
-            wiki.write(write(Some(id), vec![Step::Remove { number: new, cites }])).await.unwrap();
+            // The line against it stays as well, until somebody says something about it.
+            let remove = |cites| write(Some(id), vec![Step::Remove { number: new, cites }]);
+            refused(wiki.write(remove(cites)).await, "Both stay until someone decides");
+            let after_all = NewMemo { at: Timestamp::now(), ..memo("The hedge is cut in June", "in June after all") };
+            let said = kit.wikis.remember(after_all, &[HOME], &TimeZone::UTC).await.unwrap().id;
+            wiki.write(remove(from(Evidence::Source(said), "in June after all"))).await.unwrap();
         }
     }
     let settled = page(&wiki, "The house").await;

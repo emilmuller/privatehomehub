@@ -3,6 +3,7 @@
 mod common;
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,11 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    routing::post,
+};
 use common::{
     TestHub, family, family_with_leo,
     friends::{self, Friends, friends},
@@ -31,8 +36,8 @@ use hub_client::{
             Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content, ConversationChange,
             ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy,
             Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
-            ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch, When,
-            browser::{BrowserNews, Glimpse},
+            ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             record::{self, Did, Record},
         },
@@ -41,9 +46,9 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind,
-            MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft,
-            ThreadLine, Told, Wish,
+            Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
+            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview,
+            OverviewLine, Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -119,6 +124,11 @@ impl Seen {
     fn is_about_sharing(&self) -> bool {
         self.last().ends_with("Have they asked for it?")
     }
+
+    /// Whether the hub wants to know if somebody has to say yes to a step on a website.
+    fn is_about_a_step(&self) -> bool {
+        self.last().ends_with("Does it need a yes?")
+    }
 }
 
 #[derive(Clone)]
@@ -191,6 +201,7 @@ async fn answer(State(model): State<FakeModel>, Json(request): Json<Value>) -> a
     let say = match () {
         () if seen.is_title() => say("A fitting title"),
         () if seen.is_about_sharing() => say(*model.shares.lock().unwrap()),
+        () if seen.is_about_a_step() => say(if seen.last().contains("<name>Delete") { "yes" } else { "no" }),
         () => (model.script)(&seen),
     };
     model.seen.lock().unwrap().push(seen.0);
@@ -412,11 +423,6 @@ async fn somebody_else_searches_the_web_for_it() {
     let ai = emil.ai();
     let tools = |seen: &Value| seen["tools"].to_string().contains("search_web");
     let id = new_chat(&ai).await;
-    ai.say(id, "How warm is it?").await.unwrap();
-    let details = until_idle(&ai, id).await;
-    assert!(results(&details)[0].1, "no model here can search");
-    assert!(!model.seen.lock().unwrap().iter().any(tools));
-
     let mut settings = ai.settings().await.unwrap();
     settings.models[0].web_search = true;
     ai.change_settings(&settings).await.unwrap();
@@ -424,7 +430,7 @@ async fn somebody_else_searches_the_web_for_it() {
     let details = until_idle(&ai, id).await;
     assert!(answers(&details).last().unwrap().contains("I heard: It is 7 degrees"));
     let seen = model.seen.lock().unwrap();
-    assert!(tools(seen.last().unwrap()));
+    assert!(seen.iter().any(tools));
     // Whoever searches knows the question and nothing else.
     let search =
         seen.iter().map(|seen| Seen(seen.clone())).find(|seen| seen.all().contains("in Oslo?") && !tools(&seen.0));
@@ -448,6 +454,72 @@ async fn somebody_else_searches_the_web_for_it() {
     assert!(request.input.iter().any(|part| part.text.contains("How warm is it in Oslo?")), "{request:?}");
     assert!(request.output.contains("7 degrees"));
     assert_eq!(refusal(anna.ai().kept(id, kept.id).await.unwrap_err()), ProblemCode::NotFound);
+}
+
+/// A SearXNG at home that knows one page.
+async fn searxng() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let search = async |Query(asked): Query<HashMap<String, String>>| {
+        assert_eq!((asked["format"].as_str(), asked["q"].as_str()), ("json", "oslo temperature now"));
+        let page = json!({ "url": "https://example.com/oslo", "title": "Oslo", "content": "It is 7 degrees.",
+            "publishedDate": "2026-12-25" });
+        Json(json!({ "results": [page] }))
+    };
+    let app = Router::new().route("/search", axum::routing::get(search));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    address
+}
+
+#[tokio::test]
+async fn the_hub_searches_the_web_when_no_model_can() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 30_000, |seen| match () {
+        // It should be able to, but finds nothing.
+        () if seen.all().starts_with("You search the web") => say(""),
+        () if seen.last_is_result() => say(&format!("I heard: {}", seen.last())),
+        () => {
+            let question = "How warm is it in Oslo?";
+            call("search_web", json!({ "question": question, "queries": ["oslo temperature now"] }))
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    assert_eq!(settings.web_search.engine, SearchEngine::Parallel, "there is always one");
+    settings.web_search = WebSearch { engine: SearchEngine::Searxng, ..WebSearch::default() };
+    assert!(ai.change_settings(&settings).await.is_err(), "nobody knows where it is");
+    settings.web_search.address = Some(searxng().await);
+    for has_own in [false, true] {
+        settings.models[0].web_search = has_own;
+        ai.change_settings(&settings).await.unwrap();
+        let id = new_chat(&ai).await;
+        ai.say(id, "How warm is it?").await.unwrap();
+        let details = until_idle(&ai, id).await;
+        // The model that was chosen reads it itself.
+        let answer = answers(&details).pop().unwrap();
+        assert!(answer.contains("# Oslo (2026-12-25)\nhttps://example.com/oslo\nIt is 7 degrees."), "{answer}");
+        let asked = model
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| Seen((*seen).clone()).all().starts_with("You search the web"))
+            .count();
+        assert_eq!(asked, usize::from(has_own));
+
+        // People can look up who was asked, and for what.
+        let acts = records(&details).pop().unwrap().acts;
+        let Did::Searched { with, queries, pages } = &acts.last().unwrap().did else { panic!("{acts:?}") };
+        assert_eq!(
+            (with.as_str(), &queries[..], pages.len()),
+            ("SearXNG", &["oslo temperature now".to_owned()][..], 1)
+        );
+        assert_eq!(acts.len(), 1 + usize::from(has_own), "{acts:?}");
+        let sent = format!("{:?}", details.entries);
+        assert!(sent.contains("Web search: “oslo temperature now”"), "{sent}");
+    }
 }
 
 /// Who answered, and for whom.
@@ -2987,14 +3059,16 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
 
     // Every step on a page is there in words, with a picture of what came of it.
     let steps = records(&waiting);
-    let (Did::Opened { page, picture }, Did::Used { picture: Some(kept), .. }) =
-        (&steps[0].acts[0].did, &steps[1].acts[1].did)
-    else {
-        panic!("{steps:?}");
-    };
+    let Did::Opened { page, picture } = &steps[0].acts[0].did else { panic!("{steps:?}") };
     assert!(page.title == "Trains" && picture.is_some(), "{page:?}");
-    let used = steps[1].acts.iter().map(|act| if let Did::Used { what, .. } = &act.did { what } else { "" });
-    assert_eq!(used.collect::<Vec<_>>(), ["Typing “Oslo” in “To”", "Clicking “Search”"]);
+    let used: Vec<_> = steps[1].acts.iter().map(|act| &act.did).collect();
+    // Between the two, the model for small tasks says whether the button needs a yes.
+    let [Did::Used { what, .. }, Did::Asked { .. }, Did::Used { what: next, page, picture: Some(kept) }] = &used[..]
+    else {
+        panic!("{used:?}");
+    };
+    assert_eq!((what.as_str(), next.as_str()), ("Typing “Oslo” in “To”", "Clicking “Search”"));
+    assert!(page.address.ends_with("/found?to=Oslo"), "{page:?}");
     assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
 
     // An app that also works without the hub sees the page live, too, and nobody else does.
@@ -3014,6 +3088,191 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
     assert!(address.starts_with("http://127.0.0.1"), "{address}");
     assert!(anna.ai().browser(chat).await.is_err());
+}
+
+/// A shop where Kari has an account. Returns its address and how often somebody has ordered or deleted something there.
+async fn shop() -> (String, Arc<Mutex<Vec<&'static str>>>) {
+    use axum::{
+        http::{HeaderMap, header},
+        response::{Html, IntoResponse, Redirect},
+        routing::get,
+    };
+    let done = Arc::<Mutex<Vec<&'static str>>>::default();
+    let page = async |headers: HeaderMap| {
+        let cookies = headers.get(header::COOKIE).and_then(|value| value.to_str().ok()).unwrap_or_default();
+        Html(match cookies.contains("who=kari-for-real") {
+            false => {
+                r#"<title>Sign in</title><form method="post" action="/enter"><input name="who" autofocus>
+                <input name="secret" type="password"><button>Sign in</button></form>"#
+            }
+            true => {
+                r#"<title>Shop</title><h1>Hello Kari</h1><form>
+                <button type="button" onclick="said.textContent = 'In the cart'">Add tea</button></form>
+                <p id="said"></p><form method="post" action="/delete"><button>Delete my account</button></form>
+                <form method="post" action="/order"><p>Tea, 249,00 kr</p><input name="cardnumber" value="4111">
+                <button>Order now</button></form>"#
+            }
+        })
+    };
+    let enter = async |body: String| match body.as_str() {
+        "who=kari&secret=tea" => {
+            let cookie = [(header::SET_COOKIE, "who=kari-for-real; Path=/; HttpOnly")];
+            (cookie, Redirect::to("/")).into_response()
+        }
+        _ => Html("Wrong password").into_response(),
+    };
+    let does = |what: &'static str| {
+        let done = done.clone();
+        post(async move || {
+            done.lock().unwrap().push(what);
+            Html(format!("<h1>Done: {what}</h1>"))
+        })
+    };
+    let app = Router::new()
+        .route("/", get(page))
+        .route("/enter", post(enter))
+        .route("/order", does("order"))
+        .route("/delete", does("delete"));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://shop.localhost:{}/", listener.local_addr().unwrap().port());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (address, done)
+}
+
+/// Whether any file in a folder contains this.
+fn is_somewhere(folder: &std::path::Path, text: &str) -> bool {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|entry| match entry.path() {
+        path if path.is_dir() => is_somewhere(&path, text),
+        path => std::fs::read(path).is_ok_and(|all| all.windows(text.len()).any(|part| part == text.as_bytes())),
+    })
+}
+
+fn waits_for(details: &ConversationDetails) -> Option<(Uuid, WaitsFor)> {
+    details.calls.iter().find_map(|call| Some((call.id, call.waits_for.clone()?)))
+}
+
+#[tokio::test]
+async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_counts() {
+    if !hub_browser::Browsers::is_there() {
+        return;
+    }
+    let (address, done) = shop().await;
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let number = |page: &str, name: &str| -> u32 {
+        let at = page.find(name).unwrap_or_else(|| panic!("no {name} in {page}"));
+        page[page[..at].rfind('[').unwrap() + 1..].split(' ').next().unwrap().parse().unwrap()
+    };
+    let at = address.clone();
+    model(&emil, 100_000, move |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("Look at the shop") => call("browser_open", json!({ "url": at })),
+            () if last.contains("Order tea") => call("browser_open", json!({ "url": at })),
+            () if last.contains("field (only the person") || last.contains("button: Sign in]") => {
+                match seen.all().contains("Order tea") {
+                    true => call("browser_take_over", json!({ "what": "Sign in to the shop", "signs_in": true })),
+                    false => say("Nobody is signed in"),
+                }
+            }
+            () if last.contains("Hello Kari") && seen.all().contains("Look at the shop") => say("Kari is signed in"),
+            () if last.contains("Step 2: This one needs") => {
+                let order = json!({ "click": number(&last, "Order now") });
+                call("browser_confirm", json!({ "step": order, "summary": "Order tea for 249 kr" }))
+            }
+            () if last.contains("Hello Kari") && !last.contains("In the cart") => call(
+                "browser_use",
+                json!({ "purpose": "Ordering tea", "steps": [
+                    { "click": number(&last, "Add tea") }, { "click": number(&last, "Delete my account") }
+                ] }),
+            ),
+            () => say(&last),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let look = async |ai: &Ai| {
+        let chat = new_chat(ai).await;
+        ai.say(chat, "Look at the shop").await.unwrap();
+        (chat, until_idle(ai, chat).await)
+    };
+
+    let chat = new_chat(&ai).await;
+    ai.say(chat, "Order tea").await.unwrap();
+    let asked = until(&ai, chat, "a sign-in", |details| waits_for(details).is_some()).await;
+    let Some((sign_in, WaitsFor::TakeOver { site, sign_in: Some(page), .. })) = waits_for(&asked) else {
+        panic!("{asked:?}")
+    };
+    assert_eq!((site.as_str(), &page), ("shop.localhost", &address));
+
+    // They sign in with their own hands. Nobody else can, not even with the right number.
+    let website = ai.begin_sign_in(&page).await.unwrap();
+    assert!(website.signed_in_at.is_none() && ai.websites().await.unwrap().is_empty());
+    let key = |key: &str, text: Option<&str>| {
+        [true, false].map(|is_down| Hand::Key {
+            key: key.into(),
+            text: text.filter(|_| is_down).map(Into::into),
+            held: Default::default(),
+            is_down,
+        })
+    };
+    let write = |text: &str| Hand::Write { text: text.into() };
+    let hands: Vec<_> = [write("kari")]
+        .into_iter()
+        .chain(key("Tab", None))
+        .chain([write("tea")])
+        .chain(key("Enter", Some("\r")))
+        .collect();
+    for id in [website.id, chat] {
+        assert_eq!(refusal(anna.ai().use_page(id, &hands).await.unwrap_err()), ProblemCode::NotFound);
+    }
+    for refused in [
+        anna.ai().end_sign_in(website.id).await.map(drop),
+        anna.ai().cancel_sign_in(website.id).await,
+        anna.ai().forget_website(website.id).await,
+    ] {
+        assert_eq!(refusal(refused.unwrap_err()), ProblemCode::NotFound);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    ai.use_page(website.id, &hands).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(ai.end_sign_in(website.id).await.unwrap().signed_in_at.is_some());
+    ai.answer(sign_in, &Answer::AllowOnce).await.unwrap();
+
+    // What is harmless is done, and the rest is held back until they say yes to exactly that.
+    let is_about_a_step =
+        |details: &ConversationDetails| matches!(waits_for(details), Some((_, WaitsFor::Approval { .. })));
+    let asked = until(&ai, chat, "a question", is_about_a_step).await;
+    let told = results(&asked);
+    assert!(told[1].0.contains("(signed in as the person)") && told[1].0.contains("Hello Kari"), "{told:?}");
+    assert!(told[2].1 && told[2].0.contains("In the cart") && !told[2].0.contains("4111"), "{told:?}");
+    let Some((order, WaitsFor::Approval { question, details, can_always, can_repeat, .. })) = waits_for(&asked) else {
+        panic!("{asked:?}")
+    };
+    assert_eq!((question.as_str(), can_always, can_repeat), ("Order tea for 249 kr", false, false));
+    assert!(
+        details.starts_with("Website: shop.localhost\nStep: Clicking “Order now”") && details.contains("249,00 kr"),
+        "{details}"
+    );
+    assert!(done.lock().unwrap().is_empty());
+    ai.answer(order, &Answer::AllowOnce).await.unwrap();
+    let end = until_idle(&ai, chat).await;
+    assert!(answers(&end).last().unwrap().contains("Done: order"), "{end:?}");
+    assert_eq!(*done.lock().unwrap(), ["order"]);
+
+    // It is theirs alone, also after the hub has started anew, and nothing of it can be read on the disk.
+    let folder = hub.folder.path().to_owned();
+    let hub = hub.restart_after(|folder| assert!(!is_somewhere(folder, "kari-for-real"))).await;
+    assert!(folder.exists());
+    assert_eq!(answers(&look(&ai).await.1).last().unwrap(), "Kari is signed in");
+    assert_eq!(answers(&look(&anna.ai()).await.1).last().unwrap(), "Nobody is signed in");
+    let mine = ai.websites().await.unwrap();
+    assert!(mine.len() == 1 && mine[0].used_at.is_some() && anna.ai().websites().await.unwrap().is_empty());
+
+    ai.forget_website(mine[0].id).await.unwrap();
+    assert!(ai.websites().await.unwrap().is_empty());
+    assert_eq!(answers(&look(&ai).await.1).last().unwrap(), "Nobody is signed in");
+    drop(hub);
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -4843,6 +5102,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("send_message", json!({ "to": "Anna", "text": WORD })),
         ("web_fetch", json!({ "url": page })),
         ("browser_open", json!({ "url": page })),
+        ("browser_take_over", json!({ "what": "Sign in", "signs_in": true, "url": page })),
         (
             "create_schedule",
             json!({
@@ -4873,6 +5133,14 @@ async fn a_word_from_an_email_reaches_nobody_else() {
             "run_script" => assert!(all[1].1 && all[1].0.contains("needs permission"), "{all:?}"),
             // A draft is for Emil alone.
             "write_mail" => assert!(!all[1].1, "{all:?}"),
+            // They only see where they sign in, so that is all that the website gets.
+            "browser_take_over" => {
+                let sign_in = after.calls.iter().find_map(|call| match &call.waits_for {
+                    Some(WaitsFor::TakeOver { sign_in, .. }) => sign_in.clone(),
+                    _ => None,
+                });
+                assert_eq!(sign_in.as_deref(), Some("http://127.0.0.1:9/"), "{all:?}");
+            }
             _ => assert!(asks, "{tool} did not ask: {all:?}"),
         }
     }
@@ -4959,7 +5227,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
             let asks = last.contains("Which time");
             let entry = json!({
                 "number": 1, "kind": "for_you", "gist": "", "to_answer": asks, "to_remember": asks, "to_do": true,
-                "scam": last.contains("gift cards"), "rules": [],
+                "scam": last.contains("gift cards"), "why": "Offers you two times", "rules": [],
             });
             call("sort_mail", json!({ "mails": [entry] }))
         }
@@ -5027,6 +5295,20 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     };
     assert!(found.to_do.is_empty() && is_read("17:40 or 18:20") && !is_read("gift cards"));
 
+    // Emil can see who did all that, why, and exactly what the model got to read. Anna can see none of it.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let [read, sorted] = &history[..] else { panic!("{history:?}") };
+    assert!(read.by == Author::Sorter && sorted.by == Author::Sorter, "{history:?}");
+    assert_eq!(sorted.did, [MailDid::Sorted(Kind::ForYou), MailDid::NeedsReply(true)]);
+    assert_eq!(read.did, [MailDid::ToDo("Pick a time for the parents' evening".into()), MailDid::Suggested(2)]);
+    assert_eq!(sorted.why.as_deref(), Some("Offers you two times"));
+    assert_eq!(read.why.as_deref(), Some("Someone is waiting for a reply"));
+    assert_eq!(thread.read_by.as_ref(), Some(read));
+    let request = emil.model_request(sorted.request.unwrap()).await.unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("17:40 or 18:20")), "{request:?}");
+    assert_eq!(Some(&request.made.by), sorted.model.as_ref());
+    assert!(anna.model_request(sorted.request.unwrap()).await.is_err() && anna.mail_history(line.id).await.is_err());
+
     // The event comes with the reply, and nothing is in the calendar before it is out.
     let begins = Some(Begins::Answer(thread.mails[0].id));
     let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
@@ -5049,6 +5331,16 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     let kept = evenings(&emil).await;
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
+
+    // Emil sent it, and the AI has only written it: first at the press of a button, and then the assistant.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let wrote = history.into_iter().filter(|deed| deed.did == [MailDid::Drafted]);
+    let wrote: Vec<_> = wrote.map(|deed| (deed.by, deed.why)).collect();
+    assert_eq!(wrote, [(Author::Assistant, None), (Author::Sorter, Some("You asked for it".into()))]);
+
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": line.id, "history": true })).await;
+    let why = "Sorted into Personal, Marked as needs reply by the AI that sorts new mail. Reason: Offers you two times";
+    assert!(said.contains(why), "{said}");
 
     // Other things to do are done when somebody says so.
     service.deliver("emil@post.example", &letter("Plumber <hi@pipes.example>", "Bill", "300 kr, please."));

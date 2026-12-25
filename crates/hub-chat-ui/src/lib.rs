@@ -47,6 +47,7 @@ pub mod motion;
 mod naming;
 mod news;
 pub mod offers;
+mod own_hands;
 mod page;
 mod places;
 mod planned;
@@ -55,6 +56,7 @@ mod project;
 mod setup;
 mod skill;
 mod start;
+mod take_over;
 pub mod talk;
 pub mod tasks;
 mod terminal;
@@ -62,6 +64,7 @@ mod timeline;
 mod transcript;
 mod uses;
 mod watch;
+mod websites;
 
 use std::{path::PathBuf, rc::Rc};
 

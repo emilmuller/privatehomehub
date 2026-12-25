@@ -6,8 +6,8 @@ use futures::StreamExt;
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, EventEmitter, ObjectFit, Pixels, Point, RenderImage, SharedString, Task, Window,
-    canvas, div, img, px,
+    App, Bounds, Context, Div, Entity, EventEmitter, ObjectFit, Pixels, Point, RenderImage, SharedString, Stateful,
+    Task, Window, canvas, div, img, px,
 };
 use hub_app::{Account, online};
 use hub_client::protocol::ai::browser::{BrowserNews, Glimpse};
@@ -21,7 +21,8 @@ use crate::{motion::smooth, preview::for_screen};
 const AGAIN: Duration = Duration::from_millis(400);
 /// How long people see where the assistant has pressed.
 const POINTS: Duration = Duration::from_millis(1400);
-/// How wide it is in a chat, and in a window of its own.
+/// How wide it is beside a question, in a chat, and in a window of its own.
+const BESIDE: f32 = 320.;
 const SMALL: f32 = 520.;
 const LARGE: f32 = 1080.;
 
@@ -160,6 +161,16 @@ impl Watch {
         self.size.1 / self.size.0
     }
 
+    /// Where a place in the window is on the page, in its own measures.
+    pub fn spot(&self, position: Point<Pixels>) -> (f32, f32) {
+        let (scale, corner) = self.fit();
+        let on_page = |position: Pixels, from: Pixels, corner: Pixels, size: f32| {
+            (f32::from(position - from - corner) / scale.max(f32::EPSILON)).clamp(0., size)
+        };
+        let from = self.place.get().origin;
+        (on_page(position.x, from.x, corner.x, self.size.0), on_page(position.y, from.y, corner.y, self.size.1))
+    }
+
     /// How large the page is shown, and where its corner is in the room that it has.
     fn fit(&self) -> (f32, Point<Pixels>) {
         let room = self.place.get().size;
@@ -191,6 +202,15 @@ impl Render for Watch {
 
 /// How it stands in a chat. A press shows it in a window of its own, live as well.
 pub fn in_chat(watch: &Entity<Watch>, cx: &mut App) -> impl IntoElement + use<> {
+    card(watch, SMALL, cx)
+}
+
+/// The page beside a question about it.
+pub fn beside_question(watch: &Entity<Watch>, cx: &mut App) -> impl IntoElement + use<> {
+    card(watch, BESIDE, cx).flex_none()
+}
+
+fn card(watch: &Entity<Watch>, wide: f32, cx: &mut App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let shown = watch.read(cx);
@@ -207,11 +227,11 @@ pub fn in_chat(watch: &Entity<Watch>, cx: &mut App) -> impl IntoElement + use<> 
         .border_color(c.divider)
         .text_caption(&style)
         .child(Icon::Globe.size(px(12.)).text_color(c.text_secondary))
-        .child(div().flex_none().max_w(px(SMALL / 2.)).truncate().text_color(c.text).child(title))
+        .child(div().flex_none().max_w(px(wide / 2.)).truncate().text_color(c.text).child(title))
         .child(div().min_w_0().truncate().text_color(c.text_tertiary).child(address));
     div()
         .id("watch")
-        .w(px(SMALL))
+        .w(px(wide))
         .max_w_full()
         .rounded(px(12.))
         .border_1()
@@ -233,7 +253,7 @@ pub fn in_chat(watch: &Entity<Watch>, cx: &mut App) -> impl IntoElement + use<> 
             open_beside(name.clone(), px(LARGE + 48.), make, window, cx);
         })
         .child(head)
-        .child(div().w_full().h(px(SMALL * ratio)).child(watch.clone()))
+        .child(div().w_full().h(px(wide * ratio)).child(watch.clone()))
 }
 
 struct Larger(Entity<Watch>);

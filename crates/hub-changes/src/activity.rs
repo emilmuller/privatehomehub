@@ -94,6 +94,16 @@ impl History {
         }
         Err(ChangesError::NotFound)
     }
+
+    /// The same for a single one of them.
+    pub async fn request(&self, viewer: Viewer, id: Uuid) -> Result<ModelRequest> {
+        for (_, home) in self.homes(viewer).await? {
+            if let Some(request) = home.request_of_activity(id).await? {
+                return Ok(request);
+            }
+        }
+        Err(ChangesError::NotFound)
+    }
 }
 
 /// Those that are a part of something else that this person can see.
