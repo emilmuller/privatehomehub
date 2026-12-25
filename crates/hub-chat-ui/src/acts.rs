@@ -12,7 +12,7 @@ use hub_client::protocol::ai::{
     Made,
     record::{Act, Did, Kept, Record, WebPage},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, dialog_content, open_beside, pt};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, StyledText, dialog_content, open_beside};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -449,7 +449,6 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
             .rounded(px(12.))
             .bg(c.subtle_hover)
             .text_caption(&style)
-            .text_size(pt(11.5))
             .text_color(c.text_secondary)
             .cursor_pointer()
             .hover(|this| this.bg(c.subtle_pressed).text_color(c.text))
