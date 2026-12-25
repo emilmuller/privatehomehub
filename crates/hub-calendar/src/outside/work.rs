@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hub_protocol::{calendar::Audience, homes::CALENDARS};
 use tokio::{
     sync::{Notify, OwnedMutexGuard},
     task::JoinSet,
@@ -13,10 +14,13 @@ use tokio::{
 use uuid::Uuid;
 
 use super::{PART, Uses, caldav::Trouble, sync::Failed};
-use crate::{CalendarError, Calendars, Result};
+use crate::{CalendarError, Calendars, Result, store::Store};
 
 /// How often to look while nobody else does.
 const ROUND: Duration = Duration::from_secs(2 * 60);
+
+/// The same for a side that says when something is new, in case that got lost.
+const ROUND_IF_TOLD: Duration = Duration::from_secs(60 * 60);
 
 /// While somebody has the calendar open, it is looked at again after this long.
 const FRESH: Duration = Duration::from_secs(30);
@@ -24,6 +28,9 @@ const FRESH: Duration = Duration::from_secs(30);
 /// After something went wrong, the time doubles from the first to the second.
 const FIRST_WAIT: Duration = Duration::from_secs(30);
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// After something new was heard of while it went wrong.
+const ONCE_MORE: Duration = Duration::from_secs(1);
 
 /// Trying a wrong password again and again locks people out of their accounts.
 const LOCKED_OUT: Duration = Duration::from_secs(12 * 60 * 60);
@@ -33,6 +40,8 @@ const LOCKED_OUT: Duration = Duration::from_secs(12 * 60 * 60);
 struct Pace {
     is_busy: bool,
     looked: Option<Instant>,
+    /// Something new was heard of while it was busy, which it may have missed.
+    is_behind: bool,
     /// What its events were like then.
     state: Option<(i64, i64)>,
     failures: u32,
@@ -72,6 +81,7 @@ impl Worker {
         for calendar in calendars {
             if let Some(pace) = lock(&self.0.paces).get_mut(&calendar) {
                 (pace.failures, pace.wait_until, pace.looked) = (0, None, None);
+                pace.is_behind = pace.is_busy;
             }
         }
         self.wake();
@@ -83,16 +93,22 @@ impl Worker {
         turn.lock_owned().await
     }
 
-    /// Whether it is time to look at a calendar, or only to tell the other side what is new here.
-    fn is_due(&self, calendar: Uuid, state: (i64, i64)) -> Option<bool> {
+    /// Whether it is time to look at a calendar, or only to tell the other side what is new here. `is_told` if the other
+    /// side says when something is new there.
+    fn is_due(&self, calendar: Uuid, state: (i64, i64), is_told: bool) -> Option<bool> {
         let was_seen = lock(&self.0.seen).is_some_and(|seen| seen.elapsed() < FRESH);
+        let round = match (is_told, was_seen) {
+            (true, _) => ROUND_IF_TOLD,
+            (false, true) => FRESH,
+            (false, false) => ROUND,
+        };
         let mut paces = lock(&self.0.paces);
         let pace = paces.entry(calendar).or_default();
         if pace.is_busy || pace.wait_until.is_some_and(|until| Instant::now() < until) {
             return None;
         }
         let since = pace.looked.map(|looked| looked.elapsed());
-        let look = since.is_none_or(|since| since >= if was_seen { FRESH } else { ROUND });
+        let look = since.is_none_or(|since| since >= round);
         let is_due = look || pace.state != Some(state);
         pace.is_busy = is_due;
         is_due.then_some(look)
@@ -101,15 +117,17 @@ impl Worker {
     fn done(&self, calendar: Uuid, look: bool, state: Option<(i64, i64)>, went: &std::result::Result<(), Failed>) {
         if let Some(pace) = lock(&self.0.paces).get_mut(&calendar) {
             pace.is_busy = false;
+            let is_behind = std::mem::take(&mut pace.is_behind);
             match went {
                 Ok(()) => {
                     (pace.failures, pace.wait_until, pace.state) = (0, None, state);
                     if look {
-                        pace.looked = Some(Instant::now());
+                        pace.looked = Some(Instant::now()).filter(|_| !is_behind);
                     }
                 }
                 Err(why) => {
                     let wait = match why {
+                        _ if is_behind => ONCE_MORE,
                         Failed::There(Trouble::SignIn(_)) => LOCKED_OUT,
                         _ => (FIRST_WAIT * 2u32.pow(pace.failures.min(10))).min(LONGEST_WAIT),
                     };
@@ -154,7 +172,9 @@ impl Calendars {
         for account in self.accounts.all()? {
             for (calendar, used) in account.used_for::<Uses>(PART) {
                 let store = self.store_of(account.user, used.audience).await?;
-                let Some(look) = self.worker.is_due(calendar, store.state_of(calendar).await?) else { continue };
+                let Some(look) = self.worker.is_due(calendar, store.state_of(calendar).await?, false) else {
+                    continue;
+                };
                 let (calendars, account) = (self.clone(), account.clone());
                 working.spawn(async move {
                     let _turn = calendars.worker.turn(calendar).await;
@@ -175,6 +195,27 @@ impl Calendars {
                     calendars.worker.done(calendar, look, state, &went);
                 });
             }
+        }
+        self.begin_at_homes(working).await
+    }
+
+    async fn begin_at_homes(&self, working: &mut JoinSet<()>) -> Result<()> {
+        for got in
+            self.homes.got(CALENDARS).await?.into_iter().filter(|got| !got.hidden && self.homes.is_here(got.home))
+        {
+            let store = Store::open(self.family.clone(), Audience::Family).await?;
+            let state = store.state_of(got.id).await?;
+            let Some(look) = self.worker.is_due(got.id, state, true) else { continue };
+            let calendars = self.clone();
+            working.spawn(async move {
+                let _turn = calendars.worker.turn(got.id).await;
+                let state = store.state_of(got.id).await.ok();
+                let went = calendars.bring_home(&got, store, look).await;
+                if let Err(why) = &went {
+                    tracing::info!("A calendar of another home is not up to date: {why}");
+                }
+                calendars.worker.done(got.id, look, state, &went);
+            });
         }
         Ok(())
     }

@@ -33,8 +33,19 @@ pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use whereabouts::SharingPill;
 
+use std::sync::Arc;
+
+use gpui_kit::App;
 use hub_app::Section;
+use hub_client::messenger::ChatView;
 use hub_ui::Icon;
+
+/// Every chat as this device knows it, for whoever makes a copy. `None` while something may still be missing.
+pub fn all_chats(cx: &mut App) -> Option<Vec<Arc<ChatView>>> {
+    let chats = chats::Chats::of(cx);
+    let chats = chats.read(cx);
+    (chats.is_open() && !chats.is_catching_up()).then(|| chats.view().chats.clone())
+}
 
 /// Stays open while people go to other places in the app, so that half a sentence is still there later.
 pub const MESSAGES: Section =

@@ -53,7 +53,7 @@ impl MailPage {
                     .map_or("Folder".into(), |folder| folder.name.clone().into())
             }
             Here::In(place) => words::place(place).0.into(),
-            Here::Settings(_) => return div().into_any_element(),
+            Here::Assistant | Here::Settings(_) => return div().into_any_element(),
         };
         let is_of_writing = matches!(self.here, Here::Drafts | Here::Scheduled) && words.is_empty();
         let filter = (!is_of_writing).then(|| {

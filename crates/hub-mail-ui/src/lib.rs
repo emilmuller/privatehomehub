@@ -7,6 +7,7 @@
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
 mod access;
+mod assistant;
 mod away;
 mod composer;
 mod connect;

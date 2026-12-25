@@ -11,7 +11,7 @@ use hub_app::{
 };
 use hub_client::{
     Topic,
-    protocol::{Post, Role, WallPhoto},
+    protocol::{Post, WallPhoto},
 };
 use hub_elements_ui::written::Writings;
 use hub_files_ui::{Room, Shelf, Shot, show_photos};
@@ -159,8 +159,8 @@ impl PostCard {
         cx: &Context<Self>,
     ) -> Option<(Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>)> {
         let post = &self.post;
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        if self.leaves.is_some() || post.author.home.is_some() || !(post.is_mine || is_owner) {
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        if self.leaves.is_some() || post.author.home.is_some() || !(post.is_mine || is_in_charge) {
             return None;
         }
         let edit = post.is_mine.then(|| Picked::from("Edit").icon(Icon::Edit));

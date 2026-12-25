@@ -167,7 +167,7 @@ impl Vault {
         let row: Option<Found> = sqlx::query_as(
             "select a.id, a.user_id, u.person_id, u.username, a.allowed,
                     coalesce(a.last_used_at > now() - interval '1 minute', false) as used_recently
-             from app_secrets s join apps a on a.id = s.app_id join users u on u.id = a.user_id
+             from app_secrets s join apps a on a.id = s.app_id join accounts u on u.id = a.user_id
              where (s.secret_hash = $1 and s.purpose = 'access' or s.secret_hash = $2 and s.purpose = 'password')
                and (s.expires_at is null or s.expires_at > now())",
         )

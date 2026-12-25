@@ -8,10 +8,10 @@ use gpui_kit::{
     App, ClipboardEntry, ClipboardItem, Context, Focusable, Global, ImageFormat, SharedString, WeakEntity, Window, div,
     px,
 };
-use hub_app::{Account, DraggedFiles, ask_folder, can_undo, failure, gone, online, open};
+use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
 use hub_client::{
     Error, Session,
-    protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space},
+    protocol::{ChangeFile, Destination, File, FileKind, HomeShows, NewFolder, Space, homes::FILES},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
@@ -41,6 +41,10 @@ pub enum Deed {
     Rename,
     Share,
     Hide,
+    /// Lets other homes see it.
+    Lend,
+    /// Takes what another home shares off the pages here.
+    Dismiss,
     OnHome,
     /// Photos in a folder are not among the photos, or are again.
     OutOfPhotos,
@@ -69,6 +73,8 @@ impl Deed {
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
             Self::Share => (Icon::People, "Share with everyone at home", ""),
             Self::Hide => (Icon::Lock, "Make private", ""),
+            Self::Lend => (Icon::Named("homes"), "Share with other homes", ""),
+            Self::Dismiss => (Icon::Named("eye-off"), "Hide", "Delete"),
             Self::OnHome => (Icon::Home, "Use on Home", ""),
             Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
             Self::IntoPhotos => (Icon::Photos, "Show in Photos", ""),
@@ -83,7 +89,8 @@ impl Deed {
         let (icon, text, shortcut) = self.looks();
         let picked = Picked::from(text).icon(icon);
         let picked = if shortcut.is_empty() { picked } else { picked.keys(keys(shortcut)) };
-        let first_of_group = matches!(self, Self::Cut | Self::Rename | Self::Trash | Self::Erase | Self::About);
+        let first_of_group =
+            matches!(self, Self::Cut | Self::Rename | Self::Trash | Self::Dismiss | Self::Erase | Self::About);
         if first_of_group { picked.divided() } else { picked }
     }
 }
@@ -209,6 +216,9 @@ impl Explorer {
                 _ => vec![Deed::Save, Deed::Copy],
             };
         }
+        if files.iter().any(|file| file.home.is_some()) {
+            return self.deeds_elsewhere(files, cx);
+        }
         // Only who added something can take it away from the others.
         let me = cx.global::<Account>().me.user_id;
         let share = match files.iter().any(|file| file.space == Space::Household) {
@@ -240,12 +250,54 @@ impl Explorer {
         }
         deeds.push(Deed::Rename);
         deeds.extend(share);
+        deeds.push(Deed::Lend);
         match file.kind {
             FileKind::Photo => deeds.push(Deed::OnHome),
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
             _ => {}
         }
         deeds.extend([Deed::Trash, Deed::About]);
+        deeds
+    }
+
+    /// What can be done with files of other homes. What is not possible there is left out.
+    fn deeds_elsewhere(&self, files: &[File], cx: &App) -> Vec<Deed> {
+        let is_shared_itself = |file: &File| file.home.is_some() && file.parent.is_none();
+        let can_edit = |file: &File| file.home.as_ref().is_none_or(|home| home.can_edit);
+        let all_inside = files.iter().all(|file| can_edit(file) && !is_shared_itself(file));
+        let mut deeds = match files {
+            [file] if file.kind == FileKind::Folder => {
+                let pinned = self.habits.read(cx).pinned().contains(&file.id);
+                vec![Deed::Open, Deed::Tab, Deed::Apart, if pinned { Deed::Unpin } else { Deed::Pin }]
+            }
+            [file] if file.kind == FileKind::Photo => vec![Deed::Open, Deed::Apart],
+            [file] if !open::is_program(&file.name) => vec![Deed::Open],
+            _ => vec![],
+        };
+        if files.len() == 1 && self.here.is_mixed() {
+            deeds.push(Deed::Find);
+        }
+        deeds.push(Deed::Save);
+        if all_inside {
+            deeds.push(Deed::Cut);
+        }
+        deeds.push(Deed::Copy);
+        if let [file] = files {
+            if file.kind == FileKind::Folder && can_edit(file) && self.can_paste(cx) {
+                deeds.push(Deed::Paste);
+            }
+            if all_inside {
+                deeds.push(Deed::Rename);
+            }
+        }
+        if all_inside {
+            deeds.push(Deed::Trash);
+        } else if files.iter().all(is_shared_itself) {
+            deeds.push(Deed::Dismiss);
+        }
+        if files.len() == 1 {
+            deeds.push(Deed::About);
+        }
         deeds
     }
 
@@ -256,6 +308,7 @@ impl Explorer {
             Deed::Rename | Deed::Trash if files.iter().any(|file| file.within.is_some()) => {
                 return self.say("This image is part of a document and can't be changed separately", cx);
             }
+            Deed::Trash if files.iter().all(|file| file.home.is_some() && file.parent.is_none()) => Deed::Dismiss,
             deed => deed,
         };
         match (deed, files) {
@@ -299,6 +352,11 @@ impl Explorer {
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
             (Deed::Share, _) => self.put(files, Target { space: Space::Household, folder: None }, false, cx),
             (Deed::Hide, _) => self.put(files, Target { space: Space::Private, folder: None }, false, cx),
+            (Deed::Lend, [file, ..]) => share(ToShare::new(FILES, file.id, file.name.clone()), window, cx),
+            (Deed::Dismiss, _) => {
+                self.choose_next(files, cx);
+                hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);
+            }
             (Deed::OnHome, [file, ..]) => show_on_home(HomeShows::Photo(file.id), cx),
             (Deed::OutOfPhotos | Deed::IntoPhotos, [file, ..]) => self.keep_out(file, deed == Deed::OutOfPhotos, cx),
             (Deed::Trash, _) => self.trash(files, cx),
@@ -370,7 +428,14 @@ impl Explorer {
             return;
         }
         let is_here = to.folder.map_or(Where::Top(to.space), Where::Folder) == self.here;
-        let copy = copy || files.iter().any(|file| file.within.is_some());
+        // Nothing moves from one home to another. It is there twice then, and each home has its own.
+        let folders = self.folders.read(cx);
+        let there = folders.share_of(to.folder);
+        let crosses = files.iter().any(|file| {
+            let share = file.home.as_ref().and_then(|_| folders.share_of(file.parent).or(Some(file.id)));
+            share != there
+        });
+        let copy = copy || crosses || files.iter().any(|file| file.within.is_some());
         let session = Account::session(cx);
         self.run(cx, async move {
             let to = destination(to);

@@ -3,6 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_imap::extensions::idle::IdleResponse;
+use hub_accounts::Account;
 use hub_protocol::mail::{DRAFTS, DraftState, FolderRole, MAIL, MailboxState};
 use jiff::Timestamp;
 use tokio::{
@@ -79,7 +80,11 @@ struct Signals {
 impl Mail {
     /// Has everything up to date, for as long as the hub runs.
     pub async fn work(self) {
-        let mut accounts = self.accounts().all().unwrap_or_default();
+        self.begin(self.accounts().all().unwrap_or_default()).await;
+        tokio::join!(self.keep_all(), self.keep_sorting());
+    }
+
+    async fn begin(&self, mut accounts: Vec<Account>) {
         accounts.retain(|account| crate::servers_of(account).is_some());
         for account in &accounts {
             let _ = self.0.jobs.send(Job::Keep(account.user, account.id));
@@ -92,7 +97,21 @@ impl Mail {
                 tracing::error!("Mail that should have been sent has to wait: {error}");
             }
         }
-        tokio::join!(self.keep_all(), self.keep_sorting());
+    }
+
+    /// Leaves the mailboxes of somebody alone, because their account here was removed. Other connections with the same
+    /// services rest as well, such as calendars.
+    pub fn let_go(&self, user: Uuid) {
+        self.accounts().set_resting(user, true);
+        let theirs = self.accounts().of(user).unwrap_or_default();
+        let mut workers = lock(&self.0.workers);
+        theirs.iter().for_each(|account| drop(workers.remove(&account.id)));
+    }
+
+    /// Goes on for somebody whose account was restored.
+    pub async fn take_up(&self, user: Uuid) {
+        self.accounts().set_resting(user, false);
+        self.begin(self.accounts().of(user).unwrap_or_default()).await;
     }
 
     async fn keep_all(&self) {
@@ -136,6 +155,12 @@ impl Mail {
         let store = self.store(user).await?;
         for draft in store.drafts().await? {
             match draft.state {
+                DraftState::Waiting { until } if self.0.setup.era.has_lost(until) => {
+                    let reason = "The hub was restored from an older backup and may have sent this before. Check your \
+                                  Sent folder to see if it was sent";
+                    let failed = DraftState::Failed { reason: reason.into() };
+                    store.set_draft_state(draft.id, &["waiting"], &failed).await?;
+                }
                 DraftState::Waiting { until } => self.send_later(user, draft.id, until),
                 DraftState::Sending => {
                     let reason =

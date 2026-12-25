@@ -175,15 +175,14 @@ impl Job for UseDevices {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let plugins = &work.account.hub.plugins;
         let plan = plan(&plugins.devices().await?, &input.orders)?;
-        if work.is_unasked() {
-            let ways = plan.iter().map(|(device, command)| {
-                let commands = way_back(device, command).ok_or_else(|| {
-                    Failure(format!("“{}” cannot be undone for {}, so suggest it instead.", command.name, device.name))
-                })?;
-                Ok(Back::Device { id: device.id, commands })
-            });
-            for back in ways.collect::<Result<Vec<_>, Failure>>()? {
-                work.can_go_back(back).await?;
+        for (device, command) in plan.iter().filter(|_| work.is_recorded()) {
+            match way_back(device, command) {
+                Some(commands) => work.can_go_back(Back::Device { id: device.id, commands }).await?,
+                None if work.is_unasked() => {
+                    let what = format!("“{}” cannot be undone for {}", command.name, device.name);
+                    return Err(Failure(format!("{what}, so suggest it instead.")));
+                }
+                None => {}
             }
         }
         let done = stream::iter(plan)

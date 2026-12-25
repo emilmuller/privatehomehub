@@ -164,14 +164,14 @@ impl Render for Allowed {
 }
 
 /// Every mailbox with its choice. It counts right away, without a button to save it.
-struct AllAccess {
+pub struct AllAccess {
     post: Entity<Post>,
     allowed: Entity<Allowed>,
     trouble: Option<SharedString>,
 }
 
 impl AllAccess {
-    fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         let post = Post::of(cx);
         cx.observe(&post, |_, _, cx| cx.notify()).detach();
         Self { post, allowed: cx.new(Allowed::new), trouble: None }
@@ -201,7 +201,7 @@ impl AllAccess {
 }
 
 impl Render for AllAccess {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mailboxes: Vec<Mailbox> = self.post.read(cx).mailboxes.ready().cloned().unwrap_or_default();
         let can_send = mailboxes.iter().any(|mailbox| mailbox.details.access == MailAccess::Send);
         let choices = mailboxes.iter().map(|mailbox| {
@@ -212,19 +212,27 @@ impl Render for AllAccess {
             choice(id, mailbox.address.clone(), mailbox.details.access, pick, cx)
         });
         let choices: Vec<_> = choices.collect();
-        let done = Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
-        let content = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .children(choices)
             .children(can_send.then(|| self.allowed.clone()))
-            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)));
+            .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
+    }
+}
+
+/// The same in a dialog.
+struct AccessDialog(Entity<AllAccess>);
+
+impl Render for AccessDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let done = Button::new("done", "Done").primary().on_click(|_, window, cx| close_dialog(window, cx));
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(dialog_content(content, window, cx))
+            .child(dialog_content(self.0.clone(), window, cx))
             .child(div().flex().justify_end().child(done))
     }
 }
@@ -251,7 +259,16 @@ impl Render for AccessRow {
             let title = if mailboxes.len() > 1 { "Email accounts" } else { "Email account" };
             let change = Button::new("access", "Change").on_click(|_, window, cx| {
                 let title = format!("{}'s access to email", HomeAssistant::begins(cx));
-                open_dialog(title, px(500.), |_, cx| cx.new(AllAccess::new), window, cx);
+                open_dialog(
+                    title,
+                    px(500.),
+                    |_, cx| {
+                        let all = cx.new(AllAccess::new);
+                        cx.new(|_| AccessDialog(all))
+                    },
+                    window,
+                    cx,
+                );
             });
             row(icon, title, each.collect::<Vec<_>>().join(", "), vec![change.into_any_element()], false, cx)
         });

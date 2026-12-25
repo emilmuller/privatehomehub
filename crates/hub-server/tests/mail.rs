@@ -642,7 +642,7 @@ async fn rules_count_from_the_moment_mail_arrives() {
     let tried = emil.try_mail_rule(&details).await.unwrap();
     assert_eq!((tried.in_inbox, tried.newest[0].subject.as_str()), (1, "Big sale"));
     assert_eq!(threads(&emil, INBOX, |_| true).await.len(), 2);
-    let rule = emil.add_mail_rule(&NewRule { details: details.clone(), also_old: true }).await.unwrap();
+    let rule = emil.add_mail_rule(&NewRule { details: details.clone(), also_old: true, task: None }).await.unwrap();
     assert!(rule.times == 1 && !rule.by_ai);
     assert_eq!(threads(&emil, INBOX, |_| true).await.len(), 1);
 
@@ -656,18 +656,18 @@ async fn rules_count_from_the_moment_mail_arrives() {
     details.is_on = false;
     emil.change_mail_rule(rule.id, &details).await.unwrap();
     let block = RuleDetails::block("bo@friends.example");
-    emil.add_mail_rule(&NewRule { details: block, also_old: false }).await.unwrap();
+    emil.add_mail_rule(&NewRule { details: block, also_old: false, task: None }).await.unwrap();
     service.deliver(EMIL, &letter("Bo <bo@friends.example>", "Boat", "four", "", "Is it for sale?"));
     service.deliver(EMIL, &shop("five"));
     threads(&emil, Place::Spam, |found| found.len() == 1).await;
     threads(&emil, INBOX, |found| found.len() == 2).await;
 
     let empty = RuleDetails { fits: Fits::default(), ..details.clone() };
-    let refused = emil.add_mail_rule(&NewRule { details: empty, also_old: false }).await.unwrap_err();
+    let refused = emil.add_mail_rule(&NewRule { details: empty, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::BadRequest);
     // The model may not read along in a mailbox where it only answers questions.
     let judged = RuleDetails { fits: Fits { about: "Invitations".into(), ..Fits::default() }, ..details };
-    let refused = emil.add_mail_rule(&NewRule { details: judged, also_old: false }).await.unwrap_err();
+    let refused = emil.add_mail_rule(&NewRule { details: judged, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::NotAllowed);
     assert_eq!(anna.mail_rules().await.unwrap(), []);
     emil.remove_mail_rule(rule.id).await.unwrap();

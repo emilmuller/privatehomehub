@@ -663,7 +663,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                 let folder = self.remote.add_folder(new).await?;
                 let node = Node::Item(folder.id);
                 self.disk.put_tag(&at, key, &Tag { node, content: None }, None)?;
-                let placed = Placed { spot, key, revision: 0, content: None };
+                let placed = Placed { spot, key, revision: 0, content: None, is_newer: false };
                 self.books.note(vec![(node, placed)], &[]).map_err(io::Error::other)?;
                 let made = TreeItem {
                     id: folder.id,
@@ -923,7 +923,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
                     // Somebody else may have changed it again since.
                     let is_ours = |item: &&TreeItem| Print::of(item) == Some(content);
                     let revision = self.books.items.get(&id).filter(is_ours).map_or(0, |item| item.revision);
-                    let placed = Placed { spot, key: version.key, revision, content: Some(content) };
+                    let placed = Placed { spot, key: version.key, revision, content: Some(content), is_newer: false };
                     self.books.note(vec![(node, placed)], &[]).map_err(io::Error::other)?;
                 }
             }

@@ -41,6 +41,7 @@ use crate::{
     addresses, auth,
     away::{self, Away},
     live, manage, passkeys, place,
+    restore::{self, Restore},
     start_by_itself::{self, StartByItself},
 };
 
@@ -82,6 +83,7 @@ pub struct App {
     pub start_by_itself: Option<Arc<StartByItself>>,
     pub passwords: Arc<PasswordServer>,
     pub logins: Arc<auth::Logins>,
+    pub restore: Arc<Restore>,
     pub passkeys: Arc<passkeys::Passkeys>,
     pub about: Arc<About>,
 }
@@ -153,6 +155,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_sources::router())
         .merge(hub_homes::router())
         .merge(hub_backup::router())
+        .merge(restore::router())
         .merge(hub_apps::router())
         .merge(hub_index::router())
         .merge(hub_search_models::router())
@@ -197,7 +200,8 @@ pub fn between_homes(app: App) -> Router {
     let features = Router::new()
         .merge(hub_messages::between_homes())
         .merge(hub_files::between_homes())
-        .merge(hub_posts::between_homes());
+        .merge(hub_posts::between_homes())
+        .merge(hub_calendar::between_homes());
     hub_homes::between_homes(features).layer(TraceLayer::new_for_http()).with_state(app)
 }
 

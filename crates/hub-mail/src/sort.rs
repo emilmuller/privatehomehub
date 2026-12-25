@@ -129,8 +129,10 @@ impl Mail {
             if threads.is_empty() {
                 return Ok(());
             }
-            let mut rules = store.rules().await?;
-            rules.retain(|rule| rule.details.is_on && to_judge.values().any(|wanted| wanted.contains(&rule.id)));
+            let mut rules = self.rules_in(user, &store).await?;
+            rules.retain(|rule| {
+                rule.details.is_on && !rule.is_paused && to_judge.values().any(|wanted| wanted.contains(&rule.id))
+            });
             let looked_at = Timestamp::now();
             let facts = self.describe(&store, &threads, &rules, &to_judge).await?;
             let reply = (self.0.setup.sorter)(user, SORTER, &[tool()], &[Message::user(facts)]).await?;

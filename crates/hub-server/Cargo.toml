@@ -102,6 +102,7 @@ hub-browser.workspace = true
 hub-call-in.workspace = true
 hub-calls.workspace = true
 hub-client.workspace = true
+hub-export.workspace = true
 hub-import.workspace = true
 hub-line.workspace = true
 hub-local.workspace = true

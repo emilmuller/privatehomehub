@@ -519,7 +519,7 @@ impl Job for ChangeMail {
             Deed::Mute => Change::Mute(true),
             Deed::Unmute => Change::Mute(false),
         };
-        if work.is_unasked() {
+        if work.is_recorded() {
             let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
             let mut threads: Vec<Thread> = vec![];
             for id in &input.ids {

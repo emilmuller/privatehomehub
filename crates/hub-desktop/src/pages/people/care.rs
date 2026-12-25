@@ -1,5 +1,6 @@
 //! What can be changed about somebody by whoever decides that, behind the three dots beside their name: everybody for
-//! themselves, and for a child whoever looks after it.
+//! themselves, and for a child whoever looks after it. The owner of the hub says here who the administrators are, and
+//! administrators whose account ends.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
@@ -20,8 +21,32 @@ use super::{
 /// Whether the one who uses this app decides for somebody.
 pub fn decides_for(person: &PersonSummary, cx: &App) -> bool {
     let me = &cx.global::<Account>().me;
-    let looks_after = me.role == Role::Owner || person.carers.contains(&me.person.id);
+    let looks_after = me.role.is_in_charge() || person.carers.contains(&me.person.id);
     person.person.id == me.person.id || (person.account.is_none() && looks_after)
+}
+
+/// Whether the one who uses this app says what somebody may do on the hub.
+fn decides_role_of(person: &PersonSummary, cx: &App) -> bool {
+    let me = &cx.global::<Account>().me;
+    me.role == Role::Owner && person.person.id != me.person.id && person.account.is_some()
+}
+
+/// Whether the one who uses this app can remove the account of somebody. Nobody removes the owner, and only the owner an
+/// administrator.
+fn removes_account_of(person: &PersonSummary, cx: &App) -> bool {
+    let me = &cx.global::<Account>().me;
+    let role = person.account.as_ref().map(|account| account.role);
+    person.person.id != me.person.id
+        && match role {
+            Some(Role::Member) => me.role.is_in_charge(),
+            Some(Role::Administrator) => me.role == Role::Owner,
+            Some(Role::Owner) | None => false,
+        }
+}
+
+/// Whether there is something behind the three dots.
+pub fn is_offered(person: &PersonSummary, cx: &App) -> bool {
+    decides_for(person, cx) || decides_role_of(person, cx) || removes_account_of(person, cx)
 }
 
 /// Such as “Looked after by you and Alice”.
@@ -74,7 +99,18 @@ enum Change {
     Name,
     Birthday,
     Carers,
+    /// Becomes this from now on.
+    Role(Role),
+    RemoveAccount,
+    RestoreAccount,
     Remove,
+}
+
+impl Change {
+    /// Those that take something away stand on their own.
+    fn is_removal(self) -> bool {
+        matches!(self, Self::RemoveAccount | Self::Remove)
+    }
 }
 
 pub struct Care {
@@ -106,7 +142,7 @@ impl Care {
         match change {
             Change::Name => self.name.update(cx, |line, cx| line.start(name, window, cx)),
             Change::Birthday => self.birthday.update(cx, |line, cx| line.start("", window, cx)),
-            Change::Carers | Change::Remove => {}
+            Change::Carers | Change::Role(_) | Change::RemoveAccount | Change::RestoreAccount | Change::Remove => {}
         }
         cx.notify();
     }
@@ -118,18 +154,58 @@ impl Care {
             None => carers.push(carer),
         }
         let (session, person) = (Account::session(cx), self.person);
-        self.tell(async move { session.look_after(person, carers).await }, |_| {}, window, cx);
+        self.tell(async move { session.look_after(person, carers).await }, |_, _| {}, window, cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.is_open = false;
+        cx.notify();
+    }
+
+    /// Asks this right away, without the list before it.
+    pub fn ask_to_restore(&mut self, cx: &mut Context<Self>) {
+        (self.is_open, self.change, self.trouble) = (true, Some(Change::RestoreAccount), None);
+        cx.notify();
+    }
+
+    fn change_role(&mut self, role: Role, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, person) = (Account::session(cx), self.person);
+        self.tell_and_close(async move { session.change_role(person, role).await }, window, cx);
+    }
+
+    fn remove_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, person) = (Account::session(cx), self.person);
+        self.tell_and_close(async move { session.remove_account(person).await }, window, cx);
+    }
+
+    fn restore_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, person) = (Account::session(cx), self.person);
+        self.tell_and_close(async move { session.restore_account(person).await }, window, cx);
     }
 
     fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, person) = (Account::session(cx), self.person);
-        self.tell(async move { session.remove_person(person).await }, Window::remove_window, window, cx);
+        let close = |window: &mut Window, _: &mut App| window.remove_window();
+        self.tell(async move { session.remove_person(person).await }, close, window, cx);
+    }
+
+    fn tell_and_close(
+        &mut self,
+        call: impl Future<Output = Result<(), Error>> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.close(cx));
+        };
+        self.tell(call, close, window, cx);
     }
 
     fn tell(
         &mut self,
         call: impl Future<Output = Result<(), Error>> + Send + 'static,
-        then: impl FnOnce(&mut Window) + 'static,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -143,7 +219,8 @@ impl Care {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match answer {
-                    Ok(()) => then(window),
+                    // It may change this very sheet.
+                    Ok(()) => window.defer(cx, then),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -177,35 +254,83 @@ impl Care {
             .child(div().text_strong(&style).child(format!("Who manages {name}?")))
             .child(options(&rows, turn, cx))
             .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
-                "They can change the name, picture and birthday until {name} has an account. The hub's owner always \
-                 can."
+                "They can change the name, picture and birthday until {name} has an account. Administrators \
+                 always can."
             )))
     }
 
-    fn ask_remove(this: &Entity<Self>, person: &PersonSummary, busy: bool, cx: &App) -> impl IntoElement {
+    /// A question with its answers. `yes` is the button that does it.
+    fn question(this: &Entity<Self>, title: String, words: String, yes: Button, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
-        let name = first_name(&person.person.name);
-        let (keep, remove) = (this.clone(), this.clone());
-        let keep = Button::new("keep", "Cancel").on_click(move |_, _, cx| {
-            keep.update(cx, |this, cx| {
-                this.is_open = false;
-                cx.notify();
-            });
-        });
-        let remove = Button::new("remove", format!("Remove {name}"))
-            .kind(Kind::Danger)
-            .busy(busy)
-            .on_click(move |_, window, cx| remove.update(cx, |this, cx| this.remove(window, cx)));
+        let keep = this.clone();
+        let keep = Button::new("keep", "Cancel").on_click(move |_, _, cx| keep.update(cx, |this, cx| this.close(cx)));
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(div().text_strong(&style).child(format!("Remove {name}?")))
-            .child(div().text_body(&style).child(format!(
-                "This deletes the picture and birthday of {name} and removes them from photo tags. The photos and \
-                 events stay."
-            )))
-            .child(div().flex().gap(px(8.)).child(remove).child(keep))
+            .child(div().text_strong(&style).child(title))
+            .child(div().text_body(&style).child(words))
+            .child(div().flex().gap(px(8.)).child(yes).child(keep))
+    }
+
+    /// A button that does something with this sheet.
+    fn does(
+        this: &Entity<Self>,
+        words: impl Into<SharedString>,
+        does: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &App,
+    ) -> Button {
+        let (busy, this) = (this.read(cx).busy, this.clone());
+        Button::new("yes", words)
+            .busy(busy)
+            .on_click(move |_, window, cx| this.update(cx, |this, cx| does(this, window, cx)))
+    }
+
+    fn ask_role(this: &Entity<Self>, person: &PersonSummary, to: Role, cx: &App) -> impl IntoElement + use<> {
+        let name = first_name(&person.person.name);
+        let (title, words, yes) = match to {
+            Role::Administrator => (
+                format!("Make {name} an administrator?"),
+                "Administrators can invite and remove people, and change the hub's settings, backups, updates and \
+                 connections. They can't see private data of others.",
+                "Make administrator",
+            ),
+            _ => (
+                format!("Remove {name} as administrator?"),
+                "The account and everything in it stays. Only the settings of the hub can't be changed any more.",
+                "Remove as administrator",
+            ),
+        };
+        let yes = Self::does(this, yes, move |this, window, cx| this.change_role(to, window, cx), cx).primary();
+        Self::question(this, title, words.to_owned(), yes, cx)
+    }
+
+    fn ask_remove_account(this: &Entity<Self>, person: &PersonSummary, cx: &App) -> impl IntoElement + use<> {
+        let name = first_name(&person.person.name);
+        let words = format!(
+            "{name} is signed out on every device and can't sign in again. Apps that {name} connected stop working. \
+             Nothing is deleted, and an administrator can restore the account."
+        );
+        let yes = Self::does(this, "Remove account", Self::remove_account, cx).kind(Kind::Danger);
+        Self::question(this, format!("Remove the account of {name}?"), words, yes, cx)
+    }
+
+    fn ask_restore_account(this: &Entity<Self>, person: &PersonSummary, cx: &App) -> impl IntoElement + use<> {
+        let name = first_name(&person.person.name);
+        let username = person.removed.as_ref().map(|account| account.username.as_str()).unwrap_or_default();
+        let words = format!("{name} can sign in again as “{username}” with the same password.");
+        let yes = Self::does(this, "Restore account", Self::restore_account, cx).primary();
+        Self::question(this, format!("Restore the account of {name}?"), words, yes, cx)
+    }
+
+    fn ask_remove(this: &Entity<Self>, person: &PersonSummary, cx: &App) -> impl IntoElement + use<> {
+        let name = first_name(&person.person.name);
+        let words = format!(
+            "This deletes the picture and birthday of {name} and removes them from photo tags. The photos and events \
+             stay."
+        );
+        let yes = Self::does(this, format!("Remove {name}"), Self::remove, cx).kind(Kind::Danger);
+        Self::question(this, format!("Remove {name}?"), words, yes, cx)
     }
 
     /// The three dots, and the sheet that they open.
@@ -218,25 +343,32 @@ impl Care {
     ) -> impl IntoElement + use<> {
         let is_me = person.person.id == cx.global::<Account>().me.person.id;
         let name = first_name(&person.person.name).to_owned();
-        let whose = |mine: &str, theirs: String| if is_me { mine.to_owned() } else { theirs };
+        let decides = decides_for(&person, cx);
+        let role = match person.account.as_ref().map(|account| account.role) {
+            Some(Role::Administrator) => (Role::Member, "Remove as administrator"),
+            _ => (Role::Administrator, "Make administrator"),
+        };
         let can = [
-            (true, Change::Name, Icon::Edit, whose("Edit name", "Edit name".into())),
-            (has_birthday, Change::Birthday, Icon::Named("birthday"), whose("Edit birthday", "Edit birthday".into())),
-            (!is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
-            (!is_me, Change::Remove, Icon::Delete, format!("Remove {name}")),
+            (decides, Change::Name, Icon::Edit, "Edit name".to_owned()),
+            (decides && has_birthday, Change::Birthday, Icon::Named("birthday"), "Edit birthday".to_owned()),
+            (decides && !is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
+            (decides_role_of(&person, cx), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
+            (removes_account_of(&person, cx), Change::RemoveAccount, Icon::Delete, "Remove account".to_owned()),
+            // What is in it is still theirs.
+            (decides && !is_me && person.removed.is_none(), Change::Remove, Icon::Delete, format!("Remove {name}")),
         ];
         let can: Vec<_> = can.into_iter().filter(|(can, ..)| *can).collect();
         let rows: Vec<_> = can
             .iter()
             .map(|(_, change, icon, words)| {
                 let row = Picked::from(words.clone()).icon(*icon);
-                if *change == Change::Remove { row.divided() } else { row }
+                if change.is_removal() { row.divided() } else { row }
             })
             .collect();
         let changes: Vec<_> = can.iter().map(|(_, change, ..)| *change).collect();
         let sheet = this.clone();
         let content = move |_: &mut Window, cx: &mut App| {
-            let Self { change, busy, trouble, .. } = sheet.read(cx);
+            let Self { change, trouble, .. } = sheet.read(cx);
             let asks = match change {
                 None => {
                     let (sheet, changes, name) = (sheet.clone(), changes.clone(), person.person.name.clone());
@@ -248,7 +380,10 @@ impl Care {
                 Some(Change::Name) => sheet.read(cx).name.clone().into_any_element(),
                 Some(Change::Birthday) => sheet.read(cx).birthday.clone().into_any_element(),
                 Some(Change::Carers) => Self::ask_carers(&sheet, &person, &people, cx).into_any_element(),
-                Some(Change::Remove) => Self::ask_remove(&sheet, &person, *busy, cx).into_any_element(),
+                Some(Change::Role(to)) => Self::ask_role(&sheet, &person, *to, cx).into_any_element(),
+                Some(Change::RemoveAccount) => Self::ask_remove_account(&sheet, &person, cx).into_any_element(),
+                Some(Change::RestoreAccount) => Self::ask_restore_account(&sheet, &person, cx).into_any_element(),
+                Some(Change::Remove) => Self::ask_remove(&sheet, &person, cx).into_any_element(),
             };
             let trouble = trouble.clone().map(|words| Notice::new(Tone::Critical, words));
             div()

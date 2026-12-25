@@ -232,9 +232,12 @@ const EMPTY: Letter = Letter {
     folder: "",
 };
 
+/// What the service remembers.
+pub const FILE: &str = "pretend-mail.json";
+
 /// The service, with everything that was there when the test home ran the last time.
 pub async fn open(data: &Path) -> anyhow::Result<PretendMail> {
-    Ok(PretendMail::start_with(Skills::ALL, &data.join("pretend-mail.json")).await?)
+    Ok(PretendMail::start_with(Skills::ALL, &data.join(FILE)).await?)
 }
 
 pub async fn fill(family: &Family, post: &PretendMail) -> anyhow::Result<()> {
@@ -313,9 +316,10 @@ async fn arrange(bob: &Session, now: &ZonedDateTime) -> anyhow::Result<()> {
     ];
     for (fits, changes) in rules {
         let details = RuleDetails { mailbox: None, fits, changes, is_on: true };
-        bob.add_mail_rule(&NewRule { details, also_old: true }).await?;
+        bob.add_mail_rule(&NewRule { details, also_old: true, task: None }).await?;
     }
-    bob.add_mail_rule(&NewRule { details: RuleDetails::block("deals@w1nner.example"), also_old: false }).await?;
+    bob.add_mail_rule(&NewRule { details: RuleDetails::block("deals@w1nner.example"), also_old: false, task: None })
+        .await?;
 
     for (name, subject, text) in [
         ("Thank you", "", "Thank you for your email. I will look at it this week and get back to you.\n\nBob"),

@@ -71,7 +71,7 @@ impl Rules {
             let answer = answer.await;
             let _ = this.update(cx, |_, cx| match answer {
                 Ok(()) => {
-                    let again = NewRule { details: rule.details, also_old: false };
+                    let again = NewRule { details: rule.details, also_old: false, task: None };
                     let back = async move |session: Session| session.add_mail_rule(&again).await.map(drop);
                     gone(words, back, cx);
                 }
@@ -93,6 +93,9 @@ impl Rules {
         };
         if rule.by_ai {
             about += &format!(". Created by {}", HomeAssistant::begins(cx));
+        }
+        if rule.is_paused {
+            about += ". Paused with its task";
         }
         if let Some(mailbox) = rule.details.mailbox.and_then(|id| post.mailbox(id)) {
             about += &format!(". Only {}", mailbox.address);
@@ -413,7 +416,7 @@ impl RuleForm {
         let answer = online(cx, async move {
             match id {
                 Some(id) => session.change_mail_rule(id, &details).await,
-                None => session.add_mail_rule(&NewRule { details, also_old }).await,
+                None => session.add_mail_rule(&NewRule { details, also_old, task: None }).await,
             }
         });
         cx.spawn_in(window, async move |this, cx| {

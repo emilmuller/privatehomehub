@@ -15,7 +15,7 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Location, Role,
+        Location,
         calendar::{Audience, Calendar, CalendarContent, CalendarDetails, NewCalendar},
         weather::Forecast,
     },
@@ -463,10 +463,7 @@ impl WeatherPage {
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
         let button =
             Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds().opens_menu();
-        let who = vec![
-            Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
-            Picked::from("Only me").icon(Icon::Lock).note("Private"),
-        ];
+        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
         bar.right(menu("keep", button, Anchor::TopRight, who, move |at, _, cx| {
             let audience = if at == 0 { Audience::Family } else { Audience::OnlyMe };
             let _ = this.update(cx, |this, cx| this.keep(&spot, audience, cx));
@@ -475,21 +472,21 @@ impl WeatherPage {
 
     /// Why there is no forecast.
     fn nothing(&self, spot: &Spot, cx: &mut Context<Self>) -> AnyElement {
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         if spot.place.is_none() && HomeLocation::get(cx).is_none() {
-            let (words, button) = match is_owner {
+            let (words, button) = match is_in_charge {
                 true => (
                     "Used for weather, sunrise and sunset, and the calendar.",
                     Some(
                         Button::new("say-where", "Set location").primary().on_click(|_, _, cx| go_to("your-home", cx)),
                     ),
                 ),
-                false => ("Ask the hub's owner to set it under Settings, Your home.", None),
+                false => ("Ask an administrator to set it under Settings, Your home.", None),
             };
             return empty("No home location set", words, button, cx);
         }
         if !cx.global::<HomeWeather>().get().allowed {
-            let (words, button) = match is_owner {
+            let (words, button) = match is_in_charge {
                 true => (
                     "Forecasts from Yr, the Norwegian weather service. Your hub sends an approximate location (about \
                      1 km) and nothing about you.",
@@ -499,7 +496,7 @@ impl WeatherPage {
                             .on_click(cx.listener(|this, _, _, cx| this.allow(cx))),
                     ),
                 ),
-                false => ("The hub's owner can turn it on under Settings, Your home.", None),
+                false => ("An administrator can turn it on under Settings, Your home.", None),
             };
             return empty("Weather is turned off", words, button, cx);
         }

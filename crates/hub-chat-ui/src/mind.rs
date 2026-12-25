@@ -295,7 +295,7 @@ impl Mind {
         let style = cx.style();
         let c = &style.colors;
         let skill = self.find(&open.name)?;
-        let whose = if skill.name.shared { "Shared with everyone at home" } else { "Only you" };
+        let whose = if skill.name.shared { "Everyone at home" } else { "Private" };
         let about = format!("{whose} · Edited {}", ago(skill.changed_at));
         let text = safe_links(TextView::new(&open.text))
             .selectable(true)

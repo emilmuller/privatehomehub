@@ -94,7 +94,7 @@ impl Subscriptions {
 
     fn block(&mut self, one: &Subscription, cx: &mut Context<Self>) {
         let (session, name) = (Account::session(cx), one.from.called().to_owned());
-        let rule = NewRule { details: RuleDetails::block(&one.from.address), also_old: true };
+        let rule = NewRule { details: RuleDetails::block(&one.from.address), also_old: true, task: None };
         let answer = online(cx, async move { session.add_mail_rule(&rule).await });
         cx.spawn(async move |this, cx| {
             let answer: Result<_, Error> = answer.await;

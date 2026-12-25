@@ -433,9 +433,12 @@ pub struct Rule {
     pub id: Uuid,
     pub details: RuleDetails,
     pub by_ai: bool,
-    /// The instruction that the assistant made it for. It counts for as long as that does.
+    /// The task that the assistant made it for. It is gone when that is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<Uuid>,
+    /// Somebody has paused that task, and this rule with it.
+    #[serde(default)]
+    pub is_paused: bool,
     /// How often it did something, and when that was the last time.
     pub times: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,6 +523,9 @@ pub struct NewRule {
     /// Also does it to what is in the inbox already.
     #[serde(default)]
     pub also_old: bool,
+    /// What the assistant makes it for. It does not count for what a person makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Uuid>,
 }
 
 /// What a rule would have done with the mail that is here.

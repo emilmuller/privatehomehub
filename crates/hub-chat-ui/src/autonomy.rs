@@ -3,10 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, div, px};
 use hub_app::Account;
-use hub_client::protocol::{
-    Role,
-    ai::{Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas},
-};
+use hub_client::protocol::ai::{Area, Autonomy, AutonomySettings, HouseholdAutonomy, Ideas};
 use hub_ui::{ActiveStyle, Button, Card, Choice, Icon, StyledText, row, switch};
 
 use crate::ideas::Noticed;
@@ -93,7 +90,7 @@ impl Noticed {
     }
 
     pub(crate) fn settings(&self, ideas: &Ideas, cx: &Context<Self>) -> AnyElement {
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let c = &cx.style().colors;
         let icon = |icon: Icon| icon.size(px(20.)).text_color(c.accent_text);
         let Ideas { autonomy, household, .. } = ideas;
@@ -106,7 +103,7 @@ impl Noticed {
         let mine = row(icon(Icon::Person), "Personal", about(level), vec![mine], true, cx);
 
         let shared = household.shared.level;
-        let choice = if is_owner {
+        let choice = if is_in_charge {
             self.level("shared", shared, Autonomy::WorksFreely, cx, |this, level, cx| {
                 this.choose(Whose::Household, |settings| settings.level = level, cx);
             })
@@ -115,7 +112,7 @@ impl Noticed {
         };
         let shared = row(icon(Icon::Home), "Shared", about(shared), vec![choice], false, cx);
 
-        let most = is_owner.then(|| {
+        let most = is_in_charge.then(|| {
             let choice = self.level("most", household.most, Autonomy::WorksFreely, cx, |this, level, cx| {
                 let Some(ideas) = this.ideas.ready() else { return };
                 this.choose_for_everyone(HouseholdAutonomy { most: level, ..ideas.household.clone() }, cx);
@@ -124,7 +121,7 @@ impl Noticed {
             row(icon(Icon::Shield), "Maximum level", words, vec![choice], false, cx)
         });
 
-        let (mine_earned, all_earned) = (ideas.has_earned_more, is_owner && ideas.household_has_earned_more);
+        let (mine_earned, all_earned) = (ideas.has_earned_more, is_in_charge && ideas.household_has_earned_more);
         Card::new()
             .flush()
             .child(mine)
@@ -133,7 +130,7 @@ impl Noticed {
             .children(self.access.iter().cloned())
             .child(shared)
             .children(all_earned.then(|| self.offer(Whose::Household, cx)))
-            .children(self.areas(Whose::Household, household.shared.level, &household.shared, is_owner, cx))
+            .children(self.areas(Whose::Household, household.shared.level, &household.shared, is_in_charge, cx))
             .children(most)
             .into_any_element()
     }

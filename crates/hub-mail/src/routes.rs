@@ -304,7 +304,7 @@ async fn rules(State(mail): State<Mail>, me: SignedIn) -> Reply<Vec<Rule>> {
 }
 
 async fn add_rule(State(mail): State<Mail>, me: SignedIn, Body(new): Body<NewRule>) -> Reply<Rule> {
-    Ok(Json(mail.add_rule(reader(&me), &new, None).await?))
+    Ok(Json(mail.add_rule(reader(&me), &new).await?))
 }
 
 async fn try_rule(State(mail): State<Mail>, me: SignedIn, Body(details): Body<RuleDetails>) -> Reply<TriedRule> {

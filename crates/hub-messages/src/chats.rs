@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use hub_homes::FromHome;
 use hub_live::To;
-use hub_protocol::{HubKey, chats::*, homes::PEOPLE};
+use hub_protocol::{Era, HubKey, chats::*, homes::PEOPLE};
+use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, PAGE, Result, Sender, between::about, hub_key};
@@ -20,16 +21,19 @@ pub(crate) const MEMBERS: &str = "select m.chat, m.home, m.account, m.read,
                where (d.chat, d.home, d.account) = (m.chat, m.home, m.account) and not d.is_gone)
      from members m where m.chat = any($1) order by m.home, m.account";
 
-/// Notes that something about a chat is different. The number is never used twice, not even after a hub went back to a
-/// backup.
+/// A number after `$last` that is never used twice, not even after a hub went back to a backup: it follows the clock.
+macro_rules! next {
+    ($last:literal) => {
+        concat!("greatest(", $last, " + 1, (extract(epoch from clock_timestamp()) * 1000000)::bigint)")
+    };
+}
+
+/// Notes that something about a chat is different.
 pub(crate) async fn touch(tx: &mut PgConnection, chat: Uuid) -> Result<()> {
-    sqlx::query(
-        "update chats set version = greatest(version + 1, (extract(epoch from clock_timestamp()) * 1000000)::bigint)
-         where id = $1",
-    )
-    .bind(chat)
-    .execute(tx)
-    .await?;
+    sqlx::query(concat!("update chats set version = ", next!("version"), " where id = $1"))
+        .bind(chat)
+        .execute(tx)
+        .await?;
     Ok(())
 }
 
@@ -78,8 +82,8 @@ impl Messages {
             .collect();
         let mut tx = self.0.pool.begin().await?;
         sqlx::query("set transaction isolation level repeatable read, read only").execute(&mut *tx).await?;
-        let chats: Vec<(Uuid, i64, i64, Vec<u8>)> = sqlx::query_as(
-            "select id, epoch, last, keeper from chats
+        let chats: Vec<(Uuid, i64, i64, Vec<u8>, Vec<u8>, Option<Json<Era>>)> = sqlx::query_as(
+            "select id, epoch, last, keeper, seed, era from chats
              where id in (select chat from members where home = $1 and account = $2)",
         )
         .bind(&me.address.home.0[..])
@@ -91,10 +95,12 @@ impl Messages {
         tx.commit().await?;
         let mut chats: HashMap<Uuid, Chat> = chats
             .into_iter()
-            .map(|(id, epoch, last, keeper)| {
+            .map(|(id, epoch, last, keeper, seed, era)| {
                 let keeper = hub_key(keeper);
                 let away = away.contains(&keeper).then_some(keeper).into_iter().collect();
-                (id, Chat { id, epoch: epoch as u64, last, keeper, away, members: Vec::new() })
+                let era = if keeper == self.0.key { Some(self.0.era.clone()) } else { era.map(|Json(era)| era) };
+                let seed = Some(seed.into());
+                (id, Chat { id, epoch: epoch as u64, last, keeper, era, seed, away, members: Vec::new() })
             })
             .collect();
         for (chat, home, account, read, mut devices) in members {
@@ -113,7 +119,7 @@ impl Messages {
     pub async fn letters(&self, me: Sender, chat: Uuid, after: i64) -> Result<Vec<Letter>> {
         self.require_member(me, chat).await?;
         let rows: Vec<LetterRow> = sqlx::query_as(
-            "select number, id, kind, device, at, data from letters where chat = $1 and number > $2
+            "select number, previous, id, kind, device, at, data, first, first_at from letters where chat = $1 and number > $2
              order by number limit $3",
         )
         .bind(chat)
@@ -332,39 +338,52 @@ impl Messages {
             return Err(MessagesError::Conflict);
         }
 
-        let (number, kind) = (last + 1, if letter.change.is_some() { "change" } else { "message" });
+        // Letters after a change have to be sealed for what it made of the group.
+        let number: i64 = sqlx::query_scalar(concat!(
+            "with new as (select id, ",
+            next!("last"),
+            " as number from chats where id = $1)
+             update chats c set last = n.number, epoch = case when $2 then n.number else c.epoch end
+             from new n where c.id = n.id returning n.number"
+        ))
+        .bind(chat)
+        .bind(letter.change.is_some())
+        .fetch_one(&mut *tx)
+        .await?;
+        let kind = if letter.change.is_some() { "change" } else { "message" };
         let is_visited = before.iter().any(|(who, _)| !self.lives_here(*who));
         let copy = letter.copy.as_ref().filter(|_| is_visited && letter.change.is_none());
+        // Nobody puts a message where the hub knows for sure that there was none.
+        let again = letter.again.map(|spot| match self.0.era.has_lost(spot.at) && spot.number < number {
+            true => spot,
+            false => Spot { number, at: Timestamp::now() },
+        });
         let at: SqlTimestamp = sqlx::query_scalar(
-            "insert into letters (chat, number, id, kind, device, data, copy) values ($1, $2, $3, $4, $5, $6, $7)
-             returning at",
+            "insert into letters (chat, number, previous, id, kind, device, data, copy, first, first_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning at",
         )
         .bind(chat)
         .bind(number)
+        .bind(last)
         .bind(letter.id)
         .bind(kind)
         .bind(me.device)
         .bind(&letter.data.0)
         .bind(copy.map(|copy| &copy.data.0))
+        .bind(again.map(|spot| spot.number))
+        .bind(again.map(|spot| spot.at.to_sqlx()))
         .fetch_one(&mut *tx)
         .await?;
-        sqlx::query("update chats set last = $2, epoch = epoch + $3 where id = $1")
+        // Whoever writes has read what is above.
+        sqlx::query("update members set read = $4 where (chat, home, account) = ($1, $2, $3) and (read = $6 or $5)")
             .bind(chat)
+            .bind(&me.address.home.0[..])
+            .bind(me.address.account)
             .bind(number)
-            .bind(i64::from(letter.change.is_some()))
+            .bind(letter.change.is_none() && letter.again.is_none())
+            .bind(last)
             .execute(&mut *tx)
             .await?;
-        // Whoever writes has read what is above.
-        sqlx::query(
-            "update members set read = $4 where (chat, home, account) = ($1, $2, $3) and (read = $4 - 1 or $5)",
-        )
-        .bind(chat)
-        .bind(&me.address.home.0[..])
-        .bind(me.address.account)
-        .bind(number)
-        .bind(letter.change.is_none())
-        .execute(&mut *tx)
-        .await?;
 
         if let Some(change) = &letter.change {
             self.change(&mut tx, me, chat, change).await?;
@@ -376,7 +395,8 @@ impl Messages {
                 let is_here = self.lives_here(*who);
                 match (copies.get(who), &letter.copy) {
                     (Some(key), Some(copy)) if is_here => {
-                        let item = Copied { letter: letter.id, number, at, data: &copy.data.0, key: &key.0 };
+                        let spot = again.unwrap_or(Spot { number, at: at.to_jiff() });
+                        let item = Copied { letter: letter.id, spot, data: &copy.data.0, key: &key.0 };
                         put_copy(&mut tx, chat, who.account, me.device, item).await?;
                     }
                     (Some(key), Some(_)) => {
@@ -485,8 +505,7 @@ pub(crate) async fn members_of(tx: &mut PgConnection, chat: Uuid) -> Result<Vec<
 /// A message for one person who lives here.
 pub(crate) struct Copied<'a> {
     pub letter: Uuid,
-    pub number: i64,
-    pub at: SqlTimestamp,
+    pub spot: Spot,
     pub data: &'a [u8],
     pub key: &'a [u8],
 }
@@ -505,8 +524,8 @@ pub(crate) async fn put_copy(
     .bind(account)
     .bind(chat)
     .bind(copy.letter)
-    .bind(copy.number)
-    .bind(copy.at)
+    .bind(copy.spot.number)
+    .bind(copy.spot.at.to_sqlx())
     .bind(copy.data)
     .bind(copy.key)
     .bind(device)
@@ -518,38 +537,47 @@ pub(crate) async fn put_copy(
 #[derive(sqlx::FromRow)]
 pub(crate) struct LetterRow {
     pub number: i64,
+    previous: i64,
     pub id: Uuid,
     kind: String,
     device: Uuid,
     at: SqlTimestamp,
     data: Vec<u8>,
+    first: Option<i64>,
+    first_at: Option<SqlTimestamp>,
 }
 
 impl LetterRow {
     pub fn letter(self) -> Letter {
         Letter {
             number: self.number,
+            previous: Some(self.previous),
             id: self.id,
             kind: if self.kind == "change" { LetterKind::Change } else { LetterKind::Message },
             device: self.device,
             at: self.at.to_jiff(),
             data: self.data.into(),
+            again: self.first.zip(self.first_at).map(|(number, at)| Spot { number, at: at.to_jiff() }),
         }
     }
 }
 
 pub(crate) async fn put_letter(tx: &mut PgConnection, chat: Uuid, letter: &Letter) -> Result<()> {
     sqlx::query(
-        "insert into letters (chat, number, id, kind, device, at, data) values ($1, $2, $3, $4, $5, $6, $7)
-         on conflict do nothing",
+        "insert into letters (chat, number, previous, id, kind, device, at, data, first, first_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict do nothing",
     )
     .bind(chat)
     .bind(letter.number)
+    // A hub that does not say it yet leaves nothing out.
+    .bind(letter.previous.unwrap_or(letter.number - 1))
     .bind(letter.id)
     .bind(if letter.kind == LetterKind::Change { "change" } else { "message" })
     .bind(letter.device)
     .bind(letter.at.to_sqlx())
     .bind(&letter.data.0)
+    .bind(letter.again.map(|spot| spot.number))
+    .bind(letter.again.map(|spot| spot.at.to_sqlx()))
     .execute(tx)
     .await?;
     Ok(())

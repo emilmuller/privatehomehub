@@ -48,8 +48,9 @@ use hub_live::{Live, To};
 use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Destination, NewUpload, UploadState,
+    Destination, Era, NewUpload, UploadState,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
+    ai::Schedule,
     mail::{
         Away, Change, ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailAccess, MailFile, MailNews,
         Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
@@ -125,6 +126,10 @@ impl From<Stopped> for MailError {
     }
 }
 
+/// Asks about a task of somebody, by their id and that of the task.
+pub type AskTask =
+    dyn Fn(Uuid, Uuid) -> futures::future::BoxFuture<'static, anyhow::Result<Option<Schedule>>> + Send + Sync;
+
 pub type Result<T, E = MailError> = std::result::Result<T, E>;
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
@@ -142,6 +147,7 @@ pub struct Reader {
 
 /// What the hub needs to have mail.
 pub struct Setup {
+    pub era: Era,
     pub databases: AccountDatabases,
     pub accounts: Accounts,
     pub internet: Internet,
@@ -153,6 +159,8 @@ pub struct Setup {
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
+    /// None if the task is gone.
+    pub tasks: Box<AskTask>,
     /// Only to try things out: `host:port/host:port` of servers on this computer that have the mail of made-up addresses,
     /// such as `me@post.example`.
     pub pretend: Option<String>,

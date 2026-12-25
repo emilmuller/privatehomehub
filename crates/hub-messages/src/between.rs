@@ -24,14 +24,14 @@ use futures::{StreamExt, stream};
 use hub_homes::{FromHome, HomeNews, Homes};
 use hub_live::{Changed, To};
 use hub_protocol::{
-    Bytes,
+    Bytes, Era,
     chats::*,
     homes::PEOPLE,
     meet::{GUESTS, Guest, GuestDoor},
 };
 use hub_web::{ApiError, Body};
-use jiff_sqlx::ToSqlx;
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json as Written;
 use tokio::sync::{Notify, broadcast::error::RecvError};
 use uuid::Uuid;
 
@@ -95,6 +95,9 @@ struct Visit {
     after: i64,
     /// What it knows the chat as.
     version: i64,
+    /// The era of the keeper, as it knows it.
+    #[serde(default)]
+    era: Option<Uuid>,
     files_after: i64,
     /// How far its people have read.
     read: Vec<(Uuid, i64)>,
@@ -116,9 +119,12 @@ struct Passed {
 #[derive(Serialize, Deserialize)]
 struct Kept {
     seed: Bytes,
+    #[serde(default)]
+    era: Option<Era>,
     /// Those from the home that asks who are in the chat.
     people: Vec<Uuid>,
-    /// The keeper went back to a backup, and the letters after it are not true any more.
+    /// The keeper went back to a backup. The letters after it are not true any more, and it has to be told everything
+    /// again.
     starts_over: bool,
     letters: Vec<Passed>,
     /// `None` if there are more letters to fetch first.
@@ -161,6 +167,7 @@ impl Messages {
                         self.keep_guests(home, Vec::new()).await;
                     }
                     Ok(HomeNews::Changed(home, topic)) => self.hear(home, &topic),
+                    Ok(HomeNews::Shared(_)) => {}
                     Ok(HomeNews::Ended(home)) => {
                         self.forget_ended().await;
                         self.keep_going(home, Vec::new()).await;
@@ -402,12 +409,13 @@ impl Messages {
 
     async fn visit(&self, chat: Uuid) -> Result<Visit> {
         let here = &self.0.key.0[..];
-        let known: Option<(i64, i64, i64)> =
-            sqlx::query_as("select last, version, files_after from chats where id = $1")
+        let known: Option<(i64, i64, i64, Option<Written<Era>>)> =
+            sqlx::query_as("select last, version, files_after, era from chats where id = $1")
                 .bind(chat)
                 .fetch_optional(&self.0.pool)
                 .await?;
-        let Some((after, version, files_after)) = known else { return Ok(Visit::default()) };
+        let Some((after, version, files_after, era)) = known else { return Ok(Visit::default()) };
+        let era = era.map(|Written(era)| era.id);
         let read = sqlx::query_as("select account, read from members where chat = $1 and home = $2 and read > told")
             .bind(chat)
             .bind(here)
@@ -426,7 +434,7 @@ impl Messages {
                 .fetch_all(&self.0.pool)
                 .await?;
         let files = files.into_iter().map(|(id, account, size)| FileNote { id, from: self.here(account), size });
-        Ok(Visit { after, version, files_after, read, gone, files: files.collect() })
+        Ok(Visit { after, version, era, files_after, read, gone, files: files.collect() })
     }
 
     async fn is_told(&self, chat: Uuid, visit: &Visit) -> Result<()> {
@@ -497,13 +505,22 @@ impl Messages {
         .await?;
         if kept.starts_over {
             sqlx::query("delete from letters where chat = $1").bind(chat).execute(&mut *tx).await?;
+            sqlx::query("update files set is_told = false where chat = $1 and home = $2")
+                .bind(chat)
+                .bind(here)
+                .execute(&mut *tx)
+                .await?;
         }
+        sqlx::query("update chats set era = $2 where id = $1")
+            .bind(chat)
+            .bind(kept.era.as_ref().map(Written))
+            .execute(&mut *tx)
+            .await?;
         for Passed { letter, copy, keys } in &kept.letters {
             put_letter(&mut tx, chat, letter).await?;
             let Some(copy) = copy else { continue };
             for (account, key) in keys.iter().filter(|(account, _)| mine.contains(account)) {
-                let at = letter.at.to_sqlx();
-                let item = Copied { letter: letter.id, number: letter.number, at, data: &copy.0, key: &key.0 };
+                let item = Copied { letter: letter.id, spot: letter.spot(), data: &copy.0, key: &key.0 };
                 put_copy(&mut tx, chat, *account, letter.device, item).await?;
             }
         }
@@ -573,7 +590,8 @@ impl Messages {
         if !state.files.is_empty() {
             self.0.between.files.notify_one();
         }
-        Ok(true)
+        // Otherwise the keeper still has to hear of the files from here.
+        Ok(!kept.starts_over)
     }
 
     /// Files that are somewhere else. Answers whether any of them is new.
@@ -716,7 +734,7 @@ impl Messages {
             sqlx::query_scalar("select version from chats where id = $1").bind(chat).fetch_one(&mut *tx).await?;
 
         // What is new for them.
-        let starts_over = visit.after > last;
+        let starts_over = visit.after > last || visit.era.is_some_and(|era| era != self.0.era.id);
         let kept = if version == visit.version && !starts_over {
             None
         } else {
@@ -767,7 +785,7 @@ impl Messages {
             };
             let people = sqlx::query_scalar("select account from members where chat = $1 and home = $2");
             let people = people.bind(chat).bind(there).fetch_all(&mut *tx).await?;
-            Some(Kept { seed: seed.into(), people, starts_over, letters, state })
+            Some(Kept { seed: seed.into(), era: Some(self.0.era.clone()), people, starts_over, letters, state })
         };
         tx.commit().await?;
         if is_changed {
@@ -798,8 +816,9 @@ impl Messages {
         {
             let mut size = 0;
             let mut rows = sqlx::query_as::<_, Row>(
-                "select number, id, kind, device, at, data, copy from letters where chat = $1 and number > $2
-                 order by number",
+                "select number, previous, id, kind, device, at, data, first, first_at, copy
+                 from letters
+                 where chat = $1 and number > $2 order by number",
             )
             .bind(chat)
             .bind(after)

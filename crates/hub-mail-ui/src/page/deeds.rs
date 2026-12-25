@@ -423,7 +423,7 @@ impl MailPage {
             None => {}
         }
         let session = Account::session(cx);
-        let rule = NewRule { details: RuleDetails::block(&who.address), also_old: false };
+        let rule = NewRule { details: RuleDetails::block(&who.address), also_old: false, task: None };
         let answer = online(cx, async move {
             let back = folders_of(session.clone(), threads.clone(), place).await?;
             let rule = session.add_mail_rule(&rule).await?;

@@ -1,7 +1,7 @@
 //! How apps see what is in the books.
 
 use hub_ai::{Part, Stop};
-use hub_protocol::ai::{AiPart, Call, Entry as Shown, EntryBody, WaitsFor, computer::FileChange};
+use hub_protocol::ai::{AiPart, Call, Content, Entry as Shown, EntryBody, WaitsFor, computer::FileChange};
 
 use crate::{
     books::{Body, Entry, StoredCall},
@@ -18,6 +18,51 @@ pub fn from_the_computer(news: &str) -> String {
     format!("{COMPUTER}{news}")
 }
 
+const TASK: &str = "The task “";
+const IS_DUE: &str = "” is due.\n";
+
+const GIVEN: &str = "They have given you a task, in their own words: “";
+const REWORDED: &str = "They have changed the words of your task to: “";
+const END_OF_WORDS: &str = "”\n\n";
+
+/// How the AI hears that it has something to do now. `about` is everything that it needs to know.
+pub fn due(title: &str, about: &str) -> String {
+    format!("{TASK}{title}{IS_DUE}{about}")
+}
+
+/// How the AI hears what somebody has written down for it, and what to do with it.
+pub fn given(words: &str, orders: &str) -> String {
+    format!("{GIVEN}{words}{END_OF_WORDS}{orders}")
+}
+
+/// The same for a task that it has already.
+pub fn reworded(words: &str, orders: &str) -> String {
+    format!("{REWORDED}{words}{END_OF_WORDS}{orders}")
+}
+
+/// What the hub tells the AI, in the way that people want to see it: their own words as if they had said them here, and
+/// everything long behind a line that says what it is.
+fn notice(text: &str) -> EntryBody {
+    if let Some(written) = text.strip_prefix(GIVEN).or_else(|| text.strip_prefix(REWORDED))
+        && let Some((words, _)) = written.split_once(END_OF_WORDS)
+    {
+        return EntryBody::Person { content: vec![Content::Text { text: words.into() }] };
+    }
+    let folded = |headline: String, rest: &str| EntryBody::Notice { text: headline, report: Some(hidden::text(rest)) };
+    if let Some((title, about)) = text.strip_prefix(TASK).and_then(|text| text.split_once(IS_DUE)) {
+        return folded(format!("Task “{title}” started"), about);
+    }
+    if let Some((title, report)) = text.strip_prefix(HELPER).and_then(|text| text.split_once(IS_DONE)) {
+        return folded(format!("{HELPER}{title}” finished"), report);
+    }
+    if let Some(news) = text.strip_prefix(COMPUTER) {
+        let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
+        let report = (!rest.trim().is_empty()).then(|| hidden::text(rest.trim_matches('\n')));
+        return EntryBody::Notice { text: hidden::text(headline), report };
+    }
+    EntryBody::Notice { text: text.to_owned(), report: None }
+}
+
 /// How the AI hears from a helper that is done.
 pub fn report(title: &str, answer: &str) -> String {
     format!("{HELPER}{title}{IS_DONE}{answer}")
@@ -28,19 +73,7 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
     let body = match &entry.body {
         Body::Setup { .. } | Body::Background { .. } | Body::Pause { .. } => return None,
         Body::Person { content, .. } => EntryBody::Person { content: content.clone() },
-        Body::Notice { text, .. } if text.starts_with(COMPUTER) => {
-            let news = &text[COMPUTER.len()..];
-            let (headline, rest) = news.split_once('\n').unwrap_or((news, ""));
-            let report = (!rest.trim().is_empty()).then(|| hidden::text(rest.trim_matches('\n')));
-            EntryBody::Notice { text: hidden::text(headline), report }
-        }
-        Body::Notice { text, .. } => match text.split_once(IS_DONE) {
-            Some((helper, report)) if helper.starts_with(HELPER) => EntryBody::Notice {
-                text: format!("{helper}{}", IS_DONE.trim_end_matches(['.', '\n'])),
-                report: Some(hidden::text(report)),
-            },
-            _ => EntryBody::Notice { text: text.clone(), report: None },
-        },
+        Body::Notice { text, .. } => notice(text),
         Body::Ai { reply, made } => EntryBody::Ai {
             parts: reply.parts.iter().flat_map(|one| said(one).into_iter().chain([part(one)])).collect(),
             interrupted: reply.stop == Stop::Interrupted,
@@ -90,5 +123,25 @@ pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>) -> Call {
         name: call.call.name.clone(),
         title: hidden::text(&tools::title(&call.call.name, &call.call.input)),
         waits_for,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn people_see_their_words_and_not_what_the_hub_adds() {
+        for text in [given("Sort all my “mail”", "Set it up."), reworded("Sort all my “mail”", "Change it.")] {
+            let EntryBody::Person { content } = notice(&text) else { panic!("{text}") };
+            assert_eq!(content, [Content::Text { text: "Sort all my “mail”".into() }]);
+        }
+        for (text, headline, rest) in [
+            (due("New mail", "Its id is 1.\nSort it."), "Task “New mail” started", "Its id is 1.\nSort it."),
+            (report("Trains", "At 9."), "Helper “Trains” finished", "At 9."),
+        ] {
+            let EntryBody::Notice { text, report } = notice(&text) else { panic!("{text}") };
+            assert_eq!((&*text, report.as_deref()), (headline, Some(rest)));
+        }
     }
 }

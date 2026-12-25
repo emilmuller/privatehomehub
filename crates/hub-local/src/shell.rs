@@ -1,8 +1,6 @@
 //! What commands run in.
 
-#[cfg(windows)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tokio::process::Command;
 
@@ -47,6 +45,9 @@ const NOBODY_IS_THERE: [(&str, &str); 26] = [
     ("DOTNET_CLI_TELEMETRY_OPTOUT", "1"),
 ];
 
+/// The same program is called this on some computers and that on others. The AI often writes the one that is not there.
+const TWO_NAMES: [(&str, &str); 4] = [("python3", "python"), ("python", "python3"), ("pip3", "pip"), ("pip", "pip3")];
+
 #[cfg(windows)]
 const COMMAND: &str = "HOMEHUB_COMMAND";
 /// Programs of Windows itself, and `cmd` and PowerShell, write in the letters of the console they are started in. Without
@@ -86,11 +87,12 @@ impl Shell {
     }
 
     pub fn command(&self, text: &str) -> Command {
+        let names = self.other_names(text, is_installed);
         let mut command = match self {
             #[cfg(unix)]
             Self::Bash(place) => {
                 let mut command = Command::new(place);
-                command.args(["-c", text]);
+                command.args(["-c", &format!("{names}{text}")]);
                 command
             }
             // It cuts what is longer than about 8 KB when it reads its own command line, so the text comes another way.
@@ -98,23 +100,45 @@ impl Shell {
             #[cfg(windows)]
             Self::Bash(place) => {
                 let mut command = Command::new(place);
-                let script = format!("{IN_UTF_8}; eval -- \"unset {COMMAND}; ${COMMAND}\"");
+                let script = format!("{IN_UTF_8}; {names}eval -- \"unset {COMMAND}; ${COMMAND}\"");
                 command.args(["-c", &script]).env(COMMAND, text);
                 command
             }
-            Self::PowerShell(place) => power_shell(place.clone(), text),
-            Self::WindowsPowerShell => power_shell("powershell.exe".into(), text),
+            Self::PowerShell(place) => power_shell(place.clone(), &names, text),
+            Self::WindowsPowerShell => power_shell("powershell.exe".into(), &names, text),
         };
         command.envs(NOBODY_IS_THERE);
         command
     }
+
+    /// Lets a program be found by its other name if the command uses one that is not there.
+    fn other_names(&self, text: &str, is_there: impl Fn(&str) -> bool) -> String {
+        let is_used = |name: &str| text.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == name);
+        let missing = TWO_NAMES.iter().filter(|(name, _)| is_used(name) && !is_there(name));
+        let other = missing.filter(|(_, other)| is_there(other)).map(|(name, other)| match self {
+            Self::Bash(_) => format!("{name}() {{ {other} \"$@\"; }}; "),
+            Self::PowerShell(_) | Self::WindowsPowerShell => format!("Set-Alias {name} {other}; "),
+        });
+        other.collect()
+    }
 }
 
-fn power_shell(place: PathBuf, text: &str) -> Command {
+pub fn is_installed(program: &str) -> bool {
+    which::which(program).is_ok_and(|place| !(program.starts_with("python") && only_opens_the_store(&place)))
+}
+
+/// Windows has something called python that is none. The real one can lie in the same folder, but never alone.
+fn only_opens_the_store(python: &Path) -> bool {
+    let is_there = |name: &str| python.with_file_name(name).symlink_metadata().is_ok();
+    python.components().any(|part| part.as_os_str() == "WindowsApps")
+        && !["pip.exe", "py.exe", "pymanager.exe"].into_iter().any(is_there)
+}
+
+fn power_shell(place: PathBuf, names: &str, text: &str) -> Command {
     // On lines of their own, so that messages about mistakes only show what the AI wrote. PowerShell would turn every
     // code of another program into 1.
     let script = format!(
-        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n{text}\n\
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; {names}\n{text}\n\
          if (-not $?) {{ if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1 }}; exit 0"
     );
     let mut command = Command::new(place);
@@ -131,4 +155,35 @@ fn git_bash() -> Option<PathBuf> {
     let git = which::which("git").ok();
     let elsewhere = git.iter().flat_map(|git| git.ancestors().skip(2).take(3).map(ToOwned::to_owned));
     usual.chain(elsewhere).map(|git| git.join("bin").join("bash.exe")).find(|bash| bash.exists())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_found_by_its_other_name() {
+        let bash = Shell::Bash("bash".into());
+        let names = |there: &[&str], text: &str| bash.other_names(text, |name| there.contains(&name));
+        assert_eq!(names(&["python"], "cd a && python3 b.py"), "python3() { python \"$@\"; }; ");
+        assert_eq!(names(&["python3"], "python -m http.server"), "python() { python3 \"$@\"; }; ");
+        assert_eq!(names(&["python", "python3"], "python3 b.py"), "");
+        assert_eq!(names(&[], "python3 b.py"), "");
+        assert_eq!(names(&["python"], "cat mypython3.txt"), "");
+        let names = Shell::WindowsPowerShell.other_names("python3 b.py", |name| name == "python");
+        assert_eq!(names, "Set-Alias python3 python; ");
+    }
+
+    #[test]
+    fn the_store_is_no_python() {
+        let folder = tempfile::tempdir().unwrap();
+        let apps = folder.path().join("WindowsApps");
+        std::fs::create_dir(&apps).unwrap();
+        let python = apps.join("python.exe");
+        std::fs::write(&python, "").unwrap();
+        assert!(only_opens_the_store(&python));
+        std::fs::write(apps.join("pip.exe"), "").unwrap();
+        assert!(!only_opens_the_store(&python));
+        assert!(!only_opens_the_store(Path::new("C:/Python314/python.exe")));
+    }
 }

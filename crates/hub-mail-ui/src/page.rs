@@ -10,7 +10,9 @@ use gpui_kit::{
     uniform_list,
 };
 use hub_accounts_ui::{service_tile, service_tiles};
-use hub_app::{Account, Loaded, can_undo, failure, gone, keep_in, on_change, online, tint::Tint, words::many};
+use hub_app::{
+    Account, HomeAssistant, Loaded, can_undo, failure, gone, keep_in, on_change, online, tint::Tint, words::many,
+};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -32,6 +34,7 @@ use uuid::Uuid;
 
 use crate::{
     ENVELOPE, ENVELOPE_OPEN, MAIL,
+    assistant::Assistant,
     composer::{Composer, Done},
     connect::Connect,
     filter::Filter,
@@ -54,6 +57,8 @@ const SEEN_AFTER: Duration = Duration::from_millis(700);
 /// What is beside the places.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Here {
+    /// What the assistant does with the mail.
+    Assistant,
     In(Place),
     Drafts,
     /// What goes out later.
@@ -93,6 +98,7 @@ pub struct MailPage {
     trouble: Option<SharedString>,
     welcome: Option<Entity<Welcome>>,
     settings: Option<Entity<Settings>>,
+    assistant: Entity<Assistant>,
 }
 
 impl MailPage {
@@ -123,6 +129,8 @@ impl MailPage {
             }
         })
         .detach();
+        let assistant = cx.new(Assistant::new);
+        cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = Self {
@@ -150,6 +158,7 @@ impl MailPage {
             trouble: None,
             welcome: None,
             settings: None,
+            assistant,
         };
         this.load(cx);
         this
@@ -257,6 +266,9 @@ impl MailPage {
         }
         if is_searching {
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
+        }
+        if here == Here::Assistant {
+            self.assistant.update(cx, Assistant::come_back);
         }
         self.here = here;
         self.mailbox = mailbox;
@@ -668,14 +680,16 @@ impl Render for MailPage {
             return screen(Toolbar::new(MAIL.name).bare(), self.welcome(cx), cx);
         }
         let is_wide = page_width(window, cx) >= px(THREE);
-        let settings = match self.here {
-            Here::Settings(topic) => Some(self.settings(topic, window, cx)),
+        let is_searching = !self.words(cx).is_empty();
+        let whole = match self.here {
+            Here::Settings(topic) if !is_searching => Some(self.settings(topic, window, cx)),
+            Here::Assistant if !is_searching => Some(self.assistant.clone().into_any_element()),
             _ => None,
         };
         let shows_one = self.open.is_some() || self.writing.is_some() || self.chosen.len() > 1;
         let places = self.places(&mailboxes, window, cx);
         let page = match is_wide {
-            _ if settings.is_some() && !shows_one => div().size_full().children(settings).into_any_element(),
+            _ if whole.is_some() && !shows_one => div().size_full().children(whole).into_any_element(),
             true => {
                 let list = self.list(&mailboxes, false, cx);
                 side("mail-list", Edge::Left, LIST, list, cx).lay(self.pane(false, cx), cx).into_any_element()

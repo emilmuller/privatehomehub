@@ -26,7 +26,9 @@ use hub_home::Home;
 use hub_homes::{Homes, Share};
 use hub_index::Index;
 use hub_live::{Live, To};
-use hub_protocol::{ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who};
+use hub_protocol::{
+    ChangePost, LONGEST_POST, MOST_IN_A_POST, NewPost, POSTS, Post, Posts as Page, ProblemCode, Who, homes::Access,
+};
 use hub_talk::{Books, Faces, Me, Speaker, Thing, talks};
 use hub_web::ApiError;
 use hub_written::in_words;
@@ -371,7 +373,8 @@ impl Posts {
     async fn share_with(&self, me: &Me, id: Uuid, text: &str, homes: &[Uuid]) -> Result<()> {
         let (item, label) = (id.to_string(), title(text));
         for home in homes {
-            let share = Share { area: POSTS, item: &item, label: &label, by: me.user, is_open: true };
+            let share =
+                Share { area: POSTS, item: &item, label: &label, by: me.user, is_open: true, access: Access::Read };
             self.0.homes.share(*home, share).await?;
         }
         Ok(())

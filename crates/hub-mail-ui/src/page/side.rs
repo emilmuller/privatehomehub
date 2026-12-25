@@ -52,7 +52,15 @@ impl MailPage {
             .on_drop(cx.listener(|this, dragged: &DraggedMail, window, cx| {
                 this.ask_until(dragged.threads.clone(), window.mouse_position(), window, cx);
             }));
+        let questions = self.assistant.read(cx).questions(cx);
+        let is_here = self.here == Here::Assistant && !is_searching;
+        let mailbox = self.mailbox;
+        let face = HomeAssistant::face("mail-assistant-face", px(18.), cx);
+        let assistant =
+            side_item_with("mail-assistant", face, HomeAssistant::name(cx), number(questions as u32), is_here, cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.go_to(Here::Assistant, mailbox, window, cx)));
         let main = [
+            Some(assistant),
             Some(item(Place::Inbox(Some(Kind::ForYou)), number(counts.for_you), cx)),
             Some(item(Place::ToAnswer, number(counts.to_answer), cx)),
             Some(item(Place::Flagged, None, cx)),

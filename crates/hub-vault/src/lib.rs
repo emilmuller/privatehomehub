@@ -9,6 +9,7 @@ mod carers;
 mod codes;
 mod passkeys;
 mod pictures;
+mod removed;
 
 pub use apps::{AppOfUser, NewConnection, Tokens};
 pub use codes::Code;
@@ -37,6 +38,12 @@ pub enum VaultError {
     UsernameTaken,
     #[error("not found")]
     NotFound,
+    #[error("the owner stays the owner")]
+    StaysOwner,
+    #[error("only the owner can do this")]
+    OnlyOwner,
+    #[error("the account was removed")]
+    Removed,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -152,6 +159,7 @@ impl Vault {
         if self.account_of(person_id).await?.is_some() {
             return Err(VaultError::UsernameTaken);
         }
+        self.has_no_removed_account(person_id).await?;
         sqlx::query("delete from links where person_id = $1").bind(person_id).execute(&self.pool).await?;
         self.create_link(LinkPurpose::Join, Uuid::now_v7(), person_id, Role::Member, Some(invited_by), 7 * 24).await
     }
@@ -159,7 +167,7 @@ impl Vault {
     /// Creates a link to choose a new password for an existing account.
     pub async fn recover_link(&self, username: &str) -> Result<(String, Timestamp)> {
         let (user_id, person_id, role): (Uuid, Uuid, String) =
-            sqlx::query_as("select id, person_id, role from users where username = $1")
+            sqlx::query_as("select id, person_id, role from accounts where username = $1")
                 .bind(username)
                 .fetch_optional(&self.pool)
                 .await?
@@ -281,6 +289,8 @@ impl Vault {
         Ok(token)
     }
 
+    /// What proves that somebody knows the password. Also for accounts that were removed: whoever knows it hears what
+    /// happened when they sign in.
     pub async fn credentials(&self, username: &str) -> Result<Option<Credentials>> {
         let row: Option<(Uuid, Vec<u8>)> = sqlx::query_as("select id, password_record from users where username = $1")
             .bind(username)
@@ -299,7 +309,7 @@ impl Vault {
     }
 
     pub async fn wrapped_account_key(&self, user_id: Uuid) -> Result<Vec<u8>> {
-        sqlx::query_scalar("select wrapped_account_key from users where id = $1")
+        sqlx::query_scalar("select wrapped_account_key from accounts where id = $1")
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await?
@@ -307,7 +317,7 @@ impl Vault {
     }
 
     pub async fn account_of(&self, person_id: Uuid) -> Result<Option<Account>> {
-        let row: Option<(String, String)> = sqlx::query_as("select username, role from users where person_id = $1")
+        let row: Option<(String, String)> = sqlx::query_as("select username, role from accounts where person_id = $1")
             .bind(person_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -317,7 +327,7 @@ impl Vault {
     /// Every account with the person it belongs to.
     pub async fn accounts(&self) -> Result<Vec<(Uuid, Account)>> {
         let rows: Vec<(Uuid, String, String)> =
-            sqlx::query_as("select person_id, username, role from users").fetch_all(&self.pool).await?;
+            sqlx::query_as("select person_id, username, role from accounts").fetch_all(&self.pool).await?;
         Ok(rows
             .into_iter()
             .map(|(person, username, role)| (person, Account { username, role: role_from(&role) }))
@@ -326,12 +336,42 @@ impl Vault {
 
     /// The id of every account and of the person it belongs to.
     pub async fn owners(&self) -> Result<Vec<(Uuid, Uuid)>> {
-        Ok(sqlx::query_as("select id, person_id from users").fetch_all(&self.pool).await?)
+        Ok(sqlx::query_as("select id, person_id from accounts").fetch_all(&self.pool).await?)
     }
 
-    /// Those who run the hub, with the person they are.
+    /// Those who take care of the hub, with the person they are.
     pub async fn in_charge(&self) -> Result<Vec<(Uuid, Uuid)>> {
-        Ok(sqlx::query_as("select id, person_id from users where role = 'owner'").fetch_all(&self.pool).await?)
+        let query = "select id, person_id from accounts where role in ('owner', 'administrator')";
+        Ok(sqlx::query_as(query).fetch_all(&self.pool).await?)
+    }
+
+    /// Makes somebody an administrator, or a member again. A hub always has exactly one owner, so this neither makes one
+    /// nor takes it from them. Returns the account if it was something else before.
+    pub async fn change_role(&self, by: &SignedInDevice, person_id: Uuid, role: Role) -> Result<Option<Uuid>> {
+        if role == Role::Owner {
+            return Err(VaultError::StaysOwner);
+        }
+        let mut tx = self.pool.begin().await?;
+        let (user, before): (Uuid, String) =
+            sqlx::query_as("select id, role from accounts where person_id = $1 for update")
+                .bind(person_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(VaultError::NotFound)?;
+        match role_from(&before) {
+            Role::Owner => return Err(VaultError::StaysOwner),
+            before if before == role => return Ok(None),
+            _ => {}
+        }
+        sqlx::query("update users set role = $2 where id = $1")
+            .bind(user)
+            .bind(role_text(role))
+            .execute(&mut *tx)
+            .await?;
+        event(&mut tx, user, "role", &format!("{} by {}", role_text(role), by.username)).await?;
+        tx.commit().await?;
+        self.live.tell(To::Everyone, "accounts");
+        Ok(Some(user))
     }
 
     // Devices
@@ -340,7 +380,7 @@ impl Vault {
     /// Somebody for whom the hub itself does something. There is no device.
     pub async fn without_device(&self, user: Uuid) -> Result<Option<SignedInDevice>> {
         let row: Option<(Uuid, String, String)> =
-            sqlx::query_as("select person_id, username, role from users where id = $1")
+            sqlx::query_as("select person_id, username, role from accounts where id = $1")
                 .bind(user)
                 .fetch_optional(&self.pool)
                 .await?;
@@ -368,7 +408,7 @@ impl Vault {
         let row: Option<Row> = sqlx::query_as(
             "select d.id, d.user_id, u.person_id, u.username, u.role, d.key_thumbprint,
                     d.last_seen_at > now() - interval '1 minute' as seen_recently
-             from devices d join users u on u.id = d.user_id
+             from devices d join accounts u on u.id = d.user_id
              where d.token_hash = $1 and d.last_seen_at > now() - make_interval(days => $2)",
         )
         .bind(hash_secret(token).as_slice())
@@ -455,6 +495,14 @@ impl Vault {
 }
 
 async fn sign_in(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, device: NewDevice<'_>) -> Result<String> {
+    // Holds back whoever removes the account right now, so that no device stays behind.
+    let removed: bool = sqlx::query_scalar("select removed_at is not null from users where id = $1 for share")
+        .bind(user_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    if removed {
+        return Err(VaultError::Removed);
+    }
     let token = new_secret();
     // A device that signs in again stays the one it was, also in its chats, and the last time it signed in is over.
     let known = sqlx::query(
@@ -500,13 +548,18 @@ async fn event(tx: &mut Transaction<'_, Postgres>, user_id: Uuid, kind: &str, de
 fn role_text(role: Role) -> &'static str {
     match role {
         Role::Owner => "owner",
+        Role::Administrator => "administrator",
         Role::Member => "member",
     }
 }
 
 /// Anything unknown gets the least rights.
 fn role_from(text: &str) -> Role {
-    if text == "owner" { Role::Owner } else { Role::Member }
+    match text {
+        "owner" => Role::Owner,
+        "administrator" => Role::Administrator,
+        _ => Role::Member,
+    }
 }
 
 fn purpose_text(purpose: LinkPurpose) -> &'static str {

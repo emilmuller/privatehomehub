@@ -18,10 +18,24 @@ pub enum Ask {
     Login,
     /// What the family calls the AI of its home.
     Assistant,
+    /// Where a backup is on the computer of the hub.
+    Folder,
+    /// What opens it.
+    RecoveryKey,
 }
 
-const ALL: [Ask; 8] =
-    [Ask::Place, Ask::HubName, Ask::Name, Ask::Username, Ask::Password, Ask::Computer, Ask::Login, Ask::Assistant];
+const ALL: [Ask; 10] = [
+    Ask::Place,
+    Ask::HubName,
+    Ask::Name,
+    Ask::Username,
+    Ask::Password,
+    Ask::Computer,
+    Ask::Login,
+    Ask::Assistant,
+    Ask::Folder,
+    Ask::RecoveryKey,
+];
 
 pub struct Form([Entity<InputState>; ALL.len()]);
 
@@ -39,6 +53,7 @@ impl Form {
                 Ask::HubName => "Our home",
                 Ask::Computer => "raspberrypi.local",
                 Ask::Assistant => "Assistant",
+                Ask::RecoveryKey => "XXXX-XXXX-XXXX-…",
                 _ => "",
             };
             let state = cx.new(|cx| InputState::new(window, cx).placeholder(example).masked(ask == Ask::Password));

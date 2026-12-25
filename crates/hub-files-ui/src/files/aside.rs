@@ -4,8 +4,11 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
-use hub_app::{Account, online, words};
-use hub_client::protocol::{File, FileKind, PreviewSize};
+use hub_app::{Account, OtherHomes, access_words, online, words};
+use hub_client::protocol::{
+    File, FileKind, PreviewSize, Space,
+    homes::{Access, FILES},
+};
 use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -262,6 +265,18 @@ impl Explorer {
         }
         let enclosed = self.enclosed.as_ref().filter(|(id, files)| *id == file.id && !files.is_empty());
         let enclosed = enclosed.map(|(_, files)| files.clone()).map(|files| self.enclosed(&files, room, window, cx));
+        match &file.home {
+            Some(home) => {
+                facts.push(("Shared by", home.name.clone().into()));
+                facts.push(("Access", access_words(if home.can_edit { Access::Edit } else { Access::Read }).into()));
+            }
+            None => {
+                let home = if file.space == Space::Private { "Private" } else { "Everyone at home" };
+                let mut seen = vec![SharedString::from(home)];
+                seen.extend(OtherHomes::who_see(FILES, file.id, cx));
+                facts.push(("Visible to", seen.join(", ").into()));
+            }
+        }
         let folders = self.folders.read(cx);
         facts.push(("Location", folders.written(&Where::around(file)).replace('/', " › ").into()));
         div()

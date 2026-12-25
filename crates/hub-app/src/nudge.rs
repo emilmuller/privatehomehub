@@ -32,12 +32,16 @@ pub enum About {
     Mail,
     Reminders,
     Assistant,
+    /// What needs somebody today, or soon stops the hub from working.
+    Attention,
     /// Another home connected with this one, or ended that.
     Homes,
     /// What somebody wants to tell everybody, and what people say about that or about a photo.
     Posts,
     /// The app itself. Hardly ever, and always.
     App,
+    /// Smoke, gas, water and the alarm of the house. Always, too.
+    Danger,
 }
 
 /// How much of what comes in can be read on the screen, by anybody who is near it.
@@ -357,8 +361,17 @@ pub fn nudges(cx: &App) -> Vec<SharedString> {
 
 /// Takes all of them away, so that nobody reads what was meant for somebody else.
 pub(crate) fn hush(cx: &mut App) {
-    let all =
-        [About::Messages, About::Mail, About::Reminders, About::Assistant, About::Homes, About::Posts, About::App];
+    let all = [
+        About::Messages,
+        About::Mail,
+        About::Reminders,
+        About::Assistant,
+        About::Attention,
+        About::Homes,
+        About::Posts,
+        About::App,
+        About::Danger,
+    ];
     for about in all {
         forget_kind(about, cx);
     }

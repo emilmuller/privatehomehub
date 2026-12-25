@@ -456,7 +456,9 @@ impl Job for SaveMailRule {
         let details = details(work, &input, before.as_ref(), &mut names, true).await?;
         let rule: Rule = match before {
             Some(before) => ask(&work.account, "PUT", format!("/mail/rules/{}", before.id), Some(&details)).await?,
-            None => post(work, "/mail/rules", &NewRule { details, also_old: input.also_old }).await?,
+            None => {
+                post(work, "/mail/rules", &NewRule { details, also_old: input.also_old, task: work.task() }).await?
+            }
         };
         work.can_go_back(Back::MailRule { id: rule.id }).await?;
         let mut text = format!("Rule {}. {}: {}.", rule.id, names.fits(&rule.details), names.changes(&rule.details));
