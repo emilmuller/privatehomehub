@@ -136,6 +136,11 @@ impl Settings {
         self.line(name).into_iter().next().map(|(_, choice)| choice)
     }
 
+    /// Whether somebody who chose this model wants what they say to stay at home.
+    pub fn is_at_home(&self, name: &str) -> bool {
+        self.choice(Some(name)).is_some_and(|choice| choice.at_home)
+    }
+
     pub fn choices(&self) -> Vec<AiChoice> {
         candidates(&self.get()).into_iter().map(|(_, choice)| choice).collect()
     }

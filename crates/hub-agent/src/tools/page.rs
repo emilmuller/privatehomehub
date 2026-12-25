@@ -376,7 +376,7 @@ impl Job for WritePage {
         let listed = page.map(|page| page.sources).unwrap_or_default();
         let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
-        for step in cleared(input.steps) {
+        for step in cleared(input.steps, known.is_none()) {
             let cites = cites(work, &shelf, step.sources, &listed).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
             steps.push(match step.r#do {
@@ -437,12 +437,16 @@ impl Job for WritePage {
     }
 }
 
-/// The steps without what models put into them besides: empty lines, headings that have no step of their own, and the signs
-/// that [`shown`] adds to a line.
-fn cleared(steps: Vec<StepInput>) -> Vec<StepInput> {
+/// The steps without what models put into them besides: empty lines, headings that have no step of their own, the signs that
+/// [`shown`] adds to a line, and what nothing can stand against or be replaced: a line 0, or any line of a new page.
+fn cleared(steps: Vec<StepInput>, is_new: bool) -> Vec<StepInput> {
     let mut space_before = false;
     let mut cleared = Vec::new();
     for mut step in steps {
+        step.against = step.against.filter(|line| *line > 0);
+        if is_new && matches!(step.r#do, Do::Replace) {
+            (step.r#do, step.line) = (Do::Add, None);
+        }
         if matches!(step.r#do, Do::Add) && step.text.trim().is_empty() {
             space_before = true;
             continue;
@@ -513,6 +517,8 @@ async fn cites(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -537,15 +543,18 @@ mod tests {
             against: None,
             look_again_on: None,
         };
-        let steps = cleared(vec![
-            step(Do::Add, None, "## Health\n"),
-            step(Do::Add, None, " "),
-            step(Do::Add, None, "Allergic to nuts [1]"),
-            step(Do::Add, None, "## Sizes\n\nWears size 38 [2]"),
-            step(Do::Replace, Some(4), "4: Wears size 38"),
-            step(Do::Replace, Some(4), "5: the bus that she takes"),
-            step(Do::Remove, Some(7), ""),
-        ]);
+        let steps = cleared(
+            vec![
+                step(Do::Add, None, "## Health\n"),
+                step(Do::Add, None, " "),
+                step(Do::Add, None, "Allergic to nuts [1]"),
+                step(Do::Add, None, "## Sizes\n\nWears size 38 [2]"),
+                step(Do::Replace, Some(4), "4: Wears size 38"),
+                step(Do::Replace, Some(4), "5: the bus that she takes"),
+                step(Do::Remove, Some(7), ""),
+            ],
+            false,
+        );
         let steps: Vec<(&str, bool)> = steps.iter().map(|step| (step.text.as_str(), step.space_before)).collect();
         assert_eq!(
             steps,
@@ -559,6 +568,18 @@ mod tests {
                 ("", false),
             ]
         );
+    }
+
+    #[test]
+    fn a_new_page_has_no_lines_to_replace() {
+        let input = json!({ "name": "The boiler", "why": "It is new", "steps": [
+            { "do": "replace", "line": 0, "text": "Serviced in March", "against": 0 },
+            { "do": "add", "text": "Serviced in April", "against": 1 },
+        ] });
+        let WriteInput { steps, .. } = serde_json::from_value(input).unwrap();
+        let steps = cleared(steps, true);
+        assert!(steps.iter().all(|step| matches!(step.r#do, Do::Add) && step.line.is_none()));
+        assert_eq!(steps.iter().map(|step| step.against).collect::<Vec<_>>(), [None, Some(1)]);
     }
 
     #[test]

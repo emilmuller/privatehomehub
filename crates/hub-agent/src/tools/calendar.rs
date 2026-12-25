@@ -127,7 +127,7 @@ async fn look_into(
     // The private space of a chat belongs to everybody in it, and not to one account.
     let viewer = match account.works_for {
         WorksFor::Person { user, person } => Some(Viewer { user, person }),
-        WorksFor::Chat(_) | WorksFor::Home => None,
+        WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
     };
     let providers = account.hub.calendar_providers.clone();
     let homes = in_reach(account, database).await?;

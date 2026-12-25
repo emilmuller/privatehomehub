@@ -305,7 +305,13 @@ impl Program {
     /// Answers when the hub is ready.
     async fn run(data: &Path, listen: SocketAddr) -> Child {
         let mut command = Self::command(data);
-        command.args(["--homes-only-here", "--unlisted", "--no-photo-search", "--no-photo-reading"]);
+        command.args([
+            "--homes-only-here",
+            "--guests-only-here",
+            "--unlisted",
+            "--no-photo-search",
+            "--no-photo-reading",
+        ]);
         command.args(["--apps-listen", "127.0.0.1:0", "--listen", &listen.to_string()]);
         command.stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         let mut running = command.spawn().unwrap();

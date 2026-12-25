@@ -116,6 +116,12 @@ impl Files {
         Ok(Viewer::guest(household))
     }
 
+    /// Nobody in particular, who sees what is in this circle and what belongs to everybody at home. For whoever only works
+    /// for the circle, what is in there is the own.
+    pub async fn viewer_of_a_circle(&self, circle: Uuid) -> Result<Viewer> {
+        self.viewer(circle, Uuid::nil(), false).await
+    }
+
     /// `owner` is an account or a circle, or nobody for what everybody at home can see.
     async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
         const FIND: &str = "select id from audiences where owner is not distinct from $1";

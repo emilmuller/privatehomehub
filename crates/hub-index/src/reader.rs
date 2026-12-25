@@ -39,6 +39,11 @@ impl Reader {
         Self::of(if sees_the_home { vec![Audience::Home, own] } else { vec![own] })
     }
 
+    /// Nobody in particular, for work that everybody in this circle can see.
+    pub fn circle(id: Uuid) -> Self {
+        Self::of(vec![Audience::Home, Audience::Own(id)])
+    }
+
     fn of(audiences: Vec<Audience>) -> Self {
         Self { audiences, person: None, only_open: false, except: Vec::new(), with_hidden: false }
     }

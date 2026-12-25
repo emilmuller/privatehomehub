@@ -124,6 +124,13 @@ fn body(model: &Model, request: &Request<'_>) -> Value {
         });
         body["tools"] = tools.collect();
     }
+    match request.max_thinking.filter(|_| model.endpoint.is_at_home()) {
+        None => {}
+        // llama.cpp, Ollama and vLLM all know this one.
+        Some(0) => body["reasoning_effort"] = "none".into(),
+        // The others do without it.
+        Some(most) => body["reasoning_budget_tokens"] = most.into(),
+    }
     body
 }
 
@@ -216,5 +223,28 @@ mod tests {
         });
         assert_eq!(message(&model("gemini"), &reply)["tool_calls"][0]["extra_content"], signed);
         assert_eq!(message(&model("other"), &reply)["tool_calls"][0].get("extra_content"), None);
+    }
+
+    #[test]
+    fn only_models_at_home_are_told_how_long_to_think() {
+        let sent = |address: &str, max_thinking| {
+            let base_url = Some(address.to_owned());
+            let model = Model {
+                endpoint: Endpoint { protocol: Protocol::OpenAiChat, base_url, api_key: None },
+                name: "qwen".into(),
+                context_window: 100_000,
+                max_output: 8000,
+                effort: Effort::Low,
+                web_search: false,
+                price: None,
+            };
+            let body = body(&model, &Request { max_thinking, ..Request::default() });
+            [body["reasoning_effort"].clone(), body["reasoning_budget_tokens"].clone()]
+        };
+        let (home, outside) = ("http://127.0.0.1:8080/v1", "https://models.example/v1");
+        assert_eq!(sent(home, Some(0)), [json!("none"), json!(null)]);
+        assert_eq!(sent(home, Some(3000)), [json!(null), json!(3000)]);
+        assert_eq!(sent(home, None), [json!(null), json!(null)]);
+        assert_eq!(sent(outside, Some(0)), [json!(null), json!(null)]);
     }
 }

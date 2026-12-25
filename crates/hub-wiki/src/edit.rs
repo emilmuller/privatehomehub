@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 
-use hub_index::Audience;
 use jiff::civil::Date;
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgPool, Postgres, Transaction, types::Json};
@@ -313,7 +312,7 @@ impl Draft {
         .bind(by.map(|by| by.id))
         .bind(by.map_or("", |by| &by.name))
         .bind(why.says.trim())
-        .bind(why.private && wiki.audience != Audience::Home)
+        .bind(why.private && !wiki.is_shared)
         .execute(&mut *self.tx)
         .await?;
         sqlx::query(
