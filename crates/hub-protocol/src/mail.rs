@@ -399,6 +399,28 @@ pub struct MailFile {
     pub size: u64,
 }
 
+/// A larger file is only opened in another program, because it takes too long to come.
+const MOST_TO_LOOK_AT: u64 = 40 << 20;
+
+impl MailFile {
+    pub fn is_photo(&self) -> bool {
+        self.mime.starts_with("image/") && !self.mime.starts_with("image/svg")
+    }
+
+    /// Whether the app can show it, see [`FileLook`].
+    pub fn has_look(&self) -> bool {
+        let is_pdf = self.mime == "application/pdf" || self.name.to_lowercase().ends_with(".pdf");
+        self.size <= MOST_TO_LOOK_AT && (is_pdf || self.is_photo())
+    }
+}
+
+/// What a file of a mail looks like, without another program: a photo, or the pages of a PDF.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileLook {
+    /// How the width of each page relates to its height. None if the file is damaged or locked.
+    pub pages: Vec<(u32, u32)>,
+}
+
 /// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
 /// one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

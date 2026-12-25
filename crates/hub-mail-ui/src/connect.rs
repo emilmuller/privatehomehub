@@ -330,7 +330,8 @@ impl Connect {
             });
         });
         let why = "Your hub gets them when an email arrives, so senders can't see when you read it.";
-        let pictures = div().flex().flex_col().gap(px(4.)).child(load).child(div().text_caption(&cx.style()).child(why));
+        let pictures =
+            div().flex().flex_col().gap(px(4.)).child(load).child(div().text_caption(&cx.style()).child(why));
         let allowed = (self.access == MailAccess::Send).then(|| self.allowed.clone());
         div()
             .flex()

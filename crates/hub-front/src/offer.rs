@@ -1,5 +1,8 @@
 use hub_notice::{Answer, Asked};
-use hub_protocol::front::{HomeKind, HomeSize, HomeThing};
+use hub_protocol::{
+    front::{HomeKind, HomeSize, HomeThing},
+    notices::Thing,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -29,6 +32,8 @@ pub struct Offer {
     /// Why it is worth a look now, in one sentence for people.
     pub why: String,
     pub worth: Worth,
+    /// What somebody knows who has read it. Nobody has to read the same twice, see [`say_once`](crate::choose::say_once).
+    pub tells: Vec<Thing>,
     /// The sizes it can have. Plain rules take the first one.
     pub sizes: &'static [HomeSize],
     /// When this person chose it elsewhere, such as a theme in the settings or a photo in the album. They expect to see
@@ -45,6 +50,7 @@ impl Offer {
             facts: String::new(),
             why: String::new(),
             worth: Worth::Usual,
+            tells: Vec::new(),
             sizes,
             chosen_at: None,
         }
@@ -57,6 +63,11 @@ impl Offer {
 
     pub fn worth(mut self, worth: Worth, why: impl Into<String>) -> Self {
         (self.worth, self.why) = (worth, why.into());
+        self
+    }
+
+    pub fn tells(mut self, things: impl IntoIterator<Item = Thing>) -> Self {
+        self.tells.extend(things);
         self
     }
 

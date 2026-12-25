@@ -6,9 +6,9 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Duration};
 use data_encoding::BASE64;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, HitboxBehavior, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role, SharedString, Window,
-    canvas, div, point, px, size,
+    App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, HitboxBehavior, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role,
+    SharedString, Window, canvas, div, point, px, size,
 };
 use hub_app::{Account, online};
 use hub_client::{Session, protocol::mail::MailPage};
@@ -389,7 +389,11 @@ impl Render for Designed {
                 .child(div().text_caption(&style).child("The sender may see that you opened the email."))
         });
         let waiting = (self.height.is_none() && self.is_slow).then(|| {
-            div().absolute().inset_0().flex().items_center().justify_center().child(progress_ring("designed", px(18.), cx))
+            div().absolute().inset_0().flex().items_center().justify_center().child(progress_ring(
+                "designed",
+                px(18.),
+                cx,
+            ))
         });
         let this = cx.entity();
         let page = canvas(
@@ -465,7 +469,10 @@ mod tests {
 
     #[test]
     fn a_browser_gets_all_of_it_and_reaches_nowhere() {
-        let whole = with_pictures("<img src=\"picture:1\"><p style=\"background:url(picture:0)\">picture:1", &[vec![1], vec![2]]);
+        let whole = with_pictures(
+            "<img src=\"picture:1\"><p style=\"background:url(picture:0)\">picture:1",
+            &[vec![1], vec![2]],
+        );
         assert!(whole.contains("base64,Ag==\"") && whole.contains("base64,AQ==)") && whole.ends_with(">picture:1"));
         assert!(whole.contains("default-src 'none'"));
     }

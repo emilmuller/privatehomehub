@@ -1,4 +1,7 @@
-//! One conversation: what the assistant says about it, every mail in it, and the answer somebody writes.
+//! One conversation: what the assistant says about it, every mail in it, and the answer somebody writes. [`files`] has
+//! what came with the mails.
+
+mod files;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -14,21 +17,20 @@ use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString,
     StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
-use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago, words::size};
+use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago};
 use hub_chat_ui::{days::short_time, links::safe_links, look};
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience, Destination,
-        mail::{Begins, Change, Draft, DraftState, Mail, MailFile, NewDraft, Party, Thread, Unsubscribe},
+        mail::{Begins, Change, Draft, DraftState, Mail, NewDraft, Party, Thread, Unsubscribe},
         notices::{Thing, ThingKind},
         papers::Paper,
     },
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
-    motion::Rise, progress_ring, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu, motion::Rise,
+    progress_ring, smooth,
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
@@ -37,7 +39,9 @@ use crate::{
     composer::{Composer, Done},
     designed::{Designed, Did, trackers_said, whole},
     labels,
+    looks::Looks,
     post::Post,
+    viewer::Viewer,
     when, words,
 };
 
@@ -73,6 +77,10 @@ pub struct Reading {
     said: Option<(Tone, SharedString)>,
     /// What the hub would add because of it, once it has read it like a letter.
     letter: Option<(Uuid, Entity<Suggestions>)>,
+    /// What came with the mails, in small.
+    looks: Entity<Looks>,
+    /// One of the files, over the whole window.
+    viewer: Option<(Entity<Viewer>, Subscription)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +136,18 @@ impl Reading {
             busy: None,
             said: None,
             letter: None,
+            looks: Looks::of(cx),
+            viewer: None,
         };
+        cx.observe(&this.looks, |_, _, cx| cx.notify()).detach();
+        // Nobody sees the page behind the viewer.
+        cx.observe_self(|this, cx| {
+            if let Some((viewer, _)) = &this.viewer {
+                let (is_busy, said) = (this.busy == Some(Busy::Opening), this.said.clone());
+                viewer.update(cx, |viewer, cx| viewer.say(is_busy, said, cx));
+            }
+        })
+        .detach();
         this.load(cx);
         this.find_letter(cx);
         if let Some(draft) = begun {
@@ -346,33 +365,6 @@ impl Reading {
         self.wait_for(opened, cx);
     }
 
-    fn open_file(&mut self, mail: Uuid, file: &MailFile, window: &Window, cx: &mut Context<Self>) {
-        if !open::can_open(&file.name) {
-            return self.save_file(mail, file, window, cx);
-        }
-        let (session, index) = (Account::session(cx), file.index);
-        let fetch = async move |path: std::path::PathBuf| {
-            let content = session.mail_file(mail, index).await?;
-            tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))
-        };
-        // Each file of a mail has a place of its own.
-        let id = Uuid::from_u128(mail.as_u128() ^ (u128::from(index) + 1));
-        self.open(id, &file.name, fetch, cx);
-    }
-
-    fn open<F>(
-        &mut self,
-        id: Uuid,
-        name: &str,
-        fetch: impl FnOnce(std::path::PathBuf) -> F + Send + 'static,
-        cx: &mut Context<Self>,
-    ) where
-        F: Future<Output = Result<(), Error>> + Send + 'static,
-    {
-        let opened = open::open(id, name, fetch, cx);
-        self.wait_for(opened, cx);
-    }
-
     fn wait_for(&mut self, opened: Task<Result<(), Error>>, cx: &mut Context<Self>) {
         self.busy = Some(Busy::Opening);
         self.said = None;
@@ -388,42 +380,6 @@ impl Reading {
         })
         .detach();
         cx.notify();
-    }
-
-    fn save_file(&mut self, mail: Uuid, file: &MailFile, _: &Window, cx: &mut Context<Self>) {
-        let home = std::env::home_dir().unwrap_or_default();
-        let folder = Some(home.join("Downloads")).filter(|folder| folder.is_dir()).unwrap_or(home);
-        let asked = cx.prompt_for_new_path(&folder, Some(&open::safe_name(&file.name)));
-        let (session, index, name) = (Account::session(cx), file.index, file.name.clone());
-        cx.spawn(async move |this, cx| {
-            let Some(path) = asked.await.ok().and_then(Result::ok).flatten() else { return };
-            let Ok(saved) = this.update(cx, |_, cx| {
-                online(cx, async move {
-                    let content = session.mail_file(mail, index).await?;
-                    tokio::fs::write(path, content).await.map_err(|error| Error::Disk(error.into()))
-                })
-            }) else {
-                return;
-            };
-            let saved = saved.await;
-            let _ = this.update(cx, |this, cx| {
-                this.said = Some(match saved {
-                    Ok(()) => (Tone::Success, format!("Downloaded {name}").into()),
-                    Err(error) => (Tone::Critical, failure(&error, cx)),
-                });
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn keep_file(&mut self, mail: Uuid, file: &MailFile, window: &mut Window, cx: &mut Context<Self>) {
-        let index = file.index;
-        let to = Destination { space: Audience::Private, parent: None };
-        let done = |this: &mut Self, file: hub_client::protocol::File, _: &mut Window, _: &mut Context<Self>| {
-            this.said = Some((Tone::Success, format!("Saved “{}” to your files.", file.name).into()));
-        };
-        self.ask(Busy::Opening, async move |session| session.keep_mail_file(mail, index, &to).await, done, window, cx);
     }
 
     // Drawing
@@ -826,10 +782,7 @@ impl Reading {
                 }));
             div().flex().child(button)
         });
-        let files = (!mail.files.is_empty()).then(|| {
-            let files: Vec<_> = mail.files.iter().map(|file| self.file(id, turn, file, cx)).collect();
-            div().flex().flex_wrap().gap(px(10.)).children(files)
-        });
+        let files = self.files(mail, turn, cx);
         div()
             .flex()
             .flex_col()
@@ -853,65 +806,6 @@ impl Reading {
                     .child(smooth(SharedString::from(format!("quote-{id}"))).children(quote)),
             )
             .rise(id, turn)
-            .into_any_element()
-    }
-
-    fn file(&self, mail: Uuid, turn: usize, file: &MailFile, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let id = SharedString::from(format!("file-{turn}-{}", file.index));
-        let is_program = open::is_program(&file.name);
-        let options =
-            vec![Picked::from("Save to your files").icon(Icon::Folder), Picked::from("Download").icon(Icon::Download)];
-        let (this, this_file) = (cx.weak_entity(), file.clone());
-        let more = Button::icon_only(SharedString::from(format!("{id}-more")), Icon::ChevronDown, "Save");
-        let more = menu(
-            SharedString::from(format!("{id}-menu")),
-            more,
-            Anchor::TopRight,
-            options,
-            move |index, window, cx| {
-                let _ = this.update(cx, |this, cx| match index {
-                    0 => this.keep_file(mail, &this_file, window, cx),
-                    _ => this.save_file(mail, &this_file, window, cx),
-                });
-            },
-        );
-        let opens = file.clone();
-        let note = match is_program {
-            true => format!("Program, {}. Only download it if you trust the sender", size(file.size.cast_signed())),
-            false => size(file.size.cast_signed()),
-        };
-        div()
-            .flex()
-            .items_center()
-            .pr(px(4.))
-            .rounded(style.metrics.card_radius)
-            .bg(c.card)
-            .border_1()
-            .border_color(c.card_border)
-            .child(
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(format!("Open {}", file.name))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .max_w(px(280.))
-                    .pl(px(12.))
-                    .pr(px(6.))
-                    .py(px(9.))
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_file(mail, &opens, window, cx)))
-                    .child(FileIcon::of(&file.name).size(px(26.)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(div().truncate().text_body(&style).child(file.name.clone()))
-                            .child(div().text_caption(&style).child(note)),
-                    ),
-            )
-            .child(more)
             .into_any_element()
     }
 
@@ -1070,6 +964,6 @@ impl Render for Reading {
                         .child(div().pt(px(8.)).child(below)),
                 ),
         );
-        whole.children(leads_to)
+        whole.children(leads_to).children(self.viewer.as_ref().map(|(viewer, _)| viewer.clone()))
     }
 }

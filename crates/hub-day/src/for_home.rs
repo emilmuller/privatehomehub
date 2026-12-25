@@ -38,9 +38,11 @@ impl Offers for Days {
 
 pub fn all(known: &Known) -> Vec<Offer> {
     let date = brief::day_to_show(known);
+    let facts = Facts::new(known, date);
     let day = Offer::new(HomeKind::Day, "Summary of the day", &[Large, Medium])
-        .facts(Facts::new(known, date).brief().text())
-        .worth(Worth::Usual, "A summary of your day");
+        .facts(facts.brief().text())
+        .worth(Worth::Usual, "A summary of your day")
+        .tells(facts.named());
     [day, upcoming(known)].into_iter().chain(schedule(known, date)).collect()
 }
 
@@ -78,7 +80,9 @@ fn upcoming(known: &Known) -> Offer {
         }
     };
     let facts = if facts.is_empty() { "No events this week".into() } else { facts.join("; ") };
-    Offer::new(HomeKind::Upcoming, "Upcoming events", &[Medium, Small, Large]).facts(facts).worth(worth, why)
+    let offer = Offer::new(HomeKind::Upcoming, "Upcoming events", &[Medium, Small, Large]).facts(facts);
+    // The next one is what it is about, and all that it shows when it is small.
+    offer.worth(worth, why).tells(ahead.first().and_then(|next| next.thing()))
 }
 
 /// None for somebody who lives alone.

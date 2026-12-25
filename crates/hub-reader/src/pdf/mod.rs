@@ -49,6 +49,11 @@ pub struct Pages<'a> {
 }
 
 impl<'a> Pages<'a> {
+    /// Goes on with another page than the next one.
+    pub fn go_to(&mut self, index: usize) {
+        self.next = index;
+    }
+
     pub fn next_page(&mut self) -> Option<Page<'a, '_>> {
         let page = self.pdf.pages().get(self.next)?;
         self.next += 1;
@@ -82,8 +87,18 @@ impl<'a> Page<'a, '_> {
     }
 
     pub fn picture(&self) -> Option<DynamicImage> {
+        self.picture_as_long_as(LONGEST_SIDE)
+    }
+
+    /// The whole page, with so many pixels along its longer side.
+    pub fn picture_as_long_as(&self, side: f64) -> Option<DynamicImage> {
         let area = self.area();
-        self.picture_of(area, LONGEST_SIDE / area.width().max(area.height()).max(1.))
+        self.picture_of(area, side / area.width().max(area.height()).max(1.))
+    }
+
+    /// How large it is on paper, in 72nds of an inch.
+    pub fn size(&self) -> (f64, f64) {
+        (self.area().width(), self.area().height())
     }
 
     /// What a part of the page looks like, with so many pixels for a 72nd of an inch.

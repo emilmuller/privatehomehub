@@ -17,6 +17,7 @@ mod asked;
 mod care;
 mod content;
 mod finding;
+mod looks;
 mod noticing;
 mod page;
 mod pictures;
@@ -63,13 +64,13 @@ use hub_protocol::{
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{OnceCell, Semaphore, mpsc};
 use uuid::Uuid;
 
 use asked::Asked;
 use content::Stop;
 use server::{IMAP_PORT, Leads, Lines, SMTP_PORT, Server, Servers, Trouble};
-use store::{MailboxRow, Store};
+use store::{MailRow, MailboxRow, Store};
 use sync::{Stopped, Visit};
 use work::{Job, Worker};
 
@@ -189,7 +190,9 @@ struct Inner {
     waiting: tokio::sync::Mutex<mpsc::UnboundedReceiver<Job>>,
     unsorted: mpsc::UnboundedSender<Uuid>,
     to_sort: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
-    raws: Mutex<VecDeque<(Uuid, Arc<Vec<u8>>)>>,
+    raws: Mutex<VecDeque<(Uuid, Arc<OnceCell<Arc<Vec<u8>>>>)>>,
+    /// Whoever draws what a file looks like. Only a few at once, because that takes a lot of memory.
+    drawing: Semaphore,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -234,6 +237,7 @@ impl Mail {
             unsorted,
             to_sort: to_sort.into(),
             raws: Default::default(),
+            drawing: Semaphore::new(2),
         })))
     }
 
@@ -625,19 +629,33 @@ impl Mail {
         // The database of the reader is asked first, so nobody gets something that others looked at before.
         let store = self.open(reader).await?;
         let mail = store.mail(id).await?;
-        if let Some((_, raw)) = lock(&self.0.raws).iter().find(|(known, _)| *known == id) {
-            return Ok(raw.clone());
-        }
-        let places = store.whereabouts(id).await?;
-        let mailbox = store.mailbox(mail.mailbox).await?;
-        let mut visit = self.visit(reader.user, store, mailbox).await?;
-        let raw = visit.raw(&places, &mail.message_id).await?;
-        let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
-        let raw = Arc::new(raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?);
-        let mut raws = lock(&self.0.raws);
-        raws.push_front((id, raw.clone()));
-        raws.truncate(RAWS);
-        Ok(raw)
+        self.whole(reader.user, &store, &mail).await
+    }
+
+    /// The same for a mail that somebody may see. Whoever asks for it while it is on its way waits for the same one.
+    async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>> {
+        let place = {
+            let mut raws = lock(&self.0.raws);
+            match raws.iter().find(|(known, _)| *known == mail.id) {
+                Some((_, place)) => place.clone(),
+                None => {
+                    let place = Arc::new(OnceCell::new());
+                    raws.push_front((mail.id, place.clone()));
+                    raws.truncate(RAWS);
+                    place
+                }
+            }
+        };
+        let get = async || {
+            let places = store.whereabouts(mail.id).await?;
+            let mailbox = store.mailbox(mail.mailbox).await?;
+            let mut visit = self.visit(user, store.clone(), mailbox).await?;
+            let raw = visit.raw(&places, &mail.message_id).await?;
+            let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
+            let raw = raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?;
+            Ok::<_, MailError>(Arc::new(raw))
+        };
+        place.get_or_try_init(get).await.cloned()
     }
 
     /// Goes to the service of a mailbox.

@@ -4,6 +4,7 @@ use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
 use hub_protocol::{
     front::{HomeKind, HomeSize},
+    notices::{Thing, ThingKind},
     weather::{Forecast, WeatherHour},
 };
 use jiff::{SignedDuration, civil::Date};
@@ -56,7 +57,8 @@ fn offer(forecast: &Forecast, asked: &Asked) -> Option<Offer> {
         (None, None) => (Worth::Usual, "No rain in the next hours".into()),
     };
     let sizes = &[HomeSize::Small, HomeSize::Medium, HomeSize::Large];
-    Some(Offer::new(HomeKind::Weather, "Weather", sizes).facts(facts.join(". ")).worth(worth, why))
+    let offer = Offer::new(HomeKind::Weather, "Weather", sizes).facts(facts.join(". ")).worth(worth, why);
+    Some(offer.tells([Thing::new(ThingKind::Weather, "")]))
 }
 
 fn degrees(celsius: f64) -> String {

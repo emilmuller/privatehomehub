@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::front::{ChosenBy, HomeKind, HomeOther, HomePlaced, HomeSize, Wish};
+use hub_protocol::{
+    front::{ChosenBy, HomeKind, HomeOther, HomePlaced, HomeSize, Wish},
+    notices::Thing,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +69,29 @@ pub fn decided(offers: &[Offer], mut wishes: HashMap<String, (Wish, Timestamp)>)
     }
     let wishes = wishes.into_iter().map(|(name, (wish, _))| (name, wish));
     wishes.filter(|(_, wish)| !wish.is_empty()).collect()
+}
+
+/// What another offer says already is not worth another look, unless it matters. The summary of the day is read first, and
+/// after that what is worth the most.
+pub fn say_once(offers: &mut [Offer], wishes: &HashMap<String, Wish>) {
+    let is_hidden = |offer: &Offer| wishes.get(&key(&offer.thing)).is_some_and(|wish| wish.show == Some(false));
+    let mut order: Vec<usize> = (0..offers.len()).filter(|index| !is_hidden(&offers[*index])).collect();
+    let rank = |offer: &Offer| (offer.thing.kind != HomeKind::Day, std::cmp::Reverse(offer.worth));
+    order.sort_by_key(|index| rank(&offers[*index]));
+    let mut told: Vec<Thing> = Vec::new();
+    // Without an id it is about all of them, such as the weather, and any word about it is enough.
+    let is_same = |told: &Thing, thing: &Thing| match thing.id.is_empty() {
+        true => told.kind == thing.kind,
+        false => told.is_same(thing),
+    };
+    for index in order {
+        let offer = &mut offers[index];
+        let is_told = |thing: &Thing| told.iter().any(|told| is_same(told, thing));
+        if offer.worth < Worth::Matters && !offer.tells.is_empty() && offer.tells.iter().all(is_told) {
+            offer.worth = Worth::Little;
+        }
+        told.extend(offer.tells.iter().cloned());
+    }
 }
 
 /// Everything that a choice depends on.
