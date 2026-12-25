@@ -196,7 +196,7 @@ impl Shared {
         let reply = self.spending.reply(self.settings.monthly_limit(), model, request, on_piece).await;
         if let Some(recorded) = recorded {
             let took = began.elapsed().as_millis() as u64;
-            let answer = reply.as_ref().map(|reply| (reply, journal::made(who, reply.usage, took, None)));
+            let answer = reply.as_ref().map(|reply| (reply, journal::made(who, request, reply.usage, took)));
             recorded.end(request, answer.map_err(ToString::to_string)).await;
         }
         match &reply {
