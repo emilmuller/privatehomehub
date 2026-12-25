@@ -3,20 +3,23 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, share};
-use hub_client::protocol::{Audience, homes::SCREENS, screens::Screen};
+use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Window, div, px};
+use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, seen_by_icon, share};
+use hub_client::protocol::{
+    Audience,
+    homes::SCREENS,
+    screens::{Screen, Twin},
+};
 use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
 use uuid::Uuid;
 
 pub struct ScreenPage {
     pub screen: Screen,
-    live: Entity<Live>,
-    /// What only this person sees, once they looked at it.
-    mine: Option<(Uuid, Entity<Live>)>,
-    /// Whether that is what is to be seen now.
-    is_mine: bool,
+    /// Those with this name that somebody has looked at. Each stays the way they left it.
+    lives: Vec<(Uuid, Entity<Live>)>,
+    /// The one that is to be seen now.
+    seen: Uuid,
 }
 
 fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
@@ -33,60 +36,76 @@ fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
 }
 
 impl ScreenPage {
-    pub fn new(screen: Screen, cx: &mut Context<Self>) -> Self {
+    /// Opens the one with this id.
+    pub fn new(screen: Screen, id: Uuid, cx: &mut Context<Self>) -> Self {
         let screens = Screens::all(cx);
         cx.observe(&screens, |this, screens, cx| {
-            let screens = screens.read(cx);
-            if let Some(screen) = screens.list().iter().find(|screen| screen.id == this.screen.id)
+            if let Some(screen) = screens.read(cx).get(this.screen.id)
                 && *screen != this.screen
             {
                 this.screen = screen.clone();
-                this.is_mine &= this.screen.mine.is_some();
-                let names = [false, true].map(|mine| format!("The {}", this.half(mine).for_the_ai()));
-                let [first, second] = names;
-                this.live.update(cx, |live, cx| live.rename(first, cx));
-                match &this.mine {
-                    Some((id, mine)) if this.screen.mine == Some(*id) => {
-                        mine.update(cx, |live, cx| live.rename(second, cx));
-                    }
-                    _ => this.mine = None,
+                this.lives.retain(|(id, _)| this.screen.has(*id));
+                for (id, live) in &this.lives {
+                    let name = format!("The {}", Half::of(&this.screen, *id, cx).for_the_ai());
+                    live.update(cx, |live, cx| live.rename(name, cx));
                 }
-                if this.is_mine {
-                    this.look_at(true, cx);
-                }
-                cx.notify();
+                let seen = if this.screen.has(this.seen) { this.seen } else { this.screen.id };
+                this.look_at(seen, cx);
             }
         })
         .detach();
-        let live = live(&Half::of(&screen, false), cx);
-        // Whoever has this in the place of another page looks at whether it works.
-        cx.observe(&live, |_, _, cx| cx.notify()).detach();
-        Self { screen, live, mine: None, is_mine: false }
+        let mut this = Self { seen: screen.id, screen, lives: vec![] };
+        this.look_at(id, cx);
+        this
     }
 
     pub fn is_broken(&self, cx: &App) -> bool {
-        self.live.read(cx).is_broken()
+        self.shown().read(cx).is_broken()
     }
 
-    fn half(&self, mine: bool) -> Half {
-        Half::of(&self.screen, mine)
+    fn half(&self, cx: &App) -> Half {
+        Half::of(&self.screen, self.seen, cx)
     }
 
-    /// Switches between what everybody sees and what only this person does. Each stays the way they left it.
-    fn look_at(&mut self, mine: bool, cx: &mut Context<Self>) {
-        let half = self.half(mine);
-        if half.audience == Audience::Private && mine && self.mine.is_none() {
-            self.mine = Some((half.id, live(&half, cx)));
+    /// Switches to what these people see.
+    fn look_at(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.seen = id;
+        if self.lives.iter().all(|(known, _)| *known != id) {
+            let live = live(&self.half(cx), cx);
+            // Whoever has this in the place of another page looks at whether it works.
+            cx.observe(&live, |_, _, cx| cx.notify()).detach();
+            self.lives.push((id, live));
         }
-        self.is_mine = mine;
         cx.notify();
     }
 
     fn shown(&self) -> &Entity<Live> {
-        match &self.mine {
-            Some((_, mine)) if self.is_mine => mine,
-            _ => &self.live,
+        let seen = self.lives.iter().find(|(id, _)| *id == self.seen);
+        &seen.expect("it is made when somebody looks at it").1
+    }
+
+    /// Whose one is to be seen, where several share this place.
+    fn whose(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        /// More than these need too much room next to each other.
+        const SIDE_BY_SIDE: usize = 3;
+        if self.screen.others.is_empty() {
+            return None;
         }
+        let all: Vec<Twin> = self.screen.all().collect();
+        let now = all.iter().position(|one| one.id == self.seen).unwrap_or(0);
+        let ids: Vec<Uuid> = all.iter().map(|one| one.id).collect();
+        let page = cx.weak_entity();
+        let pick = move |index: usize, _: &mut Window, cx: &mut App| {
+            let _ = page.update(cx, |page, cx| page.look_at(ids[index], cx));
+        };
+        let names = all.iter().map(|one| seen_by(one.audience, cx));
+        if all.len() <= SIDE_BY_SIDE {
+            return Some(Segmented::of("whose", names.collect(), now, pick).into_any_element());
+        }
+        let icons = all.iter().map(|one| seen_by_icon(one.audience));
+        let options: Vec<_> = names.zip(icons).map(|(name, icon)| Picked::from(name).icon(icon)).collect();
+        let button = Button::new("whose", seen_by(all[now].audience, cx)).icon(seen_by_icon(all[now].audience));
+        Some(menu("whose-menu", button, Anchor::TopRight, options, pick).into_any_element())
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
@@ -117,9 +136,9 @@ impl ScreenPage {
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| match acts[index] {
-                Act::Change => ask_for_change(page.half(page.is_mine), window, cx),
+                Act::Change => ask_for_change(page.half(cx), window, cx),
                 Act::Share => {
-                    let half = page.half(page.is_mine);
+                    let half = page.half(cx);
                     share(ToShare::new(SCREENS, half.id, half.name), window, cx);
                 }
                 Act::Hide => hide_shared(vec![page.screen.id], format!("“{}”", page.screen.name), cx),
@@ -130,18 +149,18 @@ impl ScreenPage {
                             page.shown().clone().update(cx, |live, cx| live.say(words, Tone::Critical, cx));
                         });
                     };
-                    ask_to_remove(page.half(page.is_mine), failed, window, cx);
+                    ask_to_remove(page.half(cx), failed, window, cx);
                 }
             });
         };
         let more = Button::icon_only("more", Icon::More, "Screen options");
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
-        let seen = OtherHomes::who_see(SCREENS, self.half(self.is_mine).id, cx);
+        let seen = OtherHomes::who_see(SCREENS, self.seen, cx);
         let mut about = Vec::new();
         if let Some(home) = &self.screen.home {
             about.push(format!("Shared by {}", home.name));
-        } else if self.screen.audience != Audience::Home {
+        } else if self.screen.others.is_empty() && self.screen.audience != Audience::Home {
             about.push(seen_by(self.screen.audience, cx).to_string());
         }
         if !seen.is_empty() {
@@ -150,14 +169,7 @@ impl ScreenPage {
         if !about.is_empty() {
             toolbar = toolbar.detail(about.join(". "));
         }
-        if self.screen.mine.is_some() {
-            let look = cx.listener(|this, mine: &bool, _, cx| this.look_at(*mine, cx));
-            let whose = Segmented::new(
-                "whose",
-                &["Everyone at home", "Private"],
-                self.is_mine.into(),
-                move |index, window, cx| look(&(index == 1), window, cx),
-            );
+        if let Some(whose) = self.whose(cx) {
             toolbar = toolbar.right(div().pr(px(4.)).child(whose));
         }
         toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))

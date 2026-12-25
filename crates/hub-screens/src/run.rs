@@ -19,6 +19,7 @@ use hub_home::{
 };
 use hub_plugins::Plugins;
 use hub_protocol::{
+    Audience,
     customize::{SPOTS, built_in, is_spot},
     house::Command,
     screens::{Dated, Doing, Glance, Look, Noticed},
@@ -47,6 +48,8 @@ const TRIES: u32 = 4;
 /// The databases a screen works with.
 #[derive(Clone, Copy)]
 pub struct Reach<'a> {
+    /// Whose screen it is.
+    pub audience: Audience,
     /// Where the screen itself is kept, and all it can change.
     pub own: &'a Home,
     /// What a private screen can read as well. A shared one has nothing here, because then somebody could see through
@@ -151,7 +154,7 @@ async fn go(
     task: Task,
     watched: bool,
 ) -> std::result::Result<Result, ScreenError> {
-    let about = about(viewer, reach.family.is_none(), &state);
+    let about = about(viewer, reach.audience, &state);
     let task = Arc::new(task);
     let mut tries = 0;
     loop {
@@ -285,7 +288,7 @@ pub(crate) async fn still_works(
     };
     let mut attempt = connection.begin().await?;
     let task = Arc::new(Task::Try(vec![]));
-    let about = about(viewer, reach.family.is_none(), &Map::new());
+    let about = about(viewer, reach.audience, &Map::new());
     let answer = serve(&mut attempt, family_tx.as_deref_mut(), reach.house, code, &about, &task).await;
     attempt.rollback().await?;
     match answer {
@@ -297,15 +300,21 @@ pub(crate) async fn still_works(
 }
 
 /// What the program knows from the start.
-fn about(viewer: &Viewer, shared: bool, state: &Map<String, Value>) -> Value {
+fn about(viewer: &Viewer, audience: Audience, state: &Map<String, Value>) -> Value {
     let now = Timestamp::now();
+    let whose = match audience {
+        Audience::Home => "home",
+        Audience::Circle(_) => "group",
+        Audience::Private => "private",
+    };
     json!({
         // A rule for everyone runs for nobody in particular. Somebody from another home has a name, but is nobody here.
         "me": (!viewer.name.is_empty())
             .then(|| json!({ "id": (!viewer.id.is_nil()).then_some(viewer.id), "name": viewer.name })),
         "today": now.to_zoned_datetime(viewer.zone.clone()).date().to_string(),
         "now": now.to_string(),
-        "shared": shared,
+        "shared": audience == Audience::Home,
+        "audience": whose,
         "state": state,
     })
 }
@@ -353,7 +362,8 @@ async fn serve(
                     ("changes", _) => changed_rows(&mut *own).await,
                     ("own", _) => answer(&mut *own, &query.input).await,
                     (_, Some(family)) => answer(family, &query.input).await,
-                    _ => Err(Trouble::Other("A shared screen only has sql, which works with the home database".into())),
+                    // What everyone sees is all there is for a screen that they share. It may have been private before.
+                    (_, None) => answer(&mut *own, &query.input).await,
                 };
                 let answer = answer.map_err(|trouble| {
                     let words = trouble.to_string();

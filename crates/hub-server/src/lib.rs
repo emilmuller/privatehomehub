@@ -62,7 +62,7 @@ use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
-use hub_screens::Screens;
+use hub_screens::{Screens, Things};
 use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{Vault, VaultError};
@@ -562,6 +562,7 @@ impl Hub {
             Arc::new(SharedAlbums(files.clone())),
             Arc::new(SharedFiles(files.clone())),
             Arc::new(screens.clone()),
+            Arc::new(Things(screens.clone())),
         ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;

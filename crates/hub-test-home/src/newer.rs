@@ -70,7 +70,8 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
             contacts::save(&family).await?;
         }
         if facts {
-            facts::save(&family).await?;
+            let parents = facts::save(&family).await?;
+            to_do::for_a_surprise(&family.bob, parents).await?;
         }
         // A real one would sort all of it, which costs money that nobody has agreed to. Mail and the wiki come when the
         // pretend one is back, or with a new family.

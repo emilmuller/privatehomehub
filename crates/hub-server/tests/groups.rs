@@ -5,7 +5,7 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    TestHub, family_with_leo,
+    TestHub, database, family_with_leo,
     friends::{until, upload},
     refusal,
 };
@@ -17,12 +17,15 @@ use hub_client::{
         calendar::*,
         changes::Change,
         contacts::{Contact, Ways},
-        homes::{ALBUMS, CALENDARS, FILES},
+        homes::{ALBUMS, CALENDARS, FILES, SCREENS, THINGS},
+        screens::{Doing, Look, Part, Touch},
         search::Find,
         wiki::{NewWikiMemo, SaveWikiPage},
     },
 };
 use jiff::civil::date;
+use serde_json::{Map, json};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 async fn person(session: &Session) -> Uuid {
@@ -345,4 +348,145 @@ async fn whatever_is_shared_can_change_who_sees_it() {
     let hidden = emil.show_to(ALBUMS, &album.to_string(), Audience::Private).await;
     assert_eq!(refusal(hidden.unwrap_err()), ProblemCode::Refused);
     assert_eq!(leo.album(album, 0).await.unwrap().len(), 3);
+}
+
+/// Runs what a page or a person does on it.
+async fn act(session: &Session, screen: Uuid, action: &str, with: serde_json::Value) -> Look {
+    let doing = Doing { action: action.into(), with: serde_json::from_value(with).unwrap(), values: Map::new() };
+    session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await.unwrap()
+}
+
+fn titles(look: &Look) -> Vec<&str> {
+    let lists =
+        look.parts.iter().filter_map(|part| if let Part::List { items, .. } = part { Some(items) } else { None });
+    lists.flatten().map(|item| item.title.as_str()).collect()
+}
+
+/// What the assistant would have made for somebody.
+const PRESENTS: &str = "
+    create table presents (
+        id uuid primary key references entities on delete cascade, person uuid references people, price numeric
+    );
+    create table shops (id int generated always as identity primary key, present uuid references presents, name text);";
+
+const PAGE: &str = "
+    const actions = {
+        add: ({ name }) => {
+            const [{ id }] = sql`insert into entities (kind, name) values ('present', ${name}) returning id`;
+            sql`insert into presents (id, price) values (${id}, 5)`;
+            sql`insert into shops (present, name) values (${id}, 'Toys')`;
+        },
+    };
+    const view = () => [list(sql`select e.name, s.name as shop from presents p join entities e using (id)
+        join shops s on s.present = p.id order by e.id`.map(p => ({ title: p.name, text: p.shop })))];";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_moves_with_everything_in_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let circle = emil.choose_people(None, vec![person(&anna).await]).await.unwrap().id;
+    let of = Audience::Circle(circle);
+    let me = emil.me().await.unwrap();
+    let page = Uuid::now_v7();
+    let build = async |own: &mut PgConnection, page: Uuid, name: &str, code: &str| {
+        let save = "insert into screens (screen, name, icon, about, code, made_by) values ($1, $2, 'gift', '', $3, $4)";
+        sqlx::query(save).bind(page).bind(name).bind(code).bind(me.person.id).execute(own).await.unwrap();
+    };
+    // Their own database is made when they first need it.
+    let to_do = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "To-do").unwrap().id;
+    let mut own = database(&hub, "private", me.user_id).await;
+    sqlx::raw_sql(PRESENTS).execute(&mut own).await.unwrap();
+    build(&mut own, page, "Presents", PAGE).await;
+    act(&emil, page, "add", json!({ "name": "Kite for Leo" })).await;
+    let item = page.to_string();
+    let sharing = emil.sharing(SCREENS, &item).await.unwrap();
+    assert_eq!((sharing.name.as_str(), sharing.audience, sharing.can_move), ("Presents", Audience::Private, true));
+    for other in [&anna, &leo] {
+        assert_eq!(refusal(other.sharing(SCREENS, &item).await.unwrap_err()), ProblemCode::NotFound);
+        let taken = other.show_to(SCREENS, &item, Audience::Home).await;
+        assert_eq!(refusal(taken.unwrap_err()), ProblemCode::NotFound, "nobody gets in by asking");
+    }
+
+    // Both can go on with it, and Leo cannot tell that there is something.
+    emil.show_to(SCREENS, &item, of).await.unwrap();
+    assert_eq!(titles(&act(&anna, page, "add", json!({ "name": "Drum" })).await), ["Kite for Leo", "Drum"]);
+    assert_eq!(titles(&emil.screen(page, &Touch::default()).await.unwrap()), ["Kite for Leo", "Drum"]);
+    assert_eq!(refusal(leo.screen(page, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
+    assert!(leo.screens().await.unwrap().iter().all(|screen| screen.name != "Presents"));
+    let left: bool = sqlx::query_scalar("select to_regclass('presents') is null and to_regclass('shops') is null
+        and not exists (select from screens where name = 'Presents') and not exists (select from entities where kind = 'present')")
+        .fetch_one(&mut own)
+        .await
+        .unwrap();
+    assert!(left, "nothing stays behind");
+    assert_eq!(refusal(anna.show_to(SCREENS, &item, Audience::Private).await.unwrap_err()), ProblemCode::Refused);
+
+    // Everyone sees it after the birthday, and only whoever made it can hide it again.
+    anna.show_to(SCREENS, &item, Audience::Home).await.unwrap();
+    assert_eq!(titles(&leo.screen(page, &Touch::default()).await.unwrap()), ["Kite for Leo", "Drum"]);
+    assert_eq!(refusal(leo.show_to(SCREENS, &item, Audience::Private).await.unwrap_err()), ProblemCode::Refused);
+    emil.show_to(SCREENS, &item, Audience::Private).await.unwrap();
+    assert_eq!(titles(&emil.screen(page, &Touch::default()).await.unwrap()), ["Kite for Leo", "Drum"]);
+    assert_eq!(refusal(anna.screen(page, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
+
+    // It stays if something else needs its data, or if it is in every home anyway.
+    let other = Uuid::now_v7();
+    build(
+        &mut own,
+        other,
+        "Prices",
+        "const view = () => [text(String(sql`select sum(price) as s from presents`[0].s))]",
+    )
+    .await;
+    assert_eq!(refusal(emil.show_to(SCREENS, &item, of).await.unwrap_err()), ProblemCode::Refused);
+    assert!(!emil.sharing(SCREENS, &to_do.to_string()).await.unwrap().can_move);
+    assert_eq!(refusal(emil.show_to(SCREENS, &to_do.to_string(), of).await.unwrap_err()), ProblemCode::Refused);
+    assert_eq!(titles(&emil.screen(page, &Touch::default()).await.unwrap()), ["Kite for Leo", "Drum"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_single_list_can_be_shared() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let circle = emil.choose_people(None, vec![person(&anna).await]).await.unwrap().id;
+    let of = Audience::Circle(circle);
+    let page = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "To-do").unwrap();
+    let nothing = json!(null);
+    let made = json!({ "name": "Party", "kind": "tasks", "starts": nothing, "ends": nothing });
+    let list = act(&emil, page.mine().unwrap(), "create", made).await.state["list"].as_str().unwrap().to_owned();
+    act(&emil, page.mine().unwrap(), "add", json!({ "list": list, "name": "Order the cake" })).await;
+    let sharing = emil.sharing(THINGS, &list).await.unwrap();
+    assert_eq!((sharing.name.as_str(), sharing.audience, sharing.can_move), ("Party", Audience::Private, true));
+    assert!(sharing.ways.is_empty() && sharing.why_not.is_some(), "{sharing:?}");
+    assert_eq!(refusal(anna.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);
+
+    // The others get a page for it, with nothing else on it.
+    emil.show_to(THINGS, &list, of).await.unwrap();
+    let theirs = async |session: &Session| {
+        let to_do: Vec<_> = session.screens().await.unwrap().into_iter().filter(|it| it.name == "To-do").collect();
+        assert_eq!(to_do.len(), 1, "it is one place, whoever sees what");
+        to_do[0].all().find(|one| one.audience == of).map(|one| one.id)
+    };
+    let shared = theirs(&anna).await.unwrap();
+    assert_eq!(theirs(&emil).await, Some(shared));
+    assert_eq!(theirs(&leo).await, None);
+    let open = Touch { state: serde_json::from_value(json!({ "list": list })).unwrap(), ..Touch::default() };
+    assert_eq!(titles(&anna.screen(shared, &open).await.unwrap()), ["Order the cake"]);
+    let first = anna.screen(shared, &Touch::default()).await.unwrap();
+    assert_eq!(titles(&first), ["Order the cake"], "the only list is open right away");
+    assert!(!titles(&emil.screen(page.mine().unwrap(), &Touch::default()).await.unwrap()).contains(&"Party"));
+
+    // Leo cannot find it, and Anna cannot take it away from Emil.
+    assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(anna.show_to(THINGS, &list, Audience::Private).await.unwrap_err()), ProblemCode::Refused);
+    anna.show_to(THINGS, &list, Audience::Home).await.unwrap();
+    assert_eq!(titles(&leo.screen(page.id, &open).await.unwrap()), ["Order the cake"]);
+    emil.show_to(THINGS, &list, Audience::Private).await.unwrap();
+    assert_eq!(titles(&emil.screen(page.mine().unwrap(), &open).await.unwrap()), ["Order the cake"]);
+    assert_eq!(refusal(leo.sharing(THINGS, &list).await.unwrap_err()), ProblemCode::NotFound);
+
+    // People and calendars have their own ways.
+    let anna = person(&anna).await.to_string();
+    assert_eq!(refusal(emil.sharing(THINGS, &anna).await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(emil.show_to(THINGS, &anna, of).await.unwrap_err()), ProblemCode::NotFound);
 }

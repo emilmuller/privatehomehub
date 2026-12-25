@@ -53,7 +53,8 @@ impl OurPage {
         let now = self.instead.as_ref().map(|page| page.read(cx).screen.id);
         if wanted.as_ref().map(|screen| screen.id) != now {
             self.instead = wanted.map(|screen| {
-                let page = cx.new(|cx| ScreenPage::new(screen, cx));
+                let id = screen.id;
+                let page = cx.new(|cx| ScreenPage::new(screen, id, cx));
                 cx.observe_in(&page, window, |this, _, window, cx| this.look(window, cx)).detach();
                 page
             });

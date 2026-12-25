@@ -44,6 +44,7 @@ const HIDDEN: &[&str] = &[
     "file",
     "created_at",
     "updated_at",
+    "added_by",
     "changed_at",
     "edited_at",
     "modified_at",

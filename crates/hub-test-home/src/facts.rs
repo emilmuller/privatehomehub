@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::family::Family;
 
-pub async fn save(family: &Family) -> anyhow::Result<()> {
+/// Returns the group that the parents are in.
+pub async fn save(family: &Family) -> anyhow::Result<Audience> {
     let Family { bob, alice, emma, leo, .. } = family;
     let person = async |session: &Session| anyhow::Ok(session.me().await?.person.id);
     let (bobs, alices, emmas) = (person(bob).await?, person(alice).await?, person(emma).await?);
@@ -28,5 +29,5 @@ pub async fn save(family: &Family) -> anyhow::Result<()> {
         let (category, name, value) = (category.into(), name.into(), value.into());
         session.save_fact(&Fact { id: Uuid::now_v7(), audience, about, name, value, category }).await?;
     }
-    Ok(())
+    Ok(parents)
 }
