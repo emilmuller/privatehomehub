@@ -4,7 +4,7 @@ use std::{path::Path, time::Duration};
 
 use hub_client::{
     Chats, Session,
-    messenger::{Address, Body, ChatView, Position, Sharing, View},
+    messenger::{Address, Body, ChatView, Emblem, Photo, Position, Sharing, View},
     protocol::{Changed, chats::Contact},
 };
 use uuid::Uuid;
@@ -76,6 +76,15 @@ impl Person {
         self.sees(text, |view| texts(view.chat(chat)?).contains(&text.to_owned()).then_some(())).await;
     }
 
+    /// Until a photo stands for a chat, other than the ones there were `before`.
+    pub async fn sees_photo(&self, chat: Uuid, before: &[&Photo]) -> Photo {
+        self.sees("the photo", |view| match &view.chat(chat)?.emblem {
+            Emblem::Photo(photo) if !before.contains(&photo) => Some(photo.clone()),
+            _ => None,
+        })
+        .await
+    }
+
     /// Until everybody else can be written to.
     pub async fn knows(&self, people: usize) {
         self.sees("the others", |view| {
@@ -112,6 +121,20 @@ pub fn shares(chat: &ChatView) -> Vec<Sharing> {
         _ => None,
     });
     shares.collect()
+}
+
+/// A photo in one colour, as a PNG that is wider than high.
+pub fn photo(color: [u8; 3]) -> Vec<u8> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(900, 700, image::Rgb(color)).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// How large a picture is, and the colour in the middle of it, to the nearest hundred.
+pub fn look_of(picture: &[u8]) -> ((u32, u32), [u8; 3]) {
+    let picture = image::load_from_memory(picture).unwrap().to_rgb8();
+    let middle = picture.get_pixel(picture.width() / 2, picture.height() / 2).0;
+    (picture.dimensions(), middle.map(|part| (part + 50) / 100 * 100))
 }
 
 pub fn texts(chat: &ChatView) -> Vec<String> {

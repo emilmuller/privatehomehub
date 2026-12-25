@@ -8317,6 +8317,7 @@ dependencies = [
  "hub-chat-ui",
  "hub-client",
  "hub-elements-ui",
+ "hub-files-ui",
  "hub-map-ui",
  "hub-position",
  "hub-ui",

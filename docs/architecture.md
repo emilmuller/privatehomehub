@@ -995,7 +995,9 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 
 **Nobody adds devices.** With every change of a group goes a description of it, sealed for its members: the door. A device of a member comes in through it by itself (an external commit), so a new computer has all chats at once, even when nobody else is online. MLS invitations are not used at all.
 
-**What the chat is**, its name, members and roles, is part of the group. Every device checks every change against the rules in `ChatState::may_become` and refuses what is not allowed. The hub cannot know, and does not have to be trusted with it.
+**What the chat is**, its name, members and roles, is part of the group. Every device checks every change against the rules in `ChatState::may_become` and refuses what is not allowed. The hub cannot know, and does not have to be trusted with it. An older app keeps what a newer one wrote there (`ChatState::newer`), also when it changes something else.
+
+**The picture of a group** (`Emblem`) is an emoji or a photo. A photo is a file of the chat like any other, cut to 512 pixels by the app that chooses it, and its key is in the group. So whoever comes later can open it too, also in another home, and the hub never can. When another one takes its place, the devices of whoever chose it have the hub delete it. Each device keeps a sealed copy for when the hub cannot be reached. The app shows it among the faces of people, by the id of the chat (`Faces`), so whatever shows a person can show a group as well.
 
 **One order.** The hub numbers the letters of a chat and only takes those sealed for the current epoch. Whoever was slower catches up and seals again. Sending a letter twice is harmless, because it has an id. So keys can be deleted as soon as they are used.
 

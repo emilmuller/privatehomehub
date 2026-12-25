@@ -459,6 +459,18 @@ impl Conversation {
             .into_any_element()
     }
 
+    /// Why the photo that somebody chose for the group did not get to the others, until they click it away.
+    fn photo_trouble(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let words = self.chats.read(cx).photo_trouble(self.id)?;
+        let style = cx.style();
+        let trouble = div().id("photo-trouble").w_full().pb(px(8.)).text_caption(&style);
+        let forget = cx.listener(|this, _, _, cx| {
+            let id = this.id;
+            this.chats.update(cx, |chats, cx| chats.forget_photo_trouble(id, cx));
+        });
+        Some(trouble.text_color(style.colors.critical).on_click(forget).child(words))
+    }
+
     /// Something the AI said. `next` is what somebody wrote after it.
     fn answered(
         &mut self,
@@ -1138,6 +1150,7 @@ impl Render for Conversation {
         self.held.keep(&self.scroller, cx);
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
+        let photo_trouble = self.photo_trouble(cx);
         let ended = match self.chat.as_deref() {
             Some(chat) if chat.kind == ChatKind::Direct && (chat.gone || cut_off(chat).is_some()) => {
                 let home = others(chat).next().and_then(|other| other.home.as_deref()).unwrap_or("the other home");
@@ -1220,6 +1233,7 @@ impl Render for Conversation {
                     .px(px(24.))
                     .pb(px(16.))
                     .children(trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
+                    .children(photo_trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
                     .child(div().w_full().max_w(px(WIDTH)).children(silence).child(bottom)),
             )
             .children(popup)
