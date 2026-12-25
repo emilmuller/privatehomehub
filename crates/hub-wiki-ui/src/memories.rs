@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, every_minute, failure, on_change, online,
+    Account, Loaded, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
     words::{ago, capital},
 };
 use hub_client::protocol::{
@@ -14,8 +14,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, Toolbar, screen,
-    smooth,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, StyledText, Tone, Toolbar,
+    screen, smooth,
 };
 use uuid::Uuid;
 
@@ -23,8 +23,6 @@ use crate::source::{said, short};
 
 /// What the hub sends at once.
 const AT_ONCE: usize = 50;
-
-const PARTS: [&str; 2] = ["Shared", "Private"];
 
 pub struct Memories {
     of: Audience,
@@ -265,10 +263,11 @@ impl Render for Memories {
             window.on_next_frame(|window, _| window.refresh());
         }
         let this = cx.weak_entity();
-        let selected = usize::from(self.of == Audience::Private);
-        let parts = Segmented::new("whose-memories", &PARTS, selected, move |part, _, cx| {
-            let of = if part == 0 { Audience::Home } else { Audience::Private };
-            let _ = this.update(cx, |this, cx| this.turn_to(of, cx));
+        let all = audiences(cx);
+        let options = all.iter().map(|of| Picked::from(seen_by(*of, cx)).icon(seen_by_icon(*of))).collect();
+        let selected = all.iter().position(|of| *of == self.of);
+        let parts = Choice::new("whose-memories", options, selected).width(px(240.)).on_pick(move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| this.turn_to(all[index], cx));
         });
         let list = match &self.memos {
             Loaded::Ready(memos) => self.list(memos, cx),
@@ -280,6 +279,9 @@ impl Render for Memories {
             }
             Audience::Private => {
                 "Only you and your assistant can see these. Deleting one also removes it from the pages that use it."
+            }
+            Audience::Circle(_) => {
+                "Only the people in the group and their assistants can see these. Deleting one also removes it from the pages that use it."
             }
         };
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Something went wrong").text(words));

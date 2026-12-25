@@ -6,11 +6,15 @@ use gpui_kit::{
     Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Window, WindowId, div, px,
 };
 use hub_app::{
-    Account, HomePeople, Loaded, Section, arrange, arrangement, can_undo, failure, on_arrangement, online, words::ago,
+    Account, HomePeople, Loaded, Section, arrange, arrangement, can_undo, failure, on_arrangement, online, seen_by,
+    words::ago,
 };
 use hub_client::{
     Error, Session,
-    protocol::customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
+    protocol::{
+        Audience,
+        customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
+    },
 };
 use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
@@ -513,8 +517,7 @@ impl Customizing {
             (false, Some(who)) => who.to_owned(),
             (false, None) => "Automatic".into(),
         };
-        let whom = if change.for_everyone { "Everyone at home" } else { "Only you" };
-        let mut words = vec![change.title.clone(), who, ago(change.at), whom.into()];
+        let mut words = vec![change.title.clone(), who, ago(change.at), seen_by(change.audience, cx).to_string()];
         let is_undone = change.state == CustomizationState::Undone;
         if change.broken {
             let state = if is_undone { "Undone automatically because of an error" } else { "Has an error" };
@@ -540,8 +543,9 @@ impl Customizing {
         };
         let front = front.size(px(20.)).text_color(style.colors.text_secondary);
         // The pages of everyone are up to administrators.
-        let is_allowed =
-            !change.for_everyone || change.screen.is_some() || cx.global::<Account>().me.role.is_in_charge();
+        let is_allowed = change.audience != Audience::Home
+            || change.screen.is_some()
+            || cx.global::<Account>().me.role.is_in_charge();
         // What has an error would only be undone again.
         let is_allowed = is_allowed && !(change.broken && is_undone);
         let actions = is_allowed.then(|| button.into_any_element()).into_iter().collect();

@@ -773,7 +773,7 @@ async fn private_overview(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("there is one screen", screens.len() == 1, format!("{screens:?}"));
     world.check("nobody else has it", made_screens(&world.anna).await?.is_empty());
     let Some(screen) = screens.first() else { return Ok(()) };
-    world.check("it is private", screen.private);
+    world.check("it is private", screen.audience == Audience::Private);
     let zone = Touch { time_zone: Some(TIME_ZONE.into()), ..Touch::default() };
     let look = world.emil.screen(screen.id, &zone).await?;
     let outline = hub_screens::outline(&look);

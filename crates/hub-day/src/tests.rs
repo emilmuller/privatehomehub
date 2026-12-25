@@ -359,6 +359,16 @@ fn a_day_fits_into_a_sentence() {
 }
 
 #[test]
+fn what_the_sentence_names_is_said() {
+    let named = |known: &Known| Facts::new(known, day_to_show(known)).named().len();
+    let one = known(BOB, "08:00").with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[BOB, LEO]);
+    assert_eq!(named(&one), 1);
+    let many = one.with(OWN, "Run", 0, "09:00-09:45", &[]).with(FAMILY, "Movie night", 0, "19:30-22:00", &[]);
+    assert_eq!(named(&many), 0);
+    assert_eq!(named(&known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO])), 1);
+}
+
+#[test]
 fn in_the_evening_it_is_about_tomorrow() {
     let known =
         |now| known(BOB, now).with(FAMILY, "Movie night", 0, "20:30-22:00", &[]).with(OWN, "Run", 1, "7:00-7:45", &[]);

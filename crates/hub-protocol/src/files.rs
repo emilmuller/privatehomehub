@@ -138,6 +138,9 @@ pub struct Tree {
     pub cursor: String,
     /// Whether this is all there is. Then everything else that a computer knows of is gone.
     pub complete: bool,
+    /// Every audience this person belongs to right now. What a computer has from any other one is not theirs any more.
+    #[serde(default)]
+    pub spaces: Vec<TreeSpace>,
     /// In no order.
     pub items: Vec<TreeItem>,
     /// What is in the trash, erased, or not for this person any more.
@@ -146,6 +149,18 @@ pub struct Tree {
     /// revision on. What a computer knows from then is newer than what is on the hub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost_from: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeSpace {
+    pub space: Audience,
+    /// What its folder is called for this person. No two have the same name.
+    pub name: String,
+}
+
+/// The folder with the photos and videos of an audience that are in no other folder.
+pub fn photos_folder(name: &str) -> String {
+    format!("Photos ({name})")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

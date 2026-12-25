@@ -345,10 +345,11 @@ async fn what_others_wrote_says_so() {
     let hub = TestHub::start().await;
     let (_, anna) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
-    let user = anna.me().await.unwrap().user_id;
+    let me = anna.me().await.unwrap();
     let is_from_outside = async |id: Uuid| {
         let key = Key::new("files", id);
-        let things = hub.running.index().things(&Reader::who_lives_here(user), &[key]).await.unwrap();
+        let things =
+            hub.running.index().things(&Reader::who_lives_here(me.user_id, me.person.id), &[key]).await.unwrap();
         things[0].1.labels.iter().any(|label| label == OUTSIDE)
     };
     let picture = BASE64.encode(&jpeg(3));

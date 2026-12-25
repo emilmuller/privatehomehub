@@ -16,7 +16,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{For, NewMemo, Person, Sight, Wiki, WikiError, Wikis};
+use crate::{For, NewMemo, Person, Sight, WikiError, Wikis};
 
 type Result<T> = std::result::Result<T, ApiError>;
 
@@ -61,11 +61,6 @@ where
         .layer(axum::extract::DefaultBodyLimit::max(LARGEST_CHANGE))
 }
 
-/// Both, the one of the family first.
-async fn both(wikis: &Wikis, me: &SignedIn) -> Result<[Wiki; 2]> {
-    Ok([wikis.home(), wikis.mine(me.user_id).await?])
-}
-
 /// Their name goes with what they write, also when they are called something else later.
 async fn person(home: &Home, me: &SignedIn) -> Result<Person> {
     let known = home.person(me.person_id).await?;
@@ -74,7 +69,7 @@ async fn person(home: &Home, me: &SignedIn) -> Result<Person> {
 
 async fn cards(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiCard>>> {
     let mut cards = Vec::new();
-    for wiki in both(&wikis, &me).await? {
+    for wiki in wikis.all_of(me.user_id, me.person_id).await? {
         cards.extend(wiki.cards(Sight::All).await?);
     }
     Ok(Json(cards))
@@ -91,7 +86,7 @@ async fn page(
     Path((of, id)): Path<(Audience, Uuid)>,
     Query(Version { version }): Query<Version>,
 ) -> Result<Json<WikiPage>> {
-    Ok(Json(wikis.of(of, me.user_id).await?.page(id, version, Sight::All).await?))
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.page(id, version, Sight::All).await?))
 }
 
 async fn save(
@@ -100,7 +95,7 @@ async fn save(
     me: SignedIn,
     Body(change): Body<SaveWikiPage>,
 ) -> Result<Json<SavedWikiPage>> {
-    Ok(Json(wikis.of(change.of, me.user_id).await?.save(&person(&home, &me).await?, &change).await?))
+    Ok(Json(wikis.of(change.of, me.user_id, me.person_id).await?.save(&person(&home, &me).await?, &change).await?))
 }
 
 async fn remove(
@@ -109,13 +104,13 @@ async fn remove(
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<StatusCode> {
-    wikis.of(of, me.user_id).await?.remove_page(&person(&home, &me).await?, id).await?;
+    wikis.of(of, me.user_id, me.person_id).await?.remove_page(&person(&home, &me).await?, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn all_history(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiEdit>>> {
     let mut edits = Vec::new();
-    for wiki in both(&wikis, &me).await? {
+    for wiki in wikis.all_of(me.user_id, me.person_id).await? {
         edits.extend(wiki.history(None, MOST_EDITS, Sight::All).await?);
     }
     edits.sort_by_key(|edit| std::cmp::Reverse(edit.at));
@@ -128,7 +123,7 @@ async fn history(
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<Json<Vec<WikiEdit>>> {
-    Ok(Json(wikis.of(of, me.user_id).await?.history(Some(id), MOST_EDITS, Sight::All).await?))
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.history(Some(id), MOST_EDITS, Sight::All).await?))
 }
 
 async fn go_back(
@@ -137,7 +132,7 @@ async fn go_back(
     me: SignedIn,
     Path((of, id, version)): Path<(Audience, Uuid, u32)>,
 ) -> Result<Json<WikiPage>> {
-    Ok(Json(wikis.of(of, me.user_id).await?.go_back(&person(&home, &me).await?, id, version).await?))
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.go_back(&person(&home, &me).await?, id, version).await?))
 }
 
 async fn settle(
@@ -146,7 +141,9 @@ async fn settle(
     me: SignedIn,
     Body(SettleWiki { of, page, right, wrong }): Body<SettleWiki>,
 ) -> Result<Json<WikiPage>> {
-    Ok(Json(wikis.of(of, me.user_id).await?.settle(&person(&home, &me).await?, page, right, wrong).await?))
+    Ok(Json(
+        wikis.of(of, me.user_id, me.person_id).await?.settle(&person(&home, &me).await?, page, right, wrong).await?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -161,7 +158,7 @@ async fn memos(
     me: SignedIn,
     Query(Skip { of, skip }): Query<Skip>,
 ) -> Result<Json<Vec<WikiMemo>>> {
-    Ok(Json(wikis.of(of, me.user_id).await?.memos(AT_ONCE, skip).await?))
+    Ok(Json(wikis.of(of, me.user_id, me.person_id).await?.memos(AT_ONCE, skip).await?))
 }
 
 /// Whoever writes it says so, which is all the evidence there is.
@@ -183,12 +180,9 @@ async fn remember(
         also_from: Vec::new(),
         outside: false,
     };
-    let whose = match of {
-        Audience::Home => hub_index::Audience::Home,
-        Audience::Private => hub_index::Audience::Own(id),
-    };
+    let whose = wikis.whose(of, id, me.person_id)?;
     let kept = wikis.remember(memo, &[For { whose, private: false }], &zone).await?;
-    Ok(Json(wikis.of(of, id).await?.memo(kept.id).await?.ok_or(WikiError::NotFound)?))
+    Ok(Json(wikis.of(of, id, me.person_id).await?.memo(kept.id).await?.ok_or(WikiError::NotFound)?))
 }
 
 async fn forget(
@@ -196,13 +190,13 @@ async fn forget(
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<StatusCode> {
-    wikis.of(of, me.user_id).await?.forget(id).await?;
+    wikis.of(of, me.user_id, me.person_id).await?.forget(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn questions(State(wikis): State<Wikis>, me: SignedIn) -> Result<Json<Vec<WikiQuestion>>> {
     let mut questions = Vec::new();
-    for wiki in both(&wikis, &me).await? {
+    for wiki in wikis.all_of(me.user_id, me.person_id).await? {
         questions.extend(wiki.questions(Sight::All).await?);
     }
     Ok(Json(questions))
@@ -213,6 +207,6 @@ async fn settle_question(
     me: SignedIn,
     Path((of, id)): Path<(Audience, Uuid)>,
 ) -> Result<StatusCode> {
-    wikis.of(of, me.user_id).await?.settle_question(id).await?;
+    wikis.of(of, me.user_id, me.person_id).await?.settle_question(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use gpui_kit::component::{date_picker::DatePickerState, input::InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, div, px};
+use hub_app::seen_by;
 use hub_calendar_ui::Tint;
 use hub_client::protocol::{
     Audience,
@@ -100,7 +101,7 @@ impl Edit {
                 let options = own.iter().map(|calendar| {
                     let name = match calendar.audience {
                         Audience::Home => calendar.details.name.clone(),
-                        Audience::Private => format!("{} (private)", calendar.details.name),
+                        audience => format!("{} ({})", calendar.details.name, seen_by(audience, cx)),
                     };
                     Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
                 });

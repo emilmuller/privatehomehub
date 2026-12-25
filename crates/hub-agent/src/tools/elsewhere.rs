@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use hub_home::{sql::Trouble, undo::Recorded};
+use hub_protocol::Audience;
 use hub_protocol::{calendar::CalendarContent, homes::CALENDARS};
 use hub_screens::{SeenPage, tables_named_in};
 use serde_json::Value;
@@ -68,7 +69,7 @@ impl Elsewhere {
                     Some(CalendarContent::Live { view }) => all.pages.push(SeenPage {
                         home: shared.home.name.clone(),
                         by: shared.given.by.account,
-                        private: place == Place::Private,
+                        audience: if place == Place::Private { Audience::Private } else { Audience::Home },
                         shows: tables_named_in(home, view).await?,
                         code: view.clone(),
                     }),
@@ -81,7 +82,8 @@ impl Elsewhere {
             WorksFor::Chat(_) | WorksFor::Home => None,
         };
         // A private page shows what is in the home as well, but nobody else's page shows what is private.
-        let is_here = |page: &SeenPage| place == Place::Home || page.private && Some(page.by) == user;
+        let is_here =
+            |page: &SeenPage| place == Place::Home || page.audience == Audience::Private && Some(page.by) == user;
         all.pages.extend(hub.screens.seen_elsewhere().await?.into_iter().filter(is_here));
         Ok(all)
     }

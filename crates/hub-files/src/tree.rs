@@ -1,12 +1,12 @@
 //! Everything somebody can see at once, for computers that keep a copy of the tree, and what has changed since they last
 //! asked. See `0020_tree.sql`.
 
-use hub_protocol::{FileKind, Tree, TreeItem};
+use hub_protocol::{Audience, FileKind, Tree, TreeItem, TreeSpace};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::{Files, Result, Viewer};
+use crate::{Files, Result, Viewer, items::clean_file_name};
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -26,7 +26,7 @@ impl Files {
     /// `cursor` is the one of the last reply. One that was not made in this era gets everything.
     pub async fn tree(&self, viewer: &Viewer, cursor: Option<&str>) -> Result<Tree> {
         let is_known_there = cursor.is_some();
-        let Moment { mut tx, cursor, since, lost_from } = self.moment(cursor).await?;
+        let Moment { mut tx, cursor, since, lost_from } = self.moment(viewer, cursor).await?;
 
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.parent, i.kind, i.name, b.len, b.content, i.taken_at, i.edited_at,
@@ -62,11 +62,34 @@ impl Files {
             })
             .collect();
         let lost_from = lost_from.map(|revision| revision as u64);
-        Ok(Tree { cursor, complete: since.is_none(), items, gone, lost_from })
+        let spaces = self.spaces(viewer).await?.into_iter().map(|(space, name)| TreeSpace { space, name }).collect();
+        Ok(Tree { cursor, complete: since.is_none(), spaces, items, gone, lost_from })
+    }
+
+    /// What a folder is called that holds everything of an audience, for each one that somebody belongs to.
+    pub(crate) async fn spaces(&self, viewer: &Viewer) -> Result<Vec<(Audience, String)>> {
+        let circles = self.0.private_homes.circles().of(viewer.person);
+        let home = if circles.is_empty() { vec![] } else { self.names().await? };
+        let mut spaces: Vec<(Audience, String)> = Vec::new();
+        for (space, _) in viewer.spaces() {
+            let label = clean_file_name(&space.label(viewer.person, &home, &circles))?;
+            let is_new = |name: &String| !spaces.iter().any(|(_, other)| other.to_lowercase() == name.to_lowercase());
+            let mut names = std::iter::once(label.clone()).chain((2..).map(|n| format!("{label} ({n})")));
+            spaces.push((space, names.find(is_new).unwrap_or(label)));
+        }
+        Ok(spaces)
+    }
+
+    /// Everyone with an account on this hub.
+    async fn names(&self) -> Result<Vec<(Uuid, String)>> {
+        let accounts = self.0.vault.accounts().await?;
+        let people = self.0.home.people().await?.into_iter();
+        let people = people.filter(|person| accounts.iter().any(|(id, _)| *id == person.id));
+        Ok(people.map(|person| (person.id, person.name)).collect())
     }
 
     /// Begins to read everything as it is now.
-    pub(crate) async fn moment(&self, cursor: Option<&str>) -> Result<Moment> {
+    pub(crate) async fn moment(&self, viewer: &Viewer, cursor: Option<&str>) -> Result<Moment> {
         let mut tx = self.0.pool.begin().await?;
         // Everything that follows has to see the same moment.
         sqlx::query("set transaction isolation level repeatable read, read only").execute(&mut *tx).await?;
@@ -77,8 +100,11 @@ impl Files {
         .fetch_one(&mut *tx)
         .await?;
         let last = cursor.and_then(Cursor::parse);
-        let since = last.as_ref().filter(|last| last.era == self.0.era).map(|last| last.next);
-        let lost_from = match last.filter(|_| since.is_none()) {
+        let of_this_era = last.as_ref().filter(|last| last.era == self.0.era);
+        // Somebody who came into a circle or went out of one has to hear everything again.
+        let sees = viewer.mark();
+        let since = of_this_era.filter(|last| last.sees == sees).map(|last| last.next);
+        let lost_from = match last.as_ref().filter(|_| of_this_era.is_none()) {
             None => None,
             Some(last) => {
                 let ended: Option<i64> = sqlx::query_scalar(
@@ -93,7 +119,7 @@ impl Files {
                 Some(ended.unwrap_or(first.min(last.first)))
             }
         };
-        let cursor = Cursor { era: self.0.era, next, first }.to_string();
+        let cursor = Cursor { era: self.0.era, next, first, sees }.to_string();
         Ok(Moment { tx, cursor, since, lost_from })
     }
 }
@@ -105,6 +131,8 @@ struct Cursor {
     next: i64,
     /// The first one of the era.
     first: i64,
+    /// See [`Viewer::mark`].
+    sees: u64,
 }
 
 impl Cursor {
@@ -112,13 +140,14 @@ impl Cursor {
         let mut parts = cursor.split('.');
         let era = parts.next()?.parse().ok()?;
         let mut number = || parts.next()?.parse().ok().filter(|number| *number >= 0);
-        Some(Self { era, next: number()?, first: number()? })
+        let (next, first) = (number()?, number()?);
+        Some(Self { era, next, first, sees: u64::from_str_radix(parts.next()?, 16).ok()? })
     }
 }
 
 impl std::fmt::Display for Cursor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}.{}", self.era, self.next, self.first)
+        write!(f, "{}.{}.{}.{:x}", self.era, self.next, self.first, self.sees)
     }
 }
 

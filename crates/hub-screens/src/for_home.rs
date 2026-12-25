@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
 use hub_protocol::{
+    Audience,
     customize::SCREEN,
     front::{HomeKind, HomeSize, HomeThing},
 };
@@ -28,7 +29,7 @@ impl Screens {
         let asking = Asking { user, person };
         let (arrangement, screens) = tokio::try_join!(self.arrangement(asking), self.list(asking))?;
         let mut left_out: HashSet<String> = arrangement.hidden().map(str::to_owned).collect();
-        for screen in screens.into_iter().filter(|screen| !screen.private) {
+        for screen in screens.into_iter().filter(|screen| screen.audience == Audience::Home) {
             let Some(page) = screen.replaces else { continue };
             // It is hidden together with the page that it stands in for.
             if !left_out.insert(page) {

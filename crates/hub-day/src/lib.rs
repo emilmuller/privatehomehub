@@ -17,7 +17,7 @@ mod store;
 mod tests;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -36,6 +36,7 @@ use hub_vault::Vault;
 use hub_weather::WeatherService;
 use jiff::{Timestamp, ToSpan, civil::Date};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub use routes::router;
@@ -56,6 +57,8 @@ const TRY_AGAIN: Duration = Duration::from_secs(60 * 60);
 const ROUND: Duration = Duration::from_secs(10 * 60);
 /// So many plans at once are put to the small model.
 const MOST_PLANS: usize = 40;
+/// So many questions are answered at the same time without finding out the same things again.
+const AT_ONCE: usize = 8;
 
 type Result<T> = anyhow::Result<T>;
 
@@ -82,7 +85,13 @@ struct Inner {
     setup: Setup,
     /// Questions that a model has now, or could not answer a while ago.
     asked: Mutex<HashMap<(Uuid, String), Instant>>,
+    /// Home and the notices ask for the same day several times to answer one question. This is what was found out for
+    /// the last ones, by the account and the exact moment of the question, so it is never older than that.
+    known: Mutex<VecDeque<((Uuid, Timestamp), Shared)>>,
 }
+
+/// What everybody waits for who asked the same question.
+type Shared = Arc<OnceCell<Arc<Known>>>;
 
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
@@ -91,7 +100,7 @@ pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
 
 impl Days {
     pub fn new(setup: Setup) -> Self {
-        Self(Arc::new(Inner { setup, asked: Mutex::default() }))
+        Self(Arc::new(Inner { setup, asked: Mutex::default(), known: Mutex::default() }))
     }
 
     /// The day of somebody, from what they can see.
@@ -119,8 +128,24 @@ impl Days {
         Store::open(self.0.setup.home.clone(), Audience::Home).await
     }
 
-    /// Collects everything about the days ahead that somebody can see.
-    async fn known(&self, asked: &Asked) -> Result<Known> {
+    /// Everything about the days ahead that somebody can see.
+    async fn known(&self, asked: &Asked) -> Result<Arc<Known>> {
+        let question = (asked.user, asked.now);
+        let shared = {
+            let mut known = self.0.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let shared = known.iter().find(|(other, _)| *other == question).map(|(_, shared)| shared.clone());
+            shared.unwrap_or_else(|| {
+                let shared = Shared::default();
+                known.push_front((question, shared.clone()));
+                known.truncate(AT_ONCE);
+                shared
+            })
+        };
+        shared.get_or_try_init(|| async { self.find_out(asked).await.map(Arc::new) }).await.cloned()
+    }
+
+    /// Collects it from all over the hub.
+    async fn find_out(&self, asked: &Asked) -> Result<Known> {
         let setup = &self.0.setup;
         let viewer = Viewer { user: asked.user, person: asked.person };
         let (calendars, people, carers, accounts, location) = futures::join!(

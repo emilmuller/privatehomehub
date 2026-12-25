@@ -492,10 +492,10 @@ async fn rush(seed: u64) {
     computer.settle().await;
     let mut files = 0;
     for folder in ["Left", "Right"] {
-        computer.disk.make_dir(&format!("Only me/{folder}")).unwrap();
+        computer.disk.make_dir(&format!("Private/{folder}")).unwrap();
         for n in 0..=dice.roll(8) {
             let name = format!("{folder} {n}.txt");
-            computer.disk.write(&format!("Only me/{folder}/{name}"), name.as_bytes()).unwrap();
+            computer.disk.write(&format!("Private/{folder}/{name}"), name.as_bytes()).unwrap();
             files += 1;
         }
     }
@@ -528,7 +528,7 @@ async fn rush(seed: u64) {
             last = Some(*it);
             let folder = if from.contains("/Left/") == (dice.roll(8) != 0) { "Right" } else { "Left" };
             let name = if renames && dice.roll(3) == 0 { NAMES[[0, 1, 6][dice.roll(3)]] } else { name(from) };
-            let to = format!("Only me/{folder}/{name}");
+            let to = format!("Private/{folder}/{name}");
             if dice.roll(100) == 0 {
                 tracing::debug!(from, "someone deletes it");
                 disk.delete(from).unwrap();

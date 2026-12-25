@@ -183,7 +183,7 @@ impl Files {
                     "select count(*) from items where audience = $1 and parent is null and trashed_at is null
                      and kind not in ('photo', 'video')",
                 )
-                .bind(viewer.audience(space))
+                .bind(viewer.audience(space)?)
                 .fetch_one(&self.0.pool)
                 .await?;
                 let known = until.saturating_sub(ours).max(0) as usize;
@@ -210,7 +210,7 @@ impl Files {
                and (i.parent is not null or i.kind not in ('photo', 'video'))
              order by i.kind <> 'folder', lower(i.name), i.id limit $3 offset $4"
         ))
-        .bind(viewer.audience(space))
+        .bind(viewer.audience(space)?)
         .bind(parent)
         .bind(PAGE)
         .bind(after.max(0))
@@ -256,7 +256,7 @@ impl Files {
         before: Option<(Timestamp, Uuid)>,
     ) -> Result<Vec<File>> {
         let audiences = match space {
-            Some(space) => vec![viewer.audience(space)],
+            Some(space) => vec![viewer.audience(space)?],
             None => viewer.audiences().to_vec(),
         };
         let items: Vec<Item> = sqlx::query_as(items!(
@@ -291,7 +291,7 @@ impl Files {
 
     pub async fn create_folder(&self, viewer: &Viewer, folder: NewFolder) -> Result<File> {
         let name = clean_file_name(&folder.name)?;
-        let audience = viewer.audience(folder.space);
+        let audience = viewer.audience(folder.space)?;
         match (self.check_folder(audience, folder.parent).await, folder.parent) {
             (Err(FilesError::NotFound), Some(parent)) => return self.create_folder_elsewhere(parent, folder).await,
             (there, _) => there?,
@@ -367,7 +367,7 @@ impl Files {
     }
 
     async fn move_item(&self, viewer: &Viewer, item: &Item, to: Destination) -> Result<()> {
-        let audience = viewer.audience(to.space);
+        let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
         let inside: Vec<Item> = self.with_contents(item.id).await?;
         if inside.iter().any(|i| Some(i.id) == to.parent) {
@@ -381,8 +381,8 @@ impl Files {
                 .await?;
             return Ok(());
         }
-        if to.space == Audience::Private && inside.iter().any(|i| i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed("Only the person who added this can make it private"));
+        if viewer.takes_away(item.audience, to.space) && inside.iter().any(|i| i.uploaded_by != viewer.user) {
+            return Err(FilesError::NotAllowed("Only the person who added this can hide it from others"));
         }
 
         // The other audience has another key, so everything is sealed again first.
@@ -421,7 +421,7 @@ impl Files {
     pub(crate) async fn copy(&self, viewer: &Viewer, id: Uuid, to: Destination, name: &str) -> Result<Uuid> {
         let name = clean_file_name(name)?;
         let item = self.item(viewer, id).await?;
-        let audience = viewer.audience(to.space);
+        let audience = viewer.audience(to.space)?;
         self.check_folder(audience, to.parent).await?;
         let inside: Vec<Item> =
             self.with_contents(id).await?.into_iter().filter(|i| i.trashed_at.is_none() || i.id == id).collect();
@@ -487,7 +487,7 @@ impl Files {
             return Err(FilesError::NotFound);
         }
         if let Some(folder) = to.parent
-            && let Err(FilesError::NotFound) = self.check_folder(viewer.audience(to.space), to.parent).await
+            && let Err(FilesError::NotFound) = self.check_folder(viewer.audience(to.space)?, to.parent).await
         {
             return self.copy_to_elsewhere(viewer, item, folder).await;
         }
@@ -495,7 +495,7 @@ impl Files {
             "select lower(name) from items where audience = $1 and parent is not distinct from $2 and trashed_at is \
              null",
         )
-        .bind(viewer.audience(to.space))
+        .bind(viewer.audience(to.space)?)
         .bind(to.parent)
         .fetch_all(&self.0.pool)
         .await?;

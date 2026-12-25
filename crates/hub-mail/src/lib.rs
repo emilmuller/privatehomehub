@@ -45,7 +45,7 @@ use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
 use hub_ai::{Message, Reply, ToolDefinition};
 use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
-use hub_home::{Home, HomeError};
+use hub_home::{Asking, Home, HomeError};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
 use hub_live::{Live, To};
@@ -600,7 +600,8 @@ impl Mail {
         if beginning.trim().is_empty() || !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        let contacts = self.0.setup.contacts.emails(reader.user, beginning).await?;
+        let asking = Asking { user: reader.user, person: reader.person };
+        let contacts = self.0.setup.contacts.emails(asking, beginning).await?;
         let mut found: Vec<Party> = contacts.into_iter().map(|(name, address)| Party { name, address }).collect();
         // Those that they write to stay in sight, whatever is in the contacts.
         found.truncate(MOST - 3);

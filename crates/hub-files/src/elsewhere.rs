@@ -817,7 +817,7 @@ impl Files {
         depth: u32,
     ) -> BoxFuture<'a, Result<File>> {
         async move {
-            let viewer = &viewer.handing_on();
+            let viewer = &viewer.clone().handing_on();
             let about = self.away(id).await?.about.0;
             if about.kind == FileKind::Folder {
                 let new = NewFolder { space: to.space, parent: to.parent, name: about.name, keep_out_of_photos: false };

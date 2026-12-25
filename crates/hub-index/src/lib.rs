@@ -30,8 +30,11 @@ use std::{
 };
 
 use futures::future::join_all;
-use hub_home::{Home, PrivateHomes};
-use hub_protocol::search::{Find, Finds, Found};
+use hub_home::{Circles, Home, PrivateHomes};
+use hub_protocol::{
+    self as protocol,
+    search::{Find, Finds, Found},
+};
 use hub_search::{Hit, Model, Question, SearchError, Shelf, search};
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
@@ -63,6 +66,8 @@ struct Inner {
     sources: RwLock<Vec<Arc<dyn Source>>>,
     models: RwLock<Models>,
     reranker: RwLock<Option<Arc<dyn Reranker>>>,
+    /// Who is in which circle.
+    circles: RwLock<Option<Circles>>,
     places: Mutex<HashMap<Audience, Arc<Place>>>,
     pending: Mutex<HashMap<Audience, Pending>>,
     /// Something has changed.
@@ -98,6 +103,7 @@ impl Index {
             sources: RwLock::default(),
             models: RwLock::default(),
             reranker: RwLock::default(),
+            circles: RwLock::default(),
             places: Mutex::default(),
             pending: Mutex::default(),
             news: Notify::new(),
@@ -115,6 +121,7 @@ impl Index {
     /// Adds what is in the database of the family and in the private one of each person. Call it after the others, because
     /// it leaves out what they tell about.
     pub fn add_homes(&self, home: Home, private_homes: PrivateHomes) {
+        *self.0.circles.write().unwrap_or_else(PoisonError::into_inner) = Some(private_homes.circles().clone());
         let told = self.sources().iter().flat_map(|source| source.kinds()).copied().collect();
         self.add(Arc::new(HomeSource::new(home, private_homes, told)));
     }
@@ -246,9 +253,18 @@ impl Index {
         .await?
     }
 
+    /// The shelves that this reader can open right now. Whoever has left a circle does not find anything of it from that
+    /// moment on.
+    fn audiences(&self, reader: &Reader) -> Vec<Audience> {
+        let circles = self.0.circles.read().unwrap_or_else(PoisonError::into_inner);
+        let theirs = reader.person.zip(circles.as_ref()).map(|(person, circles)| circles.of(person));
+        let theirs = theirs.into_iter().flatten().map(|circle| Audience::Own(circle.id));
+        reader.audiences().iter().copied().chain(theirs).collect()
+    }
+
     /// Looks for something on the shelves of this reader, and on no others.
     pub async fn search(&self, reader: &Reader, find: &Find) -> anyhow::Result<Finds> {
-        let audiences = reader.audiences();
+        let audiences = &*self.audiences(reader);
         self.catch_up_quickly(audiences).await;
         let mut places = Vec::new();
         for audience in audiences {
@@ -269,22 +285,22 @@ impl Index {
         let is_for_the_best = !find.is_typing && !find.is_newest_first && !find.text.trim().is_empty();
         let reranker = reranker.filter(|_| skip < rerank::BEST && is_for_the_best);
         let (hits, total) = match reranker {
-            None => self.hits(reader, &places, find, (&only, &suggested), (skip, most)).await?,
+            None => self.hits((reader, audiences), &places, find, (&only, &suggested), (skip, most)).await?,
             Some(reranker) => {
                 // Always the same ones, or something could be on two pages and something else on none.
                 let first = (0, rerank::BEST.max(skip + most));
-                let (hits, total) = self.hits(reader, &places, find, (&only, &suggested), first).await?;
+                let (hits, total) = self.hits((reader, audiences), &places, find, (&only, &suggested), first).await?;
                 let hits = rerank::reranked(&*reranker, &find.text, hits, &suggested).await;
                 (hits.into_iter().skip(skip).take(most).collect(), total)
             }
         };
-        Ok(Finds { finds: hits.into_iter().map(|hit| found(hit, audiences)).collect(), total: total as u32 })
+        Ok(Finds { finds: hits.into_iter().map(|hit| found(hit, reader, audiences)).collect(), total: total as u32 })
     }
 
     /// What is on these shelves and still there, from the best but so many, and how much there is in all.
     async fn hits(
         &self,
-        reader: &Reader,
+        (reader, audiences): (&Reader, &[Audience]),
         places: &[Arc<Place>],
         find: &Find,
         (only, suggested): (&Only, &[(usize, Key, f32)]),
@@ -332,7 +348,7 @@ impl Index {
             };
             let wanted = hits.len();
             skip += wanted;
-            let there = self.still_there(reader, hits).await;
+            let there = self.still_there(reader, audiences, hits).await;
             let gone = wanted - there.len();
             all.extend(there);
             if n == 3 || gone == 0 || all.len() >= most || skip >= total {
@@ -385,8 +401,7 @@ impl Index {
     }
 
     /// Leaves out what is not there any more, or not for this reader. If nobody can say, it is not shown.
-    async fn still_there(&self, reader: &Reader, hits: Vec<Hit>) -> Vec<Hit> {
-        let audiences = reader.audiences();
+    async fn still_there(&self, reader: &Reader, audiences: &[Audience], hits: Vec<Hit>) -> Vec<Hit> {
         let mut asked: HashMap<(usize, String), Vec<Uuid>> = HashMap::new();
         for hit in &hits {
             asked.entry((hit.shelf, hit.key.source.to_string())).or_default().push(hit.key.id);
@@ -415,7 +430,13 @@ impl Index {
     }
 }
 
-fn found(hit: Hit, audiences: &[Audience]) -> Found {
+fn found(hit: Hit, reader: &Reader, audiences: &[Audience]) -> Found {
+    // Circles are the ones that the reader did not name.
+    let audience = match audiences[hit.shelf] {
+        Audience::Home => protocol::Audience::Home,
+        own if reader.audiences().contains(&own) => protocol::Audience::Private,
+        Audience::Own(circle) => protocol::Audience::Circle(circle),
+    };
     Found {
         source: hit.key.source.into_owned(),
         id: hit.key.id,
@@ -428,7 +449,7 @@ fn found(hit: Hit, audiences: &[Audience]) -> Found {
         part_id: hit.part.id,
         text: hit.part.text,
         marks: hit.marks.into_iter().map(|mark| (mark.start as u32, mark.end as u32)).collect(),
-        own: audiences[hit.shelf] != Audience::Home,
+        audience,
         private: hit.labels.iter().any(|label| label == PRIVATE),
         score: hit.score,
     }

@@ -45,7 +45,7 @@ impl From<ContactsError> for ApiError {
 type Reply<T> = Result<T, ApiError>;
 
 async fn all(State(contacts): State<Contacts>, me: SignedIn) -> Reply<Json<contacts::Contacts>> {
-    Ok(Json(contacts.all(me.user_id).await?))
+    Ok(Json(contacts.all((&me).into()).await?))
 }
 
 async fn save(
@@ -54,18 +54,18 @@ async fn save(
     Path(id): Path<Uuid>,
     Body(contact): Body<Contact>,
 ) -> Reply<StatusCode> {
-    contacts.save(me.user_id, Contact { id, ..contact }).await?;
+    contacts.save((&me).into(), Contact { id, ..contact }).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn remove(State(contacts): State<Contacts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
-    contacts.remove(me.user_id, id).await?;
+    contacts.remove((&me).into(), id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// As a file that phones and other services can read.
 async fn export(State(contacts): State<Contacts>, me: SignedIn, Path(audience): Path<Audience>) -> Reply<Response> {
-    let file = contacts.export(me.user_id, audience).await?;
+    let file = contacts.export((&me).into(), audience).await?;
     Ok(([(header::CONTENT_TYPE, "text/vcard; charset=utf-8")], file).into_response())
 }
 
@@ -74,5 +74,5 @@ async fn import(
     me: SignedIn,
     Body(file): Body<ImportContacts>,
 ) -> Reply<Json<ImportedContacts>> {
-    Ok(Json(contacts.import(me.user_id, &file).await?))
+    Ok(Json(contacts.import((&me).into(), &file).await?))
 }

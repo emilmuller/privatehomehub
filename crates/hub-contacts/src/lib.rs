@@ -8,7 +8,7 @@ mod cards;
 mod routes;
 mod store;
 
-use hub_home::{Home, HomeError, PrivateHomes};
+use hub_home::{Asking, Home, HomeError, PrivateHomes};
 use hub_protocol::{
     Audience, NameError, clean_name,
     contacts::{self, Contact, ImportContacts, ImportedContacts, PersonWays, Way, Ways},
@@ -52,44 +52,53 @@ impl Contacts {
         Self { family, private }
     }
 
-    async fn store(&self, user: Uuid, audience: Audience) -> Result<Store> {
-        let home = match audience {
-            Audience::Home => self.family.clone(),
-            Audience::Private => self.private.open(user).await?.home,
+    async fn store(&self, me: Asking, audience: Audience) -> Result<Store> {
+        let home = match self.private.owner(audience, me.user, me.person)? {
+            Some(owner) => self.private.open(owner).await?.home,
+            None => self.family.clone(),
         };
         Store::open(home, audience).await
     }
 
-    /// What an account may see. `user` is the id of the account.
-    pub async fn all(&self, user: Uuid) -> Result<contacts::Contacts> {
-        let family = self.store(user, Audience::Home).await?;
-        let mut all = family.contacts().await?;
-        all.extend(self.store(user, Audience::Private).await?.contacts().await?);
-        all.sort_by_cached_key(|contact| (contact.name.to_lowercase(), contact.id));
-        Ok(contacts::Contacts { contacts: all, people: family.people().await? })
+    /// Every one that somebody may see, the family's first.
+    async fn stores(&self, me: Asking) -> Result<Vec<Store>> {
+        let mut all = vec![Store::open(self.family.clone(), Audience::Home).await?];
+        for (audience, own) in self.private.reach(me.user, me.person).await? {
+            all.push(Store::open(own.home, audience).await?);
+        }
+        Ok(all)
     }
 
-    /// Adds a contact, or changes the one with this id. It can move between the family and the person this way.
-    pub async fn save(&self, user: Uuid, contact: Contact) -> Result<()> {
+    /// What somebody may see.
+    pub async fn all(&self, me: Asking) -> Result<contacts::Contacts> {
+        let stores = self.stores(me).await?;
+        let mut all = Vec::new();
+        for store in &stores {
+            all.extend(store.contacts().await?);
+        }
+        all.sort_by_cached_key(|contact| (contact.name.to_lowercase(), contact.id));
+        Ok(contacts::Contacts { contacts: all, people: stores[0].people().await? })
+    }
+
+    /// Adds a contact, or changes the one with this id. It can move between the audiences of a person this way.
+    pub async fn save(&self, me: Asking, contact: Contact) -> Result<()> {
         let contact = Contact {
             name: clean_name(&contact.name)?,
             about: contact.about.trim().chars().take(Contact::LONGEST).collect(),
             ways: contact.ways.clean(),
             ..contact
         };
-        let other = match contact.audience {
-            Audience::Home => Audience::Private,
-            Audience::Private => Audience::Home,
-        };
-        self.store(user, contact.audience).await?.save(&contact).await?;
+        self.store(me, contact.audience).await?.save(&contact).await?;
         // In this order, so that it is there twice instead of nowhere if something goes wrong in between.
-        self.store(user, other).await?.remove(contact.id).await?;
+        for other in self.stores(me).await?.iter().filter(|store| store.audience() != contact.audience) {
+            other.remove(contact.id).await?;
+        }
         Ok(())
     }
 
-    pub async fn remove(&self, user: Uuid, id: Uuid) -> Result<()> {
-        for audience in [Audience::Home, Audience::Private] {
-            if self.store(user, audience).await?.remove(id).await? {
+    pub async fn remove(&self, me: Asking, id: Uuid) -> Result<()> {
+        for store in self.stores(me).await? {
+            if store.remove(id).await? {
                 return Ok(());
             }
         }
@@ -107,24 +116,24 @@ impl Contacts {
     }
 
     /// Reads the contacts of a phone or another service. Whoever is there already only gets what is new about them.
-    pub async fn import(&self, user: Uuid, file: &ImportContacts) -> Result<ImportedContacts> {
+    pub async fn import(&self, me: Asking, file: &ImportContacts) -> Result<ImportedContacts> {
         let cards = cards::read(&file.text, file.audience);
         if cards.is_empty() {
             return Err(ContactsError::Refused("There are no contacts in this file. Choose a vCard file (.vcf)"));
         }
-        self.store(user, file.audience).await?.import(cards).await
+        self.store(me, file.audience).await?.import(cards).await
     }
 
     /// The contacts of the family or the private ones, as a file that phones and other services can read.
-    pub async fn export(&self, user: Uuid, audience: Audience) -> Result<String> {
-        Ok(cards::write(&self.store(user, audience).await?.contacts().await?))
+    pub async fn export(&self, me: Asking, audience: Audience) -> Result<String> {
+        Ok(cards::write(&self.store(me, audience).await?.contacts().await?))
     }
 
     /// Whoever has something with `beginning` in their name or address, for whoever writes to them.
-    pub async fn emails(&self, user: Uuid, beginning: &str) -> Result<Vec<(String, String)>> {
+    pub async fn emails(&self, me: Asking, beginning: &str) -> Result<Vec<(String, String)>> {
         let mut found = Vec::new();
-        for audience in [Audience::Home, Audience::Private] {
-            found.extend(self.store(user, audience).await?.emails(beginning).await?);
+        for store in self.stores(me).await? {
+            found.extend(store.emails(beginning).await?);
         }
         Ok(found)
     }

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{App, Global, Window};
-use hub_client::protocol::search::Found;
+use hub_client::protocol::{Audience, search::Found};
 use hub_ui::Icon;
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -19,8 +19,7 @@ pub struct Reference {
     /// The part of it that is meant, such as a message in a conversation.
     pub part: Option<Uuid>,
     pub at: Option<Timestamp>,
-    /// Only this person can see it.
-    pub is_own: bool,
+    pub audience: Audience,
 }
 
 /// Opens it, from the window that is in front.
@@ -55,7 +54,7 @@ impl From<&Found> for Reference {
             kind: found.kind.clone(),
             part: found.part_id,
             at: found.at,
-            is_own: found.own,
+            audience: found.audience,
         }
     }
 }

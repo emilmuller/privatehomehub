@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, every_minute, failure, online,
+    Account, Loaded, every_minute, failure, online, seen_by, seen_by_icon,
     words::{ago, capital, many},
 };
 use hub_client::protocol::{
@@ -17,10 +17,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{
-    reading::Leads,
-    words::{edited, icon_of, whose},
-};
+use crate::{reading::Leads, words::edited};
 
 /// As many as somebody can take in at a glance.
 const PAGES: usize = 6;
@@ -185,8 +182,8 @@ impl Overview {
                 let (of, id) = (question.of, question.id);
                 let answering = self.answering.as_ref().filter(|answering| answering.question == id);
                 let about = match &question.page {
-                    Some(page) => format!("{} · {page}", whose(of)),
-                    None => whose(of).into(),
+                    Some(page) => format!("{} · {page}", seen_by(of, cx)).into(),
+                    None => seen_by(of, cx),
                 };
                 let dismiss = Button::new(("dismiss", at), "Dismiss")
                     .kind(Kind::Subtle)
@@ -264,7 +261,7 @@ impl Overview {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(icon_of(of).size(px(14.)).flex_none().text_color(c.text_tertiary))
+                            .child(seen_by_icon(of).size(px(14.)).flex_none().text_color(c.text_tertiary))
                             .child(div().flex_1().min_w_0().text_strong(&style).truncate().child(card.name.clone()))
                             .when(card.open > 0, |this| this.child(badge(card.open as usize, &style))),
                     )

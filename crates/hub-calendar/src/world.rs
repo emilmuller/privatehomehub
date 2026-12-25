@@ -50,7 +50,7 @@ impl Store {
 
 impl Calendars {
     pub async fn world_places(&self, viewer: Viewer) -> Result<Vec<WorldPlace>> {
-        self.stores(viewer).await?.private.world_places().await
+        self.stores(viewer).await?.private()?.world_places().await
     }
 
     pub async fn add_world_place(&self, viewer: Viewer, location: Location) -> Result<()> {
@@ -58,7 +58,8 @@ impl Calendars {
         if !location.is_on_earth() || address.is_empty() || address.len() > 500 {
             return invalid("A place needs an address and coordinates on Earth");
         }
-        let store = self.stores(viewer).await?.private;
+        let stores = self.stores(viewer).await?;
+        let store = stores.private()?;
         let known = store.world_places().await?;
         let at = |location: &Location| (location.latitude, location.longitude);
         if known.iter().any(|place| at(&place.location) == at(&location)) {
@@ -86,7 +87,8 @@ impl Calendars {
     }
 
     pub async fn remove_world_place(&self, viewer: Viewer, id: Uuid) -> Result<()> {
-        let store = self.stores(viewer).await?.private;
+        let stores = self.stores(viewer).await?;
+        let store = stores.private()?;
         let query = sqlx::query("delete from world_places where id = $1").bind(id);
         query.execute(&mut *store.connection().await?).await?;
         Ok(())

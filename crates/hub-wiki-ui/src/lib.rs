@@ -52,7 +52,7 @@ pub fn show_wiki_page(of: Audience, page: Uuid, cx: &mut App) {
 }
 
 fn opens(reference: &Reference, _: &App) -> Option<Go> {
-    let of = if reference.is_own { Audience::Private } else { Audience::Home };
+    let of = reference.audience;
     let here = match reference.source.as_str() {
         // What is private on a page is found apart from the rest, and says which page it is.
         "wiki" => Here::Page(of, reference.part.unwrap_or(reference.id)),

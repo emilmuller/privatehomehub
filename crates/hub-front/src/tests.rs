@@ -1,13 +1,16 @@
 use std::collections::HashMap;
 
 use hub_notice::Asked;
-use hub_protocol::front::{ChosenBy, HomeKind, HomePlaced, HomeSize, HomeThing, Wish};
+use hub_protocol::{
+    front::{ChosenBy, HomeKind, HomePlaced, HomeSize, HomeThing, Wish},
+    notices::{Thing, ThingKind},
+};
 use jiff::{Timestamp, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
     Fronts, Offer, Worth, ask,
-    choose::{Last, MOST, Pick, Table, decided},
+    choose::{Last, MOST, Pick, Table, decided, say_once},
 };
 
 use HomeSize::{Background, Large, Medium, Small};
@@ -163,7 +166,8 @@ fn what_somebody_decided_by_hand_counts_more() {
     assert_eq!(seen(&things), right.map(|(name, size)| (name.to_owned(), size)));
     assert_eq!(things[0].by, ChosenBy::Person);
     assert_eq!(things[1].by, ChosenBy::Assistant);
-    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["Weather"]);
+    // The photo was chosen, but the theme is there already.
+    assert_eq!(others.iter().map(|other| other.name.as_str()).collect::<Vec<_>>(), ["Weather", "Photo"]);
 }
 
 #[test]
@@ -174,6 +178,31 @@ fn a_page_stays_small() {
     // Everything urgent is more important than that.
     table.offers = (0..12).map(|index| notice(&index.to_string(), Worth::Urgent)).collect();
     assert_eq!(table.settle(&[]).0.len(), 12);
+}
+
+#[test]
+fn nobody_reads_the_same_twice() {
+    let football = || Thing::new(ThingKind::Event, "football@2026-12-24");
+    let snow = |id: &str| Thing::new(ThingKind::Weather, id);
+    let worth = |says: &[Thing], notice_says: Option<Thing>, weather: Worth, wishes: &HashMap<String, Wish>| {
+        let mut offers = usual().offers;
+        offers.push(notice("a", Worth::Matters).tells(notice_says));
+        offers[0].tells = says.to_vec();
+        offers[1].tells = vec![football()];
+        (offers[2].tells, offers[2].worth) = (vec![snow("")], weather);
+        say_once(&mut offers, wishes);
+        (offers[1].worth, offers[2].worth)
+    };
+    use Worth::{Little, Matters, Useful, Usual};
+    let none = HashMap::new();
+    assert_eq!(worth(&[], None, Useful, &none), (Usual, Useful));
+    assert_eq!(worth(&[football()], None, Useful, &none), (Little, Useful));
+    assert_eq!(worth(&[football(), snow("")], None, Useful, &none), (Little, Little));
+    assert_eq!(worth(&[], Some(snow("heavy-snow")), Useful, &none), (Usual, Little));
+    assert_eq!(worth(&[snow("")], None, Matters, &none), (Usual, Matters));
+    // Nobody reads what is hidden.
+    let hidden = HashMap::from([("day".into(), Wish { show: Some(false), ..Default::default() })]);
+    assert_eq!(worth(&[football()], None, Useful, &hidden), (Usual, Useful));
 }
 
 #[test]

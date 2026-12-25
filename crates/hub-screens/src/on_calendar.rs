@@ -3,10 +3,9 @@
 
 use std::collections::HashMap;
 
-use hub_calendar::{Answer, Asked, Provided, Provider, Touched};
+use hub_calendar::{Answer, Asked, Provided, Provider, Touched, Viewer};
 use hub_emoji::Languages;
 use hub_protocol::{
-    Audience,
     calendar::{Look, ProviderAbout, When},
     screens::{Act, Dated, Doing, Screen},
 };
@@ -25,9 +24,9 @@ impl Provider for Screens {
         PART
     }
 
-    fn about(&self, user: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
+    fn about(&self, viewer: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
         Box::pin(async move {
-            let screens = self.with_calendar(user).await.map_err(in_words)?;
+            let screens = self.with_calendar(viewer.user, viewer.person).await.map_err(in_words)?;
             Ok(screens.into_iter().map(|(screen, brings)| about(screen, brings.plans)).collect())
         })
     }
@@ -104,7 +103,7 @@ fn about(screen: Screen, plans: bool) -> ProviderAbout {
         about: screen.about,
         icon: icon.unwrap_or_default(),
         options: vec![],
-        offer: Some(if screen.private { Audience::Private } else { Audience::Home }),
+        offer: Some(screen.audience),
         to_add: plans.then(|| json!(Doing { action: "plan".into(), with: Map::new(), values: Map::new() })),
     }
 }
