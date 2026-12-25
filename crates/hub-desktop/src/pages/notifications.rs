@@ -51,7 +51,7 @@ const KINDS: [(About, Icon, &str, &str); 7] = [
 ];
 
 /// What the pill shows, see `pill`.
-const LIVE: [(LiveAbout, Icon, &str, &str); 3] = [
+const LIVE: [(LiveAbout, Icon, &str, &str); 4] = [
     (
         LiveAbout::Events,
         Icon::Calendar,
@@ -59,6 +59,7 @@ const LIVE: [(LiveAbout, Icon, &str, &str); 3] = [
         "A countdown from 10 minutes before an event with a reminder.",
     ),
     (LiveAbout::Screenshots, Icon::Named("crop"), "Screenshots", "Send, save or ask about a screenshot you just took."),
+    (LiveAbout::Codes, Icon::Named("key"), "Verification codes", "Copy codes from your email without opening it."),
     (LiveAbout::Progress, Icon::Upload, "Uploads and imports", "Their progress while no window is open."),
 ];
 

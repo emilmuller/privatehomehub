@@ -19,8 +19,8 @@ use hub_client::{
         accounts::Service,
         contacts::{CONTACTS, KNOWN},
         mail::{
-            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox,
-            MailboxState, NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
+            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox, MailboxState,
+            NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
         },
     },
 };

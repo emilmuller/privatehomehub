@@ -22,6 +22,7 @@ use crate::{
     MailError, Result,
     asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
+    codes::code_in,
     content::{Content, READING, Stop, bare_subject},
     digest::{Digest, Idea},
     invitations::{keep_invite, set_aside, waits},
@@ -941,18 +942,19 @@ impl Store {
             thread: Uuid,
             sender: Json<Party>,
             subject: String,
-            beginning: String,
+            body: String,
             kind: String,
             seen: bool,
             is_doubtful: bool,
+            is_from_now: bool,
         }
         let Some(after) = find.after else {
             // Ids go by the time, so everything that comes from now on is after this one.
             return Ok(MailNews { newest: Uuid::now_v7(), mails: vec![] });
         };
         let mut news: Vec<News> = sqlx::query_as(
-            "select m.id, m.thread, m.sender, m.subject, left(m.body, 300) as beginning, t.kind, m.seen,
-                 m.doubts <> '[]' and not m.is_vouched as is_doubtful
+            "select m.id, m.thread, m.sender, m.subject, left(m.body, 4000) as body, t.kind, m.seen,
+                 m.doubts <> '[]' and not m.is_vouched as is_doubtful, m.at > now() - interval '10 minutes' as is_from_now
              from mails m join threads t on t.id = m.thread
              where m.id > $1 and not m.is_mine and m.at > now() - interval '2 days' and t.roles @> '{inbox}'
                  -- A rule can still put it somewhere else.
@@ -975,8 +977,10 @@ impl Store {
             thread: news.thread,
             from: news.sender.0,
             is_doubtful: news.is_doubtful,
+            // Codes are over soon, and a mail that pretends to be from somebody else does not get people to use one.
+            code: (news.is_from_now && !news.is_doubtful).then(|| code_in(&news.subject, &news.body)).flatten(),
             subject: news.subject,
-            beginning: crate::text::beginning(&news.beginning, 200),
+            beginning: crate::text::beginning(&news.body, 200),
             kind: from_word(&news.kind).unwrap_or(Kind::ForYou),
             unread: !news.seen,
         });

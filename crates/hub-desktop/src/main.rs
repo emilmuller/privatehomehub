@@ -8,6 +8,7 @@ mod desktop;
 mod dock;
 mod drives;
 mod floating;
+mod handing;
 mod home;
 mod hub_details;
 mod installing;
@@ -68,7 +69,8 @@ fn main() {
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
         [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
-        [send_to::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
+        [hub_setup::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
+        [hub_setup::HANDLE, handed, ..] => Some(hub_app::Handed::from_words(handed).map_or(Ask::Home, Ask::Open)),
         // Only to be there, without a window.
         [start_by_itself::QUIET, ..] => None,
         _ => Some(Ask::Home),
@@ -111,7 +113,9 @@ fn main() {
         drives::init(cx);
         lock::init(cx);
         updates::init(on_trial, cx);
-        cx.background_executor().spawn(async { hub_setup::keep_entry() }).detach();
+        cx.background_executor()
+            .spawn(async { hub_setup::keep_entry(hub_app::app_id(), &handing::all_opens()) })
+            .detach();
         only.listen(cx);
         let Some(ask) = ask else { return desk::wait_quietly(cx) };
         cx.activate(true);
