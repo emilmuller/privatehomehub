@@ -240,8 +240,14 @@ mod windows_11 {
         }
         let unit = window.scale_factor();
         let (radius, edge) = if is_round(window) { (RADIUS, EDGE) } else { (0., Edge::default()) };
-        let look =
-            Look { radius: radius * unit, edge: edge.times(unit), blur: BLUR * unit, edge_blur: 0.7 * unit, vivid: VIVID };
+        let look = Look {
+            radius: (radius * unit).round(),
+            edge: edge.times(unit),
+            blur: BLUR * unit,
+            edge_blur: 0.7 * unit,
+            vivid: VIVID,
+            shadow: if window.is_window_active() { 1. } else { 0.6 },
+        };
         if let Some(glass) = &pane.glass {
             if let Err(error) = glass.change(look) {
                 tracing::warn!(%error, "the glass of a window doesn't change");

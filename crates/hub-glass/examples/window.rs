@@ -24,7 +24,7 @@ mod shows {
         time::{Duration, Instant},
     };
 
-    use anyhow::Result;
+    use anyhow::{Context, Result};
     use hub_glass::{
         Edge,
         screen::{Look, ScreenGlass},
@@ -39,7 +39,7 @@ mod shows {
                 },
                 Gdi::*,
             },
-            System::LibraryLoader::GetModuleHandleW,
+            System::{Diagnostics::ToolHelp::*, LibraryLoader::GetModuleHandleW, Performance::*},
             UI::{
                 HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
                 WindowsAndMessaging::*,
@@ -229,10 +229,74 @@ mod shows {
         Ok(pixels)
     }
 
+    /// What dwm.exe takes of the graphics card and the processor.
+    struct Meter {
+        query: PDH_HQUERY,
+        gpu: PDH_HCOUNTER,
+        memory: PDH_HCOUNTER,
+        cpu: PDH_HCOUNTER,
+        process: String,
+    }
+
+    impl Meter {
+        fn new() -> Result<Self> {
+            unsafe {
+                let all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?;
+                let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+                let mut process = None;
+                let mut more = Process32FirstW(all, &mut entry);
+                while more.is_ok() {
+                    if String::from_utf16_lossy(&entry.szExeFile).trim_end_matches('\0') == "dwm.exe" {
+                        process = Some(entry.th32ProcessID);
+                    }
+                    more = Process32NextW(all, &mut entry);
+                }
+                let process = format!("pid_{}_", process.context("no dwm.exe")?);
+                let mut query = PDH_HQUERY::default();
+                anyhow::ensure!(PdhOpenQueryW(None, 0, &mut query) == 0, "no counters");
+                let counter = |path| {
+                    let mut counter = PDH_HCOUNTER::default();
+                    let result = PdhAddEnglishCounterW(query, path, 0, &mut counter);
+                    anyhow::ensure!(result == 0, "no counter: {result:x}");
+                    Ok(counter)
+                };
+                Ok(Self {
+                    gpu: counter(w!("\\GPU Engine(*engtype_3D)\\Utilization Percentage"))?,
+                    memory: counter(w!("\\GPU Process Memory(*)\\Dedicated Usage"))?,
+                    cpu: counter(w!("\\Process(dwm*)\\% Processor Time"))?,
+                    query,
+                    process,
+                })
+            }
+        }
+
+        fn begin(&self) {
+            unsafe { PdhCollectQueryData(self.query) };
+        }
+
+        /// 3D in %, memory in MB, and the processor in % of one core, since `begin`.
+        fn end(&self) -> [f64; 3] {
+            unsafe { PdhCollectQueryData(self.query) };
+            let sum = |counter, only: &str| unsafe {
+                let (mut size, mut count) = (0, 0);
+                PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, None);
+                let mut bytes = vec![0_u64; size as usize / 8 + 1];
+                let items = bytes.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+                if PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut size, &mut count, Some(items)) != 0 {
+                    return f64::NAN;
+                }
+                let items = std::slice::from_raw_parts(items, count as usize);
+                let ours = items.iter().filter(|item| item.szName.to_string().is_ok_and(|name| name.contains(only)));
+                ours.map(|item| item.FmtValue.Anonymous.doubleValue).sum()
+            };
+            [sum(self.gpu, &self.process), sum(self.memory, &self.process) / 1e6, sum(self.cpu, "dwm")]
+        }
+    }
+
     fn look() -> Look {
         // As on a screen with 1.5 pixels for each unit.
-        let edge = Edge { width: 18., height: 20., base: 12., apart: 0.06, shine: 0., sky: 0. }.times(1.5);
-        Look { radius: 30., edge, blur: 30., edge_blur: 1.5, vivid: 1.5 }
+        let edge = Edge { width: 18., height: 20., base: 12., apart: 0.05, shine: 0., sky: 0. }.times(1.5);
+        Look { radius: 30., edge, blur: 30., edge_blur: 1., vivid: 1.5, shadow: 1. }
     }
 
     /// The part of the window that is seen, on the board.
@@ -325,8 +389,9 @@ mod shows {
         );
 
         // What it costs while something moves behind it, compared with no glass.
+        let meter = Meter::new()?;
         let busy = |what: &str| {
-            println!("{what}: begins {:?}", std::time::SystemTime::now());
+            meter.begin();
             let until = Instant::now() + Duration::from_secs(5);
             let mut frames = 0;
             while Instant::now() < until {
@@ -337,14 +402,33 @@ mod shows {
                 }
                 frames += 1;
             }
-            println!("{what}: {frames} frames in 5 s");
+            let [gpu, memory, cpu] = meter.end();
+            println!(
+                "{what}: {frames} frames in 5 s, dwm.exe takes {gpu:.1} % of 3D, {memory:.0} MB there, {cpu:.0} % of a core"
+            );
         };
         paint(below, colorful);
         busy("with glass");
+        let mut size = SIZE;
+        let began = Instant::now();
+        for step in 0..60 {
+            size = (SIZE.0 + step * 3, SIZE.1 + step * 2);
+            let flags = SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER;
+            unsafe { SetWindowPos(window, None, 0, 0, size.0, size.1, flags)? };
+            work();
+            unsafe { DwmFlush()? };
+        }
+        println!("60 other sizes, up to {size:?}, took {:?}", began.elapsed());
         save(folder, "4-moved")?;
         drop(glass);
         busy("without glass");
         save(folder, "5-no-glass")?;
+        unsafe {
+            DestroyWindow(window)?;
+            DestroyWindow(below)?;
+        }
+        work();
+        println!("done");
         Ok(())
     }
 }

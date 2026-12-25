@@ -10,6 +10,7 @@
 //! The picture is the same everywhere, because there is only one shader (`glass.wgsl`).
 
 mod blur;
+mod mesh;
 mod pane;
 
 #[cfg(windows)]
@@ -24,6 +25,7 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+pub use mesh::Mesh;
 pub use pane::{Behind, Edge, Glass, INDEX, Light, Pane, Range, Shadow};
 
 #[cfg(windows)]

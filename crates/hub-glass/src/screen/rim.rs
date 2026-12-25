@@ -1,182 +1,169 @@
-//! The round edge of a window, which bends the screen behind it, out of nothing but pictures that Windows moves and
-//! scales.
+//! The round edge of a window, which bends the screen behind it.
 //!
-//! Light that comes through a round edge moves towards the middle, by as much as the edge is steep there. Along a straight
-//! side, everything that is equally far from the edge moves equally far, so a strip one pixel wide shows a picture that
-//! is moved. Around a corner it moves towards the middle of the corner, so a thin ring shows a picture that is smaller.
-//! That is exact for every pixel, as if a shader did it.
+//! Windows has no effect that moves the parts of a picture by different lengths. It does draw things in three dimensions,
+//! for other programs than ours, and those can have a picture on them that is live. So the edge is a flat mesh of
+//! triangles, and each of its points shows the place where the light comes from that somebody sees there. Red, green and
+//! blue have a mesh each, because glass doesn't bend them equally.
+
+use std::cell::Cell;
 
 use windows::{
-    UI::Composition::{
-        CompositionEffectFactory, CompositionStretch, CompositionSurfaceBrush, CompositionVisualSurface, Compositor,
-        ContainerVisual, Visual,
+    Foundation::MemoryBuffer,
+    Graphics::{
+        DirectX::{DirectXPixelFormat, DirectXPrimitiveTopology},
+        Effects::IGraphicsEffectSource,
     },
-    core::{HSTRING, Result},
+    UI::Composition::{
+        CompositionBitmapInterpolationMode, CompositionStretch, CompositionSurfaceBrush, CompositionVisualSurface,
+        Compositor, ContainerVisual,
+        Scenes::{
+            SceneAttributeSemantic, SceneMesh, SceneMeshRendererComponent, SceneMetallicRoughnessMaterial, SceneNode,
+            SceneSurfaceMaterialInput, SceneVisual, SceneWrappingMode,
+        },
+        SpriteVisual, Visual,
+    },
+    Win32::System::WinRT::IMemoryBufferByteAccess,
+    core::{HSTRING, Interface, Result},
 };
-use windows_numerics::{Vector2, Vector3};
+use windows_numerics::{Vector2, Vector3, Vector4};
 
-use super::effects::{factory, flood, given, mixed};
-use crate::{Edge, INDEX};
+use super::effects::{blur, factory, flood, given, mixed, vivid};
+use crate::{Edge, INDEX, Mesh};
 
-/// Red, green and blue each through glass that slows them down a little differently.
-pub struct Colors(CompositionEffectFactory);
+/// The colors, and how much more or less the glass slows each of them down.
+const PARTS: [(&str, [f32; 4], f32); 3] =
+    [("Red", [1., 0., 0., 1.], -0.5), ("Green", [0., 1., 0., 1.], 0.), ("Blue", [0., 0., 1., 1.], 0.5)];
 
-const PARTS: [(&str, f32); 3] = [("Red", -0.5), ("Green", 0.), ("Blue", 0.5)];
+/// How bright a picture has to shine by itself to look as it is. Windows shows it 3.36 times as bright otherwise, which
+/// is measured, because it doesn't say so.
+const AS_IT_IS: f32 = 1. / 3.36;
 
-impl Colors {
-    pub fn new(compositor: &Compositor) -> Result<Self> {
-        let [red, green, blue] = [[1., 0., 0., 1.], [0., 1., 0., 1.], [0., 0., 1., 1.]];
-        let only = |(name, _): (&str, f32), color| {
-            mixed(&format!("Only{name}"), [1., 0., 0., 0.], given(name), flood(&format!("Color{name}"), color))
-        };
-        let sum = |name, a, b| mixed(name, [0., 1., 1., 0.], a, b);
-        let two = sum("Two", only(PARTS[0], red), only(PARTS[1], green));
-        Ok(Self(factory(compositor, &sum("Three", two, only(PARTS[2], blue)))?))
-    }
-
-    pub fn effect(&self) -> &CompositionEffectFactory {
-        &self.0
-    }
+/// Only the red of the first picture, the green of the second and the blue of the third.
+fn together() -> IGraphicsEffectSource {
+    let only = |(name, color, _): (&str, [f32; 4], f32)| {
+        mixed(&format!("Only{name}"), [1., 0., 0., 0.], given(name), flood(&format!("Color{name}"), color))
+    };
+    let sum = |name, a, b| mixed(name, [0., 1., 1., 0.], a, b);
+    let [red, green, blue] = PARTS.map(only);
+    sum("Three", sum("Two", red, green), blue)
 }
 
-/// Where something is from one side to the other: at the start, at the end, or all along.
-#[derive(Clone, Copy, PartialEq)]
-enum At {
-    Start,
-    End,
-    Along,
-}
-
-/// One side or one corner. It has its own picture of what is near, so that it only has to be moved when the window
-/// changes its size.
+/// The edge as one color sees it.
 struct Part {
-    at: [At; 2],
-    near: CompositionVisualSurface,
+    mesh: SceneMesh,
+    index: f32,
+    scene: SceneVisual,
+    around: ContainerVisual,
+    picture: CompositionVisualSurface,
 }
 
 pub struct Rim {
-    pub all: ContainerVisual,
+    pub all: SpriteVisual,
     parts: Vec<Part>,
+    /// The part of the screen that is behind the window.
+    behind: CompositionVisualSurface,
     radius: f32,
-    /// How far from the edge something may be that the rim shows.
-    reach: f32,
+    edge: Edge,
+    size: Cell<Vector2>,
 }
 
-/// Moves and scales a picture for one color of light.
-type Look<'a> = &'a dyn Fn(f32) -> (f32, Vector2);
-
 impl Rim {
-    /// `behind` is what is seen through the window, from its upper left corner on. Lengths are in pixels.
-    pub fn new(compositor: &Compositor, colors: &Colors, behind: &Visual, radius: f32, edge: &Edge) -> Result<Self> {
-        let all = compositor.CreateContainerVisual()?;
-        all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
-        let reach = (radius.max(edge.width) + edge.bend(0., INDEX) + 2.).ceil();
-        let mut parts = Vec::new();
-        for at in [
-            [At::Along, At::Start],
-            [At::Along, At::End],
-            [At::Start, At::Along],
-            [At::End, At::Along],
-            [At::Start, At::Start],
-            [At::End, At::Start],
-            [At::Start, At::End],
-            [At::End, At::End],
-        ] {
-            let near = compositor.CreateVisualSurface()?;
-            near.SetSourceVisual(behind)?;
-            parts.push(Part { at, near });
-        }
-        let rim = Self { all, parts, radius, reach };
-        for part in &rim.parts {
-            // From the outside to the inside, because each ring lies on the ones around it.
-            for step in 0..edge.width.min(radius) as usize {
-                rim.piece(compositor, colors, part, edge, step as f32)?;
-            }
-        }
-        Ok(rim)
-    }
-
-    /// Fits all of it to a window of this size.
-    pub fn fit(&self, size: Vector2) -> Result<()> {
-        for part in &self.parts {
-            let along = |at, whole: f32| match at {
-                At::Start => (0., self.reach),
-                At::End => (whole - self.reach, self.reach),
-                At::Along => (self.radius, (whole - 2. * self.radius).max(1.)),
-            };
-            let ((x, width), (y, height)) = (along(part.at[0], size.X), along(part.at[1], size.Y));
-            part.near.SetSourceOffset(Vector2 { X: x, Y: y })?;
-            part.near.SetSourceSize(Vector2 { X: width, Y: height })?;
-        }
-        Ok(())
-    }
-
-    /// What is this far from the edge.
-    fn piece(&self, compositor: &Compositor, colors: &Colors, part: &Part, edge: &Edge, far: f32) -> Result<()> {
-        let bend = |spread: f32| edge.bend(far + 0.5, INDEX + spread * edge.apart);
-        let (radius, reach, ring) = (self.radius, self.reach, self.radius - far);
-        // Where the piece is and how large, in its own length and as a share of the window.
-        let along = |at| match (at, part.at.contains(&At::Along)) {
-            (At::Along, _) => (radius, 0., -2. * radius, 1.),
-            (At::Start, true) => (far, 0., 1., 0.),
-            (At::End, true) => (-far - 1., 1., 1., 0.),
-            (At::Start, false) => (far, 0., ring, 0.),
-            (At::End, false) => (-radius, 1., ring, 0.),
-        };
-        let [(left, left_share, width, width_share), (top, top_share, height, height_share)] = part.at.map(along);
-        let sprite = compositor.CreateSpriteVisual()?;
-        sprite.SetOffset(Vector3 { X: left, Y: top, Z: 0. })?;
-        sprite.SetRelativeOffsetAdjustment(Vector3 { X: left_share, Y: top_share, Z: 0. })?;
-        sprite.SetSize(Vector2 { X: width, Y: height })?;
-        sprite.SetRelativeSizeAdjustment(Vector2 { X: width_share, Y: height_share })?;
-
-        if part.at.contains(&At::Along) {
-            self.paint(compositor, colors, part, &sprite, &|spread| {
-                let moved = |at| match at {
-                    At::Start => -far - bend(spread),
-                    At::End => far + 1. + bend(spread) - reach,
-                    At::Along => 0.,
-                };
-                (1., Vector2 { X: moved(part.at[0]), Y: moved(part.at[1]) })
-            })?;
-        } else {
-            self.paint(compositor, colors, part, &sprite, &|spread| {
-                // How far from the middle of the corner light comes from, for what is seen this far from it.
-                let share = (ring - 0.5 - bend(spread)) / (ring - 0.5);
-                let share = if share.abs() < 0.02 { 0.02 } else { share };
-                let moved = |at| match at {
-                    At::Start => ring - radius / share,
-                    _ => -(reach - radius) / share,
-                };
-                (1. / share, Vector2 { X: moved(part.at[0]), Y: moved(part.at[1]) })
-            })?;
-            let middle = |at| if at == At::Start { ring } else { 0. };
-            let circle = compositor.CreateEllipseGeometry()?;
-            circle.SetCenter(Vector2 { X: middle(part.at[0]), Y: middle(part.at[1]) })?;
-            circle.SetRadius(Vector2 { X: ring, Y: ring })?;
-            sprite.SetClip(&compositor.CreateGeometricClipWithGeometry(&circle)?)?;
-        }
-        self.all.Children()?.InsertAtTop(&sprite)
-    }
-
-    fn paint(
-        &self,
+    /// Lengths are in pixels.
+    pub fn new(
         compositor: &Compositor,
-        colors: &Colors,
-        part: &Part,
-        sprite: &windows::UI::Composition::SpriteVisual,
-        look: Look,
-    ) -> Result<()> {
-        let brush = colors.0.CreateBrush()?;
-        for (name, spread) in PARTS {
-            let picture = as_it_is(compositor, &part.near)?;
-            let (scale, offset) = look(spread);
-            picture.SetScale(Vector2 { X: scale, Y: scale })?;
-            picture.SetOffset(offset)?;
-            brush.SetSourceParameter(&HSTRING::from(name), &picture)?;
+        others: &Visual,
+        radius: f32,
+        edge: &Edge,
+        soft: f32,
+        vividly: f32,
+    ) -> Result<Self> {
+        let behind = compositor.CreateVisualSurface()?;
+        behind.SetSourceVisual(others)?;
+        let effect = blur("Blur", soft.max(0.1), vivid("Vivid", vividly, together()));
+        let brush = factory(compositor, &effect)?.CreateBrush()?;
+        let mut parts = Vec::new();
+        for (name, _, spread) in PARTS {
+            let part = Part::new(compositor, &behind, INDEX + spread * edge.apart)?;
+            brush.SetSourceParameter(&HSTRING::from(name), &as_it_is(compositor, &part.picture)?)?;
+            parts.push(part);
         }
-        sprite.SetBrush(&brush)
+        let all = compositor.CreateSpriteVisual()?;
+        all.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+        all.SetBrush(&brush)?;
+        Ok(Self { all, parts, behind, radius, edge: *edge, size: Cell::default() })
     }
+
+    /// Fits it to a window of this size that is here on the picture of the screen.
+    pub fn fit(&self, at: Vector2, size: Vector2) -> Result<()> {
+        self.behind.SetSourceOffset(at)?;
+        if self.size.replace(size) == size {
+            return Ok(());
+        }
+        self.behind.SetSourceSize(size)?;
+        self.parts.iter().try_for_each(|part| part.fit(size, self.radius, &self.edge))
+    }
+}
+
+impl Part {
+    fn new(compositor: &Compositor, behind: &CompositionVisualSurface, index: f32) -> Result<Self> {
+        let shown = SceneSurfaceMaterialInput::Create(compositor)?;
+        shown.SetSurface(behind)?;
+        shown.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::Linear)?;
+        shown.SetWrappingUMode(SceneWrappingMode::ClampToEdge)?;
+        shown.SetWrappingVMode(SceneWrappingMode::ClampToEdge)?;
+        // Black metal reflects nothing, so there is only what shines by itself.
+        let material = SceneMetallicRoughnessMaterial::Create(compositor)?;
+        material.SetBaseColorFactor(Vector4 { X: 0., Y: 0., Z: 0., W: 1. })?;
+        material.SetMetallicFactor(1.)?;
+        material.SetRoughnessFactor(1.)?;
+        material.SetIsDoubleSided(true)?;
+        material.SetEmissiveInput(&shown)?;
+        material.SetEmissiveFactor(Vector3 { X: AS_IT_IS, Y: AS_IT_IS, Z: AS_IT_IS })?;
+
+        let mesh = SceneMesh::Create(compositor)?;
+        mesh.SetPrimitiveTopology(DirectXPrimitiveTopology::TriangleList)?;
+        let part = SceneMeshRendererComponent::Create(compositor)?;
+        part.SetMesh(&mesh)?;
+        part.SetMaterial(&material)?;
+        part.UVMappings()?.Insert(&HSTRING::from("EmissiveInput"), SceneAttributeSemantic::TexCoord0)?;
+        let node = SceneNode::Create(compositor)?;
+        node.Components()?.Append(&part)?;
+        let scene = SceneVisual::Create(compositor)?;
+        scene.SetRoot(&node)?;
+        let around = compositor.CreateContainerVisual()?;
+        around.Children()?.InsertAtTop(&scene)?;
+        let picture = compositor.CreateVisualSurface()?;
+        picture.SetSourceVisual(&around)?;
+        Ok(Self { mesh, index, scene, around, picture })
+    }
+
+    fn fit(&self, size: Vector2, radius: f32, edge: &Edge) -> Result<()> {
+        let Mesh { points, shows, triangles } = Mesh::of([size.X, size.Y], radius, edge, self.index);
+        // Up is where numbers get larger here.
+        let points: Vec<[f32; 3]> = points.into_iter().map(|[x, y]| [x, -y, 0.]).collect();
+        let toward_us = vec![[0_f32, 0., 1.]; points.len()];
+        let (three, two) = (DirectXPixelFormat::R32G32B32Float, DirectXPixelFormat::R32G32Float);
+        let fill = |what, format, bytes: &[u8]| self.mesh.FillMeshAttribute(what, format, &memory(bytes)?);
+        fill(SceneAttributeSemantic::Vertex, three, bytemuck::cast_slice(&points))?;
+        fill(SceneAttributeSemantic::Normal, three, bytemuck::cast_slice(&toward_us))?;
+        fill(SceneAttributeSemantic::TexCoord0, two, bytemuck::cast_slice(&shows))?;
+        fill(SceneAttributeSemantic::Index, DirectXPixelFormat::R16UInt, bytemuck::cast_slice(&triangles))?;
+        self.scene.SetSize(size)?;
+        self.around.SetSize(size)?;
+        self.picture.SetSourceSize(size)
+    }
+}
+
+fn memory(bytes: &[u8]) -> Result<MemoryBuffer> {
+    let memory = MemoryBuffer::Create(bytes.len() as u32)?;
+    let access: IMemoryBufferByteAccess = memory.CreateReference()?.cast()?;
+    let (mut to, mut size) = (std::ptr::null_mut(), 0);
+    // SAFETY: the buffer is as long as it was asked for, nobody else has it yet, and it lives until this ends.
+    unsafe {
+        access.GetBuffer(&mut to, &mut size)?;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len().min(size as usize));
+    }
+    Ok(memory)
 }
 
 /// A picture that begins in the upper left corner and is as large as it is.
