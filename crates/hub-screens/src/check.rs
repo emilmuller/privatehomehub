@@ -188,7 +188,9 @@ mod tests {
         let (_, list) = GUIDE.split_once("\nIcons: ").expect("the guide has a line about icons");
         let list = list.lines().next().unwrap_or_default();
         let listed: Vec<_> = list.split([' ', ',', '.']).collect();
-        let names = hub_icons::names().filter(|name| hub_icons::is_thing(name) && *name != "homehub");
+        // Those of the app itself.
+        const OWN: [&str; 3] = ["homehub", "more-pages", "fewer-pages"];
+        let names = hub_icons::names().filter(|name| hub_icons::is_thing(name) && !OWN.contains(name));
         let missing: Vec<_> = names.filter(|name| !listed.contains(name)).collect();
         assert!(missing.is_empty(), "the guide does not mention {missing:?}");
     }

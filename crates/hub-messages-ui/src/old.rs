@@ -17,8 +17,7 @@ use hub_chat_ui::{
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Coming, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, pt,
-    screen,
+    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, pt, screen,
 };
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -173,7 +172,6 @@ impl OldTalk {
             return;
         }
         self.is_opening = true;
-        let coming = self.rows.is_empty().then(|| Coming::new(cx));
         let (session, chat) = (Account::session(cx), self.id);
         let answer = online(cx, async move { session.old_page(chat, page).await });
         cx.spawn(async move |this, cx| {
@@ -186,7 +184,6 @@ impl OldTalk {
                 }
                 cx.notify();
             });
-            drop(coming);
         })
         .detach();
     }
