@@ -134,6 +134,12 @@ impl Mail {
         let store = self.store(user).await?;
         for draft in store.drafts().await? {
             match draft.state {
+                DraftState::Waiting { until } if self.0.setup.era.has_lost(until) => {
+                    let reason = "The hub was restored from an older backup and may have sent this before. Check your \
+                                  Sent folder to see if it was sent";
+                    let failed = DraftState::Failed { reason: reason.into() };
+                    store.set_draft_state(draft.id, &["waiting"], &failed).await?;
+                }
                 DraftState::Waiting { until } => self.send_later(user, draft.id, until),
                 DraftState::Sending => {
                     let reason =

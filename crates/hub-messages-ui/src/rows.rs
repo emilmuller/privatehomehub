@@ -287,6 +287,7 @@ mod tests {
             name: ["Bob Berg", "Alice Berg"][from as usize].into(),
             is_mine: from == 0,
             is_ai: false,
+            again: false,
             body,
         }
     }

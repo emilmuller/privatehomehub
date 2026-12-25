@@ -129,10 +129,6 @@ impl Engine {
         if !output.status.success() {
             bail!("the database could not be created: {}", String::from_utf8_lossy(&output.stderr).trim());
         }
-        let mut config = fs::OpenOptions::new().append(true).open(staging.join("postgresql.conf"))?;
-        writeln!(config, "\ninclude 'hub.conf' # written by Private Home Hub at every start")?;
-        fs::write(staging.join("hub.conf"), "")?;
-        drop(config);
         fs::rename(&staging, &self.data)?;
         Ok(())
     }
@@ -142,17 +138,22 @@ impl Engine {
         // track_activities would show statements to everyone with the same role. The AIs of all people share the one of
         // the home database, and a statement can contain something private.
         // wal_keep_size makes sure that the changes made during a snapshot are still there at its end.
+        // This replaces what initdb has written for the computer it ran on. After a restore, that may have been another
+        // one with another system, and PostgreSQL would not start here.
         let config = format!(
-            "listen_addresses = '127.0.0.1'\n\
+            "# Written by Private Home Hub at every start\n\
+             listen_addresses = '127.0.0.1'\n\
              port = {port}\n\
              unix_socket_directories = ''\n\
              max_connections = 200\n\
              track_activities = off\n\
              shared_buffers = '256MB'\n\
              wal_keep_size = '256MB'\n\
+             lc_messages = 'C'\n\
+             default_text_search_config = 'pg_catalog.english'\n\
              password_encryption = 'scram-sha-256'\n"
         );
-        fs::write(self.data.join("hub.conf"), config)?;
+        fs::write(self.data.join("postgresql.conf"), config)?;
         let log = self.data.with_extension("log");
         // Checked before starting: pg_ctl appends, and the log would otherwise grow for years.
         if fs::metadata(&log).is_ok_and(|file| file.len() > 10_000_000) {

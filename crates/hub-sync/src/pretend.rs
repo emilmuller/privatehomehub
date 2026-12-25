@@ -446,7 +446,7 @@ pub struct Kept {
     pub trashed: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Shelves {
     pub items: HashMap<Uuid, Kept>,
     gone: Vec<(u64, u32, Uuid)>,
@@ -454,6 +454,8 @@ pub struct Shelves {
     pub contents: HashMap<Print, Vec<u8>>,
     /// Another one after the hub was put back from a backup.
     pub era: u32,
+    /// The first revision of this era.
+    pub first: u64,
     last: u64,
 }
 
@@ -580,6 +582,13 @@ impl PretendHub {
         lock(&self.shelves)
     }
 
+    /// The hub goes back to how it was.
+    pub fn restore(&self, backup: Shelves) {
+        let mut shelves = self.shelves();
+        let (era, first) = (shelves.era + 1, backup.last + 1);
+        *shelves = Shelves { era, first, ..backup };
+    }
+
     /// Something that happens on the way there and back.
     fn call<T>(&self, work: impl FnOnce(&mut Shelves) -> Result<T, Error>) -> Result<T, Error> {
         self.power.step();
@@ -668,6 +677,7 @@ fn change_item(shelves: &mut Shelves, user: u32, id: Uuid, change: ChangeFile) -
 impl Remote for PretendHub {
     async fn tree(&self, since: Option<String>) -> Result<Tree, Error> {
         self.call(|shelves| {
+            let is_known_there = since.is_some();
             let since: Option<u64> = since.and_then(|since| {
                 let (era, since) = since.split_once('.')?;
                 since.parse().ok().filter(|_| era == shelves.era.to_string())
@@ -684,7 +694,8 @@ impl Remote for PretendHub {
                 cursor: format!("{}.{}", shelves.era, shelves.last),
                 complete: since.is_none(),
                 items: items.map(|kept| kept.item.clone()).collect(),
-                gone: if since.is_some() { gone.collect() } else { vec![] },
+                gone: if is_known_there { gone.collect() } else { vec![] },
+                lost_from: (is_known_there && since.is_none()).then_some(shelves.first),
             })
         })
     }

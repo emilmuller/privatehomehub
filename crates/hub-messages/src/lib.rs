@@ -28,7 +28,7 @@ use hub_guests::Guests;
 use hub_home::Home;
 use hub_homes::Homes;
 use hub_live::{Live, To};
-use hub_protocol::{HubKey, chats::*, meet::Guest};
+use hub_protocol::{Era, HubKey, chats::*, meet::Guest};
 use hub_vault::Vault;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,7 @@ struct Inner {
     homes: Homes,
     /// The key of this hub, which is how others know this home.
     key: HubKey,
+    era: Era,
     live: Live,
     files: Files,
     positions: positions::Positions,
@@ -98,6 +99,24 @@ pub struct Sender {
     pub device: Uuid,
 }
 
+/// Devices and other homes remember up to where they have read something. After a restore the counters would give out the
+/// same numbers again and nobody would look there, so in each era they begin higher than ever before: at the time.
+async fn begin_era(pool: &PgPool, era: Uuid) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let is_new = sqlx::query("insert into eras (id) values ($1) on conflict do nothing").bind(era).execute(&mut *tx);
+    if is_new.await?.rows_affected() > 0 {
+        sqlx::query(
+            "select setval(counter, greatest(nextval(counter), (extract(epoch from clock_timestamp()) * 1000000)::bigint))
+             from (values (pg_get_serial_sequence('archive', 'running')), (pg_get_serial_sequence('files', 'running')))
+                 as counters (counter)",
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 fn hub_key(bytes: Vec<u8>) -> HubKey {
     // The database only takes keys of the right length.
     HubKey(bytes.try_into().unwrap_or_default())
@@ -110,11 +129,13 @@ impl Messages {
         home: Home,
         homes: Homes,
         key: HubKey,
+        era: Era,
         live: Live,
         files: Files,
         for_guests: ForGuests,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
+        begin_era(&pool, era.id).await?;
         let (changed, changed_calls) = unbounded_channel();
         let calls = hub_relay::Calls::start(changed, None)?;
         let (changed, changed_guests) = unbounded_channel();
@@ -126,6 +147,7 @@ impl Messages {
             home,
             homes,
             key,
+            era,
             live,
             files,
             positions: Default::default(),
@@ -316,7 +338,7 @@ impl Messages {
             data: data.into(),
             key: key.map(Into::into),
         });
-        Ok(ArchivePage { items: items.collect(), next, more })
+        Ok(ArchivePage { era: Some(self.0.era.clone()), items: items.collect(), next, more })
     }
 
     /// Adds messages this device could open. Its own version replaces a copy from somebody else.

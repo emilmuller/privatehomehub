@@ -4,7 +4,7 @@ mod common;
 
 use std::{path::Path, time::Duration};
 
-use common::{TestHub, family, refusal};
+use common::{TestHub, family, finished, refusal};
 use hub_client::{
     Session,
     messenger::{ChatKind, View},
@@ -15,17 +15,6 @@ use hub_client::{
 };
 use hub_server::{Config, Hub};
 use uuid::Uuid;
-
-async fn finished(owner: &Session) -> BackupOverview {
-    for _ in 0..300 {
-        let overview = owner.backups().await.unwrap();
-        if !overview.running {
-            return overview;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("the backup does not finish");
-}
 
 fn blobs(folder: &Path) -> Vec<std::path::PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else { return vec![] };
@@ -117,6 +106,11 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 3);
     assert_eq!(blobs(&disk.path().join("blobs")).len(), 3);
 
+    // Whoever asks for a backup gets one of right now, even if no file is new.
+    let before = overview.backups[0].state.databases_at;
+    emil.run_backups().await.unwrap();
+    assert!(finished(&emil).await.backups[0].state.databases_at > before);
+
     // An empty folder in place of the disk is not a disk that has lost everything.
     let away = tempfile::tempdir().unwrap();
     std::fs::rename(disk.path(), away.path().join("disk")).unwrap();
@@ -142,9 +136,8 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     let new_computer = tempfile::tempdir().unwrap();
     let config = Config { data: Some(new_computer.path().join("hub")), listen: address, ..config };
     let wrong = "0000-".repeat(14);
-    assert!(hub_server::bring_back(&config, place(&disk), &wrong).await.is_err());
-    hub_server::bring_back(&config, place(&disk), key.expose()).await.unwrap();
-    assert!(hub_server::bring_back(&config, place(&disk), key.expose()).await.is_err());
+    assert!(hub_server::restore_here(&config, place(&disk), &wrong).await.is_err());
+    hub_server::restore_here(&config, place(&disk), key.expose()).await.unwrap();
     // What the old computer protected does not open here.
     let safe = new_computer.path().join("hub/secrets/safe");
     for name in ["key", "key.bare"] {
@@ -153,6 +146,8 @@ async fn a_hub_survives_the_loss_of_its_computer() {
 
     // Everyone's apps find the same hub, still signed in, and all files are there.
     let running = Hub::start(&config).await.unwrap();
+    let again = hub_server::restore_here(&config, place(&disk), key.expose()).await;
+    assert!(again.unwrap_err().to_string().contains("is already set up"));
     assert_eq!(running.key, hub_key);
     let anna = Session::restore(saved).await.unwrap();
     assert!(emil.ai().settings().await.unwrap().providers[0].has_key);

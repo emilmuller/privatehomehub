@@ -6,6 +6,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use hub_protocol::{Folder, PlaceConfig, setup::Said};
 use hub_server::{Config, End, Installed, Maintenance, StartByItself};
+use jiff::tz::TimeZone;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
@@ -43,10 +44,9 @@ enum Command {
     },
     /// Create a link to reset someone's password.
     Recover { username: String },
-    /// Restore a hub from a backup into an empty data folder. Asks for the recovery key.
-    #[command(name = "restore")]
-    BringBack {
-        /// The folder of the backup.
+    /// Restore your home from a backup onto a hub that isn't set up yet. Asks for the recovery key.
+    Restore {
+        /// The disk or folder with the backup.
         #[arg(long, conflicts_with = "place", required_unless_present = "place")]
         folder: Option<PathBuf>,
         /// A JSON file with the settings of another storage, the same as "place" when a backup is added.
@@ -106,7 +106,7 @@ async fn start() -> anyhow::Result<ExitCode> {
         Some(Command::Stop) => stop(&config).await,
         Some(Command::StartByItself { on }) => start_by_itself(&config, on),
         // Not next to an existing hub like the other commands: there is none yet.
-        Some(Command::BringBack { folder, place }) => bring_back(&config, folder, place).await,
+        Some(Command::Restore { folder, place }) => restore(&config, folder, place).await,
         Some(command) => {
             let maintenance = Maintenance::open(&config).await?;
             let result = maintain(&maintenance, command).await;
@@ -182,7 +182,7 @@ fn start_by_itself(config: &Config, on: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<PathBuf>) -> anyhow::Result<()> {
+async fn restore(config: &Config, folder: Option<PathBuf>, place: Option<PathBuf>) -> anyhow::Result<()> {
     let place = match (folder, place) {
         (Some(path), _) => PlaceConfig::Folder(Folder { path: std::path::absolute(path)? }),
         (_, Some(file)) => serde_json::from_slice(&std::fs::read(file)?)?,
@@ -191,8 +191,20 @@ async fn bring_back(config: &Config, folder: Option<PathBuf>, place: Option<Path
     println!("Recovery key:");
     let mut key = String::new();
     std::io::stdin().read_line(&mut key)?;
-    let made = hub_server::bring_back(config, place, &key).await?;
-    println!("Restored the backup from {made} UTC. Start the hub to download the files.");
+    println!("Restoring the backup…");
+    let (restored, runs) = hub_server::restore_here(config, place, &key).await?;
+    let made = TimeZone::system().to_datetime(restored.made).strftime("%-d %B %Y at %H:%M");
+    println!("\nRestored the backup from {made}.");
+    match restored.damaged {
+        0 => {}
+        1 => println!("There is a newer backup, but it's damaged."),
+        many => println!("There are {many} newer backups, but they're damaged."),
+    }
+    println!(
+        "{} Everyone can sign in with the password they had. Photos and files are restored in the background.\n\n\
+         Keep the old hub turned off. Two hubs of the same home get in each other's way.",
+        if runs { "Your hub is running." } else { "Start the hub to continue." }
+    );
     Ok(())
 }
 
@@ -202,7 +214,7 @@ async fn maintain(maintenance: &Maintenance, command: Command) -> anyhow::Result
         | Command::Install { .. }
         | Command::Stop
         | Command::StartByItself { .. }
-        | Command::BringBack { .. } => {
+        | Command::Restore { .. } => {
             unreachable!("handled above")
         }
         Command::Recover { username } => {

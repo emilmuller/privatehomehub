@@ -21,13 +21,17 @@ use crate::{
     newer, posts,
 };
 
+/// Next to the first one, wherever that is, so that several pairs of homes can run at the same time.
+pub fn address(first: SocketAddr) -> SocketAddr {
+    SocketAddr::new(first.ip(), first.port() + FRIENDS_HOME_PORT - TEST_HOME_PORT)
+}
+
 /// Starts it, and connects it with the home of `first` when somebody moves in.
 pub async fn start(first: &Config, address: SocketAddr, data: &Path) -> anyhow::Result<Hub> {
     let mut config = first.clone();
     let hub_data = data.join("friends");
     config.data = Some(hub_data.clone());
-    // Next to the first one, wherever that is, so that several pairs of homes can run at the same time.
-    config.listen.set_port(address.port() + FRIENDS_HOME_PORT - TEST_HOME_PORT);
+    config.listen = self::address(address);
     config.apps_listen.set_port(first.apps_listen.port() + 1);
     config.database_url = None;
     config.postgres_programs = config.postgres_programs.or_else(|| programs(&data.join("postgres/programs")));
@@ -78,7 +82,7 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
 }
 
 /// What the first home has downloaded already.
-fn programs(folder: &Path) -> Option<PathBuf> {
+pub fn programs(folder: &Path) -> Option<PathBuf> {
     let versions = fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path());
     versions.into_iter().find(|version| version.join("bin").is_dir())
 }

@@ -188,7 +188,7 @@ async fn a_service_cannot_read_what_it_keeps() {
     drop(folder);
     let new_computer = tempfile::tempdir().unwrap();
     let config = Config { data: Some(new_computer.path().join("hub")), listen: address, ..config };
-    hub_server::bring_back(&config, service.web_dav("copy"), key.expose()).await.unwrap();
+    hub_server::restore_here(&config, service.web_dav("copy"), key.expose()).await.unwrap();
     let running = Hub::start(&config).await.unwrap();
     assert_eq!(running.key, hub_key);
     let anna = Session::restore(saved).await.unwrap();

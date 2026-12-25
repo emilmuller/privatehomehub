@@ -1,16 +1,77 @@
 use std::{
-    fs,
+    fmt, fs,
+    io::Read,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
-use hub_blobs::Key;
+use anyhow::{Context, ensure};
+use hub_blobs::{Catalogue, Key};
 use hub_postgres::Snapshots;
+use hub_protocol::Era;
+use hub_release::Version;
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Restore points are copies of whole databases. A window this large notices that most of them are the same.
 const WINDOW_LOG: u32 = 27;
 
+const ABOUT: &str = "about.json";
+/// How a snapshot's name says when it was made, in UTC. The names sort by it.
+const TIME: &str = "%Y-%m-%dT%H-%M-%S";
+
+/// What a snapshot is called in a backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Name {
+    pub made: Timestamp,
+    /// Which era of the hub it is from. Two hubs that were restored from the same backup can tell by this who wrote it.
+    pub era: Uuid,
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}_{}", self.made.strftime(TIME), self.era.simple())
+    }
+}
+
+impl FromStr for Name {
+    type Err = anyhow::Error;
+
+    fn from_str(name: &str) -> anyhow::Result<Self> {
+        let (made, era) = name.split_once('_').context("this isn't the name of a snapshot")?;
+        let made = TimeZone::UTC.to_timestamp(DateTime::strptime(TIME, made)?)?;
+        Ok(Self { made, era: era.parse()? })
+    }
+}
+
+/// All snapshots in a place, the oldest first. Anything else there is left alone.
+pub async fn names(catalogue: &Catalogue) -> anyhow::Result<Vec<Name>> {
+    let mut names: Vec<Name> = catalogue.names().await?.iter().filter_map(|name| name.parse().ok()).collect();
+    names.sort();
+    Ok(names)
+}
+
+/// What a snapshot says about itself. This comes first in it.
+#[derive(Serialize, Deserialize)]
+pub struct About {
+    /// Of the hub that made it. An older one does not understand its databases.
+    pub version: Version,
+    /// Whatever happened later may be missing.
+    pub made: Timestamp,
+    pub era: Era,
+}
+
 /// Puts the hub's secrets and all databases into one compressed file.
-pub async fn make(data: &Path, snapshots: Option<&Snapshots>, key: &Key) -> anyhow::Result<tempfile::TempPath> {
+pub async fn make(
+    data: &Path,
+    era: &Era,
+    snapshots: Option<&Snapshots>,
+    key: &Key,
+) -> anyhow::Result<(Name, tempfile::TempPath)> {
+    // As exact as its name.
+    let made = Timestamp::from_second(Timestamp::now().as_second())?;
+    let about = About { version: hub_release::version(), made, era: era.clone() };
     let folder = data.join("backup");
     fs::create_dir_all(&folder)?;
     let (file, path) = tempfile::NamedTempFile::new_in(&folder)?.into_parts();
@@ -18,16 +79,12 @@ pub async fn make(data: &Path, snapshots: Option<&Snapshots>, key: &Key) -> anyh
     encoder.long_distance_matching(true)?;
     encoder.window_log(WINDOW_LOG)?;
     let mut archive = tar::Builder::new(encoder);
+    add(&mut archive, Path::new(ABOUT), &serde_json::to_vec(&about)?)?;
     archive.append_dir_all("secrets", data.join("secrets"))?;
     // What protects the key of the safe here means nothing on another computer, so it comes along sealed with the
     // recovery key. A safe that does not open must not keep the rest from being saved.
     match hub_safe::key_for_snapshot(&data.join("secrets/safe"), key) {
-        Ok(Some((name, sealed))) => {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(sealed.len() as u64);
-            header.set_mode(0o600);
-            archive.append_data(&mut header, Path::new("secrets/safe").join(name), sealed.as_slice())?;
-        }
+        Ok(Some((name, sealed))) => add(&mut archive, &Path::new("secrets/safe").join(name), &sealed)?,
         Ok(None) => {}
         Err(error) => tracing::error!("The snapshot has no key for the safe: {error}"),
     }
@@ -35,17 +92,70 @@ pub async fn make(data: &Path, snapshots: Option<&Snapshots>, key: &Key) -> anyh
         archive = snapshots.add_to(archive, Path::new("postgres")).await?;
     }
     tokio::task::spawn_blocking(move || archive.into_inner()?.finish()?.sync_all()).await??;
-    Ok(path)
+    Ok((Name { made, era: era.id }, path))
 }
 
+fn add<W: std::io::Write>(archive: &mut tar::Builder<W>, path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let mut header = tar::Header::new_gnu();
+    header.set_size(content.len() as u64);
+    header.set_mode(0o600);
+    archive.append_data(&mut header, path, content)
+}
+
+fn open(snapshot: &Path) -> anyhow::Result<tar::Archive<impl Read + use<>>> {
+    let mut decoder = zstd::Decoder::new(fs::File::open(snapshot)?)?;
+    decoder.window_log_max(WINDOW_LOG)?;
+    let mut archive = tar::Archive::new(decoder);
+    archive.set_preserve_permissions(true);
+    Ok(archive)
+}
+
+/// Reads only the beginning.
+pub fn about(snapshot: &Path) -> anyhow::Result<About> {
+    let mut archive = open(snapshot)?;
+    let first = archive.entries()?.next().context("the snapshot is empty")??;
+    ensure!(first.path()? == Path::new(ABOUT), "the snapshot doesn't say what it is");
+    Ok(serde_json::from_reader(first)?)
+}
+
+/// Everything ends up in `folder`, and stays there if the power goes out right after this.
 pub async fn unpack(snapshot: PathBuf, folder: PathBuf) -> anyhow::Result<()> {
     tokio::task::spawn_blocking(move || {
-        let mut decoder = zstd::Decoder::new(fs::File::open(snapshot)?)?;
-        decoder.window_log_max(WINDOW_LOG)?;
-        let mut archive = tar::Archive::new(decoder);
-        archive.set_preserve_permissions(true);
-        archive.unpack(folder)?;
+        open(&snapshot)?.unpack(&folder)?;
+        fs::remove_file(folder.join(ABOUT))?;
+        settle(&folder)?;
         Ok(())
     })
     .await?
+}
+
+/// Waits until everything in a folder is on the disk, and not only on its way there.
+pub fn settle(folder: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            settle(&entry.path())?;
+        } else {
+            fs::OpenOptions::new().write(true).open(entry.path())?.sync_all()?;
+        }
+    }
+    // Windows takes care of folders by itself.
+    #[cfg(unix)]
+    fs::File::open(folder)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_sort_by_time() {
+        let at = |text: &str| Name { made: text.parse().unwrap(), era: Uuid::new_v4() };
+        let (first, second) = (at("2026-12-24T21:45:42Z"), at("2026-12-25T06:00:00Z"));
+        assert!(first.to_string() < second.to_string());
+        assert!(first.to_string().starts_with("2026-12-24T21-45-42_"));
+        assert_eq!(first.to_string().parse::<Name>().unwrap(), first);
+        assert!("test".parse::<Name>().is_err());
+    }
 }
