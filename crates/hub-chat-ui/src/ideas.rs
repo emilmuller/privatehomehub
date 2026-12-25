@@ -12,7 +12,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, row};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, jobs::ShowChat};
+use crate::{assistant::Assistant, tasks::ShowChat};
 
 /// Older ones only show on request.
 const AT_FIRST: usize = 4;

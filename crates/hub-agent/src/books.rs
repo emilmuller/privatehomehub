@@ -139,11 +139,19 @@ pub struct Talk {
     pub private: bool,
 }
 
+impl Talk {
+    /// Whether this is one time that a task does its work.
+    pub fn is_run(&self) -> bool {
+        self.shown.task.is_some() && self.shown.parent.is_some()
+    }
+}
+
 #[derive(FromRow)]
 struct TalkRow {
     id: Uuid,
     kind: String,
     parent_id: Option<Uuid>,
+    task: Option<Uuid>,
     call: Option<String>,
     title: String,
     model: Option<String>,
@@ -167,6 +175,7 @@ impl From<TalkRow> for Talk {
                 title: row.title,
                 kind: from_word(&row.kind).unwrap_or(ConversationKind::Chat),
                 parent: row.parent_id,
+                task: row.task,
                 call: row.call,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
@@ -359,8 +368,9 @@ pub struct Look {
 
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
-const TALKS: &str = "select c.*, p.computer from conversations c
-    left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')";
+const TALKS: &str = "select c.*, p.computer,
+        coalesce(c.schedule_id, (select s.id from schedules s where s.conversation_id = c.id and s.own limit 1)) as task
+    from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')";
 
 async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
     let row: Option<TalkRow> =
@@ -403,8 +413,13 @@ impl Books {
 
     // Conversations
 
+    /// The latest ones. Of all the times that a task did its work, only those that have something to say.
     pub async fn talks(&self) -> Result<Vec<Talk>> {
-        let query = format!("{TALKS} order by c.updated_at desc limit 2000");
+        let query = format!(
+            "{TALKS} where c.schedule_id is null or c.state <> 'idle'
+                 or exists (select from notifications n where n.conversation_id = c.id)
+             order by c.updated_at desc limit 2000"
+        );
         let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).fetch_all(&self.pool).await?;
         Ok(rows.into_iter().map(Talk::from).collect())
     }
@@ -739,11 +754,13 @@ impl Books {
 
     // Permissions
 
-    /// `for_good` says whether it also counts when it was allowed for every conversation.
+    /// What was allowed for a task counts each time that it does its work. `for_good` says whether it also counts when it
+    /// was allowed for every conversation.
     pub async fn is_allowed(&self, talk: Uuid, key: &str, for_good: bool) -> Result<bool> {
         sqlx::query_scalar(
             "select exists (select from permissions
-             where key = $1 and (conversation_id = $2 or $3 and conversation_id is null))",
+             where key = $1 and (conversation_id = $2 or $3 and conversation_id is null
+                 or conversation_id = (select parent_id from conversations where id = $2 and schedule_id is not null)))",
         )
         .bind(key)
         .bind(talk)

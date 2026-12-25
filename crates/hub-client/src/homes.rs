@@ -40,6 +40,28 @@ impl Session {
         self.send(Method::DELETE, &format!("/homes/{home}/shares/{share}"), |request| request).await.map(drop)
     }
 
+    /// Which homes see something of this one, and what they could be allowed to do with it.
+    pub async fn sharing(&self, area: &str, item: &str) -> Result<Sharing, Error> {
+        self.get(&format!("/shares/{area}/{item}")).await
+    }
+
+    /// Lets another home see something, or changes what it can do with it.
+    pub async fn share_with_home(&self, area: &str, item: &str, home: Uuid, access: Access) -> Result<(), Error> {
+        let path = format!("/shares/{area}/{item}/homes/{home}");
+        self.send(Method::PUT, &path, |request| request.json(&ShareWith { access })).await.map(drop)
+    }
+
+    pub async fn unshare_with_home(&self, area: &str, item: &str, home: Uuid) -> Result<(), Error> {
+        let path = format!("/shares/{area}/{item}/homes/{home}");
+        self.send(Method::DELETE, &path, |request| request).await.map(drop)
+    }
+
+    /// Takes something that another home shares off the pages here, or shows it again.
+    pub async fn hide_received(&self, id: Uuid, hidden: bool) -> Result<(), Error> {
+        let method = if hidden { Method::DELETE } else { Method::PUT };
+        self.send(method, &format!("/homes/received/{id}"), |request| request).await.map(drop)
+    }
+
     /// The picture of somebody who lives in another home.
     pub async fn picture_elsewhere(&self, person: Uuid) -> Result<Vec<u8>, Error> {
         let answer = self.send(Method::GET, &format!("/homes/people/{person}/picture"), |request| request).await?;

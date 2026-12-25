@@ -1,9 +1,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, WeakEntity, Window, div, px};
-use hub_app::{Account, Loaded, failure, go_to_screen, gone, online, show, thing};
+use hub_app::{Account, Loaded, OtherHomes, failure, go_to_screen, gone, online, show, thing};
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
-use hub_client::protocol::calendar::*;
+use hub_client::protocol::{calendar::*, homes::CALENDARS};
 use hub_elements_ui::{Additions, additions};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
@@ -220,7 +220,13 @@ impl Details {
         if let Some(calendar) = self.known.calendars.iter().find(|calendar| calendar.id == o.calendar) {
             let dot = div().size(px(10.)).rounded_full().bg(Tint::of(&calendar.details.color, &style).solid);
             let name = calendar.details.name.clone();
-            let who = if calendar.audience == Audience::OnlyMe { "Private" } else { "Visible to the family" };
+            let who = match (&calendar.details.content, calendar.audience) {
+                (CalendarContent::Shared { home, .. }, _) => format!("Shared by {}", OtherHomes::name(*home, cx)),
+                (_, Audience::OnlyMe) => "Private".into(),
+                (_, Audience::Family) => "Visible to everyone at home".into(),
+            };
+            let seen = OtherHomes::who_see(CALENDARS, calendar.id, cx);
+            let who = if seen.is_empty() { who } else { format!("{who}. Shared with {}", seen.join(", ")) };
             let content = div()
                 .child(div().flex().items_center().gap(px(8.)).child(dot).child(name))
                 .child(div().text_caption(&style).child(who));

@@ -49,6 +49,10 @@ pub struct ModelArgs {
     /// models, free for models at an address of your own.
     #[arg(long, num_args = 3, value_names = ["INPUT", "CACHED", "OUTPUT"])]
     price: Option<Vec<f64>>,
+
+    /// The search only finds words. For a computer that cannot download the embedding model.
+    #[arg(long)]
+    no_search_model: bool,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -74,6 +78,7 @@ pub struct Models {
     pub judge_price: Price,
     /// Folder for the models that run on the hub itself.
     pub at_home: PathBuf,
+    pub no_search_model: bool,
 }
 
 impl ModelArgs {
@@ -127,6 +132,7 @@ impl ModelArgs {
         Ok(Models {
             settings,
             at_home,
+            no_search_model: self.no_search_model,
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {

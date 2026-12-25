@@ -24,7 +24,8 @@ use hub_client::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
             ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
-            NewConversation, NewMessage, SkillGoBack, SkillName, WaitsFor, computer::CommandState,
+            NewConversation, NewMessage, NewTask, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch,
+            computer::CommandState,
         },
         apps::{Access, Allowed},
         calendar::{Audience, Calendar, CalendarContent, EventDetails},
@@ -230,6 +231,22 @@ async fn until(ai: &Ai, id: Uuid, what: &str, is_true: impl Fn(&ConversationDeta
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("never happened: {what}\n{:#?}", ai.conversation(id).await.unwrap());
+}
+
+/// Waits until something is true about the first task, looking at it again and again.
+async fn until_task(ai: &Ai, what: &str, is_true: impl Fn(&Schedule) -> bool) -> Schedule {
+    for _ in 0..400 {
+        if let Some(task) = ai.schedules().await.unwrap().into_iter().next().filter(&is_true) {
+            return task;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never happened: {what}\n{:#?}", ai.schedules().await.unwrap());
+}
+
+/// Whether a task has worked so often, and is through with it.
+fn has_worked(times: usize) -> impl Fn(&Schedule) -> bool {
+    move |task| task.runs.len() == times && task.runs.iter().all(|run| run.state == ConversationState::Idle)
 }
 
 async fn until_idle(ai: &Ai, id: Uuid) -> ConversationDetails {
@@ -719,8 +736,8 @@ async fn it_works_on_its_own_and_with_helpers() {
         .unwrap();
     // The database says so by itself, a minute before the next look.
     let changed = std::time::Instant::now();
-    until(&ai, schedule.conversation, "the plant", |details| answers(details).last().is_some_and(|last| last == "OK"))
-        .await;
+    let first = until_task(&ai, "the plant", has_worked(1)).await.runs.remove(0);
+    assert_eq!(first.summary, "OK");
     assert!(changed.elapsed() < Duration::from_secs(20), "{:?}", changed.elapsed());
 
     // The next change comes too soon after this one, and then the hub is off for a while.
@@ -729,19 +746,17 @@ async fn it_works_on_its_own_and_with_helpers() {
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let before = ai.conversation(schedule.conversation).await.unwrap().entries.len();
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
     sqlx::raw_sql(due).execute(&mut books).await.unwrap();
     let hub = hub.restart().await;
-    let details = until(&ai, schedule.conversation, "the second plant", |details| answers(details).len() == 2).await;
+    let second = until_task(&ai, "the second plant", has_worked(2)).await.runs.remove(0);
+    let details = ai.conversation(second.conversation).await.unwrap();
     assert!(
-        matches!(&details.entries[before].body, EntryBody::Notice { text, .. } if text.contains("the hub was off then"))
+        matches!(&details.entries[0].body, EntryBody::Notice { report: Some(text), .. } if text.contains("the hub was off then")
+            && text.contains("Earlier times, the latest first:\n- ") && text.contains(": OK"))
     );
     let news = ai.notifications().await.unwrap();
-    assert!(
-        news.iter().any(|news| news.title == "Ficus" && news.conversation == Some(schedule.conversation)),
-        "{news:?}"
-    );
+    assert!(news.iter().any(|news| news.title == "Ficus" && news.conversation == Some(first.conversation)), "{news:?}");
 
     ai.say(id, "remind me here").await.unwrap();
     let details = until_idle(&ai, id).await;
@@ -853,7 +868,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     .expect("nobody compared");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let kept = noted(&mut books).await;
-    assert!(kept.len() == 1 && kept[0].starts_with("New (event): Swimming"), "{kept:?}");
+    assert!(kept.len() == 1 && kept[0].starts_with("New (event ") && kept[0].contains("): Swimming"), "{kept:?}");
     assert_eq!(answers(&until_idle(&ai, id).await), ["I will tell you."]);
 
     day(&anna, Audience::Family, "Class trip").await;
@@ -862,7 +877,7 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     };
     let details = until(&ai, id, "the day of the class trip", said("The class trip is on 3 May.")).await;
     assert!(details.entries.iter().any(|entry| {
-        matches!(&entry.body, EntryBody::Notice { text, .. } if text.contains("New (event): Class trip") && text.contains("Tell them the day."))
+        matches!(&entry.body, EntryBody::Notice { report: Some(text), .. } if text.contains("): Class trip") && text.contains("Tell them the day."))
     }));
     assert!(!is_private(&mut books, id).await, "everyone could see it");
     assert!(ai.schedules().await.unwrap()[0].is_over());
@@ -1237,15 +1252,191 @@ async fn a_small_model_does_routine_work_and_hands_over_what_is_hard() {
     let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
     sqlx::raw_sql("update schedules set next_at = now()").execute(&mut books).await.unwrap();
     let hub = hub.restart().await;
-    let details = until(&ai, schedule.conversation, "the bin", |details| !answers(details).is_empty()).await;
-    assert_eq!(answers(&details), ["It is the paper bin."]);
-    assert_eq!(details.conversation.model, None, "the better one does it from now on");
+    let run = until_task(&ai, "the bin", has_worked(1)).await.runs.remove(0);
+    assert_eq!(run.summary, "It is the paper bin.");
+    let details = ai.conversation(run.conversation).await.unwrap();
+    assert_eq!(details.conversation.model, None, "the better one goes on");
+    assert_eq!(ai.schedules().await.unwrap()[0].model.as_deref(), Some("Little"), "and only this time");
     let by: Vec<_> = {
         let seen = model.seen.lock().unwrap();
         let worked = seen.iter().filter(|seen| seen["messages"].to_string().contains("Say which bin is due."));
         worked.map(|seen| seen["model"].as_str().unwrap().to_owned()).collect()
     };
     assert_eq!(by[by.len() - 2..], ["little", "fake"]);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn it_keeps_doing_what_somebody_wrote_down() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let task_in = |text: &str| text.split_once("This is your task ").unwrap().1[..36].to_owned();
+    let model = model(&emil, 100_000, move |seen| {
+        let (last, all) = (seen.last(), seen.all());
+        let is_small = seen.0["model"] == "little";
+        match () {
+            // Setting it up.
+            () if last.contains("They have given you a task") && last.contains("Count to ten") => Say {
+                calls: vec![
+                    (
+                        "run_script",
+                        json!({
+                            "purpose": "Count",
+                            "code": "return hub.ask_each({ question: 'Is it a sport?', answers: ['yes', 'no'],
+                                things: ['Rowing', { title: 'Knitting' }, 'Chess'] });",
+                        }),
+                    ),
+                    ("change_schedule", json!({ "id": task_in(&last), "title": "Counting", "done": true })),
+                ],
+                ..Say::default()
+            },
+            () if last.contains("The question: Is it a sport?") => say("1: Yes\n2: **no**\n3: perhaps"),
+            () if last.contains("They have given you a task") => call(
+                "change_schedule",
+                json!({
+                    "id": task_in(&last),
+                    "title": "Notes about events",
+                    "instructions": "The dentist is important.",
+                    "time": { "every_minutes": 5 },
+                    "only_when_changed": { "new": ["event", "note"] },
+                    "about": ["event"],
+                    "routine": true,
+                }),
+            ),
+            () if last.contains("They have changed the words") => {
+                call("change_schedule", json!({ "id": task_in(&last), "instructions": "Only sports." }))
+            }
+            () if seen.last_is_result() && all.contains("This is your task") => say("From now on I make notes."),
+            // Doing it.
+            () if last.contains("Take care of this one thing") => {
+                call("ask_person", json!({ "question": "Need a card?" }))
+            }
+            () if last.contains("is due") && last.contains("): Dentist") && is_small => call(
+                "hand_over",
+                json!({
+                    "why": "It is important.", "things": [{ "title": "Dentist", "what": "The dentist is on Friday." }],
+                }),
+            ),
+            () if last.contains("is due") && last.contains("): Swimming") && is_small => call(
+                "change_data",
+                json!({
+                    "database": "home", "summary": "Make a note about swimming",
+                    "statements": [
+                        "insert into entities (kind, name) values ('note', 'About swimming')",
+                        "update entities set name = 'Swimming' where kind = 'hobby'",
+                    ],
+                }),
+            ),
+            () if last.contains("is due") => say("None."),
+            () if all.contains("Take care of this one thing") => say("The card is ready."),
+            () if all.contains("): Dentist") => say("Someone else looks after the dentist."),
+            () => say("I made a note about swimming."),
+        }
+    })
+    .await;
+    let mut settings = emil.ai().settings().await.unwrap();
+    let small = AiModel { name: "Little".into(), model: "little".into(), ..settings.models[0].clone() };
+    settings.models.push(small);
+    settings.small_model = Some("Little".into());
+    emil.ai().change_settings(&settings).await.unwrap();
+    let ai = emil.ai();
+
+    let words = "Write a note about every new event";
+    let new = NewTask { words: words.into(), about: vec!["event".into()], time_zone: Some("Europe/Oslo".into()) };
+    let added = ai.add_task(&new).await.unwrap();
+    assert!(!added.is_ready && !added.enabled && added.words == words);
+    let task = until_task(&ai, "that it is set up", |task| task.is_ready && has_worked(1)(task)).await;
+    assert_eq!((task.title.as_str(), task.words.as_str(), task.enabled), ("Notes about events", words, true));
+    assert_eq!((task.model.as_deref(), task.problem.as_deref()), (Some("Little"), None));
+    assert_eq!(task.watches, Some(Watch::New(vec!["event".into(), "note".into()])));
+    assert_eq!((task.runs[0].conversation, &*task.runs[0].summary), (task.conversation, "From now on I make notes."));
+    // People see what they wrote there, and not how the hub explains it to the AI.
+    let set_up = ai.conversation(task.conversation).await.unwrap();
+    assert_eq!(set_up.conversation.title, "Notes about events");
+    assert_eq!(set_up.entries[0].body, EntryBody::Person { content: vec![Content::Text { text: words.into() }] });
+
+    let day = async |session: &Session, title: &str| {
+        session.add_event(&whole_day(session, Audience::Family, title).await).await.unwrap();
+    };
+    let mut home = hub.home().await;
+    let hobby = sqlx::raw_sql("insert into entities (kind, name) values ('hobby', 'Rowing')");
+    hobby.execute(&mut home).await.unwrap();
+    let mut notes = async || -> Vec<String> {
+        let notes = sqlx::query_scalar("select name from entities where kind in ('hobby', 'note') order by kind");
+        notes.fetch_all(&mut home).await.unwrap()
+    };
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    let mut as_if_later = async || {
+        sqlx::raw_sql("update schedules set woke_at = null").execute(&mut books).await.unwrap();
+    };
+    day(&anna, "Swimming").await;
+    let task = until_task(&ai, "the first note", has_worked(2)).await;
+    let swimming = task.runs[0].clone();
+    assert_eq!((&*swimming.summary, swimming.can_undo), ("I made a note about swimming.", true));
+    assert_eq!(swimming.did, ["Make a note about swimming"]);
+    assert_eq!(notes().await, ["Swimming", "About swimming"]);
+    // It is not in anybody's way among the chats.
+    let is_listed = async |id: Uuid| ai.conversations().await.unwrap().iter().any(|one| one.id == id);
+    assert!(!is_listed(swimming.conversation).await);
+
+    // What it did itself does not wake it up. A question about one thing holds up nothing else.
+    as_if_later().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(ai.schedules().await.unwrap()[0].runs.len(), 2);
+    day(&anna, "Dentist").await;
+    let asks = |task: &Schedule| {
+        task.runs[0].question.is_some() && task.runs[1..].iter().all(|run| run.state == ConversationState::Idle)
+    };
+    let task = until_task(&ai, "the question", |task| task.runs.len() == 4 && asks(task)).await;
+    let dentist = &task.runs[0];
+    assert_eq!((dentist.question.as_deref(), task.questions()), (Some("Need a card?"), 1));
+    assert_eq!(task.runs[1].summary, "Someone else looks after the dentist.");
+    let details = ai.conversation(dentist.conversation).await.unwrap();
+    assert_eq!((&*details.conversation.title, details.conversation.model.as_deref()), ("Dentist", None));
+    let read = format!("{:?}", details.entries);
+    assert!(
+        read.contains(words) && read.contains("The dentist is important.") && !read.contains("): Dentist"),
+        "{read}"
+    );
+    ai.answer(details.calls[0].id, &Answer::Text { text: "Yes".into() }).await.unwrap();
+    let task = until_task(&ai, "the card", has_worked(4)).await;
+    assert_eq!((&*task.runs[0].summary, task.questions()), ("The card is ready.", 0));
+
+    // Everything can be undone, what it added and what it changed, and the AI knows that the next time.
+    assert_eq!(ai.undo_run(swimming.conversation).await.unwrap().stayed, 0);
+    assert_eq!(notes().await, ["Rowing"]);
+    let undone = ai.schedules().await.unwrap()[0].runs.iter().find(|run| run.undone).unwrap().clone();
+    assert!(undone.conversation == swimming.conversation && !undone.can_undo);
+    assert!(ai.undo_run(swimming.conversation).await.is_err());
+    as_if_later().await;
+    let before = model.seen.lock().unwrap().len();
+    day(&anna, "Football").await;
+    let told = |text: &str| model.seen.lock().unwrap()[before..].iter().any(|seen| seen.to_string().contains(text));
+    for _ in 0..200 {
+        if told("): Football") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(told("I made a note about swimming. (they have undone it"));
+    // There was nothing to do, so there is nothing to see.
+    let task = until_task(&ai, "nothing", has_worked(4)).await;
+    assert!(task.runs.iter().all(|run| run.summary != "None."));
+
+    // Other words are for the AI to work out, and stay as they are.
+    let change = ScheduleChange { words: Some("Only about sports".into()), ..ScheduleChange::default() };
+    ai.change_schedule(task.id, &change).await.unwrap();
+    let task = until_task(&ai, "the change", |task| task.is_ready && task.instructions == "Only sports.").await;
+    assert_eq!((&*task.words, task.enabled), ("Only about sports", true));
+    ai.remove_schedule(task.id).await.unwrap();
+
+    // Something to do once is over when it is done.
+    ai.add_task(&NewTask { words: "Count to ten once".into(), ..NewTask::default() }).await.unwrap();
+    let task = until_task(&ai, "the end", |task| task.is_ready && has_worked(1)(task)).await;
+    assert!(task.is_over() && task.last_at.is_some() && task.problem.is_none());
+    // The small model has answered about each of many things.
+    let details = ai.conversation(task.conversation).await.unwrap();
+    assert_eq!(results(&details)[0], ("[\"yes\",\"no\",null]".to_owned(), false));
     hub.running.stop().await.unwrap();
 }
 
@@ -3599,6 +3790,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
                 "title": "Look", "instructions": "Look", "time": { "every_minutes": 5 }, "only_when_changed": { "page": page },
             }),
         ),
+        ("change_schedule", json!({ "id": Uuid::nil(), "only_when_changed": { "page": page } })),
         ("use_hub", deed("people.add", json!({ "name": WORD }))),
         ("use_hub", deed("calendars.add", json!({ "audience": "family", "name": WORD, "color": "#3F7AE0" }))),
         ("use_hub", deed("assistant.rename", json!({ "name": WORD }))),

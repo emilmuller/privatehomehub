@@ -34,7 +34,11 @@ pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
         FileKind::Folder => "folder",
         _ => "file",
     };
-    let whose = if file.space == Space::Private { "private" } else { "home" };
+    let whose = match &file.home {
+        Some(home) => format!("what the home “{}” shares", home.name),
+        None if file.space == Space::Private => "private".into(),
+        None => "home".into(),
+    };
     if let Some(within) = &file.within {
         let kind = if file.is_picture() { "picture" } else { kind };
         let place = if within.place.is_empty() { String::new() } else { format!(", {}", within.place) };

@@ -646,7 +646,7 @@ pub fn icon_of(file: &File) -> Icon {
 fn things(count: usize) -> String {
     match count {
         0 => "Empty".into(),
-        1 => "1 thing".into(),
+        1 => "1 item".into(),
         count => format!("{} items", words::count(count as u64)),
     }
 }

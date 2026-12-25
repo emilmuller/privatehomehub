@@ -20,12 +20,12 @@ use hub_client::{
     Error, Session,
     protocol::{Person, PersonSummary, clean_name},
 };
-use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish, sign};
+use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
     ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Side, StyledText, Tile,
-    Tone, Toolbar, flyout, list_room, motion::Rise, open_menu, page_width, screen, side, side_heading, side_item,
-    side_item_with, side_title, smooth, with_list,
+    Tone, Toolbar, flyout, home_sign, list_room, motion::Rise, open_menu, page_width, screen, side, side_heading,
+    side_item, side_item_with, side_title, smooth, with_list,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -181,7 +181,7 @@ impl People {
         };
         let all_homes = to(None, side_item("homes", icon, words, None, is_all, cx));
         let named = named.into_iter().map(|(id, name)| {
-            let front = sign(&name, px(18.));
+            let front = home_sign(&name, px(18.));
             to(Some(id), side_item_with(ElementId::Uuid(id), front, name, None, showing == Some(id), cx))
         });
         let named: Vec<_> = named.collect();
