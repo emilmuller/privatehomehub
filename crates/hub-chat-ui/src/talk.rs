@@ -828,9 +828,11 @@ impl Talk {
     }
 
     fn waiting(&self) -> impl Iterator<Item = &Call> {
-        let is_for_people =
-            |call: &&Call| matches!(call.waits_for, Some(WaitsFor::Approval { .. } | WaitsFor::Question { .. }));
-        self.calls.iter().filter(is_for_people)
+        let is_for_people = |waits_for: &WaitsFor| match waits_for {
+            WaitsFor::Approval { .. } | WaitsFor::Question { .. } | WaitsFor::Preview { .. } => true,
+            WaitsFor::Computer { .. } => false,
+        };
+        self.calls.iter().filter(move |call| call.waits_for.as_ref().is_some_and(is_for_people))
     }
 }
 

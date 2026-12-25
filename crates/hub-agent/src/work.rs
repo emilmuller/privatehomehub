@@ -10,6 +10,7 @@ use std::{
 };
 
 use hub_ai::{Error, Model, Part, Piece, Reply, Stop, Usage};
+use hub_home::Applied;
 use hub_protocol::ai::{
     Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead, Made,
     WaitsFor,
@@ -27,10 +28,13 @@ use crate::{
     },
     context::{self, Scene, Seen},
     finds::CONVERSATIONS,
-    ideas, initiative, show,
+    ideas, initiative,
+    previews::consequences,
+    show,
     standins::{self, Candidate, Turn},
     tasks, tidy,
     tools::{self, AnswerFor, Failure, Work},
+    unasked::Back,
 };
 
 /// Longer than any sensible task. A person can let it go on.
@@ -831,7 +835,9 @@ impl Thread {
                     problem = Some("Waiting for your computer. Open the app there");
                 }
                 WaitsFor::Computer { .. } => {}
-                WaitsFor::Approval { question: text, .. } | WaitsFor::Question { question: text, .. } => {
+                WaitsFor::Approval { question: text, .. }
+                | WaitsFor::Question { question: text, .. }
+                | WaitsFor::Preview { summary: text, .. } => {
                     question.get_or_insert(text);
                 }
             }
@@ -905,6 +911,26 @@ impl Thread {
                     (WaitsFor::Question { .. }, answer) if call.call.name == tools::SUGGEST => {
                         Ok(ideas::answered(&self.account, work.talk.shown.id, answer.as_ref()).await?.to_owned())
                     }
+                    (WaitsFor::Preview { preview, .. }, answer) => {
+                        let said = match answer {
+                            Some(Answer::AllowOnce) => self.apply(work, call).await?,
+                            Some(Answer::Deny { text } | Answer::Text { text }) if !text.trim().is_empty() => {
+                                let text = text.trim();
+                                Ok(format!("Nothing was changed. The person saw the preview and wrote: {text}"))
+                            }
+                            Some(_) => Ok("Nothing was changed. The person saw the preview and chose Discard.".into()),
+                            None => {
+                                let text = "Nothing was changed. The person saw the preview and wrote something else, \
+                                            see below.";
+                                Ok(text.into())
+                            }
+                        };
+                        if preview.is_private() {
+                            work.mark_private().await?;
+                        }
+                        // They may talk about what they have seen there.
+                        said.map(|said| format!("{said}\n{}", consequences(preview, true)).trim_end().to_owned())
+                    }
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("The person said no: {text}")))
                     }
@@ -966,20 +992,7 @@ impl Thread {
     async fn question(&self, work: &Work, call: &StoredCall) -> std::result::Result<Option<WaitsFor>, Failure> {
         let Some(tool) = self.tool(work, call) else { return Ok(None) };
         let Some(request) = tools::missing_permission(tool, work, &call.call.input).await? else { return Ok(None) };
-        if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat {
-            let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
-            return Err(Failure(text.into()));
-        }
-        if work.is_unasked() {
-            let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what \
-                        you suggest.";
-            return Err(Failure(text.into()));
-        }
-        if matches!(self.account.works_for, WorksFor::Home) {
-            let text = "This needs someone's permission, and nobody can give it here. Do without, and tell them with \
-                        notify what is left for them to do.";
-            return Err(Failure(text.into()));
-        }
+        self.can_be_asked(work)?;
         Ok(Some(WaitsFor::Approval {
             question: request.question,
             details: request.details,
@@ -987,6 +1000,70 @@ impl Thread {
             always: request.always,
             can_repeat: !request.keys.is_empty(),
         }))
+    }
+
+    /// Whether there is somebody here who can allow something.
+    fn can_be_asked(&self, work: &Work) -> std::result::Result<(), Failure> {
+        let why = if self.account.chat().is_some() && work.talk.shown.kind != ConversationKind::Chat {
+            "This needs permission, and nobody can give it here. Do without, or ask in the chat."
+        } else if work.is_unasked() {
+            "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what you suggest."
+        } else if matches!(self.account.works_for, WorksFor::Home) {
+            "This needs someone's permission, and nobody can give it here. Do without, and tell them with notify what is \
+             left for them to do."
+        } else {
+            return Ok(());
+        };
+        Err(Failure(why.into()))
+    }
+
+    /// Shows somebody what a call would do, if it is one of those that they decide about when they have seen it. Returns
+    /// whether it did.
+    async fn show_preview(
+        &self,
+        work: &Work,
+        call: &StoredCall,
+        tool: &dyn tools::Tool,
+    ) -> Result<std::result::Result<bool, Failure>> {
+        let shown = match tool.preview(work, &call.call.input).await {
+            Ok(None) => return Ok(Ok(false)),
+            Ok(Some(shown)) => shown,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        if let Err(failure) = self.can_be_asked(work) {
+            return Ok(Err(failure));
+        }
+        if self.account.chat().is_some() {
+            let why = "A chat can't show a preview. Use the mode try, say in the chat what it leads to, and ask.";
+            return Ok(Err(Failure(why.into())));
+        }
+        self.account.books.call_shows(call.id, &shown.card, &shown.planned).await?;
+        self.account.emit(AiEvent::Call { call: show::call(call, Some(shown.card)) });
+        Ok(Ok(true))
+    }
+
+    /// Makes exactly the changes that somebody has seen in a preview.
+    async fn apply(&self, work: &Work, call: &StoredCall) -> Result<std::result::Result<String, Failure>> {
+        let books = &self.account.books;
+        let Some(planned) = books.planned(call.id).await? else {
+            return Ok(Err(Failure("There is no preview any more. Nothing was changed.".into())));
+        };
+        books.call_started(call.id).await?;
+        self.account.emit(AiEvent::Call { call: show::call(call, None) });
+        let recorded = match work.doer.does(planned.apply(&self.account)).await {
+            Ok(Applied::Made(recorded)) => recorded,
+            Ok(Applied::Outdated) => {
+                let why = "Nothing was changed, because someone has changed the same since you showed the preview. Look at \
+                           how it is now, and show a new one.";
+                return Ok(Err(Failure(why.into())));
+            }
+            Err(trouble) => return Ok(Err(trouble.into())),
+        };
+        if work.is_recorded() {
+            work.can_go_back(Back::Rows { place: planned.place, recorded }).await?;
+            work.did(&tools::title(&call.call.name, &call.call.input)).await?;
+        }
+        Ok(Ok("The person chose Apply, so all of it is changed now.".into()))
     }
 
     /// Runs a call. None when it has to wait for somebody.
@@ -1037,6 +1114,11 @@ impl Thread {
                 self.wait_for(work, call, waits_for).await?;
                 return Ok(None);
             }
+            Err(failure) => return Ok(Some(Err(failure))),
+        }
+        match self.show_preview(work, call, tool).await? {
+            Ok(false) => {}
+            Ok(true) => return Ok(None),
             Err(failure) => return Ok(Some(Err(failure))),
         }
         self.account.books.call_started(call.id).await?;

@@ -163,6 +163,26 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
 }
 
 #[test]
+fn a_preview_waits_for_somebody_like_a_question_does() {
+    let mut talk = talk(None);
+    let id = Uuid::now_v7();
+    let waits_for = Some(WaitsFor::Preview {
+        summary: "Move the dentist to Thursday".into(),
+        preview: Preview::default(),
+        details: String::new(),
+        reaches: None,
+    });
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
+    talk.apply(AiEvent::Call {
+        call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for },
+    });
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
+    assert!(matches!(&talk.rows()[..], [Row::Wait(call)] if call.id == id));
+    talk.answered(id);
+    assert!(matches!(&talk.rows()[..], [Row::Work { .. }, ..]));
+}
+
+#[test]
 fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
     let mut talk = talk(None);
     talk.apply(entry(EntryBody::Person { content: words("Is there milk?") }));

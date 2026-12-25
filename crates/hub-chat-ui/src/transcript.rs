@@ -49,6 +49,7 @@ use crate::{
     exactly, hands, look,
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
+    planned::{Planned, PlannedEvent},
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     written::Writings,
@@ -119,6 +120,8 @@ pub struct Transcript {
     pieces: HashMap<SharedString, Entity<Live>>,
     /// The letters that were in view, by the calls that read them.
     letters: HashMap<SharedString, Entity<Suggestions>>,
+    /// The changes that the AI shows before it makes them, for as long as nobody has answered.
+    planned: HashMap<Uuid, Entity<Planned>>,
     /// What the AI did to files, by the number of its row.
     changes: HashMap<usize, (Arc<Changed>, Entity<Card>)>,
     /// The same for the steps that somebody looked into, and what the AI looked at there.
@@ -313,6 +316,7 @@ impl Transcript {
             writings: Writings::default(),
             pieces: HashMap::new(),
             letters: HashMap::new(),
+            planned: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -575,6 +579,8 @@ impl Transcript {
             }
         }
         self.rows = rows;
+        let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
+        self.planned.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
     }
@@ -781,6 +787,29 @@ impl Transcript {
         cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
         self.letters.insert(call, letter.clone());
         letter
+    }
+
+    /// A change that waits for somebody to apply or discard it.
+    fn planned(&mut self, call: Call, cx: &mut Context<Self>) -> Entity<Planned> {
+        let id = call.id;
+        if let Some(planned) = self.planned.get(&id) {
+            return planned.clone();
+        }
+        let planned = cx.new(|cx| Planned::new(call, cx));
+        cx.observe(&planned, move |this, _, cx| {
+            let is_it = |row: &Row| matches!(row, Row::Wait(call) if call.id == id);
+            if let Some(row) = this.rows.iter().position(is_it) {
+                cx.emit(Moved::Rows(row..row + 1));
+            }
+        })
+        .detach();
+        cx.subscribe(&planned, move |this, _, event, cx| match event {
+            PlannedEvent::Answered(answer) => this.answer(id, answer.clone(), cx),
+            PlannedEvent::Resizes => cx.emit(Moved::Hold),
+        })
+        .detach();
+        self.planned.insert(id, planned.clone());
+        planned
     }
 
     /// What the AI did to files, with the way back.
@@ -1365,6 +1394,7 @@ impl Transcript {
         let card =
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
+            Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
             Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)

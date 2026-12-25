@@ -72,6 +72,7 @@ use uuid::Uuid;
 use crate::{
     account::{Account, Space, WorksFor, lock},
     books::{Origin, Talk},
+    previews::Planned,
 };
 
 tokio::task_local! {
@@ -195,6 +196,13 @@ pub struct Request {
     pub always: Option<String>,
 }
 
+/// A change that somebody sees before it happens.
+pub struct Shown {
+    /// What they see, a [`WaitsFor::Preview`].
+    pub card: WaitsFor,
+    pub planned: Planned,
+}
+
 trait Job: Send + Sync + 'static {
     type Input: DeserializeOwned + JsonSchema + Send + Sync;
     const NAME: &'static str;
@@ -231,6 +239,12 @@ trait Job: Send + Sync + 'static {
         None
     }
 
+    /// Set when the person wants to see what would change before they decide. Then `run` is not called, and exactly these
+    /// changes are made once they apply it.
+    fn preview(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<Shown>, Failure>> + Send {
+        async { Ok(None) }
+    }
+
     /// Set when somebody else does the job. Then `run` is not called and their answer is the result.
     fn waits_for(_work: &Work, _input: &Self::Input) -> Option<WaitsFor> {
         None
@@ -252,6 +266,7 @@ pub trait Tool: Send + Sync {
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
     fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
+    fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
 }
 
@@ -316,6 +331,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure> {
         Ok(J::waits_for(work, &read(input)?))
+    }
+
+    fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
+        Box::pin(async move { J::preview(work, &read(input)?).await })
     }
 
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>> {
@@ -610,6 +629,11 @@ pub async fn missing_permission(tool: &dyn Tool, work: &Work, input: &Value) -> 
         // They want to see each one, so nothing that was allowed before counts, and nothing can be allowed for later.
         return Ok(Some(Request { keys: vec![], can_always: false, always: None, ..request }));
     }
+    still_asks(work, request).await
+}
+
+/// The same request, unless everything that it asks for was allowed before.
+async fn still_asks(work: &Work, request: Request) -> Result<Option<Request>, Failure> {
     for key in &request.keys {
         if !work.account.books.is_allowed(work.talk.shown.id, key, request.can_always).await? {
             return Ok(Some(request));

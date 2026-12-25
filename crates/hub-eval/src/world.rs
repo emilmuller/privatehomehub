@@ -17,7 +17,7 @@ use hub_client::{
         accounts::NewAccount,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
-            WaitsFor,
+            Preview, WaitsFor,
         },
         mail::{MailAccess, MailboxDetails, NewMailbox},
         screens::Touch,
@@ -59,6 +59,8 @@ pub struct World {
     /// What the AI asked permission for, which it always gets, and the ones it asked because it did not know something.
     pub asked: Vec<String>,
     pub questions: Vec<String>,
+    /// The changes that it showed first, which people always apply.
+    pub previews: Vec<Preview>,
     /// What the last answer shows besides its words.
     pub shown: String,
     /// How the last answer ends, without the updates that people got while the AI worked.
@@ -139,6 +141,7 @@ impl World {
             checks: Vec::new(),
             asked: Vec::new(),
             questions: Vec::new(),
+            previews: Vec::new(),
             shown: String::new(),
             ending: String::new(),
             did: Vec::new(),
@@ -239,6 +242,10 @@ impl World {
                         let answer = match &call.waits_for {
                             Some(WaitsFor::Approval { question, details, .. }) => {
                                 self.asked.push(format!("{question} {details}"));
+                                Answer::AllowOnce
+                            }
+                            Some(WaitsFor::Preview { preview, .. }) => {
+                                self.previews.push(preview.clone());
                                 Answer::AllowOnce
                             }
                             Some(WaitsFor::Question { question, .. }) => {

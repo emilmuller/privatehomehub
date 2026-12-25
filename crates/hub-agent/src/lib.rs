@@ -23,6 +23,7 @@ mod knowledge;
 mod mcp;
 mod minutes;
 mod post;
+mod previews;
 mod projects;
 mod routes;
 mod settings;

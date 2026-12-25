@@ -28,7 +28,7 @@ use hub_client::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
             ConversationState, EntryBody, Freedom, HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW,
-            NewConversation, NewMessage, NewTask, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch,
+            NewConversation, NewMessage, NewTask, Preview, Schedule, ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch,
             When, computer::CommandState,
         },
         apps::{Access, Allowed},
@@ -4587,5 +4587,152 @@ async fn it_knows_that_it_talks_to_a_child_until_the_account_is_handed_over() {
 
     anna.hand_over(leo).await.unwrap();
     assert!(!hears(&leos).await.contains("is a child"));
+    hub.running.stop().await.unwrap();
+}
+
+/// The card with what a change would do, and the call that it belongs to.
+fn shown(details: &ConversationDetails) -> Option<(Uuid, &Preview, Option<&str>)> {
+    details.calls.iter().find_map(|call| match &call.waits_for {
+        Some(WaitsFor::Preview { preview, reaches, .. }) => Some((call.id, preview, reaches.as_deref())),
+        _ => None,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_shows_what_it_leads_to_before_somebody_applies_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let (me, she) = (emil.me().await.unwrap().person.id, anna.me().await.unwrap().person.id);
+    let leo = emil.add_person("Leo").await.unwrap().id;
+    emil.look_after(leo, vec![me, she]).await.unwrap();
+    let day = |days: i32| jiff::ZonedDateTime::now().date().saturating_add(jiff::Span::new().days(days));
+    let plan = async |who: &Session, calendar: &str, title: &str, days: i32, hours: [i8; 2], people: &[Uuid]| {
+        let calendars = who.calendars().await.unwrap();
+        let calendar = calendars.into_iter().find(|one| one.details.name == calendar).unwrap().id;
+        let [start, end] = hours.map(|hour| day(days).at(hour, 0, 0, 0));
+        let people: Vec<Value> = people.iter().map(|person| json!({ "person": person, "reply": "yes" })).collect();
+        let event = json!({ "calendar": calendar, "title": title, "people": people,
+            "when": { "type": "times", "start": start, "end": end, "time_zone": hub_client::time_zone() } });
+        who.add_event(&serde_json::from_value::<EventDetails>(event).unwrap()).await.unwrap().id
+    };
+    plan(&emil, "Family", "Dentist with Leo", 3, [14, 15], &[leo]).await;
+    let review = plan(&anna, "Family", "Quarterly review", 3, [13, 16], &[she]).await;
+    let visit = plan(&emil, "Personal", "Client visit", 4, [13, 16], &[]).await;
+    let trip = plan(&emil, "Family", "School trip", 4, [8, 9], &[leo]).await;
+    // Much later than the days that anybody looks at anyway.
+    plan(&emil, "Family", "Swimming with Leo", 40, [14, 15], &[leo]).await;
+    plan(&anna, "Family", "Conference", 40, [9, 17], &[she]).await;
+
+    let change = move |mode: &str, database: &str, event: Uuid, days: i32, hour: i8| {
+        let [start, end] = [hour, hour + 3].map(|hour| day(days).at(hour, 0, 0, 0));
+        let sql = format!("update events set starts = '{start}', ends = '{end}' where id = '{event}'");
+        call(
+            "change_data",
+            json!({ "database": database, "summary": "Move it", "statements": sql, "mode": mode }),
+        )
+    };
+    let model = model(&emil, 100_000, move |seen| {
+        if seen.last_is_result() {
+            return say("OK");
+        }
+        match seen.last() {
+            it if it.contains("Try it soon") => change("try", "private", visit, 3, 13),
+            it if it.contains("Try it later") => change("try", "private", visit, 40, 13),
+            it if it.contains("Show it") => change("preview", "private", visit, 3, 13),
+            it if it.contains("Show the trip") => change("preview", "home", trip, 4, 13),
+            it if it.contains("Just do it") => change("now", "home", trip, 3, 14),
+            _ => say("OK"),
+        }
+    })
+    .await;
+    let titles = |notices: &[Notice]| notices.iter().map(|notice| notice.title.clone()).collect::<Vec<_>>();
+    let matters = async || titles(&emil.notices().await.unwrap());
+    let starts = async || match emil.event(visit).await.unwrap().details.when {
+        hub_client::protocol::calendar::When::Times { start, .. } => start,
+        other => panic!("{other:?}"),
+    };
+    let ai = emil.ai();
+    let chat = new_chat(&ai).await;
+    let tells = async |text: &str| {
+        ai.say(chat, text).await.unwrap();
+        results(&until_idle(&ai, chat).await).pop().unwrap()
+    };
+
+    // The AI looks for a day by itself. Nobody sees anything of it, and nothing happens.
+    let (soon, failed) = tells("Try it soon").await;
+    assert!(!failed && soon.starts_with("Nothing was changed."), "{soon}");
+    assert!(soon.contains("It leads to:\n- Nobody can take Leo at 14:00 Dentist"), "{soon}");
+    let (later, _) = tells("Try it later").await;
+    assert!(later.contains("Nobody can take Leo at 14:00 Swimming on "), "{later}");
+    assert_eq!(starts().await, day(4).at(13, 0, 0, 0));
+    assert!(!matters().await.iter().any(|title| title.contains("Nobody")));
+
+    // Emil gets to see it before he decides, and what is on the card is never out of date.
+    let shows = async |text: &str| {
+        ai.say(chat, text).await.unwrap();
+        until(&ai, chat, "a preview", |details| shown(details).is_some()).await
+    };
+    let waiting = shows("Show it").await;
+    assert_eq!(waiting.conversation.state, ConversationState::Waiting);
+    let (id, preview, reaches) = shown(&waiting).unwrap();
+    let [thing] = &preview.things[..] else { panic!("{preview:#?}") };
+    assert_eq!((thing.kind.as_str(), thing.name.as_str(), reaches), ("event", "Client visit", None));
+    assert_eq!(titles(&preview.new), ["Nobody can take Leo at 14:00"]);
+    assert!(preview.new[0].presses.is_empty() && !preview.is_incomplete, "{preview:#?}");
+    let twelve = ai.preview(id, false).await.unwrap();
+    assert_eq!(titles(&twelve.new), ["Nobody can take Leo at 2 pm"]);
+    assert!(anna.ai().preview(id, true).await.is_err(), "nobody else sees it");
+    let review = anna.event(review).await.unwrap();
+    anna.delete_event(review.id, &serde_json::from_value(json!({ "scope": "all" })).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(titles(&ai.preview(id, true).await.unwrap().new), [""; 0], "Anna can take him now");
+    assert!(ai.answer(id, &Answer::AllowAlways).await.is_err());
+    ai.answer(id, &Answer::Deny { text: String::new() }).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, chat).await).pop().unwrap();
+    assert!(!failed && said.contains("chose Discard"), "{said}");
+    assert_eq!(starts().await, day(4).at(13, 0, 0, 0));
+
+    // Exactly what he has seen is what happens, and it can be undone like everything else.
+    let (id, ..) = shown(&shows("Show it").await).map(|(id, ..)| (id,)).unwrap();
+    ai.answer(id, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, chat).await).pop().unwrap();
+    assert!(!failed && said.contains("chose Apply"), "{said}");
+    assert_eq!(starts().await, day(3).at(13, 0, 0, 0));
+    let change = emil.recent_changes(None).await.unwrap().changes.remove(0);
+    assert!(change.by_assistant && change.by.as_ref().is_some_and(|by| by.id == me) && change.can_undo, "{change:#?}");
+    emil.undo_change(change.id).await.unwrap();
+    assert_eq!(starts().await, day(4).at(13, 0, 0, 0));
+
+    // Somebody was faster. Nothing happens, and the AI hears why.
+    let (id, ..) = shown(&shows("Show it").await).map(|(id, ..)| (id,)).unwrap();
+    assert!(!ai.preview(id, true).await.unwrap().is_outdated);
+    let mut event = emil.event(visit).await.unwrap();
+    event.details.when = serde_json::from_value(json!({ "type": "times", "start": day(5).at(9, 0, 0, 0),
+        "end": day(5).at(10, 0, 0, 0), "time_zone": hub_client::time_zone() }))
+    .unwrap();
+    emil.change_event(visit, &serde_json::from_value(json!({ "version": event.version, "scope": "all", "details": event.details })).unwrap())
+        .await
+        .unwrap();
+    assert!(ai.preview(id, true).await.unwrap().is_outdated);
+    ai.answer(id, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, chat).await).pop().unwrap();
+    assert!(failed && said.contains("someone has changed the same"), "{said}");
+    assert_eq!(starts().await, day(5).at(9, 0, 0, 0));
+
+    // By now the conversation knows something private. Who would see the change stands on the same card.
+    let waiting = shows("Show the trip").await;
+    let (_, _, reaches) = shown(&waiting).unwrap();
+    assert_eq!(reaches, Some("Everyone at home will see this, and this chat contains private information"));
+    // Emil writes something else instead, and the AI knows what he has seen.
+    let (said, _) = tells("Hm, wait").await;
+    assert!(said.contains("wrote something else"), "{said}");
+
+    // What is changed without a preview still says what it has led to.
+    let other = new_chat(&ai).await;
+    ai.say(other, "Just do it").await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, other).await).pop().unwrap();
+    assert!(!failed && said.contains("It leads to:\n- Leo has a schedule conflict"), "{said}");
+    drop(model);
     hub.running.stop().await.unwrap();
 }

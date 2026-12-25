@@ -2,20 +2,21 @@ use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, FromRef, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::request::Parts,
     response::sse::{Event as Sse, KeepAlive, Sse as Stream},
     routing::{any, delete, get, patch, post, put},
 };
 use futures::StreamExt;
+use hub_notice::Here;
 use hub_protocol::{
     RestorePoint,
     ai::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         AutonomySettings, Begun, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content,
         Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission, Queued, Schedule, ScheduleChange,
-        Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
+        LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission, Preview, Queued, Schedule,
+        ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -71,6 +72,7 @@ where
         .route("/model", put(choose_model))
         .route("/queued/{id}", delete(take_back))
         .route("/calls/{id}/answer", post(answer))
+        .route("/calls/{id}/preview", get(preview))
         .route("/computer/ready", post(computer_ready))
         .route("/computer/commands", post(computer_command))
         .route("/conversations/{id}/news", post(computer_news))
@@ -477,9 +479,25 @@ async fn answer(mine: Mine, Path(id): Path<Uuid>, answer: Sent<Answer>) -> Reply
         (Some(WaitsFor::Approval { .. }), _) => {}
         (Some(WaitsFor::Question { .. }), Answer::Text { .. } | Answer::Deny { .. }) => {}
         (Some(WaitsFor::Question { .. }), _) => return Err(ApiError::bad_request("Enter an answer")),
+        (Some(WaitsFor::Preview { .. }), Answer::AllowOnce | Answer::Text { .. } | Answer::Deny { .. }) => {}
+        (Some(WaitsFor::Preview { .. }), _) => return Err(ApiError::bad_request("Apply or discard this change")),
         _ => return Err(ApiError::not_found()),
     }
     save_answer(&mine, id, &serde_json::to_value(answer).map_err(ApiError::internal)?).await
+}
+
+/// What a change that waits for somebody would do by now.
+async fn preview(mine: Mine, Path(id): Path<Uuid>, Query(here): Query<Here>) -> Reply<Preview> {
+    let call = mine.account.books.call(id).await?.filter(|call| call.answer.is_none());
+    if !call.is_some_and(|call| matches!(call.waits_for, Some(WaitsFor::Preview { .. }))) {
+        return Err(ApiError::not_found());
+    }
+    let planned = mine.account.books.planned(id).await?.ok_or_else(ApiError::not_found)?;
+    let zone = hub_dates::time_zone(&here.time_zone).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    let (preview, is_outdated) =
+        futures::join!(planned.preview_at(&mine.account, zone, here.clock_24), planned.is_outdated(&mine.account));
+    let preview = preview.map_err(|failure| ApiError::internal(failure.0))?;
+    Ok(Json(Preview { is_outdated: is_outdated.map_err(ApiError::internal)?, ..preview }))
 }
 
 async fn save_answer(mine: &Mine, call: Uuid, answer: &serde_json::Value) -> Reply<()> {

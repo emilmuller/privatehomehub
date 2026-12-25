@@ -121,6 +121,15 @@ impl Row {
         [&self.was, &self.became].into_iter().flatten().flat_map(Map::values).filter_map(id)
     }
 
+    /// All days that it says something about, before and after.
+    pub fn days(&self, zone: &TimeZone) -> impl Iterator<Item = Date> {
+        let columns = [&self.was, &self.became].into_iter().flatten().flatten();
+        columns.filter(|(column, _)| !HIDDEN.contains(&column.as_str())).filter_map(|(_, value)| {
+            let text = value.as_str()?;
+            text.parse().ok().filter(|_| text.len() == 10).or_else(|| Some(moment(text, zone)?.date()))
+        })
+    }
+
     fn about(&self, names: &Names) -> About {
         let Some(columns) = self.last() else { return About::Table };
         let of = |column: &str| columns.get(column).and_then(id);
