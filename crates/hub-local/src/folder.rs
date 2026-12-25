@@ -10,7 +10,7 @@ use hub_client::protocol::ai::computer::{Rules, Skill, Surroundings};
 use crate::{
     files::short,
     place::{inside, name, walk},
-    shell::Shell,
+    shell::{Shell, is_installed},
 };
 
 const RULES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -60,13 +60,6 @@ fn system() -> &'static str {
         "linux" => "Linux",
         other => other,
     }
-}
-
-fn is_installed(program: &str) -> bool {
-    which::which(program).is_ok_and(|place| {
-        // Windows has something called python that only opens the store.
-        !(program.starts_with("python") && place.components().any(|part| part.as_os_str() == "WindowsApps"))
-    })
 }
 
 /// Read from its file, because git would run programs that the folder names in its settings.
