@@ -20,7 +20,14 @@ use crate::{
 
 pub const CALL_SETTINGS: Section =
     Section::new("calls", "Calls", Icon::Named("call"), |window, cx| cx.new(|cx| CallSettings::new(window, cx)).into())
-        .setting();
+        .setting()
+        .parts(&[
+            hub_app::Part::of("Microphone", Icon::Named("call")),
+            hub_app::Part::of("Speakers", Icon::Named("call")),
+            hub_app::Part::of("Camera", Icon::Named("call")),
+            hub_app::Part::of("Noise cancellation", Icon::Named("call")),
+            hub_app::Part::of("Share computer sound", Icon::Named("call")),
+        ]);
 
 /// How often to look whether somebody connected something.
 const LOOK: Duration = Duration::from_secs(2);

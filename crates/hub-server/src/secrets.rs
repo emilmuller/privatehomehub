@@ -55,6 +55,11 @@ impl Secrets {
         self.folder.join("ai.json")
     }
 
+    /// Which models the search uses. The keys of their servers are in the safe.
+    pub fn search_settings(&self) -> PathBuf {
+        self.folder.join("search.json")
+    }
+
     /// Opens the keys that all stored files are sealed with. Without it, they are lost.
     pub fn files_key(&self) -> anyhow::Result<Key> {
         self.key("files")

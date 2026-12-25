@@ -17,6 +17,7 @@ mod home;
 mod news;
 mod read;
 mod reader;
+mod rerank;
 mod routes;
 mod source;
 mod work;
@@ -28,9 +29,10 @@ use std::{
     time::Duration,
 };
 
+use futures::future::join_all;
 use hub_home::{Home, PrivateHomes};
 use hub_protocol::search::{Find, Finds, Found};
-use hub_search::{Hit, Model, Question, Shelf, search};
+use hub_search::{Hit, Model, Question, SearchError, Shelf, search};
 use tokio::sync::{Notify, broadcast, oneshot};
 use uuid::Uuid;
 
@@ -39,8 +41,9 @@ pub use home::HomeSource;
 pub use hub_search::{Key, Part, Thing};
 pub use news::{Change, How, News};
 pub use reader::Reader;
+pub use rerank::Reranker;
 pub use routes::router;
-pub use source::{Audience, HIDDEN, OPEN, OUTSIDE, Source, is_private, version_from, version_of};
+pub use source::{Audience, HIDDEN, OPEN, OUTSIDE, Only, Source, is_private, version_from, version_of};
 
 use source::PRIVATE;
 use work::Pending;
@@ -49,7 +52,7 @@ use work::Pending;
 const PATIENCE: Duration = Duration::from_millis(400);
 
 /// Nobody reads more in one go.
-const MOST: u32 = 100;
+const MOST: u32 = 200;
 
 /// Everything that can be found. Cheap to clone.
 #[derive(Clone)]
@@ -58,7 +61,8 @@ pub struct Index(Arc<Inner>);
 struct Inner {
     folder: PathBuf,
     sources: RwLock<Vec<Arc<dyn Source>>>,
-    models: RwLock<Vec<Arc<dyn Model>>>,
+    models: RwLock<Models>,
+    reranker: RwLock<Option<Arc<dyn Reranker>>>,
     places: Mutex<HashMap<Audience, Arc<Place>>>,
     pending: Mutex<HashMap<Audience, Pending>>,
     /// Something has changed.
@@ -69,6 +73,12 @@ struct Inner {
     unread: Notify,
     /// What has just changed, for whoever wants to know at once.
     heard: broadcast::Sender<News>,
+}
+
+#[derive(Clone, Default)]
+struct Models {
+    reading: Option<Arc<dyn Model>>,
+    before: Option<Arc<dyn Model>>,
 }
 
 /// A shelf, and whose turn it is to put something on it.
@@ -87,6 +97,7 @@ impl Index {
             folder,
             sources: RwLock::default(),
             models: RwLock::default(),
+            reranker: RwLock::default(),
             places: Mutex::default(),
             pending: Mutex::default(),
             news: Notify::new(),
@@ -108,11 +119,29 @@ impl Index {
         self.add(Arc::new(HomeSource::new(home, private_homes, told)));
     }
 
-    /// The model that reads meanings from now on. Until it has read everything, the one before it goes on answering, so keep
-    /// that one in the list for as long: the newest comes last.
-    pub fn read_with(&self, models: Vec<Arc<dyn Model>>) {
-        *self.0.models.write().unwrap_or_else(PoisonError::into_inner) = models;
+    /// The model that reads everything from now on. The one before it goes on answering until that is done, so it is needed
+    /// for as long. Without any, only words are found.
+    pub fn read_with(&self, model: Option<Arc<dyn Model>>, before: Option<Arc<dyn Model>>) {
+        *self.0.models.write().unwrap_or_else(PoisonError::into_inner) = Models { reading: model, before };
         self.0.unread.notify_one();
+    }
+
+    /// Lets this put the best of what was found in order. Nobody does it otherwise.
+    pub fn rerank_with(&self, reranker: Option<Arc<dyn Reranker>>) {
+        *self.0.reranker.write().unwrap_or_else(PoisonError::into_inner) = reranker;
+    }
+
+    /// How many pieces of text the newest model has not read yet, and how many there are.
+    pub async fn progress(&self) -> anyhow::Result<(u64, u64)> {
+        let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
+        let Some(model) = self.reading() else { return Ok((0, 0)) };
+        tokio::task::spawn_blocking(move || {
+            places.iter().try_fold((0, 0), |(left, all), place| {
+                let (more, pieces) = place.shelf.progress(model.name())?;
+                Ok((left + more, all + pieces))
+            })
+        })
+        .await?
     }
 
     /// Says that these are new, different or gone, for these people. If something moves from one audience to another, call
@@ -183,8 +212,15 @@ impl Index {
         self.0.sources.read().unwrap_or_else(PoisonError::into_inner).iter().find(|s| s.name() == name).cloned()
     }
 
+    /// The model that reads what is new.
+    fn reading(&self) -> Option<Arc<dyn Model>> {
+        self.0.models.read().unwrap_or_else(PoisonError::into_inner).reading.clone()
+    }
+
+    /// Those that can answer.
     fn models(&self) -> Vec<Arc<dyn Model>> {
-        self.0.models.read().unwrap_or_else(PoisonError::into_inner).clone()
+        let Models { reading, before } = self.0.models.read().unwrap_or_else(PoisonError::into_inner).clone();
+        reading.into_iter().chain(before).collect()
     }
 
     async fn place(&self, audience: Audience) -> anyhow::Result<Arc<Place>> {
@@ -218,66 +254,125 @@ impl Index {
         for audience in audiences {
             places.push(self.place(*audience).await?);
         }
+        let with = self.with(audiences, &find.with).await;
+        let only = Only { kinds: find.kinds.clone(), with, from: find.from, until: find.until };
         let suggested = if find.is_typing {
             self.sources().iter().for_each(|source| source.get_ready());
+            self.models().iter().for_each(|model| model.get_ready());
             Vec::new()
         } else {
-            self.look_for(audiences, &find.text).await
+            self.look_for(audiences, &find.text, &only).await
         };
 
-        let most = find.most.clamp(1, MOST) as usize;
-        let mut finds = Finds::default();
-        let mut skip = find.skip as usize;
+        let (skip, most) = (find.skip as usize, find.most.clamp(1, MOST) as usize);
+        let reranker = self.0.reranker.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let is_for_the_best = !find.is_typing && !find.is_newest_first && !find.text.trim().is_empty();
+        let reranker = reranker.filter(|_| skip < rerank::BEST && is_for_the_best);
+        let (hits, total) = match reranker {
+            None => self.hits(reader, &places, find, (&only, &suggested), (skip, most)).await?,
+            Some(reranker) => {
+                // Always the same ones, or something could be on two pages and something else on none.
+                let first = (0, rerank::BEST.max(skip + most));
+                let (hits, total) = self.hits(reader, &places, find, (&only, &suggested), first).await?;
+                let hits = rerank::reranked(&*reranker, &find.text, hits, &suggested).await;
+                (hits.into_iter().skip(skip).take(most).collect(), total)
+            }
+        };
+        Ok(Finds { finds: hits.into_iter().map(found).collect(), total: total as u32 })
+    }
+
+    /// What is on these shelves and still there, from the best but so many, and how much there is in all.
+    async fn hits(
+        &self,
+        reader: &Reader,
+        places: &[Arc<Place>],
+        find: &Find,
+        (only, suggested): (&Only, &[(usize, Key, f32)]),
+        (mut skip, most): (usize, usize),
+    ) -> anyhow::Result<(Vec<Hit>, usize)> {
+        let mut all = Vec::new();
         // Usually once. More often only if things have just disappeared.
-        for _ in 0..3 {
+        for n in 1.. {
             let (hits, total) = {
-                let (find, places, models) = (find.clone(), places.clone(), self.models());
-                let (suggested, most) = (suggested.clone(), most - finds.finds.len());
+                let (find, places, models) = (find.clone(), places.to_vec(), self.models());
+                let (only, suggested, most) = (only.clone(), suggested.to_vec(), most - all.len());
                 let except = reader.except.clone();
                 let without = [(reader.only_open, PRIVATE), (!reader.with_hidden, HIDDEN)];
-                let without: Vec<&str> = without.into_iter().filter_map(|(leaves, what)| leaves.then_some(what)).collect();
+                let without: Vec<&str> =
+                    without.into_iter().filter_map(|(leaves, what)| leaves.then_some(what)).collect();
                 tokio::task::spawn_blocking(move || {
                     let shelves: Vec<&Shelf> = places.iter().map(|place| &place.shelf).collect();
-                    let kinds: Vec<&str> = find.kinds.iter().map(String::as_str).collect();
+                    let kinds: Vec<&str> = only.kinds.iter().map(String::as_str).collect();
                     let models: Vec<&dyn Model> = models.iter().map(|model| &**model).collect();
                     let question = Question {
                         text: &find.text,
                         kinds: &kinds,
-                        from: find.from,
-                        until: find.until,
+                        from: only.from,
+                        until: only.until,
+                        with: &only.with,
                         without: &without,
                         except: &except,
                         skip,
                         most,
+                        is_long: find.is_long,
                         suggested: &suggested,
                         is_typing: find.is_typing,
+                        is_newest_first: find.is_newest_first,
                     };
-                    search(&shelves, &question, &models).map(|hits| (hits.hits, hits.total))
+                    let hits = match search(&shelves, &question, &models) {
+                        Err(SearchError::Model(why)) => {
+                            tracing::warn!("Searching only for words, because the embedding model failed: {why}");
+                            search(&shelves, &question, &[])
+                        }
+                        hits => hits,
+                    };
+                    hits.map(|hits| (hits.hits, hits.total))
                 })
                 .await??
             };
-            skip += hits.len();
             let wanted = hits.len();
+            skip += wanted;
             let there = self.still_there(reader, hits).await;
             let gone = wanted - there.len();
-            finds.total = total.saturating_sub(gone) as u32;
-            finds.finds.extend(there.into_iter().map(found));
-            if gone == 0 || finds.finds.len() >= most || skip >= total {
-                break;
+            all.extend(there);
+            if n == 3 || gone == 0 || all.len() >= most || skip >= total {
+                return Ok((all, total.saturating_sub(gone)));
             }
         }
-        Ok(finds)
+        unreachable!("the loop returns")
+    }
+
+    /// What counts for each of these ids: what is connected with it, and the folders in a folder.
+    async fn with(&self, audiences: &[Audience], ids: &[Uuid]) -> Vec<Vec<Uuid>> {
+        let sources = self.sources();
+        let ask = || sources.iter().flat_map(|source| audiences.iter().map(move |audience| (source, *audience)));
+        let all = |answers: Vec<anyhow::Result<Vec<Uuid>>>| {
+            let answers = answers.into_iter().filter_map(|answer| {
+                answer.inspect_err(|error| tracing::error!("Cannot say what belongs to something: {error:#}")).ok()
+            });
+            answers.flatten().collect::<Vec<Uuid>>()
+        };
+        let mut with = Vec::with_capacity(ids.len());
+        for id in ids {
+            let connected = ask().map(|(source, audience)| source.connected(audience, *id));
+            let mut any = vec![*id];
+            any.extend(all(join_all(connected).await));
+            let inside = all(join_all(ask().map(|(source, audience)| source.inside(audience, &any))).await);
+            any.extend(inside);
+            with.push(any);
+        }
+        with
     }
 
     /// Asks those who can look at more than words.
-    async fn look_for(&self, audiences: &[Audience], text: &str) -> Vec<(usize, Key, f32)> {
+    async fn look_for(&self, audiences: &[Audience], text: &str, only: &Only) -> Vec<(usize, Key, f32)> {
         if text.trim().is_empty() {
             return Vec::new();
         }
         let sources = self.sources();
         let asked = sources.iter().flat_map(|source| {
             audiences.iter().enumerate().map(move |(shelf, audience)| async move {
-                match source.look_for(*audience, text).await {
+                match source.look_for(*audience, text, only).await {
                     Ok(found) => found.into_iter().map(|(id, fit)| (shelf, Key::new(source.name(), id), fit)).collect(),
                     Err(error) => {
                         tracing::error!("Looking for something in {} failed: {error:#}", source.name());
@@ -286,7 +381,7 @@ impl Index {
                 }
             })
         });
-        futures::future::join_all(asked).await.concat()
+        join_all(asked).await.concat()
     }
 
     /// Leaves out what is not there any more, or not for this reader. If nobody can say, it is not shown.
@@ -312,7 +407,7 @@ impl Index {
                 }
             }
         });
-        let there: HashMap<_, _> = futures::future::join_all(asked).await.into_iter().flatten().collect();
+        let there: HashMap<_, _> = join_all(asked).await.into_iter().flatten().collect();
         let is_there = |hit: &Hit| {
             there.get(&(hit.shelf, hit.key.source.to_string())).is_some_and(|there| there.contains(&hit.key.id))
         };

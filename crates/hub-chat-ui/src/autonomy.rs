@@ -29,8 +29,8 @@ fn about(level: Autonomy) -> &'static str {
     match level {
         Autonomy::OnlyWhenAsked => "Does nothing until someone asks",
         Autonomy::Suggests => "Suggests one thing a day at most, and changes nothing before you accept",
-        Autonomy::HelpsOut => "Makes changes that can be undone a few times a day, and tells you about them",
-        Autonomy::WorksFreely => "Makes changes that can be undone whenever it sees something to do, day and night",
+        Autonomy::HelpsOut => "Adds things and fills in what's missing a few times a day, and tells you about it",
+        Autonomy::WorksFreely => "Can also edit what's already there, day and night. You can undo every change",
     }
 }
 
@@ -39,7 +39,7 @@ fn area(area: Area) -> &'static str {
         Area::Plans => "Calendars and lists",
         Area::Files => "Files and albums",
         Area::Mail => "Email folders and drafts",
-        Area::Messages => "Messages to people at home",
+        Area::Messages => "Questions to people at home",
         Area::Devices => "Lights and devices",
     }
 }
@@ -191,7 +191,7 @@ impl Noticed {
             .pl(px(52.))
             .pr(px(20.))
             .pb(px(16.))
-            .child(div().text_caption(&style).child("Can change without asking"))
+            .child(div().text_caption(&style).child("Allowed without asking"))
             .child(div().grid().grid_cols(2).gap(px(10.)).children(switches.collect::<Vec<_>>()));
         Some(all.into_any_element())
     }

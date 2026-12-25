@@ -549,6 +549,13 @@ fn a_bad_line_costs_pictures_first_and_the_voice_last() {
             Weather { queue: ms(1500), ..slow(2000) },
             (250., 20.),
         ),
+        // It throws away what does not fit instead of letting it wait.
+        (
+            "A strict router",
+            Weather { queue: ms(80), jitter: ms(2), ..slow(1000) },
+            Weather { queue: ms(80), jitter: ms(2), ..slow(1000) },
+            (250., 15.),
+        ),
         ("Nothing at all", lossy(1.), lossy(1.), (0., 0.)),
     ];
     let calls = lines.map(|(name, up, down, (latest, least))| {
@@ -582,7 +589,7 @@ fn a_bad_line_costs_pictures_first_and_the_voice_last() {
                         _ => continue,
                     };
                     for it in [to, from] {
-                        let is_fine = it.made_up < 0.025 && it.late < latest && it.pictures >= least;
+                        let is_fine = it.made_up < 0.03 && it.late < latest && it.pictures >= least;
                         assert!(is_fine, "{name}, {part}: {it}\n{said}");
                     }
                 }

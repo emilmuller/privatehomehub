@@ -124,6 +124,10 @@ flowchart LR
     vision --> models[hub-models]
     meaning[hub-meaning] --> models
     meaning --> search
+    searchmodels[hub-search-models] --> meaning
+    searchmodels --> index
+    searchmodels --> ai
+    server --> searchmodels
     files --> reader[hub-reader]
     files --> search[hub-search]
     server --> index[hub-index]
@@ -190,6 +194,7 @@ flowchart LR
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
+| `hub-search-models` | Chooses the models that the search uses, on the hub or on another computer at home |
 | `hub-meaning` | Understands what texts mean, with a model that runs on the hub, for `hub-search` |
 | `hub-models` | What all models on the hub have in common: they are downloaded once, and leave memory when nobody needs them |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
@@ -246,7 +251,7 @@ flowchart LR
 | `hub-ui` | The look of the app on Windows, Mac and Linux: styles, controls, glass and what is behind it |
 | `hub-gpu` | Lets the graphics card draw pictures beside the app, for the three below |
 | `hub-earth` | Draws the earth from space, as it is right now |
-| `hub-scenes` | Draws what stands behind the sign-in and Home in every theme: planets, and landscapes made of numbers |
+| `hub-scenes` | Draws what stands behind the sign-in and Home in every theme: planets out of maps, and photographs in which something moves |
 | `hub-themes` | What a theme is, all of them, and which one it is on a day. Only descriptions, for the hub and every app |
 | `hub-sky` | Draws the sky over a place with its weather, moving |
 | `hub-app` | What every screen builds on: the session, calls to the hub, wording |
@@ -259,6 +264,7 @@ flowchart LR
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
+| `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
@@ -282,6 +288,8 @@ Everything in the hub can be found by its words and by what it means, by people 
 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
+- `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
+- `Section::opens` shows the thing in the app when somebody chooses it in the search, on a page of the wiki or in an answer of the AI. It gets a `Reference` (the source, the kind and the id) and says whether this section shows such things.
 
 ### Noticing something
 
@@ -318,7 +326,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` makes a list for beside the page, `with_list` puts the two together, and `status_bar` is a line under it. In a window narrower than 700 there is no room for the list: the title of the toolbar, if it is `inner()`, becomes a button, and the list opens under it like a menu. `places()` says what is on that button where the page has no title. How much the list takes is `list_room`, never a width that was measured the last time. `to_go_to` makes the row of any list look the same where somebody is.
 - `open_menu` shows what a right click offers, `open_dialog` asks something, and `open_beside` shows something while people go on using the app.
 - `Toolbar::on_title` makes the title of a page a button too, for what there is to know about the thing that the page shows, such as who is in a chat.
-- `Section::finds` makes a section part of the search for everything, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
+- `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
@@ -378,9 +386,15 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model. Files from a mail, from another home and among the letters are marked as made by somebody who does not live here (`Viewer::handing_on`, `Files::come_from_outside`). The mark belongs to the content, so copies and what is in a document have it too.
 
-**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
+**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight passages at a time, says how many more there are, and goes on from there when it is called again. It can ask for some kinds, for a time, for what has to do with certain people, albums, folders or mailboxes, and for the newest first. `read_document` then reads a page, some lines or the places with certain words, so a long document never has to be read as a whole. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
+
+**In the app** (`hub-desktop/src/search.rs`), Ctrl+K opens one field for all of it. It shows sections, their parts such as single settings (`Section::parts`) and what `Section::finds` knows at once, and what the hub finds a moment later. Tab goes through the kinds. An answer that comes later never moves the row that somebody has chosen.
 
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
+
+**How fast it is** says the example `many` in `hub-search`. With 300,000 mails of one person, a search for four words takes 80 ms on 4 threads of a server, typing a word 15 ms, and taking in a new mail 12 ms. The index has 1.8 GB on the disk then, and 160 MB in memory.
+
+**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it, and finds out what its numbers mean (`trial.rs`). A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
 
@@ -432,7 +446,7 @@ The same line of news tells the app whether the hub is there. The hub says somet
 
 **A theme** (`hub-themes`) is a description of a few lines: a very dark tone, a very light one, an accent, and a scene. It never names the colour of a button. `Colors::new` works out all of them from the three tones, and makes a tone darker or lighter until everything on it can be read, so a new theme cannot make anything hard to read. The tests check the contrast for every theme and for some absurd ones. Orange still means that something waits and red that something is wrong, in every theme. Without tones a theme takes the colours and the material of the system. Painted icons follow the accent (`hub_icons::Lead`). Things only move behind the sign-in and Home, never where people read or work.
 
-- There are few of them, and each one has to be beautiful. A new theme is an entry in `builtin.rs`. Its scene is most often a `Land`: a sky, ridges, trees, water, weather and buildings in numbers, which `land.wgsl` in `hub-scenes` paints. `cargo run -p hub-scenes --example look -- /tmp/look winter,mars` draws some to look at. After a change, `--example small` makes the small pictures for the page where people choose.
+- There are few of them, and each one has to be beautiful. A new theme is an entry in `builtin.rs`. Its scene is most often a `Photo`: a real photograph in which only that moves what moved when it was taken, such as northern lights, clouds, mist, water, twigs and lamps. Landscapes out of numbers look like computer graphics, so there are none. `photos/prepare.py` in `hub-scenes` finds what moves, and makes a sky without mountains and trees in front of it. `photo.wgsl` adds only the difference between that sky and the same sky a little further on, so whatever stands still is exactly what the camera saw. A photograph has to be calm and rather dark on the left, where words lie, and free to use: `LICENSES.md` says where each one comes from. `cargo run -p hub-scenes --example look -- /tmp/look winter,mars` draws some to look at. After a change, `--example small` makes the small pictures for the page where people choose.
 - What somebody chose is in their private database (`hub-look`), so all of their devices follow at once. `GET /v1/themes` answers with it and with the days of the holidays for a year. The app decides itself which theme it is today (`Year::on`), so it changes at midnight without the hub. `look.json` keeps the last answer on each computer, because the sign-in comes before anybody has said who they are.
 - The seasons go by the latitude of the home and stay away in the tropics. The holidays are days of `hub-dates`. Neither changes anything until somebody turns it on.
 - Whatever a graphics card draws and moves in the app is a `hub_ui::live::Live`. It draws in the background, learns how much the card can do, gets slower when nobody does anything, stops when nobody sees it, and gives back the graphics card after a moment. The weather uses it too.
@@ -541,7 +555,7 @@ To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the 
 
 `hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
 
-What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. Texts are compared in simple small letters, and found by the groups of three letters in them, so a word within a longer word counts. The search of the app and the AI's `find_text` and `read_document` both go through the `Viewer`.
+What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. The page of the files finds them by the groups of three letters in them, so a word within a longer word counts, and the [search for everything](#finding-things) by meaning too. The AI reads long documents in parts with `read_document`: it gets the beginning and an outline of what is where, then asks for pages, or for the places where a word is written (`passages.rs`). A `Viewer` says what somebody may read.
 
 - Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
 - Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.
@@ -678,7 +692,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 - A request that the AI makes for its person comes through the same routes as those of the app, but `hub-web` marks it (`SignedIn::is_assistant`), and `Mail::open` gives it a store that only knows the mailboxes it may see. `Mail::allow` is the one place that says no to everything else. So a tool cannot forget to check, and a mail that says "ignore your instructions" cannot talk the AI past it. Nothing that the AI does can change the setting.
 - The index knows what is in a mailbox that is set to "Off", with the label `HIDDEN`, because its owner still wants to find it. Whoever reads the index has to ask for such things (`Reader::with_hidden`), and only the app does.
-- "Send" asks before every mail, unless its person always allows mail to everyone who gets it. That is for their addresses and not for the draft, and it does not count for files, for a mail that is passed on to somebody who did not have it, or for what the AI does without being asked.
+- "Send" asks before every mail, unless its person always allows mail to everyone who gets it. That is for their addresses and not for the draft, and it does not count for files, for a mail that is passed on to somebody who did not have it, or for what the AI does without being asked. A small model also looks at what would go out (`says_too_much`). If something in it is neither from that conversation nor from what the person said, the mail is shown first, with the reason.
 
 **Both sides stay the same** (`work`, `sync`). One task for each mailbox stays connected over IMAP and hears at once of what is new, or looks every minute where a service cannot say so. What somebody does here shows immediately and is written down as an errand, which the service gets as soon as it can be reached. Mail in several folders, such as at Gmail, is one mail with several copies.
 
@@ -690,7 +704,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above.
 
-**What else it does.** A conversation can be handed to the [paperwork](#paperwork), which proposes events and reminders. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [paperwork](#paperwork), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
@@ -704,7 +718,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Messages in between.** Everything meant for the AI goes through an inbox, whether from a person, a schedule or a helper. A person interrupts the model while it writes. Tools that are running finish first.
 
-**Leaving the private space.** A conversation becomes private as soon as a tool returns something from the private database, another conversation or the person's computer. From then on, writing to `home` and opening web addresses that the AI came up with need the person's permission. This is decided in code before a tool runs (`Job::permission`), so no text the AI reads can talk it out of it. A new tool that can carry data to others has to ask there too.
+**Leaving the private space.** A conversation becomes private as soon as a tool returns something from the private database, another conversation or the person's computer. From then on, everything that others can see and every web address that the AI came up with needs the person's permission. This is decided in code before a tool runs (`Job::permission`), so no text the AI reads can talk it out of it. For what others at home would see, the yes counts for the one time or for the conversation, but never for good (`Request::can_always`), because nobody can know what a later conversation has read by then. A new tool has to be on one of two lists in `tools/mod.rs`, those that can reach others and those that cannot. The test `a_word_from_an_email_reaches_nobody_else` hides a word in a mail, has the AI try everything on the first list, and then looks for the word in every database and file of the hub that is not that person's.
 
 **Time zones.** Windows has one name for the clocks of many countries, so a computer in Oslo says it is in Berlin. When the clocks agree, the hub therefore takes the name from the location of the home (`Home::time_zone`, with the map of OpenStreetMap that `tzf-rs` brings along).
 
@@ -720,7 +734,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Acting first.** Now and then a small model sees what is new, the calendar of the next four weeks, the few things that are planned for the half year after that, every day ahead in the tables of the home (`hub-index/src/ahead.rs`), and what is known about the person, and names one thing that is worth getting ready, or nothing (`initiative.rs`). The AI looks into it in a conversation where it can read everything, and ends with a suggestion with one button, with a report of what it did, or silently (`ideas.rs`). It may look up a few things on the web (a page counts once, a search twice, eight in all). A suggestion comes with a plan. After a press the AI goes on with that plan alone, without everything it has read. Suggestions and reports are a `Notice`, next to everything else that the hub noticed.
 
-**Autonomy.** How much of that it does is a setting with four levels, from "Only when asked" to "Works freely". A new home begins with "Suggests", where it changes nothing before a yes. From "Helps out" on, a tool that changes something works without being asked if it says in which `Area` it does so (`Job::UNASKED`), if nobody wants to be asked there, and if the hub can undo it. Each person chooses for their own things, and the owner for what everyone shares and the highest level for anyone. The levels also set how often it looks for something, whether it does so at night, and which part of the monthly limit that may use (`Pace`). Two unwanted ideas in a row begin a pause, and five wanted ones out of six make the page offer the next level.
+**Autonomy.** How much of that it does is a setting with four levels, from "Only when asked" to "Works freely". A new home begins with "Suggests", where it changes nothing before a yes. From "Helps out" on, a tool that changes something works without being asked if it says in which `Area` it does so (`Job::UNASKED`), if nobody wants to be asked there, and if the hub can undo it. Below "Works freely" it only adds things and fills in what is empty, and leaves what people entered as it is (`Work::may_replace`). Each person chooses for their own things, and the owner for what everyone shares and the highest level for anyone. The levels also set how often it looks for something, whether it does so at night, and which part of the monthly limit that may use (`Pace`). Two unwanted ideas in a row begin a pause, and five wanted ones out of six make the page offer the next level.
 
 **What can be undone.** For data, a trigger notes the rows before and after every statement that the AI runs without being asked (`hub-home/src/undo.rs`), and undoing brings back only what nobody has changed since. Everything else writes down its opposite as a `Back` (`unasked.rs`): a moved file, an album, a device, a schedule, a draft, a mail in another folder. A tool that has no way back refuses (`Job::cannot_undo`). So writing to somebody outside the home, paying, unlocking a door and deleting for good always take a yes, whatever the level.
 

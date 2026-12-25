@@ -37,7 +37,8 @@ pub struct ReportInput {
     /// What is done or what there is to know, in a few words for the front page of their app, such as "Added the bills to
     /// Saturday's list"
     pub title: String,
-    /// Why, and what they could not guess: the facts, one or two short sentences, 300 characters at most.
+    /// How you knew, such as "The school's letter names three dates", and what they could not guess. One or two short
+    /// sentences, 300 characters at most.
     #[serde(deserialize_with = "brief")]
     pub text: String,
     /// Only when you work for the whole household: the names of those at home whom it is for. Everyone if you leave it out.
@@ -70,7 +71,7 @@ impl Job for Suggest {
         for it and see it between other things, so every word has to be worth it, in the language they speak with you. \
         Promise only what you can do yourself with your tools, once they say yes: write into calendars, lists and other data \
         of the hub, write messages, remind them. A press has to bring them something, not more looking up. If they have to do the \
-        rest, say what is ready for them.";
+        rest, say what is ready for them. When the press changes something that others can see too, the text says so.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
@@ -101,7 +102,8 @@ impl Job for Report {
     const NAME: &'static str = "report";
     const ABOUT: &'static str = "Says what you did here without being asked, or the one thing you found out that they have to \
         know, and ends this work. They see it between other things, with a list of your changes and a button that undoes \
-        all of them, so do not list or explain them. Say it in the language they speak with you.";
+        all of them, so do not list them. Say exactly what there is now and not more: a line in the notes of a dinner does \
+        not change the dinner. Say it in the language they speak with you.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {

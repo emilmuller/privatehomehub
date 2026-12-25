@@ -12,6 +12,7 @@ mod alone;
 mod chats;
 mod coding;
 mod judgment;
+mod keeper;
 mod library;
 mod opinion;
 mod papers;
@@ -41,9 +42,6 @@ use crate::{
     world::{Check, World},
 };
 
-/// Nobody waits longer than this for an everyday task.
-const LONGEST_TASK: Duration = Duration::from_secs(600);
-
 #[derive(Parser)]
 #[command(about = "Measures how well the hub's AI does its work")]
 struct Args {
@@ -64,6 +62,10 @@ struct Args {
     /// How many tasks run at the same time.
     #[arg(long, default_value_t = 4)]
     at_once: usize,
+
+    /// A task ends after this many minutes. Nobody waits that long for an everyday one, but a model at home is slower.
+    #[arg(long, default_value_t = 10)]
+    minutes: u64,
 
     /// Ends once this many dollars are spent, by an estimate from the tokens used. Tasks that are running end then as
     /// well, after the answer that the model is writing.
@@ -105,8 +107,9 @@ async fn start() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(log).with_writer(std::io::stderr).init();
     let args = Args::parse();
     let models = Arc::new(args.model.read(args.out.join("models"))?);
-    // All hubs use the same one, so it has to be there before they start.
+    // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;
+    hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
@@ -117,6 +120,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
+        .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
             names => names.iter().any(|name| task.name.contains(name.as_str())),
@@ -126,6 +130,7 @@ async fn start() -> anyhow::Result<()> {
     let folder = args.out.join(jiff::ZonedDateTime::now().strftime("%Y-%m-%d_%H-%M-%S").to_string());
     std::fs::create_dir_all(&folder).with_context(|| format!("cannot write to {}", folder.display()))?;
 
+    let longest = Duration::from_secs(args.minutes * 60);
     let purse = Purse { limit: (args.budget * 1e6) as u64, spent: AtomicU64::new(0) };
     let runs = chosen.iter().enumerate().map(|(number, &task)| {
         let (models, folder, purse, programs) = (models.clone(), &folder, &purse, &args.postgres_programs);
@@ -133,7 +138,7 @@ async fn start() -> anyhow::Result<()> {
             if purse.is_empty() {
                 return None;
             }
-            let (outcome, conversations) = run(task, &models, programs, purse).await;
+            let (outcome, conversations) = run(task, &models, programs, purse, longest).await;
             show(&outcome);
             let file = folder.join(format!("{number:03}-{}.md", task.name));
             if let Err(error) = std::fs::write(&file, conversations) {
@@ -187,6 +192,7 @@ async fn run(
     models: &model::Models,
     programs: &std::path::Path,
     purse: &Purse,
+    longest: Duration,
 ) -> (Outcome, String) {
     let start = Instant::now();
     let mut outcome = Outcome {
@@ -212,7 +218,7 @@ async fn run(
     let (owner, known) = (world.emil.clone(), Cell::new(0.0));
     let work = std::panic::AssertUnwindSafe((task.run)(&mut world)).catch_unwind();
     outcome.problem = tokio::select! {
-        result = tokio::time::timeout(LONGEST_TASK, work) => match result {
+        result = tokio::time::timeout(longest, work) => match result {
             Ok(Ok(Ok(()))) => None,
             Ok(Ok(Err(error))) => Some(format!("{error:#}")),
             Ok(Err(_)) => Some("the task itself panicked".into()),

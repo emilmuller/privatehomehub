@@ -29,7 +29,7 @@ pub fn short_time(at: jiff::Timestamp, now: &ZonedDateTime) -> String {
     } else if day == today.saturating_sub(1.day()) {
         "Yesterday".into()
     } else if day > today.saturating_sub(7.days()) {
-        day.strftime("%A").to_string()
+        day.strftime("%a").to_string()
     } else if day.year() == today.year() {
         day.strftime("%-d %b").to_string()
     } else {

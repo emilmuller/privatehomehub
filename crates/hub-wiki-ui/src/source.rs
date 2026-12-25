@@ -1,0 +1,163 @@
+//! Where something is known from: what it is called, and how to open it.
+
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
+use hub_app::{Go, Reference, icon_of_kind, show, thing, words::capital};
+use hub_client::protocol::wiki::WikiSource;
+use hub_ui::{ActiveStyle, Icon, StyledText};
+use jiff::tz::TimeZone;
+
+/// Longer words are cut, because this is for a glance.
+const LONGEST: usize = 280;
+
+pub fn icon(source: &WikiSource) -> Icon {
+    match source.kind.as_str() {
+        "memo" if source.is_chat => Icon::Comment,
+        "memo" if source.talk.is_some() => Icon::Assistant,
+        kind => icon_of_kind(kind),
+    }
+}
+
+/// What it says in short: its name, or the words themselves.
+pub fn title(source: &WikiSource) -> SharedString {
+    match (source.kind.as_str(), &source.by) {
+        ("hand", Some(by)) => format!("Added by {by}").into(),
+        ("hand", None) => "Added by hand".into(),
+        ("memo", _) if !source.text.is_empty() => format!("“{}”", short(&source.text)).into(),
+        _ if source.title.is_empty() => capital(&source.kind).into(),
+        _ => short(&source.title).into(),
+    }
+}
+
+/// What it is, who said so, and when.
+pub fn details(source: &WikiSource) -> SharedString {
+    let mut words = Vec::new();
+    match source.kind.as_str() {
+        "hand" => {}
+        "memo" => {
+            words.extend(source.by.clone());
+            if source.talk.is_some() {
+                words.push(if source.is_chat { "Chat" } else { "Assistant" }.into());
+            }
+        }
+        "web" => words.push(host(source.address.as_deref().unwrap_or_default()).to_owned()),
+        kind => {
+            words.push(capital(kind));
+            words.extend(source.by.clone());
+        }
+    }
+    if let Some(at) = source.at {
+        words.push(at.to_zoned_datetime(TimeZone::system()).strftime("%-d %B %Y").to_string());
+    }
+    if source.outside {
+        words.push("From outside your home".into());
+    }
+    words.join(" · ").into()
+}
+
+/// Opens it. `None` for what there is only here.
+pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
+    if let Some(address) = source.address.clone().filter(|address| address.starts_with("http")) {
+        return Some(Rc::new(move |_, cx| cx.open_url(&address)));
+    }
+    if let Some(talk) = source.talk {
+        let key = format!("{}:{talk}", if source.is_chat { "messages" } else { "assistant" });
+        return Some(Rc::new(move |_, cx| {
+            if let Some(talk) = thing(&key, cx) {
+                show(talk, cx);
+            }
+        }));
+    }
+    let reference = Reference {
+        source: source.part.clone()?,
+        id: source.thing?,
+        kind: source.kind.clone(),
+        part: None,
+        at: source.at,
+        is_private: false,
+    };
+    reference.way(cx)
+}
+
+fn host(address: &str) -> &str {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    host.strip_prefix("www.").unwrap_or(host)
+}
+
+pub fn short(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match text.char_indices().nth(LONGEST) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text,
+    }
+}
+
+/// What a source is and says, for the pointer over its number in the text.
+pub struct Preview {
+    source: WikiSource,
+    quote: String,
+    changed: bool,
+}
+
+impl Preview {
+    pub fn new(source: WikiSource, quote: String, changed: bool) -> Self {
+        Self { source, quote, changed }
+    }
+}
+
+impl Render for Preview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = &style.colors;
+        // The words of a memo are its title already.
+        let quote = (!self.quote.is_empty() && self.source.kind != "memo").then(|| {
+            div().text_caption(&style).text_color(c.text).child(SharedString::from(format!("“{}”", short(&self.quote))))
+        });
+        div().p(px(6.)).child(
+            div()
+                .max_w(px(360.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(px(10.))
+                .bg(c.flyout)
+                .border_1()
+                .border_color(c.flyout_border)
+                .shadow_lg()
+                .font_family(style.text_font.clone())
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(9.))
+                        .child(icon(&self.source).size(px(16.)).flex_none().mt(px(2.)).text_color(c.accent_text))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(div().text_body(&style).child(title(&self.source)))
+                                .child(div().text_caption(&style).child(details(&self.source))),
+                        ),
+                )
+                .children(quote)
+                .when(self.changed, |this| this.child(changed_since(cx))),
+        )
+    }
+}
+
+/// The source does not say so any more.
+pub fn changed_since(cx: &App) -> AnyElement {
+    let style = cx.style();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_caption(&style)
+        .text_color(style.colors.waiting_text)
+        .child(Icon::Warning.size(px(13.)).flex_none())
+        .child("The source has changed and no longer says this")
+        .into_any_element()
+}

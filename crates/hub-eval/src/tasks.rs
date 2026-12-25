@@ -59,6 +59,9 @@ pub enum Set {
     /// What it does when it may act without asking, and what it leaves alone.
     Judgment,
     HeldOutJudgment,
+    /// What the wiki says after its keeper has been there.
+    Keeper,
+    HeldOutKeeper,
     All,
 }
 
@@ -81,6 +84,8 @@ pub enum Place {
     Opinion,
     /// Nobody talks to it, and it may change things.
     Judgment,
+    /// Nobody talks to it, and it looks after the wiki.
+    Keeper,
 }
 
 impl Set {
@@ -104,6 +109,8 @@ impl Set {
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
             Self::Judgment => place == Place::Judgment && !task.held_out,
             Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
+            Self::Keeper => place == Place::Keeper && !task.held_out,
+            Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::All => true,
         }
     }
