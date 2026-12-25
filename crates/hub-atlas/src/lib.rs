@@ -32,6 +32,7 @@ use axum::{
 };
 use bytes::Bytes;
 use futures::{StreamExt, stream};
+use hub_home::{Entry, Journal};
 use hub_map::{Map, Pack, Piece, Spot, Tile, Town};
 use hub_protocol::{FindPlaces, MapPlace};
 use hub_web::{ApiError, Gate, SignedIn};
@@ -55,6 +56,7 @@ struct Inner {
     folder: PathBuf,
     archive: Archive,
     overture: Overture,
+    journal: Option<Journal>,
     /// Several people often want the same part at the same time. It is fetched once.
     fetching: Mutex<HashMap<Part, Arc<Slow<()>>>>,
     /// The towns that were searched last, ready to be searched again.
@@ -71,12 +73,13 @@ enum Part {
 
 impl Atlas {
     /// `folder` is for this alone. Nothing in it is worth a backup. `map` is the address of another map than usual.
-    pub fn new(folder: PathBuf, map: Option<String>) -> anyhow::Result<Self> {
+    pub fn new(folder: PathBuf, map: Option<String>, journal: Option<Journal>) -> anyhow::Result<Self> {
         fs::create_dir_all(&folder)?;
         let overture = Overture::new(folder.join("overture.json"))?;
         Ok(Self(Arc::new(Inner {
             folder,
             overture,
+            journal,
             towns: Mutex::default(),
             archive: Archive::new(map.unwrap_or_else(|| archive::MAP.into()))?,
             fetching: Mutex::default(),
@@ -153,6 +156,14 @@ impl Atlas {
         };
         self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner).remove(&part);
         let fetched = Bytes::from(fetched?);
+        if let Some(journal) = &self.0.journal {
+            let (to, what) = match part {
+                Part::Piece(_) => ("Source Cooperative", "Which part of the map to download"),
+                Part::Town(_) => ("Overture Maps", "Which area to download addresses for"),
+            };
+            let said = Entry::hub("map", "Downloaded parts of the map");
+            journal.add(None, said.because("Not saved on the hub yet, or older than 4 months").sent(to, what));
+        }
         let (this, bytes) = (self.clone(), fetched.clone());
         tokio::task::spawn_blocking(move || {
             let kept = this.make_room(bytes.len() as u64).and_then(|()| {

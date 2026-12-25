@@ -101,7 +101,7 @@ impl Job for SearchWeb {
                 max_output: Some(8000),
                 ..hub_ai::Request::default()
             };
-            let (who, reply) = hub.reply_in_turn(&line, &occasion, &request).await?;
+            let (who, reply, _) = hub.reply_in_turn(&line, &occasion, &request).await?;
             text.push_str(&reply.linked_text());
             found.extend(pages(&reply).map(|(address, title)| format!("- {address} {title}")));
             if reply.stop != Stop::Pause {

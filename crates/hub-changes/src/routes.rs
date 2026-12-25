@@ -30,6 +30,7 @@ pub fn router(gate: Gate, history: History) -> Router {
         .route("/changes/{id}/redo", post(redo))
         .route("/activity", get(activity))
         .route("/activity/{id}/requests", get(requests))
+        .route("/activity/requests/{id}", get(request))
         .with_state(RouterState { gate, history })
 }
 
@@ -83,6 +84,10 @@ async fn activity(State(history): State<History>, me: SignedIn, Query(asked): Qu
 
 async fn requests(State(history): State<History>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Vec<ModelRequest>> {
     Ok(Json(history.requests(Viewer::from(&me.device), id).await?))
+}
+
+async fn request(State(history): State<History>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<ModelRequest> {
+    Ok(Json(history.request(Viewer::from(&me.device), id).await?))
 }
 
 async fn undo(State(history): State<History>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Reverted> {

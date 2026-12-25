@@ -369,7 +369,7 @@ fn told(trouble: Trouble) -> CalendarError {
     CalendarError::Invalid(trouble.to_string())
 }
 
-fn host_of(address: &str) -> String {
+pub(crate) fn host_of(address: &str) -> String {
     let host = address.split("://").nth(1).and_then(|rest| rest.split(['/', ':']).next()).unwrap_or(address);
     host.trim_start_matches("caldav.").trim_start_matches("dav.").to_owned()
 }

@@ -41,9 +41,9 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind,
-            MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft,
-            ThreadLine, Told, Wish,
+            Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
+            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview,
+            OverviewLine, Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -4959,7 +4959,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
             let asks = last.contains("Which time");
             let entry = json!({
                 "number": 1, "kind": "for_you", "gist": "", "to_answer": asks, "to_remember": asks, "to_do": true,
-                "scam": last.contains("gift cards"), "rules": [],
+                "scam": last.contains("gift cards"), "why": "Offers you two times", "rules": [],
             });
             call("sort_mail", json!({ "mails": [entry] }))
         }
@@ -5027,6 +5027,20 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     };
     assert!(found.to_do.is_empty() && is_read("17:40 or 18:20") && !is_read("gift cards"));
 
+    // Emil can see who did all that, why, and exactly what the model got to read. Anna can see none of it.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let [read, sorted] = &history[..] else { panic!("{history:?}") };
+    assert!(read.by == Author::Sorter && sorted.by == Author::Sorter, "{history:?}");
+    assert_eq!(sorted.did, [MailDid::Sorted(Kind::ForYou), MailDid::NeedsReply(true)]);
+    assert_eq!(read.did, [MailDid::ToDo("Pick a time for the parents' evening".into()), MailDid::Suggested(2)]);
+    assert_eq!(sorted.why.as_deref(), Some("Offers you two times"));
+    assert_eq!(read.why.as_deref(), Some("Someone is waiting for a reply"));
+    assert_eq!(thread.read_by.as_ref(), Some(read));
+    let request = emil.model_request(sorted.request.unwrap()).await.unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("17:40 or 18:20")), "{request:?}");
+    assert_eq!(Some(&request.made.by), sorted.model.as_ref());
+    assert!(anna.model_request(sorted.request.unwrap()).await.is_err() && anna.mail_history(line.id).await.is_err());
+
     // The event comes with the reply, and nothing is in the calendar before it is out.
     let begins = Some(Begins::Answer(thread.mails[0].id));
     let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
@@ -5049,6 +5063,16 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     let kept = evenings(&emil).await;
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
+
+    // Emil sent it, and the AI has only written it: first at the press of a button, and then the assistant.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let wrote = history.into_iter().filter(|deed| deed.did == [MailDid::Drafted]);
+    let wrote: Vec<_> = wrote.map(|deed| (deed.by, deed.why)).collect();
+    assert_eq!(wrote, [(Author::Assistant, None), (Author::Sorter, Some("You asked for it".into()))]);
+
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": line.id, "history": true })).await;
+    let why = "Sorted into Personal, Marked as needs reply by the AI that sorts new mail. Reason: Offers you two times";
+    assert!(said.contains(why), "{said}");
 
     // Other things to do are done when somebody says so.
     service.deliver("emil@post.example", &letter("Plumber <hi@pipes.example>", "Bill", "300 kr, please."));

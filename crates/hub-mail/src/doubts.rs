@@ -5,14 +5,15 @@
 
 use std::{collections::BTreeSet, sync::LazyLock};
 
-use hub_protocol::mail::{Doubt, Party};
+use hub_protocol::mail::{Author, Did, Doubt, Party};
 use hub_sites::{are_alike, site_of_mail};
 use regex_lite::Regex;
-use sqlx::{FromRow, types::Json};
+use sqlx::{FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::{
     Result,
+    history::{By, note},
     store::{Store, refresh},
 };
 
@@ -172,11 +173,14 @@ impl Store {
             if found == mail.doubts.0 {
                 continue;
             }
+            let words: Vec<String> = found.iter().map(Doubt::in_words).collect();
+            let deed = By::new(Author::Hub).because(words.join(" ")).did(vec![Did::Suspected(!found.is_empty())]);
             sqlx::query("update mails set doubts = $2 where id = $1")
                 .bind(mail.id)
                 .bind(Json(found))
                 .execute(&mut *tx)
                 .await?;
+            note(&mut tx, &[mail.thread], &deed).await?;
             threads.push(mail.thread);
         }
         refresh(&mut tx, &threads).await?;
@@ -199,23 +203,20 @@ impl Store {
         .fetch_one(&self.pool)
         .await?)
     }
+}
 
-    /// The AI thinks that the newest mail of others in a conversation is a scam.
-    pub async fn is_scam(&self, thread: Uuid) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            "update mails set doubts = $2 || doubts
-             where id = (select id from mails where thread = $1 and not is_mine order by at desc limit 1)
-                 and not doubts @> $2",
-        )
-        .bind(thread)
-        .bind(Json([Doubt::Scam]))
-        .execute(&mut *tx)
-        .await?;
-        refresh(&mut tx, &[thread]).await?;
-        tx.commit().await?;
-        Ok(())
-    }
+/// The AI thinks that the newest mail of others in a conversation is a scam.
+pub async fn is_scam(tx: &mut PgConnection, thread: Uuid) -> Result<()> {
+    sqlx::query(
+        "update mails set doubts = $2 || doubts
+         where id = (select id from mails where thread = $1 and not is_mine order by at desc limit 1)
+             and not doubts @> $2",
+    )
+    .bind(thread)
+    .bind(Json([Doubt::Scam]))
+    .execute(&mut *tx)
+    .await?;
+    refresh(tx, &[thread]).await
 }
 
 #[cfg(test)]

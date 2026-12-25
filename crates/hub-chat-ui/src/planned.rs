@@ -213,13 +213,12 @@ impl Render for Planned {
             .child(self.answer("discard", "Discard", Answer::Deny { text: String::new() }, cx))
             .child(div().flex_1())
             .when(!details.trim().is_empty(), |this| {
-                let icon = if self.is_open { Icon::ChevronUp } else { Icon::ChevronDown };
                 let toggle = cx.listener(|this, _, _, cx| {
                     this.is_open = !this.is_open;
                     cx.emit(PlannedEvent::Resizes);
                     cx.notify();
                 });
-                this.child(Button::new("details", "Details").icon(icon).kind(Kind::Subtle).on_click(toggle))
+                this.child(Button::new("details", "Details").unfolds(self.is_open).kind(Kind::Subtle).on_click(toggle))
             });
         let id = self.call.id.as_u128() as u64;
         let exactly = self.is_open.then(|| {

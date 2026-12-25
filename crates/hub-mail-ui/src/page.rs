@@ -19,8 +19,8 @@ use hub_client::{
         accounts::Service,
         contacts::{CONTACTS, KNOWN},
         mail::{
-            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox,
-            MailboxState, NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
+            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox, MailboxState,
+            NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
         },
     },
 };
@@ -34,7 +34,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
 use crate::{
-    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL,
+    ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL, activity,
     assistant::Assistant,
     composer::{Composer, Done},
     connect::Connect,
@@ -356,6 +356,7 @@ impl MailPage {
         let (thread, idea) = match go {
             Go::Change(thread, change) => return self.change(vec![*thread], *change, window, cx),
             Go::Newsletters => return self.go_to(inbox(Kind::News), None, window, cx),
+            Go::Activity => return self.show_activity(None, window, cx),
             Go::Open(thread) => (*thread, None),
             Go::Take(thread, idea) => (*thread, Some(idea.clone())),
         };
@@ -366,6 +367,21 @@ impl MailPage {
         if let (Some(idea), Some(open)) = (idea, &self.open) {
             open.update(cx, |open, cx| open.take(idea, window, cx));
         }
+    }
+
+    /// What happened to a conversation, or to all mail, in a window of its own.
+    fn show_activity(&mut self, thread: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, page) = (cx.weak_entity(), window.window_handle());
+        let go = move |go: activity::Go, cx: &mut App| {
+            let _ = page.update(cx, |_, window, cx| {
+                window.activate_window();
+                this.update(cx, |this, cx| match go {
+                    activity::Go::Open(thread) => this.follow(&Go::Open(thread), window, cx),
+                    activity::Go::Rules => this.go_to(Here::Settings(Topic::Rules), this.mailbox, window, cx),
+                })
+            });
+        };
+        activity::open(thread, go, window, cx);
     }
 
     // One conversation
@@ -407,7 +423,7 @@ impl MailPage {
             Wants::SendNow(draft) => this.send_scheduled(*draft, None, cx),
             Wants::Dropped(draft) => this.dropped.push(*draft),
             Wants::About(act) => this.about(vec![open.read(cx).id], act, window, cx),
-            Wants::Rules => this.go_to(Here::Settings(Topic::Rules), this.mailbox, window, cx),
+            Wants::Activity => this.show_activity(Some(open.read(cx).id), window, cx),
         }));
         self.open = Some(open);
         cx.notify();

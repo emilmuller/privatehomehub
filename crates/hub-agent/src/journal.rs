@@ -164,10 +164,18 @@ impl Shared {
         })
     }
 
-    /// Writes down what a model was asked for this, and what it answered.
-    pub(crate) async fn note_request(&self, occasion: &Occasion, request: &Request<'_>, reply: &Reply, made: Made) {
+    /// Writes down what a model was asked for this, and what it answered. People find it again under this id.
+    pub(crate) async fn note_request(
+        &self,
+        occasion: &Occasion,
+        request: &Request<'_>,
+        reply: &Reply,
+        made: Made,
+    ) -> Uuid {
+        let id = Uuid::now_v7();
         let request = ModelRequest { at: Timestamp::now(), made, input: input(request), output: output(reply) };
-        self.note(occasion.owners.clone(), occasion.entry.clone().asked(request)).await;
+        self.note(occasion.owners.clone(), occasion.entry.clone().asked(id, request)).await;
+        id
     }
 
     pub(crate) async fn note_problem(&self, occasion: &Occasion, problem: String) {

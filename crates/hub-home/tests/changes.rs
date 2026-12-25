@@ -34,7 +34,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database);
+    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
     let open =
         async |pool: &PgPool| Home::open(pool.clone(), &restore_points, &Live::default(), To::Everyone).await.unwrap();
     let pool = database.pool(&admin);

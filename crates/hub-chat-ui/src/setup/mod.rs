@@ -25,8 +25,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, motion::Rise, page, place,
-    progress_ring, row, smooth,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, fold_arrow, motion::Rise, page,
+    place, progress_ring, row, smooth, wide,
 };
 
 use adding::Adding;
@@ -122,7 +122,6 @@ impl Setup {
     fn advanced(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let is_open = self.is_advanced;
-        let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
         let trouble = self.search.as_ref().and_then(|search| search.read(cx).trouble()).filter(|_| !is_open);
         let (icon, color) = match &trouble {
             Some(_) => (Icon::Warning, style.colors.waiting_text),
@@ -132,7 +131,7 @@ impl Setup {
             icon.size(px(20.)).text_color(color),
             "Advanced",
             trouble.unwrap_or_else(|| "Search models".into()),
-            vec![chevron.size(px(16.)).text_color(style.colors.text_tertiary).into_any_element()],
+            vec![fold_arrow(is_open, px(16.), cx)],
             true,
             cx,
         );
@@ -276,49 +275,64 @@ impl Setup {
     fn sources(&self, turn: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = &style.colors;
-        div().flex().flex_wrap().w_full().gap(px(16.)).children(Source::ALL.into_iter().enumerate().map(
-            |(index, source)| {
-                let found = match (source, self.at_home.as_slice()) {
-                    (Source::Home, [first, ..]) => Some(format!("{} is running on your hub's computer", first.name)),
-                    _ => None,
-                };
-                let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(200.))
-                    .child(
-                        Tile::new(source.name(), format!("Use {}", source.name()), open)
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(40.))
-                                    .mb(px(16.))
-                                    .rounded(px(13.))
-                                    .bg(c.selected)
-                                    .border_1()
-                                    .border_color(c.selected_border)
-                                    .child(source.icon().size(px(20.)).text_color(c.accent_text)),
-                            )
-                            .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
-                            .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
-                            .children(found.map(|found| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.))
-                                    .pt(px(12.))
-                                    .text_caption(&style)
-                                    .text_color(c.text_secondary)
-                                    .child(Icon::Success.size(px(14.)))
-                                    .child(found)
-                            })),
-                    )
-                    .rise(("source", index), turn + index)
-            },
-        ))
+        const GAP: f32 = 16.;
+        const WIDTH: f32 = 200.;
+        // As wide as it likes if there is room, and otherwise under the others.
+        let part = |width: f32| div().flex().flex_grow_1().flex_shrink_1().flex_basis(wide(width)).min_w_0();
+        let tiles = Source::ALL.into_iter().enumerate().map(|(index, source)| {
+            let found = match (source, self.at_home.as_slice()) {
+                (Source::Home, [first, ..]) => Some(format!("{} is running on your hub's computer", first.name)),
+                _ => None,
+            };
+            let open = cx.listener(move |this, _, window, cx| this.add(source, window, cx));
+            part(WIDTH)
+                .child(
+                    Tile::new(source.name(), format!("Use {}", source.name()), open)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(40.))
+                                .mb(px(16.))
+                                .rounded(px(13.))
+                                .bg(c.selected)
+                                .border_1()
+                                .border_color(c.selected_border)
+                                .child(source.icon().size(px(20.)).text_color(c.accent_text)),
+                        )
+                        .child(div().pb(px(6.)).text_subtitle(&style).child(source.name()))
+                        .child(div().text_body(&style).text_color(c.text_secondary).child(source.about()))
+                        .children(found.map(|found| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .pt(px(12.))
+                                .text_caption(&style)
+                                .text_color(c.text_secondary)
+                                .child(Icon::Success.size(px(14.)))
+                                .child(found)
+                        })),
+                )
+                .rise(("source", index), turn + index)
+        });
+        // Two and two, so that no one is left alone in a row.
+        let mut tiles = tiles.peekable();
+        let mut pairs = Vec::new();
+        while tiles.peek().is_some() {
+            let pair: Vec<_> = tiles.by_ref().take(2).collect();
+            pairs.push(part(2. * WIDTH + GAP).flex_wrap().gap(px(GAP)).children(pair));
+        }
+        let words = "A provider gets each question, together with what the assistant looks up to answer it, such as events \
+                     or emails. With local AI, everything stays at home.";
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().flex().flex_wrap().gap(px(GAP)).children(pairs))
+            .child(div().text_caption(&style).text_color(c.text_secondary).child(words))
     }
 
     fn trouble(&self) -> impl IntoElement + use<> {

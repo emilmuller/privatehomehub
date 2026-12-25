@@ -32,17 +32,16 @@ pub fn in_short(made: &[Made], took: u64) -> Option<SharedString> {
     Some(words.into())
 }
 
-/// What left the home, one line for each place where it went: `duckduckgo.com: Web search: “…”`.
+/// What left the home, one line for each thing and where it went: `duckduckgo.com: Web search: “…”`.
 pub fn sent_in_full(all: &[Sent]) -> Vec<SharedString> {
-    let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut lines: Vec<SharedString> = Vec::new();
     for Sent { to, what } in all {
-        match lines.iter_mut().find(|(known, _)| known == to) {
-            Some((_, whats)) if whats.contains(&what.as_str()) => {}
-            Some((_, whats)) => whats.push(what),
-            None => lines.push((to, vec![what])),
+        let line = format!("{to}: {what}").into();
+        if !lines.contains(&line) {
+            lines.push(line);
         }
     }
-    lines.into_iter().map(|(to, whats)| format!("{to}: {}", whats.join(", ")).into()).collect()
+    lines
 }
 
 /// What the providers of the models got, which is all that the models read, unless they run at home.
