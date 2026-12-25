@@ -5,22 +5,29 @@ use hub_protocol::mail::Place;
 use hub_search::Folded;
 use jiff::{Span, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 
+/// Something that has to be there, or must not be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    pub text: String,
+    pub not: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asked {
     /// For `to_tsquery`.
     pub words: Option<String>,
     /// Parts of a name or an address.
-    pub from: Vec<String>,
-    pub to: Vec<String>,
-    pub subject: Vec<String>,
+    pub from: Vec<Wanted>,
+    pub to: Vec<Wanted>,
+    pub subject: Vec<Wanted>,
     /// Parts of the name of a file.
-    pub files: Vec<String>,
+    pub files: Vec<Wanted>,
     pub has_files: Option<bool>,
     pub unread: Option<bool>,
     pub flagged: Option<bool>,
     pub muted: Option<bool>,
     /// Names of labels.
-    pub labels: Vec<String>,
+    pub labels: Vec<Wanted>,
     pub since: Option<Timestamp>,
     pub until: Option<Timestamp>,
     pub place: Option<Place>,
@@ -160,12 +167,18 @@ impl Asked {
         let text = part.text.to_lowercase();
         let ago = |span: Span| now.to_zoned_datetime(zone.clone()).checked_sub(span).ok().map(|at| at.timestamp());
         let begins = |day: Date| zone.to_timestamp(day.at(0, 0, 0, 0)).ok();
+        let wanted = |text| Wanted { text, not: part.not };
+        // Not before a day is from it on.
+        let (until, since) = match part.not {
+            true => (&mut self.since, &mut self.until),
+            false => (&mut self.until, &mut self.since),
+        };
         match about {
-            "from" if !part.not => self.from.push(text),
-            "to" | "cc" if !part.not => self.to.push(text),
-            "subject" if !part.not => self.subject.push(text),
-            "filename" if !part.not => self.files.push(text),
-            "label" if !part.not => self.labels.push(text),
+            "from" => self.from.push(wanted(text)),
+            "to" | "cc" => self.to.push(wanted(text)),
+            "subject" => self.subject.push(wanted(text)),
+            "filename" => self.files.push(wanted(text)),
+            "label" => self.labels.push(wanted(text)),
             "has" if matches!(text.as_str(), "attachment" | "attachments" | "file" | "files") => {
                 self.has_files = Some(!part.not);
             }
@@ -182,19 +195,19 @@ impl Asked {
                 None => return false,
             },
             "before" | "older" => match day(&text).and_then(begins) {
-                Some(at) => self.until = Some(at),
+                Some(at) => *until = Some(at),
                 None => return false,
             },
             "after" | "newer" | "since" => match day(&text).and_then(begins) {
-                Some(at) => self.since = Some(at),
+                Some(at) => *since = Some(at),
                 None => return false,
             },
             "older_than" => match long(&text).and_then(ago) {
-                Some(at) => self.until = Some(at),
+                Some(at) => *until = Some(at),
                 None => return false,
             },
             "newer_than" => match long(&text).and_then(ago) {
-                Some(at) => self.since = Some(at),
+                Some(at) => *since = Some(at),
                 None => return false,
             },
             _ => return false,
@@ -220,9 +233,21 @@ impl Asked {
     }
 }
 
-/// So that `ilike` takes every letter as it is.
-pub fn as_part(text: &str) -> String {
-    format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))
+impl Wanted {
+    fn sign(&self) -> char {
+        if self.not { '-' } else { '+' }
+    }
+
+    /// For the database: a sign, and what `ilike` looks for, which takes every letter as it is.
+    pub fn as_part(&self) -> String {
+        let text = self.text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        format!("{}%{text}%", self.sign())
+    }
+
+    /// The same for something that has exactly this name.
+    pub fn as_name(&self) -> String {
+        format!("{}{}", self.sign(), self.text)
+    }
 }
 
 #[cfg(test)]
@@ -238,7 +263,7 @@ mod tests {
         assert_eq!(of("Boat trip").words.as_deref(), Some("boat:* & trip:*"));
         assert_eq!(of("\"boat trip\" -sale").words.as_deref(), Some("(boat <-> trip) & !sale:*"));
         // What only looks like something special stays a word.
-        assert_eq!(of("re: 12:30").from, Vec::<String>::new());
+        assert!(of("re: 12:30").from.is_empty());
         assert!(of("in:kitchen").words.is_some_and(|words| words.contains("kitchen")));
         assert!(of("has:hope").has_files.is_none());
         assert_eq!(of("   "), Asked::default());
@@ -247,14 +272,15 @@ mod tests {
     #[test]
     fn what_other_mail_programs_know_works_here() {
         let asked = of("from:Kari to: me@x.example subject:\"summer party\" has:attachment is:unread offer");
-        assert_eq!((&asked.from[..], &asked.to[..]), (&["kari".to_owned()][..], &["me@x.example".to_owned()][..]));
-        assert_eq!(asked.subject, ["summer party"]);
+        assert_eq!((asked.from[0].as_part(), asked.to[0].as_part()), ("+%kari%".into(), "+%me@x.example%".into()));
+        assert_eq!(asked.subject[0].as_part(), "+%summer party%");
+        assert_eq!(of("-from:kari_b").from[0].as_part(), "-%kari\\_b%");
         assert_eq!((asked.has_files, asked.unread, asked.words.as_deref()), (Some(true), Some(true), Some("offer:*")));
         assert_eq!(of("-has:attachment").has_files, Some(false));
         assert_eq!(of("is:read").unread, Some(false));
         assert_eq!(of("in:trash").place_in(Place::Everywhere), Place::Trash);
         assert_eq!(of("in:trash").place_in(Place::Sent), Place::Sent);
-        assert_eq!(of("filename:pdf label:Travel").labels, ["travel"]);
+        assert_eq!(of("filename:pdf label:Travel").labels[0].as_name(), "+travel");
     }
 
     #[test]
@@ -262,6 +288,7 @@ mod tests {
         let at = |text: &str| Some(text.parse::<Timestamp>().unwrap());
         assert_eq!(of("after:2026-03-01").since, at("2026-03-01T00:00:00Z"));
         assert_eq!(of("before:2026/3/1").until, at("2026-03-01T00:00:00Z"));
+        assert_eq!(of("-before:2026-03-01").since, at("2026-03-01T00:00:00Z"));
         assert_eq!(of("newer_than:7d").since, at("2026-12-18T12:00:00Z"));
         assert_eq!(of("older_than:1y").until, at("2025-12-25T12:00:00Z"));
         assert!(of("older_than:soon").until.is_none() && of("before:yesterday").until.is_none());

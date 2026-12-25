@@ -236,7 +236,7 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     assert_eq!((content.subject.as_str(), content.to[0].address.as_str()), ("Re: Dinner", "kari@friends.example"));
     assert_eq!((content.cc.len(), content.cc[0].address.as_str()), (1, "bo@friends.example"));
     assert_eq!(draft.thread, Some(id));
-    content.text = "Gladly!\n\nShould we bring <something>?".into();
+    content.text = "Gladly!\n\nShould we **really** bring <something>?\n- wine\n- bread".into();
     content.bcc = vec![Party { name: String::new(), address: "rose@friends.example".into() }];
     emil.change_mail_draft(draft.id, &content).await.unwrap();
     emil.attach_to_mail(draft.id, "way.txt", "text/plain", b"left, then right".to_vec()).await.unwrap();
@@ -261,6 +261,9 @@ async fn answers_go_out_after_a_moment_and_can_be_stopped() {
     let raw = String::from_utf8(sent.raw).unwrap();
     assert_eq!(sent.to, ["kari@friends.example", "bo@friends.example", "rose@friends.example"]);
     assert!(!raw.contains("rose@") && raw.contains("In-Reply-To: <one@friends.example>"), "{raw}");
+    // Bold for who can see it, and without any signs for everyone else.
+    assert!(raw.contains("Should we really bring <something>?") && !raw.contains("**"), "{raw}");
+    assert!(raw.contains("<strong>really</strong> bring &lt;something&gt;?"), "{raw}");
     assert!(raw.contains("> Friday at six?") && raw.contains("way.txt") && raw.contains("Oslo"), "{raw}");
 
     let whole = {
@@ -535,6 +538,46 @@ async fn labels_show_everywhere_if_the_service_knows_them() {
     .await;
     assert!(threads(&emil, INBOX, |_| true).await[0].labels.is_empty());
     assert_eq!(emil.mail_labels().await.unwrap().len(), 1);
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_search_can_say_exactly_what_it_means() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    let old = letter("Kari Berg <kari@friends.example>", "Boat trip", "one", "", "We went by boat");
+    let year = Timestamp::now().strftime("%Y").to_string();
+    service.deliver(EMIL, &old.replace(&format!(" {year} "), " 2019 "));
+    service.deliver(EMIL, &letter("Kari Berg <kari@friends.example>", "Dinner", "two", "", "Friday, and not by boat"));
+    service.deliver(EMIL, &letter("Bo <bo@friends.example>", "Boat for sale", "three", "", "Is that for Kari?"));
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let all = threads(&emil, Place::Everywhere, |found| found.len() == 3).await;
+    let dinner = all.iter().find(|line| line.subject == "Dinner").unwrap().id;
+    let label = emil.add_mail_label(&new_label("Food")).await.unwrap();
+    emil.change_mail(vec![dinner], Change::Label { label: label.id, on: true }).await.unwrap();
+    emil.change_mail(vec![dinner], Change::Flag(true)).await.unwrap();
+
+    for (words, expected) in [
+        ("boat", &["Boat for sale", "Boat trip", "Dinner"][..]),
+        ("from:kari", &["Boat trip", "Dinner"]),
+        ("from:kari@friends.example subject:boat", &["Boat trip"]),
+        ("from:kari -subject:boat", &["Dinner"]),
+        ("subject:\"for sale\"", &["Boat for sale"]),
+        ("boat newer_than:7d", &["Boat for sale", "Dinner"]),
+        ("before:2020-01-01", &["Boat trip"]),
+        ("-before:2020-01-01 -from:bo@friends.example", &["Dinner"]),
+        ("label:food", &["Dinner"]),
+        ("-label:food", &["Boat for sale", "Boat trip"]),
+        ("is:flagged", &["Dinner"]),
+        ("has:attachment", &[]),
+        ("from:nobody", &[]),
+    ] {
+        let find = FindThreads { place: Place::Everywhere, words: words.into(), ..Default::default() };
+        let mut found: Vec<_> =
+            emil.mail_threads(&find).await.unwrap().threads.into_iter().map(|line| line.subject).collect();
+        found.sort();
+        assert_eq!(found, expected, "{words}");
+    }
     hub.running.stop().await.unwrap();
 }
 

@@ -760,12 +760,18 @@ impl SendMailInput {
     }
 }
 
+/// The hub says the same when something is sent. Nobody should be asked about something that cannot happen.
+pub(super) fn may_send(mailbox: &Mailbox) -> Result<(), Failure> {
+    match mailbox.details.access < MailAccess::Send {
+        true => Err(Failure(mailbox.details.access.refusal(&mailbox.address))),
+        false => Ok(()),
+    }
+}
+
 async fn as_it_was(work: &Work, input: &SendMailInput) -> Result<Letter, Failure> {
     let letter = Letter::of(work, get(work, format!("/mail/drafts/{}", input.draft)).await?).await?;
     let (draft, mailbox) = (&letter.draft, &letter.mailbox);
-    // The hub says the same when it is sent. Nobody should be asked about something that cannot happen.
-    if mailbox.details.access < MailAccess::Send {
-        let why = mailbox.details.access.refusal(&mailbox.address);
+    if let Err(Failure(why)) = may_send(mailbox) {
         return Err(Failure(format!("{why}. The draft is there, so the person can send it themselves")));
     }
     if draft.changed_at != input.version {

@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     MailError, Result,
-    asked::{Asked, as_part},
+    asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
     content::{Content, Stop, bare_subject},
 };
@@ -289,18 +289,20 @@ const MOST_WORDS: usize = 300_000;
 
 /// Which mails an [`Asked`] is about, with its parts from the sixteenth on.
 const FITTING: &str = "where ($16::text is null or m.words @@ to_tsquery('simple', $16))
-    and not exists (select from unnest($17::text[]) as wanted
-        where not (concat_ws(' ', m.sender ->> 'name', m.sender ->> 'address') ilike wanted))
-    and not exists (select from unnest($18::text[]) as wanted
-        where not ((m.receivers || m.copied)::text ilike wanted))
-    and not exists (select from unnest($19::text[]) as wanted where not (m.subject ilike wanted))
-    and not exists (select from unnest($20::text[]) as wanted where not exists (
-        select from jsonb_array_elements(m.files) as file where file ->> 'name' ilike wanted))
+    -- What is wanted begins with a plus, and what is not with a minus.
+    and not exists (select from unnest($17::text[]) as wanted where starts_with(wanted, '+')
+        <> (concat_ws(' ', m.sender ->> 'name', m.sender ->> 'address') ilike substr(wanted, 2)))
+    and not exists (select from unnest($18::text[]) as wanted where starts_with(wanted, '+')
+        <> ((m.receivers || m.copied)::text ilike substr(wanted, 2)))
+    and not exists (select from unnest($19::text[]) as wanted where starts_with(wanted, '+')
+        <> (m.subject ilike substr(wanted, 2)))
+    and not exists (select from unnest($20::text[]) as wanted where starts_with(wanted, '+')
+        <> exists (select from jsonb_array_elements(m.files) as file where file ->> 'name' ilike substr(wanted, 2)))
     and ($21::boolean is null or (m.files <> '[]') = $21)
     and ($22::timestamptz is null or m.at >= $22) and ($23::timestamptz is null or m.at < $23)";
 
-fn parts(all: &[String]) -> Vec<String> {
-    all.iter().map(|text| as_part(text)).collect()
+fn parts(all: &[Wanted]) -> Vec<String> {
+    all.iter().map(Wanted::as_part).collect()
 }
 
 /// What a search looks at, in the same letters as the question. Names of files count as well.
@@ -734,8 +736,8 @@ impl Store {
                  and (not $11 or t.id in (select m.thread from mails m {FITTING}))
                  and ($24::boolean is null or t.unread = $24) and ($25::boolean is null or t.flagged = $25)
                  and ($26::boolean is null or t.muted = $26)
-                 and not exists (select from unnest($27::text[]) as wanted where not exists (
-                     select from labels l where t.labels @> array[l.id] and lower(l.name) = wanted))
+                 and not exists (select from unnest($27::text[]) as wanted where starts_with(wanted, '+') <> exists (
+                     select from labels l where t.labels @> array[l.id] and lower(l.name) = substr(wanted, 2)))
              order by t.shown_at desc, t.id desc limit $12",
         );
         let mut rows: Vec<ThreadRow> = sqlx::query_as(sqlx::AssertSqlSafe(query))
@@ -765,7 +767,7 @@ impl Store {
             .bind(asked.unread)
             .bind(asked.flagged)
             .bind(asked.muted)
-            .bind(&asked.labels)
+            .bind(asked.labels.iter().map(Wanted::as_name).collect::<Vec<_>>())
             .fetch_all(&self.pool)
             .await?;
         let has_more = rows.len() as i64 > PAGE;

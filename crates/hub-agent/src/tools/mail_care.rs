@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     Failure, Job, Output, Request, Work, first_words, is_helper,
-    mail::{ask, get, mailbox_called, post, zone},
+    mail::{ask, get, mailbox_called, may_send, post, zone},
 };
 use crate::{books::Talk, clock, unasked::Back};
 
@@ -555,6 +555,7 @@ async fn chosen(work: &Work, input: &UnsubscribeInput) -> Result<(Vec<Subscripti
         return Err(Failure("Say which senders".into()));
     }
     let mut known: Vec<Subscription> = get(work, "/mail/subscriptions").await?;
+    let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
     let (mut found, mut lines) = (vec![], vec![]);
     for sender in &input.senders {
         let sender = sender.trim().trim_end_matches('>').rsplit('<').next().unwrap_or_default();
@@ -562,7 +563,11 @@ async fn chosen(work: &Work, input: &UnsubscribeInput) -> Result<(Vec<Subscripti
         match at.map(|at| known.swap_remove(at)) {
             None => lines.push(format!("- {sender}: there is no newsletter from this address")),
             Some(one) => match &one.how {
-                Unsubscribe::ByHub => found.push(one),
+                // Nobody should be asked about something that cannot happen.
+                Unsubscribe::ByHub => match mailboxes.iter().find(|mailbox| mailbox.id == one.mailbox).map(may_send) {
+                    Some(Err(Failure(why))) => lines.push(format!("- {}: not possible. {why}", one.from)),
+                    _ => found.push(one),
+                },
                 Unsubscribe::OnPage { address } => {
                     lines.push(format!("- {}: only stops on their page, {address}", one.from));
                 }
@@ -609,6 +614,7 @@ async fn mailbox_and_away(work: &Work, input: &AutomaticReplyInput) -> Result<(M
         None if mailboxes.len() == 1 => mailboxes.remove(0),
         None => return Err(Failure("They have several mailboxes. Say which one".into())),
     };
+    may_send(&mailbox)?;
     if input.off {
         return Ok((mailbox, None));
     }

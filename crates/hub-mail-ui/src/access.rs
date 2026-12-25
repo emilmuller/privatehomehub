@@ -18,8 +18,8 @@ use crate::{ENVELOPE, post::Post};
 /// What each step adds to the one before it.
 const ADDS: [(MailAccess, &str); 3] = [
     (MailAccess::Read, "Finds emails and answers questions about them"),
-    (MailAccess::Organize, "Sorts and summarizes new emails, files them and writes drafts"),
-    (MailAccess::Send, "Sends emails. Asks first, except for people you always allow"),
+    (MailAccess::Organize, "Sorts, labels and summarizes new emails, creates rules and writes drafts"),
+    (MailAccess::Send, "Sends emails and unsubscribes you. Asks first, except for people you always allow"),
 ];
 
 /// The choice for one mailbox, and what comes with it. `title` is what stands beside the choice.

@@ -177,6 +177,7 @@ struct SubscriptionRow {
     mails: i64,
     read: i64,
     last_at: SqlTimestamp,
+    mailbox: Uuid,
     thread: Uuid,
     how: Json<Stop>,
     stopped_at: Option<SqlTimestamp>,
@@ -300,6 +301,7 @@ impl Store {
         let query = format!(
             "select (array_agg(m.sender order by m.at desc))[1] as sender, count(*) as mails,
                  count(*) filter (where m.seen) as read, max(m.at) as last_at,
+                 (array_agg(m.mailbox order by m.at desc))[1] as mailbox,
                  (array_agg(m.thread order by m.at desc))[1] as thread,
                  (array_agg(m.unsubscribe order by m.at desc))[1] as how, max(u.at) as stopped_at
              from mails m left join unsubscribed u on u.address = lower(m.sender ->> 'address')
@@ -316,6 +318,7 @@ impl Store {
                 mails: row.mails as u32,
                 read: row.read as u32,
                 last_at: row.last_at.to_jiff(),
+                mailbox: row.mailbox,
                 thread: row.thread,
                 how: row.how.for_people(),
                 stopped_at: row.stopped_at.map(|at| at.to_jiff()),

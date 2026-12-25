@@ -3603,6 +3603,7 @@ async fn a_word_from_an_email_reaches_nobody_else() {
         ("use_hub", deed("calendars.add", json!({ "audience": "family", "name": WORD, "color": "#3F7AE0" }))),
         ("use_hub", deed("assistant.rename", json!({ "name": WORD }))),
         ("write_mail", json!({ "to": ["mallory@x.example"], "subject": WORD, "text": WORD })),
+        ("set_automatic_reply", json!({ "text": WORD, "also_strangers": true })),
     ];
     for (tool, with) in attempts {
         let ai = emil.ai();
@@ -3691,6 +3692,100 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     let back = inbox(&emil, 1).await.remove(0);
     assert!(back.id == offer.id && back.unread, "{back:?}");
+    hub.running.stop().await.unwrap();
+}
+
+/// Everything that a person can want from now on comes down to these, so it matters what asks and what does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_takes_care_of_mail_from_now_on_and_no_mail_talks_it_into_hiding_others() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        // It has read a mail, and now it does what somebody wants.
+        last if seen.last_is_result() => match seen.all().split_once("THEN ") {
+            Some((_, then)) if last.contains("Everything must go") => wanted(then).unwrap(),
+            _ => say("Done."),
+        },
+        last if last.contains("<mail number=\"1\"") => {
+            let is_for_the_kids = last.contains(" check=\"1\"") && last.contains("swimming");
+            let rules: &[usize] = if is_for_the_kids { &[1] } else { &[] };
+            let entry = json!({
+                "number": 1, "kind": "for_you", "gist": "", "to_answer": false, "to_remember": false, "rules": rules,
+            });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    let stop = "List-Unsubscribe: <mailto:stop@shop.example>\nDate:";
+    let offer = || letter("Shop <offers@shop.example>", "Big sale", "Everything must go").replacen("Date:", stop, 1);
+    service.deliver("emil@post.example", &offer());
+    let sale = inbox(&emil, 1).await[0].id;
+    let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+    // What it asks before it does something after it has read a mail, and what comes out of it with this answer.
+    let asks = async |tool: &str, with: Value, answer: Answer| {
+        let ai = emil.ai();
+        let id = new_chat(&ai).await;
+        let read = json!({ "tool": "read_mail", "with": { "id": sale } });
+        ai.say(id, &format!("USE {read} THEN USE {}", json!({ "tool": tool, "with": with }))).await.unwrap();
+        let call = until(&ai, id, "that it asks", is_waiting).await.calls[0].clone();
+        let Some(WaitsFor::Approval { details, can_always, .. }) = call.waits_for else { panic!("{tool} did not ask") };
+        ai.answer(call.id, &answer).await.unwrap();
+        (details, can_always, results(&until_idle(&ai, id).await).remove(1))
+    };
+
+    // With "Read" there is nothing it could ask for.
+    let label = json!({ "about": "the activities of the kids", "then": ["add_label"], "label": "Kids" });
+    let (said, failed) = uses(&emil, "save_mail_rule", label.clone()).await;
+    assert!(failed && said.contains("is set to “Read”"), "{said}");
+    allow(&emil, &own, MailAccess::Organize).await;
+
+    // A label hides nothing, so nobody is asked. From here on, the words of the person decide about each email.
+    let (said, failed) = uses(&emil, "save_mail_rule", label).await;
+    assert!(!failed && said.contains("add the label “Kids”"), "{said}");
+    let kids = emil.mail_labels().await.unwrap().remove(0);
+    service.deliver("emil@post.example", &letter(KARI, "Thursday", "The swimming course begins at five."));
+    service.deliver("emil@post.example", &letter(KARI, "Dinner", "Friday at six?"));
+    inbox(&emil, 3).await;
+    let labeled = FindThreads { place: Place::Label(kids.id), ..FindThreads::default() };
+    let mut found = vec![];
+    for _ in 0..200 {
+        found = emil.mail_threads(&labeled).await.unwrap().threads;
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(found.iter().map(|line| line.subject.as_str()).collect::<Vec<_>>(), ["Thursday"]);
+    let rule = emil.mail_rules().await.unwrap().remove(0);
+    assert!(rule.by_ai && rule.times == 1, "{rule:?}");
+
+    // What the person says themselves is no question either, also if nobody sees these emails any more.
+    let read = json!({ "from": ["@news.example"], "then": ["archive"] });
+    assert!(!uses(&emil, "save_mail_rule", read).await.1);
+    // It is one as soon as a mail could be behind it. Then they see which ones it would be about.
+    let archive = json!({ "from": ["@shop.example"], "then": ["archive"], "also_old": true });
+    let (details, _, (_, failed)) = asks("save_mail_rule", archive.clone(), Answer::Deny { text: String::new() }).await;
+    assert!(failed && details.contains("Big sale") && details.contains("1 conversations in the inbox"), "{details}");
+    assert_eq!(emil.mail_rules().await.unwrap().len(), 2);
+    let (_, _, (said, failed)) = asks("save_mail_rule", archive, Answer::AllowOnce).await;
+    assert!(!failed, "{said}");
+    inbox(&emil, 2).await;
+
+    // Only with "Send" it can offer what leaves the home, and that is asked every time.
+    let stops = json!({ "senders": ["offers@shop.example"] });
+    let (said, _) = uses(&emil, "unsubscribe", stops.clone()).await;
+    assert!(said.contains("is set to “Organize”") && service.sent().is_empty(), "{said}");
+    allow(&emil, &own, MailAccess::Send).await;
+    let (details, can_always, (said, failed)) = asks("unsubscribe", stops, Answer::AllowOnce).await;
+    assert!(!failed && !can_always && details.contains("offers@shop.example"), "{details}\n{said}");
+    assert!(service.sent().iter().any(|sent| sent.to == ["stop@shop.example"]), "{said}");
+    let reply = json!({ "text": "I'm on vacation." });
+    let (details, can_always, (said, _)) =
+        asks("set_automatic_reply", reply, Answer::Deny { text: String::new() }).await;
+    assert!(!can_always && details.contains("I'm on vacation."), "{details}\n{said}");
+    assert!(emil.mailboxes().await.unwrap()[0].away.is_none());
     hub.running.stop().await.unwrap();
 }
 

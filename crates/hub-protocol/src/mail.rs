@@ -539,7 +539,8 @@ pub struct Subscription {
     pub mails: u32,
     pub read: u32,
     pub last_at: Timestamp,
-    /// The conversation of the newest one.
+    /// Where the newest one came, and its conversation.
+    pub mailbox: Uuid,
     pub thread: Uuid,
     pub how: Unsubscribe,
     /// When the person told them to stop.
