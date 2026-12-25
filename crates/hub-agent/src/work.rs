@@ -391,7 +391,7 @@ impl Thread {
         let on_piece = |piece| {
             let long = match &piece {
                 Piece::Thinking(text) | Piece::Text(text) | Piece::Input(text) => context::tokens(text) as u64,
-                Piece::Call(_) => 0,
+                Piece::Call(_) | Piece::Web(_) => 0,
             };
             *crate::account::lock(&output).get_or_insert_default() += long;
             match piece {
@@ -411,8 +411,8 @@ impl Thread {
                         account.write(id, text);
                     }
                 }
+                Piece::Web(_) => {}
             }
-            Piece::Web(_) => {}
         };
         let began = Instant::now();
         let made = |usage| Made {
