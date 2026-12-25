@@ -381,6 +381,20 @@ async fn what_is_clearly_meant_is_done() {
     let written = wiki.write(write(Some(emma), vec![add("Wears size 38", size)])).await.unwrap();
     assert!(!written.has_changed && written.version == now.version, "{written:?}");
 
+    // A table that is written again gets the row that is new, and no second rule in the middle.
+    let clothes = said("What Emma wears: wide shoes, red hats, warm gloves. Ask her first").await;
+    let clothes = |rows: &[&str]| {
+        let rows = [&["| What | Notes |", "|---|---|"], rows].concat();
+        let rows = rows.into_iter().map(|row| add(row, if row.contains("---") { vec![] } else { clothes.clone() }));
+        [add("## Table", vec![])].into_iter().chain(rows).collect::<Vec<_>>()
+    };
+    wiki.write(write(Some(emma), clothes(&["| Shoes | wide |", "| Hats | red |"]))).await.unwrap();
+    let more = clothes(&["| Shoes | wide |", "| Gloves | warm |", "Ask her first"]);
+    wiki.write(write(Some(emma), more)).await.unwrap();
+    let table = texts_of(&page(&wiki, "Emma").await).split_off(5);
+    let rows = ["| What | Notes |", "|---|---|", "| Shoes | wide |", "| Hats | red |", "| Gloves | warm |"];
+    assert_eq!(table, [&["## Table"][..], &rows, &["Ask her first"]].concat());
+
     // It is asked once whether a line leaves out a doubt.
     let letter = kit.drawer.put(Audience::Home, "Letter from school", "Emma is not in the choir this year.", &[]);
     let letter = from(Evidence::Thing(letter), "in the choir this year");

@@ -711,11 +711,17 @@ impl MapPage {
             there.distance(spot) < 3.
         };
         let saved = self.saved.ready().and_then(|all| all.iter().find(is_it)).map(|saved| saved.id);
+        // At a saved place there may be something soon as well.
+        let there = |there: &&There| {
+            Spot { latitude: there.place.latitude, longitude: there.place.longitude }.distance(spot) < 3.
+        };
+        let events = self.events.ready().filter(|_| self.settings.events).and_then(|all| all.iter().find(there));
+        let events = events.map(|there| there.events.clone()).unwrap_or_default();
         let (icon, color) = match saved {
             Some(_) => (Icon::Named("bookmark"), cx.style().colors.accent),
             None => looks(&place, cx),
         };
-        Shown { place, icon, color, saved, events: Arc::default(), is_looking: false }
+        Shown { place, icon, color, saved, events, is_looking: false }
     }
 
     pub(crate) fn choose(&mut self, place: MapPlace, window: &mut Window, cx: &mut Context<Self>) {

@@ -185,7 +185,18 @@ impl MapPage {
             .items_start()
             .gap(px(11.))
             .child(sign)
-            .child(div().flex_1().min_w_0().child(div().text_subtitle(&style).child(name)).children(note))
+            .child(
+                // A single line stands beside the middle of the picture.
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(38.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(div().text_subtitle(&style).child(name))
+                    .children(note),
+            )
             .child(close.on_click(cx.listener(|this, _, window, cx| this.leave_card(window, cx))))
     }
 

@@ -283,12 +283,16 @@ impl Wiki {
         let hides = !to.is_read_by_all_of(self);
         if hides {
             if here.page.added_by != Some(who.id) {
-                return Err(refused("Only the person who added this page or shared it can hide it from others"));
+                return Err(refused(format!(
+                    "Only the person who added or shared “{}” can hide it from others",
+                    here.page.name
+                )));
             }
             if seen.lines.iter().any(|line| line.by_person.is_some_and(|by| by != who.id)) {
-                return Err(refused(
-                    "Someone else added lines to this page. Remove them before you hide the page from others",
-                ));
+                return Err(refused(format!(
+                    "Someone else added lines to “{}”. Remove them before you hide the page from others",
+                    here.page.name
+                )));
             }
         }
         // Nobody added what a keeper wrote. Then whoever shares it can take it back.
