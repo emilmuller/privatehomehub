@@ -123,6 +123,8 @@ pub struct Explorer {
     unfolded: HashSet<Where>,
     /// How many are next to each other, for the arrow keys.
     columns: usize,
+    /// What the list says about each file, after its name.
+    with_columns: Option<Vec<order::Column>>,
     chosen: Chosen,
     /// Things to choose as soon as they are here.
     expected: Vec<Uuid>,
@@ -202,6 +204,7 @@ impl Explorer {
             habits,
             unfolded: HashSet::from([Where::Top(Space::Household), Where::Top(Space::Private)]),
             columns: 1,
+            with_columns: None,
             chosen: Chosen::default(),
             expected: Vec::new(),
             unnamed: None,
@@ -666,9 +669,7 @@ impl Render for Explorer {
         let files = div()
             .id("files")
             .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press_on_nothing))
             .on_mouse_down(
                 MouseButton::Right,
@@ -689,7 +690,10 @@ impl Render for Explorer {
                     }))
             })
             .child(div().size_full().opacity(arrived).child(content));
-        let aside = self.has_aside(window, cx).then(|| self.aside(window, cx));
+        let files = match self.has_aside(window, cx) {
+            true => self.aside(window, cx).lay(files, cx),
+            false => div().size_full().child(files),
+        };
         let page = div()
             .id("files-page")
             .relative()
@@ -704,10 +708,10 @@ impl Render for Explorer {
                 let notice = Notice::new(Tone::Critical, "Something went wrong").text(words);
                 div().id("trouble").px(px(16.)).pt(px(12.)).cursor_pointer().on_click(close).child(notice)
             })))
-            .child(div().flex().flex_1().min_h_0().child(files).children(aside));
+            .child(div().flex_1().min_h_0().child(files));
         let top = div().flex().flex_col().flex_none().child(self.toolbar(window, cx)).child(self.commands(window, cx));
         let (status, uploads) = (self.status(cx), self.uploads.clone());
-        let tree = self.tree(window, cx).into_any_element();
+        let tree = self.tree(window, cx);
         // One below the other, on the ground of a page.
         let stack = || div().relative().size_full().flex().flex_col().bg(c.pane);
         let rest = |of: gpui_kit::Div| div().flex_1().min_h_0().w_full().child(of);

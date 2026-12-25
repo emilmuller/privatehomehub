@@ -13,8 +13,9 @@ use hub_client::protocol::{
     house::{Device, DeviceKind},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, StyledText, Tone, Toolbar, list_room, motion::Rise,
-    page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Side, StyledText, Tone, Toolbar, list_room,
+    motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth,
+    with_list,
 };
 
 use crate::{
@@ -108,7 +109,7 @@ impl HousePage {
         cx.notify();
     }
 
-    fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> Side {
         let all = side_item("everything", Icon::Named("smart-home"), "All devices", None, self.room.is_none(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
         let items =
@@ -148,7 +149,7 @@ impl HousePage {
                 .child(div().flex_1())
                 .children(show),
         );
-        side(LIST, Edge::Left, WIDE, content, cx).into_any_element()
+        side(LIST, Edge::Left, WIDE, content, cx)
     }
 
     fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {

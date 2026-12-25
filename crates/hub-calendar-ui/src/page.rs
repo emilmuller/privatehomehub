@@ -155,8 +155,10 @@ pub struct CalendarPage {
     pub shelf: Shelf,
     /// The places elsewhere whose hours are next to those here.
     pub elsewhere: Vec<Elsewhere>,
-    /// How much room there was for the days when they were last drawn.
-    pub room: Rc<Cell<(f32, f32)>>,
+    /// How much room there is for the days.
+    pub room: Cell<(f32, f32)>,
+    /// How much of the height of the window was not for the days when they were last drawn.
+    around: Rc<Cell<f32>>,
     /// What somebody is drawing over the hours.
     pub pull: Option<Pull>,
     pub landing: Option<Landing>,
@@ -305,7 +307,8 @@ impl CalendarPage {
             forecast: Loaded::Loading,
             shelf: Shelf::new(cx),
             elsewhere: Vec::new(),
-            room: Rc::new(Cell::new((620., 520.))),
+            room: Cell::default(),
+            around: Rc::new(Cell::new(100.)),
             pull: None,
             landing: None,
             pressed: Rc::default(),
@@ -890,13 +893,13 @@ impl CalendarPage {
         Some((self.tints(cx).of(next, cx).solid, words))
     }
 
-    /// Notices how much room the days have. If that changed, they are drawn once more to fit.
+    /// Notices how much is above and below the days. If that changed, they are drawn once more to fit.
     fn measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (room, page) = (self.room.clone(), cx.entity());
+        let (around, page) = (self.around.clone(), cx.entity());
         canvas(
-            move |bounds: Bounds<Pixels>, _, cx| {
-                let now = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                if room.replace(now) != now {
+            move |bounds: Bounds<Pixels>, window, cx| {
+                let now = f32::from(window.viewport_size().height - bounds.size.height);
+                if (around.replace(now) - now).abs() > 0.1 {
                     cx.defer(move |cx| page.update(cx, |_, cx| cx.notify()));
                 }
             },
@@ -919,6 +922,14 @@ impl Render for CalendarPage {
                 None => {}
             }
         }
+        let room = page_width(window, cx);
+        let folds = list_folds(window, cx);
+        let shows_panel = folds || self.panel.unwrap_or(room > px(820.));
+        let taken = if shows_panel { list_room(crate::side::NAME, crate::side::WIDTH, window, cx) } else { 0. };
+        let room = room - px(taken);
+        // The days are laid out for the room there is now. What was measured last would be one frame behind while someone
+        // makes the window or the list beside them wider.
+        self.room.set((f32::from(room), f32::from(window.viewport_size().height) - self.around.get()));
         let content: AnyElement = match self.view {
             View::Month => crate::month::draw(self, window, cx),
             View::Week | View::Day => crate::week::draw(self, window, cx),
@@ -926,12 +937,7 @@ impl Render for CalendarPage {
             View::Family => crate::family::draw(self, window, cx),
         };
         let (from, count) = self.moved;
-        let room = page_width(window, cx);
-        let folds = list_folds(window, cx);
-        let shows_panel = folds || self.panel.unwrap_or(room > px(820.));
         let panel = shows_panel.then(|| crate::side::draw(self, window, cx));
-        let taken = if shows_panel { list_room(crate::side::NAME, crate::side::WIDTH, window, cx) } else { 0. };
-        let room = room - px(taken);
         let trouble = self.not_moved.clone().or(self.trouble.clone());
         let trouble = trouble.map(|words| div().px(px(12.)).py(px(8.)).child(Notice::new(Tone::Caution, words)));
         let body = div()

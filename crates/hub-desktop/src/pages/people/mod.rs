@@ -23,8 +23,8 @@ use hub_client::{
 use hub_homes_ui::{HomesPage, OTHER_HOMES, Wish, sign};
 use hub_messages_ui::{Friend, InShort, Steady, can_write_to, friends, where_people_are, write_to};
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, StyledText, Tile, Tone,
-    Toolbar, flyout, list_room, motion::Rise, open_menu, page_width, screen, side, side_heading, side_item,
+    ActiveStyle, AfterClick, Avatar, Button, Card, Edge, Field, Icon, Link, Notice, Picked, Side, StyledText, Tile,
+    Tone, Toolbar, flyout, list_room, motion::Rise, open_menu, page_width, screen, side, side_heading, side_item,
     side_item_with, side_title, smooth, with_list,
 };
 use jiff::ZonedDateTime;
@@ -157,7 +157,7 @@ impl People {
         cx.notify();
     }
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let at = |here: Here, item: Stateful<Div>, cx: &mut Context<Self>| {
             item.on_click(cx.listener(move |this, _, _, cx| this.go(here, cx)))
         };
@@ -212,7 +212,7 @@ impl People {
                 .child(all_homes)
                 .children(named),
         );
-        side(LIST, Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+        side(LIST, Edge::Left, LIST_WIDTH, content, cx)
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
