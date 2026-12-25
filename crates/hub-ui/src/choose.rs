@@ -5,7 +5,8 @@ use std::{
 };
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, Scrolls, Style, StyledText,
+    ActiveStyle, Avatar, Button, Icon, OnGlass, Scrolls, Style, StyledText,
+    glass::glass,
     focus::KeyboardFocus,
     motion::{GLIDE, Leaving, Opens, blend},
     on_photo::off_photo,
@@ -41,14 +42,13 @@ pub fn flyout<E: IntoElement>(
     _: &App,
 ) -> Popover {
     Popover::new(id).trigger(trigger).anchor(anchor).appearance(false).content(move |_, window, cx| {
-        off_photo(cx, |cx| floats(cx).p(px(14.)).child(content(window, cx)).opens(goes_up(anchor)))
+        off_photo(cx, |cx| floats().p(px(14.)).child(content(window, cx)).opens(goes_up(anchor)))
     })
 }
 
 /// What everything small that floats is drawn on.
-pub fn floats(cx: &App) -> Div {
-    let c = &cx.style().colors;
-    div().rounded(MENU_RADIUS).bg(c.flyout).border_1().border_color(c.flyout_border).shadow_lg()
+pub fn floats() -> Div {
+    div().rounded(MENU_RADIUS).on_glass(glass(MENU_RADIUS).thick(0.7))
 }
 
 /// Whether something that hangs by this corner stands above what opened it.
@@ -423,7 +423,7 @@ fn list_at(
     let has_notes = options.iter().any(|option| option.note.is_some());
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
-    let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).child(
+    let list = floats().id(("menu-at", turn)).role(Role::Menu).child(
         div()
             .id("options")
             .flex()

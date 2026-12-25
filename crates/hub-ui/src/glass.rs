@@ -1,54 +1,257 @@
-//! Sheets that hold what belongs together. In front of a picture they are glass, and anywhere else they are paper.
+//! What things lie on. What floats is glass: it blurs and bends what is behind it, whatever that is, and is always calm
+//! enough for the words on it. What belongs to a page is paper.
+//!
+//! `hub_glass` paints the glass. Where it can't, or where somebody has turned transparency off in their system, there is
+//! paper in its place, so nothing may depend on seeing through.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::OnceLock, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, BorderStyle, Bounds, BoxShadow, Corners, Hsla, Pixels, Point, Window, black, canvas,
-    div, fill, linear_color_stop, linear_gradient, point, px, quad, size, transparent_black, white,
+    Animation, AnimationExt, App, BorderStyle, Bounds, BoxShadow, Corners, DevicePixels, DynamicTexture, ElementId,
+    Hsla, Pixels, Point, Window, black, canvas, div, fill, linear_color_stop, linear_gradient, point, px, quad, size,
+    white,
 };
+use hub_glass::{Light, Range, Shadow};
 
 use crate::{
     ActiveStyle, Style,
     colors::clear,
     has_scene,
     motion::{blend, settle},
-    outside::{Foot, Frosted, Glazed, MELTS},
+    outside::{Foot, Frosted, MELTS},
+    system::lets_through,
 };
 
-/// A sheet of glass in front of a [`Backdrop`](crate::Backdrop), as large as what it is put in. That has to be
-/// `relative`, with the glass as its first child.
+/// A pane of glass, as large as what it is put in. That has to be `relative`, with the glass as its first child, or
+/// [`OnGlass::on_glass`] does both.
+///
+/// It goes along with everything: it may move, change its size and its corners, come and go with an opacity, and lie on
+/// other glass. Words on it have the colors of the style, light or dark, and read well over any photo.
 ///
 /// ```ignore
-/// div().relative().rounded(style.metrics.card_radius).child(glass(style.metrics.card_radius)).child("Dinner at six")
+/// div().p(px(14.)).on_glass(glass(px(22.))).child("Dinner at six")
+/// div().p(px(14.)).on_glass(glass(px(22.)).thick(1.).tinted(c.critical)).child("The door is open")
 /// ```
-pub fn glass(radius: Pixels) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let style = cx.style();
-            let c = &style.colors;
-            pane_of_glass(bounds, radius, c.glass, c.glass_edge, &style, window, cx);
-        },
-    )
-    .absolute()
-    .inset_0()
+#[derive(Clone, Copy, Debug, PartialEq, IntoElement)]
+pub struct Glass {
+    corners: Corners<Pixels>,
+    thickness: f32,
+    height: f32,
+    tint: Option<Hsla>,
+    is_clear: bool,
+    touch: Option<Touch>,
 }
 
-fn pane_of_glass(
-    bounds: Bounds<Pixels>,
-    radius: Pixels,
-    tint: Hsla,
-    edge: Hsla,
-    style: &Style,
-    window: &mut Window,
-    cx: &App,
-) {
-    let radii = Corners::all(radius);
-    behind(bounds, radii, style, window, cx);
-    window.paint_quad(quad(bounds, radii, tint, px(0.), transparent_black(), BorderStyle::Solid));
-    // Light falls on the upper edge.
-    window.paint_inset_shadows(bounds, radii, &[BoxShadow::new(px(0.), px(1.), edge).inset()]);
+/// Where somebody touches the glass, from its upper left corner, and how much, from 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    pub at: Point<Pixels>,
+    pub much: f32,
+}
+
+/// A pane with corners this round.
+pub fn glass(radius: impl Into<Pixels>) -> Glass {
+    Glass {
+        corners: Corners::all(radius.into()),
+        thickness: 0.5,
+        height: 1.,
+        tint: None,
+        is_clear: false,
+        touch: None,
+    }
+}
+
+impl Glass {
+    /// With corners that are not all the same.
+    pub fn corners(mut self, corners: Corners<Pixels>) -> Self {
+        self.corners = corners;
+        self
+    }
+
+    /// From 0 to 1, and 0.5 without this. The thicker, the less can be made out behind it. A small thing over a photo is
+    /// thin, and what somebody reads for a while is thick.
+    pub fn thick(mut self, thickness: f32) -> Self {
+        self.thickness = thickness.clamp(0., 1.);
+        self
+    }
+
+    /// How far it is above the page: 0 lies on it and has no shadow, 1 floats, and 2 is in front of everything, such as a
+    /// dialog. It is 1 without this.
+    pub fn high(mut self, height: f32) -> Self {
+        self.height = height.max(0.);
+        self
+    }
+
+    /// Glass of a color, such as for a warning, or for the one thing to do. As strong as the color is opaque.
+    pub fn tinted(mut self, tint: impl Into<Hsla>) -> Self {
+        self.tint = Some(tint.into());
+        self
+    }
+
+    /// A lens without any blur, for something small that lies over what it is about, such as the light on the picked one
+    /// of a few. Words behind it stay as they are, so it has none on it.
+    pub fn clear(mut self) -> Self {
+        self.is_clear = true;
+        self
+    }
+
+    /// Light that spreads from where somebody touches it.
+    pub fn touched(mut self, touch: impl Into<Option<Touch>>) -> Self {
+        self.touch = touch.into().filter(|touch| touch.much > 0.);
+        self
+    }
+
+    /// What the renderer needs to know, on a screen with this many pixels for each of ours.
+    fn material(&self, unit: f32, style: &Style) -> hub_glass::Glass {
+        let c = &style.colors;
+        let between = |thin: f32, thick: f32| thin + (thick - thin) * self.thickness;
+        // White and black ones have to do with what is behind them, so they are a little like the page.
+        let ground = Hsla { a: 1., ..c.flyout };
+        let share = if self.is_clear { 0.06 } else { between(0.3, 0.7) };
+        let tint = match self.tint {
+            // As much color as was asked for, whatever is behind.
+            Some(tint) => blend(ground, Hsla { a: 1., ..tint }, tint.a).opacity(share + (1. - share) * tint.a * 0.7),
+            None if self.is_clear => white().opacity(share),
+            None => ground.opacity(share),
+        };
+        let range = match (self.is_clear, self.tint.is_some(), style.dark) {
+            (true, ..) => Range::Whole,
+            // Its words have a color of their own, that goes with the tint.
+            (_, true, true) => Range::AtMost(between(0.12, 0.1)),
+            (_, true, false) => Range::Whole,
+            (_, false, true) => Range::AtMost(between(0.07, 0.045)),
+            (_, false, false) => Range::AtLeast(between(0.7, 0.82)),
+        };
+        let corners = self.corners.map(|corner| corner.as_f32() * unit);
+        let roundest = self.corners.max().as_f32();
+        let bevel = if self.is_clear { roundest * 0.8 } else { (4. + roundest * 0.7).min(16.) };
+        let light = match self.touch {
+            Some(Touch { at, much }) => Light {
+                at: [at.x.as_f32() * unit, at.y.as_f32() * unit],
+                reach: 90. * unit,
+                bright: much.min(1.),
+                color: [1.; 3],
+            },
+            None => Light::default(),
+        };
+        hub_glass::Glass {
+            unit,
+            corners: [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left],
+            blur: if self.is_clear { 0. } else { between(5., 24.) * unit },
+            tint: parts(tint),
+            ground: parts(ground),
+            range,
+            vivid: if self.is_clear { 1.05 } else { between(1.6, 1.3) },
+            bevel: bevel * unit,
+            bend: bevel * 2. * unit,
+            apart: 0.05,
+            shine: if style.dark { 0.6 } else { 0.95 },
+            outline: if style.dark { 0.3 } else { 0.1 },
+            shadow: self.shadow(unit, style.dark),
+            light,
+        }
+    }
+
+    fn shadow(&self, unit: f32, is_dark: bool) -> Shadow {
+        let height = self.height;
+        let dark = height.min(1.) * if is_dark { 0.36 } else { 0.15 } * (1. + 0.25 * (height - 1.).max(0.));
+        Shadow { down: (2. + 6. * height) * unit, blur: (4. + 10. * height) * unit, dark }
+    }
+
+    fn paint(self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
+        self.paint_in(bounds, &cx.style(), window, cx);
+    }
+
+    fn paint_in(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window, cx: &App) {
+        if !is_glass(window, cx) {
+            return self.paint_paper(bounds, style, window);
+        }
+        let material = self.material(window.scale_factor(), style);
+        // Panes that are made of the same are the same to the renderer, wherever they are and however large.
+        let name = ElementId::NamedInteger("glass".into(), material.fingerprint());
+        window.with_global_id(name, |id, window| {
+            window.with_element_state(id, |blank: Option<Option<Blank>>, window| {
+                let blank = blank.unwrap_or_else(|| Blank::of(material));
+                let painted = blank.as_ref().map(|blank| window.paint_dynamic_texture(bounds, blank.0));
+                if let Some(Err(error)) = painted {
+                    tracing::warn!(%error, "glass could not be painted");
+                }
+                ((), blank)
+            });
+        });
+    }
+
+    /// The same without anything to see through it.
+    fn paint_paper(self, bounds: Bounds<Pixels>, style: &Style, window: &mut Window) {
+        let c = &style.colors;
+        if self.is_clear {
+            let edge = white().opacity(0.3);
+            return window.paint_quad(quad(bounds, self.corners, c.selected, px(1.), edge, BorderStyle::Solid));
+        }
+        let Shadow { down, blur, dark } = self.shadow(1., style.dark);
+        let shadow = BoxShadow::new(px(0.), px(down), black().opacity(dark)).blur_radius(px(blur));
+        window.paint_drop_shadows(bounds, self.corners, &[shadow]);
+        let ground = Hsla { a: 1., ..c.flyout };
+        let color = self.tint.map_or(ground, |tint| blend(ground, Hsla { a: 1., ..tint }, tint.a));
+        window.paint_quad(quad(bounds, self.corners, color, px(1.), c.flyout_border, BorderStyle::Solid));
+        if let Some(Touch { much, .. }) = self.touch {
+            window.paint_quad(fill(bounds, white().opacity(0.12 * much)).corner_radii(self.corners));
+        }
+    }
+}
+
+impl RenderOnce for Glass {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let is_there = |_, window: &mut Window, _: &mut App| {
+            // A list that scrolls is drawn once and then only moved. Glass has to look at what is behind it every time.
+            window.note_native_view_placement();
+        };
+        canvas(is_there, move |bounds, (), window, cx| self.paint(bounds, window, cx)).absolute().inset_0()
+    }
+}
+
+/// Puts something on a pane of glass.
+pub trait OnGlass: Styled + ParentElement + Sized {
+    fn on_glass(self, glass: Glass) -> Self {
+        self.relative().child(glass)
+    }
+}
+
+impl<T: Styled + ParentElement> OnGlass for T {}
+
+/// Tells the renderer what a pane is made of for as long as it is there, see [`hub_glass`].
+struct Blank(DynamicTexture);
+
+impl Blank {
+    fn of(material: hub_glass::Glass) -> Option<Self> {
+        let texture = DynamicTexture::new_gpu(size(DevicePixels(1), DevicePixels(1)));
+        let texture = texture.inspect_err(|error| tracing::warn!(%error, "there is no more glass")).ok()?;
+        hub_glass::put(texture.id().atlas_texture_id().index, material);
+        Some(Self(texture))
+    }
+}
+
+impl Drop for Blank {
+    fn drop(&mut self) {
+        hub_glass::take(self.0.id().atlas_texture_id().index);
+        self.0.remove();
+    }
+}
+
+fn parts(color: Hsla) -> [f32; 4] {
+    let color = color.to_rgb();
+    [color.r, color.g, color.b, color.a]
+}
+
+/// Whether glass is glass here. A computer without a graphics card has better things to do than to blur, and people can
+/// turn off transparency in their system. `HUB_GLASS` is for trying out either: `1` for glass, and `0` for paper.
+pub fn is_glass(window: &Window, cx: &App) -> bool {
+    static WANTED: OnceLock<Option<bool>> = OnceLock::new();
+    static HAS_CARD: OnceLock<bool> = OnceLock::new();
+    let wanted = WANTED.get_or_init(|| std::env::var("HUB_GLASS").ok().map(|wanted| wanted == "1"));
+    let has_card = || *HAS_CARD.get_or_init(|| window.gpu_specs().is_some_and(|card| !card.is_software_emulated));
+    hub_glass::IS_THERE && wanted.unwrap_or_else(|| lets_through(cx) && has_card())
 }
 
 /// What a [`Backdrop`](crate::Backdrop) melts into: the picture gets softer and darker on the way down, until white words
@@ -122,87 +325,55 @@ const MELTS_IN: Duration = Duration::from_millis(450);
 /// A thin pane on what a picture has melted into, for what belongs together there. Put it in like [`glass`]. Where there
 /// is no picture it is paper.
 pub fn pane(radius: Pixels) -> impl IntoElement {
+    let thin = glass(radius).thick(0.).high(0.);
+    either(radius, thin, |cx| cx.style().on_photo)
+}
+
+/// The one thing in front of a scene that everything is about: thicker than most [`glass`], with a shadow that lifts it
+/// off. Put it in like [`glass`].
+pub fn sheet(radius: Pixels) -> impl IntoElement {
+    let thick = glass(radius).thick(0.8).high(2.);
     canvas(
         |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let radii = Corners::all(radius);
-            let style = cx.style();
-            if !style.on_photo {
-                let c = &style.colors;
-                return window.paint_quad(quad(bounds, radii, c.card, px(1.), c.card_border, BorderStyle::Solid));
-            }
-            let light = linear_gradient(
-                180.,
-                linear_color_stop(white().opacity(0.105), 0.),
-                linear_color_stop(white().opacity(0.06), 1.),
-            );
-            window.paint_quad(quad(bounds, radii, light, px(1.), white().opacity(0.085), BorderStyle::Solid));
-            let edge = BoxShadow::new(px(0.), px(1.), white().opacity(0.13)).inset();
-            window.paint_inset_shadows(bounds, radii, &[edge]);
+        move |bounds, (), window, cx| match has_scene(cx) {
+            // It is always night in a scene.
+            true => thick.paint_in(bounds, &cx.style().by_night(cx), window, cx),
+            false => thick.paint(bounds, window, cx),
         },
     )
     .absolute()
     .inset_0()
-}
-
-/// The one thing in front of a scene that everything is about: thicker than [`glass`], with an edge that catches the
-/// light and a shadow that lifts it off. In a theme without a scene it is paper. Put it in like [`glass`].
-pub fn sheet(radius: Pixels) -> impl IntoElement {
-    thick(radius, has_scene)
 }
 
 /// What lifts off a page for as long as somebody needs it, such as the menu on Home. Nothing below it can be read
 /// through it. Put it in like [`glass`].
-pub fn raised(radius: Pixels) -> impl IntoElement {
-    thick(radius, |cx| cx.style().on_photo)
+pub fn raised(radius: Pixels) -> Glass {
+    glass(radius).thick(0.7)
 }
 
-/// Glass if there is a picture to see through it, and paper otherwise.
-fn thick(radius: Pixels, is_glass: fn(&App) -> bool) -> impl IntoElement {
+/// Glass if `is_glass`, and paper otherwise.
+fn either(radius: Pixels, glass: Glass, is_glass: fn(&App) -> bool) -> impl IntoElement {
     canvas(
-        |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let radii = Corners::all(radius);
-            if !is_glass(cx) {
-                let c = &cx.style().colors;
-                let shadow = BoxShadow::new(px(0.), px(8.), c.shadow.opacity(0.4)).blur_radius(px(16.));
-                window.paint_drop_shadows(bounds, radii, &[shadow.spread_radius(px(-4.))]);
-                return window.paint_quad(quad(bounds, radii, c.flyout, px(1.), c.card_border, BorderStyle::Solid));
-            }
-            let style = cx.style().by_night(cx);
-            let shadows = [
-                // One from far above, and one where it nearly touches.
-                BoxShadow::new(px(0.), px(28.), black().opacity(0.55)).blur_radius(px(36.)).spread_radius(px(-4.)),
-                BoxShadow::new(px(0.), px(2.), black().opacity(0.4)).blur_radius(px(6.)),
-            ];
-            window.paint_drop_shadows(bounds, radii, &shadows);
-            behind(bounds, radii, &style, window, cx);
-            // As dark as the frame of a window, with a little light in it.
-            let tint = blend(style.colors.window, white(), 0.06).opacity(0.74);
-            window.paint_quad(quad(bounds, radii, tint, px(1.), white().opacity(0.13), BorderStyle::Solid));
-            // The light comes from above, and the higher the more of it.
-            let light = linear_gradient(
-                180.,
-                linear_color_stop(white().opacity(0.07), 0.),
-                linear_color_stop(white().opacity(0.), 0.7),
-            );
-            window.paint_quad(quad(bounds, radii, light, px(0.), transparent_black(), BorderStyle::Solid));
-            let edge = BoxShadow::new(px(0.), px(1.), white().opacity(0.22)).inset();
-            window.paint_inset_shadows(bounds, radii, &[edge]);
+        |_, window, _| window.note_native_view_placement(),
+        move |bounds, (), window, cx| match is_glass(cx) {
+            true => glass.paint(bounds, window, cx),
+            false => paint_card(bounds, radius, window, cx),
         },
     )
     .absolute()
     .inset_0()
+}
+
+fn paint_card(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window, cx: &App) {
+    let c = &cx.style().colors;
+    window.paint_quad(quad(bounds, Corners::all(radius), c.card, px(1.), c.card_border, BorderStyle::Solid));
 }
 
 /// What holds things together on a page, where there is nothing to see through glass. Put it in like [`glass`].
 pub fn paper(radius: Pixels) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, (), window, cx| {
-            let c = &cx.style().colors;
-            window.paint_quad(quad(bounds, Corners::all(radius), c.card, px(1.), c.card_border, BorderStyle::Solid));
-        },
+        move |bounds, (), window, cx| paint_card(bounds, radius, window, cx),
     )
     .absolute()
     .inset_0()
@@ -246,18 +417,4 @@ pub fn floating_sheet(radius: Pixels) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
-}
-
-/// What is seen through the glass.
-fn behind(bounds: Bounds<Pixels>, radii: Corners<Pixels>, style: &Style, window: &mut Window, cx: &App) {
-    let id = window.window_handle().window_id();
-    let Some(Glazed { picture, size, .. }) = cx.try_global::<Frosted>().and_then(|frosted| frosted.0.get(&id)) else {
-        let color = style.colors.window;
-        window.paint_quad(quad(bounds, radii, color, px(0.), transparent_black(), BorderStyle::Solid));
-        return;
-    };
-    let whole = Bounds { origin: Point::default(), size: *size };
-    if let Err(error) = window.paint_image(bounds, whole, radii, picture.clone(), 0, false) {
-        tracing::warn!(%error, "glass could not be painted");
-    }
 }

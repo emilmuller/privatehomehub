@@ -25,10 +25,10 @@ pub fn over_photo<V, E: IntoElement>(cx: &mut Context<V>, draw: impl FnOnce(&mut
 }
 
 fn its_style(cx: &App) -> Arc<Style> {
-    let mut style = Style::clone(&own(cx));
-    style.colors = style.colors.on_photo();
+    let own = own(cx);
     // Its words are white, so nothing below them may be.
-    style.dark = true;
+    let mut style = if own.dark { Style::clone(&own) } else { own.by_night(cx) };
+    style.colors = style.colors.on_photo();
     style.on_photo = true;
     Arc::new(style)
 }

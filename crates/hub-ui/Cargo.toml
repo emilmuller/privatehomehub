@@ -12,6 +12,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-earth.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
+hub-glass.workspace = true
 hub-gpu.workspace = true
 hub-icons.workspace = true
 hub-scenes.workspace = true

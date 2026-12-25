@@ -177,7 +177,7 @@ impl Render for SavedPlaces {
         if !self.floats {
             return list;
         }
-        let list = floats(cx).occlude().w(wide(340.)).p(px(5.)).pt(px(9.)).mt(px(4.)).child(list);
+        let list = floats().occlude().w(wide(340.)).p(px(5.)).pt(px(9.)).mt(px(4.)).child(list);
         div().h_0().child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(list)).beyond_window())
     }
 }

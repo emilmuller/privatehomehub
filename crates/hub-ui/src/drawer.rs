@@ -185,7 +185,7 @@ pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, windo
     let rest = all.height - top;
     // A click beside it only closes it, as with every menu. The title bar goes on working.
     let behind = div().id("behind-the-list").occlude().w(all.width - rail).h(rest);
-    let list = floats(cx)
+    let list = floats()
         .id("list-under-its-name")
         .overflow_hidden()
         .flex()

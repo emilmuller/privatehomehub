@@ -1,5 +1,7 @@
 //! What a pane is made of, in our words and in those of the shader.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use bytemuck::{Pod, Zeroable};
 
 use crate::blur::halved;
@@ -32,6 +34,15 @@ pub struct Glass {
     pub outline: f32,
     pub shadow: Shadow,
     pub light: Light,
+}
+
+impl Glass {
+    /// The same for two panes that are made of the same.
+    pub fn fingerprint(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        bytemuck::bytes_of(&Pane::new(self, [0.; 4], [0.; 4], 1.)).hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 /// How much of the light behind the glass comes through, as relative luminance. It is what the contrast of words is

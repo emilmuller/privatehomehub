@@ -9264,6 +9264,7 @@ dependencies = [
  "gpui-kit",
  "hub-earth",
  "hub-emoji",
+ "hub-glass",
  "hub-gpu",
  "hub-icons",
  "hub-scenes",

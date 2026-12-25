@@ -955,7 +955,9 @@ pub(crate) fn draw_scene(
                 bound.set_pipeline(pass, &pipelines.opaque_quads);
                 bound.set_bind_group(pass, 0, scene_globals);
                 bound.set_bind_group(pass, 1, &upload.quads.group);
-                pass.draw(0..4, quads);
+                // The shader counts them from the last one down.
+                let count = scene.quads.len() as u32;
+                pass.draw(0..4, count - quads.end..count - quads.start);
                 continue;
             }
             StepKind::Glass(..) => {

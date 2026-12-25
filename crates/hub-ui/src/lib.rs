@@ -108,7 +108,7 @@ pub use frame::{
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
     side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
-pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
+pub use glass::{FLOATING_SHADOW, Glass, OnGlass, Touch, floating_sheet, glass, is_glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};

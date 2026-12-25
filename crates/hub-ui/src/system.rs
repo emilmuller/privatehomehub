@@ -39,6 +39,8 @@ pub(crate) struct System {
     pub accent: Accent,
     /// Whether windows get the material of the system behind them.
     pub material: bool,
+    /// Whether things may be seen through. People can turn that off.
+    pub transparency: bool,
     /// How many times as large as usual text should be.
     pub text: f32,
 }
@@ -52,7 +54,7 @@ impl System {
             Platform::MacOs => 0x007aff,
             Platform::Gnome => 0x3584e4,
         };
-        Self { accent: Accent::from_one(rgb(accent)), material: false, text: 1. }
+        Self { accent: Accent::from_one(rgb(accent)), material: false, transparency: true, text: 1. }
     }
 }
 
@@ -78,6 +80,11 @@ fn learn(system: System, cx: &mut App) {
 /// because the material has those of the desktop.
 pub fn has_material(cx: &App) -> bool {
     cx.global::<System>().material && worn(cx).tones.is_none()
+}
+
+/// Whether things may be seen through. People can turn that off for their whole system.
+pub(crate) fn lets_through(cx: &App) -> bool {
+    cx.global::<System>().transparency
 }
 
 /// Puts the material of the system behind a window, and tells the system whether the window is dark. Its shadow, its
@@ -179,8 +186,9 @@ mod windows_11 {
         // The material came with version 22H2 of Windows 11, and people can turn it off.
         let is_new =
             ApiInformation::IsApiContractPresentByMajor(&HSTRING::from("Windows.Foundation.UniversalApiContract"), 15)?;
-        let material = is_new && settings.AdvancedEffectsEnabled()?;
-        Ok(System { accent: Accent { light, dark }, material, text: settings.TextScaleFactor()? as f32 })
+        let transparency = settings.AdvancedEffectsEnabled()?;
+        let text = settings.TextScaleFactor()? as f32;
+        Ok(System { accent: Accent { light, dark }, material: is_new && transparency, transparency, text })
     }
 
     pub fn wants_motion() -> bool {
@@ -224,7 +232,7 @@ mod macos {
         cx.spawn(async move |cx| {
             loop {
                 let color = cx.background_executor().spawn(async { ask() }).await;
-                cx.update(|cx| learn(System { accent: Accent::from_one(rgb(color)), material: false, text: 1. }, cx));
+                cx.update(|cx| learn(System { accent: Accent::from_one(rgb(color)), ..*cx.global::<System>() }, cx));
                 cx.background_executor().timer(AGAIN).await;
             }
         })
