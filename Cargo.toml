@@ -54,6 +54,7 @@ hub-emoji = { path = "crates/hub-emoji" }
 hub-home = { path = "crates/hub-home" }
 hub-away = { path = "crates/hub-away" }
 hub-bridge = { path = "crates/hub-bridge" }
+hub-python = { path = "crates/hub-python" }
 hub-reach = { path = "crates/hub-reach" }
 hub-homes = { path = "crates/hub-homes" }
 hub-homes-ui = { path = "crates/hub-homes-ui" }

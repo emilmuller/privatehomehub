@@ -16,12 +16,12 @@ use std::{
     },
     path::Path,
     ptr,
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation},
+        Foundation::{ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation},
         Security::{
             ACL,
             Authorization::{
@@ -30,7 +30,9 @@ use windows::{
             },
             CONTAINER_INHERIT_ACE, CopySid, DACL_SECURITY_INFORMATION, DeriveCapabilitySidsFromName, EqualSid, FreeSid,
             GetLengthSid,
-            Isolation::DeriveAppContainerSidFromAppContainerName,
+            Isolation::{
+                CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+            },
             OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
         },
         Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE},
@@ -63,9 +65,11 @@ pub fn is_possible() -> bool {
 }
 
 pub struct Child {
-    process: Arc<OwnedHandle>,
     /// Has everything in it that the program starts, and ends all of that when it is closed.
     job: OwnedHandle,
+    process: Arc<OwnedHandle>,
+    /// Goes last, when nothing runs in it any more.
+    _registered: Registered,
     is_stopped: bool,
 }
 
@@ -108,12 +112,13 @@ pub fn start(program: &Program) -> io::Result<Running> {
     let (stdout, its_stdout) = io::pipe()?;
     let (stderr, its_stderr) = io::pipe()?;
     let its = [stdin, OwnedHandle::from(its_stdout), OwnedHandle::from(its_stderr)];
+    let registered = Registered::new(&program.name)?;
     let process = create(program, &container, &readers, &job, &its)?;
     let output = |pipe: io::PipeReader| Some(Box::new(tokio::fs::File::from_std(OwnedHandle::from(pipe).into())) as _);
     Ok(Running {
         stdout: output(stdout),
         stderr: output(stderr),
-        child: Child { process: Arc::new(process), job, is_stopped: false },
+        child: Child { job, process: Arc::new(process), _registered: registered, is_stopped: false },
     })
 }
 
@@ -219,6 +224,48 @@ fn job() -> Result<OwnedHandle> {
     set(&job, JobObjectExtendedLimitInformation, &limits)?;
     set(&job, JobObjectBasicUIRestrictions, &others)?;
     Ok(job)
+}
+
+/// Windows only starts something in a container that it knows, and makes a few folders for each. So it only knows those
+/// in which something runs. What was opened up to one stays open to the next one with the same name.
+struct Registered(String);
+
+/// Each name as often as it is used.
+static IN_USE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn in_use() -> MutexGuard<'static, Vec<String>> {
+    IN_USE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Registered {
+    fn new(name: &str) -> Result<Self> {
+        let mut in_use = in_use();
+        if !in_use.iter().any(|other| other == name) {
+            let text = HSTRING::from(name);
+            // SAFETY: What comes back is freed once.
+            match unsafe { CreateAppContainerProfile(&text, &text, &text, None) } {
+                Ok(sid) => drop(unsafe { FreeSid(sid) }),
+                // Left over from an app that ended without a goodbye.
+                Err(error) if error.code() == ERROR_ALREADY_EXISTS.to_hresult() => {}
+                Err(error) => return Err(error),
+            }
+        }
+        in_use.push(name.to_owned());
+        Ok(Self(name.to_owned()))
+    }
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        let mut in_use = in_use();
+        if let Some(at) = in_use.iter().position(|name| *name == self.0) {
+            in_use.swap_remove(at);
+        }
+        if !in_use.contains(&self.0) {
+            // SAFETY: It only takes a text.
+            let _ = unsafe { DeleteAppContainerProfile(&HSTRING::from(self.0.as_str())) };
+        }
+    }
 }
 
 /// Whom something is opened up to. A SID is made of parts with 32 bits.

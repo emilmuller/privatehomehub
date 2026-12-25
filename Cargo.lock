@@ -8692,6 +8692,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-python"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "data-encoding",
+ "hub-sandbox",
+ "regex",
+ "reqwest",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "zip",
+]
+
+[[package]]
 name = "hub-reach"
 version = "0.1.0"
 dependencies = [
