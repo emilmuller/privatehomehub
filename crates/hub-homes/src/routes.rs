@@ -43,7 +43,7 @@ impl From<HomesError> for ApiError {
     fn from(error: HomesError) -> Self {
         match error {
             HomesError::NotFound => Self::not_found(),
-            HomesError::NotAllowed => Self::new(ProblemCode::NotAllowed, "Only they can change that"),
+            HomesError::NotAllowed => Self::new(ProblemCode::NotAllowed, "You don't have permission to change this"),
             HomesError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This invitation is no longer valid"),
             HomesError::Refused(why) => Self::refused(why),
             HomesError::Bridge(error) => {

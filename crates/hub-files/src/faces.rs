@@ -116,7 +116,9 @@ impl Files {
     pub async fn recognise(&self, viewer: &Viewer, person: Uuid, yes: bool) -> Result<()> {
         self.0.home.person(person).await?.ok_or(FilesError::NotFound)?;
         if self.0.vault.decides_for(viewer.user, &[person]).await?.is_empty() {
-            return Err(FilesError::NotAllowed("Only this person can change that"));
+            return Err(FilesError::NotAllowed(
+                "Only this person, or someone who manages their account, can change this",
+            ));
         }
         if yes {
             sqlx::query("insert into recognised (person, said_by) values ($1, $2) on conflict do nothing")

@@ -139,6 +139,11 @@ impl Today {
         }
     }
 
+    /// Whether the hub has said what is on today.
+    pub fn has_day(&self) -> bool {
+        self.day.is_some()
+    }
+
     pub fn brief(&self) -> &Brief {
         &self.brief
     }

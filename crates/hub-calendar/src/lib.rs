@@ -245,7 +245,7 @@ impl Calendars {
         for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
             // Somebody may have been taken out of a circle in this very moment.
             let Ok(store) = stores.of(audience) else { continue };
-            if store.is_first_offer(&offer.id).await? {
+            if store.is_first_offer(&offer.id, &offer.name).await? {
                 let there = stores.calendars().await?;
                 let details = CalendarDetails {
                     name: offer.name.clone(),
@@ -266,17 +266,24 @@ impl Calendars {
             }
             _ => true,
         });
+        for calendar in &mut calendars {
+            if let CalendarContent::Provided { by, .. } = &calendar.details.content {
+                calendar.to_add = offers.iter().find(|about| about.id == *by).and_then(|about| about.to_add.clone());
+            }
+        }
         Ok(calendars)
     }
 
-    /// Ticks off or moves something that another part of the hub put into this calendar.
+    /// Ticks off, moves or adds something in a calendar that another part of the hub fills.
     pub async fn touch(&self, viewer: Viewer, calendar: Uuid, touch: TouchProvided) -> Result<()> {
         let calendar = self.stores(viewer).await?.calendar(calendar).await?;
         let CalendarContent::Provided { by, .. } = calendar.details.content else {
             return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
-        self.providers.touch(&Touched { viewer, by, with: touch.with, when: touch.when, zone }).await
+        self.providers
+            .touch(&Touched { viewer, by, with: touch.with, title: touch.title, when: touch.when, zone })
+            .await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {

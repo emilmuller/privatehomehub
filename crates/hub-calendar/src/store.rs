@@ -360,6 +360,7 @@ impl Store {
             id: row.id,
             audience: self.audience,
             version: row.version,
+            to_add: None,
             details: CalendarDetails {
                 name: row.name,
                 description: row.description,
@@ -386,11 +387,26 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next().map(|row| self.calendar_from(row)))
     }
 
-    /// Whether a calendar that fills itself has not been offered here before.
-    pub async fn is_first_offer(&self, by: &str) -> Result<bool> {
-        let query = "insert into offered_calendars (provider) values ($1) on conflict do nothing";
-        let done = sqlx::query(query).bind(by).execute(&mut *self.connection().await?).await?;
-        Ok(done.rows_affected() == 1)
+    /// Whether a calendar that fills itself has not been offered here before. One that is there already takes over a new
+    /// name of what fills it, unless somebody has called it something else.
+    pub async fn is_first_offer(&self, by: &str, name: &str) -> Result<bool> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let query = "insert into offered_calendars (provider, name) values ($1, $2)
+            on conflict (provider) do update set name = excluded.name
+            where offered_calendars.name is distinct from excluded.name
+            returning old.provider is null, old.name";
+        let changed: Option<(bool, Option<String>)> =
+            sqlx::query_as(query).bind(by).bind(name).fetch_optional(&mut *tx).await?;
+        if let Some((false, Some(before))) = &changed {
+            let query = "with renamed as (
+                    update entities e set name = $2, updated_at = now() from calendars c
+                    where e.id = c.id and e.name = $3 and c.content ->> 'by' = $1 returning e.id
+                ) update calendars set version = version + 1 where id in (select id from renamed)";
+            sqlx::query(query).bind(by).bind(name).bind(before).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(changed.is_some_and(|(is_first, _)| is_first))
     }
 
     pub async fn add_calendar(&self, details: CalendarDetails) -> Result<Calendar> {
@@ -414,7 +430,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: 1, details })
+        Ok(Calendar { id, audience: self.audience, version: 1, to_add: None, details })
     }
 
     pub async fn change_calendar(&self, id: Uuid, version: i64, details: CalendarDetails) -> Result<Calendar> {
@@ -438,7 +454,7 @@ impl Store {
         }
         rename(&mut tx, id, &details.name).await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: version + 1, details })
+        Ok(Calendar { id, audience: self.audience, version: version + 1, to_add: None, details })
     }
 
     /// Deletes a calendar with all its events.

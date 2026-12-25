@@ -1,4 +1,4 @@
-//! The page of what the AI does without being told each time: the tasks of whoever is signed in, how much it does without
+//! The page of what the AI does without being told each time: the scheduled tasks of whoever is signed in, how much it does without
 //! being asked, and what came of that.
 
 use gpui_kit::prelude::*;
@@ -11,7 +11,7 @@ use crate::{
     tasks::{ShowChat, Tasks},
 };
 
-pub const NAME: &str = "Tasks";
+pub const NAME: &str = "Scheduled";
 
 const EXAMPLES: [&str; 3] =
     ["Sort all my mail", "Tell me every morning what's on today", "Add new photos to the right albums"];
@@ -50,7 +50,7 @@ impl Render for Jobs {
         let words = "How much your assistant does without being asked. Even at the highest level, it asks before writing \
                      to people outside your home, paying for something, unlocking a door or deleting something \
                      permanently.";
-        let asked = "Tasks run on your hub, even when your computer is off. You can also ask for one in a chat.";
+        let asked = "They run on your hub, even when your computer is off. You can also ask for one in a chat.";
         let section = |title: &'static str, words: &'static str| {
             div()
                 .flex()
@@ -67,7 +67,7 @@ impl Render for Jobs {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
-                    .child(section("Your tasks", asked))
+                    .child(section("Scheduled tasks", asked))
                     .child(self.tasks.clone())
                     .child(section("Autonomy", words).pt(px(16.)))
                     .child(self.noticed.clone()),

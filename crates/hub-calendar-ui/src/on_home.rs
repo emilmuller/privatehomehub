@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::{calendar::*, front::HomeSize};
-use hub_ui::{ActiveStyle, StyledText, Tile, front, region, two_lines};
+use hub_ui::{ActiveStyle, StyledText, Tile, front, region, tile_words};
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 
 use crate::{
@@ -42,7 +42,7 @@ pub fn upcoming(everybody: &Entity<Everybody>, size: HomeSize, width: Pixels, cx
     if found.is_empty() {
         let go = |_: &ClickEvent, _: &mut Window, cx: &mut App| go_to(CALENDAR.id, cx);
         let icon = front(CALENDAR.icon.size(px(32.)));
-        let words = two_lines(icon, "No events", "You have no events in the next two months", false, cx);
+        let words = tile_words(icon, "No events", "You have no events in the next two months", cx);
         return Some(Tile::new("no-events", "No events", go).child(words).into_any_element());
     }
     let lines = found.into_iter().enumerate().map(|(index, found)| line(index, index == 0, found, &now, cx));

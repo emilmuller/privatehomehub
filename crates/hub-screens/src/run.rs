@@ -769,6 +769,7 @@ impl Seen {
 /// Asks a program for everything it is for.
 const BRINGS: &str = "__hub.brings({
     page: typeof view === 'function', glance: typeof glance === 'function', calendar: typeof calendar === 'function',
+    plans: typeof calendar === 'function' && typeof actions !== 'undefined' && typeof actions?.plan === 'function',
     notices: typeof notices === 'function',
 }, typeof adds === 'undefined' ? null : adds, typeof replaces === 'undefined' ? null : replaces,
     typeof rules === 'undefined' ? null : rules)";

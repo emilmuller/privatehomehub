@@ -66,10 +66,10 @@ async fn files_as_a_drive() {
     let in_app = async |space, parent| session.files(space, parent, 0).await.unwrap();
 
     // What is put on the drive shows up in the app, and saving again makes no second file.
-    assert_eq!(drive.send("MKCOL", "For%20everyone/House", &[], b"").await.status(), StatusCode::CREATED);
-    assert_eq!(drive.put("For%20everyone/House/rent.txt", b"").await, StatusCode::CREATED);
-    assert_eq!(drive.put("For%20everyone/House/rent.txt", b"900").await, StatusCode::NO_CONTENT);
-    assert_eq!(drive.put("For%20everyone/House/rent.txt", b"950 a month").await, StatusCode::NO_CONTENT);
+    assert_eq!(drive.send("MKCOL", "Everyone%20at%20home/House", &[], b"").await.status(), StatusCode::CREATED);
+    assert_eq!(drive.put("Everyone%20at%20home/House/rent.txt", b"").await, StatusCode::CREATED);
+    assert_eq!(drive.put("Everyone%20at%20home/House/rent.txt", b"900").await, StatusCode::NO_CONTENT);
+    assert_eq!(drive.put("Everyone%20at%20home/House/rent.txt", b"950 a month").await, StatusCode::NO_CONTENT);
     let house = &in_app(Audience::Home, None).await[0];
     let rent = &in_app(Audience::Home, Some(house.id)).await[0];
     assert_eq!((rent.name.as_str(), rent.size), ("rent.txt", 11));
@@ -78,10 +78,12 @@ async fn files_as_a_drive() {
     assert_eq!(versions.iter().map(|file| file.size).collect::<Vec<_>>(), [3]);
 
     // Parts can be read, and files written by programs that move the new one over the old one stay the same file.
-    let part = looking.send("GET", "For%20everyone/House/rent.txt", &[("range", "bytes=4-6")], b"").await;
+    let part = looking.send("GET", "Everyone%20at%20home/House/rent.txt", &[("range", "bytes=4-6")], b"").await;
     assert_eq!((part.status(), part.text().await.unwrap().as_str()), (StatusCode::PARTIAL_CONTENT, "a m"));
-    drive.put("For%20everyone/House/rent.tmp", b"1000").await;
-    assert!(drive.moved("For%20everyone/House/rent.tmp", "For%20everyone/House/rent.txt").await.is_success());
+    drive.put("Everyone%20at%20home/House/rent.tmp", b"1000").await;
+    assert!(
+        drive.moved("Everyone%20at%20home/House/rent.tmp", "Everyone%20at%20home/House/rent.txt").await.is_success()
+    );
     let now = in_app(Audience::Home, Some(house.id)).await;
     assert_eq!((now.len(), now[0].id, now[0].size), (1, rent.id, 4));
 
@@ -93,31 +95,31 @@ async fn files_as_a_drive() {
     let id = other.id.simple().to_string();
     let mark = &id[id.len() - 6..];
     let name = format!("rent%20({mark}).txt");
-    assert!(drive.list("For%20everyone/House/").await.contains(mark));
-    let found = drive.send("GET", &format!("For%20everyone/House/{name}"), &[], b"").await;
+    assert!(drive.list("Everyone%20at%20home/House/").await.contains(mark));
+    let found = drive.send("GET", &format!("Everyone%20at%20home/House/{name}"), &[], b"").await;
     assert_eq!(found.text().await.unwrap(), "another");
 
     // What is private stays with its person, and apps that may not see it do not learn that it exists.
-    drive.put("Only%20me/present.txt", b"a bicycle").await;
-    assert!(drive.list("Only%20me/").await.contains("present.txt"));
-    assert!(!annas.list("Only%20me/").await.contains("present.txt"));
-    assert!(!looking.list("").await.contains("Only%20me"));
-    assert_eq!(looking.send("GET", "Only%20me/", &[], b"").await.status(), StatusCode::NOT_FOUND);
+    drive.put("Private/present.txt", b"a bicycle").await;
+    assert!(drive.list("Private/").await.contains("present.txt"));
+    assert!(!annas.list("Private/").await.contains("present.txt"));
+    assert!(!looking.list("").await.contains("Private"));
+    assert_eq!(looking.send("GET", "Private/", &[], b"").await.status(), StatusCode::NOT_FOUND);
     // Without permission nothing changes.
-    assert_eq!(looking.put("For%20everyone/x.txt", b"x").await, StatusCode::FORBIDDEN);
-    assert_eq!(looking.send("DELETE", "For%20everyone/House", &[], b"").await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(looking.put("Everyone%20at%20home/x.txt", b"x").await, StatusCode::FORBIDDEN);
+    assert_eq!(looking.send("DELETE", "Everyone%20at%20home/House", &[], b"").await.status(), StatusCode::FORBIDDEN);
 
     // A lock in a private place is nobody else's business, one in a shared place is everybody's.
     let lock = br#"<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope><locktype><write/></locktype></lockinfo>"#;
-    for path in ["Only%20me/a.txt", "For%20everyone/House/rent.txt"] {
+    for path in ["Private/a.txt", "Everyone%20at%20home/House/rent.txt"] {
         assert!(drive.send("LOCK", path, &[], lock).await.status().is_success());
     }
-    assert_eq!(annas.put("Only%20me/a.txt", b"mine").await, StatusCode::CREATED);
-    assert_eq!(annas.put("For%20everyone/House/rent.txt", b"no").await, StatusCode::LOCKED);
+    assert_eq!(annas.put("Private/a.txt", b"mine").await, StatusCode::CREATED);
+    assert_eq!(annas.put("Everyone%20at%20home/House/rent.txt", b"no").await, StatusCode::LOCKED);
 
     // Notes computers write for themselves work, but nobody has to look at them.
-    assert_eq!(drive.put("For%20everyone/House/.DS_Store", b"view").await, StatusCode::CREATED);
-    assert!(drive.list("For%20everyone/House/").await.contains(".DS_Store"));
+    assert_eq!(drive.put("Everyone%20at%20home/House/.DS_Store", b"view").await, StatusCode::CREATED);
+    assert!(drive.list("Everyone%20at%20home/House/").await.contains(".DS_Store"));
     assert_eq!(in_app(Audience::Home, Some(house.id)).await.len(), 2);
 
     // Photos are sorted by month, and nothing else can be put there.
@@ -132,11 +134,11 @@ async fn files_as_a_drive() {
     assert_eq!(drive.put("Photos%20for%20everyone/list.txt", b"x").await, StatusCode::FORBIDDEN);
 
     // A folder with everything in it, copied to where only one person sees it, and deleted into the trash.
-    let to = format!("{}/Only%20me/House", drive.address);
-    let copied = drive.send("COPY", "For%20everyone/House", &[("destination", &to)], b"").await;
+    let to = format!("{}/Private/House", drive.address);
+    let copied = drive.send("COPY", "Everyone%20at%20home/House", &[("destination", &to)], b"").await;
     assert_eq!(copied.status(), StatusCode::CREATED);
-    assert_eq!(drive.send("GET", "Only%20me/House/rent.txt", &[], b"").await.text().await.unwrap(), "1000");
-    assert_eq!(drive.send("DELETE", "Only%20me/House", &[], b"").await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(drive.send("GET", "Private/House/rent.txt", &[], b"").await.text().await.unwrap(), "1000");
+    assert_eq!(drive.send("DELETE", "Private/House", &[], b"").await.status(), StatusCode::NO_CONTENT);
     assert!(emil.trash().await.unwrap().iter().any(|file| file.name == "House"));
 }
 
@@ -171,6 +173,7 @@ async fn programs_of_others_accept_the_drive() {
     let again = run("rclone", &["sync", "-v", here, &there]).await;
     assert!(again.0 && again.1.contains("There was nothing to transfer"));
 
-    let (_, report) = run("litmus", &["-k", &format!("{address}For%20everyone/"), &app.username, &app.password]).await;
+    let (_, report) =
+        run("litmus", &["-k", &format!("{address}Everyone%20at%20home/"), &app.username, &app.password]).await;
     assert!(!report.contains("FAIL"));
 }

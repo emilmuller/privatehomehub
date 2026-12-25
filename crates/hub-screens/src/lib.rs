@@ -48,6 +48,7 @@ use hub_protocol::{
 use hub_web::ApiError;
 use jiff::{civil::Date, tz::TimeZone};
 use serde_json::{Map, json};
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 /// How the AI learns to build them.
@@ -111,21 +112,34 @@ struct First {
     code: &'static str,
 }
 
-const CHORES: First = First {
-    name: "Chores",
+const TO_DO: First = First {
+    name: "To-do",
     icon: "chores",
-    about: "Household chores",
-    tables: include_str!("chores.sql"),
-    code: include_str!("chores.js"),
+    about: "Tasks, shopping and packing lists",
+    tables: include_str!("to_do.sql"),
+    code: include_str!("to_do.js"),
 };
 
-const PACKING: First = First {
-    name: "Packing",
-    icon: "suitcase",
-    about: "Things to pack for each trip",
-    tables: include_str!("packing.sql"),
-    code: include_str!("packing.js"),
-};
+/// The lists that are there from the first day.
+const FIRST_LISTS: &str = "with made as (
+        insert into entities (kind, name, created_at)
+        select 'list', name, now() + place * interval '1 ms' from unnest($1::text[]) with ordinality first (name, place)
+        returning id, name
+    ) insert into to_do_lists (id, kind) select id, case name when 'Shopping' then 'shopping' else 'tasks' end from made";
+
+/// A screen that every home had once, and that is a part of [`TO_DO`] now.
+struct Former {
+    name: &'static str,
+    /// How its tables begin.
+    tables: &'static str,
+    /// Moves what is in them, and puts them away without losing anything.
+    moves: &'static str,
+}
+
+const FORMER: [Former; 2] = [
+    Former { name: "Chores", tables: "chores", moves: include_str!("chores_moves.sql") },
+    Former { name: "Packing", tables: "packing_", moves: include_str!("packing_moves.sql") },
+];
 
 /// Why there is a version that came with the hub. Whatever else is written there was done by the family or the AI.
 const FROM_THE_HUB: [&str; 3] = [BEGINNING, BETTER, "Included with every home"];
@@ -137,34 +151,81 @@ const BETTER: &str = "Replaced by the version from a hub update";
 /// with every version of the hub.
 pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
-    let all: &[First] = match whose {
-        Audience::Home => &[CHORES, PACKING],
-        Audience::Private => &[PACKING],
-        // Whoever is in it has these already.
-        Audience::Circle(_) => &[],
+    let lists: &[&str] = match whose {
+        Audience::Home => &["Chores", "Shopping"],
+        Audience::Private => &["Tasks"],
+        // Whoever is in it has the page already.
+        Audience::Circle(_) => return Ok(()),
     };
-    for first in all {
-        let mut connection = home.connection().await?;
-        let query = "select exists (select 1 from screens where name = $1)";
-        let is_known: bool = sqlx::query_scalar(query).bind(first.name).fetch_one(&mut *connection).await?;
-        let (screen, why) = if is_known {
-            let query = "select screen from (
-                    select distinct on (screen) * from screens where screen is not null order by screen, id desc
-                ) newest where name = $1 and not removed and why = any($2) and (icon, about, code) <> ($3, $4, $5)";
-            let query = sqlx::query_scalar(query).bind(first.name).bind(&FROM_THE_HUB[..]);
-            let query = query.bind(first.icon).bind(first.about).bind(first.code);
-            let Some(older) = query.fetch_optional(&mut *connection).await? else { continue };
-            (older, BETTER)
-        } else {
-            (Uuid::now_v7(), BEGINNING)
-        };
-        sqlx::raw_sql(first.tables).execute(&mut *connection).await?;
-        home.announce_new_tables(&mut connection).await?;
-        drop(connection);
-        let First { name, icon, about, code, .. } = *first;
-        save(home, &Change { screen, name, icon, about, code, why, ..Change::default() }).await?;
-    }
+    let First { name, icon, about, tables, code } = TO_DO;
+    let mut connection = home.connection().await?;
+    let query = "select exists (select 1 from screens where name = $1)";
+    let is_known: bool = sqlx::query_scalar(query).bind(name).fetch_one(&mut *connection).await?;
+    let (screen, why) = if is_known {
+        let query = "select screen from (
+                select distinct on (screen) * from screens where screen is not null order by screen, id desc
+            ) newest where name = $1 and not removed and why = any($2) and (icon, about, code) <> ($3, $4, $5)";
+        let query = sqlx::query_scalar(query).bind(name).bind(&FROM_THE_HUB[..]).bind(icon).bind(about).bind(code);
+        let Some(older) = query.fetch_optional(&mut *connection).await? else { return Ok(()) };
+        sqlx::raw_sql(tables).execute(&mut *connection).await?;
+        (older, BETTER)
+    } else {
+        let mut tx = connection.begin().await?;
+        sqlx::raw_sql(tables).execute(&mut *tx).await?;
+        sqlx::query(FIRST_LISTS).bind(lists).execute(&mut *tx).await?;
+        let former = take_over(&mut tx).await?;
+        tx.commit().await?;
+        // It keeps its place in the app and its calendar.
+        former.map_or((Uuid::now_v7(), BEGINNING), |former| (former, BETTER))
+    };
+    home.announce_new_tables(&mut connection).await?;
+    drop(connection);
+    let brings = Brings { page: true, glance: true, calendar: true, plans: true, notices: true, ..Brings::default() };
+    save(home, &Change { screen, name, icon, about, code, why, brings: Some(&brings), ..Change::default() }).await?;
     Ok(())
+}
+
+/// Moves what was on the former screens, unless somebody has changed one of them or uses its tables for something else.
+/// Then that one stays as it is. Returns the one in whose place the new screen comes.
+async fn take_over(connection: &mut PgConnection) -> Result<Option<Uuid>, ScreenError> {
+    let all: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "select screen, name, code, why from (
+            select distinct on (screen) * from screens where screen is not null order by screen, id desc
+         ) newest where not removed",
+    )
+    .fetch_all(&mut *connection)
+    .await?;
+    let is_former = |name: &str, why: &str| {
+        FROM_THE_HUB.contains(&why).then(|| FORMER.iter().find(|former| former.name == name)).flatten()
+    };
+    let mut place = None;
+    for (screen, name, _, why) in &all {
+        let Some(former) = is_former(name, why) else { continue };
+        let is_used = all.iter().any(|(other, _, code, _)| other != screen && code.contains(former.tables));
+        if is_used {
+            continue;
+        }
+        sqlx::raw_sql(former.moves).execute(&mut *connection).await?;
+        // Nobody can go back to these, because their tables are somewhere else now.
+        sqlx::query("update screens set broken = 'Its lists are part of To-do now' where screen = $1")
+            .bind(screen)
+            .execute(&mut *connection)
+            .await?;
+        if place.is_none() {
+            place = Some(*screen);
+            continue;
+        }
+        sqlx::query(
+            "insert into screens (screen, name, icon, about, code, why, removed, broken)
+             select screen, name, icon, about, code, $2, true, broken from screens
+             where screen = $1 order by id desc limit 1",
+        )
+        .bind(screen)
+        .bind(BETTER)
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(place)
 }
 
 /// What the apps use.
@@ -271,10 +332,10 @@ impl Screens {
     }
 
     /// The screens that put something into the calendar, for somebody with this account.
-    pub async fn with_calendar(&self, user: Uuid, person: Uuid) -> Result<Vec<Screen>, ScreenError> {
-        let all = self.all(Asking { user, person }).await?.into_iter();
-        let dated = all.filter(|kept| kept.row.brings().calendar);
-        Ok(dated.map(|kept| kept.row.shown(kept.audience)).collect())
+    async fn with_calendar(&self, user: Uuid, person: Uuid) -> Result<Vec<(Screen, Brings)>, ScreenError> {
+        let all = self.all(Asking { user, person }).await?.into_iter().map(|kept| (kept.row.brings(), kept));
+        let dated = all.filter(|(brings, _)| brings.calendar);
+        Ok(dated.map(|(brings, kept)| (kept.row.shown(kept.audience), brings)).collect())
     }
 
     /// What a screen puts into the calendar from the first to the last day, both included, for whoever looks.

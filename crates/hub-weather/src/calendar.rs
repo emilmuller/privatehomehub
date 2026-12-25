@@ -47,6 +47,7 @@ impl Provider for WeatherService {
             icon: "🌤".into(),
             options,
             offer: None,
+            to_add: None,
         };
         Box::pin(async move { Ok(vec![about]) })
     }

@@ -19,7 +19,6 @@ mod letters;
 mod look;
 mod mail;
 mod newer;
-mod packing;
 mod photos;
 mod places;
 mod posts;
@@ -30,6 +29,7 @@ mod projects;
 mod real_ai;
 mod story;
 mod tasks;
+mod to_do;
 mod wiki;
 
 use std::{
@@ -161,6 +161,7 @@ async fn start() -> anyhow::Result<()> {
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
     }
+    pretend_ai::be_watched();
     tracing::info!(
         "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
         hub.address
@@ -209,7 +210,6 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     apps::connect(family).await?;
     house::build(&family.bob).await?;
     calendar::fill(family).await?;
-    packing::fill(family).await?;
     places::save(&family.alice).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
@@ -225,7 +225,9 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     letters::hand_in(family, &data.join("letters")).await?;
     keepsakes::keep(family, &data.join("papers")).await?;
     mail::fill(family, post).await?;
-    wiki::fill(family).await?;
+    if let Err(error) = wiki::fill(family).await {
+        tracing::warn!("The wiki is not complete: {error:#}");
+    }
     pretend_ai::move_in(&family.bob).await
 }
 

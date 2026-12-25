@@ -13,6 +13,8 @@ pub struct Brings {
     pub glance: bool,
     /// `calendar`: something for the calendar.
     pub calendar: bool,
+    /// `plan` among its actions: people can add something to that calendar right there.
+    pub plans: bool,
     /// `notices`: something for the overview of the day.
     pub notices: bool,
     /// `adds`: the pages, and the places in them, that it adds something to.
