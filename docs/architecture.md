@@ -213,6 +213,7 @@ flowchart LR
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
+| `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
 | `hub-written` | What people write: which signs mean what, such as stars around bold words, and the same in plain words for lists and notifications |
 | `hub-talk` | Hearts and comments about anything, at home and between homes. The features bring the things. |
 | `hub-posts` | Posts of the family, and those that friends show them |
@@ -597,6 +598,7 @@ What is written in documents, scans and photos is read once in the background (`
 - Search first shows what has all words in its name, folder, albums or people, then pictures that show what the text describes. The names of people in the text must be tagged in the picture. Only the two audiences of the person asking are ever compared, and vectors are as private as the picture they describe.
 - Pictures are understood by SigLIP 2, which runs on the hub's processor. It is downloaded once there is a picture (checked against a known SHA-256). Computers with 24 GB of memory and 8 cores get the large size (4.5 GB), others the base size (1.5 GB). Among 800 photos, the right one is one of the first five for 92% of Norwegian descriptions with the large one and 80% with the base one; for English there is no difference. It uses half of the processor's cores, and leaves memory when idle. Vectors carry the name of their model, so a better one can take over by looking at everything again. They are compared one by one, which is fast enough for a home and needs no extension in PostgreSQL.
 - **Faces** (`faces.rs` in `hub-vision` and `hub-files`) are found by YuNet and compared by SFace, on the hub. Nobody is recognised until they say so: everybody with an account decides for themselves, the owner for people without one. The hub keeps what a face looks like only for those who said yes, and learns it only from photos in which somebody named them. A face that matches nobody is forgotten at once. What it learns from private photos is used for the same person's private photos and nowhere else. A match is a guess (`confirmed` is false on the tag) until somebody agrees, and a wrong one is not made again. Changing one's mind deletes what was learned and all guesses.
+- **Texts** open in a window of the app (`hub-files-ui/src/text`), because many computers have no program for Markdown: Markdown laid out for reading, with boxes that can be ticked, everything else as it is. It is saved while somebody writes. The hub refuses a change to something it no longer has (`Replaces`), and the app then brings both changes together word by word (`merge.rs`), so nobody is asked and nothing is lost. The names of such files are in `hub-ui/src/file_kind.rs`. A text from a mail or a chat opens the same way, through `open.rs` in `hub-app`, only to read. Scripts are shown too, but the system never gets one to run.
 - `hub-media` makes the previews, in safe Rust, because files come from anywhere: HEIC and AVIF photos as well as all common ones, and the first frame of a video that shows something (H.264, HEVC, AV1). A frame of an HEVC or AV1 video is wrapped as a HEIC or AVIF photo, so one decoder does both. Previews always have ordinary colours (sRGB), also those of HDR videos. Of a video only the parts that are needed are read, still sealed on the disk. A preview that cannot be made is not tried again; WebM and MKV have none yet.
 
 ## The files as a folder of the computer
@@ -1086,10 +1088,24 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 - A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
 - Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
+- An address outside of the home has to start with `https://`. The files are sealed anyway, but the login is not.
 - In a folder that is not empty, a backup makes a folder of its own.
 - Every file is read once a month, unless it is with a service, which checks by itself and charges for reading. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
 - A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one.
 - With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
+
+**What a storage service sees.** Nothing leaves the hub for a service, a disk or a NAS that was not sealed here first, whether it is the main storage or a copy. The keys never go there. `hub-blobs` is the only part that writes to such a place, and everything it writes goes through `seal.rs`.
+
+| What | How it gets there | What the service can still tell |
+|---|---|---|
+| Files, photos and previews | Each with a key of its own, named by the fingerprint of the sealed bytes | How many there are, when they came, about how large they are |
+| Bundles for frozen storage | The same files one after another, with a sealed index | How many bundles there are and when they came |
+| Databases and `secrets/` | One file, sealed with the recovery key and named by its time | When it was made and about how large it is |
+| The hub's folder on a disk | A small file that says whose backup it is | That a hub keeps something there |
+
+- An exact size is enough to recognize a film or a document that others have as well. So content is filled up with zeros to one of few sizes before it is sealed. This adds about 1% to a photo and less to a video. Files from before that are read as they are (`HHS1`).
+- What a sealed file is for is part of its key. A service that hands out an old snapshot under a newer name only has something that does not open. It could still hide the newest one, which nobody can prevent.
+- The tests in `hub-blobs/tests/storage.rs` and `hub-server/tests/services.rs` use `hub-pretend-storage`, look for names, texts, passwords and anything that is not noise in every byte it was sent, and bring a hub back from it. Whatever is new and goes to a storage service belongs in there.
 
 ## Other apps
 

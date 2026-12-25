@@ -311,7 +311,7 @@ impl Paperwork {
     }
 
     fn open_original(&mut self, paper: &Paper, cx: &mut Context<Self>) {
-        let Some(original) = paper.originals.first().filter(|original| !open::is_program(&original.name)) else {
+        let Some(original) = paper.originals.first().filter(|original| open::can_open(&original.name)) else {
             return;
         };
         let (session, id) = (Account::session(cx), original.file);

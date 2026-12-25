@@ -47,6 +47,11 @@ impl Error {
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::Refused(problem) if problem.code == ProblemCode::NotFound)
     }
+
+    /// Somebody else was quicker, so what this was about is not like that any more.
+    pub fn is_conflict(&self) -> bool {
+        matches!(self, Self::Refused(problem) if problem.code == ProblemCode::Conflict)
+    }
 }
 
 impl From<Problem> for Error {
