@@ -36,11 +36,11 @@ mod faces;
 mod field;
 mod file_icon;
 mod file_kind;
-mod flow;
 mod focus;
 mod frame;
 mod glass;
 mod glide;
+mod home_tile;
 mod icon;
 mod icon_choice;
 mod in_view;
@@ -49,6 +49,7 @@ mod known_folder;
 mod lasso;
 mod list_keys;
 pub mod live;
+mod mosaic;
 pub mod motion;
 mod moving;
 mod name;
@@ -70,6 +71,7 @@ mod shortcuts;
 mod sign;
 mod slider;
 mod smooth;
+mod spring;
 mod style;
 mod system;
 mod taskbar;
@@ -104,8 +106,7 @@ pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
-pub use flow::{Flow, Shape, flow};
-pub use focus::{Reachable, ring_inside};
+pub use focus::{KeyboardFocus, Reachable, ring_inside};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
     set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with,
@@ -113,6 +114,7 @@ pub use frame::{
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};
+pub use home_tile::{HomeTile, TILE_NAME, TILE_RADIUS, large_number, tile_figure, tile_message, tile_name};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
@@ -120,6 +122,7 @@ pub use in_view::InView;
 pub use known_folder::screenshots_folder;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use list_keys::{ListKey, ListKeys, Rows};
+pub use mosaic::{Cell, Filled, Grid, MOST_COLUMNS, Mosaic, Shape, fill_page, mosaic, shape};
 pub use moving::MovingPicture;
 pub use name::AskName;
 pub use nearby::Nearby;
@@ -128,8 +131,8 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time, plate,
-    progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Pose, Tile, Tone, badge, details_row, fold_arrow, front, head, name_and_time,
+    plate, progress_ring, progress_ring_on, quiet_badge, sign, two_lines, words_below,
 };
 pub use passing::passing;
 pub use peek::{Close, Peek};
@@ -143,6 +146,7 @@ pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Branch, JustClosed, Smooth, branches, smooth};
+pub use spring::{Spring, Springs};
 pub use style::{
     ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, READING_FONTS, ReadingFont, Style,
     StyledText, TextSize, font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place,

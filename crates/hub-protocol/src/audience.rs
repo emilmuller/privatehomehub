@@ -29,6 +29,12 @@ pub struct Circle {
 }
 
 impl Audience {
+    /// Whether everyone in it surely sees what is for `other`, asked by somebody who is in both. Two circles may have the
+    /// same people in them, but this does not know.
+    pub fn is_within(self, other: Self) -> bool {
+        self == other || self == Self::Private || other == Self::Home
+    }
+
     /// What it is called for `me`. `home` is everyone with an account here, and `circles` those that `me` is in.
     pub fn label(self, me: Uuid, home: &[(Uuid, String)], circles: &[Circle]) -> String {
         match self {

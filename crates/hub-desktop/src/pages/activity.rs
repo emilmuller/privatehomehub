@@ -17,14 +17,14 @@ use hub_chat_ui::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Audience,
+        Audience, Person,
         activity::{ACTIVITY as TOPIC, Activity as Page, By, Filter, Item, State},
         changes::{CHANGES, Change, ChangedThing, Field, How, Said},
     },
 };
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, fold_arrow, page,
-    region, smooth,
+    ActiveStyle, Avatar, Button, Card, DetailRows, Icon, Kind, Notice, Segmented, StyledText, Tone, fold_arrow,
+    home_sign, page, region, smooth,
 };
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -175,16 +175,21 @@ impl Activity {
         // What people do is nothing but the change.
         let only = item.changes.first().filter(|_| item.title.is_empty());
         let is_undone = only.is_some_and(|change| change.undone.is_some());
+        let their_home = only.and_then(|change| change.home.as_deref());
         let front = match (item.by, &item.person) {
             (By::Person, Some(by)) => Avatar::new(by.name.clone()).of(by.id).size(px(30.)).into_any_element(),
+            (By::Person, None) if let Some(home) = their_home => home_sign(home, px(30.)).into_any_element(),
             (By::Person, None) => Icon::Named("homes").size(px(26.)).text_color(c.accent_text).into_any_element(),
             (By::Assistant, _) => HomeAssistant::face("assistant", px(30.), cx).into_any_element(),
             (By::Hub, _) => Icon::Home.size(px(22.)).text_color(c.text_secondary).into_any_element(),
         };
         let title = match only {
             Some(change) => sentence(change, me, &HomeAssistant::begins(cx)),
-            None if item.by == By::Assistant => did(&HomeAssistant::begins(cx), &item.title),
-            None => item.title.clone().into(),
+            None => match item.by {
+                By::Assistant => did(&HomeAssistant::begins(cx), &item.title),
+                By::Person => did(name_of(item.person.as_ref(), me), &item.title),
+                By::Hub => item.title.clone().into(),
+            },
         };
         let mut caption = vec![time_of(item.at, zone)];
         match &item.amount {
@@ -354,11 +359,11 @@ fn status(item: &Item, zone: &TimeZone) -> Option<String> {
     Some(format!("{words}{}", next.unwrap_or_default()))
 }
 
-/// Where something went, besides to those who run the models.
+/// Where something went, besides to those who run the models, and if the title does not say so already.
 fn sent_somewhere(item: &Item) -> Option<String> {
-    let is_provider = |to: &str| item.models.iter().any(|made| made.by.provider == to);
+    let is_known = |to: &str| item.title.contains(to) || item.models.iter().any(|made| made.by.provider == to);
     let mut places: Vec<&str> =
-        item.sent.iter().flatten().map(|sent| sent.to.as_str()).filter(|to| !is_provider(to)).collect();
+        item.sent.iter().flatten().map(|sent| sent.to.as_str()).filter(|to| !is_known(to)).collect();
     places.dedup();
     match places[..] {
         [] => None,
@@ -367,7 +372,16 @@ fn sent_somewhere(item: &Item) -> Option<String> {
     }
 }
 
-/// `Sorted new mail` as a sentence about the assistant.
+/// Somebody at home. Those who are gone have no name any more.
+fn name_of(person: Option<&Person>, me: Option<Uuid>) -> &str {
+    match person {
+        Some(person) if Some(person.id) == me => "You",
+        Some(person) => &person.name,
+        None => "Someone",
+    }
+}
+
+/// `Sorted new mail` as a sentence about the assistant or a person.
 fn did(who: &str, title: &str) -> SharedString {
     let mut title = title.chars();
     let first = title.next().map(|first| first.to_lowercase().to_string()).unwrap_or_default();
@@ -381,11 +395,11 @@ fn is_done(field: &Field) -> bool {
 
 /// Such as `Anna moved the event Dentist` or `You completed 3 tasks`.
 fn sentence(change: &Change, me: Option<Uuid>, assistant: &str) -> SharedString {
-    let who = match &change.by {
+    let who = match (&change.by, &change.home) {
         _ if change.by_assistant => assistant,
-        Some(by) if Some(by.id) == me => "You",
-        Some(by) => &by.name,
-        None => "Someone in another home",
+        (Some(by), _) => name_of(Some(by), me),
+        (None, Some(home)) => home,
+        (None, None) => "Someone in another home",
     };
     let things = &change.things;
     let all = things.len() + change.more;
@@ -464,7 +478,6 @@ impl Render for Activity {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Person;
     use jiff::Timestamp;
 
     use super::*;
@@ -479,6 +492,7 @@ mod tests {
             at: Timestamp::UNIX_EPOCH,
             by: Some(Person { id: Uuid::nil(), name: "Anna".into() }),
             by_assistant: false,
+            home: None,
             audience: Audience::Home,
             things,
             more: 0,
@@ -503,5 +517,12 @@ mod tests {
         assert_eq!(said(&change(list.to_vec())), "Anna deleted the list Groceries and 1 more");
         assert_eq!(said(&change(vec![thing("person", "Leo", How::Changed)])), "Anna changed the details of Leo");
         assert_eq!(said(&change(vec![thing("app menu", "", How::Changed)])), "Anna changed the app menu");
+        let theirs =
+            Change { by: None, home: Some("The Hansens".into()), ..change(vec![thing("event", "Hike", How::Added)]) };
+        assert_eq!(said(&theirs), "The Hansens added the event Hike");
+        assert_eq!(
+            did("You", "Shared the album Summer with The Hansens"),
+            "You shared the album Summer with The Hansens"
+        );
     }
 }

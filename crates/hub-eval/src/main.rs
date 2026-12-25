@@ -13,6 +13,7 @@ mod audience;
 mod builds;
 mod chats;
 mod coding;
+mod designs;
 mod judgment;
 mod keeper;
 mod library;
@@ -128,6 +129,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(audience::ALL.iter().map(|task| (Place::Audience, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))
+        .chain(designs::ALL.iter().map(|task| (Place::Designs, task)))
         .chain(keeper::ALL.iter().map(|task| (Place::Keeper, task)))
         .filter(|(place, task)| match args.tasks.as_slice() {
             [] => args.set.has(*place, task),
@@ -146,8 +148,14 @@ async fn start() -> anyhow::Result<()> {
             if purse.is_empty() {
                 return None;
             }
-            let (outcome, conversations) = run(task, &models, programs, purse, longest).await;
+            let (outcome, conversations, pictures) = run(task, &models, programs, purse, longest).await;
             show(&outcome);
+            for (index, picture) in pictures.iter().enumerate() {
+                let file = folder.join(format!("{number:03}-{}-{index}.png", task.name));
+                if let Err(error) = std::fs::write(&file, picture) {
+                    eprintln!("{} could not be written: {error}", file.display());
+                }
+            }
             let file = folder.join(format!("{number:03}-{}.md", task.name));
             if let Err(error) = std::fs::write(&file, conversations) {
                 eprintln!("{} could not be written: {error}", file.display());
@@ -201,7 +209,7 @@ async fn run(
     programs: &std::path::Path,
     purse: &Purse,
     longest: Duration,
-) -> (Outcome, String) {
+) -> (Outcome, String, Vec<Vec<u8>>) {
     let start = Instant::now();
     let mut outcome = Outcome {
         task: task.name,
@@ -220,7 +228,7 @@ async fn run(
         Ok(world) => world,
         Err(error) => {
             outcome.problem = Some(format!("the hub did not start: {error:#}"));
-            return (outcome, String::new());
+            return (outcome, String::new(), Vec::new());
         }
     };
     let (owner, known) = (world.emil.clone(), Cell::new(0.0));
@@ -250,8 +258,9 @@ async fn run(
     // What a task did not get to counts as failed.
     let all = outcome.checks.len().max(task.checks);
     outcome.score = outcome.checks.iter().filter(|check| check.passed).count() as f64 / all as f64;
+    let pictures = std::mem::take(&mut world.pictures);
     world.stop().await;
-    (outcome, conversations)
+    (outcome, conversations, pictures)
 }
 
 fn show(outcome: &Outcome) {

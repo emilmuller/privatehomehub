@@ -47,7 +47,10 @@ impl Screens {
             let says: Vec<&str> =
                 [&*glance.big, &*glance.small].into_iter().filter(|words| !words.is_empty()).collect();
             let worth = if says.is_empty() { Worth::Little } else { Worth::Usual };
-            let offer = Offer::new(HomeThing::new(HomeKind::Screen, row.screen), row.name.clone(), &[HomeSize::Small]);
+            // What it puts into the calendar can be listed, such as the chores that are left.
+            let sizes: &[HomeSize] =
+                if row.brings().calendar { &[HomeSize::Small, HomeSize::Medium] } else { &[HomeSize::Small] };
+            let offer = Offer::new(HomeThing::new(HomeKind::Screen, row.screen), row.name.clone(), sizes);
             Some(offer.facts(says.join(". ")).worth(worth, says.first().copied().unwrap_or(&row.name)))
         });
         Ok(offers.collect())

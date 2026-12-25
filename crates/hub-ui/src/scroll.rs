@@ -10,8 +10,9 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    A11ySubtreeBuilder, AnyElement, App, Bounds, Div, ElementId, Global, GlobalElementId, InspectorElementId,
-    Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, canvas, div, px,
+    A11ySubtreeBuilder, AbsoluteLength, AnyElement, App, Bounds, Div, ElementId, Global, GlobalElementId,
+    InspectorElementId, Interactivity, LayoutId, Pixels, ScrollHandle, SharedString, StyleRefinement, Window, canvas,
+    div, point, px, size,
 };
 
 use crate::Colors;
@@ -220,10 +221,14 @@ impl<E: StatefulInteractiveElement + Element> Element for Scrolling<E> {
         if self.axis != ScrollbarAxis::Horizontal {
             follow(handle, bounds, window, cx);
         }
-        // Only now it's known how much there is, and how far the box goes.
+        // Only now it's known how much there is, and how far the box goes. The bar stays out of round corners.
+        let corners = &self.inside_mut().interactivity().base_style.corner_radii;
+        let clear = |corner: Option<AbsoluteLength>| corner.map_or(px(0.), |it| it.to_pixels(window.rem_size()) * 0.6);
+        let (above, below) = (clear(corners.top_right), clear(corners.bottom_right));
         let bar = self.has_bar.then(|| {
             let mut bar = Scrollbar::new(handle).axis(self.axis).into_any_element();
-            bar.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            let room = size(bounds.size.width, (bounds.size.height - above - below).max(px(0.)));
+            bar.prepaint_as_root(bounds.origin + point(px(0.), above), room.into(), window, cx);
             bar
         });
         (inside, bar)

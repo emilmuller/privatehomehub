@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use hub_homes::Parcel;
 use hub_protocol::{HubKey, chats::*};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -180,7 +181,11 @@ impl Messages {
         let what = Now::Position { share, position: NewPosition { for_ai: None, ..position.clone() } };
         let is_passed_on = self.ask_keeper(me, chat, &what).await?;
         self.keep_position(me, chat, share, position).await?;
-        if !is_passed_on { self.pass_on(me, chat, what, None).await } else { Ok(()) }
+        if !is_passed_on {
+            self.pass_on(me, chat, what, None).await?;
+        }
+        self.note_sent(me, chat, Parcel::Location);
+        Ok(())
     }
 
     /// Any device of the person who shares can end it.

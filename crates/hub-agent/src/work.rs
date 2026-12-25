@@ -247,7 +247,9 @@ impl Thread {
         let note = context::note(Timestamp::now(), &account.time_zone().await?);
         bodies.extend(letters.iter().map(|letter| match letter.notice {
             true => Body::Notice { text: text_of(&letter.content), note: note.clone() },
-            false => Body::Person { content: letter.content.clone(), note: note.clone() },
+            false => {
+                Body::Person { content: letter.content.clone(), note: note.clone(), pressed: letter.pressed.clone() }
+            }
         }));
         // From here on somebody is waiting for the answer.
         let for_person = letters.iter().any(|letter| letter.origin() == Origin::Person);
@@ -1048,6 +1050,7 @@ impl Thread {
             },
         };
         let extras = work.extras_of(&call.call.id);
+        let pictures = [pictures, extras.pictures].concat();
         let mut extras = Extras { pictures, changes, deed: extras.deed.or(deed), allowed, record, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
@@ -1092,12 +1095,14 @@ impl Thread {
         let Some(tool) = self.tool(work, call) else { return Ok(None) };
         let Some(request) = tools::missing_permission(tool, work, &call.call.input).await? else { return Ok(None) };
         self.can_be_asked(work)?;
+        let look = tool.look(work, &call.call.input).await?.map(Box::new);
         Ok(Some(WaitsFor::Approval {
             question: request.question,
             details: request.details,
             can_always: request.can_always,
             always: request.always,
             can_repeat: !request.keys.is_empty(),
+            look,
         }))
     }
 

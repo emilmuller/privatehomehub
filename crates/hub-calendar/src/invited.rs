@@ -15,6 +15,7 @@ pub use crate::ics::invited::{Invited, Method, answer, each, invited, on_clocks_
 use crate::{
     Calendars, Result, Stores, Viewer, check_calendar,
     follow::changes,
+    guests::come_along,
     ics::{
         Aspect, differences,
         invited::{events_in, one_of},
@@ -212,6 +213,7 @@ impl Calendars {
                 }
             }
         }
+        come_along(&self.ties, &all).await?;
         self.save(store, all).await.map(drop)
     }
 

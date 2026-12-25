@@ -1,5 +1,6 @@
 //! Reads what a program returned, and says exactly what is wrong with it. The AI corrects itself with that.
 
+use hub_design::compare;
 use hub_protocol::screens::{Look, Part};
 use serde_json::Value;
 
@@ -44,6 +45,9 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
         })?;
         drawings(&look.parts).map_err(ScreenError::Broken)?;
     }
+    if doubt {
+        doubts.extend(seen.doubts);
+    }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();
     doubts.dedup();
@@ -74,6 +78,15 @@ pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
     for part in parts {
         match part {
             Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => drawings(parts)?,
+            Part::Design(node) => {
+                let mut result = Ok(());
+                node.each(&mut |node| {
+                    if let (Ok(()), Some(part)) = (&result, &node.part) {
+                        result = drawings(std::slice::from_ref(part));
+                    }
+                });
+                result?;
+            }
             Part::Drawing { svg, .. } => {
                 let small = svg.to_lowercase();
                 if !small.trim_start().starts_with("<svg") || !small.trim_end().ends_with("</svg>") {
@@ -119,48 +132,6 @@ fn innermost(parts: &Value) -> Option<(String, String)> {
     None
 }
 
-/// Finds what the app would silently leave out: options that do not exist and icons nobody has drawn.
-fn compare(given: &Value, understood: &Value, place: &str, found: &mut Vec<String>) {
-    match (given, understood) {
-        (Value::Object(given), Value::Object(understood)) => {
-            let place = given.get("part").and_then(Value::as_str).unwrap_or(place);
-            if understood.get("part").is_some_and(|part| part == "unknown") {
-                found.push(format!("There is no part called {place}"));
-                return;
-            }
-            for (name, value) in given {
-                match understood.get(name) {
-                    Some(same) if name != "with" && name != "drag" && name != "set" => {
-                        compare(value, same, name, found);
-                    }
-                    Some(_) => {}
-                    None if value.is_null() || name == "part" => {}
-                    None => found.push(format!("{place} has no option “{name}”")),
-                }
-            }
-            if let Some(icon) = given.get("icon").and_then(Value::as_str).filter(|icon| !is_icon(icon)) {
-                found.push(no_icon(icon));
-            }
-        }
-        (Value::Array(given), Value::Array(understood)) => {
-            for (given, understood) in given.iter().zip(understood) {
-                compare(given, understood, place, found);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub fn is_icon(name: &str) -> bool {
-    hub_icons::find(name).is_some()
-}
-
-pub fn no_icon(name: &str) -> String {
-    let like = hub_icons::similar(name).into_iter().take(6).collect::<Vec<_>>().join(", ");
-    let like = if like.is_empty() { String::new() } else { format!(". Similar ones: {like}") };
-    format!("There is no icon called “{name}”{like}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,7 +161,7 @@ mod tests {
         let list = list.lines().next().unwrap_or_default();
         let listed: Vec<_> = list.split([' ', ',', '.']).collect();
         // Those of the app itself.
-        const OWN: [&str; 3] = ["homehub", "more-pages", "fewer-pages"];
+        const OWN: [&str; 2] = ["homehub", "live-activities"];
         let names = hub_icons::names().filter(|name| hub_icons::is_thing(name) && !OWN.contains(name));
         let missing: Vec<_> = names.filter(|name| !listed.contains(name)).collect();
         assert!(missing.is_empty(), "the guide does not mention {missing:?}");

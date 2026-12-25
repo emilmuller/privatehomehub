@@ -384,7 +384,8 @@ fn mentions(body: &Body, address: &str) -> bool {
         })
     };
     match body {
-        Body::Person { content, .. } => {
+        // The AI wrote what its buttons send.
+        Body::Person { content, pressed: None, .. } => {
             content.iter().any(|content| matches!(content, Content::Text { text } if is_in(text)))
         }
         // From the time when providers searched within the conversation.
@@ -451,7 +452,7 @@ mod tests {
     #[test]
     fn only_complete_addresses_count_as_mentioned() {
         let text = "Look at https://example.com/a?b=1, please".to_owned();
-        let body = Body::Person { content: vec![Content::Text { text }], note: String::new() };
+        let body = Body::Person { content: vec![Content::Text { text }], note: String::new(), pressed: None };
         assert!(mentions(&body, "https://example.com/a?b=1"));
         assert!(!mentions(&body, "https://example.com/a"));
         assert!(!mentions(&body, "https://example.com/a?b=12"));

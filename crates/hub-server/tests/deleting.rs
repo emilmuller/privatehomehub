@@ -20,8 +20,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 /// Those that everybody at home has in common.
-const DATABASES: [&str; 10] =
-    ["vault", "home", "files", "messages", "sources", "homes", "posts", "plugins", "wiki", "circles"];
+const DATABASES: [&str; 11] =
+    ["vault", "home", "files", "messages", "sources", "homes", "posts", "plugins", "wiki", "contacts", "circles"];
 
 const MAILBOX: &str = "anna@post.example";
 

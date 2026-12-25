@@ -32,7 +32,7 @@ use hub_client::{
         screens::{Look, Touch},
     },
 };
-use hub_elements_ui::{Live, Program, Room, ready, with_figures};
+use hub_elements_ui::{Live, Pressed, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, DetailRows, Icon, Kind, Notice, Scrolls, Style, StyledText, Tone,
@@ -115,7 +115,7 @@ pub struct Transcript {
     pub id: Option<Uuid>,
     talk: Loaded<Talk>,
     /// What was said before it had an id.
-    later: Vec<Vec<Content>>,
+    later: Vec<NewMessage>,
     /// How often it is being loaded right now, and what came since the first of them began.
     loads: usize,
     since: Vec<AiEvent>,
@@ -134,6 +134,8 @@ pub struct Transcript {
     letters: HashMap<SharedString, Entity<Suggestions>>,
     /// The changes that the AI shows before it makes them, for as long as nobody has answered.
     planned: HashMap<Uuid, Entity<Planned>>,
+    /// What the AI wants to add looks like, by the calls that wait for a yes.
+    samples: HashMap<Uuid, Entity<Live>>,
     /// How the answers came about that somebody looked into.
     hows: HashMap<usize, Entity<How>>,
     /// What the AI did to files, by the number of its row.
@@ -254,8 +256,8 @@ impl Transcript {
             talk.conversation = conversation;
             talk.sent(Some(queued));
         }
-        for content in std::mem::take(&mut self.later) {
-            self.post(id, content, cx);
+        for words in std::mem::take(&mut self.later) {
+            self.post(id, words, cx);
         }
         // Events only find their way here once the id is known, so some may have been missed.
         self.load(cx);
@@ -360,6 +362,7 @@ impl Transcript {
             pieces: HashMap::new(),
             letters: HashMap::new(),
             planned: HashMap::new(),
+            samples: HashMap::new(),
             changes: HashMap::new(),
             lines: HashMap::new(),
             written: HashMap::new(),
@@ -458,17 +461,21 @@ impl Transcript {
     }
 
     pub fn send(&mut self, content: Vec<Content>, cx: &mut Context<Self>) {
+        self.say(message(content), cx);
+    }
+
+    fn say(&mut self, words: NewMessage, cx: &mut Context<Self>) {
         self.trouble = None;
-        self.show_sending(&content, cx);
+        self.show_sending(&words.content, cx);
         match self.id {
-            Some(id) => self.post(id, content, cx),
-            None => self.later.push(content),
+            Some(id) => self.post(id, words, cx),
+            None => self.later.push(words),
         }
     }
 
-    fn post(&self, id: Uuid, content: Vec<Content>, cx: &mut Context<Self>) {
+    fn post(&self, id: Uuid, words: NewMessage, cx: &mut Context<Self>) {
         let ai = Account::session(cx).ai();
-        let answer = online(cx, async move { ai.send(id, &message(content)).await });
+        let answer = online(cx, async move { ai.send(id, &words).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| match answer {
@@ -635,6 +642,7 @@ impl Transcript {
         self.look_on(cx);
         let waits = |id: &Uuid| self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.id == *id));
         self.planned.retain(|id, _| waits(id));
+        self.samples.retain(|id, _| waits(id));
         cx.emit(Moved::Rows(start..new));
         cx.notify();
     }
@@ -849,7 +857,7 @@ impl Transcript {
         let call = shown.call.clone();
         let this = cx.weak_entity();
         type Touches = Rc<dyn Fn(Session, Touch) -> BoxFuture<'static, Result<Look, hub_client::Error>>>;
-        type Asks = Rc<dyn Fn(String, &mut App)>;
+        type Asks = Rc<dyn Fn(Pressed, &mut App)>;
         let (touch, ask): (Touches, Asks) = match &self.within {
             Some(InChat { chat, ask, .. }) => {
                 let chat = *chat;
@@ -857,7 +865,8 @@ impl Transcript {
                     let call = call.clone();
                     Box::pin(async move { session.ai().chat_piece(chat, &call, &touch).await })
                 };
-                (Rc::new(touch), ask.clone())
+                let ask = ask.clone();
+                (Rc::new(touch), Rc::new(move |Pressed { words, .. }, cx: &mut App| ask(words, cx)))
             }
             None => {
                 let conversation = self.id?;
@@ -866,8 +875,9 @@ impl Transcript {
                     Box::pin(async move { session.ai().piece(conversation, &call, &touch).await })
                 };
                 // The conversation simply goes on.
-                let ask = move |words, cx: &mut App| {
-                    let _ = this.update(cx, |this, cx| this.send(vec![Content::Text { text: words }], cx));
+                let ask = move |Pressed { words, on }, cx: &mut App| {
+                    let words = message(vec![Content::Text { text: words }]);
+                    let _ = this.update(cx, |this, cx| this.say(NewMessage { pressed: Some(on), ..words }, cx));
                 };
                 (Rc::new(touch), Rc::new(ask))
             }
@@ -914,6 +924,28 @@ impl Transcript {
         cx.subscribe(&letter, |_, _, _: &hub_papers_ui::Resizes, cx| cx.emit(Moved::Hold)).detach();
         self.letters.insert(call, letter.clone());
         letter
+    }
+
+    /// How something looks that is not there before somebody allows it. So nothing in it does anything yet.
+    fn sample(&mut self, call: Uuid, look: Look, cx: &mut Context<Self>) -> Entity<Live> {
+        if let Some(sample) = self.samples.get(&call) {
+            return sample.clone();
+        }
+        let same = look.clone();
+        let program = Program {
+            name: "Preview".into(),
+            room: Room::Between,
+            on: None,
+            is_live: false,
+            touch: Rc::new(move |_, _| {
+                let look = same.clone();
+                Box::pin(async move { Ok(look) })
+            }),
+            ask: Rc::new(|_, _| {}),
+        };
+        let sample = cx.new(|cx| Live::from_picture(program, look, cx));
+        self.samples.insert(call, sample.clone());
+        sample
     }
 
     /// A change that waits for somebody to apply or discard it.
@@ -1605,7 +1637,8 @@ impl Transcript {
             div().relative().rounded(radius).child(paper(radius)).w_full().flex().flex_col().gap(px(14.)).p(px(18.));
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
-            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
+            Some(WaitsFor::Approval { question, details, can_always, always, can_repeat, look }) => {
+                let sample = look.map(|look| self.sample(id, *look, cx));
                 let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
                 let page = page.map(|watch| watch::beside_question(&watch, cx));
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
@@ -1613,6 +1646,16 @@ impl Transcript {
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
                 };
                 card.child(head(Icon::Shield, question))
+                    .children(sample.map(|sample| {
+                        div()
+                            .id("sample")
+                            .max_h(px(420.))
+                            .p(px(16.))
+                            .rounded(style.metrics.card_radius)
+                            .bg(c.subtle_hover)
+                            .child(sample)
+                            .scrolls()
+                    }))
                     .when(!details.trim().is_empty(), |this| {
                         let exactly = match call.name.as_str() {
                             "send_mail" | "answer_invitation" => letter(&details, &style).id("details").max_h(px(320.)),

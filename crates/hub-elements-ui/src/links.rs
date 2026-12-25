@@ -2,16 +2,12 @@
 
 use gpui_kit::component::text::TextView;
 use gpui_kit::{App, ClickEvent, MouseButton};
+pub use hub_design::is_safe_link as is_safe;
 
 /// Leaves only links to the web, to mail addresses and to phone numbers. Windows runs whatever else an address leads to,
 /// such as a program on a network drive, and a text can come from anyone.
 pub fn safe_links(text: TextView) -> TextView {
     text.link(|link, _| is_safe(&link.url).then(|| link.clone()))
-}
-
-pub fn is_safe(address: &str) -> bool {
-    let start = address.split_once(':').map_or("", |(start, _)| start);
-    ["https", "http", "mailto", "tel"].iter().any(|safe| start.eq_ignore_ascii_case(safe))
 }
 
 /// Whether somebody wants to open a link, and not do something else with it.

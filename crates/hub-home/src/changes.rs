@@ -41,9 +41,11 @@ pub(crate) const FUNCTIONS: &str = "
         became       jsonb,
         undoes       uuid
     );
+    alter table hub.changes add column if not exists home text;
     create index if not exists changes_deed on hub.changes (deed);
     create index if not exists changes_at on hub.changes (at);
     comment on column hub.changes.undoes is 'Set if this only undid that deed, or did it again.';
+    comment on column hub.changes.home is 'What their home is called, if it was somebody in another one.';
     create table if not exists hub.undone (
         deed    uuid primary key,
         by_deed uuid not null,
@@ -62,8 +64,9 @@ pub(crate) const FUNCTIONS: &str = "
         if was = became or exists (select from hub.unkept u where u.tab = tg_table_name) then
             return null;
         end if;
-        insert into hub.changes (deed, person, by_assistant, tab, was, became)
-        values (doer[1]::uuid, nullif(doer[2], 'nobody')::uuid, doer[3] = 'assistant', tg_table_name, was, became);
+        insert into hub.changes (deed, person, by_assistant, home, tab, was, became)
+        values (doer[1]::uuid, nullif(doer[2], 'nobody')::uuid, doer[3] = 'assistant',
+                nullif(array_to_string(doer[4:], ' '), ''), tg_table_name, was, became);
         perform pg_notify('hub', 'changes');
         return null;
     end
@@ -96,6 +99,8 @@ pub struct Deed {
     /// Who did it, or for whom the assistant did it.
     pub person: Option<Uuid>,
     pub by_assistant: bool,
+    /// What their home was called, for somebody in another one.
+    pub home: Option<String>,
     /// In the order in which it happened. Not all of them if there are more than were asked for.
     pub rows: Vec<Change>,
     pub how_many: usize,
@@ -114,6 +119,7 @@ struct DeedRow {
     at: SqlTimestamp,
     person: Option<Uuid>,
     by_assistant: bool,
+    home: Option<String>,
     how_many: i64,
     undone_by: Option<Uuid>,
     undone_at: Option<SqlTimestamp>,
@@ -128,7 +134,7 @@ struct KeptRow {
 
 const DEEDS: &str = "select c.*, u.person as undone_by, u.at as undone_at from (
         select deed, max(at) as at, (array_agg(person order by id))[1] as person, bool_or(by_assistant) as by_assistant,
-            count(*) as how_many
+            max(home) as home, count(*) as how_many
         from hub.changes where undoes is null and ($3::uuid[] is null or deed = any($3))
         group by deed having ($1::timestamptz is null or max(at) < $1) and ($4::boolean is null or bool_or(by_assistant) = $4)
     ) c left join hub.undone u using (deed) order by c.at desc, c.deed desc limit $2";
@@ -188,6 +194,7 @@ impl Home {
             at: deed.at.to_jiff(),
             person: deed.person,
             by_assistant: deed.by_assistant,
+            home: deed.home,
             rows: of.remove(&deed.deed).unwrap_or_default(),
             how_many: deed.how_many as usize,
             undone: deed.undone_at.map(|at| Undone { by: deed.undone_by, at: at.to_jiff() }),
@@ -231,7 +238,7 @@ impl Home {
         let Some(doer) = Doer::now().map(|doer| Doer { deed: Uuid::now_v7(), ..doer }) else { return Ok(None) };
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
-        tell_who(&mut tx, Some(doer)).await?;
+        tell_who(&mut tx, Some(doer.clone())).await?;
         // Two at once would undo it twice.
         sqlx::query("select pg_advisory_xact_lock(hashtextextended($1::text, 0))").bind(id).execute(&mut *tx).await?;
         let by: Option<Uuid> = sqlx::query_scalar("select by_deed from hub.undone where deed = $1")

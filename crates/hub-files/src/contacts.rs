@@ -212,6 +212,13 @@ impl Files {
         Ok(photos.into_iter().filter(|(contact, _)| known.contains(contact)).map(|(_, item)| item).collect())
     }
 
+    /// Nobody else could see these contacts, so nobody can see their tags any more.
+    pub(crate) async fn forget_contacts_of(&self, owner: Uuid) -> Result<()> {
+        let contacts: Vec<Uuid> = self.0.contacts.names(Some(owner)).await?.into_iter().map(|(id, _)| id).collect();
+        sqlx::query("delete from contact_tags where contact = any($1)").bind(contacts).execute(&self.0.pool).await?;
+        Ok(())
+    }
+
     async fn tagged_contacts(&self) -> Result<HashSet<Uuid>> {
         let tagged: Vec<Uuid> =
             sqlx::query_scalar("select distinct contact from contact_tags").fetch_all(&self.0.pool).await?;

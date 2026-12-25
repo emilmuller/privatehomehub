@@ -10,6 +10,7 @@ mod chats;
 mod coding;
 mod contacts;
 mod day;
+mod designs;
 mod facts;
 mod family;
 mod files;
@@ -213,9 +214,10 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     family.bob.allow_weather(true).await?;
     apps::connect(family).await?;
     house::build(&family.bob).await?;
+    // Some of them come to events.
+    contacts::save(family).await?;
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
-    contacts::save(family).await?;
     let parents = facts::save(family).await?;
     to_do::for_a_surprise(&family.bob, parents).await?;
     let samples = data.join("samples");
