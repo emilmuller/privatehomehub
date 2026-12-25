@@ -1,9 +1,11 @@
 # Does the search find the right thing?
 
-Two made-up homes with what lies around in them, and questions whose answers are known. No AI is needed, so a run
+Three made-up homes with what lies around in them, and questions whose answers are known. No AI is needed, so a run
 costs nothing.
 
 - `practice.json` is the one to improve on.
+- `names.json` is another one to improve on. It has the same kinds of facts about several people, and most questions name
+  one of them.
 - `held_out.json` shows whether an improvement holds for another home. Whoever works on the search runs it and looks at
   the numbers only. Once somebody has tuned the search to it, it says nothing any more.
 
@@ -21,6 +23,8 @@ costs nothing.
 | `language` | Asked in one language, written in the other. |
 | `synonym`, `meaning` | Other words for it, or something that only follows from it. |
 | `chat` | Said in passing, in a chat. |
+| `who` | Others have the same kind of thing, and there are other things about the same person. |
+| `unnamed` | The question names somebody, and the text calls them something else. |
 | `none` | It is nowhere. The best result is an empty one. |
 | `elses` | Somebody else has it, and `who` may not see it. The best result is an empty one. |
 
@@ -53,11 +57,16 @@ Letters find the compounds and the typos. What is left is nearly all `language`,
 about the texts taken from `vectors/`. Without `with …` only the words count, `show` says what went wrong, and `tune`
 looks for better weights.
 
-| | practice: first | first five | held out: first | first five |
-|---|---|---|---|---|
-| words only | 41 % | 46 % | 37 % | 40 % |
-| bekko-embedding-v1-a25m, on any device | 80 % | 98 % | 69 % | 88 % |
-| bge-m3, on a stronger one | 85 % | 98 % | 82 % | 94 % |
+| | practice: first | first five | names: first | first five | held out: first | first five |
+|---|---|---|---|---|---|---|
+| words only | 41 % | 46 % | 33 % | 63 % | 38 % | 42 % |
+| bekko-embedding-v1-a25m, on any device | 80 % | 98 % | 78 % | 89 % | 68 % | 88 % |
+| bge-m3, on a stronger one | 84 % | 98 % | 70 % | 89 % | 82 % | 94 % |
+
+What was tried for questions with a name, and helped neither model: counting the name more than other words, counting a
+text less that does not mention it, and taking the part of the meaning away that all texts about that person share. What
+helped is that two texts that both fit well are not equal: of all the notes about somebody, the one that answers the
+question is a little closer.
 
 A question without an answer gets two to six weak hits. Leaving out more would also leave out one in ten right ones, and
 the AI can tell a weak hit from a good one.
