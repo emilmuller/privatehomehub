@@ -3,21 +3,24 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, MouseButton, Pixels, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, Pixels, SharedString, Window, div, px};
 use hub_client::protocol::{
     front::HomeSize,
     notices::{Notice, Weight},
 };
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, pane, plate, smooth, two_lines,
+    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, over_photo, pane, plate,
+    smooth, two_lines,
 };
 
 use crate::{Today, open};
 
 /// One of them on Home. With enough room it says all of it, with what can be done about it. None when it is settled.
-pub fn notice(today: &Entity<Today>, id: &str, size: HomeSize, cx: &App) -> Option<AnyElement> {
+pub fn notice<V>(today: &Entity<Today>, id: &str, size: HomeSize, cx: &mut Context<V>) -> Option<AnyElement> {
     let notice = today.read(cx).for_all_eyes().into_iter().find(|notice| notice.id == id)?;
     Some(match size {
+        // It is red with white words, whatever is behind it.
+        _ if notice.weight == Weight::Danger => over_photo(cx, |cx| card(today, &notice, cx)).into_any_element(),
         HomeSize::Small => tile(&notice, cx),
         _ => card(today, &notice, cx),
     })
@@ -56,11 +59,8 @@ fn card(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
         .when(!notice.presses.is_empty(), |this| this.child(div().pt(px(8.)).child(presses(today, notice, 3))));
     div()
         .relative()
+        .when(notice.weight == Weight::Danger, |this| this.rounded(radius).bg(style.colors.danger))
         .when(notice.weight > Weight::Note, |this| this.child(pane(radius)))
-        .when(notice.weight == Weight::Danger, |this| {
-            let red = style.colors.critical;
-            this.rounded(radius).bg(red.opacity(0.24)).border_1().border_color(red.opacity(0.7))
-        })
         .child(
             div()
                 .relative()
@@ -249,7 +249,7 @@ fn title(notice: &Notice, cx: &App) -> gpui_kit::Stateful<Div> {
     match thing {
         Some(thing) => words
             .role(gpui_kit::Role::Link)
-            .hover(|this| this.text_color(style.colors.accent_text))
+            .hover(|this| this.underline())
             .on_click(move |_, window, cx| open(&thing, window, cx)),
         None => words,
     }
