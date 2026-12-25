@@ -18,8 +18,8 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiOf, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, StyledText, Sure, Tone, badge, open_menu, side,
-    side_heading, side_item, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Side, StyledText, Sure, Tone, badge, open_menu,
+    side, side_heading, side_item, side_title, smooth, to_go_to, with_list,
 };
 use uuid::Uuid;
 
@@ -322,7 +322,7 @@ impl WikiPages {
         cx.notify();
     }
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let new = Button::icon_only("new-page", Icon::Add, "New page")
             .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx)));
         let words = self.search.read(cx).value().trim().to_owned();
@@ -346,7 +346,7 @@ impl WikiPages {
                     .gap(px(1.))
                     .children(content),
             );
-        side(LIST.0, Edge::Left, LIST.1, content, cx).into_any_element()
+        side(LIST.0, Edge::Left, LIST.1, content, cx)
     }
 
     fn everything(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

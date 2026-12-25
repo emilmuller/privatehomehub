@@ -7,6 +7,7 @@ use gpui_kit::{
     relative,
 };
 use hub_client::protocol::calendar::{EventStatus, Occurrence};
+use hub_files_ui::Fill;
 use hub_ui::{ActiveStyle, StyledText, region};
 use jiff::civil::Date;
 
@@ -15,6 +16,7 @@ use crate::{
     layout::{self, Bar},
     marks::{GAP, marks},
     page::{CalendarPage, Tints},
+    photos::{LEAST, behind, beside, collage},
     tasks::{circle, done, faces},
     tint::Tint,
     words,
@@ -23,6 +25,8 @@ use crate::{
 /// How far down the first event of a day is, and how far apart they are.
 const TOP: f32 = 31.;
 const LANE: f32 = 22.;
+/// Between a day and what is in it.
+const EDGE: f32 = 4.;
 const WEEK_NUMBERS: f32 = 26.;
 const NAMES: f32 = 26.;
 /// A day has to be this wide to show times next to the names.
@@ -68,9 +72,14 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
                 .text_caption(&style)
                 .children(names.collect::<Vec<_>>()),
         )
-        .child(div().flex().flex_col().flex_1().min_h_0().overflow_hidden().relative().children(
-            weeks.iter().map(|start| week(page, *start, &items, lanes, &tints, window, cx)).collect::<Vec<_>>(),
-        ))
+        .child(
+            div().flex().flex_col().flex_1().min_h_0().overflow_hidden().relative().children(
+                weeks
+                    .iter()
+                    .map(|start| week(page, *start, &items, (height, lanes), &tints, window, cx))
+                    .collect::<Vec<_>>(),
+            ),
+        )
         .into_any_element()
 }
 
@@ -94,7 +103,7 @@ fn week(
     page: &CalendarPage,
     start: Date,
     items: &[Item],
-    lanes: usize,
+    (height, lanes): (f32, usize),
     tints: &Tints,
     window: &mut Window,
     cx: &mut Context<CalendarPage>,
@@ -115,10 +124,12 @@ fn week(
             .text_color(c.text_tertiary)
             .child(words::week_number(words::days_after(start, 3)).to_string()),
     );
+    // Without the lines around it.
+    let size = (day_width(page) - 1., height - 1.);
     for column in 0..7 {
-        let busy = shown.iter().any(|bar| (bar.from..=bar.to).contains(&(column as usize)))
-            || !more[column as usize].is_empty();
-        row = row.child(day_cell(page, words::days_after(start, column), busy, window, cx));
+        let bars = shown.iter().filter(|bar| (bar.from..=bar.to).contains(&column)).map(|bar| bar.lane + 1);
+        let taken = if more[column].is_empty() { bars.max().unwrap_or(0) } else { lanes };
+        row = row.child(day_cell(page, words::days_after(start, column as i32), taken, size, window, cx));
     }
     let mut over = div().absolute().top_0().bottom_0().left(px(WEEK_NUMBERS)).right_0();
     for bar in shown {
@@ -199,11 +210,16 @@ fn fit(bars: Vec<Bar>, lanes: usize) -> (Vec<Bar>, [Vec<usize>; 7]) {
     (shown.collect(), more)
 }
 
+fn day_width(page: &CalendarPage) -> f32 {
+    (page.room.get().0 - WEEK_NUMBERS) / 7.
+}
+
 fn day_cell(
     page: &CalendarPage,
     day: Date,
-    // Whether anything else is on.
-    busy: bool,
+    // How many lanes are taken by events.
+    taken: usize,
+    (width, height): (f32, f32),
     window: &mut Window,
     cx: &mut Context<CalendarPage>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -214,7 +230,11 @@ fn day_cell(
     let weekend = matches!(day.weekday(), jiff::civil::Weekday::Saturday | jiff::civil::Weekday::Sunday);
     let words = if day.day() == 1 { day.strftime("%-d %b").to_string() } else { day.day().to_string() };
     let photos = page.photos(day);
-    let on_photo = photos.is_some() && !busy;
+    let on_photo = photos.is_some() && taken == 0;
+    // Events come first, and photos get what they leave free.
+    let below = TOP + taken as f32 * LANE + 1.;
+    let free = height - below - EDGE;
+    let is_full = taken > 0 && free < LEAST;
     let color = match (is_today, outside) {
         (true, _) => c.on_accent,
         _ if on_photo => gpui_kit::white(),
@@ -223,9 +243,9 @@ fn day_cell(
     };
     let highlight = c.selected;
     // Beside the number and the moon.
-    let room = (page.room.get().0 - WEEK_NUMBERS) / 7. - if day.day() == 1 { 60. } else { 44. } - 21.;
-    let room = if photos.is_some() && busy { room - 28. } else { room };
-    let marks = marks(page, day, 16., room, cx);
+    let room = day_width(page) - if day.day() == 1 { 60. } else { 44. } - 21.;
+    let room = if photos.is_some() && is_full { room - 28. } else { room };
+    let marks = marks(page, day, 16., room, on_photo, cx);
     let moon = page.sky.on(day, &page.zone, cx).moon;
     let (lit, unlit) = crate::tint::moon(&style);
     div()
@@ -254,11 +274,17 @@ fn day_cell(
             this.move_to(&dragged.occurrence, dragged.start_on(day, &this.zone), window, cx);
         }))
         .children(photos.map(|photos| {
-            if busy {
-                let left = if words.len() > 2 { 52. } else { 32. };
-                return crate::photos::beside(page, day, &photos, left, window, cx);
-            }
-            crate::photos::behind(page, day, &photos, outside, window, cx)
+            let shown = if taken == 0 {
+                behind(page, day, &photos, (width, height), window, cx)
+            } else if is_full {
+                beside(page, day, &photos, if words.len() > 2 { 52. } else { 32. }, window, cx)
+            } else {
+                let size = (width - 2. * EDGE, free);
+                let photos = collage(page, day, &photos, size, Fill::Height, window, cx);
+                photos.absolute().left(px(EDGE)).top(px(below)).into_any_element()
+            };
+            // A day of another month steps back, together with its photos.
+            div().absolute().inset_0().when(outside, |this| this.opacity(0.5)).child(shown)
         }))
         .child(
             div()
@@ -323,7 +349,7 @@ fn chip(
     let tint = if over { tint.faded(&style) } else { tint };
     let radius = px(4.);
     let (first, _) = layout::days(occurrence, &page.zone);
-    let (drawn_from, width) = (words::days_after(week, bar.from as i32), (page.room.get().0 - WEEK_NUMBERS) / 7.);
+    let (drawn_from, width) = (words::days_after(week, bar.from as i32), day_width(page));
     let grab = move |at: Point<Pixels>| grab_in_days(first, drawn_from, at.x, width);
     let element = event(("event", bar.index), page, occurrence, tint, grab, cx)
         .id(SharedString::from(format!("event-{week}-{}", bar.index)))

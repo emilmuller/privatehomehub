@@ -19,7 +19,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, StyledText, Sure, name_and_time, open_menu, side,
+    ActiveStyle, Button, Edge, Field, Icon, Light, Picked, Side, StyledText, Sure, name_and_time, open_menu, side,
     side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
@@ -109,7 +109,7 @@ fn stays(content: impl IntoElement) -> Stateful<Div> {
 }
 
 impl Page {
-    pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Side {
         let field = self.find_field(window, cx);
         let words = self.list.words(cx);
         let running = self.jobs(cx).read(cx).running();
@@ -154,7 +154,7 @@ impl Page {
                     .child(lines),
             )
             .child(div().flex_none().p(px(8.)).border_t_1().border_color(c.divider).child(tasks));
-        side(NAME, Edge::Left, WIDTH, list, cx).into_any_element()
+        side(NAME, Edge::Left, WIDTH, list, cx)
     }
 
     fn all_lines(&mut self, cx: &mut Context<Self>) -> AnyElement {

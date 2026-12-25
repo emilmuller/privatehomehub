@@ -491,7 +491,7 @@ fn shopping() -> Build {
         ],
         screen: json!({
             "name": "Shopping", "place": "home", "icon": "basket", "why": "Things to buy",
-            "about": "Shopping",
+            "about": "What to buy",
             "code": include_str!("screens/shopping.js"),
             "trials": [{ "action": "add", "input": { "name": "Matches" } }]
         }),

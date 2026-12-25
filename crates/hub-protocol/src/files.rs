@@ -299,6 +299,10 @@ pub struct WallPhoto {
     /// See [`File::within`]. Such a picture is not on the wall, but can be looked at like one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Box<Within>>,
+    /// What stays in view where the photo is cut, as shares of its width and height: the faces, or where most is going
+    /// on. Only there where photos are cut, such as in the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<(f32, f32)>,
 }
 
 fn is_none(count: &u32) -> bool {
@@ -435,6 +439,7 @@ impl WallPhoto {
             alike: 0,
             away: file.home.is_some(),
             within: file.within.clone().map(Box::new),
+            focus: None,
         })
     }
 }
