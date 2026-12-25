@@ -425,7 +425,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: 1, details })
+        Ok(Calendar { id, audience: self.audience, version: 1, to_add: None, details })
     }
 
     pub async fn change_calendar(&self, id: Uuid, version: i64, details: CalendarDetails) -> Result<Calendar> {
@@ -449,7 +449,7 @@ impl Store {
         }
         rename(&mut tx, id, &details.name).await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: version + 1, details })
+        Ok(Calendar { id, audience: self.audience, version: version + 1, to_add: None, details })
     }
 
     /// Deletes a calendar with all its events.

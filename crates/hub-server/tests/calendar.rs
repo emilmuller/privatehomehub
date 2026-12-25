@@ -22,7 +22,7 @@ use hub_client::{
 };
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
-use sqlx::Connection;
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 const HOME: &str = "Europe/Copenhagen";
