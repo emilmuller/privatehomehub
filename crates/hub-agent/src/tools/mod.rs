@@ -27,6 +27,7 @@ mod mail_invitation;
 mod map;
 mod memory;
 mod message;
+mod needs_yes;
 mod page;
 mod past;
 mod piece;
@@ -45,6 +46,7 @@ mod whereabouts;
 mod words;
 
 pub use ask::AnswerFor;
+pub use browser::BrowserTakeOver;
 pub use calendar::coming_up;
 pub use computer::described as described_computer;
 pub use data::{look, shape};
@@ -55,8 +57,7 @@ pub use piece::{SHOW, is_end, title as shown_title, touch, words as shown_words}
 pub use place::{NOTHING_YET, Place, Spot};
 pub use plugin::known as known_plugins;
 pub use suggest::{ReportInput, SuggestInput};
-pub use toolbox::{DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
-pub use web::Web;
+pub use toolbox::{BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, definitions, opened_by};
 pub use words::Words;
 
 use std::{
@@ -279,8 +280,8 @@ trait Job: Send + Sync + 'static {
     }
 
     /// Set when somebody else does the job. Then `run` is not called and their answer is the result.
-    fn waits_for(_work: &Work, _input: &Self::Input) -> Option<WaitsFor> {
-        None
+    fn waits_for(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Option<WaitsFor>, Failure>> + Send {
+        async { Ok(None) }
     }
 
     /// What leaves the home with it, for the page Activity. Asked right before it runs.
@@ -303,7 +304,7 @@ pub trait Tool: Send + Sync {
     fn permission<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Request>, Failure>>;
     fn unasked(&self) -> Option<Area>;
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
-    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
+    fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>>;
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
     fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
@@ -409,8 +410,8 @@ impl<J: Job> Tool for Hidden<J> {
         Ok(J::cannot_undo(work, &read(input)?))
     }
 
-    fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure> {
-        Ok(J::waits_for(work, &read(input)?))
+    fn waits_for<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<WaitsFor>, Failure>> {
+        Box::pin(async move { J::waits_for(work, &read(input)?).await })
     }
 
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
@@ -468,6 +469,9 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<browser::BrowserOpen>(),
         hidden::<browser::BrowserUse>(),
         hidden::<browser::BrowserLook>(),
+        hidden::<browser::BrowserConfirm>(),
+        hidden::<browser::BrowserTakeOver>(),
+        hidden::<browser::BrowserSites>(),
         hidden::<schedule::CreateSchedule>(),
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
@@ -539,6 +543,8 @@ const ONLY_OF_SOMEBODY: &[&str] = &[
     <schedule::ListSchedules as Job>::NAME,
     <schedule::ChangeSchedule as Job>::NAME,
     <ask::AskPerson as Job>::NAME,
+    <browser::BrowserTakeOver as Job>::NAME,
+    <browser::BrowserSites as Job>::NAME,
     <delegate::Delegate as Job>::NAME,
     <delegate::AskHome as Job>::NAME,
     <delegate::HandOver as Job>::NAME,
@@ -647,7 +653,6 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
-    let is_search = tool.name() == <web::SearchWeb as Job>::NAME;
     let is_piece = tool.name() == <piece::Show as Job>::NAME;
     let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
     let is_for_one = [
@@ -655,6 +660,8 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
         <letter::ReadLetter as Job>::NAME,
         <message::ReadChat as Job>::NAME,
         <message::SendMessage as Job>::NAME,
+        <browser::BrowserTakeOver as Job>::NAME,
+        <browser::BrowserSites as Job>::NAME,
     ]
     .contains(&tool.name());
     let is_house = [<house::UseDevices as Job>::NAME, <plugin::UsePlugin as Job>::NAME].contains(&tool.name());
@@ -669,7 +676,6 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy() >= Autonomy::HelpsOut)
         && (!is_mail || has_mail(account))
-        && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
         && (is_for_a_person || !tool.is_on_the_computer() && tool.name() != USE_COMPUTER)
@@ -903,6 +909,8 @@ mod tests {
         "web_fetch",
         "browser_open",
         "browser_use",
+        "browser_confirm",
+        "browser_take_over",
         "create_schedule",
         "change_schedule",
         "use_hub",
@@ -928,6 +936,7 @@ mod tests {
         "describe_data",
         "edit_file",
         "browse_mail",
+        "browser_sites",
         "find_places",
         "find_photos_and_files",
         "find_text",

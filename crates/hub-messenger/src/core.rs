@@ -101,8 +101,12 @@ pub enum Wish {
     Add(Vec<Address>),
     Remove(Address),
     MakeAdmin(Address),
-    /// Lets the AI of the home in, or sends it away.
-    Ai(bool),
+    /// Wants the AI of a home in the chat, or not. It comes in once somebody of every home in the chat wants it, and goes
+    /// as soon as one person does not.
+    Ai {
+        home: HubKey,
+        on: bool,
+    },
     /// Lets people without an account join calls with this link and no other, or nobody any more.
     Link(Option<MeetingLink>),
     /// Makes a new key for calls and signals, if the group has not changed more often than this.
@@ -428,6 +432,13 @@ impl Core {
             && self.rows.get(&chat).is_some_and(|row| !row.gone && row.start.is_none() && row.joining.is_none())
     }
 
+    /// Whether this device has opened everything that the hub has of the chat.
+    pub fn has_all_of(&mut self, chat: Uuid) -> bool {
+        let row = self.rows.get(&chat);
+        let has_all = row.is_some_and(|row| row.hub.as_ref().is_some_and(|hub| hub.last <= row.cursor));
+        has_all && self.is_settled(chat)
+    }
+
     pub fn seal_signal(&mut self, chat: Uuid, data: &[u8], about: Option<Uuid>) -> Result<NewSignal, Error> {
         if !self.is_settled(chat) {
             return Err(Error::NotInChat);
@@ -441,11 +452,13 @@ impl Core {
 
     /// Somebody writes something that everybody sees grow. Only the AI does that.
     pub fn hear_growing(&mut self, heard: &Heard) -> Result<(), Error> {
-        let is_ai =
-            self.rows.get(&heard.chat).and_then(|row| row.state.ai()).is_some_and(|ai| ai.address == heard.from);
+        let state = self.rows.get(&heard.chat).map(|row| &row.state);
+        let is_ai = |who: Address| state.is_some_and(|state| state.is_ai(who));
         let known = &self.known;
         let is_here = |letter: Uuid| known.contains_key(&letter);
-        if is_ai && self.growing.hear(heard.chat, heard.from, &heard.data, is_here) {
+        // People only see what is said. AIs also wait for each other.
+        let waits = is_ai(self.device.identity.address);
+        if is_ai(heard.from) && self.growing.hear(heard.chat, heard.from, &heard.data, waits, is_here) {
             return Ok(());
         }
         Err(Error::Forged("an answer that makes no sense"))
@@ -494,6 +507,7 @@ impl Core {
                     emoji: String::new(),
                     photo: None,
                     members: Vec::new(),
+                    asked: Vec::new(),
                     link: None,
                     changed: Timestamp::UNIX_EPOCH,
                     newer: Default::default(),
@@ -600,6 +614,7 @@ impl Core {
             change: Some(change),
             copy: None,
             again: None,
+            unread: false,
         });
         self.save(&[chat], |_| Ok(()))
     }
@@ -776,10 +791,14 @@ impl Core {
     /// Takes over the new state of the group and says what is different.
     fn changed(&mut self, chat: Uuid, by: Address, before: &ChatState) -> Result<Option<What>, Error> {
         let after = self.device.state(chat)?;
+        let homes = after.homes();
         let mut events = Vec::new();
         for member in &before.members {
             match after.member(member.address) {
-                None if member.role == MemberRole::Ai => events.push(Event::AiWent),
+                None if member.role == MemberRole::Ai => {
+                    let left = !homes.contains(&member.address.home);
+                    events.push(Event::AiWent { ai: Some(member.into()), left });
+                }
                 None => events.push(Event::Removed { who: member.address, name: member.name.clone() }),
                 Some(now) if now.identity != member.identity => {
                     events.push(Event::NewKeys { who: member.address, name: member.name.clone() });
@@ -789,9 +808,27 @@ impl Core {
         }
         for member in after.members.iter().filter(|member| before.member(member.address).is_none()) {
             events.push(match member.role {
-                MemberRole::Ai => Event::AiCame,
+                MemberRole::Ai => {
+                    let asked = before.asked_for(member.address.home).is_some();
+                    Event::AiCame { ai: Some(member.into()), asked }
+                }
                 _ => Event::Added { who: member.address, name: member.name.clone() },
             });
+        }
+        let name = |home| after.members.iter().find(|it| it.address.home == home).map(|it| it.home.clone());
+        for asked in after.asked.iter().filter(|asked| before.asked_for(asked.home).is_none()) {
+            let home = asked.home;
+            events.push(Event::AiAsked { home, name: name(home).unwrap_or_default() });
+        }
+        for asked in &before.asked {
+            let (home, withdrawn) = (asked.home, asked.agreed.contains(&by.home));
+            // Without its home there is nobody left to ask.
+            if after.asked_for(home).is_none()
+                && after.ai_of(home).is_none()
+                && let Some(name) = name(home)
+            {
+                events.push(Event::AiDeclined { home, name, withdrawn });
+            }
         }
         if before.title != after.title {
             events.push(Event::Renamed { title: after.title.clone() });
@@ -837,6 +874,7 @@ impl Core {
             change: Some(change),
             copy: None,
             again: None,
+            unread: false,
         });
         self.save(&[chat], |_| Ok(()))
     }
@@ -889,7 +927,12 @@ impl Core {
             if let Some(identity) = contact.and_then(|contact| contact.identity.as_ref()) {
                 member.identity = identity.clone();
             }
+            // Other homes only know from here what the AI of this one is called.
+            if let Some(ai) = contact.filter(|contact| contact.is_ai()) {
+                member.name.clone_from(&ai.name);
+            }
         }
+        state.settle();
         let used =
             self.items.get(&chat).and_then(|items| items.values().last()).is_some_and(|item| item.at > row.renewed);
         let is_old = used && row.renewed + RENEW_AFTER < Timestamp::now();
@@ -925,12 +968,18 @@ impl Core {
                     member.role = MemberRole::Admin;
                 }
             }
-            Wish::Ai(true) if after.ai().is_none() => {
-                let ai = self.contacts.iter().find(|contact| contact.is_ai()).ok_or(Error::NoSuchContact)?.address;
-                after.members.push(self.new_member(ai, MemberRole::Ai)?);
+            Wish::Ai { home, on: true } => {
+                let me = self.me();
+                let ai = match *home == me.home {
+                    true => {
+                        let ai = self.contacts.iter().find(|contact| contact.is_ai()).ok_or(Error::NoSuchContact)?;
+                        Some(self.new_member(ai.address, MemberRole::Ai)?)
+                    }
+                    false => None,
+                };
+                after.agree_to_ai(*home, me, ai);
             }
-            Wish::Ai(true) => {}
-            Wish::Ai(false) => after.members.retain(|member| member.role != MemberRole::Ai),
+            Wish::Ai { home, on: false } => after.send_ai_away(*home),
             Wish::Link(link) => after.link.clone_from(link),
             Wish::NewKey(changes) if self.device.changes(chat)? == *changes => {
                 self.change(chat, &before)?;
@@ -938,6 +987,7 @@ impl Core {
             }
             Wish::NewKey(_) => {}
         }
+        after.settle();
         if before == after {
             return Ok(false);
         }
@@ -995,6 +1045,7 @@ impl Core {
             emoji: emoji.into(),
             photo: None,
             members,
+            asked: Vec::new(),
             link: None,
             changed: now,
             newer: Default::default(),
@@ -1066,6 +1117,19 @@ impl Core {
         Ok(true)
     }
 
+    /// How far the person has read where the hub does not know it yet. Not where something that this device says is
+    /// still on its way.
+    pub fn untold_reads(&self) -> Vec<(Uuid, i64)> {
+        let me = self.me();
+        let waits = |chat: Uuid| self.jobs.values().any(|job| job.chat == chat && !job.failed);
+        let rows = self.rows.values().filter(|row| !row.gone && !waits(row.id));
+        let new = rows.filter(|row| {
+            let hub = row.hub.iter().flat_map(|hub| &hub.members).find(|member| member.address == me);
+            hub.is_some_and(|member| member.read < row.read)
+        });
+        new.map(|row| (row.id, row.read)).collect()
+    }
+
     /// The hub hears of it afterwards. Nothing happens in a chat that it does not know yet.
     pub fn set_options(&mut self, chat: Uuid, options: ChatOptions) -> Result<bool, Error> {
         let row = self.row_mut(chat)?;
@@ -1124,7 +1188,9 @@ impl Core {
         };
         let epoch = self.device.epoch(job.chat)?;
         let data = self.device.seal(job.chat, &content)?.into();
-        let sealed = NewLetter { id: job.id, epoch, data, change: None, copy, again: job.again };
+        // It says something about a chat days later, too, while somebody writes the next thing.
+        let unread = row.state.is_ai(me);
+        let sealed = NewLetter { id: job.id, epoch, data, change: None, copy, again: job.again, unread };
         let job = Job { sealed: Some(sealed.clone()), ..job };
         self.save(&[], |changes| changes.set_job(number, &job))?;
         self.jobs.insert(number, job);

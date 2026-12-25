@@ -22,6 +22,8 @@ pub(super) enum Deed {
     Erase,
     /// Makes a rule that begins with this sender.
     Rule(Party),
+    /// Shows what happened to it.
+    Activity,
 }
 
 impl MailPage {
@@ -410,6 +412,9 @@ impl MailPage {
             let block = Picked::from(format!("Block {}", sender.called())).icon(Icon::Shield);
             add(block, Deed::Block(sender));
         }
+        if known.len() == 1 {
+            add(Picked::from("Activity").icon(Icon::History).divided(), Deed::Activity);
+        }
         deeds.into_iter().unzip()
     }
 
@@ -448,6 +453,7 @@ impl MailPage {
             Deed::Block(who) => self.block(threads, who, window, cx),
             Deed::Erase => self.ask_to_erase(threads, window, cx),
             Deed::Rule(who) => RuleForm::begin(&who, window, cx),
+            Deed::Activity => self.show_activity(threads.first().copied(), window, cx),
         }
     }
 

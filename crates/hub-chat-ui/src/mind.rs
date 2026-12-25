@@ -28,6 +28,7 @@ use crate::{
     naming::Naming,
     skill,
     uses::OwnUses,
+    websites::Websites,
 };
 
 pub const MIND: Section =
@@ -36,6 +37,7 @@ pub const MIND: Section =
         .parts(&[
             Part::of("Autonomy", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
             Part::of("Permissions", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
+            Part::of("Signed-in websites", Icon::Globe).entered(|window, cx| Mind::enter(WEBSITES, window, cx)),
             Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
             Part::of("Models by task", Icon::Chip).entered(|window, cx| Mind::enter(USES, window, cx)),
@@ -48,16 +50,18 @@ pub struct Mind {
     how_much: Entity<HowMuch>,
     uses: Entity<OwnUses>,
     permissions: Loaded<Vec<Permission>>,
+    websites: Entity<Websites>,
     new_memo: Entity<InputState>,
     trouble: Option<gpui_kit::SharedString>,
     naming: Entity<Naming>,
     _typing: Subscription,
 }
 
-const PARTS: [&str; 3] = ["Permissions", "Memory", "Models"];
+const PARTS: [&str; 4] = ["Permissions", "Websites", "Memory", "Models"];
 const PERMISSIONS: usize = 0;
-const MEMORY: usize = 1;
-const USES: usize = 2;
+const WEBSITES: usize = 1;
+const MEMORY: usize = 2;
+const USES: usize = 3;
 
 impl Mind {
     fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
@@ -87,6 +91,7 @@ impl Mind {
             how_much: cx.new(|cx| HowMuch::new(true, cx)),
             uses: cx.new(OwnUses::new),
             permissions: Loaded::Loading,
+            websites: cx.new(|cx| Websites::new(window, cx)),
             new_memo,
             trouble: None,
             naming: cx.new(|cx| Naming::new(window, cx)),
@@ -363,6 +368,7 @@ impl Render for Mind {
         });
         let shown = match self.part {
             PERMISSIONS => self.may(cx),
+            WEBSITES => self.websites.clone().into_any_element(),
             USES => self.uses(cx),
             _ => self.knowledge(cx),
         };
@@ -374,6 +380,6 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page("mind", "Assistant", "Name, permissions, memory and models.", body, cx)
+        page("mind", "Assistant", "Name, permissions, websites, memory and models.", body, cx)
     }
 }

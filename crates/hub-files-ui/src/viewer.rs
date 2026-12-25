@@ -1431,7 +1431,7 @@ impl Viewer {
                     facts
                         .into_iter()
                         .filter(|(_, value)| !value.is_empty())
-                        .map(|(name, value)| details_row(name, value, false, style)),
+                        .map(|(name, value)| details_row(name, value, style)),
                 ),
             )
             .children(document)
@@ -1562,7 +1562,7 @@ impl Viewer {
                             facts
                                 .into_iter()
                                 .filter(|(_, value)| !value.is_empty())
-                                .map(|(name, value)| details_row(name, value, false, &style)),
+                                .map(|(name, value)| details_row(name, value, &style)),
                         )
                         .child(
                             div()

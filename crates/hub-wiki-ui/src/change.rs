@@ -4,6 +4,7 @@ use hub_client::{
     Error, Session,
     protocol::wiki::{SaveWikiPage, WikiPage},
 };
+use uuid::Uuid;
 
 /// A change of a page that changes nothing yet.
 pub fn unchanged(page: &WikiPage) -> SaveWikiPage {
@@ -20,6 +21,16 @@ pub fn unchanged(page: &WikiPage) -> SaveWikiPage {
         shown: page.lines.iter().map(|line| line.number).collect(),
         sources: page.sources.iter().map(|source| source.id).collect(),
     }
+}
+
+/// The number of the footnote for this source. If the page does not have it yet, it does from now on.
+pub fn note(sources: &mut Vec<Uuid>, source: Uuid) -> u32 {
+    let known = sources.iter().position(|known| *known == source);
+    let at = known.unwrap_or_else(|| {
+        sources.push(source);
+        sources.len() - 1
+    });
+    at as u32 + 1
 }
 
 /// Makes the page what it was `before`. What others have changed since then stays.

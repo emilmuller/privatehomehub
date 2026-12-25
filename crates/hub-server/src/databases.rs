@@ -149,7 +149,7 @@ impl Databases {
         circles.ensure(&administrator).await?;
         administrator.close().await;
 
-        let restore_points = RestorePoints::new(admin.clone(), &home);
+        let restore_points = RestorePoints::new(admin.clone(), &home, live, To::Everyone);
         restore_points.clean_up().await?;
         let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;

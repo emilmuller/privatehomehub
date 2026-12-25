@@ -17,13 +17,13 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, EventEmitter, ObjectFit, SharedString, Stateful,
     Subscription, Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_screen_called, kept, online};
+use hub_app::{Account, Loaded, failure, go_to_part, go_to_screen_called, kept, online};
 use hub_client::{
     Session,
     protocol::{
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Computer, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
         projects::Project,
@@ -53,6 +53,7 @@ use crate::{
     motion::{FOLDING, appear, quick},
     places::{self, with_places},
     planned::{Planned, PlannedEvent},
+    take_over,
     talk::{Built, Changed, Effect, Row, Said, Shot, Shown, Step, StepKind, StepState, Talk, Turn},
     terminal,
     watch::{self, Watch},
@@ -70,6 +71,8 @@ const SHINING: Duration = Duration::from_millis(1600);
 /// another place.
 pub struct InChat {
     pub chat: Uuid,
+    /// It is the AI of this home. What is behind the answers of another one stays on the hub of its home.
+    pub is_ours: bool,
     /// Says something in the chat, for whoever presses a button.
     pub ask: Rc<dyn Fn(String, &mut App)>,
 }
@@ -91,6 +94,8 @@ struct Written {
 }
 
 const SAYS_COPIED: Duration = Duration::from_secs(2);
+/// With this, the assistant asks for a yes to one step on the web page that it has open.
+const CONFIRMS: &str = "browser_confirm";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Copied {
@@ -288,8 +293,12 @@ impl Transcript {
 
     /// Gets what is behind a step.
     fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
-        let Some(InChat { chat, .. }) = self.within else { return };
+        let Some(InChat { chat, is_ours, .. }) = self.within else { return };
         if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
+            return;
+        }
+        if !is_ours {
+            self.behind.insert(step, Behind::OutOfReach);
             return;
         }
         self.behind.insert(step.clone(), Behind::Loading);
@@ -681,9 +690,14 @@ impl Transcript {
         self.rows.iter().rposition(|row| matches!(row, Row::Work { steps, .. } if is_browsing(steps)))
     }
 
+    /// Whether it asks about a step on the page that it has open.
+    fn asks_about_page(&self) -> bool {
+        self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.name == CONFIRMS))
+    }
+
     /// Shows the browser of the assistant for as long as it uses it.
     fn look_on(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id.filter(|_| self.browsing().is_some()) else {
+        let Some(id) = self.id.filter(|_| self.browsing().is_some() || self.asks_about_page()) else {
             self.watch = None;
             return;
         };
@@ -707,7 +721,7 @@ impl Transcript {
 
     fn of(&self) -> Option<Of> {
         match &self.within {
-            Some(InChat { chat, .. }) => Some(Of::Chat(*chat)),
+            Some(InChat { chat, is_ours, .. }) => is_ours.then_some(Of::Chat(*chat)),
             None => self.id.map(Of::Conversation),
         }
     }
@@ -863,7 +877,7 @@ impl Transcript {
         type Touches = Rc<dyn Fn(Session, Touch) -> BoxFuture<'static, Result<Look, hub_client::Error>>>;
         type Asks = Rc<dyn Fn(String, &mut App)>;
         let (touch, ask): (Touches, Asks) = match &self.within {
-            Some(InChat { chat, ask }) => {
+            Some(InChat { chat, ask, .. }) => {
                 let chat = *chat;
                 let touch = move |session: Session, touch: Touch| -> BoxFuture<'static, _> {
                     let call = call.clone();
@@ -1607,6 +1621,8 @@ impl Transcript {
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
             Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
+                let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
+                let page = page.map(|watch| watch::beside_question(&watch, cx));
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
@@ -1614,7 +1630,13 @@ impl Transcript {
                 card.child(head(Icon::Shield, question))
                     .when(!details.trim().is_empty(), |this| {
                         let exactly = match call.name.as_str() {
-                            "send_mail" | "answer_invitation" => email(&details, &style).id("details").max_h(px(320.)),
+                            "send_mail" | "answer_invitation" => letter(&details, &style).id("details").max_h(px(320.)),
+                            CONFIRMS => {
+                                let words =
+                                    letter(&details, &style).id("details").flex_1().min_w(px(240.)).max_h(px(320.));
+                                let both = div().flex().flex_wrap().items_start().gap(px(12.));
+                                return this.child(both.child(words.scrolls()).children(page));
+                            }
                             _ => look::exact(&style)
                                 .id("details")
                                 .max_h(px(180.))
@@ -1656,6 +1678,31 @@ impl Transcript {
                 card.child(head(Icon::Folder, question))
                     .child(div().flex().flex_col().gap(px(8.)).children(choices))
                     .child(div().flex().justify_end().child(none))
+            Some(WaitsFor::TakeOver { what, site, sign_in }) => {
+                let (about, button) = match &sign_in {
+                    Some(_) => (
+                        format!(
+                            "You sign in to {site} yourself. Your assistant can't see your password, and can use the \
+                             website as you afterwards."
+                        ),
+                        "Sign in",
+                    ),
+                    None => (format!("Your assistant can't see the page on {site} until you're done."), "Open page"),
+                };
+                let conversation = call.conversation;
+                let open =
+                    Button::new(("take-over", id.as_u128() as u64), button).primary().on_click(move |_, window, cx| {
+                        match &sign_in {
+                            Some(address) => take_over::sign_in(address, Some(id), window, cx),
+                            None => take_over::take_over(conversation, id, window, cx),
+                        }
+                    });
+                let not_now = Button::new(("not-now", id.as_u128() as u64), "Not now").kind(Kind::Subtle).on_click(
+                    cx.listener(move |this, _, _, cx| this.answer(id, Answer::Deny { text: String::new() }, cx)),
+                );
+                card.child(head(Icon::Globe, what))
+                    .child(div().text_note(&style).text_color(c.text_secondary).child(about))
+                    .child(div().flex().items_center().gap(px(8.)).child(open).child(div().flex_1()).child(not_now))
                     .into_any_element()
             }
             Some(WaitsFor::Question { question, details, choices }) => {
@@ -1757,10 +1804,15 @@ impl Transcript {
             return aside(Icon::Clock, problem, cx).into_any_element();
         }
         let (others, leaves) = self.others(cx);
+        let is_limit = problem == LIMIT_REACHED;
+        let may_raise = cx.global::<Account>().me.role.is_in_charge();
         let words = match leaves {
+            _ if is_limit && !may_raise => format!("{problem}. An administrator can raise the limit."),
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
+        let raise = Button::new("raise", "Raise the limit")
+            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
         let others = others.into_iter().enumerate().map(|(place, name)| {
             Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
@@ -1773,6 +1825,7 @@ impl Transcript {
                     .flex_wrap()
                     .gap(px(8.))
                     .pt(px(8.))
+                    .children((is_limit && may_raise).then_some(raise))
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )
@@ -1798,8 +1851,9 @@ fn choice_row(id: impl Into<ElementId>, style: &Style) -> Stateful<Div> {
         .active(|this| this.bg(c.control_pressed))
 }
 
-/// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
-fn email(whole: &str, style: &Style) -> Div {
+/// Words that belong to somebody else or go out to them, the way a mail program shows an email: who and what about on top,
+/// then what it says.
+fn letter(whole: &str, style: &Style) -> Div {
     let c = &style.colors;
     let (head, text) = whole.split_once("\n\n").unwrap_or(("", whole));
     let lines = head.lines().filter_map(|line| line.split_once(": ")).map(|(name, what)| {

@@ -174,6 +174,8 @@ pub struct Talk {
     pub is_in_a_folder: bool,
     /// The device that somebody last wrote on.
     pub written_on: Option<Uuid>,
+    /// The tools that its task needed the last times.
+    pub used: Vec<String>,
 }
 
 impl Talk {
@@ -208,6 +210,7 @@ struct TalkRow {
     updated_at: SqlTimestamp,
     asks_first: bool,
     about: Vec<String>,
+    used: Vec<String>,
 }
 
 impl From<TalkRow> for Talk {
@@ -236,6 +239,7 @@ impl From<TalkRow> for Talk {
             about: row.about,
             is_in_a_folder,
             written_on: row.written_on,
+            used: row.used,
         }
     }
 }

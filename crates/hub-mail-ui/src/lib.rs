@@ -8,11 +8,13 @@
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
 mod access;
+mod activity;
 mod assistant;
 mod away;
 mod composer;
 mod connect;
 mod designed;
+mod email;
 mod filter;
 mod ideas;
 mod invitation;
@@ -36,10 +38,12 @@ mod when;
 mod who;
 mod words;
 
+pub use email::Email;
+
 use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
-use hub_app::{Section, go_to_and, offer_access};
+use hub_app::{Section, Taker, go_to_and, offer_access};
 use hub_client::protocol::mail::Party;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -59,6 +63,13 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
         let mail = thing.is("mail", "mail")?;
         Some(Rc::new(move |_, cx| show_thread(mail, cx)))
     })
+    .takes(|_, cx| {
+        if !post::Post::of(cx).read(cx).has_mailboxes() {
+            return vec![];
+        }
+        let write = |files, cx: &mut App| write_mail(Email { files, ..Email::default() }, cx);
+        vec![Taker::new(ENVELOPE, "New email", "As attachments", write)]
+    })
     .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
     });
@@ -73,11 +84,16 @@ pub fn show_thread(thread: Uuid, cx: &mut App) {
 
 /// Begins an email to somebody, from anywhere in the app. Without a mailbox here, the mail program of this computer does.
 pub fn write_mail_to(to: Party, cx: &mut App) {
-    if post::Post::of(cx).read(cx).mailboxes.ready().is_none_or(Vec::is_empty) {
+    if !post::Post::of(cx).read(cx).has_mailboxes() {
         return cx.open_url(&format!("mailto:{}", to.address));
     }
+    write_mail(Email { to: vec![to], ..Email::default() }, cx);
+}
+
+/// Begins an email with whatever is known of it, from anywhere in the app. Whoever writes reads it over and sends it.
+pub fn write_mail(email: Email, cx: &mut App) {
     let write = move |window: &mut gpui_kit::Window, cx: &mut App| {
-        page::MailPage::of(window, cx).update(cx, |page, cx| page.write_to(Some(to), window, cx));
+        page::MailPage::of(window, cx).update(cx, |page, cx| page.begin(email, window, cx));
     };
     go_to_and(MAIL.id, write, cx);
 }

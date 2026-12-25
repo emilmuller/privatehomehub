@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use hub_live::{Live, To};
 use hub_postgres::{Database, quote_name, quote_text};
 use hub_protocol::{RestorePoint, RestorePointReason};
 use jiff::{SignedDuration, Timestamp};
@@ -20,6 +21,9 @@ const KEEP_BEFORE_AI_CHANGE: usize = 20;
 /// How long to wait for whoever is using the database before disconnecting them anyway.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// What apps hear when there is a new restore point or one is gone.
+const RESTORE_POINTS: &str = "restore_points";
+
 /// Everybody using the database holds this for reading, and whoever needs it for themselves holds it for writing.
 pub(crate) type Gate = Arc<RwLock<()>>;
 
@@ -35,6 +39,9 @@ pub struct RestorePoints {
     admin: PgConnectOptions,
     database: String,
     role: String,
+    live: Live,
+    /// Who hears of its restore points.
+    to: To,
     pub(crate) in_use: Gate,
 }
 
@@ -48,8 +55,9 @@ struct Facts {
 }
 
 impl RestorePoints {
-    pub fn new(admin: PgConnectOptions, home: &Database<'_>) -> Self {
-        Self { admin, database: home.name.into(), role: home.role.into(), in_use: Arc::default() }
+    pub fn new(admin: PgConnectOptions, home: &Database<'_>, live: &Live, to: To) -> Self {
+        let (database, role) = (home.name.into(), home.role.into());
+        Self { admin, database, role, live: live.clone(), to, in_use: Arc::default() }
     }
 
     fn prefix(&self) -> String {
@@ -146,6 +154,7 @@ impl RestorePoints {
         self.copy(&mut admin, &self.database, &name).await?;
         describe(&mut admin, &name, &facts).await?;
         self.remove_old(&mut admin).await?;
+        self.live.tell(self.to, RESTORE_POINTS);
         let points = self.read(&mut admin).await?;
         points.into_iter().map(|(point, _)| point).find(|p| p.id == id).ok_or(HomeError::NoSuchRestorePoint)
     }
@@ -189,7 +198,7 @@ impl RestorePoints {
         let label = points
             .iter()
             .find(|(point, _)| point.id == id)
-            .map(|(point, _)| format!("Before going back to \"{}\"", point.label))
+            .map(|(point, _)| format!("Before restoring “{}”", point.label))
             .ok_or(HomeError::NoSuchRestorePoint)?;
 
         // The slow part comes first and changes nothing. A crash here only leaves a copy that clean_up removes.
@@ -212,6 +221,16 @@ impl RestorePoints {
         swapped?;
         let points = self.read(&mut admin).await?;
         points.into_iter().map(|(point, _)| point).find(|p| p.id == replaced).ok_or(HomeError::NoSuchRestorePoint)
+    }
+
+    pub async fn delete(&self, id: Uuid) -> Result<()> {
+        let mut admin = self.connect().await?;
+        if !self.read(&mut admin).await?.iter().any(|(point, _)| point.id == id) {
+            return Err(HomeError::NoSuchRestorePoint);
+        }
+        drop_database(&mut admin, &self.copy_name(id)).await?;
+        self.live.tell(self.to, RESTORE_POINTS);
+        Ok(())
     }
 
     /// Both renames happen in one transaction, so there is never a moment without a home database.

@@ -3,7 +3,7 @@
 //! A source is added and taken away, and never changed. When it goes, everything goes that rests on it, in every version
 //! of every page.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use hub_index::Audience;
 use hub_protocol::wiki::WikiMemo;
@@ -525,9 +525,9 @@ impl Source {
     }
 }
 
-/// Which of these sources there still are. They stay until the work is done.
-pub(crate) async fn hold(tx: &mut PgConnection, ids: &[Uuid]) -> Result<HashSet<Uuid>> {
-    let query = "select id from sources where id = any($1) order by id for key share";
-    let known: Vec<Uuid> = sqlx::query_scalar(query).bind(ids).fetch_all(tx).await?;
+/// Which of these sources there still are, and whether they are private. They stay until the work is done.
+pub(crate) async fn hold(tx: &mut PgConnection, ids: &[Uuid]) -> Result<HashMap<Uuid, bool>> {
+    let query = "select id, private from sources where id = any($1) order by id for key share";
+    let known: Vec<(Uuid, bool)> = sqlx::query_as(query).bind(ids).fetch_all(tx).await?;
     Ok(known.into_iter().collect())
 }

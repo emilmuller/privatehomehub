@@ -73,8 +73,14 @@ impl ToShare {
     fn note(&self) -> &'static str {
         match &*self.area {
             CALENDARS => "They also see events you add later.",
-            ALBUMS => "They also see photos you add later. Locations aren't shared.",
-            FILES => "They also see files you add later. Locations of photos aren't shared.",
+            ALBUMS => {
+                "They also see photos you add later. Locations aren't shared. \
+                 Their hub keeps small copies of photos they've viewed until you stop sharing."
+            }
+            FILES => {
+                "They also see files you add later. Locations of photos aren't shared. \
+                 Their hub keeps small copies of photos they've viewed until you stop sharing."
+            }
             SCREENS => {
                 "They see the page as it is and as it changes. Events, photos, files and devices on it aren't shared."
             }

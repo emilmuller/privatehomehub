@@ -26,6 +26,7 @@ mod edit;
 mod finds;
 mod keeper;
 mod mind;
+mod naming;
 mod page;
 mod person;
 mod place;
@@ -37,7 +38,7 @@ mod text;
 
 use std::{
     sync::{
-        Arc,
+        Arc, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -45,6 +46,7 @@ use std::{
 
 use hub_home::Circles;
 use hub_index::{Audience, Index, Reader};
+use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol as protocol;
@@ -52,7 +54,7 @@ use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-pub use check::says;
+pub use check::{has_id, says};
 pub use finds::{MEMOS, PAGES, add_to};
 pub use keeper::{Cite, Due, Evidence, Place, Step, Voucher, Write, Written};
 pub use mind::{InMind, Open};
@@ -99,6 +101,8 @@ struct Inner {
     own: PerAccount<Own>,
     circles: Circles,
     index: Index,
+    /// For what pages on the web say.
+    internet: Internet,
     live: Live,
     /// The chats and conversations from which something else is kept now than before.
     kept: broadcast::Sender<Uuid>,
@@ -127,14 +131,29 @@ struct Own {
     pool: PgPool,
     /// Whoever it belongs to may know what the family knows. That is not so for a chat while a guest is in it.
     sees_home: Arc<AtomicBool>,
+    /// The person with this account. Nobody for a circle or a chat, and until they have opened it.
+    person: Arc<RwLock<Option<Uuid>>>,
 }
 
 impl Own {
     async fn open(whose: Uuid, database: &AccountDatabase<'_>) -> Result<Self> {
         let pool = database.pool();
         sqlx::migrate!().run(&pool).await?;
-        let sees_home: bool = sqlx::query_scalar("select sees_home from this_wiki").fetch_one(&pool).await?;
-        Ok(Self { whose, pool, sees_home: Arc::new(sees_home.into()) })
+        let query = "select sees_home, person from this_wiki";
+        let (sees_home, person): (bool, Option<Uuid>) = sqlx::query_as(query).fetch_one(&pool).await?;
+        Ok(Self { whose, pool, sees_home: Arc::new(sees_home.into()), person: Arc::new(person.into()) })
+    }
+
+    fn person(&self) -> Option<Uuid> {
+        *self.person.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn belongs_to(&self, person: Uuid) -> Result<()> {
+        if self.person() != Some(person) {
+            sqlx::query("update this_wiki set person = $1").bind(person).execute(&self.pool).await?;
+            *self.person.write().unwrap_or_else(PoisonError::into_inner) = Some(person);
+        }
+        Ok(())
     }
 }
 
@@ -145,11 +164,12 @@ impl Wikis {
         databases: &AccountDatabases,
         circles: Circles,
         index: Index,
+        internet: Internet,
         live: Live,
     ) -> Result<Self> {
         sqlx::migrate!().run(&home).await?;
         let (own, kept) = (databases.each("wiki"), broadcast::channel(256).0);
-        Ok(Self(Arc::new(Inner { home, own, circles, index, live, kept })))
+        Ok(Self(Arc::new(Inner { home, own, circles, index, internet, live, kept })))
     }
 
     /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].
@@ -203,7 +223,13 @@ impl Wikis {
     pub async fn of(&self, of: protocol::Audience, user: Uuid, person: Uuid) -> Result<Wiki> {
         match self.whose(of, user, person)? {
             Audience::Home => Ok(self.home()),
-            Audience::Own(whose) => Ok(Wiki { person: Some(person), ..self.wiki_of(self.own(whose).await?) }),
+            Audience::Own(whose) => {
+                let own = self.own(whose).await?;
+                if whose == user {
+                    own.belongs_to(person).await?;
+                }
+                Ok(Wiki { person: Some(person), ..self.wiki_of(own) })
+            }
         }
     }
 
@@ -258,12 +284,14 @@ impl Wikis {
         self.0.own.open(whose, async |database| Own::open(whose, database).await).await
     }
 
-    fn wiki_of(&self, Own { whose, pool, sees_home }: Own) -> Wiki {
-        // Somebody who lives here has the same shelves as a chat of people who all do.
-        let sees_home = sees_home.load(Ordering::SeqCst);
-        let reader = Reader::chat(whose, sees_home);
-        let is_shared = self.0.circles.is_there(whose);
-        Wiki { all: self.clone(), pool, audience: Audience::Own(whose), reader, sees_home, person: None, is_shared }
+    fn wiki_of(&self, own: Own) -> Wiki {
+        let (whose, sees_home) = (own.whose, own.sees_home.load(Ordering::SeqCst));
+        let reader = match own.person() {
+            Some(person) => Reader::who_lives_here(whose, person),
+            None => Reader::chat(whose, sees_home),
+        };
+        let (audience, is_shared) = (Audience::Own(whose), self.0.circles.is_there(whose));
+        Wiki { all: self.clone(), pool: own.pool, audience, reader, sees_home, person: None, is_shared }
     }
 
     /// Lets go of what nobody has any more, every night.

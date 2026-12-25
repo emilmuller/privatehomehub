@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use hub_protocol::mail::{Change, Fits, FolderRole, MAIL, MailAccess, NewRule, Party, Rule, RuleDetails, TriedRule};
+use hub_protocol::mail::{
+    Author, Change, Did, Fits, FolderRole, MAIL, MailAccess, NewRule, Party, Rule, RuleDetails, TriedRule,
+};
 use hub_search::Folded;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -17,8 +19,9 @@ use uuid::Uuid;
 use crate::{
     Mail, MailError, Reader, Result,
     content::bare_subject,
+    history::{By, note},
     invalid, is_address,
-    store::{MAIL as MAIL_COLUMNS, MailRow, MailboxRow, Store},
+    store::{MAIL as MAIL_COLUMNS, MailRow, MailboxRow, Store, change_all},
     write::new_id,
 };
 
@@ -212,31 +215,14 @@ impl Store {
         Ok(muted.unwrap_or(false))
     }
 
-    /// Does what a rule says to conversations, and writes down that it did.
-    pub(crate) async fn apply(&self, rule: &Rule, threads: &[Uuid]) -> Result<()> {
+    /// Does what a rule says to conversations, and writes down that it did. `by` says which model decided that it fits, if one
+    /// did.
+    pub(crate) async fn apply(&self, rule: &Rule, threads: &[Uuid], by: &By) -> Result<()> {
         if threads.is_empty() {
             return Ok(());
         }
-        for change in &rule.details.changes {
-            let done = match change {
-                // For these alone, and not for everything else from the same people.
-                Change::Sort(kind) => {
-                    sqlx::query("update threads set kind = $2, kind_by_person = true where id = any($1)")
-                        .bind(threads)
-                        .bind(crate::store::word(*kind))
-                        .execute(&self.pool)
-                        .await?;
-                    Ok(())
-                }
-                change => self.change(threads, *change).await,
-            };
-            match done {
-                // The folder or the label went meanwhile. The rest still counts.
-                Err(MailError::NotFound) => {}
-                done => done?,
-            }
-        }
         let mut tx = self.pool.begin().await?;
+        change_all(&mut tx, threads, &rule.details.changes, by).await?;
         sqlx::query("update rules set times = times + $2, last_at = now() where id = $1")
             .bind(rule.id)
             .bind(threads.len() as i32)
@@ -293,12 +279,17 @@ impl Store {
 
     /// Brings back what was snoozed until now. Answers whether there was anything, and when the next one comes.
     pub(crate) async fn bring_back(&self) -> Result<(bool, Option<Timestamp>)> {
-        let back = sqlx::query("update threads set snoozed_until = null, back_at = now() where snoozed_until <= now()")
-            .execute(&self.pool)
-            .await?;
+        let mut tx = self.pool.begin().await?;
+        let back: Vec<Uuid> = sqlx::query_scalar(
+            "update threads set snoozed_until = null, back_at = now() where snoozed_until <= now() returning id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        note(&mut tx, &back, &By::new(Author::Hub).did(vec![Did::CameBack])).await?;
+        tx.commit().await?;
         let next: Option<SqlTimestamp> =
             sqlx::query_scalar("select min(snoozed_until) from threads").fetch_one(&self.pool).await?;
-        Ok((back.rows_affected() > 0, next.map(|next| next.to_jiff())))
+        Ok((!back.is_empty(), next.map(|next| next.to_jiff())))
     }
 }
 
@@ -386,7 +377,7 @@ impl Mail {
             let fitting = self.fitting(&store, &rule.details, rule.by_ai, true).await?;
             let threads: Vec<Uuid> = fitting.iter().map(|mail| mail.thread).collect();
             if rule.details.fits.about.trim().is_empty() {
-                store.apply(&rule, &threads).await?;
+                store.apply(&rule, &threads, &By::rule(&rule)).await?;
             } else {
                 store.have_judged(id, &threads[..threads.len().min(OLD_TO_JUDGE)]).await?;
                 self.sort_soon(reader.user);
@@ -481,13 +472,14 @@ impl Mail {
                         store.have_judged(rule.id, &[mail.thread]).await?;
                         continue;
                     }
-                    store.apply(rule, &[mail.thread]).await?;
+                    store.apply(rule, &[mail.thread], &By::rule(rule)).await?;
                     let goes = |change: &Change| matches!(change, Change::Move(FolderRole::Spam | FolderRole::Trash));
                     is_gone |= rule.details.changes.iter().any(goes);
                     touched.push(mailbox.id);
                 }
                 if !is_gone && store.is_muted(mail.thread).await? {
-                    store.change(&[mail.thread], Change::Mute(true)).await?;
+                    let by = By::new(Author::Hub).because("The conversation is muted");
+                    store.change(&[mail.thread], &[Change::Mute(true)], &by).await?;
                     touched.push(mailbox.id);
                 }
                 if !is_gone && let Err(error) = self.say_away(user, &store, mailbox, mail).await {
@@ -535,7 +527,8 @@ impl Mail {
             .html_body(format!("<!doctype html><html><body>{}</body></html>", hub_format::to_page(&away.text)))
             .write_to_vec();
         let raw = raw.map_err(|_| MailError::Invalid("This can't be sent".into()))?;
-        self.give(user, mailbox, &[to.address.clone()], &raw).await
+        self.give(user, mailbox, &[to.address.clone()], &raw).await?;
+        store.note(&[mail.thread], &By::new(Author::Hub).did(vec![Did::RepliedAway(to.address.clone())])).await
     }
 
     /// Brings back what was snoozed, now and later.

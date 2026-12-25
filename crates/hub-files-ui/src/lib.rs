@@ -33,7 +33,7 @@ mod wall;
 mod when_where;
 
 pub use backups::BACKUPS;
-pub use bring::{open_by_id, upload_into};
+pub use bring::{open_by_id, save, upload_into};
 pub use choose::choose_photos;
 pub use collage::{Fill, Tile, arrange};
 pub use element::{Shown, element, photos_of};

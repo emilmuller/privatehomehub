@@ -4,6 +4,8 @@
 //! router or of other devices at home. [`Internet`] takes care of all of it. A caller with a client of its own uses both
 //! [`only_public_internet`] for names, and [`check_public`] before every request, also after a redirect.
 
+mod page;
+
 use std::{
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -14,10 +16,12 @@ use std::{
 use bytes::Bytes;
 pub use reqwest::{self, Method};
 use reqwest::{
-    Client, ClientBuilder, Response, Url,
+    Client, ClientBuilder, Response, StatusCode, Url,
     dns::{Addrs, Name, Resolve, Resolving},
     header::{AUTHORIZATION, HeaderMap, HeaderValue, LOCATION},
 };
+
+pub use page::WebPage;
 
 /// Opens addresses that people or the AI came up with.
 #[derive(Clone)]
@@ -38,6 +42,13 @@ pub enum Problem {
     /// A password would travel unencrypted.
     NotPrivate,
     ElsewhereWithKey,
+    /// There is something, but nothing to read. This is what kind it is.
+    NoText(String),
+    /// The site does not show the page, or has none there. This is what it says instead.
+    Refused {
+        status: StatusCode,
+        says: String,
+    },
 }
 
 impl fmt::Display for Problem {
@@ -55,6 +66,11 @@ impl fmt::Display for Problem {
                 f.write_str("This address redirects to another service. Enter the address of that service instead")
             }
             Self::TooLarge => f.write_str("The file at this address is too large"),
+            Self::NoText(kind) => write!(f, "This isn't a page with text, but {kind}"),
+            Self::Refused { status, says } => {
+                let end = says.floor_char_boundary(2000);
+                write!(f, "{status}\n{}", says[..end].trim_end())
+            }
         }
     }
 }
