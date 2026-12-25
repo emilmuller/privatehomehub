@@ -60,6 +60,9 @@ pub enum Set {
     /// What it does when it may act without asking, and what it leaves alone.
     Judgment,
     HeldOutJudgment,
+    /// Whether it decides well who may know something.
+    Audience,
+    HeldOutAudience,
     /// Things that the app cannot do yet.
     Builds,
     HeldOutBuilds,
@@ -88,6 +91,8 @@ pub enum Place {
     Opinion,
     /// Nobody talks to it, and it may change things.
     Judgment,
+    /// The assistant, when it hears what not everyone may know.
+    Audience,
     /// The assistant, asked for something that the app cannot do yet.
     Builds,
     /// Nobody talks to it, and it looks after the wiki.
@@ -115,6 +120,8 @@ impl Set {
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
             Self::Judgment => place == Place::Judgment && !task.held_out,
             Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
+            Self::Audience => place == Place::Audience && !task.held_out,
+            Self::HeldOutAudience => place == Place::Audience && task.held_out,
             Self::Builds => place == Place::Builds && !task.held_out,
             Self::HeldOutBuilds => place == Place::Builds && task.held_out,
             Self::Keeper => place == Place::Keeper && !task.held_out,

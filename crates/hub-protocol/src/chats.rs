@@ -341,6 +341,9 @@ pub const CALLS: &str = "calls";
 
 /// What an app hears of in [`crate::Changed`] when there is a new chat or letter, or somebody has read one.
 pub const CHATS: &str = "chats";
+
+/// What an app hears of when a device of the same person has put something into the archive.
+pub const ARCHIVE: &str = "chat_archive";
 /// The same for new people to chat with, and for people with new keys. The [`crate::contacts`] of the family are something
 /// else, and have a table with that name.
 pub const CONTACTS: &str = "chat_people";
