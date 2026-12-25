@@ -278,10 +278,11 @@ impl BackupsPage {
                     .relative()
                     .flex()
                     .flex_col()
-                    .h(px(232.))
+                    .h_full()
+                    .min_h(px(232.))
                     .p(px(20.))
                     .child(window)
-                    .child(words.pt(px(16.)))
+                    .child(words.py(px(16.)))
                     .child(div().flex_1())
                     .children(action),
             })

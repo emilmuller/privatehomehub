@@ -49,19 +49,19 @@ impl HowLong {
     }
 
     fn go(&mut self, cx: &mut Context<Self>) {
-        let (chats, until) = (self.chats.read(cx), self.until());
-        match &self.sharing {
+        let until = self.until();
+        self.chats.update(cx, |chats, cx| match &self.sharing {
             Some(sharing) => chats.share_location_until(sharing, until),
             None => {
                 let chat = match &self.to {
                     To::Chat(chat) => Some(*chat),
-                    To::One { address, .. } => chats.start(&[*address], "", "", false),
+                    To::One { address, .. } => chats.start(&[*address], "", "", false, cx),
                 };
                 if let Some(chat) = chat {
                     chats.share_location(chat, until, self.with_ai);
                 }
             }
-        }
+        });
         cx.emit(Done);
     }
 

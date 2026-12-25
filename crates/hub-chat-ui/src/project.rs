@@ -580,7 +580,8 @@ impl NewProjectForm {
                     this.is_shared = index == 1;
                     cx.notify();
                 });
-            });
+            })
+            .notes(["Only you can see it.", SHARED]);
         let note = self.is_shared.then(|| div().pt(px(6.)).text_caption(&style).child(SHARED));
         div()
             .flex()

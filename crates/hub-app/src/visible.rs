@@ -14,7 +14,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{Account, Circles, HomePeople, audiences, failure, online, seen_by, seen_by_icon, seen_by_members, who};
+use crate::{Account, Circles, HomePeople, audiences, failure, online, seen_by, seen_by_icon, seen_by_means, who};
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
 /// first had to say which people they mean. `now` is `None` for several things that different people see.
@@ -61,13 +61,9 @@ pub fn for_whom(
     })
 }
 
-/// One audience in a list to choose from, with who is in it if it is a group with a name.
+/// One audience in a list to choose from, with what it means.
 pub fn seen_by_option(audience: Audience, cx: &App) -> Picked {
-    let option = Picked::from(seen_by(audience, cx)).icon(seen_by_icon(audience));
-    match seen_by_members(audience, cx) {
-        Some(people) => option.note(people),
-        None => option,
-    }
+    Picked::from(seen_by(audience, cx)).note(seen_by_means(audience, cx)).icon(seen_by_icon(audience))
 }
 
 /// Whom something can be for. After them come ways to choose other people, and to change the group that has it now.

@@ -82,6 +82,15 @@ struct Inner {
 /// Said whenever the owner's page about backups would look different.
 const TOPIC: &str = "backups";
 
+/// The app must not say that a backup goes on after it crashed.
+struct NotRunning<'a>(&'a Backups);
+
+impl Drop for NotRunning<'_> {
+    fn drop(&mut self) {
+        self.0.set_running(false);
+    }
+}
+
 impl Backups {
     pub fn open(
         data: PathBuf,
@@ -127,6 +136,7 @@ impl Backups {
     }
 
     async fn keep_copying(&self) {
+        let _not_running = NotRunning(self);
         loop {
             // In this order, see `is_running`.
             self.set_running(true);
