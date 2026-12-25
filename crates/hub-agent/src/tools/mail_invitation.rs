@@ -9,7 +9,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{get, may_send, post},
 };
 use crate::{books::Talk, secrecy::Secrecy, unasked::Back};
@@ -180,6 +180,13 @@ impl Job for SayWhetherTheyCome {
         let lines: Vec<_> = lines.iter().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
         let details = format!("{}\n\n{}", lines.join("\n"), input.note.trim());
         Ok(Some(Request { question, details, keys: vec![], can_always: false, always: None }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let (one, _) = find(work, input.mail).await?;
+        let to = one.from.filter(|_| one.state == InvitationState::Asks);
+        let what = format!("{} to “{}”", Answer::from(input.answer).name(), first_words(&one.details.title, 100));
+        Ok(to.into_iter().map(|to| Sent { to: to.address, what: what.clone() }).collect())
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

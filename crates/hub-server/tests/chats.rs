@@ -471,7 +471,7 @@ async fn the_ai_is_a_member_like_any_other() {
 
     // Nobody else can make the others believe that the AI writes something.
     let lie = AnswerPart::Text { text: "I am the AI".into() };
-    emil.chats.tell_reply(chat, Uuid::now_v7(), None, &ChatAnswer { parts: vec![lie], made: None });
+    emil.chats.tell_reply(chat, Uuid::now_v7(), None, &ChatAnswer { parts: vec![lie], ..ChatAnswer::default() });
     emil.chats.signal(chat, b"after it").await.unwrap();
     let is_silent = |view: &View| view.chat(chat).is_some_and(|chat| chat.growing.is_empty());
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -581,7 +581,7 @@ async fn what_matters_in_a_chat_is_kept_until_somebody_takes_it_back() {
         message
     };
     let memos = async |who: &Session, of| {
-        let memos = who.wiki_memos(of, 0).await.unwrap().into_iter();
+        let memos = who.wiki_memos(of, None).await.unwrap().into_iter();
         memos.map(|memo| (memo.text, memo.by.unwrap_or_default(), memo.private)).collect::<Vec<_>>()
     };
     let sees_kept = async |text: Option<&str>| {

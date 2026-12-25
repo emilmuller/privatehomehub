@@ -276,7 +276,9 @@ impl Mail {
             facts += INVITED;
         }
         facts += &self.retell(store, thread, MOST_TO_READ, &zone).await?;
-        let reply = (self.0.setup.sorter)(user, READER, &[tool()], &[Message::user(facts)]).await?;
+        let reply =
+            (self.0.setup.sorter)(user, "Summarized an email conversation", READER, &[tool()], &[Message::user(facts)])
+                .await?;
         let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
         let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
         store.digested(thread, &Digest::new(form, &zone), looked_at).await?;

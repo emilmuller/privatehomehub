@@ -43,8 +43,6 @@ pub(crate) const FUNCTIONS: &str = "
     );
     create index if not exists changes_deed on hub.changes (deed);
     create index if not exists changes_at on hub.changes (at);
-    comment on table hub.changes is
-        'Every row that a person or the assistant has changed in the last 30 days, before and after. Rows with the same deed were changed together. The person is who did it, or for whom the assistant did it. People see them on the page Recent changes. The hub writes it.';
     comment on column hub.changes.undoes is 'Set if this only undid that deed, or did it again.';
     create table if not exists hub.undone (
         deed    uuid primary key,
@@ -131,8 +129,8 @@ struct KeptRow {
 const DEEDS: &str = "select c.*, u.person as undone_by, u.at as undone_at from (
         select deed, max(at) as at, (array_agg(person order by id))[1] as person, bool_or(by_assistant) as by_assistant,
             count(*) as how_many
-        from hub.changes where undoes is null and ($3::uuid is null or deed = $3)
-        group by deed having $1::timestamptz is null or max(at) < $1
+        from hub.changes where undoes is null and ($3::uuid[] is null or deed = any($3))
+        group by deed having ($1::timestamptz is null or max(at) < $1) and ($4::boolean is null or bool_or(by_assistant) = $4)
     ) c left join hub.undone u using (deed) order by c.at desc, c.deed desc limit $2";
 
 const ROWS: &str = "select deed, tab, was::text, became::text from (
@@ -140,21 +138,34 @@ const ROWS: &str = "select deed, tab, was::text, became::text from (
     ) r where number <= $2 order by id";
 
 impl Home {
-    /// The newest things that people did, or those before `before`, each with up to `rows` rows.
-    pub async fn deeds(&self, before: Option<Timestamp>, most: usize, rows: usize) -> Result<Vec<Deed>> {
-        self.find_deeds(before, most, None, rows).await
+    /// The newest things that people did, or those before `before`, each with up to `rows` rows. Only those of people or of
+    /// the assistant if `by_assistant` says so.
+    pub async fn deeds(
+        &self,
+        before: Option<Timestamp>,
+        by_assistant: Option<bool>,
+        most: usize,
+        rows: usize,
+    ) -> Result<Vec<Deed>> {
+        self.find_deeds(before, by_assistant, most, None, rows).await
+    }
+
+    /// Those of these that happened in this database.
+    pub async fn deeds_among(&self, ids: &[Uuid], rows: usize) -> Result<Vec<Deed>> {
+        self.find_deeds(None, None, ids.len(), Some(ids), rows).await
     }
 
     /// One of them, with all of its rows.
     pub async fn deed(&self, id: Uuid) -> Result<Option<Deed>> {
-        Ok(self.find_deeds(None, 1, Some(id), MOST_ROWS + 1).await?.pop())
+        Ok(self.deeds_among(&[id], MOST_ROWS + 1).await?.pop())
     }
 
     async fn find_deeds(
         &self,
         before: Option<Timestamp>,
+        by_assistant: Option<bool>,
         most: usize,
-        only: Option<Uuid>,
+        only: Option<&[Uuid]>,
         rows: usize,
     ) -> Result<Vec<Deed>> {
         use jiff_sqlx::ToSqlx;
@@ -163,6 +174,7 @@ impl Home {
             .bind(before.map(|at| at.to_sqlx()))
             .bind(most as i64)
             .bind(only)
+            .bind(by_assistant)
             .fetch_all(&mut *connection)
             .await?;
         let ids: Vec<Uuid> = deeds.iter().map(|deed| deed.deed).collect();
@@ -300,7 +312,7 @@ pub(crate) async fn forget(pool: PgPool, in_use: Gate) {
     const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
     loop {
         let using = in_use.clone().read_owned().await;
-        for table in ["hub.changes", "hub.undone"] {
+        for table in ["hub.changes", "hub.undone", "hub.activity"] {
             let forget = format!("delete from {table} where at < now() - interval '{KEPT} days'");
             match sqlx::query(sqlx::AssertSqlSafe(forget)).execute(&pool).await {
                 Err(sqlx::Error::PoolClosed) => return,

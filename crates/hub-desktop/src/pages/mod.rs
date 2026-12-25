@@ -1,5 +1,5 @@
+mod activity;
 mod appearance;
-mod changes;
 mod customize;
 mod files;
 mod home_screen;
@@ -10,8 +10,8 @@ mod security;
 mod updates;
 mod your_home;
 
+pub use activity::ACTIVITY;
 pub use appearance::APPEARANCE;
-pub use changes::CHANGES;
 pub use customize::CUSTOMIZE;
 pub use files::FILES_HERE;
 pub use home_screen::HOME_SCREEN;

@@ -9373,6 +9373,7 @@ dependencies = [
  "blake3",
  "futures",
  "hub-home",
+ "hub-homes",
  "hub-index",
  "hub-live",
  "hub-postgres",

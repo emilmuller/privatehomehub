@@ -199,6 +199,9 @@ async fn shown(account: &Account, id: Uuid) -> anyhow::Result<Schedule> {
     one.context("There is no such task")
 }
 
+/// Between what a task is and what is new this time.
+pub const THIS_TIME: &str = "\n\nThis time:\n";
+
 /// What a task needs to know when it does its work.
 pub struct Brief<'a> {
     pub task: Uuid,
@@ -242,7 +245,7 @@ pub async fn begin(
     if !brief.instructions.trim().is_empty() {
         text += &format!("\n\nYour instructions:\n{}", brief.instructions.trim());
     }
-    text += &format!("\n\nThis time:\n{}", news.trim());
+    text += &format!("{THIS_TIME}{}", news.trim());
     if !earlier.is_empty() {
         text += &format!("\n\nEarlier times, the latest first:\n{}", earlier.join("\n"));
     }

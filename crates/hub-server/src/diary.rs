@@ -1,7 +1,7 @@
 //! What the rest of the hub knows about a day, for the albums that photos get by themselves.
 
 use futures::future::BoxFuture;
-use hub_agent::Agents;
+use hub_agent::{Agents, Occasion};
 use hub_calendar::{Own, Providers, Viewer};
 use hub_files::{Diary, DiaryDay};
 use hub_home::{Home, PrivateHomes};
@@ -105,7 +105,10 @@ impl Diary for HomeDiary {
         })
     }
 
-    fn name(&self, _: Option<Uuid>, facts: String) -> BoxFuture<'_, Option<String>> {
-        Box::pin(self.agents.ask_briefly(NAMING, facts))
+    fn name(&self, user: Option<Uuid>, facts: String) -> BoxFuture<'_, Option<String>> {
+        Box::pin(async move {
+            let occasion = Occasion::new(user, "albums", "Named a photo album");
+            self.agents.ask_briefly(&occasion, NAMING, facts).await
+        })
     }
 }

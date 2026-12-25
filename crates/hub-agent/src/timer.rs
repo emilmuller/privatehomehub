@@ -56,6 +56,8 @@ pub struct NewSchedule {
     pub model: Option<String>,
     /// Where it gets a conversation of its own.
     pub project: Option<Uuid>,
+    /// The conversation in which it was made.
+    pub asked_in: Option<Uuid>,
 }
 
 /// What only the AI changes about a schedule.
@@ -204,8 +206,8 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     };
     let row: Row = sqlx::query_as(
         "insert into schedules (conversation_id, title, instructions, rule, watches, seen, time_zone, private, next_at,
-             about, model, own, asks_first, groups)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) returning *",
+             about, model, own, asks_first, groups, asked_in)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) returning *",
     )
     .bind(conversation)
     .bind(&new.title)
@@ -221,6 +223,7 @@ pub async fn create(account: &Arc<Account>, new: NewSchedule, conversation: Opti
     .bind(own)
     .bind(new.asks_first)
     .bind(new.secrecy.groups())
+    .bind(new.asked_in)
     .fetch_one(pool)
     .await?;
     account.schedules_changed();

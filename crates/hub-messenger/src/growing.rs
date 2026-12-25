@@ -134,7 +134,7 @@ mod tests {
     use super::*;
 
     fn reply(text: &str) -> ChatAnswer {
-        ChatAnswer { parts: vec![AnswerPart::Text { text: text.into() }], made: None }
+        ChatAnswer { parts: vec![AnswerPart::Text { text: text.into() }], ..ChatAnswer::default() }
     }
 
     #[test]

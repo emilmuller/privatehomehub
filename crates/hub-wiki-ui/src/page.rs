@@ -12,15 +12,18 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
     SharedString, Subscription, Task, Window, actions, div, px,
 };
-use hub_app::{Account, InTab, Loaded, audiences, can_undo, failure, keep_in, online, seen_by};
+use hub_app::{
+    Account, InTab, Loaded, ToShare, audiences, can_undo, failure, keep_in, online, seen_by, seen_by_icon, share,
+    words::many,
+};
 use hub_client::protocol::{
-    Audience,
+    Audience, homes,
     search::{Find, Found},
     wiki::{SaveWikiPage, WikiCard, WikiPage},
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Scrolls, Side, StyledText, Sure, Tone, badge,
-    high, open_menu, side, side_heading, side_item, side_title, smooth, to_go_to, turns, with_list,
+    high, open_menu, search_key, side, side_heading, side_item, side_title, smooth, to_go_to, turns, with_list,
 };
 use uuid::Uuid;
 
@@ -256,7 +259,7 @@ impl WikiPages {
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
         let of_each = audiences(cx).into_iter().map(|of| (of, folders(cards.iter().filter(|card| card.of == of))));
         let folders: HashMap<Audience, Vec<String>> = of_each.collect();
-        let (of, folder) = beside.unwrap_or((Audience::Home, String::new()));
+        let (of, folder) = beside.unwrap_or((Audience::Private, String::new()));
         let editor = cx.new(|cx| match page {
             Some(page) => Editor::of(&page, folders, window, cx),
             None => Editor::blank(of, folder, name, folders, window, cx),
@@ -414,7 +417,7 @@ impl WikiPages {
     ) -> AnyElement {
         let c = cx.style().colors.clone();
         let arrow = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
-        let folding = path.clone();
+        let (folding, shared) = (path.clone(), path.clone());
         side_item(format!("{of}-{path}"), arrow, name, None, false, cx)
             .pl(px(DEEPER * depth as f32 + 10.))
             .drag_over::<DraggedPage>(move |this, dragged, _, _| match dragged.0.of == of {
@@ -426,6 +429,12 @@ impl WikiPages {
                     this.move_page(card, path.clone(), cx);
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.folder_menu(of, shared.clone(), event.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let folded = this.folded.entry(of).or_default();
                 if !folded.remove(&folding) {
@@ -443,6 +452,7 @@ impl WikiPages {
         let here = Here::Page(card.of, card.id);
         let is_here = self.here == here && !matches!(self.shown, Shown::Editor(_));
         let (held, menu_of) = (card.clone(), card.clone());
+        let is_result = text.is_some();
         div()
             .id(card.id)
             .role(gpui_kit::Role::Tab)
@@ -479,6 +489,10 @@ impl WikiPages {
                     .child(div().text_body(&style).truncate().child(card.name.clone()))
                     .children(text.map(|text| div().text_caption(&style).truncate().child(text))),
             )
+            // In the list, the pages stand below a heading that says so.
+            .when(is_result, |this| {
+                this.child(seen_by_icon(card.of).size(px(12.)).flex_none().text_color(c.text_tertiary))
+            })
             .when(card.open > 0, |this| this.child(badge(card.open as usize, &style)))
             .into_any_element()
     }
@@ -487,17 +501,37 @@ impl WikiPages {
         let options = vec![
             Picked::from("Open in new tab").icon(Icon::Named("tab-add")),
             Picked::from("Open in new window").icon(Icon::Apart),
+            Picked::from("Share").icon(Icon::Named("share")).divided(),
         ];
-        let here = Here::Page(card.of, card.id);
+        let (here, id) = (Here::Page(card.of, card.id), card.id);
         let title = SharedString::from(card.name.clone());
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let thing = crate::thing_at(here, title.clone());
+            let thing = || crate::thing_at(here, title.clone());
             match index {
-                0 => hub_app::open_tab(thing, window, cx),
-                _ => hub_app::open_window(thing, cx),
+                0 => hub_app::open_tab(thing(), window, cx),
+                1 => hub_app::open_window(thing(), cx),
+                _ => share(ToShare::new(homes::WIKI, id, title.clone()), window, cx),
             }
         };
         open_menu(at, options, pick, window, cx);
+    }
+
+    /// Shares the pages that are in the folder now. The folder is where they are, and nothing by itself.
+    fn folder_menu(&self, of: Audience, path: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let cards = self.cards.ready().map_or(&[][..], |cards| cards).iter();
+        let folder = search_key(&path);
+        let is_in = |card: &&WikiCard| {
+            let there = search_key(&card.folder);
+            let below = there.strip_prefix(folder.as_str());
+            card.of == of && below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
+        };
+        let pages: Vec<(Uuid, Audience)> = cards.filter(is_in).map(|card| (card.id, card.of)).collect();
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let pick = move |_: usize, window: &mut Window, cx: &mut App| {
+            let what = format!("“{name}” ({})", many(pages.len(), "page", "pages"));
+            share(ToShare::all(homes::WIKI, pages.clone(), what), window, cx);
+        };
+        open_menu(at, vec![Picked::from("Share").icon(Icon::Named("share"))], pick, window, cx);
     }
 
     fn results(&self, words: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {

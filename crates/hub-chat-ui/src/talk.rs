@@ -10,6 +10,7 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_client::protocol::{
+    activity::Sent,
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
         ConversationDetails, ConversationKind, ConversationState, Draft, Entry, EntryBody, Made, Queued, WaitsFor,
@@ -75,6 +76,12 @@ pub struct Turn {
     pub steps: Vec<Step>,
     /// Each time a model was asked.
     pub made: Vec<Made>,
+    /// The last thing that a model wrote, by which the hub knows what it got to read for it.
+    pub last: Option<Uuid>,
+    /// What left the home, besides what the models read.
+    pub sent: Vec<Sent>,
+    /// What it may have changed.
+    pub deeds: Vec<Uuid>,
 }
 
 /// What the AI did to files between two things that somebody said.
@@ -243,6 +250,8 @@ pub struct Step {
     pub changes: Arc<[FileChange]>,
     /// The command that it started there, while it runs.
     pub command: Option<Arc<RunningCommand>>,
+    /// What left the home with it.
+    pub sent: Arc<[Sent]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -414,7 +423,8 @@ enum Piece {
     Notice(SharedString, Option<SharedString>),
     Interrupted,
     Shortened,
-    Made(Made),
+    /// With what the model wrote.
+    Made(Made, Option<Uuid>),
 }
 
 pub struct Talk {
@@ -445,6 +455,8 @@ struct Came {
     pictures: Arc<[Picture]>,
     changes: Arc<[FileChange]>,
     paper: Option<Uuid>,
+    sent: Arc<[Sent]>,
+    deed: Option<Uuid>,
 }
 
 /// What an event did to a conversation.
@@ -562,7 +574,7 @@ impl Talk {
                 AnswerPart::Unknown(_) => {}
             }
         }
-        talk.pieces.extend(answer.made.clone().map(Piece::Made));
+        talk.pieces.extend(answer.made.clone().map(|made| Piece::Made(made, answer.entry)));
         talk
     }
 
@@ -578,6 +590,7 @@ impl Talk {
         }
         if let Some(came) = self.results.get_mut(step) {
             came.output = found.output.clone().unwrap_or_default().into();
+            (came.sent, came.deed) = (found.sent.clone().into(), found.deed);
         }
     }
 
@@ -681,15 +694,16 @@ impl Talk {
             }
             EntryBody::Ai { parts, interrupted, made } => {
                 self.pieces.extend(parts.into_iter().filter_map(piece));
-                self.pieces.extend(made.map(Piece::Made));
+                self.pieces.extend(made.map(|made| Piece::Made(made, Some(entry.id))));
                 if interrupted {
                     self.pieces.push(Piece::Interrupted);
                 }
             }
-            EntryBody::Result { call, output, failed, pictures, changes, paper } => {
+            EntryBody::Result { call, output, failed, pictures, changes, paper, sent, deed } => {
                 self.commands.retain(|started_by, command| *started_by != call || command.in_background);
                 let (pictures, changes) = (pictures.into(), changes.into());
-                let came = Came { output: output.into(), has_failed: failed, pictures, changes, paper };
+                let (output, sent) = (output.into(), sent.into());
+                let came = Came { output, has_failed: failed, pictures, changes, paper, sent, deed };
                 self.results.insert(call, came);
             }
             EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
@@ -728,6 +742,8 @@ impl Talk {
                         }
                         None => (Came::default(), StepState::Running),
                     };
+                    rows.turn.sent.extend(came.sent.iter().cloned());
+                    rows.turn.deeds.extend(came.deed.filter(|deed| !rows.turn.deeds.contains(deed)));
                     let step = Step {
                         kind: *kind,
                         title: title.clone(),
@@ -739,6 +755,7 @@ impl Talk {
                         pictures: came.pictures,
                         changes: came.changes,
                         command: self.commands.get(id).cloned(),
+                        sent: came.sent,
                     };
                     if state == StepState::Done
                         && self.results.contains_key(id)
@@ -760,7 +777,10 @@ impl Talk {
                     }
                     rows.step(step);
                 }
-                Piece::Made(made) => rows.turn.made.push(made.clone()),
+                Piece::Made(made, wrote) => {
+                    rows.turn.made.push(made.clone());
+                    rows.turn.last = *wrote;
+                }
                 Piece::Notice(text, Some(report)) => {
                     rows.finish();
                     // The rest of what happens by itself are commands on somebody's computer.
@@ -1033,8 +1053,8 @@ impl StepKind {
             "agenda" => Self::Calendar,
             "describe_data" | "query" | "change_data" | "run_script" => Self::Data,
             "search_web" | "web_fetch" | "browser_open" | "browser_use" | "browser_look" => Self::Web,
-            "read_page" | "write_page" | "save_detail" | "save_skill" | "remove_skill" | "search" | "remember"
-            | "forget" | "read_conversation" => Self::Knowledge,
+            "read_page" | "write_page" | "leave_out" | "save_detail" | "save_skill" | "remove_skill" | "search"
+            | "remember" | "forget" | "read_conversation" => Self::Knowledge,
             "create_schedule" | "list_schedules" | "change_schedule" | "notify" => Self::Time,
             "open_screen" | "save_screen" | "remove_screen" => Self::Screen,
             "show" => Self::Showing,

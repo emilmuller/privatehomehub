@@ -32,6 +32,8 @@ pub(crate) struct PageRow {
     pub former: Vec<String>,
     pub always: bool,
     pub version: i32,
+    /// The account of whoever added it. Nobody for what a keeper has added.
+    pub added_by: Option<Uuid>,
 }
 
 pub(crate) fn known_as(name: &str) -> String {
@@ -117,7 +119,7 @@ pub(crate) struct Source {
     pub added_at: SqlTimestamp,
 }
 
-pub(crate) const PAGE: &str = "id, folder, name, known_as, former, always, version";
+pub(crate) const PAGE: &str = "id, folder, name, known_as, former, always, version, added_by";
 pub(crate) const LINE: &str = "id, page, number, place, about, text, gap, by_person, by_name, private, made_in, \
                                made_at, against, check_on,
                                (select coalesce(jsonb_agg(jsonb_build_object(
@@ -143,6 +145,7 @@ impl Source {
         match self.kind.as_str() {
             "memo" => words.push(format!("“{}”", short(if self.quote.is_empty() { &self.text } else { &self.quote }))),
             "hand" => words.push("written here".into()),
+            "shared" => words.push("shared by".into()),
             kind => words.push(format!("{} ({kind})", short(&self.title))),
         }
         if !self.said_by_name.is_empty() {
@@ -369,13 +372,22 @@ impl Wiki {
         }
     }
 
-    /// Where the links in these lines lead: to a page beside this one, or else to one of the family.
+    /// Where the links in these lines lead: to a page beside this one, or else to one of the family or of a group.
     async fn leading_to(&self, lines: &[WikiLine], cards: &[WikiCard], sight: Sight) -> Result<Vec<WikiLink>> {
         let mut names: BTreeSet<String> = lines.iter().flat_map(|line| links(&line.text)).collect();
         let mut found = self.pages_called(&mut names, cards).await?;
+        let mut others = Vec::new();
         if !names.is_empty() && self.sees_home && self.audience != Audience::Home {
-            let home = self.all.home();
-            found.extend(home.pages_called(&mut names, &home.cards(sight).await?).await?);
+            others.push(self.all.home());
+        }
+        // A page of their own can be with a group by now.
+        if let Some(person) = self.person.filter(|_| !names.is_empty() && sight == Sight::All) {
+            others.extend(self.all.of_circles(person).await?);
+        }
+        for other in others {
+            if !names.is_empty() {
+                found.extend(other.pages_called(&mut names, &other.cards(sight).await?).await?);
+            }
         }
         Ok(found)
     }
@@ -457,9 +469,9 @@ impl Wiki {
 
     /// What was done to a page, or to all of them, the last first.
     pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
-        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp, bool);
+        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp, bool, Option<String>);
         let rows: Vec<Row> = sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null, p.moved_to
              from edits e join pages p on p.id = e.page
              where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
              order by e.at desc, e.version desc limit $2",
@@ -469,15 +481,19 @@ impl Wiki {
         .bind(sight == Sight::All)
         .fetch_all(&self.pool)
         .await?;
-        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at, is_gone)| WikiEdit {
-            of: self.of(),
-            page,
-            name,
-            version: version as u32,
-            by: by.map(|_| by_name),
-            why,
-            at: at.to_jiff(),
-            is_gone,
+        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at, is_gone, moved_to)| {
+            let moved_to = moved_to.and_then(|to| to.parse().ok());
+            WikiEdit {
+                // Others see it now, so that is where to find it.
+                of: moved_to.unwrap_or_else(|| self.of()),
+                page,
+                name,
+                version: version as u32,
+                by: by.map(|_| by_name),
+                why,
+                at: at.to_jiff(),
+                is_gone: is_gone && moved_to.is_none(),
+            }
         });
         Ok(edits.collect())
     }
