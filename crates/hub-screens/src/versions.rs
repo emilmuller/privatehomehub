@@ -38,7 +38,7 @@ impl Row {
         self.brings.clone().unwrap_or_else(|| Brings::guess(&self.code)).known()
     }
 
-    pub(crate) fn shown(self, private: bool) -> Screen {
+    pub(crate) fn shown(self, audience: Audience) -> Screen {
         let mut brings = self.brings();
         // The page of the apps works without it, so that one is back until this is repaired.
         if self.broken.is_some() {
@@ -50,7 +50,7 @@ impl Row {
             name: self.name,
             icon: self.icon,
             about: self.about,
-            private,
+            audience,
             mine: None,
             page: brings.page,
             adds: adds.collect(),
@@ -276,7 +276,7 @@ pub(crate) async fn changes(home: &Home, whose: Audience) -> Result<Vec<Customiz
         screen: Some(made.screen),
         title: made.name,
         why: made.why,
-        for_everyone: whose == Audience::Home,
+        audience: whose,
         by: made.made_by,
         by_assistant: made.by_assistant,
         at: made.created_at.to_jiff(),

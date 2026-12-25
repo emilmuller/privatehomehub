@@ -179,7 +179,7 @@ impl Files {
         photos: Option<bool>,
     ) -> Result<Found> {
         let audiences = match space {
-            Some(space) => vec![viewer.audience(space)],
+            Some(space) => vec![viewer.audience(space)?],
             None => viewer.audiences().to_vec(),
         };
         let words = words(text);

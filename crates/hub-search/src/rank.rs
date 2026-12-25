@@ -51,7 +51,7 @@ impl Default for Weights {
             within: 0.9,
             whole_title: 0.1,
             words: 0.9,
-            meaning: 0.8,
+            meaning: 0.94,
             recent: 0.02,
             least: 0.2,
             least_of_best: 0.45,
@@ -163,8 +163,8 @@ pub fn search_with(weights: &Weights, shelves: &[&Shelf], question: &Question, m
             None => vec![None; cards.len()],
         };
         for (card, close) in cards.into_iter().zip(close) {
-            let meaning = close.map_or(0.0, |close| ((close - low) / (high - low)).clamp(0.0, 1.0));
-            let meaning = seen.get(&card.key).map_or(meaning, |fits| meaning.max(*fits));
+            let meaning = close.map_or(0.0, |close| how_close(close, low, high));
+            let meaning = seen.get(&card.key).map_or(meaning, |fits| meaning.max(fits * SAME));
             let (words, own) = how_well(weights, &card, &wanted, &worth);
             let score = together(weights, words, meaning, card.when());
             let found = Found { shelf: n, score, words, meaning, is_like_the_others: own < words / 2.0, card };
@@ -246,6 +246,18 @@ impl Found {
             meaning,
         })
     }
+}
+
+/// How much two texts mean the same when a model finds them as close as texts that say the same.
+const SAME: f32 = 0.85;
+
+/// How close two texts are, from 0 for those that have nothing to do with each other to 1. From `high` on they say the
+/// same, but one can still be closer than another: of all the notes about somebody, the one that answers the question.
+fn how_close(close: f32, low: f32, high: f32) -> f32 {
+    if close <= high {
+        return ((close - low) / (high - low)).max(0.0) * SAME;
+    }
+    SAME + (1.0 - SAME) * ((close - high) / (1.0 - high)).min(1.0)
 }
 
 /// How much of the question the words of a piece answer, from 0 to 1, with and without where it belongs.

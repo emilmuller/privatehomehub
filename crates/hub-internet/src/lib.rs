@@ -134,12 +134,23 @@ pub struct Request<'a> {
     pub key: Option<&'a HeaderValue>,
 }
 
+/// The part of a host that somebody owns, such as `example.com` in `caldav.example.com`.
+fn owned(host: &str) -> Option<&str> {
+    // The list knows that `co.uk` is not a name somebody has. It takes numbers for names, though.
+    psl::domain_str(host).filter(|_| host.parse::<IpAddr>().is_err())
+}
+
 /// Whether two addresses belong to the same service, such as `caldav.example.com` and `p42-caldav.example.com`.
 pub fn are_together(one: &Url, other: &Url) -> bool {
     let (Some(one), Some(other)) = (one.host_str(), other.host_str()) else { return false };
-    // The list knows that `co.uk` is not a name somebody has. It takes numbers for names, though.
-    let owner = |host| psl::domain_str(host).filter(|_| host.parse::<IpAddr>().is_err());
-    one == other || owner(one).is_some_and(|name| owner(other) == Some(name))
+    one == other || owned(one).is_some_and(|name| owned(other) == Some(name))
+}
+
+/// Whose site an address leads to, such as `example.com` for `https://news.example.com/today`.
+pub fn owner_of(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some(owned(host).unwrap_or(host).to_owned())
 }
 
 /// Everything in an answer, unless that is more than `most` bytes.

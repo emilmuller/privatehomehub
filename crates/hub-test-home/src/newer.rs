@@ -6,6 +6,7 @@ use std::{fs, net::SocketAddr, path::Path};
 use hub_pretend_mail::PretendMail;
 
 use crate::{
+    contacts,
     family::{Family, sign_in},
     files, house, keepsakes, mail, places, posts, pretend_ai, to_do, wiki,
 };
@@ -20,10 +21,11 @@ const KEEPSAKES: &str = "has-keepsakes";
 const WIKI: &str = "has-a-wiki";
 const CHANGES: &str = "has-changes";
 const ONE_SHOPPING_LIST: &str = "has-one-shopping-list";
+const CONTACTS: &str = "has-contacts";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST]
+    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES, ONE_SHOPPING_LIST, CONTACTS]
         .into_iter()
         .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
@@ -43,8 +45,8 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
     let places = lacks(data, PLACES)?;
     let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
     let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
-    let shopping = lacks(data, ONE_SHOPPING_LIST)?;
-    if house || posts || story || places || mail || keepsakes || wiki || changes || shopping {
+    let (shopping, contacts) = (lacks(data, ONE_SHOPPING_LIST)?, lacks(data, CONTACTS)?);
+    if house || posts || story || places || mail || keepsakes || wiki || changes || shopping || contacts {
         let family = Family::come_home(hub).await?;
         if house {
             house::build(&family.bob).await?;
@@ -61,6 +63,9 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         }
         if shopping {
             to_do::move_shopping(&family.bob).await?;
+        }
+        if contacts {
+            contacts::save(&family).await?;
         }
         // A real one would sort all of it, which costs money that nobody has agreed to. Mail and the wiki come when the
         // pretend one is back, or with a new family.

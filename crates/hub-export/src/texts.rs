@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use data_encoding::BASE64;
 use hub_client::{
@@ -13,17 +13,13 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{Export, Part, names::Names};
 
-/// As Explorer calls them, too.
-const FOR_EVERYONE: &str = "For everyone";
-const ONLY_ME: &str = "Only me";
-
 impl Export<'_> {
     /// Those that the hub keeps. The others come from somewhere else, or are only a view on something.
     pub async fn calendars(&mut self, to: &Path) -> Result<(), Error> {
         let mut calendars = self.session.calendars().await?;
         calendars.retain(|calendar| {
             matches!(calendar.details.content, CalendarContent::Events | CalendarContent::Connected { .. })
-                && (calendar.audience == Audience::Private || self.wanted.shared)
+                && (calendar.audience != Audience::Home || self.wanted.shared)
         });
         let mut names = Names::default();
         for (done, calendar) in calendars.iter().enumerate() {
@@ -34,15 +30,34 @@ impl Export<'_> {
         Ok(())
     }
 
+    /// A file for each part, because only one of them is for everyone.
+    pub async fn contacts(&mut self, to: &Path) -> Result<(), Error> {
+        for (of, top) in self.tops().await? {
+            let file = self.session.export_contacts(of).await?;
+            if !file.is_empty() {
+                self.write(to.join(format!("{top}.vcf")), file).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whose things are wanted, and what Explorer calls the folder with those files.
+    async fn tops(&self) -> Result<Vec<(Audience, String)>, Error> {
+        let spaces = self.session.tree(None).await?.spaces.into_iter().map(|top| (top.space, top.name));
+        Ok(spaces.filter(|(of, _)| *of != Audience::Home || self.wanted.shared).collect())
+    }
+
     /// Every page as Markdown, and what the assistant noted down for them.
     pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
         let mut cards = self.session.wiki().await?;
-        cards.retain(|card| card.of == Audience::Private || self.wanted.shared);
-        let mut folders = std::collections::HashMap::<_, Names>::new();
+        cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
+        let tops = self.tops().await?;
+        let mut folders = HashMap::<_, Names>::new();
         for (done, card) in cards.iter().enumerate() {
             self.tell(Part::Wiki, done, cards.len());
             let page = self.session.wiki_page(card.of, card.id).await?;
-            let mut folder = to.join(top(card.of));
+            let top = tops.iter().find(|(of, _)| *of == card.of).map_or("Private", |(_, top)| top);
+            let mut folder = to.join(top);
             // Such as `House/Kitchen`.
             for part in card.folder.split('/').filter(|part| !part.is_empty()) {
                 folder.push(Names::default().folder(part));
@@ -50,13 +65,11 @@ impl Export<'_> {
             let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
             self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
         }
-        for of in
-            [Audience::Private, Audience::Home].into_iter().filter(|of| *of == Audience::Private || self.wanted.shared)
-        {
+        for (of, top) in &tops {
             let mut lines = String::new();
             let mut skip = 0;
             loop {
-                let memos = self.session.wiki_memos(of, skip).await?;
+                let memos = self.session.wiki_memos(*of, skip).await?;
                 if memos.is_empty() {
                     break;
                 }
@@ -66,7 +79,7 @@ impl Export<'_> {
                     .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
             }
             if !lines.is_empty() {
-                let folder = to.join(top(of));
+                let folder = to.join(top);
                 let name = folders.entry(folder.clone()).or_default().file("Notes of the assistant.md");
                 self.write(folder.join(name), lines).await?;
             }
@@ -133,13 +146,6 @@ impl Export<'_> {
         }
         let name = names.file(&format!("{} {}.md", day(conversation.created_at), conversation.title));
         self.write(to.join(name), text).await
-    }
-}
-
-fn top(of: Audience) -> &'static str {
-    match of {
-        Audience::Home => FOR_EVERYONE,
-        Audience::Private => ONLY_ME,
     }
 }
 

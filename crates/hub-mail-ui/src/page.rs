@@ -18,8 +18,8 @@ use hub_client::{
     protocol::{
         accounts::Service,
         mail::{
-            Change, Draft, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox, MailboxState,
-            NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
+            Change, Draft, DraftContent, DraftState, FindThreads, Folder, FolderRole, Kind, Label, Last, Mailbox,
+            MailboxState, NewDraft, NewRule, Party, Place, RuleDetails, SendDraft, ThreadLine,
         },
     },
 };
@@ -419,13 +419,23 @@ impl MailPage {
     // Writing
 
     pub fn write_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.write_to(None, window, cx);
+    }
+
+    /// Begins an email, to somebody if that is known already.
+    pub fn write_to(&mut self, to: Option<Party>, window: &mut Window, cx: &mut Context<Self>) {
         // There is nothing to send it from yet.
         if self.post.read(cx).mailboxes.ready().is_some_and(Vec::is_empty) {
             return Connect::ask(window, cx);
         }
         let new = NewDraft { mailbox: self.mailbox, begins: None };
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.begin_mail(&new).await });
+        let answer = online(cx, async move {
+            let draft = session.begin_mail(&new).await?;
+            let Some(to) = to else { return Ok(draft) };
+            let content = DraftContent { to: vec![to], ..draft.content };
+            session.change_mail_draft(draft.id, &content).await
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             this.update_in(cx, |this, window, cx| match answer {

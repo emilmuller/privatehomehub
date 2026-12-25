@@ -101,7 +101,8 @@ impl From<VaultError> for ApiError {
 impl From<HomeError> for ApiError {
     fn from(error: HomeError) -> Self {
         match error {
-            HomeError::NoSuchRestorePoint => Self::not_found(),
+            HomeError::NoSuchRestorePoint | HomeError::NoSuchCircle => Self::not_found(),
+            HomeError::Circle(words) => Self::refused(words),
             HomeError::Database(_) | HomeError::Migration(_) => Self::internal(error),
         }
     }

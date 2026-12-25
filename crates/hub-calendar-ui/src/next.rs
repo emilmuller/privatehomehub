@@ -79,7 +79,7 @@ pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
     let icon = occurrence.icon.clone().or_else(|| calendar?.details.icon.clone());
     let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
     let people = occurrence.people.iter().filter_map(person).collect();
-    let is_private = calendar.is_some_and(|calendar| calendar.audience == Audience::Private);
+    let is_private = calendar.is_some_and(|calendar| calendar.audience != Audience::Home);
     Found { title: occurrence.title.clone(), color: color.unwrap_or_default(), icon, people, is_private, occurrence }
 }
 

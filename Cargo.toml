@@ -39,6 +39,7 @@ hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-contacts = { path = "crates/hub-contacts" }
 hub-look = { path = "crates/hub-look" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
@@ -117,6 +118,7 @@ hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
 hub-wiki-ui = { path = "crates/hub-wiki-ui" }
+hub-page = { path = "crates/hub-page" }
 hub-papers = { path = "crates/hub-papers" }
 hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }
@@ -143,7 +145,16 @@ auto-launch = "0.6.1"
 axum = "0.8.9"
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base64 = "0.23.1"
+# Draws what others designed in HTML, without a browser.
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["floats", "system-fonts", "text-transform-icu"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+anyrender = { version = "0.16.0", default-features = false }
+anyrender_vello_cpu = { version = "0.20.0", default-features = false, features = ["multithreading"] }
 blake3 = "1.8.9"
+peniko = "0.6.1"
+kurbo = "0.13.2"
 bytemuck = "1.25.2"
 bytes = "1.11"
 calcard = { version = "0.3.14", default-features = false }
@@ -322,6 +333,16 @@ opt-level = 3
 
 # Drawing the map has to keep up with the mouse.
 [profile.dev.package.hub-map]
+opt-level = 3
+
+# Emails that somebody designed are drawn while the window changes its size.
+[profile.dev.package.hub-page]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.stylo]
+opt-level = 2
+[profile.dev.package.taffy]
 opt-level = 3
 
 # The night sky of a whole year.

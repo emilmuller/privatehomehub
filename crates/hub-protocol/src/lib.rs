@@ -11,6 +11,7 @@ mod bytes;
 pub mod calendar;
 pub mod chats;
 pub mod colors;
+pub mod contacts;
 pub mod customize;
 pub mod day;
 mod edit;
@@ -47,7 +48,7 @@ pub mod updates;
 pub mod weather;
 pub mod wiki;
 
-pub use audience::{Audience, NoAudience};
+pub use audience::{Audience, Circle, EditCircle, NewCircle, NoAudience};
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};

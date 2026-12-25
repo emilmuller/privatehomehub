@@ -513,6 +513,11 @@ fn write(lines: &mut String, name: &str, value: Option<&Value>) {
         Some(Value::Number(number)) => line(&number.to_string()),
         Some(Value::Bool(is_so)) => line(if *is_so { "yes" } else { "no" }),
         Some(Value::Array(all)) => all.iter().for_each(|value| write(lines, &name, Some(value))),
+        // One of several, such as the phone number at work.
+        Some(Value::Object(one)) if one.len() == 2 && one.contains_key("label") && one.contains_key("value") => {
+            let label = one["label"].as_str().filter(|label| !label.trim().is_empty());
+            write(lines, label.unwrap_or(&name), one.get("value"));
+        }
         Some(Value::Object(all)) => all.iter().for_each(|(name, value)| write(lines, name, Some(value))),
         Some(Value::Null) | None => {}
     }

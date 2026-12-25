@@ -32,13 +32,22 @@ pub struct HomeDiary {
 impl HomeDiary {
     async fn days(&self, user: Option<Uuid>, first: Date, last: Date) -> anyhow::Result<Vec<DiaryDay>> {
         let owners = self.vault.owners().await?;
-        // Somebody has to look, but without `is_shown` they only see what everybody sees.
-        let whose = owners.into_iter().find(|(id, _)| user.is_none_or(|user| user == *id));
-        let Some((id, person)) = whose else { return Ok(Vec::new()) };
-        let own = Own {
-            home: self.private_homes.open(id).await?.home,
-            is_shown: user.is_some(),
-            viewer: user.map(|user| Viewer { user, person }),
+        let own = match user {
+            // What everybody sees.
+            None => Own::default(),
+            // The albums of a circle, which nobody in it has more to say about than the others may know.
+            Some(circle) if self.private_homes.circles().is_there(circle) => {
+                let own = self.private_homes.open(circle).await?;
+                Own { homes: vec![(Audience::Circle(circle), own.home)], viewer: None }
+            }
+            Some(user) => {
+                let Some((_, person)) = owners.into_iter().find(|(id, _)| *id == user) else { return Ok(Vec::new()) };
+                let homes = self.private_homes.reach(user, person).await?.into_iter();
+                Own {
+                    homes: homes.map(|(audience, own)| (audience, own.home)).collect(),
+                    viewer: Some(Viewer { user, person }),
+                }
+            }
         };
         let zone = TimeZone::system();
         let request = AgendaRequest {

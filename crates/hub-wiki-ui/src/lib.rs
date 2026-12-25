@@ -23,6 +23,7 @@ use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
 use page::{Here, WikiPages};
+use uuid::Uuid;
 
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
     .about("Facts about your family and home")
@@ -45,8 +46,13 @@ fn thing_at(here: Here, title: SharedString) -> Thing {
     Thing::new(here.key(), title, WIKI.icon, SIZE, make).tabbed()
 }
 
+/// Opens a page of the wiki, from anywhere in the app.
+pub fn show_wiki_page(of: Audience, page: Uuid, cx: &mut App) {
+    show(thing_at(Here::Page(of, page), WIKI.name.into()), cx);
+}
+
 fn opens(reference: &Reference, _: &App) -> Option<Go> {
-    let of = if reference.is_own { Audience::Private } else { Audience::Home };
+    let of = reference.audience;
     let here = match reference.source.as_str() {
         // What is private on a page is found apart from the rest, and says which page it is.
         "wiki" => Here::Page(of, reference.part.unwrap_or(reference.id)),

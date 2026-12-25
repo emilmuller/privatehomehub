@@ -2,9 +2,13 @@
 
 mod common;
 
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
 
 use common::{TestHub, family, owner, refusal};
+use data_encoding::BASE64;
 use futures::future::BoxFuture;
 use hub_client::{
     Error, Session,
@@ -338,6 +342,7 @@ async fn nobody_else_at_home_gets_to_it() {
     assert!(not_found(anna.mail_thread(id).await.unwrap_err()));
     assert!(not_found(anna.mail_file(mail, 0).await.unwrap_err()));
     assert!(not_found(anna.mail_page(mail).await.unwrap_err()));
+    assert!(not_found(anna.mail_picture(mail, 0).await.unwrap_err()));
     assert!(not_found(anna.mail_draft(draft.id).await.unwrap_err()));
     assert!(not_found(anna.send_mail(draft.id, &SendDraft::default()).await.unwrap_err()));
     assert!(not_found(anna.remember_mail(id).await.unwrap_err()));
@@ -782,5 +787,119 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
     .await;
     let back = threads(&emil, INBOX, |found| found.len() == 1).await;
     assert!(back[0].is_back && back[0].is_answered && back[0].subject == "Boat");
+    hub.running.stop().await.unwrap();
+}
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap()
+}
+
+/// A site that writes down what somebody asked it for.
+async fn site(asked: Arc<Mutex<Vec<String>>>) -> String {
+    let png = BASE64.decode(PIXELS.as_bytes()).unwrap();
+    let answer = move |address: axum::http::Uri| {
+        lock(&asked).push(address.path().to_owned());
+        async move { if address.path().ends_with(".png") { Ok(png) } else { Err(axum::http::StatusCode::NOT_FOUND) } }
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(axum::serve(listener, axum::Router::new().fallback(answer)).into_future());
+    address
+}
+
+/// A picture of 4 by 4 pixels.
+const PIXELS: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNQSFgARwzEcQDMQxIBsLSc1wAAAABJRU5ErkJggg==";
+
+#[tokio::test]
+async fn pictures_come_before_anybody_reads_the_mail() {
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let shop = site(asked.clone()).await;
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    let mailbox = emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let sale = |id: &str| {
+        let html = format!(
+            "<body bgcolor=red><table><tr><td><img src='{shop}/{id}.png'><img src='{shop}/{id}/open.gif'>
+             <img src='{shop}/{id}-gone.jpg'></td></tr></table><img src='{shop}/{id}-count' width=1 height=1></body>"
+        );
+        letter("Shop <offers@shop.example>", "Sale", id, "List-Id: <offers>\n", &html)
+            .replace("text/plain", "text/html")
+    };
+    service.deliver(EMIL, &sale("one"));
+    let line = threads(&emil, INBOX, |found| found.len() == 1).await.remove(0);
+    let seen = asked.clone();
+    within("the pictures", move || {
+        let count = lock(&seen).len();
+        Box::pin(async move { (count == 2).then_some(()) })
+    })
+    .await;
+    let mail = emil.mail_thread(line.id).await.unwrap().mails.remove(0);
+    assert!(mail.has_page && mail.is_designed);
+    let page = emil.mail_page(mail.id).await.unwrap();
+    assert_eq!((page.pictures, page.holds_back), (2, false));
+    assert_eq!((page.html.matches("<img").count(), page.trackers), (2, vec!["127.0.0.1".to_owned()]));
+    assert!(page.html.contains("picture:0") && !page.html.contains("http"));
+    assert_eq!(emil.mail_picture(mail.id, 0).await.unwrap(), BASE64.decode(PIXELS.as_bytes()).unwrap());
+    // Reading it says nothing to the shop, and what counts readers was never asked for.
+    let mut all = lock(&asked).clone();
+    all.sort();
+    assert_eq!(all, ["/one-gone.jpg", "/one.png"]);
+    let not_found = |error: Error| refusal(error) == ProblemCode::NotFound;
+    assert!(not_found(anna.mail_picture(mail.id, 0).await.unwrap_err()));
+    assert!(not_found(anna.show_mail_pictures(mail.id).await.unwrap_err()));
+
+    // Whoever wants to be asked first is asked first.
+    let details = MailboxDetails { loads_pictures: false, ..mailbox.details };
+    emil.change_mailbox(mailbox.id, &details).await.unwrap();
+    service.deliver(EMIL, &sale("two"));
+    let line =
+        threads(&emil, INBOX, |found| found.iter().any(|line| line.mails == 2) || found.len() == 2).await.remove(0);
+    let mail = emil.mail_thread(line.id).await.unwrap().mails.pop().unwrap();
+    assert!(emil.mail_page(mail.id).await.unwrap().holds_back);
+    assert!(not_found(emil.mail_picture(mail.id, 0).await.unwrap_err()));
+    assert_eq!(lock(&asked).len(), 2);
+    emil.show_mail_pictures(mail.id).await.unwrap();
+    assert!(!emil.mail_page(mail.id).await.unwrap().holds_back);
+    emil.mail_picture(mail.id, 0).await.unwrap();
+    assert_eq!(lock(&asked).last().unwrap(), "/two.png");
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn old_mail_is_read_again_when_the_hub_sees_more_in_it() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    // Phones put photos between the words.
+    let photo = |id: &str, date: &str| {
+        format!(
+            "From: Kari Berg <kari@friends.example>\nTo: {EMIL}\nSubject: {id}\nMessage-ID: <{id}@friends.example>\n\
+             Date: {date}\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\nLook!\n--x\n\
+             Content-Type: image/png; name=sea.png\nContent-Disposition: inline; filename=sea.png\n\
+             Content-Id: <{id}@phone>\nContent-Transfer-Encoding: base64\n\n{PIXELS}\n--x--\n"
+        )
+    };
+    let now = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000").to_string();
+    service.deliver(EMIL, &photo("now", &now));
+    service.deliver(EMIL, &photo("then", "Mon, 14 Mar 2022 10:00:00 +0000"));
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let found = threads(&emil, INBOX, |found| found.len() == 2).await;
+    assert!(found.iter().all(|line| line.has_files));
+
+    // As if both came when the hub did not look between the words.
+    let mut mail = common::database(&hub, "mail", emil.me().await.unwrap().user_id).await;
+    sqlx::raw_sql("update mails set reading = 0, files = '[]'; update threads set has_files = false")
+        .execute(&mut mail)
+        .await
+        .unwrap();
+    drop(mail);
+    let hub = hub.restart().await;
+    let found = threads(&emil, INBOX, |found| found.iter().any(|line| line.has_files)).await;
+    let then = found.iter().find(|line| line.subject == "then").unwrap();
+    assert!(!then.has_files, "what is years old waits until somebody opens it");
+    emil.mail_thread(then.id).await.unwrap();
+    threads(&emil, INBOX, |found| found.iter().all(|line| line.has_files)).await;
+    let files = emil.mail_thread(then.id).await.unwrap().mails.remove(0).files;
+    assert_eq!(files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["sea.png"]);
     hub.running.stop().await.unwrap();
 }

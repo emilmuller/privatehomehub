@@ -68,7 +68,7 @@ pub struct Plan {
     /// Whose time it takes. Nobody, if it does not say.
     pub who: Vec<Uuid>,
     pub nature: Nature,
-    /// Only the one who looks can see it.
+    /// Not everybody at home can see it.
     pub private: bool,
 }
 
@@ -102,7 +102,7 @@ impl Span {
 
 impl Plan {
     pub fn new(it: Occurrence, calendar: Option<&Calendar>, me: Uuid, nature: Nature) -> Self {
-        let private = calendar.is_some_and(|calendar| calendar.audience == Audience::Private);
+        let private = calendar.is_some_and(|calendar| calendar.audience != Audience::Home);
         Self { who: it.whose(calendar, me), private, nature, it }
     }
 

@@ -18,6 +18,8 @@ mod care;
 mod content;
 mod finding;
 mod noticing;
+mod page;
+mod pictures;
 mod routes;
 mod rules;
 mod server;
@@ -40,8 +42,9 @@ use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
 use hub_ai::{Message, Reply, ToolDefinition};
+use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
-use hub_home::{Home, HomeError};
+use hub_home::{Asking, Home, HomeError};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
 use hub_live::{Live, To};
@@ -76,6 +79,8 @@ const PART: &str = "mail";
 const PURPOSE: &str = "mail";
 /// How many whole mails are remembered, for somebody who opens one file after the other.
 const RAWS: usize = 4;
+/// How many mails of an old conversation are read again when somebody opens it.
+const READ_AGAIN: i64 = 5;
 
 /// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
 pub type Ask = dyn for<'a> Fn(
@@ -106,6 +111,8 @@ pub enum MailError {
     Files(#[from] FilesError),
     #[error(transparent)]
     Papers(#[from] PapersError),
+    #[error(transparent)]
+    Contacts(#[from] ContactsError),
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
@@ -157,6 +164,8 @@ pub struct Setup {
     pub papers: Papers,
     pub index: Index,
     pub live: Live,
+    /// Whoever writes to somebody may have their address there.
+    pub contacts: Contacts,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
@@ -450,7 +459,12 @@ impl Mail {
                 id: row.id,
                 service: self.accounts().about(account, Part::Mail).service,
                 address: row.address,
-                details: MailboxDetails { name: row.name, signature: row.signature, access },
+                details: MailboxDetails {
+                    name: row.name,
+                    signature: row.signature,
+                    access,
+                    loads_pictures: row.loads_pictures,
+                },
                 away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
                 folders: if is_closed { vec![] } else { store.show_folders(row.id).await? },
@@ -528,7 +542,33 @@ impl Mail {
     }
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
-        self.open(reader).await?.thread(id).await
+        let store = self.open(reader).await?;
+        let thread = store.thread(id).await?;
+        let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
+        if !old.is_empty() {
+            let mail = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = mail.read_again(reader, old).await {
+                    tracing::info!("An old email could not be read again: {error}");
+                }
+            });
+        }
+        Ok(thread)
+    }
+
+    /// Takes over what the hub sees in old mails now. It did not see as much when they came.
+    async fn read_again(&self, reader: Reader, mails: Vec<Uuid>) -> Result<()> {
+        let store = self.open(reader).await?;
+        let mut is_other = false;
+        for mail in mails {
+            let raw = self.raw(reader, mail).await?;
+            let content = tokio::task::spawn_blocking(move || content::read(&raw)).await.ok().flatten();
+            is_other |= store.read_again(mail, content).await?;
+        }
+        if is_other {
+            self.tell(reader.user, MAIL);
+        }
+        Ok(())
     }
 
     pub async fn change(&self, reader: Reader, change: &ChangeThreads) -> Result<()> {
@@ -550,11 +590,24 @@ impl Mail {
         Ok(())
     }
 
+    /// Whom somebody may mean who has begun to write this: their contacts first, then those they had mail with.
     pub async fn people(&self, reader: Reader, beginning: &str) -> Result<Vec<Party>> {
+        const MOST: usize = 8;
         if beginning.trim().is_empty() || !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        self.open(reader).await?.people(beginning).await
+        let asking = Asking { user: reader.user, person: reader.person };
+        let contacts = self.0.setup.contacts.emails(asking, beginning).await?;
+        let mut found: Vec<Party> = contacts.into_iter().map(|(name, address)| Party { name, address }).collect();
+        // Those that they write to stay in sight, whatever is in the contacts.
+        found.truncate(MOST - 3);
+        for other in self.open(reader).await?.people(beginning).await? {
+            if !found.iter().any(|party| party.address.eq_ignore_ascii_case(&other.address)) {
+                found.push(other);
+            }
+        }
+        found.truncate(MOST);
+        Ok(found)
     }
 
     /// Looks for new mail right away, whatever went wrong before.
@@ -613,13 +666,6 @@ impl Mail {
         let raw = self.raw(reader, mail).await?;
         let found = tokio::task::spawn_blocking(move || content::file(&raw, index, &wanted.name)).await;
         found.ok().flatten().ok_or(MailError::NotFound)
-    }
-
-    /// The mail as its sender designed it.
-    pub async fn page(&self, reader: Reader, mail: Uuid) -> Result<String> {
-        let raw = self.raw(reader, mail).await?;
-        let page = tokio::task::spawn_blocking(move || content::page(&raw)).await;
-        page.ok().flatten().ok_or(MailError::NotFound)
     }
 
     /// Keeps something among the files of the person.

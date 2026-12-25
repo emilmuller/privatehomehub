@@ -89,9 +89,20 @@ impl Session {
     }
 
     /// The mail as its sender designed it.
-    pub async fn mail_page(&self, mail: Uuid) -> Result<Vec<u8>, Error> {
-        let page: MailPage = self.get(&format!("/mail/mails/{mail}/page")).await?;
-        Ok(page.html.0)
+    pub async fn mail_page(&self, mail: Uuid) -> Result<MailPage, Error> {
+        self.get(&format!("/mail/mails/{mail}/page")).await
+    }
+
+    /// One of the pictures of its page.
+    pub async fn mail_picture(&self, mail: Uuid, number: u32) -> Result<Vec<u8>, Error> {
+        let path = format!("/mail/mails/{mail}/pictures/{number}");
+        let response = self.send(Method::GET, &path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// Has the hub get the pictures of a mail that it holds back.
+    pub async fn show_mail_pictures(&self, mail: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/mail/mails/{mail}/pictures"), |request| request).await.map(drop)
     }
 
     pub async fn mail_file(&self, mail: Uuid, index: u32) -> Result<Vec<u8>, Error> {

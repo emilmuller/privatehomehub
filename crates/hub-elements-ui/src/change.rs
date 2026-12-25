@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, failure, online};
-use hub_client::protocol::screens::Screen;
+use hub_client::protocol::{Audience, screens::Screen};
 use hub_ui::{Asked, Button, Icon, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
@@ -15,7 +15,7 @@ use crate::{make_sure, own};
 pub struct Half {
     pub id: Uuid,
     pub name: String,
-    pub private: bool,
+    pub audience: Audience,
     /// Whether it is in the place of a page of ours.
     pub replaces: bool,
     /// Whether there is another one with the same name.
@@ -24,19 +24,19 @@ pub struct Half {
 
 impl Half {
     pub fn of(screen: &Screen, mine: bool) -> Self {
-        let (id, private) = match screen.mine {
-            Some(id) if mine => (id, true),
-            _ => (screen.id, screen.private),
+        let (id, audience) = match screen.mine {
+            Some(id) if mine => (id, Audience::Private),
+            _ => (screen.id, screen.audience),
         };
         let (replaces, has_other) = (screen.replaces.is_some(), screen.mine.is_some());
-        Self { id, name: screen.name.clone(), private, replaces, has_other }
+        Self { id, name: screen.name.clone(), audience, replaces, has_other }
     }
 
     /// What the AI calls it, also inside of a sentence.
     pub fn for_the_ai(&self) -> String {
-        match (self.has_other, self.private) {
-            (true, true) => format!("screen “{}”, which only I can see", self.name),
-            (true, false) => format!("screen “{}”, which everyone at home can see", self.name),
+        match (self.has_other, self.audience) {
+            (true, Audience::Private) => format!("screen “{}”, which only I can see", self.name),
+            (true, _) => format!("screen “{}”, which everyone at home can see", self.name),
             (false, _) => format!("screen “{}”", self.name),
         }
     }
@@ -50,7 +50,11 @@ pub fn ask_to_remove(
     cx: &mut App,
 ) {
     let id = half.id;
-    let who = if half.private { "you" } else { "everyone" };
+    let who = match half.audience {
+        Audience::Home => "everyone",
+        Audience::Private => "you",
+        Audience::Circle(_) => "everyone who can see it",
+    };
     let (title, question, button) = match half.replaces {
         true => {
             let question =

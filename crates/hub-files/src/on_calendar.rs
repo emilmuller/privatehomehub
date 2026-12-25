@@ -54,8 +54,8 @@ impl Provider for Files {
         "photos"
     }
 
-    fn about(&self, user: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
-        Box::pin(async move { Ok(vec![self.about_calendar(user).await.map_err(in_words)?]) })
+    fn about(&self, viewer: hub_calendar::Viewer) -> Answer<'_, Vec<ProviderAbout>> {
+        Box::pin(async move { Ok(vec![self.about_calendar(viewer).await.map_err(in_words)?]) })
     }
 
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>> {
@@ -74,9 +74,8 @@ fn in_words(error: FilesError) -> String {
 }
 
 impl Files {
-    async fn about_calendar(&self, user: Uuid) -> Result<ProviderAbout> {
-        // Nothing here asks who the person is.
-        let viewer = self.viewer(user, Uuid::nil(), false).await?;
+    async fn about_calendar(&self, viewer: hub_calendar::Viewer) -> Result<ProviderAbout> {
+        let viewer = self.viewer(viewer.user, viewer.person, false).await?;
         let choice = |(id, name): (Uuid, String)| OptionChoice { id: id.to_string(), name };
         let albums = self.albums(&viewer).await?.into_iter().map(|album| choice((album.id, album.name))).collect();
         let people = self.0.home.people().await?.into_iter().map(|person| choice((person.id, person.name))).collect();

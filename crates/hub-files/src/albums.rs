@@ -71,7 +71,7 @@ impl Files {
         let name = clean_name(&album.name)?;
         let id: Uuid =
             sqlx::query_scalar("insert into albums (audience, name, created_by) values ($1, $2, $3) returning id")
-                .bind(viewer.audience(album.space))
+                .bind(viewer.audience(album.space)?)
                 .bind(&name)
                 .bind(viewer.user)
                 .fetch_one(&self.0.pool)

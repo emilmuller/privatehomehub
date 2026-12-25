@@ -5,11 +5,14 @@ use std::{
     time::Duration,
 };
 
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::{
+    text::{TextView, TextViewState},
+    tooltip::Tooltip,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Role, ScrollHandle, SharedString,
-    StyleRefinement, Subscription, Window, div, px,
+    StyleRefinement, Subscription, Task, Window, div, px, relative,
 };
 use hub_app::{Account, HomePeople, Loaded, failure, on_change, online, open, words::ago, words::size};
 use hub_chat_ui::{days::short_time, links::safe_links, look};
@@ -32,6 +35,7 @@ use uuid::Uuid;
 
 use crate::{
     composer::{Composer, Done},
+    designed::{Designed, Did, trackers_said, whole},
     labels,
     post::Post,
     when, words,
@@ -48,6 +52,12 @@ pub struct Reading {
     post: Entity<Post>,
     /// What the mails say, laid out.
     texts: HashMap<(Uuid, bool), Entity<TextViewState>>,
+    /// Those that somebody designed, as they should look.
+    designed: HashMap<Uuid, Entity<Designed>>,
+    /// Those that are shown as they were designed, or not, because somebody wanted it like that.
+    chosen: HashMap<Uuid, bool>,
+    /// Where the link leads that the pointer is over.
+    leads_to: Option<SharedString>,
     /// The mails that are folded, or not, because somebody clicked them.
     folded: HashMap<Uuid, bool>,
     /// Those that were new when somebody came here.
@@ -105,6 +115,9 @@ impl Reading {
             thread: Loaded::Loading,
             post,
             texts: HashMap::new(),
+            designed: HashMap::new(),
+            chosen: HashMap::new(),
+            leads_to: None,
             folded: HashMap::new(),
             were_new: HashSet::new(),
             quotes: HashSet::new(),
@@ -326,10 +339,11 @@ impl Reading {
     fn open_page(&mut self, mail: Uuid, cx: &mut Context<Self>) {
         let session = Account::session(cx);
         let fetch = async move |path: std::path::PathBuf| {
-            let page = session.mail_page(mail).await?;
+            let page = whole(&session, mail).await?;
             tokio::fs::write(path, page).await.map_err(|error| Error::Disk(error.into()))
         };
-        self.open(mail, "Mail.html", fetch, cx);
+        let opened = open::open_elsewhere(mail, "Mail.html", fetch, cx);
+        self.wait_for(opened, cx);
     }
 
     fn open_file(&mut self, mail: Uuid, file: &MailFile, window: &Window, cx: &mut Context<Self>) {
@@ -355,9 +369,13 @@ impl Reading {
     ) where
         F: Future<Output = Result<(), Error>> + Send + 'static,
     {
+        let opened = open::open(id, name, fetch, cx);
+        self.wait_for(opened, cx);
+    }
+
+    fn wait_for(&mut self, opened: Task<Result<(), Error>>, cx: &mut Context<Self>) {
         self.busy = Some(Busy::Opening);
         self.said = None;
-        let opened = open::open(id, name, fetch, cx);
         cx.spawn(async move |this, cx| {
             let answer = opened.await;
             this.update(cx, |this, cx| {
@@ -424,6 +442,28 @@ impl Reading {
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(ink.opacity(0.75)))
             .into_any_element()
+    }
+
+    fn shows_design(&self, mail: &Mail) -> bool {
+        mail.has_page && self.chosen.get(&mail.id).copied().unwrap_or(mail.is_designed)
+    }
+
+    /// A mail as it was designed, which is drawn from the first time that somebody sees it.
+    fn design(&mut self, mail: Uuid, cx: &mut Context<Self>) -> Entity<Designed> {
+        if let Some(known) = self.designed.get(&mail) {
+            return known.clone();
+        }
+        let designed = cx.new(|cx| Designed::new(mail, cx));
+        cx.subscribe(&designed, move |this, _, did: &Did, cx| {
+            match did {
+                Did::Failed => drop(this.chosen.insert(mail, false)),
+                Did::Over(to) => this.leads_to = to.clone(),
+            }
+            cx.notify();
+        })
+        .detach();
+        self.designed.insert(mail, designed.clone());
+        designed
     }
 
     fn avatar(name: &str, size: f32, cx: &App) -> Avatar {
@@ -644,6 +684,72 @@ impl Reading {
         drafts.map(show).collect()
     }
 
+    /// Everything that somebody can do with one mail.
+    fn more(&self, mail: &Mail, name: &str, turn: usize, cx: &mut Context<Self>) -> AnyElement {
+        #[derive(Clone, Copy)]
+        enum Deed {
+            Begin(Begins),
+            Find,
+            Copy,
+            Rule,
+            Block,
+            Design(bool),
+            Bright(bool),
+            Browser,
+        }
+        let id = mail.id;
+        let shows_design = self.shows_design(mail);
+        let mut options = vec![
+            (Picked::from("Reply").icon(Icon::Reply), Deed::Begin(Begins::Answer(id))),
+            (Picked::from("Reply all").icon(Icon::People), Deed::Begin(Begins::AnswerAll(id))),
+            (Picked::from("Forward").icon(Icon::Forward), Deed::Begin(Begins::PassOn(id))),
+        ];
+        if mail.has_page {
+            let words = if shows_design { "Show text only" } else { "Show original formatting" };
+            options.push((Picked::from(words).icon(Icon::Named("format")).divided(), Deed::Design(!shows_design)));
+            if let Some(design) = self.designed.get(&id).filter(|_| shows_design && cx.style().dark) {
+                let is_bright = design.read(cx).is_bright;
+                let words = if is_bright { "Use dark background" } else { "Use original colors" };
+                options.push((Picked::from(words).icon(Icon::Named("sun")), Deed::Bright(!is_bright)));
+            }
+            options.push((Picked::from("Open in browser").icon(Icon::Globe), Deed::Browser));
+        }
+        if !mail.is_mine {
+            let find = Picked::from("Show all emails").icon(Icon::Search).heading(name.to_owned()).divided();
+            options.extend([
+                (find, Deed::Find),
+                (Picked::from("Copy address").icon(Icon::Copy), Deed::Copy),
+                (Picked::from("Create rule").icon(Icon::Named("filter")), Deed::Rule),
+                (Picked::from("Block").icon(Icon::Shield), Deed::Block),
+            ]);
+        }
+        let (options, deeds): (Vec<_>, Vec<_>) = options.into_iter().unzip();
+        let (this, from) = (cx.weak_entity(), mail.from.clone());
+        let button = Button::icon_only(("mail-more", turn), Icon::More, "More");
+        let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+            let (from, Some(deed)) = (from.clone(), deeds.get(index).copied()) else { return };
+            let _ = this.update(cx, |this, cx| match deed {
+                Deed::Begin(begins) => this.begin(begins, window, cx),
+                Deed::Find => cx.emit(Wants::Find(format!("from:{}", from.address).into())),
+                Deed::Copy => cx.write_to_clipboard(ClipboardItem::new_string(from.address)),
+                Deed::Rule => cx.emit(Wants::Rule(from)),
+                Deed::Block => cx.emit(Wants::Block(from)),
+                Deed::Design(shows) => {
+                    this.chosen.insert(id, shows);
+                    this.leads_to = None;
+                    cx.notify();
+                }
+                Deed::Bright(is_bright) => {
+                    if let Some(design) = this.designed.get(&id) {
+                        design.update(cx, |design, cx| design.set_bright(is_bright, cx));
+                    }
+                }
+                Deed::Browser => this.open_page(id, cx),
+            });
+        };
+        menu(("mail-menu", turn), button, Anchor::TopRight, options, pick).into_any_element()
+    }
+
     fn mail(&mut self, mail: &Mail, can_fold: bool, turn: usize, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
@@ -653,38 +759,14 @@ impl Reading {
         let to = words::receivers(&mail.to, &mail.cc, &mine);
         // Whoever pretends to be somebody else has another address.
         let shows_address = !mail.is_mine && !mail.from.name.is_empty();
-        let more = {
-            let mut options = vec![
-                Picked::from("Reply").icon(Icon::Reply),
-                Picked::from("Reply all").icon(Icon::People),
-                Picked::from("Forward").icon(Icon::Forward),
-            ];
-            if !mail.is_mine {
-                options.extend([
-                    Picked::from("Show all emails").icon(Icon::Search).heading(name.clone()).divided(),
-                    Picked::from("Copy address").icon(Icon::Copy),
-                    Picked::from("Create rule").icon(Icon::Named("filter")),
-                    Picked::from("Block").icon(Icon::Shield),
-                ]);
-            }
-            let (this, from) = (cx.weak_entity(), mail.from.clone());
-            let button = Button::icon_only(("mail-more", turn), Icon::More, "More");
-            menu(("mail-menu", turn), button, Anchor::TopRight, options, move |index, window, cx| {
-                let from = from.clone();
-                let _ = this.update(cx, |this, cx| match index {
-                    0 => this.begin(Begins::Answer(id), window, cx),
-                    1 => this.begin(Begins::AnswerAll(id), window, cx),
-                    2 => this.begin(Begins::PassOn(id), window, cx),
-                    3 => cx.emit(Wants::Find(format!("from:{}", from.address).into())),
-                    4 => cx.write_to_clipboard(ClipboardItem::new_string(from.address)),
-                    5 => cx.emit(Wants::Rule(from)),
-                    _ => cx.emit(Wants::Block(from)),
-                });
-            })
-        };
-        let page = mail.has_page.then(|| {
-            Button::icon_only(("page", turn), Icon::Globe, "Show original formatting")
-                .on_click(cx.listener(move |this, _, _, cx| this.open_page(id, cx)))
+        let more = self.more(mail, &name, turn, cx);
+        let design = self.shows_design(mail).then(|| self.design(id, cx));
+        let trackers = design.as_ref().and_then(|design| trackers_said(design.read(cx).trackers())).map(|words| {
+            div()
+                .id(("trackers", turn))
+                .flex_none()
+                .child(Icon::Shield.size(px(15.)).text_color(c.text_tertiary))
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
         });
         let head = div()
             .id(("mail-head", turn))
@@ -723,16 +805,17 @@ impl Reading {
                     .child(div().truncate().text_caption(&style).child(to)),
             )
             .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
-            .children(page)
+            .children(trackers)
             .child(more);
-        let text = (!mail.text.trim().is_empty()).then(|| self.text(id, false, &mail.text, cx));
-        let is_empty = text.is_none() && mail.files.is_empty();
+        let text = (design.is_none() && !mail.text.trim().is_empty()).then(|| self.text(id, false, &mail.text, cx));
+        let is_empty = text.is_none() && design.is_none() && mail.files.is_empty();
         let shows_quote = self.quotes.contains(&id);
         let quote = shows_quote.then(|| {
             let quoted = self.text(id, true, &mail.quoted, cx);
             div().pl(px(14.)).border_l_2().border_color(c.divider).child(quoted)
         });
-        let quote_button = (!mail.quoted.is_empty()).then(|| {
+        // What somebody designed has everything in it already.
+        let quote_button = (!mail.quoted.is_empty() && design.is_none()).then(|| {
             let name = if shows_quote { "Hide quoted text" } else { "Show quoted text" };
             let button =
                 Button::icon_only(("quote", turn), Icon::More, name).on_click(cx.listener(move |this, _, _, cx| {
@@ -758,7 +841,9 @@ impl Reading {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .pl(px(50.))
+                    // It has its own room at the sides.
+                    .when(design.is_none(), |this| this.pl(px(50.)))
+                    .children(design)
                     .children(text)
                     .when(is_empty, |this| {
                         this.child(div().text_body(&style).text_color(c.text_tertiary).child("This email has no text."))
@@ -941,7 +1026,23 @@ impl Render for Reading {
                 .child(ring)
                 .child("Loading…")
         });
-        div().size_full().child(
+        let leads_to = self.leads_to.clone().map(|to| {
+            div()
+                .absolute()
+                .left(px(12.))
+                .bottom(px(12.))
+                .max_w(relative(0.8))
+                .px(px(10.))
+                .py(px(5.))
+                .rounded(style.metrics.control_radius)
+                .bg(c.on_pane(c.card))
+                .border_1()
+                .border_color(c.card_border)
+                .truncate()
+                .text_caption(&style)
+                .child(to)
+        });
+        let whole = div().relative().size_full().child(
             div()
                 .id(SharedString::from(format!("reading-{}", self.id)))
                 .size_full()
@@ -968,6 +1069,7 @@ impl Render for Reading {
                         .children(leaving)
                         .child(div().pt(px(8.)).child(below)),
                 ),
-        )
+        );
+        whole.children(leads_to)
     }
 }
