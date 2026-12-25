@@ -5,7 +5,7 @@ use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use uuid::Uuid;
 
-use crate::{Home, RestorePoints, Result};
+use crate::{Doer, Home, RestorePoints, Result};
 
 /// One person's own database, which nobody else's AI can connect to.
 ///
@@ -38,12 +38,12 @@ impl PrivateHomes {
 
     /// `user` is the id of the account, not of the person it belongs to.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
-        self.databases.open(user, async |database| self.make(user, database).await).await
+        self.databases.open(user, async |database| Doer::nobody(self.make(user, database)).await).await
     }
 
     /// The same for whoever only wants to look: `None` if this account has never used its database.
     pub async fn open_if_there(&self, user: Uuid) -> Result<Option<PrivateHome>> {
-        self.databases.open_if_there(user, async |database| self.make(user, database).await).await
+        self.databases.open_if_there(user, async |database| Doer::nobody(self.make(user, database)).await).await
     }
 
     async fn make(&self, user: Uuid, database: &AccountDatabase<'_>) -> Result<PrivateHome> {

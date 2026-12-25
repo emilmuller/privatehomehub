@@ -86,7 +86,8 @@ struct Inner {
 
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
-    Store::open(home, audience).await.map(drop)
+    Store::open(home.clone(), audience).await?;
+    Ok(home.leave_out_of_changes(&["day_words", "plan_natures"]).await?)
 }
 
 impl Days {

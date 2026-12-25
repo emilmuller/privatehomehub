@@ -5,6 +5,8 @@
 
 mod announce;
 mod assistant;
+pub mod changes;
+mod doer;
 mod place;
 mod private;
 mod restore;
@@ -12,6 +14,7 @@ pub mod sql;
 pub mod undo;
 
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
+pub use doer::Doer;
 pub use place::time_zone_at;
 pub use private::{Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
@@ -48,15 +51,16 @@ pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
     in_use: restore::Gate,
-    /// Listens to the tables until the last copy of this is gone.
-    _listening: Arc<Listening>,
+    /// Go on until the last copy of this is gone.
+    _tasks: Arc<Tasks>,
 }
 
-struct Listening(tokio::task::JoinHandle<()>);
+/// Listens to the tables, and forgets old changes.
+struct Tasks([tokio::task::JoinHandle<()>; 2]);
 
-impl Drop for Listening {
+impl Drop for Tasks {
     fn drop(&mut self) {
-        self.0.abort();
+        self.0.iter().for_each(|task| task.abort());
     }
 }
 
@@ -109,11 +113,14 @@ impl Home {
         announce::give_voice(&mut connection).await?;
         // The AI has more to say about them, such as which version counts.
         announce::leave_out(&mut connection, "skills", &["*"]).await?;
+        // They keep all of their versions.
+        changes::leave_out(&mut connection, &["skills", "pages"]).await?;
         drop(connection);
         let in_use = restore_points.in_use.clone();
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
+        let forgetting = tokio::spawn(changes::forget(pool.clone(), in_use.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
-        let home = Self { pool, needed, in_use, _listening: Arc::new(Listening(listening)) };
+        let home = Self { pool, needed, in_use, _tasks: Arc::new(Tasks([listening, forgetting])) };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -124,8 +131,12 @@ impl Home {
     /// every feature has its own, because each would otherwise take the others' entries for mistakes.
     pub async fn update(&self, mut migrations: Migrator, list: &'static str) -> Result<()> {
         migrations.dangerous_set_table_name(list);
-        migrations.run(&self.pool).await?;
-        announce::give_voice(&mut *self.pool.acquire().await?).await
+        let mut connection = self.pool.acquire().await?;
+        // Whoever needs it first did not want anything of this.
+        changes::tell_who(&mut connection, None).await?;
+        // `run` is the same, but cannot be sent between threads with a connection.
+        migrations.run_direct(None, &mut *connection, false).await?;
+        announce::give_voice(&mut connection).await
     }
 
     /// Lets new tables tell the apps when they change. Call it in the same transaction that made them.
@@ -152,10 +163,14 @@ impl Home {
 
     /// A connection to the database.
     ///
+    /// Whatever it changes is written down in the name of the current [`Doer`].
+    ///
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
     pub async fn connection(&self) -> Result<HomeConnection> {
         let _in_use = self.in_use.clone().read_owned().await;
-        Ok(HomeConnection { connection: self.connect().await?, _in_use })
+        let mut connection = self.connect().await?;
+        changes::tell_who(&mut connection, Doer::now()).await?;
+        Ok(HomeConnection { connection, _in_use })
     }
 
     async fn connect(&self) -> Result<PoolConnection<Postgres>> {

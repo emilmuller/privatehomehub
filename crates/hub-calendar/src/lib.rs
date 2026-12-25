@@ -200,7 +200,10 @@ pub async fn overview(family: Home, own: Own, providers: Providers, mut request:
 /// Puts the tables of the calendar into a database. Whoever opens a database does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
     Store::open(home.clone(), audience).await?;
-    Ok(home.leave_out_of_search(NOT_FOUND).await?)
+    home.leave_out_of_search(NOT_FOUND).await?;
+    // The hub fetches these from elsewhere.
+    let fetched = ["followed_calendars", "imported_events", "connected_events", "offered_calendars", "world_places"];
+    Ok(home.leave_out_of_changes(&fetched).await?)
 }
 
 /// What nobody looks for, or what only this program understands.

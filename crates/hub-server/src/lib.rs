@@ -39,6 +39,7 @@ use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
+use hub_changes::History;
 use hub_chat_ai::ChatAi;
 use hub_contacts::Contacts;
 use hub_day::Days;
@@ -491,6 +492,7 @@ impl Hub {
             backups: backups.clone(),
             calendars: calendars.clone(),
             contacts,
+            history: History::new(databases.home.clone(), databases.private_homes.clone()),
             screens: screens.clone(),
             agents: agents.clone(),
             messages: messages.clone(),

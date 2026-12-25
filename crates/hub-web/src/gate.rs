@@ -18,6 +18,7 @@ use axum::{
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
+use hub_home::Doer;
 use hub_protocol::{ProblemCode, Role};
 use hub_vault::{SignedInDevice, Vault};
 use uuid::Uuid;
@@ -67,6 +68,7 @@ impl Gate {
     async fn check(&self, parts: &Parts) -> Result<SignedIn, ApiError> {
         // Nothing that comes over the network can carry this.
         if let Some(FromWithin(who)) = parts.extensions.get() {
+            Doer::is(Some(who.person_id), true);
             return Ok(SignedIn { device: who.clone(), is_assistant: true });
         }
         let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in");
@@ -88,6 +90,7 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
+        Doer::is(Some(device.person_id), false);
         Ok(SignedIn { device, is_assistant: false })
     }
 
@@ -197,6 +200,15 @@ where
             Err(ApiError::new(ProblemCode::NotAllowed, "Only the hub's owner can do this"))
         }
     }
+}
+
+/// Middleware that lets the databases write down who changes something, as soon as the request says who it is from.
+pub async fn remember_who(request: Request, next: Next) -> Response {
+    // Those only look.
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    Doer::turns_out(next.run(request)).await
 }
 
 /// Middleware that puts the current nonce on every reply, so apps rarely have to sign twice.

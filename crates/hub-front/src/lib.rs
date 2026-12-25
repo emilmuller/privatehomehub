@@ -107,7 +107,8 @@ struct Inner {
 
 /// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home).await.map(drop)
+    Store::open(home.clone()).await?;
+    Ok(home.leave_out_of_changes(&["home_pages", "home_wishes", "home_looks", "home_opened"]).await?)
 }
 
 impl Fronts {
