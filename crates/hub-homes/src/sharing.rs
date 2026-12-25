@@ -20,7 +20,7 @@ use hub_protocol::{
     Audience,
     about::FACTS,
     clean_name,
-    homes::{Access, HOMES, PEOPLE, SharedWith, Sharing, THINGS},
+    homes::{Access, CONTACTS, HOMES, PEOPLE, SharedWith, Sharing, THINGS},
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -117,7 +117,7 @@ impl Thing {
     /// Why no other home can see it, if that is so.
     fn why_not(&self, area: &str) -> Option<&'static str> {
         match self.ways.is_empty() {
-            true if area == THINGS => Some("This can only be shared with people at home"),
+            true if [CONTACTS, THINGS].contains(&area) => Some("This can only be shared with people at home"),
             _ if stays_here(&self.shows) => Some("Details about people can't be shared with other homes"),
             true => Some("Only the home it belongs to can share this"),
             false => None,

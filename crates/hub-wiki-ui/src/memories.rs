@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, ScrollAnchor, ScrollHandle, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, audiences, every_minute, failure, on_change, online, seen_by, seen_by_icon,
+    Account, Loaded, audiences, every_minute, failure, on_change, online, seen_by_option,
     words::{ago, capital},
 };
 use hub_client::protocol::{
@@ -14,7 +14,7 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiMemo},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, StyledText, Tone, Toolbar,
+    ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, StyledText, Tone, Toolbar,
     screen, smooth,
 };
 use uuid::Uuid;
@@ -264,7 +264,7 @@ impl Render for Memories {
         }
         let this = cx.weak_entity();
         let all = audiences(cx);
-        let options = all.iter().map(|of| Picked::from(seen_by(*of, cx)).icon(seen_by_icon(*of))).collect();
+        let options = all.iter().map(|of| seen_by_option(*of, cx)).collect();
         let selected = all.iter().position(|of| *of == self.of);
         let parts = Choice::new("whose-memories", options, selected).width(px(240.)).on_pick(move |index, _, cx| {
             let _ = this.update(cx, |this, cx| this.turn_to(all[index], cx));

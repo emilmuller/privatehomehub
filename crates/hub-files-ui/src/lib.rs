@@ -3,7 +3,6 @@
 mod backups;
 mod bring;
 mod choose;
-mod chosen;
 mod collage;
 mod cover;
 mod edit;
@@ -12,7 +11,6 @@ mod files;
 mod film;
 mod library;
 mod mosaic;
-mod motion;
 mod moving;
 mod on_home;
 mod order;

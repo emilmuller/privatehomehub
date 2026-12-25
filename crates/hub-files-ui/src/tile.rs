@@ -6,9 +6,9 @@ use gpui_kit::{
 };
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
-use hub_ui::{ActiveStyle, Icon, pt};
+use hub_ui::{ActiveStyle, Icon, choose_button, motion::mix, pt};
 
-use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
+use crate::{cover, pictures::Pictures};
 
 pub const RADIUS: Pixels = px(4.);
 /// Quick, and without swinging.

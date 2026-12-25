@@ -121,7 +121,8 @@ pub static DEEDS: &[Deed] = &[
         "/people",
         Shared,
         "{ name: string }",
-        "Adds someone without an account, such as a child.",
+        "Adds someone who lives here and has no account, such as a child. Everyone at home sees them. Anyone else, such as \
+         a colleague, a friend or a doctor, is a contact: contacts.add.",
     )
     .open(),
     deed(
@@ -173,6 +174,38 @@ pub static DEEDS: &[Deed] = &[
     .says_who()
     .so_far("/facts/{id}"),
     deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
+    deed(
+        "contacts.find",
+        "GET",
+        "/contacts/find?text",
+        Looks,
+        "{ text?: string /* words from the name, the description or an address */ }",
+        "People and businesses outside the home, how to reach them, who added them and who can see each.",
+    )
+    .says_who(),
+    deed(
+        "contacts.add",
+        "POST",
+        "/contacts",
+        Shared,
+        "{ audience: \"private\" | \"home\" | names of the others, name: string, about?: \"Works with me at the clinic\", birthday?: \"1990-05-04\", phones?: [{ label: \"Work\", value: \"+47 22 33 44 55\" }], emails?, addresses?, links?: the same way }",
+        "Adds someone from outside the home. Whoever someone knows from work or elsewhere is private, until they share \
+         them. Only what the whole family needs, such as the dentist or the school, is for home. Undo it with \
+         contacts.delete.",
+    )
+    .says_who(),
+    deed(
+        "contacts.change",
+        "PUT",
+        "/contacts/{id}",
+        Shared,
+        "{ id, audience, and what should be different of what contacts.add takes }",
+        "Give the audience it has now, or the one it should have. What is left out stays, and a list is replaced as a \
+         whole. Only whoever added a contact can hide it from others. Undo it with the old values.",
+    )
+    .says_who()
+    .so_far("/contacts/{id}"),
+    deed("contacts.delete", "DELETE", "/contacts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
         "groups.list",
         "GET",
@@ -691,7 +724,7 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/shares/{area:word}/{item}/audience",
         Shared,
-        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"things\", item: string /* the id of a calendar, an album, a folder or file, a screen, or of anything else in entities, such as a list */, audience: \"home\" | \"private\" | names of the others }",
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\" | \"contacts\" | \"things\", item: string /* the id of a calendar, an album, a folder or file, a screen, a contact, or of anything else in entities, such as a list */, audience: \"home\" | \"private\" | names of the others }",
         "Shows something to these people at home and to nobody else, with everything in it. A screen takes along the tables that were made for it, and a thing what belongs to it in other tables. So never copy or make it again for that. Undo it by showing it to those who saw it before.",
     )
     .so_far("/shares/{area:word}/{item}"),

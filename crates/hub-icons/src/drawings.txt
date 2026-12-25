@@ -157,19 +157,19 @@ people: users family contacts users-round
   sky shape 11,20~1 11,12.5~6 23,12.5~6 23,20~1
   ^blue circle 8.5,7 4
   ^blue shape 1,21~1 1,12.5~7.5 16,12.5~7.5 16,21~1
-group: friends chosen-people
-  ink arc 12,12.8 8.2 -58 0
-  ink arc 12,12.8 8.2 60 120
-  ink arc 12,12.8 8.2 180 238
-  !accent circle 12,4.6 2.7
-  !ink circle 19.1,16.9 2.7
-  !ink circle 4.9,16.9 2.7
-  sky w2.2 arc 12,12.8 8.2 -58 0
-  sky w2.2 arc 12,12.8 8.2 60 120
-  sky w2.2 arc 12,12.8 8.2 180 238
-  blue circle 12,4.6 3.4
-  blue circle 19.1,16.9 3.4
-  blue circle 4.9,16.9 3.4
+group: friends chosen-people users-three
+  accent circle 4.6,10.2 2.2
+  accent circle 19.4,10.2 2.2
+  accent line 1.6,18.5 1.6,17~2.6 4,15
+  accent line 22.4,18.5 22.4,17~2.6 20,15
+  ink circle 12,7.6 3.6
+  *ink shape 6,20.5~1 6,14.5~5 18,14.5~5 18,20.5~1
+  sky circle 4.6,9.6 2.8
+  sky circle 19.4,9.6 2.8
+  sky shape 0.5,20~1 0.5,13.6~4 9,13.6~4 9,20~1
+  sky shape 15,20~1 15,13.6~4 23.5,13.6~4 23.5,20~1
+  ^blue circle 12,6.6 3.9
+  ^blue shape 5.2,21.5~1 5.2,12.2~6.8 18.8,12.2~6.8 18.8,21.5~1
 person: user user-round circle-user contact
   *accent circle 12,7.5 4.3
   *ink shape 4,21~1.2 4,15~5.5 20,15~5.5 20,21~1.2

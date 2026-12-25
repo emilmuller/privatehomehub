@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
-use hub_app::{Account, OtherHomes, access_words, online, seen_by, words};
+use hub_app::{Account, OtherHomes, access_words, online, seen_by_whom, words};
 use hub_client::protocol::{
     File, FileKind, PreviewSize,
     homes::{Access, FILES},
@@ -271,7 +271,7 @@ impl Explorer {
                 facts.push(("Access", access_words(if home.can_edit { Access::Edit } else { Access::Read }).into()));
             }
             None => {
-                let mut seen = vec![seen_by(file.space, cx)];
+                let mut seen = vec![seen_by_whom(file.space, cx)];
                 seen.extend(OtherHomes::who_see(FILES, file.id, cx));
                 facts.push(("Visible to", seen.join(", ").into()));
             }

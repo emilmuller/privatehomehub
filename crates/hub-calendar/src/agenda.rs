@@ -53,6 +53,7 @@ impl Window {
         (first < self.to && after > self.from).then(|| Occurrence {
             calendar,
             event: None,
+            audience: None,
             original: None,
             title,
             when: When::Days { first, last: after.saturating_sub(1.day()) },
@@ -122,14 +123,22 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
                     Err(reason) => agenda.problems.push(CalendarProblem { calendar: id, reason }),
                 }
             }
-            CalendarContent::Live { view } => match stores.of(calendar.audience)?.live_days(view).await {
-                Ok(days) => agenda.occurrences.extend(days.iter().flat_map(|day| live_day(id, day, &window))),
-                // Somebody reshaped what is behind it. The rest of the calendar still works.
-                Err(error) => {
-                    tracing::warn!("The live calendar {view} cannot be read: {error}");
-                    agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
+            CalendarContent::Live { view } => {
+                for store in stores.behind(calendar, view, &all, viewer).await? {
+                    let audience = Some(store.audience).filter(|audience| *audience != calendar.audience);
+                    match store.live_days(view).await {
+                        Ok(days) => {
+                            let shown = days.iter().flat_map(|day| live_day(id, day, &window));
+                            agenda.occurrences.extend(shown.map(|shown| Occurrence { audience, ..shown }));
+                        }
+                        // Somebody reshaped what is behind it. The rest of the calendar still works.
+                        Err(error) => {
+                            tracing::warn!("The live calendar {view} cannot be read: {error}");
+                            agenda.problems.push(CalendarProblem { calendar: id, reason: in_words(&error) });
+                        }
+                    }
                 }
-            },
+            }
         }
     }
     for (audience, calendars) in events {
@@ -212,6 +221,7 @@ fn occurrence(row: &Row, happening: Happening) -> Occurrence {
     Occurrence {
         calendar: row.calendar_id,
         event: Some(row.id),
+        audience: None,
         original: row.original.or(row.repeat.as_ref().map(|_| happening.original)),
         title: row.title.clone(),
         when: happening.when,
@@ -256,6 +266,7 @@ fn provided(calendar: Uuid, found: Provided, window: &Window) -> Option<Occurren
     Some(Occurrence {
         calendar,
         event: found.opens,
+        audience: None,
         original: None,
         title: found.title,
         when: happening.when,

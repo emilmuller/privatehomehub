@@ -21,7 +21,7 @@ pub mod undo;
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use circles::Circles;
 pub use doer::Doer;
-pub use moving::{Moving, move_between, own_tables};
+pub use moving::{Moving, may_move, move_between, own_tables};
 pub use place::time_zone_at;
 pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};

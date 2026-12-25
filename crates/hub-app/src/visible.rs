@@ -14,7 +14,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{Account, Circles, HomePeople, audiences, failure, online, seen_by, seen_by_icon, who};
+use crate::{Account, Circles, HomePeople, audiences, failure, online, seen_by, seen_by_icon, seen_by_members, who};
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
 /// first had to say which people they mean. `now` is `None` for several things that different people see.
@@ -61,6 +61,15 @@ pub fn for_whom(
     })
 }
 
+/// One audience in a list to choose from, with who is in it if it is a group with a name.
+pub fn seen_by_option(audience: Audience, cx: &App) -> Picked {
+    let option = Picked::from(seen_by(audience, cx)).icon(seen_by_icon(audience));
+    match seen_by_members(audience, cx) {
+        Some(people) => option.note(people),
+        None => option,
+    }
+}
+
 /// Whom something can be for. After them come ways to choose other people, and to change the group that has it now.
 struct ForWhom {
     all: Vec<Audience>,
@@ -74,8 +83,7 @@ impl ForWhom {
     fn new(now: Option<Audience>, cx: &App) -> Self {
         let mut all = audiences(cx);
         all.extend(now.filter(|now| !all.contains(now)));
-        let mut options: Vec<Picked> =
-            all.iter().map(|one| Picked::from(seen_by(*one, cx)).icon(seen_by_icon(*one))).collect();
+        let mut options: Vec<Picked> = all.iter().map(|one| seen_by_option(*one, cx)).collect();
         // With one other person, everyone is the same as the two of them.
         let asks = HomePeople::with_account(cx).len() > 2;
         if asks {

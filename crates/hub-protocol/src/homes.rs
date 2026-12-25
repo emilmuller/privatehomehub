@@ -22,7 +22,9 @@ pub const ALBUMS: &str = "photos";
 pub const FILES: &str = "files";
 /// Pages that the assistant builds.
 pub const SCREENS: &str = "screens";
-/// Anything else that has a row in `entities`, such as a list. Only for the people at home.
+/// People and businesses outside the home. Only for the people at home, like whatever follows.
+pub const CONTACTS: &str = "contacts";
+/// Anything else that has a row in `entities`, such as a list.
 pub const THINGS: &str = "things";
 
 /// How long an invitation can be used.

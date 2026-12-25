@@ -446,6 +446,7 @@ impl Hub {
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());
+        notices.add(contacts.clone());
         notices.add(plugins.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
         notices.add(emergency::EmergencyRequests { vault: databases.vault.clone(), home: databases.home.clone() });
@@ -511,7 +512,7 @@ impl Hub {
             files: files.clone(),
             backups: backups.clone(),
             calendars: calendars.clone(),
-            contacts,
+            contacts: contacts.clone(),
             facts,
             history: History::new(databases.home.clone(), databases.private_homes.clone()),
             screens: screens.clone(),
@@ -566,6 +567,7 @@ impl Hub {
             Arc::new(SharedAlbums(files.clone())),
             Arc::new(SharedFiles(files.clone())),
             Arc::new(screens.clone()),
+            Arc::new(contacts),
             Arc::new(Things(screens.clone())),
         ]);
         agents.give_hands(inside.clone());

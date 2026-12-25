@@ -4,8 +4,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, Stateful, Window, div, px,
 };
-use hub_app::{DraggedFiles, ToShare, go_to, share};
-use hub_client::protocol::homes::FILES;
+use hub_app::{Circles, DraggedFiles, ToShare, edit_group, faces, go_to, share};
+use hub_client::protocol::{Audience, Circle, homes::FILES};
 use hub_ui::{
     ActiveStyle, Edge, FileIcon, Icon, Picked, Side, home_sign, open_menu, side, side_heading, side_item,
     side_item_with, side_title,
@@ -122,6 +122,10 @@ impl Explorer {
                 let sign = shared_by.map(|home| div().flex_none().ml_auto().child(home_sign(&home, px(16.))));
                 side_item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
             }
+            Where::Top(space) => {
+                let faces = faces(space, 16., cx.style().colors.side, cx);
+                side_item(id, place.icon(), name, None, is_here, cx).children(faces)
+            }
             _ => side_item(id, place.icon(), name, None, is_here, cx),
         };
         let item = item.pl(px(DEEPER * depth as f32 + 22.)).child(arrow);
@@ -173,6 +177,7 @@ impl Explorer {
             Paste(Target),
             Pin(uuid::Uuid, bool),
             Share(ToShare),
+            Group(Circle),
         }
         let mut all = vec![
             (Picked::from("Open").icon(Icon::Eye), Act::Open),
@@ -184,6 +189,11 @@ impl Explorer {
             if self.can_paste(cx) {
                 all.push((Picked::from("Paste").icon(Icon::Named("paste")), Act::Paste(target)));
             }
+        }
+        if let Where::Top(Audience::Circle(id)) = place
+            && let Some(group) = Circles::get(id, cx).filter(|circle| circle.name.is_some())
+        {
+            all.push((Picked::from("Edit group").icon(Icon::Edit).divided(), Act::Group(group.clone())));
         }
         if let Where::Folder(id) = place {
             let pinned = self.habits.read(cx).pinned().contains(&id);
@@ -207,6 +217,7 @@ impl Explorer {
                 }
                 Act::Paste(target) => page.paste(target, cx),
                 Act::Share(thing) => share(thing, window, cx),
+                Act::Group(group) => edit_group(group, window, cx),
                 Act::Pin(id, pin) => page.habits.update(cx, |habits, cx| habits.pin(id, pin, cx)),
             });
         };

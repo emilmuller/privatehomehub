@@ -1,7 +1,7 @@
 //! How to reach people and businesses: those outside the home, such as a doctor, and those who live here.
 
 use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 use crate::Audience;
@@ -91,7 +91,11 @@ fn one_line(text: &str, most: usize) -> String {
 pub struct Contact {
     /// Made by whoever adds it.
     pub id: Uuid,
+    /// Only whoever added it can see it until they share it.
     pub audience: Audience,
+    /// Only they can hide it again from those who see it. The hub fills it in, unless it doesn't know.
+    #[serde(default)]
+    pub added_by: Option<Uuid>,
     pub name: String,
     /// What the family has to do with them, such as `Leo's dentist`, and whatever else is good to know.
     #[serde(default)]
@@ -104,8 +108,68 @@ pub struct Contact {
 }
 
 impl Contact {
+    /// A new one without a name, only for whoever adds it.
+    pub fn new() -> Self {
+        Self {
+            id: Uuid::now_v7(),
+            audience: Audience::Private,
+            added_by: None,
+            name: String::new(),
+            about: String::new(),
+            birthday: None,
+            ways: Ways::default(),
+        }
+    }
+
     /// Longer notes belong into the wiki.
     pub const LONGEST: usize = 2000;
+
+    /// Everything that is written down about them, for whoever looks for something in it.
+    pub fn words(&self) -> String {
+        let ways = self.ways.all().into_iter().flatten().flat_map(|way| [way.label.as_str(), &way.value]);
+        [self.name.as_str(), &self.about].into_iter().chain(ways).collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// What to change about a contact. Whatever is left out stays the way it is, and a whole [`Contact`] is one too.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditContact {
+    pub audience: Option<Audience>,
+    pub name: Option<String>,
+    pub about: Option<String>,
+    /// `Some(None)` if they have none any more.
+    #[serde(deserialize_with = "given")]
+    pub birthday: Option<Option<Date>>,
+    pub phones: Option<Vec<Way>>,
+    pub emails: Option<Vec<Way>>,
+    pub addresses: Option<Vec<Way>>,
+    pub links: Option<Vec<Way>>,
+}
+
+/// Tells null from nothing at all.
+fn given<'a, D: Deserializer<'a>, T: Deserialize<'a>>(from: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
+impl EditContact {
+    pub fn change(self, contact: Contact) -> Contact {
+        let Contact { id, audience, added_by, name, about, birthday, ways } = contact;
+        Contact {
+            id,
+            added_by,
+            audience: self.audience.unwrap_or(audience),
+            name: self.name.unwrap_or(name),
+            about: self.about.unwrap_or(about),
+            birthday: self.birthday.unwrap_or(birthday),
+            ways: Ways {
+                phones: self.phones.unwrap_or(ways.phones),
+                emails: self.emails.unwrap_or(ways.emails),
+                addresses: self.addresses.unwrap_or(ways.addresses),
+                links: self.links.unwrap_or(ways.links),
+            },
+        }
+    }
 }
 
 /// How to reach somebody who lives here.
@@ -146,6 +210,20 @@ mod tests {
 
     fn way(label: &str, value: &str) -> Way {
         Way { label: label.into(), value: value.into() }
+    }
+
+    #[test]
+    fn what_is_left_out_stays_the_way_it_is() {
+        let ways = Ways { phones: vec![way("", "1")], emails: vec![way("", "nora@work.example")], ..Ways::default() };
+        let nora =
+            Contact { name: "Nora".into(), birthday: Some(jiff::civil::date(1990, 5, 4)), ways, ..Contact::new() };
+        let edit = |text: &str| serde_json::from_str::<EditContact>(text).unwrap().change(nora.clone());
+        assert_eq!(edit("{}"), nora);
+        let changed = edit(r#"{ "phones": [{ "value": "2" }], "birthday": null }"#);
+        assert_eq!((changed.birthday, &changed.ways.emails), (None, &nora.ways.emails));
+        assert_eq!(changed.ways.phones, [way("", "2")]);
+        let whole = Contact { about: "From work".into(), birthday: None, ..nora.clone() };
+        assert_eq!(edit(&serde_json::to_string(&whole).unwrap()), whole);
     }
 
     #[test]

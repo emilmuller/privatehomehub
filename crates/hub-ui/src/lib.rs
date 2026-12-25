@@ -19,6 +19,7 @@ mod assistant_icon;
 mod busy;
 mod button;
 mod choose;
+mod chosen;
 mod code_colors;
 mod code_field;
 mod colors;
@@ -75,6 +76,7 @@ pub use choose::{
     Choice, DateField, Menu, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, floats, flyout, menu,
     menu_at, menu_layer, on_off, open_menu, options, switch,
 };
+pub use chosen::{Chosen, choose_button, chosen_bar};
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
 pub use colors::{Colors, contrast, legible};

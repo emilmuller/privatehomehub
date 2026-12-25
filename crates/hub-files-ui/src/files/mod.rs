@@ -35,15 +35,13 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, page_width, side_width, smooth,
-    with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, motion::Ramp, page_width,
+    side_width, smooth, with_list,
 };
 use uuid::Uuid;
 
 use crate::{
-    chosen::Chosen,
     cover::follow,
-    motion::Rise,
     pictures::{Pictures, open_file},
     uploads::Uploads,
     viewer::{Viewer, ViewerEvent},
@@ -119,8 +117,8 @@ pub struct Explorer {
     seen: HashMap<Where, Arc<Vec<File>>>,
     loading: bool,
     outdated: bool,
-    arrived: Rise,
-    waiting: Rise,
+    arrived: Ramp,
+    waiting: Ramp,
     folders: Entity<Folders>,
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
@@ -202,8 +200,8 @@ impl Explorer {
             seen: HashMap::new(),
             loading: false,
             outdated: false,
-            arrived: Rise::now(180),
-            waiting: Rise::now(1200),
+            arrived: Ramp::now(180),
+            waiting: Ramp::now(1200),
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
@@ -394,8 +392,8 @@ impl Explorer {
         self.said = None;
         self.lines = None;
         self.chosen.clear();
-        self.arrived = Rise::now(180);
-        self.waiting = Rise::now(1200);
+        self.arrived = Ramp::now(180);
+        self.waiting = Ramp::now(1200);
         self.scroll = UniformListScrollHandle::new();
         self.scroll.0.borrow().base_handle.set_offset(step.scrolled);
         // The tree opens up to where somebody is, and leaves open what they opened.
@@ -435,7 +433,7 @@ impl Explorer {
                     this.back.push(step);
                     this.ahead.clear();
                     this.here = Where::Found(text);
-                    this.waiting = Rise::now(1200);
+                    this.waiting = Ramp::now(1200);
                     this.shown = Loaded::Loading;
                     this.scroll = UniformListScrollHandle::new();
                     this.chosen.clear();
