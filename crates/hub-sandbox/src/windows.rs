@@ -14,7 +14,7 @@ use std::{
         ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
-    path::Path,
+    path::{Path, PathBuf},
     ptr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -96,10 +96,26 @@ impl Child {
     }
 }
 
+/// Where something really is. Whoever is let into a link is not let into what it leads to.
+fn real(place: &Path) -> io::Result<PathBuf> {
+    let real = place.canonicalize()?;
+    // Not every part of Windows understands this way to write it, which `canonicalize` prefers.
+    let short = real.to_str().and_then(|path| path.strip_prefix(r"\\?\")).filter(|path| path.as_bytes()[1] == b':');
+    Ok(short.map(PathBuf::from).unwrap_or(real))
+}
+
 pub fn start(program: &Program) -> io::Result<Running> {
+    let real_ones = |places: &[PathBuf]| places.iter().map(|place| real(place)).collect::<io::Result<Vec<_>>>();
+    let program = &Program {
+        file: real(&program.file)?,
+        folder: real(&program.folder)?,
+        reads: real_ones(&program.reads)?,
+        writes: real_ones(&program.writes)?,
+        ..program.clone()
+    };
     let (container, readers) = (Sid::of_container(&program.name)?, Sid::of_readers()?);
     let to_read = FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0;
-    for place in program.reads.iter().filter(|place| place.exists()) {
+    for place in &program.reads {
         open_up(place, &readers, to_read, false)?;
     }
     for place in &program.writes {
@@ -322,7 +338,7 @@ impl Sid {
 /// Lets somebody into a folder and everything in it, also what comes later. For a large folder this takes a while, so
 /// without `again` nothing happens if it is open already.
 fn open_up(place: &Path, to: &Sid, rights: u32, again: bool) -> Result<()> {
-    let name = HSTRING::from(place.to_string_lossy().replace('/', "\\"));
+    let name = HSTRING::from(place.as_os_str());
     let (mut now, mut about) = (ptr::null_mut(), PSECURITY_DESCRIPTOR::default());
     // SAFETY: What Windows hands out is valid until it is freed, which happens once and at the end.
     unsafe {
@@ -418,10 +434,14 @@ fn command_line(file: &Path, args: &[OsString]) -> Vec<u16> {
     line
 }
 
-/// The way that programs take their command line apart again: a backslash only means something special before a quote.
+/// The way that programs take their command line apart again: a backslash only means something special before a quote. Some
+/// parts of Windows do not know quotes around what needs none.
 fn quote(part: &OsStr, line: &mut Vec<u16>) {
     const QUOTE: u16 = b'"' as u16;
     const BACKSLASH: u16 = b'\\' as u16;
+    if !part.is_empty() && !part.encode_wide().any(|letter| [b' ', b'\t', b'"'].map(u16::from).contains(&letter)) {
+        return line.extend(part.encode_wide());
+    }
     line.push(QUOTE);
     let mut backslashes = 0;
     for letter in part.encode_wide() {
@@ -441,8 +461,8 @@ mod tests {
 
     #[test]
     fn arguments_arrive_as_they_are() {
-        let line = command_line(Path::new(r"C:\a b\p.exe"), &["x y".into(), r#"say "hi"\"#.into(), "".into()]);
+        let line = command_line(Path::new(r"C:\a b\p.exe"), &["/c".into(), r#"say "hi"\"#.into(), "".into()]);
         let line = String::from_utf16(&line).unwrap();
-        assert_eq!(line, "\"C:\\a b\\p.exe\" \"x y\" \"say \\\"hi\\\"\\\\\" \"\"\0");
+        assert_eq!(line, "\"C:\\a b\\p.exe\" /c \"say \\\"hi\\\"\\\\\" \"\"\0");
     }
 }
