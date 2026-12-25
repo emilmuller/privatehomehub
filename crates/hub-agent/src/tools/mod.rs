@@ -63,8 +63,11 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_ai::ToolDefinition;
-use hub_home::Doer;
-use hub_protocol::ai::{Area, Autonomy, ConversationKind, WaitsFor};
+use hub_home::{Doer, Entry};
+use hub_protocol::{
+    activity::Sent,
+    ai::{Area, Autonomy, ConversationKind, WaitsFor},
+};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -72,8 +75,9 @@ use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor, lock},
-    books::{Origin, Talk},
+    books::{Extras, Origin, Talk},
     groups::listed,
+    hidden,
     previews::Planned,
     secrecy::Secrecy,
     tasks,
@@ -94,8 +98,8 @@ pub struct Work {
     pub doer: Doer,
     /// Who may know everything that the conversation contains by now.
     secrecy: Mutex<Secrecy>,
-    /// The letters that people see with the result of a call, by the call.
-    papers: Mutex<HashMap<String, Uuid>>,
+    /// What people see with the result of a call, by the call.
+    extras: Mutex<HashMap<String, Extras>>,
     /// Done for an app that somebody else made and that may not see anything private.
     pub is_outside: bool,
 }
@@ -112,7 +116,7 @@ impl Work {
             origin,
             doer: Doer::new(person, true),
             secrecy: Mutex::new(talk.secrecy.clone()),
-            papers: Mutex::default(),
+            extras: Mutex::default(),
             is_outside: false,
             talk,
         }
@@ -132,13 +136,13 @@ impl Work {
         *lock(&self.secrecy) == Secrecy::Own
     }
 
-    /// Shows a letter with the result of the call that is running.
-    fn show_paper(&self, paper: Uuid) {
-        let _ = CALL.try_with(|call| lock(&self.papers).insert(call.clone(), paper));
+    /// Shows something with the result of the call that is running.
+    fn show(&self, add: impl FnOnce(&mut Extras)) {
+        let _ = CALL.try_with(|call| add(lock(&self.extras).entry(call.clone()).or_default()));
     }
 
-    pub fn paper_of(&self, call: &str) -> Option<Uuid> {
-        lock(&self.papers).remove(call)
+    pub fn extras_of(&self, call: &str) -> Extras {
+        lock(&self.extras).remove(call).unwrap_or_default()
     }
 
     /// The task that is set up here, or that does its work here.
@@ -276,6 +280,11 @@ trait Job: Send + Sync + 'static {
         None
     }
 
+    /// What leaves the home with it, for the page Activity. Asked right before it runs.
+    fn sent(_work: &Work, _input: &Self::Input) -> impl Future<Output = Result<Vec<Sent>, Failure>> + Send {
+        async { Ok(vec![]) }
+    }
+
     fn run(work: &Work, input: Self::Input) -> impl Future<Output = Result<Output, Failure>> + Send;
 }
 
@@ -293,6 +302,7 @@ pub trait Tool: Send + Sync {
     fn cannot_undo(&self, work: &Work, input: &Value) -> Result<Option<String>, Failure>;
     fn waits_for(&self, work: &Work, input: &Value) -> Result<Option<WaitsFor>, Failure>;
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>>;
+    fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>>;
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>>;
 }
 
@@ -361,6 +371,10 @@ impl<J: Job> Tool for Hidden<J> {
 
     fn preview<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Option<Shown>, Failure>> {
         Box::pin(async move { J::preview(work, &read(input)?).await })
+    }
+
+    fn sent<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Vec<Sent>, Failure>> {
+        Box::pin(async move { J::sent(work, &read(input)?).await })
     }
 
     fn run<'a>(&'a self, work: &'a Work, input: &'a Value) -> BoxFuture<'a, Result<Output, Failure>> {
@@ -710,12 +724,34 @@ pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failur
 
 /// Runs a call that needs no permission or already has it. What not everyone may know leaves its mark before anybody sees it.
 pub async fn run(tool: &dyn Tool, work: &Work, input: &Value) -> Result<String, Failure> {
+    note(tool, work, input).await;
     let output = work.doer.does(tool.run(work, input)).await?;
     work.mark(output.secrecy).await?;
     if work.is_recorded() && tool.changes() && !NO_DEEDS.contains(&tool.name()) {
         work.did(&tool.title(input)).await?;
     }
     Ok(output.text)
+}
+
+/// Lets people read in Activity what the AI looks at, changes and sends. Written down before it happens, so that it is
+/// there also if the hub is switched off in the middle.
+async fn note(tool: &dyn Tool, work: &Work, input: &Value) {
+    let talk = &work.talk.shown;
+    let title = hidden::text(&tool.title(input));
+    let sent = tool.sent(work, input).await.unwrap_or_default();
+    let sent: Vec<_> = sent.into_iter().map(|sent| Sent { what: hidden::text(&sent.what), ..sent }).collect();
+    let deed = tool.changes().then_some(work.doer.deed);
+    work.show(|extras| (extras.sent, extras.deed) = (sent.clone(), deed));
+    let is_source = !tool.changes() && tool.name() != OPEN_TOOLS && !title.is_empty();
+    let entry = Entry {
+        sources: if is_source { vec![title.clone()] } else { vec![] },
+        deeds: deed.into_iter().collect(),
+        sent,
+        ..work.account.part(talk, title)
+    };
+    if entry.sources.len() + entry.deeds.len() + entry.sent.len() > 0 {
+        work.account.note(entry).await;
+    }
 }
 
 /// What belongs to another home, or is seen by one, needs a yes that names the home. If it is theirs, always, and if it

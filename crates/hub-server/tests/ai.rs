@@ -25,6 +25,7 @@ use hub_client::{
         Audience, KeepsOrder, Location, ProblemCode,
         about::Fact,
         accounts::NewAccount,
+        activity::{By, Filter, State as Happened},
         ai::{
             Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, Answer, AnswerPart, Area, Autonomy,
             AutonomySettings, Computer, Content, ConversationChange, ConversationDetails, ConversationKind,
@@ -613,6 +614,78 @@ async fn private_things_stay_private_and_leaving_needs_permission() {
     assert!(said(&anna, "secret surprise").await.is_empty());
     assert!(said(&emil, "surprise").await.is_empty(), "results of tools are not searched");
     assert!(said(&emil, "everyone").await[0].text.contains("tell everyone"));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn people_can_see_what_it_did_and_why() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    // The model runs outside of the home, so whatever it reads leaves the home.
+    let model = at_home_and_away(&emil, |seen| {
+        let last = seen.last();
+        match () {
+            () if last.contains("note this") => call(
+                "change_data",
+                json!({
+                    "database": "private", "summary": "Save the note",
+                    "statements": ["insert into entities (kind, name) values ('note', 'Buy a gift')"],
+                }),
+            ),
+            () if last.contains("look it up") => call(
+                "query",
+                json!({ "database": "private", "sql": "select name from entities", "purpose": "Find it" }),
+            ),
+            () => say("Done."),
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    settings.models.swap(0, 1);
+    ai.change_settings(&settings).await.unwrap();
+    let id = new_chat(&ai).await;
+    ai.change(id, &ConversationChange { title: Some("A gift".into()), ..Default::default() }).await.unwrap();
+    ai.say(id, "Please note this").await.unwrap();
+    until_idle(&ai, id).await;
+    ai.say(id, "Now look it up").await.unwrap();
+    let details = until_idle(&ai, id).await;
+
+    let list = async |session: &Session, show| session.activity(None, show).await.unwrap().items;
+    let items = list(&emil, Filter::Assistant).await;
+    let item = items.iter().find(|item| item.conversation == Some(id)).unwrap_or_else(|| panic!("{items:#?}"));
+    assert_eq!((item.title.as_str(), item.state, item.times), ("Answered in “A gift”", Happened::Done, 2));
+    assert_eq!((item.by, item.audience), (By::Assistant, Audience::Private));
+    assert_eq!(item.reason.as_deref(), Some("You asked: “Now look it up”"));
+    assert_eq!(item.sources.len(), 1, "{item:#?}");
+    assert_eq!(item.changes.len(), 1, "{item:#?}");
+    assert_eq!(item.changes[0].things[0].name, "Buy a gift");
+    let names: Vec<_> = item.models.iter().map(|made| made.by.name.as_str()).collect();
+    assert_eq!(names, ["Away"]);
+    let sent = item.sent.as_ref().unwrap();
+    assert_eq!((sent.len(), sent[0].to.as_str()), (1, "Outside"), "{sent:?}");
+    // The change is a part of it, and not there once more.
+    assert!(!items.iter().any(|item| item.title.is_empty()), "{items:#?}");
+    assert!(list(&emil, Filter::Outside).await.iter().any(|item| item.conversation == Some(id)));
+    assert!(list(&emil, Filter::People).await.iter().all(|item| item.by == By::Person));
+
+    // Nobody else at home can read about it, or what the model got to read.
+    assert!(list(&anna, Filter::Everything).await.iter().all(|item| item.conversation != Some(id)));
+    let answer = details.entries.iter().rfind(|entry| matches!(entry.body, EntryBody::Ai { .. })).unwrap().id;
+    assert!(anna.ai().model_request(id, answer).await.is_err());
+
+    // It is what was sent, word for word.
+    let request = ai.model_request(id, answer).await.unwrap();
+    let titles: Vec<_> = request.input.iter().map(|part| part.title.split(" (").next().unwrap()).collect();
+    assert_eq!(titles, ["Instructions", "Tools", "Background", "Conversation"]);
+    let seen = Seen(model.seen.lock().unwrap().last().unwrap().clone());
+    assert_eq!(Seen::text(&seen.messages()[0]), request.input[0].text);
+    assert!(request.input[3].text.contains("Now look it up") && request.input[3].text.contains("Buy a gift"));
+    assert_eq!((request.output.as_str(), request.made.by.name.as_str()), ("Done.", "Away"));
+
+    // Whoever deletes the chat deletes what is written about it.
+    ai.delete(id).await.unwrap();
+    assert!(list(&emil, Filter::Assistant).await.iter().all(|item| item.conversation != Some(id)));
     hub.running.stop().await.unwrap();
 }
 

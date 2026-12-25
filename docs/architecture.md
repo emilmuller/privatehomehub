@@ -251,7 +251,7 @@ flowchart LR
 | `hub-web` | What every web route shares: who is asking, how errors look |
 | `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Those of the family are in the database `home`, private ones in that of the person. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
-| `hub-changes` | Recent changes: makes sentences that people understand of the rows that changed, and says who may undo what. |
+| `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |
@@ -407,7 +407,16 @@ Everything has one `Audience`: `Home`, `Private`, or a `Circle`, which is what p
 - **Details about people** (`hub-facts`) are what is looked up again: a personal number, an allergy, a shoe size. Each one is in the database of those who may know it, so two people can see different ones on the page of the same person. Longer stories are in [the wiki](#the-wiki). They never leave the home: `stays_here` in `hub-homes` refuses to share whatever reads them, such as a page or a calendar, and stops if a shared one begins to. Which tables that are comes from the program (`hub_home::reads`) and, when it runs, from PostgreSQL.
 - **The AI** decides for whom something is, see [The AI](#the-ai). It names people and groups as people do ("home", "private", "Anna", "Parents"), also in the actions of `use_hub`, and the hub asks before anybody sees more than they already may. An action that shows something names where the hub says who sees it so far (`Deed::so_far`), so the hub asks even in a chat that knows nothing about the thing yet.
 
-### Recent changes
+### Activity
+
+Nothing happens in a black box. The page Activity has one line for everything that happened in the last 30 days, and a press shows, always with the same names in the same order (`DetailRows` in `hub-ui`): status, reason, sources, changes with Undo, who sees it, which model it was, and what left the home. A filter shows only what was sent outside.
+
+- **One call.** Every part of the hub writes to it with `Journal::write(owner, entry)`, such as `Entry::hub("backup", "Backed up 214 files").because("Every night at 3:00").sent("Amazon S3", "214 encrypted files")`. The owner is an account, a group, or `None` for everyone at home, and the line is in that database, so nobody else can read it. What happens again on the same day under the same key is one line that counts. Write a line whenever the hub does something that nobody pressed a button for, and whenever something leaves the home.
+- **The assistant** (`hub-agent/src/journal.rs`) has one line for each chat, task and suggestion, and for each request to a model outside of them (`Occasion`), such as sorting mail. No request can be made without saying what it is for. Tools say what they send away in `Job::sent`, before they do it.
+- **What a model read** is there word for word, without passwords and keys: for each answer in a chat (`/ai/conversations/{id}/answers/{id}/request`, put together again from what is stored in the chat), and for each other request in `hub.activity_requests`.
+- **Other AI apps** that somebody has connected have a line as well, with everything that they read.
+
+### Changes
 
 Restore points are for emergencies: going back takes everything along. For everything smaller, the databases `home` and the private ones write down each row that somebody adds, changes or deletes, as it was before and after (`hub.changes`, by one trigger on every table). So the tables that the AI makes are in it as well, and no feature has to do anything for it.
 
@@ -482,7 +491,7 @@ The index can be made again at any time. It is in no backup and no restore point
 
 **The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person, that of each group at home and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees. The one of a group (`WorksFor::Group`) sees the same and what is in that group, and nothing else of the people in it. It begins once something is in the group, and only changes the wiki of the group. When one of these people has chosen a model at home, it uses that one.
 
-What people look up and copy about someone, such as a shoe size, a keeper saves as a detail on the page of that person (`tools/detail.rs`, `hub_facts::learn`), in the same database as its wiki, so for the same people. The source is checked as for a line (`Wiki::vouch`). A detail that is there only changes if the source is newer, so what someone writes by hand stays until something newer is said. The change is in Recent changes, where it can be undone.
+What people look up and copy about someone, such as a shoe size, a keeper saves as a detail on the page of that person (`tools/detail.rs`, `hub_facts::learn`), in the same database as its wiki, so for the same people. The source is checked as for a line (`Wiki::vouch`). A detail that is there only changes if the source is newer, so what someone writes by hand stays until something newer is said. The change is in Activity, where it can be undone.
 
 ## Everything is live
 

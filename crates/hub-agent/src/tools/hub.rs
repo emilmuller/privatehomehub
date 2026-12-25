@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work, cut,
+    Failure, Job, Output, Request, Sent, Work, cut,
     place::{Place, Spot},
 };
 use crate::{
@@ -89,6 +89,16 @@ impl Job for UseHub {
             can_always: false,
             always: None,
         }))
+    }
+
+    /// Other homes keep copies of what they get to see.
+    async fn sent(_: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let deed = deed(input)?;
+        let is_about_homes = deed.name.starts_with("homes.");
+        let names_homes = input.input.get("homes").and_then(Value::as_array).is_some_and(|homes| !homes.is_empty());
+        let is_sent = deed.effect != Effect::Looks && (is_about_homes || names_homes);
+        let sent = || Sent { to: "Connected homes".into(), what: input.what.clone() };
+        Ok(if is_sent { vec![sent()] } else { vec![] })
     }
 
     async fn run(work: &Work, mut input: Self::Input) -> Result<Output, Failure> {

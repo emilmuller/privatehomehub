@@ -4,7 +4,7 @@ use hub_protocol::ai::{AnswerWatch, Area, Schedule, Watch, When};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{Failure, Job, Output, Request, Work, cut, first_words, is_helper, screen};
+use super::{Failure, Job, Output, Request, Sent, Work, cut, first_words, is_helper, screen};
 use crate::{
     account::WorksFor,
     books::Talk,
@@ -241,6 +241,16 @@ impl Job for SendMessage {
             can_always: !work.is_private(),
             always: None,
         }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        Ok(match way(work, &input.to)? {
+            Way::Chat(chat) if chat.has_guests => {
+                let to = format!("The chat “{}”, with people from other homes", chat.title);
+                vec![Sent { to, what: format!("Message: {}", first_words(&input.text, 500)) }]
+            }
+            Way::Chat(_) | Way::Assistant(_) => vec![],
+        })
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

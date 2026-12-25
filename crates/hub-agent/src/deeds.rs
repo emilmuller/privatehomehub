@@ -201,7 +201,15 @@ pub static DEEDS: &[Deed] = &[
     ),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
-    // What everybody changed
+    // What happened, and what everybody changed
+    deed(
+        "activity.list",
+        "GET",
+        "/activity?time_zone&before&show",
+        Looks,
+        "{ show?: \"everything\" | \"people\" | \"assistant\" | \"hub\" | \"outside\", before?: string /* next of the last answer, for older ones */ }",
+        "Everything that happened in the last 30 days, the newest first: what people changed, what you did, why, what you looked at and with which model, and what the hub does automatically. outside is only what was sent outside of the home, and to whom. The person sees the same on the page Activity.",
+    ),
     deed(
         "changes.list",
         "GET",
