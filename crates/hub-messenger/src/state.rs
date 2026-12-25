@@ -1,9 +1,9 @@
 //! What everybody in a chat agrees on. It is part of the group itself, so all devices always have the same version and
 //! nobody outside can change it, not even the hub that passes it on.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
-use hub_protocol::{Bytes, chats::PublicIdentity};
+use hub_protocol::{Bytes, HubKey, chats::PublicIdentity};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -24,6 +24,9 @@ pub struct ChatState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<Photo>,
     pub members: Vec<Member>,
+    /// AIs that come in once somebody of every home in the chat has agreed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<AskedAi>,
     /// With this, people without an account can ask to join the calls of the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<MeetingLink>,
@@ -57,6 +60,19 @@ pub struct Photo {
     pub from: Address,
 }
 
+/// Somebody wants the AI of a home in the chat. It reads along on the hub of that home, so nobody else decides alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskedAi {
+    pub home: HubKey,
+    /// Who asked first. Anybody can ask for the AI of any home in the chat.
+    pub by: Address,
+    /// Only its own home knows it, so it is here once somebody of that home has agreed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<Member>,
+    /// The homes that have agreed.
+    pub agreed: Vec<HubKey>,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeetingLink {
     /// The whole link. It has keys in it, which the hub must not see.
@@ -81,7 +97,7 @@ impl fmt::Debug for MeetingLink {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatKind {
-    /// Two people. The AI may join them, but nobody else.
+    /// Two people. The AIs of their homes may join them, but nobody else.
     Direct,
     Group,
 }
@@ -104,7 +120,7 @@ pub enum MemberRole {
     /// May also remove others.
     Admin,
     Member,
-    /// The AI of a home. Everybody can let it in and send it away.
+    /// The AI of a home. Its home lets it in together with all others in the chat, and everybody can send it away.
     Ai,
 }
 
@@ -113,8 +129,22 @@ impl ChatState {
         self.members.iter().find(|member| member.address == address)
     }
 
-    pub fn ai(&self) -> Option<&Member> {
-        self.members.iter().find(|member| member.role == MemberRole::Ai)
+    pub fn ai_of(&self, home: HubKey) -> Option<&Member> {
+        self.members.iter().find(|member| member.role == MemberRole::Ai && member.address.home == home)
+    }
+
+    pub fn is_ai(&self, address: Address) -> bool {
+        self.member(address).is_some_and(|member| member.role == MemberRole::Ai)
+    }
+
+    pub fn asked_for(&self, home: HubKey) -> Option<&AskedAi> {
+        self.asked.iter().find(|asked| asked.home == home)
+    }
+
+    /// The homes with people in the chat.
+    pub fn homes(&self) -> BTreeSet<HubKey> {
+        let people = self.members.iter().filter(|member| member.role != MemberRole::Ai);
+        people.map(|member| member.address.home).collect()
     }
 
     pub fn emblem(&self) -> Emblem {
@@ -135,6 +165,47 @@ impl ChatState {
 
     pub fn addresses(&self) -> Vec<Address> {
         self.members.iter().map(|member| member.address).collect()
+    }
+
+    /// Asks for the AI of a home, or agrees that it comes in, which is the same. `ai` is needed from its own home.
+    pub(crate) fn agree_to_ai(&mut self, home: HubKey, by: Address, ai: Option<Member>) {
+        if self.ai_of(home).is_some() || !self.homes().contains(&home) {
+            return;
+        }
+        let place = self.asked.iter().position(|asked| asked.home == home).unwrap_or_else(|| {
+            self.asked.push(AskedAi { home, by, ai: None, agreed: Vec::new() });
+            self.asked.len() - 1
+        });
+        let asked = &mut self.asked[place];
+        asked.ai = ai.filter(|_| by.home == home).or(asked.ai.take());
+        if !asked.agreed.contains(&by.home) {
+            asked.agreed.push(by.home);
+        }
+    }
+
+    pub(crate) fn send_ai_away(&mut self, home: HubKey) {
+        self.members.retain(|member| member.role != MemberRole::Ai || member.address.home != home);
+        self.asked.retain(|asked| asked.home != home);
+    }
+
+    /// Lets the AIs in that every home has agreed to. An AI is there for the people of its home, so it goes with the last
+    /// of them.
+    pub(crate) fn settle(&mut self) {
+        let homes = self.homes();
+        self.members.retain(|member| member.role != MemberRole::Ai || homes.contains(&member.address.home));
+        let is_here = |home, members: &[Member]| {
+            members.iter().any(|member| member.role == MemberRole::Ai && member.address.home == home)
+        };
+        for mut asked in std::mem::take(&mut self.asked) {
+            asked.agreed.retain(|home| homes.contains(home));
+            if !homes.contains(&asked.home) || is_here(asked.home, &self.members) {
+                continue;
+            }
+            match asked.ai.take_if(|_| homes.iter().all(|home| asked.agreed.contains(home))) {
+                Some(ai) => self.members.push(ai),
+                None => self.asked.push(asked),
+            }
+        }
     }
 
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
@@ -187,8 +258,40 @@ impl ChatState {
                 _ => {}
             }
         }
-        if next.members.iter().filter(|member| member.role == MemberRole::Ai).count() > 1 {
-            return refuse("a second AI");
+        for ai in next.members.iter().filter(|member| member.role == MemberRole::Ai) {
+            let home = ai.address.home;
+            if next.ai_of(home).is_some_and(|first| first.address != ai.address) {
+                return refuse("a second AI of one home");
+            }
+            if self.member(ai.address).is_some() {
+                continue;
+            }
+            let asked = self.asked_for(home);
+            let is_known = || asked.and_then(|asked| asked.ai.as_ref()).is_some_and(|known| known == ai);
+            if author.address.home != home && !is_known() {
+                return refuse("an AI that its home did not let in");
+            }
+            // Whoever comes in together with it, or later, finds it there.
+            let has_agreed =
+                |home: &HubKey| *home == author.address.home || asked.is_some_and(|asked| asked.agreed.contains(home));
+            if !self.homes().intersection(&next.homes()).all(has_agreed) {
+                return refuse("an AI that not every home agreed to");
+            }
+        }
+        for asked in &next.asked {
+            let before = self.asked_for(asked.home);
+            let own = author.address.home;
+            let agreed_before = |home: &HubKey| before.is_some_and(|before| before.agreed.contains(home));
+            if !asked.agreed.iter().all(|home| *home == own || agreed_before(home)) {
+                return refuse("a home that agreed without being asked");
+            }
+            if asked.home != own && asked.ai != before.and_then(|before| before.ai.clone()) {
+                return refuse("an AI that its home did not name");
+            }
+            let is_ai = |ai: &Member| ai.role == MemberRole::Ai && ai.address.home == asked.home;
+            if !asked.ai.as_ref().is_none_or(is_ai) {
+                return refuse("somebody else in the place of an AI");
+            }
         }
         let gone = self.members.iter().filter(|member| next.member(member.address).is_none());
         for member in gone {
@@ -200,5 +303,123 @@ impl ChatState {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::Bytes;
+    use uuid::Uuid;
+
+    use super::*;
+
+    const OURS: HubKey = HubKey([1; 32]);
+    const THEIRS: HubKey = HubKey([2; 32]);
+    const OTHERS: HubKey = HubKey([3; 32]);
+
+    fn member(home: HubKey, role: MemberRole) -> Member {
+        Member {
+            address: Address { home, account: Uuid::new_v4() },
+            name: "Someone".into(),
+            home: "Home".into(),
+            identity: PublicIdentity { signing: Bytes(vec![1]), sealing: Bytes(vec![2]) },
+            role,
+        }
+    }
+
+    fn group(members: Vec<Member>) -> ChatState {
+        let (title, emoji) = Default::default();
+        ChatState {
+            kind: ChatKind::Group,
+            title,
+            emoji,
+            members,
+            photo: None,
+            newer: Map::new(),
+            asked: Vec::new(),
+            link: None,
+            changed: Timestamp::now(),
+        }
+    }
+
+    /// What becomes of a chat when somebody asks for an AI or agrees to it.
+    fn agrees(before: &ChatState, home: HubKey, by: &Member, ai: Option<&Member>) -> ChatState {
+        let mut after = before.clone();
+        after.agree_to_ai(home, by.address, ai.cloned());
+        after.settle();
+        before.may_become(&after, by.address, &[]).unwrap();
+        after
+    }
+
+    #[test]
+    fn an_ai_comes_in_when_every_home_agrees() {
+        let [bob, alice] = [OURS, OURS].map(|home| member(home, MemberRole::Member));
+        let [kari, eve] = [THEIRS, OTHERS].map(|home| member(home, MemberRole::Member));
+        let [our_ai, their_ai] = [OURS, THEIRS].map(|home| member(home, MemberRole::Ai));
+
+        // At home, nobody has to be asked.
+        let home = agrees(&group(vec![bob.clone(), alice.clone()]), OURS, &bob, Some(&our_ai));
+        assert_eq!(home.ai_of(OURS), Some(&our_ai));
+
+        // Three homes. The one who asks speaks for theirs, and each of the other two has to agree.
+        let chat = group(vec![bob.clone(), alice.clone(), kari.clone(), eve.clone()]);
+        let asked = agrees(&chat, OURS, &bob, Some(&our_ai));
+        assert!(asked.ai_of(OURS).is_none());
+        let half = agrees(&asked, OURS, &kari, None);
+        assert!(half.ai_of(OURS).is_none());
+        let ours = agrees(&half, OURS, &eve, None);
+        assert_eq!((ours.ai_of(OURS), ours.asked.len()), (Some(&our_ai), 0));
+
+        // Bob suggests the AI of the others. It cannot come before its own home has agreed.
+        let asked = agrees(&agrees(&ours, THEIRS, &bob, None), THEIRS, &eve, None);
+        assert!(asked.ai_of(THEIRS).is_none());
+        let both = agrees(&asked, THEIRS, &kari, Some(&their_ai));
+        assert!(both.ai_of(OURS).is_some() && both.ai_of(THEIRS).is_some());
+
+        // Everybody can send any of them away, and then all of it begins again.
+        let mut without = both.clone();
+        without.send_ai_away(THEIRS);
+        both.may_become(&without, alice.address, &[]).unwrap();
+        assert!(without.may_become(&both, kari.address, &[]).is_err());
+
+        // With Kari gone, the only one who stood for her home, its AI goes too.
+        let mut left = both.clone();
+        left.members.retain(|member| member.address != kari.address);
+        left.settle();
+        assert!(left.ai_of(THEIRS).is_none() && left.ai_of(OURS).is_some());
+        both.may_become(&left, bob.address, &[kari.address]).unwrap();
+    }
+
+    #[test]
+    fn nobody_agrees_for_somebody_else() {
+        let [bob, kari] = [OURS, THEIRS].map(|home| member(home, MemberRole::Admin));
+        let [our_ai, their_ai] = [OURS, THEIRS].map(|home| member(home, MemberRole::Ai));
+        let chat = group(vec![bob.clone(), kari.clone()]);
+        let refused = |before: &ChatState, after: &ChatState| {
+            assert!(matches!(before.may_become(after, bob.address, &[]), Err(Error::Forged(_))));
+        };
+        let with = |chat: &ChatState, ai: &Member| {
+            let mut chat = chat.clone();
+            chat.asked.clear();
+            chat.members.push(ai.clone());
+            chat
+        };
+        refused(&chat, &with(&chat, &our_ai));
+        refused(&chat, &with(&chat, &their_ai));
+        let mut both = agrees(&chat, OURS, &bob, Some(&our_ai));
+        both.asked[0].agreed.push(THEIRS);
+        refused(&chat, &both);
+
+        // Another AI than the one that they agreed to.
+        let asked = agrees(&chat, THEIRS, &kari, Some(&their_ai));
+        refused(&asked, &with(&asked, &member(THEIRS, MemberRole::Ai)));
+        let mut other = asked.clone();
+        other.asked[0].ai = Some(member(THEIRS, MemberRole::Ai));
+        refused(&asked, &other);
+        asked.may_become(&with(&asked, &their_ai), bob.address, &[]).unwrap();
+
+        // Two of one home.
+        let ours = agrees(&agrees(&chat, OURS, &bob, Some(&our_ai)), OURS, &kari, None);
+        refused(&ours, &with(&ours, &member(OURS, MemberRole::Ai)));
     }
 }

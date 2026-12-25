@@ -146,10 +146,11 @@ pub async fn run(account: Arc<Account>) {
 
 /// How long it is until somebody should look at what is new. Forever if there is nothing.
 async fn due_in(account: &Account) -> anyhow::Result<Option<Duration>> {
-    let new: (Option<SqlTimestamp>, Option<SqlTimestamp>) =
-        sqlx::query_as("select min(said_at), max(said_at) from heard where not looked_over and who is not null")
-            .fetch_one(&account.books.pool)
-            .await?;
+    let new: (Option<SqlTimestamp>, Option<SqlTimestamp>) = sqlx::query_as(
+        "select min(said_at), max(said_at) from heard where not looked_over and who is not null and not by_ai",
+    )
+    .fetch_one(&account.books.pool)
+    .await?;
     let (Some(first), Some(last)) = new else { return Ok(None) };
     if !account.hub.settings.has_models() {
         return Ok(Some(AGAIN));
@@ -391,7 +392,7 @@ impl Agents {
 
         let gone = shown.kept.iter().filter(|memo| kept.iter().all(|kept| kept.memo != **memo));
         let mut amends = Amends { new: Vec::new(), gone: gone.copied().collect() };
-        let has_guests = room.people.iter().any(|member| member.is_guest);
+        let has_guests = room.has_guests();
         for KeptFrom { memo, whose, messages } in kept {
             // What was said before somebody came in is not for them, unless they live here and all of the family knows it.
             let everybody_may_know = whose.contains(&Some(room.memory)) || whose.contains(&None) && !has_guests;

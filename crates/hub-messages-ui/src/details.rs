@@ -4,13 +4,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, FontWeight, SharedString, Window, div, px};
 use hub_app::{show, thing};
 use hub_calls_ui::MeetingLink;
-use hub_client::messenger::{Address, ChatKind, ChatView, MemberRole, MemberView, Reach, Wish};
+use hub_client::messenger::{Address, ChatKind, ChatView, HomeView, MemberRole, MemberView, Reach, Wish};
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, RightClickMenu, StyledText, Sure, dialog_content, menu, open_one_beside,
 };
 use uuid::Uuid;
 
 use crate::{
+    assistants,
     chats::Chats,
     deeds::{describe, leave},
     faces::{face, member_face, others},
@@ -44,7 +45,6 @@ impl Details {
         let style = cx.style();
         let is_group = chat.kind == ChatKind::Group;
         let words = match member.role {
-            MemberRole::Ai => "AI assistant",
             MemberRole::Admin if is_group => "Admin",
             _ => "",
         };
@@ -105,7 +105,9 @@ impl Render for Details {
         let who = match others(&chat).next().filter(|_| !is_group) {
             Some(other) => self.contact(other, &chat, cx).into_any_element(),
             None => {
-                let members = chat.members.iter().enumerate();
+                // Those of a chat between homes have a list of their own below.
+                let is_here = |member: &&MemberView| member.role != MemberRole::Ai;
+                let members = chat.members.iter().filter(is_here).enumerate();
                 let members: Vec<_> =
                     members.map(|(index, member)| self.member(index, member, &chat, cx).into_any_element()).collect();
                 div().flex().flex_col().children(members).into_any_element()
@@ -123,10 +125,14 @@ impl Render for Details {
                 .children(can_change.then_some(rename))
         });
         let content = div().flex().flex_col().gap(px(18.)).children(head).child(who).when(can_change, |this| {
-            this.child(ai_switch(chat.has_ai(), cx, move |this: &mut Self, on, cx| {
-                this.chats.read(cx).change(id, Wish::Ai(on));
-            }))
-            .child(MeetingLink::new(&chat))
+            let assistants = match chat.homes.as_slice() {
+                &[HomeView { key: home, .. }] => ai_switch(chat.has_ai(), cx, move |this: &mut Self, on, cx| {
+                    this.chats.read(cx).change(id, Wish::Ai { home, on });
+                })
+                .into_any_element(),
+                _ => assistants::list(&chat, cx),
+            };
+            this.child(assistants).child(MeetingLink::new(&chat))
         });
         let below = (is_group && can_change).then(|| {
             let add = Button::new("add-people", "Add people").icon(Icon::PersonAdd);
@@ -157,11 +163,10 @@ fn acts(
     chat: &ChatView,
 ) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + Clone + 'static + use<>) {
     let mut all = Vec::new();
-    let is_ai = member.role == MemberRole::Ai;
-    if member.person.is_some() && !is_ai {
+    if member.person.is_some() {
         all.push((Picked::from("View profile").icon(Icon::Person), Act::Person));
     }
-    if !member.is_me && !chat.gone && !is_ai {
+    if !member.is_me && !chat.gone {
         all.push((Picked::from("Verify safety number").icon(Icon::Shield), Act::Check));
         let is_admin = chat.me().is_some_and(|me| me.role == MemberRole::Admin);
         if chat.kind == ChatKind::Group && is_admin {

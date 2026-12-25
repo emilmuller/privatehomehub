@@ -38,7 +38,7 @@ mod windows {
     use std::{rc::Rc, sync::Arc};
 
     use gpui_kit::{App, Global};
-    use hub_app::{About, Account, Badges, Nudge, Says, nudge, take_back, when_badges};
+    use hub_app::{About, Account, Badges, Nudge, Says, nudge, take_back, when_badges, when_none_is_left};
     use hub_ui::clock_icon;
     use tokio::sync::mpsc;
     use tray_icon::{
@@ -125,30 +125,32 @@ mod windows {
         })
         .detach();
 
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() && Account::is_in(cx) && look::says_it_stays(cx) {
-                nudge(
-                    Nudge {
-                        id: "still-here".into(),
-                        about: About::App,
-                        says: Says::openly(
-                            "Still running in the system tray",
-                            "You'll keep getting messages and reminders.",
-                        ),
-                        open: Rc::new(desk::show_home),
-                        or: Some(("Quit".into(), Rc::new(commands::quit))),
-                    },
-                    cx,
-                );
-                // It is right on top of the icon that it is about, and of no use later.
-                cx.spawn(async |cx| {
-                    cx.background_executor().timer(std::time::Duration::from_secs(8)).await;
-                    cx.update(|cx| take_back("still-here", cx));
-                })
-                .detach();
-            }
-        })
-        .detach();
+        when_none_is_left(
+            |cx| {
+                if Account::is_in(cx) && look::says_it_stays(cx) {
+                    nudge(
+                        Nudge {
+                            id: "still-here".into(),
+                            about: About::App,
+                            says: Says::openly(
+                                "Still running in the system tray",
+                                "You'll keep getting messages and reminders.",
+                            ),
+                            open: Rc::new(desk::show_home),
+                            or: Some(("Quit".into(), Rc::new(commands::quit))),
+                        },
+                        cx,
+                    );
+                    // It is right on top of the icon that it is about, and of no use later.
+                    cx.spawn(async |cx| {
+                        cx.background_executor().timer(std::time::Duration::from_secs(8)).await;
+                        cx.update(|cx| take_back("still-here", cx));
+                    })
+                    .detach();
+                }
+            },
+            cx,
+        );
         Ok(())
     }
 

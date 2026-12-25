@@ -71,6 +71,8 @@ const SHINING: Duration = Duration::from_millis(1600);
 /// another place.
 pub struct InChat {
     pub chat: Uuid,
+    /// It is the AI of this home. What is behind the answers of another one stays on the hub of its home.
+    pub is_ours: bool,
     /// Says something in the chat, for whoever presses a button.
     pub ask: Rc<dyn Fn(String, &mut App)>,
 }
@@ -289,8 +291,12 @@ impl Transcript {
 
     /// Gets what is behind a step.
     fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
-        let Some(InChat { chat, .. }) = self.within else { return };
+        let Some(InChat { chat, is_ours, .. }) = self.within else { return };
         if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
+            return;
+        }
+        if !is_ours {
+            self.behind.insert(step, Behind::OutOfReach);
             return;
         }
         self.behind.insert(step.clone(), Behind::Loading);
@@ -681,7 +687,7 @@ impl Transcript {
 
     fn of(&self) -> Option<Of> {
         match &self.within {
-            Some(InChat { chat, .. }) => Some(Of::Chat(*chat)),
+            Some(InChat { chat, is_ours, .. }) => is_ours.then_some(Of::Chat(*chat)),
             None => self.id.map(Of::Conversation),
         }
     }
@@ -837,7 +843,7 @@ impl Transcript {
         type Touches = Rc<dyn Fn(Session, Touch) -> BoxFuture<'static, Result<Look, hub_client::Error>>>;
         type Asks = Rc<dyn Fn(String, &mut App)>;
         let (touch, ask): (Touches, Asks) = match &self.within {
-            Some(InChat { chat, ask }) => {
+            Some(InChat { chat, ask, .. }) => {
                 let chat = *chat;
                 let touch = move |session: Session, touch: Touch| -> BoxFuture<'static, _> {
                     let call = call.clone();
