@@ -63,6 +63,7 @@ This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.
+- `--practice-restore` backs up a new home, restores it as a new hub, and lists what is different there.
 - With `HOMEHUB_SIGN_IN=bob:123` the app signs in to the test home automatically and leaves the accounts of the real app unchanged.
 
 To add sample data for a feature, add a module to `crates/hub-test-home`.

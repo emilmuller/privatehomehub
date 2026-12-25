@@ -147,6 +147,14 @@ impl BackupsPage {
             };
             return (Icon::Warning, false, title, format!("{}. {text}", words::capital(problem)));
         }
+        if let Some(returning) = &overview.returning {
+            let text = format!(
+                "{} of {} are back. You can keep using the hub.",
+                words::count(returning.done),
+                files(returning.total)
+            );
+            return (Icon::Download, true, "Restoring your files", text);
+        }
         if overview.lost > 0 {
             let text = "The originals are damaged or missing. If a backup has them, you can restore them.";
             return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
@@ -376,7 +384,12 @@ impl BackupsPage {
             )
             .into_any_element();
         }
-        let text = match (&state.problem, state.succeeded_at) {
+        // Restoring brings back everything as it was then.
+        let text = match (&state.problem, state.databases_at) {
+            _ if let Some(from) = state.waits_until => format!(
+                "The next backup is on {}, in case the old hub is still on. If you've turned it off, select Back up now",
+                words::until(from)
+            ),
             (Some(problem), Some(then)) => format!("{problem}. Last backup {}", words::ago(then)),
             (Some(problem), None) => problem.clone(),
             (None, Some(then)) if state.waiting > 0 => {
@@ -440,13 +453,18 @@ impl BackupsPage {
         let style = cx.style();
         let c = &style.colors;
         let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let words = if is_owner {
+        let mut words = if is_owner {
             "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere safe. \
              Without it, nobody can open your backups."
         } else {
             "This key is needed to restore a backup if the hub is lost. It opens everyone's private data too, so only \
              the hub's owner can see it."
-        };
+        }
+        .to_owned();
+        let elsewhere = self.overview.ready().and_then(|all| all.backups.iter().find(|backup| !backup.on_a_disk));
+        if let Some(backup) = elsewhere.filter(|_| is_owner) {
+            words += &format!(" Write down your sign-in details for {}, too.", backup.name);
+        }
         let button = match &self.key {
             None if !is_owner => None,
             None => {

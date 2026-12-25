@@ -94,7 +94,7 @@ impl World {
             models: Some(models.at_home.clone()),
             no_photo_search: true,
             no_photo_reading: false,
-            no_search_model: false,
+            no_search_model: models.no_search_model,
             allow_local_web: true,
             updates_from: None,
             kept: false,
@@ -257,7 +257,7 @@ impl World {
         loop {
             let mut is_going_on = false;
             for name in self.databases("wiki")? {
-                let mut wiki = self.connect(&name, &name).await?;
+                let mut wiki = self.connect(&name).await?;
                 let query = "select exists (select from this_wiki where keeper is not null)";
                 is_going_on |= sqlx::query_scalar::<_, bool>(query).fetch_one(&mut wiki).await?;
             }
@@ -338,7 +338,7 @@ impl World {
 
     /// The home database, as the AI sees it.
     pub async fn home(&self) -> anyhow::Result<PgConnection> {
-        self.connect("hub_ai", "home").await
+        self.connect("home").await
     }
 
     /// Runs statements in the home database.
@@ -441,7 +441,7 @@ impl World {
         // Whoever talked to the AI has such a database, and so has every chat that it is a member of.
         for name in self.databases("chats_")? {
             let person = people.get(&name).copied().unwrap_or("The household or a chat");
-            let Ok(mut books) = self.connect(&name, &name).await else { continue };
+            let Ok(mut books) = self.connect(&name).await else { continue };
             let entries = sqlx::query_as::<_, (Uuid, String, String, sqlx::types::Json<Value>)>(
                 "select c.id, c.kind || ' \"' || c.title || '\"', e.kind, e.body
                  from entries e join conversations c on c.id = e.conversation_id order by c.id, e.id",
@@ -463,9 +463,15 @@ impl World {
         Ok((text, steps, dollars))
     }
 
-    async fn connect(&self, role: &str, database: &str) -> anyhow::Result<PgConnection> {
+    async fn connect(&self, database: &str) -> anyhow::Result<PgConnection> {
+        // The roles of those that everyone shares have names of their own.
+        let role = match database {
+            "home" => "hub_ai",
+            "wiki" => "hub_wiki",
+            _ => database,
+        };
         let data = self.folder.path();
-        let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf"))?;
+        let config = std::fs::read_to_string(data.join("postgres/data-19/postgresql.conf"))?;
         let port = config.lines().find_map(|line| line.strip_prefix("port = ")).context("no port")?.trim().parse()?;
         let password = std::fs::read_to_string(data.join("secrets").join(format!("database-{database}")))?;
         let options = PgConnectOptions::new_without_pgpass()

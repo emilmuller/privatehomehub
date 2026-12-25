@@ -4,11 +4,11 @@ use axum::{
     http::StatusCode,
     routing::{delete, get, post, put},
 };
-use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, RecoveryKey, Secret};
+use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, PlaceConfig, RecoveryKey, Secret};
 use hub_web::{Administrator, ApiError, Body, Gate, Owner};
 use uuid::Uuid;
 
-use crate::Backups;
+use crate::{Backups, problem};
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
@@ -34,9 +34,15 @@ async fn overview(State(backups): State<Backups>, _: Administrator) -> Reply<Bac
     backups.overview().await.map(Json).map_err(ApiError::internal)
 }
 
+/// Whatever goes wrong with a place, the owner has to know what it is.
+fn about_place(error: &anyhow::Error, place: &PlaceConfig) -> ApiError {
+    tracing::warn!("A place for files can't be used: {error:#}");
+    ApiError::bad_request(problem(error, place))
+}
+
 async fn add(State(backups): State<Backups>, _: Administrator, Body(new): Body<NewBackup>) -> Reply<Backup> {
-    // Whatever goes wrong here is about the place, and the owner has to know what it is.
-    backups.add(new).await.map(Json).map_err(|error| ApiError::bad_request(format!("{error:#}")))
+    let place = new.place.clone();
+    backups.add(new).await.map(Json).map_err(|error| about_place(&error, &place))
 }
 
 async fn move_files(
@@ -44,13 +50,13 @@ async fn move_files(
     _: Administrator,
     Body(to): Body<MoveFiles>,
 ) -> Result<StatusCode, ApiError> {
-    // As above.
-    backups.move_files(to).await.map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
+    let place = to.place.clone().unwrap_or_else(|| backups.place_of_files());
+    backups.move_files(to).await.map_err(|error| about_place(&error, &place))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn turn_around(State(backups): State<Backups>, _: Administrator) -> Result<StatusCode, ApiError> {
-    backups.turn_around().await.map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
+    backups.turn_around().await.map_err(|error| about_place(&error, &backups.place_of_files()))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -75,7 +81,7 @@ async fn bring_back(
 }
 
 async fn run(State(backups): State<Backups>, _: Administrator) -> StatusCode {
-    backups.run_now();
+    backups.back_up_now();
     StatusCode::ACCEPTED
 }
 

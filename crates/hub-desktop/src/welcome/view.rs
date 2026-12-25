@@ -52,7 +52,7 @@ impl Welcome {
         let page = self
             .page(cx)
             .px(px(36.))
-            .pt(if can_go_back { px(60.) } else { px(36.) })
+            .pt(if can_go_back { px(12.) } else { px(36.) })
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
@@ -81,6 +81,8 @@ impl Welcome {
                         .max_w(px(424.))
                         .mx_auto()
                         .child(sheet(RADIUS))
+                        // Whatever scrolls stays below the button.
+                        .children(can_go_back.then(|| div().flex_none().h(px(48.))))
                         .child(page)
                         .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
@@ -115,6 +117,9 @@ impl Welcome {
             Step::Prepare => "prepare",
             Step::Making(_) => "making",
             Step::SetUp { .. } => "set-up",
+            Step::Backups { .. } => "backups",
+            Step::Services { .. } => "services",
+            Step::Restore { .. } => "restore",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
             Step::Code { .. } => "code",
@@ -137,6 +142,9 @@ impl Welcome {
             Step::Prepare => self.prepare(cx),
             Step::Making(making) => self.making(making, cx),
             Step::SetUp { .. } => self.set_up(cx),
+            Step::Backups { found, .. } => self.backups(found.as_deref(), cx),
+            Step::Services { .. } => self.services(cx),
+            Step::Restore { source, .. } => self.restore(source, cx),
             Step::Account { hub, details, .. } => {
                 let (title, text) = match details.purpose {
                     LinkPurpose::Claim => {
@@ -323,13 +331,23 @@ impl Welcome {
             .child(self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Shown to everyone you invite."))
             .child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             .child(self.go_on("Next", cx))
-            .children((!self.has_made_hub).then(|| {
-                Link::new(
-                    "another",
-                    "Connect to an existing hub",
-                    cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
-                )
-            }))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Link::new(
+                        "restore",
+                        "Restore from backup",
+                        cx.listener(|this, _, window, cx| this.choose_backup(window, cx)),
+                    ))
+                    .children((!self.has_made_hub).then(|| {
+                        Link::new(
+                            "another",
+                            "Connect to an existing hub",
+                            cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
+                        )
+                    })),
+            )
     }
 
     fn account(&self, purpose: LinkPurpose, title: String, text: String, cx: &mut Context<Self>) -> Div {
@@ -396,6 +414,7 @@ impl Welcome {
         };
         column()
             .child(top)
+            .children(self.restored_notice())
             .child(self.notice(cx))
             .when(who.is_none(), |this| {
                 this.child(

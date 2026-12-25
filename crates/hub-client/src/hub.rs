@@ -8,8 +8,9 @@ use hub_crypto::{
     password::{ExportKey, Login, PasswordError, Registration},
 };
 use hub_protocol::{
-    Bytes, CodeLoginStarted, DEFAULT_PORT, HubInfo, HubKey, HubLink, InspectLink, LinkDetails, LoginFinish, LoginStart,
-    LoginStarted, NewDevice, Problem, RegisterFinish, RegisterStart, RegisterStarted, SignedIn,
+    Bytes, CodeLoginStarted, DEFAULT_PORT, FoundBackup, HubInfo, HubKey, HubLink, InspectLink, LinkDetails,
+    LoginFinish, LoginStart, LoginStarted, NewDevice, PlaceConfig, Problem, RegisterFinish, RegisterStart,
+    RegisterStarted, RestoreHome, Restored, RestoredHome, Secret, SignedIn,
 };
 use hub_tls::{LearnedKey, Trust};
 use reqwest::Response;
@@ -23,6 +24,9 @@ use crate::{
 
 /// How long an address that somebody typed may take to answer.
 const PATIENCE: Duration = Duration::from_secs(6);
+
+/// How long a small computer may take to start again with the databases of a large home.
+const STARTS_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// A hub that was reached, before signing in.
 #[derive(Clone)]
@@ -133,6 +137,33 @@ impl Hub {
 
     pub async fn inspect(&self, link: &HubLink) -> Result<LinkDetails, Error> {
         self.post("/links/inspect", &InspectLink { secret: link.secret.clone() }).await
+    }
+
+    /// Backups on the disks of the hub's computer, the newest first. Only for whoever sets up a new hub.
+    pub async fn found_backups(&self, link: &HubLink) -> Result<Vec<FoundBackup>, Error> {
+        self.post("/setup/backups", &InspectLink { secret: link.secret.clone() }).await
+    }
+
+    /// Restores a home from a backup onto this new hub. It starts again as the hub it was, and everyone can sign in
+    /// there with the password they had.
+    pub async fn restore(
+        &self,
+        link: &HubLink,
+        place: PlaceConfig,
+        recovery_key: Secret,
+    ) -> Result<(Self, Restored), Error> {
+        let asked = RestoreHome { secret: link.secret.clone(), place, recovery_key };
+        let RestoredHome { restored, hub_key } = self.post("/setup/restore", &asked).await?;
+        let started = async {
+            loop {
+                match Self::reach_at(self.road.addresses(), hub_key).await {
+                    Ok(hub) => return hub,
+                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+        };
+        let hub = tokio::time::timeout(STARTS_WITHIN, started).await.map_err(|_| Error::Unreachable)?;
+        Ok((hub, restored))
     }
 
     /// Creates an account with a link, or chooses a new password with a recovery link.

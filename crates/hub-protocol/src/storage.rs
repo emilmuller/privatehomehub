@@ -6,6 +6,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::HubKey;
+
 /// A place that can hold files.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -23,6 +25,19 @@ impl PlaceConfig {
     /// Whether files must be thawed for hours before they can be read.
     pub fn is_frozen(&self) -> bool {
         matches!(self, Self::S3(s3) if s3.is_frozen())
+    }
+
+    /// Whether both are the same place, even if the way to sign in there has changed.
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        let same = |one: &str, other: &str| one.trim_matches('/') == other.trim_matches('/');
+        match (self, other) {
+            (Self::Folder(one), Self::Folder(other)) => one.path == other.path,
+            (Self::S3(one), Self::S3(other)) => {
+                one.endpoint == other.endpoint && one.bucket == other.bucket && same(&one.prefix, &other.prefix)
+            }
+            (Self::WebDav(one), Self::WebDav(other)) => same(&one.url, &other.url) && same(&one.prefix, &other.prefix),
+            _ => false,
+        }
     }
 }
 
@@ -129,6 +144,9 @@ pub struct BackupState {
     pub succeeded_at: Option<Timestamp>,
     /// What went wrong since.
     pub problem: Option<String>,
+    /// This hub was restored from the backup in this place. It only writes there from this moment on, once it is certain
+    /// that the hub before it is gone.
+    pub waits_until: Option<Timestamp>,
     /// When names, accounts, calendars and all other databases were last copied.
     pub databases_at: Option<Timestamp>,
     pub files: u64,
@@ -177,7 +195,53 @@ pub struct BackupOverview {
     pub bytes: u64,
     /// Files that are damaged or missing at home and could not be repaired from any copy that is quick to read.
     pub lost: u64,
+    /// Files are on their way back from a backup, such as after a restore.
+    pub returning: Option<Returning>,
     pub backups: Vec<Backup>,
+}
+
+/// How far the way back is, in files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Returning {
+    pub done: u64,
+    pub total: u64,
+}
+
+/// A backup that a new hub has found on a disk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FoundBackup {
+    /// What the disk is called.
+    pub disk: String,
+    pub folder: PathBuf,
+    /// When the newest copy was made.
+    pub made: Timestamp,
+}
+
+/// Restores a home onto a hub that has no owner yet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RestoreHome {
+    /// From the setup link.
+    pub secret: String,
+    pub place: PlaceConfig,
+    pub recovery_key: Secret,
+}
+
+/// What came back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Restored {
+    /// When the backup was made. Whatever happened later is missing.
+    pub made: Timestamp,
+    /// So many newer copies could not be used, because they are damaged.
+    pub damaged: u32,
+}
+
+/// The hub starts again now, as the one from the backup.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestoredHome {
+    #[serde(flatten)]
+    pub restored: Restored,
+    /// Who it is from now on. Everyone signs in with the password they had.
+    pub hub_key: HubKey,
 }
 
 /// What keeping a copy in some place would cost.
