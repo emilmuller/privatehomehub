@@ -1040,7 +1040,8 @@ async fn it_does_by_itself_only_what_can_be_undone() {
             },
             _ if all.contains("Plastic waste is collected") => match results.len() {
                 0 => add("home", "drop table if exists links"),
-                1 => add("home", BAGS),
+                1 => add("home", "update entities set name = 'Better' where name = 'Collection of plastic'"),
+                2 => add("home", BAGS),
                 _ => call("report", json!({ "title": "The waste is ready", "text": "The bags are on the list." })),
             },
             _ if all.contains("Anna needs a list") => match results.len() {
@@ -1098,6 +1099,8 @@ async fn it_does_by_itself_only_what_can_be_undone() {
     assert!(!offered.contains("\"use_hub\"") && !offered.contains("\"create_schedule\""), "{offered}");
     let refused = of_the_household.iter().any(|seen| seen.to_string().contains("can be undone, and not"));
     assert!(refused, "{of_the_household:#?}");
+    let is_kept = of_the_household.iter().any(|seen| seen.to_string().contains("People have entered name in entities"));
+    assert!(is_kept && has(&mut home, "Collection of plastic").await, "{of_the_household:#?}");
     assert!(!of_the_household.iter().any(|seen| seen.to_string().contains("Secret of Anna")));
     // What Anna has chosen is more than what the owner allows.
     assert_eq!(annas.ideas().await.unwrap().autonomy.level, Autonomy::WorksFreely);

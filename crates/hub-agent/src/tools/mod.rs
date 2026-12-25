@@ -186,7 +186,8 @@ trait Job: Send + Sync + 'static {
     /// down the way back with [`Work::can_go_back`].
     const UNASKED: Option<Area> = None;
 
-    /// Why the hub could not undo this call, for the AI. Only asked if there is an area.
+    /// Why the hub could not undo this call, or why it is not a call to make without being asked, for the AI. Only asked if
+    /// there is an area.
     fn cannot_undo(_work: &Work, _input: &Self::Input) -> Option<String> {
         None
     }

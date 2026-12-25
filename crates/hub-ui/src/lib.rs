@@ -95,8 +95,8 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, head, plate,
-    progress_ring, progress_ring_on, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, head,
+    name_and_time, plate, progress_ring, progress_ring_on, two_lines, words_below,
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
