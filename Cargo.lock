@@ -7624,6 +7624,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-appender",
  "tracing-subscriber",
  "tray-icon",
  "uuid",

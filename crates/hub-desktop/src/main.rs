@@ -45,7 +45,9 @@ fn main() {
     // The reader of web pages warns of every text that is misplaced in a table, which is in most emails.
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("warn,html5ever=error,hub_client=info,homehub=info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    // A thread of its own writes it, because the one that says something is mostly the one that draws the windows.
+    let (log, _writes_the_rest_at_the_end) = tracing_appender::non_blocking(std::io::stdout());
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(log).init();
 
     let mut asked: Vec<String> = std::env::args().skip(1).collect();
     if installing::does(&mut asked) {
