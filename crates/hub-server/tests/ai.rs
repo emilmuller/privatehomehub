@@ -878,7 +878,9 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     .await
     .expect("nobody compared");
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let kept = noted(&mut books).await;
+    let mut kept = noted(&mut books).await;
+    // The first lists of the page To-do may only just have been found.
+    kept.retain(|text| !text.starts_with("New (list "));
     assert!(kept.len() == 1 && kept[0].starts_with("New (event ") && kept[0].contains("): Swimming"), "{kept:?}");
     assert_eq!(answers(&until_idle(&ai, id).await), ["I will tell you."]);
 
@@ -4401,7 +4403,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
              insert into events (id, calendar_id, starts, ends) select id, '{calendar}', '2027-05-01 10:00', '2027-05-01 11:00' from e"
         )
     };
-    let chore = || "insert into packing_items (name) values ('A present')".to_owned();
+    let chore = || "insert into to_dos (name) values ('A present')".to_owned();
     let (cabin, ours) = tokio::join!(calendar(emil, "Cabin"), calendar(emil, "Only ours"));
     let note = || "insert into entities (kind, name) values ('note', 'Something')".to_owned();
 
@@ -4411,7 +4413,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     assert_eq!(asks(false, event(cabin)).await, None);
 
     let page = Uuid::now_v7();
-    let code = "const view = () => [list(sql`select name from packing_items`.map(item => item.name))]";
+    let code = "const view = () => [list(sql`select name from to_dos`.map(item => item.name))]";
     let save = "insert into screens (screen, name, icon, about, code) values ($1, 'Presents', 'gift', '', $2)";
     sqlx::query(save).bind(page).bind(code).execute(&mut hub.home().await).await.unwrap();
     for (area, item) in [(CALENDARS, cabin), (SCREENS, page)] {
@@ -4421,7 +4423,7 @@ async fn other_homes_get_nothing_private_without_a_yes() {
     assert_eq!(asks(true, event(cabin)).await, there);
     assert_eq!(asks(true, chore()).await, there);
     assert_eq!(asks(true, "update entities set name = 'Lunch' where kind = 'event'".into()).await, there);
-    assert_eq!(asks(true, "alter table packing_items add column weight int".into()).await, there);
+    assert_eq!(asks(true, "alter table to_dos add column weight int".into()).await, there);
     assert_eq!(asks(true, event(ours)).await, at_home);
     assert_eq!(asks(true, note()).await, at_home);
     assert_eq!(asks(false, event(cabin)).await, None);
