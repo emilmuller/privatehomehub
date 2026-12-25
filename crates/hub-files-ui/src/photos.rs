@@ -6,22 +6,24 @@ use std::{
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window, div, point,
-    px, size, white,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, point, px, size, white,
 };
 use hub_app::{
-    Account, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo, could_not_load,
-    did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in, offer_access, on_change,
-    online, seen_by, seen_by_icon, share, show, soon, words,
+    Account, AddWho, BRING, Create, DraggedFiles, Loaded, OtherHomes, Section, ToShare, ask_hub, can_undo,
+    could_not_load, did_not_work, each, each_of, failure, go_to, go_to_and, gone, hide_shared, keep, keep_in,
+    offer_access, on_change, online, seen_by, seen_by_icon, seen_by_whom, share, show, soon, who_can_see, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, Audience, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary, PhotoSort,
-        PhotosApart, WallPhoto,
+        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, InPhotos, NewAlbum, NewTag, Person,
+        PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
+        contacts::CONTACTS,
         homes::{ALBUMS, FILES},
     },
 };
@@ -136,11 +138,13 @@ struct Card {
     opens: Showing,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Everybody {
     people: Vec<PersonSummary>,
     /// How they look in photos, and where.
     known: HashMap<Uuid, InPhotos>,
+    /// Those from outside who are in photos.
+    contacts: Vec<ContactInPhotos>,
 }
 
 pub struct Photos {
@@ -173,6 +177,8 @@ pub struct Photos {
     rail: f32,
     dragging_rail: bool,
     chosen: Chosen,
+    /// Says who is in all that are chosen.
+    add_who: Entity<AddWho>,
     lasso: Option<Lasso<Uuid>>,
     /// Guesses that somebody has just said something about.
     answered: HashSet<Uuid>,
@@ -211,6 +217,19 @@ impl Photos {
             this.go(to, window, cx);
         })
         .detach();
+        let button = || pick::quiet("chosen-person-button", "Add a person", Icon::Person);
+        let add_who = pick::who(
+            button,
+            Anchor::BottomCenter,
+            |_| Vec::new(),
+            window,
+            cx,
+            |this: &mut Self, who, cx| {
+                let tag =
+                    move |session: Session, id| async move { session.add_tag(id, &NewTag::of(who)).await.map(drop) };
+                this.with_chosen("Couldn't tag every photo.", tag, |_, _| {}, cx);
+            },
+        );
         let mut this = Self {
             wall: Loaded::Loading,
             albums: Loaded::Loading,
@@ -233,6 +252,7 @@ impl Photos {
             rail: RAIL,
             dragging_rail: false,
             chosen: Chosen::default(),
+            add_who,
             lasso: None,
             answered: HashSet::new(),
             viewer: None,
@@ -254,7 +274,7 @@ impl Photos {
             |this: &mut Self| &mut this.apart,
             |session| async move { session.count_photos_apart().await },
         );
-        on_change(cx, &["files", "albums", "tags", "entities", "people"], |this, cx| {
+        on_change(cx, &["files", "albums", "tags", "entities", "people", CONTACTS], |this, cx| {
             this.load(cx);
             // These are not on the wall, so the library does not say when they change.
             if matches!(this.showing, Showing::Apart(_)) || this.failed.is_some() {
@@ -454,9 +474,7 @@ impl Photos {
     fn open(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone() else { return };
         let from = self.place_on_window(index);
-        let people: Vec<Person> =
-            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
-        let viewer = cx.new(|cx| Viewer::new(shown, index, from, people, window, cx));
+        let viewer = cx.new(|cx| Viewer::new(shown, index, from, window, cx));
         cx.subscribe_in(&viewer, window, |this, viewer, event, window, cx| match event {
             ViewerEvent::Turned(photo) => this.reveal(*photo, cx),
             ViewerEvent::Closing(photo) => {
@@ -800,9 +818,7 @@ impl Photos {
 
     fn open_apart(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(shown) = self.shown.clone() else { return };
-        let people = self.people.ready().into_iter().flat_map(|all| &all.people);
-        let people = people.map(|person| person.person.clone()).collect();
-        if let Some(thing) = Viewer::apart(shown, index, people) {
+        if let Some(thing) = Viewer::apart(shown, index) {
             show(thing, cx);
         }
     }
@@ -1097,7 +1113,12 @@ impl Photos {
                 (name.into(), about)
             }
             Showing::Person(id) => {
-                let person = self.people.ready().and_then(|all| all.people.iter().find(|it| it.person.id == *id));
+                let everybody = self.people.ready();
+                if let Some(contact) = everybody.and_then(|all| all.contacts.iter().find(|it| it.contact == *id)) {
+                    let count = format!("{count}. {}", who_can_see(contact.audience, "this contact", cx));
+                    return (contact.name.clone().into(), count.into());
+                }
+                let person = everybody.and_then(|all| all.people.iter().find(|it| it.person.id == *id));
                 (person.map(|person| person.person.name.clone()).unwrap_or_default().into(), count)
             }
             Showing::Memory(year) => (format!("On this day in {year}").into(), count),
@@ -1433,22 +1454,7 @@ impl Photos {
                 }
             },
         );
-        let people =
-            self.people.ready().into_iter().flat_map(|all| &all.people).map(|person| person.person.clone()).collect();
-        let person = pick::person(
-            "chosen-person",
-            pick::quiet("chosen-person-button", "Add a person", Icon::Person),
-            people,
-            move |person, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    let tag = move |session: Session, id| {
-                        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: None };
-                        async move { session.add_tag(id, &tag).await.map(drop) }
-                    };
-                    this.with_chosen("Couldn't tag every photo.", tag, |_, _| {}, cx);
-                });
-            },
-        );
+        let person = self.add_who.clone();
         let share = Button::new("chosen-share", "Share")
             .icon(Icon::Named("share"))
             .kind(Kind::Subtle)
@@ -1571,48 +1577,24 @@ impl Photos {
 
     fn everybody(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let people: Vec<_> = self.people.ready().into_iter().flat_map(|all| &all.people).cloned().collect();
+        let Everybody { people, contacts, .. } = self.people.ready().cloned().unwrap_or_default();
         let people: Vec<AnyElement> = people
             .into_iter()
             .map(|person| {
-                let id = person.person.id;
-                let portrait = self.known(id).and_then(|known| known.portrait);
-                let ring = px(112.);
-                let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
-                    Some((of, Some(face))) => {
-                        div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
-                    }
-                    Some((of, None)) => {
-                        div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
-                    }
-                    None => div().child(Avatar::new(person.person.name.clone()).of(id).size(ring)),
-                };
-                let count = self.known(id).map_or(0, |known| known.count);
-                div()
-                    .id(id)
-                    .role(Role::Button)
-                    .aria_label(person.person.name.clone())
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .p(px(12.))
-                    .rounded(style.metrics.card_radius)
-                    .hover(|this| this.bg(style.colors.subtle_hover))
-                    .active(|this| this.bg(style.colors.subtle_pressed))
-                    .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
-                    .child(portrait)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .child(div().text_strong(&style).child(person.person.name))
-                            .child(div().text_caption(&style).child(photos(count))),
-                    )
-                    .into_any_element()
+                let known = self.known(person.person.id);
+                let (portrait, count) = known.map_or((None, 0), |known| (known.portrait, known.count));
+                self.somebody(person.person.id, person.person.name, portrait, count, None, window, cx)
             })
             .collect();
+        let contacts: Vec<AnyElement> = contacts
+            .into_iter()
+            .map(|it| self.somebody(it.contact, it.name, Some(it.portrait), it.count, Some(it.audience), window, cx))
+            .collect();
+        let contacts = (!contacts.is_empty()).then(|| {
+            let heading = div().px(px(EDGE)).text_subtitle(&style).child("Contacts");
+            let all = div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(contacts);
+            div().flex().flex_col().gap(px(8.)).child(heading).child(all)
+        });
         div()
             .flex()
             .flex_col()
@@ -1622,6 +1604,69 @@ impl Photos {
             .child(smooth("questions-space").in_gap(px(20.)).children(self.questions(window, cx)))
             .child(smooth("invitation-space").in_gap(px(20.)).children(self.invitation(cx)))
             .child(div().flex().flex_wrap().gap(px(12.)).px(px(EDGE - 12.)).children(people))
+            .children(contacts)
+            .into_any_element()
+    }
+
+    /// Somebody as they look in photos, and in how many of them they are. A contact says who can see it.
+    #[allow(clippy::too_many_arguments)]
+    fn somebody(
+        &self,
+        id: Uuid,
+        name: String,
+        portrait: Option<FaceIn>,
+        count: u64,
+        seen_by: Option<Audience>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let style = cx.style();
+        let ring = px(112.);
+        let portrait = match portrait.and_then(|it| Some((self.photo(it.file)?, it.face))) {
+            Some((of, Some(face))) => {
+                div().relative().size(ring).child(portrait_of(of, face, ring / 2., &self.pictures, window, cx))
+            }
+            Some((of, None)) => {
+                div().relative().size(ring).child(photo(of, false, ring / 2., 1., &self.pictures, window, cx))
+            }
+            None => div().child(Avatar::new(name.clone()).of(seen_by.is_none().then_some(id)).size(ring)),
+        };
+        let seen_by = seen_by.map(|audience| {
+            let words = format!("Visible to: {}", seen_by_whom(audience, cx));
+            div()
+                .id("seen-by")
+                .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+                .child(seen_by_icon(audience).size(px(13.)).text_color(style.colors.text_secondary))
+        });
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(name.clone())
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(12.))
+            .p(px(12.))
+            .rounded(style.metrics.card_radius)
+            .hover(|this| this.bg(style.colors.subtle_hover))
+            .active(|this| this.bg(style.colors.subtle_pressed))
+            .on_click(cx.listener(move |this, _, window, cx| this.go(Showing::Person(id), window, cx)))
+            .child(portrait)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().text_strong(&style).child(name))
+                            .children(seen_by),
+                    )
+                    .child(div().text_caption(&style).child(photos(count))),
+            )
             .into_any_element()
     }
 
@@ -1727,7 +1772,7 @@ impl Photos {
         // It leaves at once. The hub is told in the meantime.
         self.answered.insert(guess.tag);
         let (session, guess) = (Account::session(cx), *guess);
-        let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: Some(guess.face) };
+        let tag = NewTag { face: Some(guess.face), ..NewTag::of(Tagged::Person(person.id)) };
         let answer = online(cx, async move {
             if yes {
                 session.add_tag(guess.file, &tag).await.map(drop)
@@ -1819,8 +1864,9 @@ async fn albums(session: Session) -> Result<Vec<Album>, Error> {
 }
 
 async fn everybody(session: Session) -> Result<Everybody, Error> {
-    let (people, known) = tokio::try_join!(session.people(), session.people_in_photos())?;
-    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect() })
+    let (people, known, contacts) =
+        tokio::try_join!(session.people(), session.people_in_photos(), session.contacts_in_photos())?;
+    Ok(Everybody { people, known: known.into_iter().map(|it| (it.person, it)).collect(), contacts })
 }
 
 /// What was there before stays when something goes wrong.

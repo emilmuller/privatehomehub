@@ -578,8 +578,8 @@ mod tests {
 
     #[test]
     fn times_are_as_exact_as_they_are_useful() {
-        let all = [400, 6240, 42_300, 75_000, 200_500, 7_500_000].map(time);
-        assert_eq!(all, ["0.4 s", "6.2 s", "42 s", "75 s", "3 min 20 s", "2 h 5 min"]);
+        let all = [20, 400, 6240, 42_300, 75_000, 200_500, 7_500_000].map(time);
+        assert_eq!(all, ["< 0.1 s", "0.4 s", "6.2 s", "42 s", "75 s", "3 min 20 s", "2 h 5 min"]);
     }
 
     #[test]
@@ -594,7 +594,8 @@ mod tests {
             ..Step::default()
         };
         let runs = Headline::of(&[step.clone()]);
-        assert_eq!((&*runs.words, runs.now.as_deref()), ("Searching the web: a", Some("Searching for “a b”")));
+        let now = "Searching for “a b” · Anthropic web search";
+        assert_eq!((&*runs.words, runs.now.as_deref()), ("Searching the web: a", Some(now)));
 
         step.state = StepState::Done;
         step.record = record(vec![search(&["a b"], &["a.no", "b.no"], Some(1))]);
