@@ -5,10 +5,7 @@ use std::{
 
 use gpui_kit::Context;
 use hub_app::{About, Account, Loaded, Nudge, Says, access_words, go_to, line, nudge};
-use hub_client::protocol::{
-    Role,
-    homes::{ALBUMS, CALENDARS, FILES, HomeState, Homes, OtherHome, Received},
-};
+use hub_client::protocol::homes::{ALBUMS, CALENDARS, FILES, HomeState, Homes, OtherHome, Received};
 use uuid::Uuid;
 
 use crate::{OTHER_HOMES, TOPICS, look::area};
@@ -73,7 +70,7 @@ impl Tell {
                 nudge(shared(home, &new), cx);
             }
         }
-        if cx.global::<Account>().me.role != Role::Owner {
+        if !cx.global::<Account>().me.role.is_in_charge() {
             return;
         }
         let news = homes.homes.iter().filter_map(|home| {

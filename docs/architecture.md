@@ -263,7 +263,7 @@ flowchart LR
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
-| `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
+| `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
@@ -281,7 +281,7 @@ flowchart LR
 
 ### Adding a feature
 
-Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Administrator` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
 
 ### Making something findable
 
@@ -450,7 +450,7 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 - **Adding to a page of ours.** `SPOTS` in `hub-protocol/src/customize.rs` lists the places inside of pages, and `PAGES` the pages. An app says only which thing it shows (`Subject`). The hub looks it up in the database that the program may read, so a program for everyone never hears of an event that someone keeps to themselves, not even its id. To open a new place, add a line to `SPOTS` and put `hub_elements_ui::additions` where it belongs. The guide of the AI lists both by itself.
 - **Rules** say how things should be, not what to do about a change. So a rule can run at any time and twice, and a hub that was off catches up by running all of them. Before one is saved, it runs twice, and the second time has to change nothing.
-- **For everyone or for one person.** What is for everyone is in the family's database, and what is for one person in their own, on top of it. Only an owner hides or replaces a page for everyone. Anyone can do it for themselves.
+- **For everyone or for one person.** What is for everyone is in the family's database, and what is for one person in their own, on top of it. Only administrators hide or replace a page for everyone. Anyone can do it for themselves.
 - **Undo.** Every version of a program and every change of the arrangement is a row, and nothing is ever written over. `/customizations` lists them together, with who did it and why, and one route undoes any of them. That is also what Settings > Customize shows, and what the AI uses. Going back to a version adds a row that names it (`copy_of`), which is no change of its own, so one undo after the other goes back step by step.
 - **In the app** nobody who writes a page has to think of any of this. `all_places` in `hub-desktop/src/sections.rs` is what there is to open, with the names and icons of this home, and the dock, "All apps", the search and Settings > Customize all start from it. `OurPage` in `hub-screens-ui` is around every page of ours: it shows the page that stands in for it, and says what is beside it and what it is called here (`Arranged` in `hub-ui`). `screen` and the toolbar ask their window for that.
 - **Rollback.** The hub tries a program before it saves it, and it refuses a change of the tables that would break one (`Watch`). What still goes wrong later is healed when it is shown (`heal.rs`): the last version that works takes its place, whoever looks sees no error, and whoever made the change gets a notice. If none works, a page of ours that was replaced is back. An error of the database, or a program that is only slow, is never a reason to go back.
@@ -507,6 +507,8 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 **It locks by itself** when somebody with a code or a passkey has not used the app for a while (`lock.rs`). `hub-app/src/in_use.rs` notices keys and the pointer in our own windows, because on a shared computer somebody else may be busy in another app. Whatever people look at or listen to without touching anything, such as a film or a call, holds `stay_on`: then the app stays open, and the computer stays awake.
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
+
+**Who takes care of the hub.** Whoever sets the hub up is its owner, and there is always exactly one. The owner can make others administrators under **People** (`Role` in `hub-protocol`). Administrators invite people, look after those without an account, and change everything that belongs to the hub: settings, updates, backups, plugins and connections. Routes for that take `hub_web::Administrator`, and the app asks `me.role.is_in_charge()`. Only two things are for the owner alone and take `hub_web::Owner`: saying who the administrators are, so that none of them can shut out the others, and the recovery key, because a backup and that key together open everybody's private data. No role lets anybody see what is private to somebody else, and nothing in the hub may make an exception from that. Where this document says that the owner does something, administrators can do it too.
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
@@ -838,7 +840,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 - It reaches the addresses that the owner entered, and what it named in `reaches`, which has to be on the public internet. The owner sees that before agreeing (`outside.rs`).
 - It never sees a password or a key. What it gets is a mark that becomes the real one on its way out, and only on the way to where the plugin may go. Secrets are in the safe, not in the home.
 - Time and memory are limited. If it breaks, the hub says so, tries again more and more rarely, and the AI can repair it with its log.
-- Only the owner adds, changes and removes plugins. Everybody at home sees what they bring.
+- Only administrators add, change and remove plugins. Everybody at home sees what they bring.
 
 **Devices** (`hub_protocol::house`) have a kind, a state and a list of commands that they understand, and the apps make their controls out of that list. Commands that open the house, such as `unlock`, are marked as careful: a person says yes every time, in the app and to the AI. A schedule of the AI and a screen it built cannot give them at all.
 
@@ -939,8 +941,8 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 - *Who is a person* comes from Longpipe, a small network that was made for this. `net` runs it as compute shaders, in 512 × 320 on a graphics card of its own and in 384 × 224 with a smaller network on one that is a part of the processor. `examples/prepare.rs` takes the weights from what the author publishes. The result is coarse, so `split` lines its edge up with the picture again, and works out what color hair and fingers have without the room behind them. `settle` keeps the edge still between two pictures.
 - *The room is blurred* in linear light and with the person cut out first, or they would glow. Lamps become discs, as in a lens.
-- *Animated backgrounds* are shaders. The light on a person leans a little towards the color of the light behind them.
-- *Low light, framing and touch-up* need to know where faces are. That comes from the same silhouette, read back as 96 × 56 cells (`glance`) a picture or two later, without waiting for it. `seen` decides from it, and is plain arithmetic with tests.
+- *Painted backgrounds* are shaders, painted once. The light on a person leans a little towards the color of the light behind them.
+- *Low light* needs to know where faces are. That comes from the same silhouette, read back as 96 × 56 cells (`glance`) a picture or two later, without waiting for it. `seen` decides from it, and is plain arithmetic with tests.
 - The pictures of a camera belong to Direct3D 11 and the network to Direct3D 12. Two textures and a fence exist on both sides (`hub_video::Lent`, `hub_looks::Borrowed`), so nothing is copied to the processor and back.
 - If it fails, it starts again. If that does not help, the camera goes off, and people read why. A room that somebody has hidden is never sent. That is also why nothing is sent in the second it takes to get ready.
 - What somebody chose, and their own pictures, are kept with their account on this computer. The camera, the microphone and the speakers are the same for everybody who uses it.
@@ -1096,13 +1098,15 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 `hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
-- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there.
+- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. The last thing a run stores is the snapshot, so whatever it mentions is there. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
 - Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
 - An address outside of the home has to start with `https://`. The files are sealed anyway, but the login is not.
 - In a folder that is not empty, a backup makes a folder of its own.
 - Every file is read once a month, unless it is with a service, which checks by itself and charges for reading. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
 - A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one.
+- When a hub has no backup after three days, a backup hasn't worked for three days, or files are damaged and no backup has them, the owner sees a notice (`noticing.rs`).
+- What is wrong with a place is a `Trouble` in `hub-blobs`, and `words.rs` says what to do about it. The technical error is in the log.
 - With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
 
 **What a storage service sees.** Nothing leaves the hub for a service, a disk or a NAS that was not sealed here first, whether it is the main storage or a copy. The keys never go there. `hub-blobs` is the only part that writes to such a place, and everything it writes goes through `seal.rs`.
@@ -1117,6 +1121,37 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 - An exact size is enough to recognize a film or a document that others have as well. So content is filled up with zeros to one of few sizes before it is sealed. This adds about 1% to a photo and less to a video. Files from before that are read as they are (`HHS1`).
 - What a sealed file is for is part of its key. A service that hands out an old snapshot under a newer name only has something that does not open. It could still hide the newest one, which nobody can prevent.
 - The tests in `hub-blobs/tests/storage.rs` and `hub-server/tests/services.rs` use `hub-pretend-storage`, look for names, texts, passwords and anything that is not noise in every byte it was sent, and bring a hub back from it. Whatever is new and goes to a storage service belongs in there.
+
+### Restoring
+
+A new hub that nobody has set up yet can become the one that was lost. In the app that is *Restore from backup* on the page where somebody sets up a home, and on the hub's own computer it is `homehub-server restore`. Both use `restore.rs` in `hub-backup`:
+
+1. `prepare` unpacks the newest snapshot that is not damaged into `restoring/` in the data folder. A wrong recovery key, a damaged backup, a full disk and a snapshot of a newer version are different errors, because people do something different about each. If the newest snapshot is damaged, the one before it is used, and the app says so.
+2. The hub stops and starts over in the same process. `finish` runs at every start and puts what is ready in place. It can be interrupted at any moment, such as by a power cut, and goes on with the next start.
+3. The hub starts under its old identity, so the apps of the family find it and are still signed in. Files come back in the background, the newest first. What somebody looks at doesn't wait for that: previews are not in a backup, and are made when they are asked for.
+
+The new computer may have another system or another processor. So nothing in a snapshot may depend on the old one: the databases sort text with rules that are part of PostgreSQL, the hub writes the whole `postgresql.conf` at every start, and the key of the safe is sealed with the recovery key.
+
+Until the restored hub has started once, it can be replaced again. After that it belongs to its owner.
+
+### After a restore
+
+A restored hub is as it was when the backup was made. Everything that happened after that is gone on the hub, but apps, synced folders and other homes still know it. So the life of a hub is divided into eras (`Era` in `hub-protocol`, `era.json` in the data folder). Each restore begins a new one, and an era says when the backup for the next one was made. Whoever remembers something about a hub remembers the era with it, and when that is another one, they know since when things may be lost.
+
+- **Chats.** Numbers of letters come from the clock, so none is given out twice, and each letter names the one before it. A device that knows a letter the hub has lost comes into the chat anew. It sends what its person said since the backup once more, and the message goes back to where it was in the chat. A chat that began after the backup is brought back by whoever is in it. Nobody is notified a second time, and the assistant doesn't answer a second time.
+- **Other homes** do the same for chats, and ask for everything they show from this home again.
+- **Files.** The cursor of a synced folder or of the photo wall says from which era it is. From an older one, the app gets everything again. A file that a folder has and the hub has lost is uploaded once more, and is not taken for one that somebody deleted.
+- **Things that must not happen twice.** A mail that waited to be sent in the backup is not sent, because the old hub probably did that. It stays among the drafts with an explanation. The assistant is told that a planned task, or what it was working on, may have been done already.
+- **One hub per place.** The old hub may still be there, on a computer that was only broken for a while. If it finds snapshots of a later era in its backup, it stops writing there and says why. The restored hub reads from the place at once, but only writes to it after seven hours without a new snapshot from the old one. *Back up now* skips that.
+- **Not solved.** A photo that was sent in a chat after the backup is lost even though the message comes back. When the files themselves are with a service, the old hub and the new one use the same ones. Passwords and devices are as they were in the backup, so somebody who was signed out since then has to be signed out again.
+
+`cargo test -p hub-server --test restoring --test going_back` tries all of this.
+
+### Practicing it
+
+`cargo test-home --practice-restore` fills a home with a made-up family and friends next door, backs it up, restores it as a new hub, and compares everything that every person can see and open, before and after. It takes about five minutes, prints what is different, and fails if anything is. A new feature is part of this as soon as `hub-test-home` has sample data for it and `look.rs` knows its lists.
+
+The workflow *Practice restore* on GitHub does the same from one system to another, such as from Windows to a small computer with Linux and an ARM processor. Run it before a release and after changes to `hub-postgres` or `hub-backup`.
 
 ## Other apps
 

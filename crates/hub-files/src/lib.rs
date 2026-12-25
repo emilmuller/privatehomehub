@@ -66,6 +66,8 @@ pub struct Files(Arc<Inner>);
 
 struct Inner {
     pool: PgPool,
+    /// The one this hub is in, see [`hub_protocol::Era`].
+    era: Uuid,
     live: Live,
     /// Where files are found together with everything else.
     index: Index,
@@ -117,11 +119,14 @@ impl Files {
         models: Models,
         index: Index,
         live: Live,
+        era: Uuid,
     ) -> anyhow::Result<Self> {
         sqlx::migrate!().run(&pool).await?;
+        tree::begin_era(&pool, era).await?;
         let said = Books::open(pool.clone(), homes.clone(), live.clone(), ALBUMS).await?;
         Ok(Self(Arc::new(Inner {
             pool,
+            era,
             live,
             index,
             vault,

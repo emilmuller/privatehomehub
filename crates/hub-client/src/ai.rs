@@ -49,7 +49,7 @@ impl Ai {
         self.with(Method::PUT, "/settings", settings).await
     }
 
-    /// What the AI has cost this month. Only for the owner.
+    /// What the AI has cost this month. Only for administrators.
     pub async fn spending(&self) -> Result<AiSpending, Error> {
         self.get("/spending").await
     }
@@ -59,7 +59,7 @@ impl Ai {
         self.post("/models", provider).await
     }
 
-    /// What is wrong with the models right now. Only for the owner.
+    /// What is wrong with the models right now. Only for administrators.
     pub async fn troubles(&self) -> Result<Vec<AiTrouble>, Error> {
         self.get("/troubles").await
     }

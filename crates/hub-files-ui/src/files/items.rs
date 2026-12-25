@@ -553,7 +553,7 @@ impl Explorer {
             Where::Trash => (Icon::Delete, "The trash is empty", "Deleted items stay here for 30 days."),
             Where::Recent => (Icon::Clock, "No recent files", "Your latest files show up here."),
             Where::Top(Space::Private) => {
-                (Icon::Lock, "Private files", "Only you can see files here. Not even the hub's owner can.")
+                (Icon::Lock, "Private files", "Only you can see files here. Not even administrators can.")
             }
             _ => (Icon::Folder, "This folder is empty", "Drag files or folders here, or paste them."),
         };

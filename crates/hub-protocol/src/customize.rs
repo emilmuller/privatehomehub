@@ -190,7 +190,7 @@ impl Arrangement {
 /// Changes the pages for everyone or for one person.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Customize {
-    /// Only an owner can do that. Everyone can still choose otherwise for themselves.
+    /// Only administrators can do that. Everyone can still choose otherwise for themselves.
     #[serde(default)]
     pub for_everyone: bool,
     #[serde(flatten)]

@@ -139,7 +139,9 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
         }
     }
     // Marks stay in the order their calendar gave them, so that they stand in the same place on every day.
-    let name = |of: &Occurrence| (of.look == Look::Mark, (of.look != Look::Mark).then(|| of.title.clone()), of.event);
+    let name = |of: &Occurrence| {
+        (of.look == Look::Mark, (of.look != Look::Mark).then(|| of.title.clone()), of.calendar, of.event)
+    };
     agenda.occurrences.sort_by(|a, b| {
         a.starts_at.cmp(&b.starts_at).then(b.ends_at.cmp(&a.ends_at)).then_with(|| name(a).cmp(&name(b)))
     });

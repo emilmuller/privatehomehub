@@ -222,7 +222,11 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         for (tag, person, item, preview, audience) in new {
-            let picture = self.picture(&preview, audience).await?;
+            let picture = match self.picture(&preview, audience).await {
+                // Tried again the next time, for example because the hub is still getting its files back from a backup.
+                Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => continue,
+                picture => picture?,
+            };
             let seen = faces.find(picture.clone()).await?;
             let there = self.there(item).await?;
             let marked = there.iter().find(|it| it.id == tag).and_then(|it| it.at.face());

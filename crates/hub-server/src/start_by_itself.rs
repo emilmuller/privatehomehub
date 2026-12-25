@@ -11,7 +11,7 @@ use anyhow::Context;
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use hub_live::{Live, To};
 use hub_protocol::StartByItself as Setting;
-use hub_web::{ApiError, Owner};
+use hub_web::{Administrator, ApiError};
 
 use crate::{app::App, config::Config, programs};
 use entry::Entry;
@@ -24,7 +24,7 @@ pub fn router() -> Router<App> {
 }
 
 /// `null` for a hub that cannot do that, such as the one of the test home.
-async fn starts(State(app): State<App>, _: Owner) -> Result<Json<Option<Setting>>, ApiError> {
+async fn starts(State(app): State<App>, _: Administrator) -> Result<Json<Option<Setting>>, ApiError> {
     let on = app.start_by_itself.as_ref().map(|hub| hub.is_on()).transpose()?;
     Ok(Json(on.map(|on| Setting { on })))
 }
@@ -32,7 +32,7 @@ async fn starts(State(app): State<App>, _: Owner) -> Result<Json<Option<Setting>
 async fn set(
     State(app): State<App>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Json(Setting { on }): Json<Setting>,
 ) -> Result<StatusCode, ApiError> {
     app.start_by_itself.as_ref().ok_or_else(ApiError::not_found)?.set(on)?;

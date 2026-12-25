@@ -156,7 +156,7 @@ async fn archive_story(place: &PlaceConfig, dir: &Path) {
     catalogue.get("2027-01-01", &names).await.unwrap();
     assert_eq!(std::fs::read(&names).unwrap(), b"names and albums");
     let wrong = Catalogue::open(place, private.clone()).await.unwrap().get("2027-01-01", &names).await;
-    assert!(matches!(wrong, Err(Error::Unsealable)));
+    assert!(matches!(wrong, Err(Error::WrongKey)));
 
     let new = store(dir, "new home").await;
     let one = archive.plan_restore([candidates[4].id, candidates[9].id]);

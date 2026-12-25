@@ -10,10 +10,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, Session,
-    protocol::{
-        Role,
-        customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
-    },
+    protocol::customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
 };
 use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
@@ -41,9 +38,9 @@ struct Customizing {
     wish: Entity<InputState>,
     /// Whether it is about everyone or only about whoever is signed in.
     for_everyone: bool,
-    /// How the pages are for everyone. Only an owner needs to know.
+    /// How the pages are for everyone. Only administrators need to know.
     of_everyone: Loaded<Arrangement>,
-    /// What an owner has just changed for everyone, until the hub says the same.
+    /// What an administrator has just changed for everyone, until the hub says the same.
     just_now: Arrangement,
     changes: Loaded<Vec<Customization>>,
     shows_all: bool,
@@ -476,8 +473,8 @@ impl Customizing {
         lines.extend(pinned.iter().enumerate().map(|(at, place)| self.line(place, at, Some(&pinned), cx)));
         lines.push(Self::caption("Other pages", cx));
         lines.extend(others.iter().enumerate().map(|(at, place)| self.line(place, at, None, cx)));
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let whose = is_owner.then(|| {
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        let whose = is_in_charge.then(|| {
             let choose = cx.listener(|this, index: &usize, _, cx| {
                 this.for_everyone = *index == 1;
                 this.just_now = Arrangement::default();
@@ -542,9 +539,9 @@ impl Customizing {
             )),
         };
         let front = front.size(px(20.)).text_color(style.colors.text_secondary);
-        // The pages of everyone are up to the owner.
+        // The pages of everyone are up to administrators.
         let is_allowed =
-            !change.for_everyone || change.screen.is_some() || cx.global::<Account>().me.role == Role::Owner;
+            !change.for_everyone || change.screen.is_some() || cx.global::<Account>().me.role.is_in_charge();
         // What has an error would only be undone again.
         let is_allowed = is_allowed && !(change.broken && is_undone);
         let actions = is_allowed.then(|| button.into_any_element()).into_iter().collect();

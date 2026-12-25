@@ -135,7 +135,7 @@ pub static DEEDS: &[Deed] = &[
         "/customizations",
         Shared,
         "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
-        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only the owner can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
     ),
     deed(
         "app.changes",
@@ -453,8 +453,8 @@ pub static DEEDS: &[Deed] = &[
         "/weather?latitude&longitude",
         Looks,
         "{ latitude?: number, longitude?: number }",
-        "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if the owner \
-         has not turned the weather on.",
+        "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if \
+         the weather is turned off.",
     )
     .open()
     .shortened(weather),
@@ -474,7 +474,7 @@ pub static DEEDS: &[Deed] = &[
         "/home/location",
         Shared,
         "{ address: string, latitude: number, longitude: number, country?: \"NO\" }",
-        "Where the home is, for the weather, holidays and maps. Only the owner. Undo it with the old place.",
+        "Where the home is, for the weather, holidays and maps. Only for administrators. Undo it with the old place.",
     )
     .open(),
     deed(
@@ -501,7 +501,7 @@ pub static DEEDS: &[Deed] = &[
         "/plugins/{id}",
         Shared,
         "{ id, paused: boolean }",
-        "Stops a plugin for a while, or lets it go on. Only for the owner.",
+        "Stops a plugin for a while, or lets it go on. Only for administrators.",
     ),
     deed(
         "plugins.remove",
@@ -509,7 +509,7 @@ pub static DEEDS: &[Deed] = &[
         "/plugins/{id}",
         Final,
         "{ id }",
-        "Takes a plugin out, with its devices and everything it wrote. Only for the owner.",
+        "Takes a plugin out, with its devices and everything it wrote. Only for administrators.",
     ),
     // Safety
     deed(
@@ -518,9 +518,9 @@ pub static DEEDS: &[Deed] = &[
         "/backups",
         Looks,
         "",
-        "Where copies of the hub are, when the last one was made and whether something is wrong. Only for the owner.",
+        "Where copies of the hub are, when the last one was made and whether something is wrong. Only for administrators.",
     ),
-    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for the owner.")
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for administrators.")
         .harmless(),
     deed(
         "restore_points.list",
@@ -528,8 +528,8 @@ pub static DEEDS: &[Deed] = &[
         "/restore-points",
         Looks,
         "",
-        "Earlier states of everything the family shares that one can go back to. Going back is up to the owner, in the \
-         app.",
+        "Earlier states of everything the family shares that one can go back to. Going back is up to administrators, \
+         in the app.",
     ),
     deed(
         "restore_points.add",
@@ -537,7 +537,7 @@ pub static DEEDS: &[Deed] = &[
         "/restore-points",
         Mine,
         "{ label: string }",
-        "Keeps the state of this moment, before something risky. Only for the owner.",
+        "Keeps the state of this moment, before something risky. Only for administrators.",
     ),
     deed(
         "devices.list",
@@ -569,7 +569,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/invitations",
         Final,
         "{ find: string[] /* people of this home who can be found from there */ }",
-        "Makes an invitation for another home. The person sends the link to the friends. It works once, for a week. Only for the owner.",
+        "Makes an invitation for another home. The person sends the link to the friends. It works once, for a week. Only for administrators.",
     ),
     deed(
         "homes.connect",
@@ -577,7 +577,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes",
         Final,
         "{ link: string, find: string[] /* people of this home who can be found from there */ }",
-        "Accepts the invitation of another home. Only for the owner.",
+        "Accepts the invitation of another home. Only for administrators.",
     ),
     deed(
         "homes.let_find",
@@ -617,7 +617,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/{home}",
         Final,
         "{ home: string }",
-        "Ends the connection with another home. Everything shared with it is unshared. Only for the owner.",
+        "Ends the connection with another home. Everything shared with it is unshared. Only for administrators.",
     ),
 ];
 

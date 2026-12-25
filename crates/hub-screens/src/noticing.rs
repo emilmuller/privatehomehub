@@ -3,7 +3,7 @@
 
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
-    notices::{Does, Notice, Press, Pressed, Thing, ThingKind},
+    notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
     screens::{Act, Doing, Noticed},
 };
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,8 @@ fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
         icon: icon.map_or("📋", |emoji| emoji.as_str()).into(),
         title: noticed.title,
         text: noticed.text.unwrap_or_default(),
-        weight: noticed.weight,
+        // Nobody can turn off danger, so what the AI wrote does not decide what that is.
+        weight: noticed.weight.min(Weight::Urgent),
         at,
         people: vec![],
         private: false,

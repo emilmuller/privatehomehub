@@ -33,4 +33,4 @@ pub const PLUGINS: Section = Section::new("plugins", "Plugins", Icon::Named("puz
     cx.new(|cx| plugins::PluginsPage::new(window, cx)).into()
 })
 .setting()
-.for_owners();
+.for_administrators();

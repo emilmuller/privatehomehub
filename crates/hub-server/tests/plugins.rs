@@ -155,7 +155,7 @@ async fn a_plugin_brings_devices_that_everybody_can_use() {
     let (emil, anna) = family(&hub).await;
     let (there, address) = service().await;
 
-    // Only the owner decides what the hub is connected with.
+    // Only administrators decide what the hub is connected with.
     assert_eq!(refusal(anna.build_plugin(&built(LAMPS)).await.unwrap_err()), ProblemCode::NotAllowed);
     assert_eq!(refusal(anna.plugins().await.unwrap_err()), ProblemCode::NotAllowed);
 

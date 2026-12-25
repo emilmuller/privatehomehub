@@ -8,7 +8,7 @@ use std::{
 };
 
 use hub_crypto::{account::AccountKey, locker::Locker, secret::random_bytes};
-use hub_protocol::{Bytes, HubKey, chats::*};
+use hub_protocol::{Bytes, Era, HubKey, chats::*};
 use jiff::{SignedDuration, Timestamp};
 use openmls_traits::OpenMlsProvider;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,18 @@ pub struct ChatRow {
     pub state: ChatState,
     /// The number of the newest letter this device has dealt with.
     pub cursor: i64,
+    /// The number of the letter after which the group is as this device knows it.
+    #[serde(default)]
+    pub epoch: u64,
+    /// The era of the hub that keeps the chat, when this device last heard of it.
+    #[serde(default)]
+    era: Option<Uuid>,
+    /// Whether that hub went back to a backup after this device came into the chat.
+    #[serde(default)]
+    went_back: bool,
+    /// What the chat was like when this device lost track of it. If nobody has changed it since, it becomes that again.
+    #[serde(default)]
+    lost: Option<ChatState>,
     /// What the hub last said about it.
     pub hub: Option<Chat>,
     pub gone: bool,
@@ -67,6 +79,9 @@ pub struct Job {
     /// Sent exactly like this until the hub answers, because it may have arrived.
     pub sealed: Option<NewLetter>,
     pub failed: bool,
+    /// The hub has lost it, and it is already among what was said, in this spot.
+    #[serde(default)]
+    again: Option<Spot>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,7 +106,7 @@ pub enum Wish {
     Ai(bool),
     /// Lets people without an account join calls with this link and no other, or nobody any more.
     Link(Option<MeetingLink>),
-    /// Makes a new key for calls and signals, if this is still the newest epoch.
+    /// Makes a new key for calls and signals, if the group has not changed more often than this.
     NewKey(u64),
 }
 
@@ -119,6 +134,8 @@ pub struct Core {
     known: HashMap<Uuid, i64>,
     jobs: BTreeMap<u64, Job>,
     pub archive_after: i64,
+    /// The era of the hub of this home, when this device last asked for the archive.
+    era: Option<Uuid>,
     views: HashMap<Uuid, Arc<ChatView>>,
     shares: HashMap<Uuid, Shares>,
     positions: Positions,
@@ -136,7 +153,7 @@ impl Core {
             Some((private, public)) => (private.0.clone(), public.0.clone()),
             None => new_device_keys()?,
         };
-        let device = Device::new(me, device, account_key, (private.clone(), public.clone()))?;
+        let mut device = Device::new(me, device, account_key, (private.clone(), public.clone()))?;
         store.load_keys(&device.provider.storage().values)?;
         if keys.is_none() {
             store.save(&device.provider.storage().values, |changes| {
@@ -144,6 +161,9 @@ impl Core {
             })?;
         }
         let rows: HashMap<Uuid, ChatRow> = store.chats()?.into_iter().map(|row: ChatRow| (row.id, row)).collect();
+        for row in rows.values() {
+            device.set_epoch(row.id, row.epoch);
+        }
         let mut core = Self {
             device,
             archive_key: Locker::new(&account_key.derive("chat archive")),
@@ -154,6 +174,7 @@ impl Core {
             known: HashMap::new(),
             jobs: store.jobs()?.into_iter().collect(),
             archive_after: store.single("archive_after")?.unwrap_or_default(),
+            era: store.single("era")?,
             views: HashMap::new(),
             shares: HashMap::new(),
             positions: Positions::default(),
@@ -223,7 +244,7 @@ impl Core {
             let names = Names { contacts: &self.contacts, row, me: self.device.identity.address };
             let nothing = BTreeMap::new();
             let items = self.items.get(&chat).unwrap_or(&nothing);
-            let jobs = self.jobs.values().filter(|job| job.chat == chat);
+            let jobs = self.jobs.values().filter(|job| job.chat == chat && job.again.is_none());
             let view = view::chat(&names, items, jobs, self.shares.get(&chat).unwrap_or(&Shares::new()));
             if self.views.get(&chat).is_none_or(|before| **before != view) {
                 self.views.insert(chat, view.into());
@@ -459,6 +480,7 @@ impl Core {
 
     pub fn set_chats(&mut self, chats: Vec<Chat>) -> Result<(), Error> {
         let mut changed = Vec::new();
+        let mut lost = Vec::new();
         let there: HashSet<Uuid> = chats.iter().map(|chat| chat.id).collect();
         for chat in chats {
             let row = self.rows.entry(chat.id).or_insert_with(|| ChatRow {
@@ -470,8 +492,13 @@ impl Core {
                     emoji: String::new(),
                     members: Vec::new(),
                     link: None,
+                    changed: Timestamp::UNIX_EPOCH,
                 },
                 cursor: 0,
+                epoch: 0,
+                era: None,
+                went_back: false,
+                lost: None,
                 hub: None,
                 gone: false,
                 leaving: Vec::new(),
@@ -482,6 +509,13 @@ impl Core {
                 since: Timestamp::now(),
                 read: 0,
             });
+            if let Some(era) = &chat.era
+                && let Some(known) = row.era.replace(era.id)
+                && let Some(since) = era.lost_since(known)
+            {
+                row.went_back = true;
+                lost.push((chat.id, since));
+            }
             if row.hub.as_ref() != Some(&chat) || row.gone {
                 row.gone = false;
                 row.hub = Some(chat);
@@ -496,7 +530,44 @@ impl Core {
             changed.push(row.id);
             self.device.forget(row.id)?;
         }
-        if changed.is_empty() { Ok(()) } else { self.save(&changed, |_| Ok(())) }
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let jobs: Vec<(u64, Job)> = lost
+            .into_iter()
+            .flat_map(|(chat, since)| self.said_since(chat, since))
+            .zip(self.next_job_number()..)
+            .map(|(job, number)| (number, job))
+            .collect();
+        self.save(&changed, |changes| jobs.iter().try_for_each(|(number, job)| changes.set_job(*number, job)))?;
+        self.jobs.extend(jobs);
+        Ok(())
+    }
+
+    /// What this person said in a chat and the hub has lost. It has to go out once more, because some may not have it.
+    /// For everybody else it is still the same.
+    fn said_since(&self, chat: Uuid, since: Timestamp) -> Vec<Job> {
+        let me = self.me();
+        let items = self.items.get(&chat).into_iter().flat_map(BTreeMap::values);
+        let mine = items.filter(|item| item.from == me && item.at >= since);
+        let mine = mine.filter(|item| !self.jobs.values().any(|job| job.id == item.letter));
+        mine.filter_map(|item| match &item.what {
+            What::Said(content) => Some(Job {
+                id: item.letter,
+                chat,
+                at: item.at,
+                task: Task::Say(content.clone()),
+                sealed: None,
+                failed: false,
+                again: Some(Spot { number: item.number, at: item.at }),
+            }),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn next_job_number(&self) -> u64 {
+        self.jobs.last_key_value().map_or(1, |(number, _)| number + 1)
     }
 
     // Coming in
@@ -524,6 +595,7 @@ impl Core {
             data: data.into(),
             change: Some(change),
             copy: None,
+            again: None,
         });
         self.save(&[chat], |_| Ok(()))
     }
@@ -535,7 +607,44 @@ impl Core {
         if let Some(hub) = &mut row.hub {
             hub.last = hub.last.max(posted.number);
         }
+        self.begin_epoch(chat, posted.number)?;
         self.save(&[chat], |_| Ok(()))
+    }
+
+    /// The group is as it is now since this letter.
+    fn begin_epoch(&mut self, chat: Uuid, number: i64) -> Result<(), Error> {
+        let epoch = number as u64;
+        self.row_mut(chat)?.epoch = epoch;
+        self.device.set_epoch(chat, epoch);
+        Ok(())
+    }
+
+    /// Whether the hub of this home still has to hear from the one that keeps the chat what this device knows already.
+    /// That is so after the hub of this home went back to a backup, and it asks right away.
+    pub fn is_behind(&self, chat: Uuid) -> bool {
+        let is_behind = |row: &ChatRow| {
+            let is_copy = row.hub.as_ref().is_some_and(|hub| hub.keeper != self.me().home && hub.last < row.cursor);
+            is_copy && !row.went_back
+        };
+        self.rows.get(&chat).is_some_and(is_behind)
+    }
+
+    /// Whether the group is the one that the hub knows. Only sure to be so once every letter up to `last` is read. If it
+    /// is not, the hub has lost changes that this device knows of, and others have gone on without them.
+    pub fn is_in_step(&self, chat: Uuid) -> bool {
+        self.rows
+            .get(&chat)
+            .is_none_or(|row| row.hub.as_ref().is_none_or(|hub| row.cursor != hub.last || row.epoch == hub.epoch))
+    }
+
+    /// The hub and this device do not agree on what happened in a chat, so this device comes in anew. What it knows
+    /// about the chat counts if it is newer than what the hub knows.
+    pub fn lose_track(&mut self, chat: Uuid) -> Result<(), Error> {
+        let row = self.row_mut(chat)?;
+        if row.lost.as_ref().is_none_or(|lost| lost.changed < row.state.changed) {
+            row.lost = Some(row.state.clone());
+        }
+        self.forget(chat)
     }
 
     /// Starts over with a chat. What was said stays.
@@ -548,6 +657,7 @@ impl Core {
         row.joining = None;
         row.changing = None;
         row.start = None;
+        row.went_back = false;
         self.save(&[chat], |_| Ok(()))
     }
 
@@ -589,17 +699,21 @@ impl Core {
     }
 
     fn take_one(&mut self, chat: Uuid, letter: Letter, settled: &mut Vec<u64>) -> Result<Option<Item>, Error> {
+        // Away for so long that the letters in between are gone, or the hub went back to a backup and has lost some that
+        // this device knows. What was said in them is in the archive.
         let cursor = self.row_mut(chat)?.cursor;
-        if letter.number != cursor + 1 {
+        if letter.number <= cursor || letter.previous.is_some_and(|previous| previous != cursor) {
             return Err(Error::Forged("a letter out of order"));
         }
-        let item = |from, what| Item { chat, letter: letter.id, number: letter.number, at: letter.at, from, what };
+        let (id, Spot { number, at }, again) = (letter.id, letter.spot(), letter.again.is_some());
+        let item = |from, what| Item { chat, letter: id, number, at, from, what, again };
         let me = self.me();
 
         if letter.device == self.device.certificate.device {
             if self.row_mut(chat)?.changing.take_if(|change| change.id == letter.id).is_some() {
                 let before = self.device.state(chat)?;
                 self.device.confirm(chat)?;
+                self.begin_epoch(chat, letter.number)?;
                 return Ok(self.changed(chat, me, &before)?.map(|events| item(me, events)));
             }
             let job = self.jobs.iter().find(|(_, job)| job.id == letter.id).map(|(number, _)| *number);
@@ -608,8 +722,8 @@ impl Core {
                 self.jobs.remove(&number)
             });
             return Ok(job.and_then(|job| match job.task {
-                Task::Say(content) => Some(item(me, What::Said(content))),
-                Task::Change(_) => None,
+                Task::Say(content) if job.again.is_none() => Some(item(me, What::Said(content))),
+                _ => None,
             }));
         }
 
@@ -619,7 +733,10 @@ impl Core {
             }
             let leaving = self.row_mut(chat)?.leaving.clone();
             return match self.device.open(chat, letter.data.as_ref(), &leaving)? {
-                Opened::Changed { by, before } => Ok(self.changed(chat, by, &before)?.map(|events| item(by, events))),
+                Opened::Changed { by, before } => {
+                    self.begin_epoch(chat, letter.number)?;
+                    Ok(self.changed(chat, by, &before)?.map(|events| item(by, events)))
+                }
                 Opened::Removed => Ok(None),
                 Opened::Message { .. } => Err(Error::Forged("a message in the clothes of a change")),
             };
@@ -693,12 +810,22 @@ impl Core {
 
     /// Prepares a change of the group. It waits in [`ChatRow::changing`].
     fn change(&mut self, chat: Uuid, state: &ChatState) -> Result<(), Error> {
-        let hub = self.row_mut(chat)?.hub.clone();
+        let (hub, before) = (self.row_mut(chat)?.hub.clone(), self.row_mut(chat)?.state.clone());
+        let mut state = state.clone();
+        if state != before && state.changed <= before.changed {
+            state.changed = Timestamp::now().max(before.changed + SignedDuration::from_micros(1));
+        }
         let is_in_use = |address, device| hub.as_ref().is_none_or(|hub| !is_signed_out(hub, address, device));
         let epoch = self.device.epoch(chat)?;
-        let Changed { data, change } = self.device.prepare(chat, state, is_in_use)?;
-        self.row_mut(chat)?.changing =
-            Some(NewLetter { id: Uuid::now_v7(), epoch, data: data.into(), change: Some(change), copy: None });
+        let Changed { data, change } = self.device.prepare(chat, &state, is_in_use)?;
+        self.row_mut(chat)?.changing = Some(NewLetter {
+            id: Uuid::now_v7(),
+            epoch,
+            data: data.into(),
+            change: Some(change),
+            copy: None,
+            again: None,
+        });
         self.save(&[chat], |_| Ok(()))
     }
 
@@ -708,6 +835,12 @@ impl Core {
             self.save(&[chat], |_| Ok(()))?;
         }
         Ok(())
+    }
+
+    /// The hub will never take the change that is waiting.
+    pub fn give_up_change(&mut self, chat: Uuid) -> Result<(), Error> {
+        self.row_mut(chat)?.lost = None;
+        self.discard_change(chat)
     }
 
     /// Prepares whatever keeps the chat in order: devices that were signed out leave, people with new keys get them,
@@ -721,6 +854,15 @@ impl Core {
             // The AI keeps out of what happens to a chat. It only renews its own keys.
             return Ok(false);
         }
+        if let Some(lost) = row.lost.clone() {
+            if lost.changed > state.changed && state.may_become(&lost, me, &row.leaving).is_ok() {
+                self.change(chat, &lost)?;
+                return Ok(true);
+            }
+            self.row_mut(chat)?.lost = None;
+            self.save(&[chat], |_| Ok(()))?;
+        }
+        let row = self.rows.get(&chat).ok_or(Error::NotInChat)?;
         state.members.retain(|member| member.address == me || !row.leaving.contains(&member.address));
         let heir = state.heir();
         for member in state.members.iter_mut().filter(|member| Some(member.address) == heir) {
@@ -780,7 +922,7 @@ impl Core {
             Wish::Ai(true) => {}
             Wish::Ai(false) => after.members.retain(|member| member.role != MemberRole::Ai),
             Wish::Link(link) => after.link.clone_from(link),
-            Wish::NewKey(epoch) if self.device.epoch(chat)? == *epoch => {
+            Wish::NewKey(changes) if self.device.changes(chat)? == *changes => {
                 self.change(chat, &before)?;
                 return Ok(true);
             }
@@ -836,14 +978,19 @@ impl Core {
         {
             members.push(self.new_member(ai.address, MemberRole::Ai)?);
         }
-        let state = ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members, link: None };
+        let now = Timestamp::now();
+        let state =
+            ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members, link: None, changed: now };
         self.device.forget(id)?;
         let change = self.device.create(id, &state)?;
-        let now = Timestamp::now();
         let row = ChatRow {
             id,
             state,
             cursor: 0,
+            epoch: 0,
+            era: None,
+            went_back: false,
+            lost: None,
             hub: None,
             gone: false,
             leaving: Vec::new(),
@@ -868,8 +1015,8 @@ impl Core {
         if self.rows.get(&chat).is_none_or(|row| row.gone) {
             return Err(Error::NotInChat);
         }
-        let number = self.jobs.last_key_value().map_or(1, |(number, _)| number + 1);
-        let job = Job { id, chat, at: Timestamp::now(), task, sealed: None, failed: false };
+        let number = self.next_job_number();
+        let job = Job { id, chat, at: Timestamp::now(), task, sealed: None, failed: false, again: None };
         self.save(&[chat], |changes| changes.set_job(number, &job))?;
         self.jobs.insert(number, job);
         Ok(id)
@@ -903,10 +1050,12 @@ impl Core {
 
     // Sending
 
+    /// The oldest first, and that is what has to go out again.
     pub fn next_job(&self, skip: &HashSet<Uuid>) -> Option<(u64, Job)> {
         self.jobs
             .iter()
-            .find(|(_, job)| !job.failed && !skip.contains(&job.chat))
+            .filter(|(_, job)| !job.failed && !skip.contains(&job.chat))
+            .min_by_key(|(number, job)| (job.again.is_none(), **number))
             .map(|(number, job)| (*number, job.clone()))
     }
 
@@ -946,7 +1095,7 @@ impl Core {
         };
         let epoch = self.device.epoch(job.chat)?;
         let data = self.device.seal(job.chat, &content)?.into();
-        let sealed = NewLetter { id: job.id, epoch, data, change: None, copy };
+        let sealed = NewLetter { id: job.id, epoch, data, change: None, copy, again: job.again };
         let job = Job { sealed: Some(sealed.clone()), ..job };
         self.save(&[], |changes| changes.set_job(number, &job))?;
         self.jobs.insert(number, job);
@@ -963,6 +1112,10 @@ impl Core {
     pub fn sent(&mut self, number: u64, posted: Posted) -> Result<(), Error> {
         let Some(job) = self.jobs.remove(&number) else { return Ok(()) };
         let me = self.me();
+        if job.again.is_some() {
+            // It stays where it was in the chat.
+            return self.save(&[job.chat], |changes| changes.remove_job(number));
+        }
         let Task::Say(content) = job.task else { return Ok(()) };
         let item = Item {
             chat: job.chat,
@@ -971,6 +1124,7 @@ impl Core {
             at: posted.at,
             from: me,
             what: What::Said(content),
+            again: false,
         };
         self.save(&[job.chat], |changes| {
             changes.add_item(&item, false)?;
@@ -987,6 +1141,10 @@ impl Core {
 
     pub fn fail_job(&mut self, number: u64) -> Result<(), Error> {
         let Some(job) = self.jobs.get_mut(&number) else { return Ok(()) };
+        if job.again.is_some() {
+            // Nobody would know what to do about it.
+            return self.finish_job(number);
+        }
         job.failed = true;
         job.sealed = None;
         let job = job.clone();
@@ -1015,8 +1173,13 @@ impl Core {
         self.save(&[], |changes| items.iter().try_for_each(|item| changes.archived(item)))
     }
 
-    /// Takes over what other devices of this person knew, and copies of messages that came while there was none.
-    pub fn read_archive(&mut self, page: ArchivePage) -> Result<(), Error> {
+    /// Takes over what other devices of this person knew, and copies of messages that came while there was none. Answers
+    /// whether there are chats again that have to be brought to the hub.
+    pub fn read_archive(&mut self, page: ArchivePage) -> Result<bool, Error> {
+        let is_revived = match &page.era {
+            Some(era) if self.era != Some(era.id) => self.begin_era(era)?,
+            _ => false,
+        };
         let mut new = Vec::new();
         for archived in page.items.iter().filter(|archived| !self.has(archived.chat, archived.letter)) {
             match self.open_archived(archived) {
@@ -1033,7 +1196,47 @@ impl Core {
         for (item, _) in new {
             self.remember(item);
         }
-        Ok(())
+        Ok(is_revived)
+    }
+
+    /// The hub of this home was restored from a backup, unless this device has never asked it before. What the hub has
+    /// lost since then comes back from here: the archive, and chats that began after the backup was made.
+    fn begin_era(&mut self, era: &Era) -> Result<bool, Error> {
+        let known = self.era.replace(era.id);
+        let Some(since) = known.and_then(|known| era.lost_since(known)) else {
+            self.save(&[], |changes| changes.set_single("era", &era.id))?;
+            return Ok(false);
+        };
+        // The clocks of computers can be hours off. Should the hub know the chat after all, it says so.
+        let since = since.checked_sub(SignedDuration::from_hours(24)).unwrap_or(Timestamp::MIN);
+        let me = self.me();
+        let is_lost = |row: &&ChatRow| row.gone && row.since >= since && row.state.member(me).is_some();
+        let lost: Vec<(Uuid, ChatState, HubKey, Bytes)> = self
+            .rows
+            .values()
+            .filter(is_lost)
+            .filter_map(|row| {
+                let hub = row.hub.as_ref().filter(|hub| hub.keeper == me.home)?;
+                Some((row.id, row.state.clone(), hub.keeper, hub.seed.clone()?))
+            })
+            .collect();
+        for (id, state, keeper, seed) in &lost {
+            self.device.forget(*id)?;
+            let change = self.device.create(*id, state)?;
+            let row = self.row_mut(*id)?;
+            row.start = Some(NewChat { id: *id, keeper: *keeper, seed: seed.clone(), change });
+            (row.gone, row.cursor, row.epoch) = (false, 0, 0);
+            row.leaving.clear();
+        }
+        let chats: Vec<Uuid> = lost.iter().map(|(id, ..)| *id).collect();
+        // The hub takes only what it does not have, so everything can go there once more.
+        let items = self.items.values().flat_map(BTreeMap::values).filter(|item| item.what != What::Unreadable);
+        let items: Vec<Item> = items.cloned().collect();
+        self.save(&chats, |changes| {
+            items.iter().try_for_each(|item| changes.not_archived(item))?;
+            changes.set_single("era", &era.id)
+        })?;
+        Ok(!chats.is_empty())
     }
 
     fn open_archived(&self, archived: &Archived) -> Result<Item, Error> {
@@ -1061,7 +1264,8 @@ impl Core {
             return Err(Error::Forged("a copy with a wrong signature"));
         }
         let content = serde_json::from_slice(copy.content.as_ref()).unwrap_or(Content::Unknown(Value::Null));
-        Ok(Item { chat: *chat, letter: *letter, number: *number, at: *at, from, what: What::Said(content) })
+        let what = What::Said(content);
+        Ok(Item { chat: *chat, letter: *letter, number: *number, at: *at, from, what, again: false })
     }
 }
 
