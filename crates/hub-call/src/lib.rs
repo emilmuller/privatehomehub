@@ -19,7 +19,7 @@ pub mod budget;
 pub mod guests;
 pub mod keys;
 pub mod moment;
-mod opus;
+pub mod opus;
 pub mod ring;
 pub mod talk;
 pub mod voice;

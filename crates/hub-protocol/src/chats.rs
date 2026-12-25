@@ -1,6 +1,7 @@
 //! Chats between people. The hub passes letters on and keeps them in order, but cannot open them.
 //!
-//! What the hub does see is who is in a chat, when somebody writes, and how far everybody has read.
+//! What the hub does see is who is in a chat, when somebody writes, how far everybody has read, and which chats they
+//! pinned or muted.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,9 @@ pub struct Chat {
     pub away: Vec<HubKey>,
     /// Everybody in the chat, with what they have read.
     pub members: Vec<ChatMember>,
+    /// What whoever asks wants with it.
+    #[serde(default)]
+    pub options: ChatOptions,
 }
 
 impl Chat {
@@ -233,6 +237,34 @@ pub struct ArchivePage {
     /// Where to go on reading.
     pub next: i64,
     pub more: bool,
+}
+
+/// How somebody wants to have a chat, on all of their devices. Nobody else hears of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ChatOptions {
+    /// It stays above the others.
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mute: Option<Mute>,
+}
+
+impl ChatOptions {
+    /// Nothing is said about new messages then.
+    pub fn is_muted(&self, now: Timestamp) -> bool {
+        match self.mute {
+            None => false,
+            Some(Mute::Always) => true,
+            Some(Mute::Until(end)) => now < end,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mute {
+    Always,
+    Until(Timestamp),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

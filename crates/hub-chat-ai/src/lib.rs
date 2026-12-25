@@ -551,7 +551,10 @@ fn said(message: &Message, home: HubKey) -> Option<Said> {
                 let start: String = quote.text.chars().take(80).collect();
                 format!("(replies to {}: “{}”)", quote.name, start.replace('\n', " "))
             });
-            let files = files.iter().map(|file| format!("(sent a file: {})", file.name));
+            let files = files.iter().map(|file| match file.is_voice() {
+                true => "(sent a voice message that you cannot hear)".to_owned(),
+                false => format!("(sent a file: {})", file.name),
+            });
             // It was answered long ago. Only the hub does not know that any more.
             (text.clone(), answers.chain(files).collect::<Vec<_>>().join("\n"), message.again)
         }

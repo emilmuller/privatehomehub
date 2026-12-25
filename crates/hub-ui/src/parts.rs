@@ -509,7 +509,15 @@ impl RenderOnce for Launcher {
 
 /// A small lamp with the number of new things in it.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    let c = &style.colors;
+    number(count, style.colors.waiting, style.colors.on_waiting)
+}
+
+/// The same for what nobody wants to be reminded of, such as a muted chat.
+pub fn quiet_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
+    number(count, style.colors.selected, style.colors.text_secondary)
+}
+
+fn number(count: usize, behind: Hsla, ink: Hsla) -> impl IntoElement + use<> {
     let count = if count > 99 { "99+".into() } else { count.to_string() };
     div()
         .flex()
@@ -520,11 +528,11 @@ pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
         .h(px(16.))
         .px(px(4.))
         .rounded_full()
-        .bg(c.waiting)
+        .bg(behind)
         .text_size(px(10.))
         .line_height(px(16.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c.on_waiting)
+        .text_color(ink)
         .child(count)
 }
 

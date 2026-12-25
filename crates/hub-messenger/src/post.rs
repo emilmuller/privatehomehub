@@ -36,6 +36,7 @@ pub trait Post: Send + Sync + 'static {
     fn send(&self, chat: Uuid, letter: &NewLetter) -> impl Future<Output = Result<Posted>> + Send;
     fn door(&self, chat: Uuid) -> impl Future<Output = Result<ChatDoor>> + Send;
     fn read(&self, chat: Uuid, number: i64) -> impl Future<Output = Result<()>> + Send;
+    fn set_options(&self, chat: Uuid, options: ChatOptions) -> impl Future<Output = Result<()>> + Send;
     fn writing(&self, chat: Uuid) -> impl Future<Output = Result<()>> + Send;
     /// The newest position of everybody who shares theirs in one of this person's chats.
     fn positions(&self) -> impl Future<Output = Result<Vec<SealedPosition>>> + Send;

@@ -22,7 +22,7 @@ use hub_client::{
         Address, Body, ChatKind, ChatView, Content, Error as ChatError, MemberRole, MemberView, Message, Position,
         Sharing, View, Wish,
     },
-    protocol::chats::Writing,
+    protocol::chats::{ChatOptions, Writing},
 };
 use hub_position::{Found, Problem};
 use jiff::Timestamp;
@@ -189,7 +189,7 @@ impl Chats {
         self.told.insert(chat.id, number);
         let is_news = self.online_since.is_some_and(|since| since.elapsed() > CATCH_UP);
         // Whoever looks at the app sees it there.
-        if number <= chat.read || sees(chat.id, cx) {
+        if number <= chat.read || chat.options.is_muted(Timestamp::now()) || sees(chat.id, cx) {
             return;
         }
         if is_news {
@@ -301,6 +301,11 @@ impl Chats {
 
     pub fn deal_with_failed(&self, message: Uuid, again: bool) {
         self.act(|client| client.deal_with_failed(message, again));
+    }
+
+    /// Pins a chat or mutes it, on all devices of this person.
+    pub fn set_options(&self, chat: Uuid, options: ChatOptions) {
+        self.act(|client| client.set_options(chat, options));
     }
 
     pub fn read(&self, chat: Uuid, number: i64) {
