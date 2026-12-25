@@ -17,7 +17,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Avatar, Button, Faces, Icon, Notice, Scrolls, StyledText, Tone, close_dialog, dialog_buttons,
-    open_dialog, progress_ring_on, smooth,
+    for_screen, open_dialog, progress_ring_on, smooth,
 };
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use uuid::Uuid;
@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::{
     cover::{follow, framed, photo},
     files::as_photo,
-    pictures::{Pictures, for_screen},
+    pictures::Pictures,
 };
 
 const WIDTH: Pixels = px(640.);

@@ -64,6 +64,7 @@ mod parts;
 mod passing;
 mod peek;
 mod people;
+mod picture;
 mod pull;
 mod region;
 mod scene;
@@ -141,6 +142,7 @@ pub use parts::{
 pub use passing::passing;
 pub use peek::{Close, Peek};
 pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;

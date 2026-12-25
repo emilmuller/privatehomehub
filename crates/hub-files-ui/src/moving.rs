@@ -9,7 +9,8 @@ use gpui_kit::{Context, RenderImage, Task};
 use hub_app::{Account, online};
 use hub_media::{Clip, MediaError};
 use hub_soundtrack::Soundtrack;
-use image::{Frame, RgbaImage};
+use hub_ui::blue_first;
+use image::RgbaImage;
 use uuid::Uuid;
 
 use crate::pictures::Pictures;
@@ -123,7 +124,7 @@ impl Pictures {
                         let (width, height, pixels) = clip.paint(&shot);
                         // It is in the order of the screen already.
                         let pixels = RgbaImage::from_raw(width, height, pixels)?;
-                        Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+                        Some(blue_first(pixels))
                     });
                     let Some(image) = image.await else { return };
                     let shown = this.update(cx, |this, cx| {
