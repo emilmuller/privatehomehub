@@ -269,7 +269,7 @@ impl Hub {
         Ok(Session::new(hub, signed_in, device_key, account_key, code))
     }
 
-    async fn known_as(&self, key: AwayKey) -> Result<Self, Error> {
+    pub(crate) async fn known_as(&self, key: AwayKey) -> Result<Self, Error> {
         Ok(Self { road: self.road.clone().known_as(key).await?, info: self.info.clone() })
     }
 

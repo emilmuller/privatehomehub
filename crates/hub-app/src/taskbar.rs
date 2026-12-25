@@ -10,8 +10,8 @@ use std::{
 
 use gpui_kit::{App, Global, SharedString, SvgRenderer, Task, Window};
 use hub_ui::{
-    Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file_changed, keep_icon_file, set_taskbar_group,
-    set_taskbar_marks, set_taskbar_tasks,
+    Coming, Going, Icon, Sign, TaskbarGroup, TaskbarMarks, TaskbarTask, icon_file_changed, keep_icon_file,
+    set_taskbar_group, set_taskbar_marks, set_taskbar_tasks,
 };
 
 use crate::{
@@ -56,21 +56,30 @@ pub(crate) fn join(key: &str, window: &Window, cx: &mut App) {
     }
     let Some(whole) = thing(key, cx) else { return };
     let Sign::Icon(icon) = whole.sign else { return };
-    let ready = || -> io::Result<()> {
-        let (path, painter) = (icon_path(icon)?, cx.svg_renderer());
-        match path.exists() {
-            true => cx.background_executor().spawn(async move { keep_icons(&[icon], &painter) }).detach(),
-            // Windows looks at it right away. That is so only once, because the file stays.
-            false => keep_icons(&[icon], &painter),
+    let (path, command) = match (icon_path(icon), std::env::current_exe()) {
+        (Ok(path), Ok(program)) => (path, format!("\"{}\" {OPEN} {key}", program.display())),
+        (Err(error), _) | (_, Err(error)) => {
+            return tracing::warn!(%error, "a window has no place of its own on the taskbar");
         }
-        let command = format!("\"{}\" {OPEN} {key}", std::env::current_exe()?.display());
-        let group = TaskbarGroup { id: &group(Some(key)), name: &whole.title, command: &command, icon: &path };
-        set_taskbar_group(&group, window);
-        Ok(())
     };
-    if let Err(error) = ready() {
-        tracing::warn!(%error, "a window has no place of its own on the taskbar");
+    let (is_there, painter) = (path.exists(), cx.svg_renderer());
+    let keeping = cx.background_executor().spawn(async move { keep_icons(&[icon], &painter) });
+    let (id, name) = (group(Some(key)), whole.title);
+    let give = move |window: &Window| {
+        set_taskbar_group(&TaskbarGroup { id: &id, name: &name, command: &command, icon: &path }, window);
+    };
+    if is_there {
+        give(window);
+        return keeping.detach();
     }
+    // Windows looks at the file right away. That is so only once, because it stays, and the window waits for it.
+    let coming = Coming::new(cx);
+    let giving = window.spawn(cx, async move |cx| {
+        keeping.await;
+        let _ = cx.update(|window, _| give(window));
+        drop(coming);
+    });
+    giving.detach();
 }
 
 /// Fills the menus on the taskbar: those of the things with these keys, and the one of the app itself, which has none.

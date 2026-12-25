@@ -16,8 +16,8 @@ use hub_client::{
     protocol::mail::{Mail, MailPage},
 };
 use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
-use hub_ui::{ActiveStyle, Button, Coming, Icon, READING_FONTS, ReadingFont, StyledText, progress_ring};
-use image::{Frame, RgbaImage};
+use hub_ui::{ActiveStyle, Button, Coming, Icon, READING_FONTS, ReadingFont, StyledText, blue_first, progress_ring};
+use image::RgbaImage;
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
 
@@ -128,9 +128,19 @@ fn rgb(color: Hsla) -> [u8; 3] {
     [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8)
 }
 
-fn image_of(piece: Piece) -> Option<Arc<RenderImage>> {
-    let pixels = RgbaImage::from_raw(piece.width, piece.height, piece.pixels)?;
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+/// What the thread of the page tells this one.
+enum Heard {
+    /// A piece of the page, and its number.
+    Piece(u32, Arc<RenderImage>),
+    Said(Said),
+}
+
+impl Heard {
+    /// Makes the pictures of the pieces while the window can do something else.
+    fn from(said: Said) -> Option<Self> {
+        let Said::Piece(Piece { number, width, height, pixels, .. }) = said else { return Some(Self::Said(said)) };
+        Some(Self::Piece(number, blue_first(RgbaImage::from_raw(width, height, pixels)?)))
+    }
 }
 
 impl Designed {
@@ -213,7 +223,8 @@ impl Designed {
 
     fn open(&mut self, about: MailPage, cx: &mut Context<Self>) {
         let (say, mut said) = unbounded_channel();
-        self.page = Some(Page::open(about.html.clone(), move |what| drop(say.send(what))));
+        self.page =
+            Some(Page::open(about.html.clone(), move |what| drop(Heard::from(what).map(|what| say.send(what)))));
         cx.spawn(async move |this, cx| {
             while let Some(what) = said.recv().await {
                 if this.update(cx, |this, cx| this.hear(what, cx)).is_err() {
@@ -317,24 +328,29 @@ impl Designed {
         cx.notify();
     }
 
-    fn hear(&mut self, said: Said, cx: &mut Context<Self>) {
+    fn hear(&mut self, heard: Heard, cx: &mut Context<Self>) {
+        let said = match heard {
+            Heard::Piece(number, image) => {
+                if self.pieces.is_empty() {
+                    self.coming = None;
+                    cx.emit(Did::Shown);
+                }
+                if let Some(old) = self.pieces.insert(number, image) {
+                    cx.drop_image(old, None);
+                }
+                return cx.notify();
+            }
+            Heard::Said(said) => said,
+        };
         match said {
+            // Made into a picture already.
+            Said::Piece(_) => {}
             Said::Height(height) => {
                 self.height = Some(height);
                 let count = self.look.as_ref().map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
                 // What somebody sees stays until the new pieces are there.
                 for image in self.pieces.split_off(&count).into_values() {
                     cx.drop_image(image, None);
-                }
-            }
-            Said::Piece(piece) => {
-                let number = piece.number;
-                if self.pieces.is_empty() {
-                    self.coming = None;
-                    cx.emit(Did::Shown);
-                }
-                if let Some(old) = image_of(piece).and_then(|image| self.pieces.insert(number, image)) {
-                    cx.drop_image(old, None);
                 }
             }
             Said::Gone(number) => {

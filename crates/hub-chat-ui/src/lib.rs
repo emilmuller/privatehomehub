@@ -12,9 +12,11 @@
 //!   as a whole took.
 //! - `watch` is the assistant's browser on the hub while it is used.
 //! - `glance` is what Home says about it.
-//! - `folder` is the work in a folder on this computer, and `background` the commands that go on meanwhile.
-//! - `hands` is how the AI works in folders on this computer, `changes` shows what it did there, and `terminal` the
-//!   commands.
+//! - `folder` is the work in a folder, and `background` the commands that go on meanwhile. `changes` shows what is different
+//!   there afterwards, and `terminal` the commands.
+//! - `hands` is how the AI works on this computer, and how everything here asks for something on it or on another one that
+//!   the person has. `workplace` knows what is in such a folder, `browse` picks one, and `computers` is where people add
+//!   and remove their computers.
 //! - `setup` is where the owner chooses the models of the home, and who steps in when one does not answer.
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
@@ -23,10 +25,12 @@ mod assistant;
 mod attached;
 mod autonomy;
 mod background;
+mod browse;
 pub mod bubble;
 mod changes;
 mod code;
 mod composer;
+mod computers;
 pub mod days;
 mod details;
 mod exactly;
@@ -65,6 +69,7 @@ mod transcript;
 mod uses;
 mod watch;
 mod websites;
+mod workplace;
 
 use std::{path::PathBuf, rc::Rc};
 
@@ -73,6 +78,7 @@ use hub_app::{Create, Section, Taker, kept};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
+pub use computers::COMPUTERS;
 pub use glance::AtHand;
 pub use hub_elements_ui::{links, look, written};
 pub use mind::MIND;

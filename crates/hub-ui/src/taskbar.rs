@@ -4,12 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::{App, Rgba};
+use gpui_kit::{App, Hsla, Rgba, SvgRenderer};
 use image::RgbaImage;
 
 use crate::{
     ActiveStyle,
-    window_icon::{drawing, paint},
+    window_icon::{drawing, hex, paint},
 };
 
 /// Windows that stand together on the taskbar. Pinned there, they start again from there.
@@ -52,20 +52,20 @@ pub enum Going {
     Share(f32),
 }
 
-/// The small round picture with a number in it that lies on an icon.
+/// Paints the small round picture with a number in it that lies on an icon. The first one takes long, because it needs the
+/// fonts of the computer, so nobody should wait for it.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code, reason = "only Windows has such icons"))]
-fn number(count: usize, pixels: u32, cx: &App) -> Option<RgbaImage> {
-    let style = cx.style();
+fn number(count: usize, pixels: u32, [ground, ink]: [Hsla; 2], painter: &SvgRenderer) -> Option<RgbaImage> {
     let middle = pixels as f32 / 2.;
     let (words, size) = if count > 9 { ("9+".into(), 0.6) } else { (count.to_string(), 0.74) };
     let size = pixels as f32 * size;
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}"><circle cx="{middle}" cy="{middle}" r="{middle}" fill="{}"/><text x="{middle}" y="{}" text-anchor="middle" font-family="Segoe UI, Onest, sans-serif" font-weight="700" font-size="{size}" fill="{}">{words}</text></svg>"#,
-        crate::window_icon::hex(style.colors.waiting),
+        hex(ground),
         middle + size * 0.355,
-        crate::window_icon::hex(style.colors.on_waiting),
+        hex(ink),
     );
-    paint(&svg, pixels, &cx.svg_renderer())
+    paint(&svg, pixels, painter)
 }
 
 /// The icon of the app for the corner by the clock, as wide and high as it is shown there, with four bytes for each pixel.
@@ -169,7 +169,7 @@ mod on_windows {
     };
 
     use super::{Going, TaskbarGroup, TaskbarMarks, TaskbarTask, number};
-    use crate::window_icon::native_icon;
+    use crate::{ActiveStyle, window_icon::native_icon};
 
     /// Says which of the things that listen to the messages of a window this one is.
     const WATCH: usize = 0x4855_4254;
@@ -298,18 +298,10 @@ mod on_windows {
             return;
         }
         let is_known = before.is_some();
-        let same_number = is_known && before.unwrap_or_default().count == marks.count;
-        let number = (marks.count > 0 && !same_number)
-            .then(|| {
-                let pixels = (NUMBER * window.scale_factor()).round() as u32;
-                native_icon(&number(marks.count, pixels, cx)?).map(Owned)
-            })
-            .flatten();
         let old = MARKED.with_borrow_mut(|all| {
-            let old = all.remove(&key);
-            let (number, old) = if same_number { (old.and_then(|old| old.number), None) } else { (number, old) };
-            all.insert(key, Marked { marks, number });
-            old
+            let marked = all.entry(key).or_insert(Marked { marks, number: None });
+            marked.marks = marks;
+            marked.number.take_if(|_| marks.count == 0)
         });
         if !is_known {
             // SAFETY: `watch` has the form that Windows wants, and stops listening when the window goes away.
@@ -321,6 +313,29 @@ mod on_windows {
         }
         put(handle);
         drop(old);
+        if marks.count > 0 && before.unwrap_or_default().count != marks.count {
+            bring_number(key, marks.count, window, cx);
+        }
+    }
+
+    /// Paints the number of a window in the background. Until it is there, the one before it stays.
+    fn bring_number(key: isize, count: usize, window: &Window, cx: &App) {
+        let pixels = (NUMBER * window.scale_factor()).round() as u32;
+        let (style, painter) = (cx.style(), cx.svg_renderer());
+        let colors = [style.colors.waiting, style.colors.on_waiting];
+        let painting = cx.background_executor().spawn(async move { number(count, pixels, colors, &painter) });
+        cx.spawn(async move |_| {
+            let Some(number) = painting.await.and_then(|picture| native_icon(&picture)).map(Owned) else { return };
+            let old = MARKED.with_borrow_mut(|all| {
+                // Gone if the window was closed, or if there is something else to say by now.
+                let marked = all.get_mut(&key).filter(|marked| marked.marks.count == count)?;
+                Some(marked.number.replace(number))
+            });
+            if old.is_some() {
+                put(HWND(key as *mut _));
+            }
+        })
+        .detach();
     }
 
     /// Shows the marks of a window. It has to have a button on the taskbar for that, or nothing happens.

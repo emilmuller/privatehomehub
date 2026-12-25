@@ -3,6 +3,7 @@
 mod across;
 mod addresses;
 mod app;
+mod arrivals;
 mod auth;
 mod away;
 mod circles;
@@ -292,6 +293,13 @@ impl Hub {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
+            devices: {
+                let vault = databases.vault.clone();
+                Box::new(move |user| {
+                    let vault = vault.clone();
+                    Box::pin(async move { Ok(vault.devices(user, Uuid::nil()).await?) })
+                })
+            },
             people: {
                 let (home, vault) = (databases.home.clone(), databases.vault.clone());
                 Box::new(move || {
@@ -541,6 +549,7 @@ impl Hub {
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
+            arrivals: Arc::default(),
             restore: restore.clone(),
             passkeys: Arc::new(passkeys),
             about,

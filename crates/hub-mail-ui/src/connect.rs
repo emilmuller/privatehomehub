@@ -361,7 +361,7 @@ impl Connect {
                     .kind(Kind::Danger)
                     .busy(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.leave(window, cx)));
-                let no = Button::new("stay", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                let no = Button::cancel("stay").on_click(cx.listener(|this, _, _, cx| {
                     this.is_leaving = false;
                     cx.notify();
                 }));

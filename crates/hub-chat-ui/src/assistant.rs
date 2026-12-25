@@ -14,7 +14,10 @@ use hub_app::{Account, Loaded, failure, follow, keep, online, run_with, set_badg
 use hub_client::{
     Error,
     protocol::{
-        ai::{AiEvent, AiStatus, Conversation, ConversationChange, ConversationKind, ConversationState, Notification},
+        ai::{
+            AiEvent, AiStatus, Conversation, ConversationChange, ConversationKind, ConversationState, Notification,
+            computers::KnownComputer,
+        },
         projects::{self, NewProject, Project, ProjectChange},
     },
 };
@@ -27,6 +30,8 @@ pub struct Assistant {
     /// Newest first.
     conversations: Loaded<Vec<Conversation>>,
     projects: Loaded<Vec<Project>>,
+    /// All of this person that the assistant can work on, this one included.
+    computers: Loaded<Vec<KnownComputer>>,
     /// What the assistant said by itself, newest first.
     pub(crate) news: Vec<Notification>,
     /// Those that have something to read since somebody looked at them the last time.
@@ -78,6 +83,7 @@ impl Assistant {
                 status: Loaded::Loading,
                 conversations: Loaded::Loading,
                 projects: Loaded::Loading,
+                computers: Loaded::Loading,
                 news: Vec::new(),
                 unseen: HashSet::new(),
                 known: HashMap::new(),
@@ -117,11 +123,17 @@ impl Assistant {
         Loaded::fetch(cx, |this: &mut Self| &mut this.projects, async move { ai.projects().await });
     }
 
+    fn load_computers(&self, cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.computers, async move { ai.computers().await });
+    }
+
     fn apply(&mut self, event: AiEvent, cx: &mut Context<Self>) {
         let about = match &event {
             AiEvent::Reload => {
                 self.load(cx);
                 self.load_projects(cx);
+                self.load_computers(cx);
                 for transcript in self.known.values() {
                     transcript.update(cx, Transcript::load);
                 }
@@ -134,6 +146,7 @@ impl Assistant {
                 return cx.notify();
             }
             AiEvent::ProjectsChanged => return self.load_projects(cx),
+            AiEvent::ComputersChanged => return self.load_computers(cx),
             AiEvent::Notification { notification } => return self.hear(notification.clone(), cx),
             AiEvent::NotificationsRead { ids } => return self.news_read(ids, cx),
             AiEvent::Conversation { conversation } => {
@@ -237,6 +250,14 @@ impl Assistant {
         self.projects.ready().map(Vec::as_slice).unwrap_or_default()
     }
 
+    pub(crate) fn computers(&self) -> &Loaded<Vec<KnownComputer>> {
+        &self.computers
+    }
+
+    pub(crate) fn computer(&self, device: Uuid) -> Option<&KnownComputer> {
+        self.computers.ready()?.iter().find(|computer| computer.id == device)
+    }
+
     pub(crate) fn project(&self, id: Uuid) -> Option<&Project> {
         self.all_projects().iter().find(|project| project.id == id)
     }
@@ -300,6 +321,11 @@ impl Assistant {
     }
 
     // What people do with it
+
+    /// Says what went wrong where somebody looks.
+    pub(crate) fn fails(&self, words: SharedString, cx: &mut Context<Self>) {
+        cx.emit(Trouble(words));
+    }
 
     /// Asks the hub to change something, and says so where somebody looks if it did not work. What is different then comes
     /// back as news from there.

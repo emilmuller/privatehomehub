@@ -12,8 +12,9 @@ use std::{
 use hub_ai::{Error, Model, Part, Piece, Reply, Request, Stop, Usage};
 use hub_home::{Applied, Entry as Happened};
 use hub_protocol::ai::{
-    Absence, AiEvent, Answer, ComputerCall, ComputerResult, ConversationKind, ConversationState, Instead,
-    LIMIT_REACHED, Made, WaitsFor, record::Record,
+    Absence, AiEvent, AiUse, Answer, ConversationKind, ConversationState, Instead, LIMIT_REACHED, Made, WaitsFor,
+    computers::{ComputerCall, ComputerEvent, ComputerResult},
+    record::Record,
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::watch;
@@ -341,7 +342,7 @@ impl Thread {
             return self.wait_for_room(talk, run, &DAY).await;
         }
         let now = (talk.secrecy.clone(), context::in_use(self.path()));
-        if talk.shown.computer.is_none() && self.told.as_ref() != Some(&now) {
+        if !talk.is_in_a_folder && self.told.as_ref() != Some(&now) {
             let scene = Scene::of(&account, talk).await?;
             let news = context::news(&account, talk, &talk.secrecy, &scene, self.path(), &now.1).await?;
             if let Some(news) = news {
@@ -366,7 +367,7 @@ impl Thread {
         let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
-            _ if talk.shown.computer.is_some() => "coding",
+            _ if account.work_of(&talk.shown) == AiUse::Coding => "coding",
             ConversationKind::Chat => "answer",
             ConversationKind::Task => "task",
             ConversationKind::Helper => "helper",
@@ -763,7 +764,7 @@ impl Thread {
 
     fn cancel(&self, call: &StoredCall) {
         if let Some(WaitsFor::Computer { device_id }) = call.waits_for {
-            self.account.emit_to(device_id, AiEvent::ComputerCancel { id: call.id });
+            self.account.tell_computer(device_id, &ComputerEvent::Cancel { id: call.id });
         }
     }
 
@@ -816,7 +817,25 @@ impl Thread {
         let work = Work::new(self.account.clone(), talk.clone(), run.origin());
         if speaks_up && let Some(computer) = &talk.shown.computer {
             // What takes long there goes on in the background, so that the AI can listen.
-            self.account.emit_to(computer.device_id, AiEvent::ComputerHurry { conversation: talk.shown.id });
+            self.account.tell_computer(computer.device_id, &ComputerEvent::Hurry { conversation: talk.shown.id });
+        }
+        if talk.shown.computer.is_none() {
+            let is_waiting = |call: &&StoredCall| {
+                call.state == CallState::New && is_on_the_computer(call) && self.makes_sense(&work, call)
+            };
+            let waiting: Vec<_> = calls.iter().filter(is_waiting).collect();
+            if !waiting.is_empty() {
+                if let Err(why) = self.account.give_folder(talk, None).await {
+                    let (why, extras) = (why.to_string(), Extras::default());
+                    for call in waiting {
+                        self.account.books.call_done(call.id, &why, true, &extras).await?;
+                        let result = Some(show::result(&call.call.id, &why, true, &extras));
+                        let (conversation, call) = (talk.shown.id, call.call.id.clone());
+                        self.account.emit(AiEvent::CallDone { conversation, call, result });
+                    }
+                }
+                return Ok(Next::Again);
+            }
         }
         let held = held(&calls);
         let mut is_new = false;
@@ -841,7 +860,7 @@ impl Thread {
                 self.account.show(books.set_state(talk.shown.id, ConversationState::Working, None).await?.shown);
             }
             // The computer gets its calls in the order the model wrote them, and keeps to it.
-            let (there, here): (Vec<_>, Vec<_>) = ready.into_iter().partition(|call| is_on_the_computer(call));
+            let (there, here): (Vec<_>, Vec<_>) = ready.into_iter().partition(|call| is_about_the_computer(call));
             let one_by_one = async {
                 for call in &there {
                     self.handle_call(&work, call, speaks_up).await?;
@@ -905,11 +924,16 @@ impl Thread {
         for waits_for in waiting {
             match waits_for {
                 WaitsFor::Computer { device_id } if !account.is_connected(*device_id) => {
-                    problem = Some("Waiting for your computer. Open the app there");
+                    let computer = talk.shown.computer.as_ref().filter(|computer| computer.device_id == *device_id);
+                    problem = Some(match computer {
+                        Some(computer) => format!("Waiting for “{}”. Open the app there", computer.name),
+                        None => "Waiting for your computer. Open the app there".into(),
+                    });
                 }
                 WaitsFor::Computer { .. } => {}
                 WaitsFor::Approval { question: text, .. }
                 | WaitsFor::Question { question: text, .. }
+                | WaitsFor::Folder { question: text, .. }
                 | WaitsFor::Preview { summary: text, .. }
                 | WaitsFor::TakeOver { what: text, .. } => {
                     question.get_or_insert(text);
@@ -922,12 +946,12 @@ impl Thread {
             false => ConversationState::Waiting,
         };
         let is_new = !run.is_waiting();
-        if !is_new && talk.shown.state == state && talk.shown.problem.as_deref() == problem {
+        if !is_new && talk.shown.state == state && talk.shown.problem == problem {
             return Ok(());
         }
         books.set_run_state(run.id, RunState::Waiting).await?;
-        account.show(books.set_state(talk.shown.id, state, problem).await?.shown);
-        if let Some(what_for) = problem.or(question.map(String::as_str)) {
+        account.show(books.set_state(talk.shown.id, state, problem.as_deref()).await?.shown);
+        if let Some(what_for) = problem.as_deref().or(question.map(String::as_str)) {
             account.note(account.work_in(&talk.shown).waiting(what_for)).await;
         }
         if talk.shown.task.is_some() {
@@ -964,8 +988,10 @@ impl Thread {
                         } else {
                             let result = call.answer.clone().unwrap_or_default();
                             let result: ComputerResult = serde_json::from_value(result)?;
-                            // Files on somebody's own computer are as private as it gets.
-                            work.mark(Secrecy::Own).await?;
+                            // Files on somebody's own computer are as private as it gets, unless the AI has made them here.
+                            if !result.is_all_own {
+                                work.mark(Secrecy::Own).await?;
+                            }
                             (pictures, changes) = (result.pictures, result.changes);
                             let took = call.began_at.map(|began| Timestamp::now().duration_since(began).as_millis());
                             record.milliseconds = took.and_then(|took| took.try_into().ok());
@@ -1026,6 +1052,10 @@ impl Thread {
                     (_, Some(Answer::Deny { text })) if !text.trim().is_empty() => {
                         Err(Failure(format!("{SAID_NO}: {text}")))
                     }
+                    (WaitsFor::Folder { .. }, Some(Answer::Folder { computer })) => {
+                        let place = self.account.workplace(&work.talk, &computer).await?;
+                        Ok(format!("The person has chosen this:\n\n{}", tools::described_computer(place)))
+                    }
                     (WaitsFor::Question { .. }, Some(Answer::Text { text })) => {
                         Ok(format!("The person answered: {text}"))
                     }
@@ -1051,7 +1081,9 @@ impl Thread {
         };
         let extras = work.extras_of(&call.call.id);
         let pictures = [pictures, extras.pictures].concat();
-        let mut extras = Extras { pictures, changes, deed: extras.deed.or(deed), allowed, record, ..extras };
+        let changed_on = work.talk.shown.computer.clone().filter(|_| !changes.is_empty());
+        let mut extras =
+            Extras { pictures, changes, changed_on, deed: extras.deed.or(deed), allowed, record, ..extras };
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
@@ -1248,7 +1280,7 @@ impl Thread {
         self.account.emit(AiEvent::Call { call: show::call(call, Some(waits_for.clone()), Record::default()) });
         if let (WaitsFor::Computer { device_id }, Some(computer)) = (waits_for, &work.talk.shown.computer) {
             let call = computer_call(call, work.talk.head, &computer.folder);
-            self.account.emit_to(device_id, AiEvent::ComputerCall { call });
+            self.account.tell_computer(device_id, &ComputerEvent::Call { call });
         }
         Ok(())
     }
@@ -1335,6 +1367,11 @@ fn is_on_the_computer(call: &StoredCall) -> bool {
     tools::find(&call.call.name).is_some_and(|tool| tool.is_on_the_computer())
 }
 
+/// Whether it does something there or decides where that is, so that the order matters.
+fn is_about_the_computer(call: &StoredCall) -> bool {
+    is_on_the_computer(call) || call.call.name == tools::USE_COMPUTER
+}
+
 /// Which calls have to wait for earlier ones. What changes something runs alone, and whatever the model wrote after it sees
 /// the change, also if somebody has to allow it first. The computer keeps the order of what it has been given by itself,
 /// but it does not know of a change that still needs a yes.
@@ -1343,7 +1380,7 @@ fn held(calls: &[StoredCall]) -> Vec<bool> {
         // An answer in words can take days, and changes nothing that others look at.
         let is_given = matches!(earlier.waits_for, Some(WaitsFor::Computer { .. } | WaitsFor::Question { .. }));
         let is_open = earlier.state != CallState::Done && !is_given;
-        let is_same_place = is_on_the_computer(earlier) == is_on_the_computer(call);
+        let is_same_place = is_about_the_computer(earlier) == is_about_the_computer(call);
         is_open && is_same_place && (changes(earlier) || changes(call))
     };
     let is_held = |(at, call): (usize, &StoredCall)| calls[..at].iter().any(|earlier| is_ahead(earlier, call));

@@ -37,6 +37,11 @@ impl Held {
     pub(super) fn thing(&self) -> HomeThing {
         self.placed.thing.clone()
     }
+
+    /// Where the middle of it is when the pointer is there.
+    pub(super) fn middle(&self, pointer: Point<Pixels>) -> Point<Pixels> {
+        pointer - self.at.get() + gpui_kit::point(self.room.width / 2., self.room.height / 2.)
+    }
 }
 
 impl Render for Held {
@@ -89,17 +94,16 @@ impl Home {
         let id = name(&placed.thing);
         let is_held = self.front.read(cx).carried().is_some_and(|(thing, _)| thing == placed.thing);
         let window = window.window_handle().window_id();
+        let corner = room.map(|_| div().absolute().top(px(-8.)).right(px(-8.)).child(self.corner(placed, cx)));
         let held = room.map(|room| {
             let (placed, home) = (placed.clone(), cx.weak_entity());
             Held { placed, room, home, at: self.held_by.clone(), window }
         });
-        let options = {
-            let (hands, placed) = (self.hands(), placed.clone());
-            move |cx: &mut App| thing_menu(&hands, &placed, cx)
-        };
+        let (hands, placed) = (self.hands(), placed.clone());
+        let options = move |cx: &mut App| thing_menu(&hands, &placed, cx);
         div()
             .id(id.clone())
-            .group(id.clone())
+            .group(id)
             .relative()
             .when_some(held, |this, held| {
                 this.on_drag(held, |held, at, _, cx| {
@@ -107,24 +111,16 @@ impl Home {
                     cx.new(|_| held.clone())
                 })
             })
-            .right_click_menu({
-                let options = options.clone();
-                move |_, cx| options(cx)
-            })
+            .right_click_menu(move |_, cx| options(cx))
             // It is where the pointer is, and only its place is left.
-            .when(!is_held, |this| this.child(content).child(self.corner(&id, placed, options, cx)))
+            .when(!is_held, |this| this.child(content).children(corner))
     }
 
-    /// Whoever does not think of the right button finds the same at the corner, once the pointer is there. A notice can
+    /// Whoever does not think of the right button finds the same at the corner, once the pointer is on it. A notice can
     /// be dismissed there.
-    fn corner<Run: Fn(usize, &mut Window, &mut App) + 'static>(
-        &self,
-        id: &SharedString,
-        placed: &HomePlaced,
-        options: impl Fn(&mut App) -> (Vec<Picked>, Run),
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn corner(&self, placed: &HomePlaced, cx: &mut Context<Self>) -> AnyElement {
         const SIZE: Pixels = px(28.);
+        let id = name(&placed.thing);
         let part = |part: &str| SharedString::from(format!("{part}-{id}"));
         let dismiss = (placed.thing.kind == HomeKind::Notice)
             .then(|| hub_day_ui::notice_choices(&self.today, &placed.thing.id, cx))
@@ -136,14 +132,12 @@ impl Home {
                 .into_any_element(),
             None => {
                 let button = Button::icon_only(part("more-button"), Icon::More, "More").small();
-                let (options, run) = options(cx);
+                let (options, run) = thing_menu(&self.hands(), placed, cx);
                 menu(part("more"), button, gpui_kit::Anchor::TopRight, options, run).into_any_element()
             }
         };
         div()
-            .absolute()
-            .top(px(-8.))
-            .right(px(-8.))
+            .relative()
             .size(SIZE)
             .flex()
             .items_center()
@@ -152,15 +146,15 @@ impl Home {
             // Nobody means the tile with it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .invisible()
-            .group_hover(id.clone(), |this| this.visible())
+            .group_hover(id, |this| this.visible())
             .child(ground(SIZE / 2., true, cx))
             .child(div().relative().child(button))
             .into_any_element()
     }
 
-    /// The others make room where the pointer is.
-    pub(super) fn hold_over(&mut self, thing: HomeThing, pointer: Point<Pixels>, cx: &mut Context<Self>) {
-        let goes_to = self.laid.goes_to(&self.spread, &name(&thing), pointer);
+    /// The others make room where somebody holds it.
+    pub(super) fn hold_over(&mut self, thing: HomeThing, middle: Point<Pixels>, cx: &mut Context<Self>) {
+        let goes_to = self.laid.goes_to(&self.spread, &name(&thing), middle);
         self.front.update(cx, |front, cx| {
             let place = || front.things().iter().position(|placed| placed.thing == thing);
             // Until it goes somewhere else, its own place is there for it.
