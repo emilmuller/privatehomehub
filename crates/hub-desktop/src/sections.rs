@@ -1,5 +1,7 @@
 //! Everything there is in the app.
 
+use std::rc::Rc;
+
 use gpui_kit::{App, SharedString, px, size};
 use hub_app::{Create, Go, Reference, Section, Thing, arrangement};
 use hub_client::protocol::customize::{self, Arrangement};
@@ -19,10 +21,9 @@ static PLACES: &[Section] = &[
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
-    hub_messages_ui::MAP,
+    hub_atlas_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
-    hub_papers_ui::PAPERWORK,
     hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
@@ -37,6 +38,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
         "You",
         &[
             pages::APPEARANCE,
+            pages::HOME_SCREEN,
             pages::CUSTOMIZE,
             pages::DEVICES,
             pages::PASSKEYS,
@@ -181,8 +183,11 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     Some(hub_screens_ui::section_thing(whole, cx))
 }
 
-/// How to open something that the hub keeps, if one of the sections can.
+/// How to open something that the hub keeps, if one of the sections can. A letter can be in several of them.
 pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
+    if let Some(paper) = thing.is("home", "paper") {
+        return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
+    }
     sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
 }
 

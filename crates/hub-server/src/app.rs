@@ -15,6 +15,7 @@ use hub_chat_ai::ChatAi;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
 use hub_files::Files;
+use hub_front::Fronts;
 use hub_home::{Home, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
@@ -67,6 +68,7 @@ pub struct App {
     pub posts: Posts,
     pub notices: Notices,
     pub looks: Looks,
+    pub fronts: Fronts,
     pub days: Days,
     pub sources: Sources,
     pub plugins: Plugins,
@@ -161,6 +163,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_papers::router())
         .merge(hub_notice::router())
         .merge(hub_look::router())
+        .merge(hub_front::router())
         .merge(hub_day::router())
         .merge(hub_sources::router())
         .merge(hub_homes::router())

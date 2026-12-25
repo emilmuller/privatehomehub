@@ -221,9 +221,10 @@ async fn idea(ai: &Ai) -> Idea {
     panic!("nothing came of it: {:#?}", ai.ideas().await);
 }
 
-/// Waits until a condition holds, looking at the conversation again and again.
+/// Waits until a condition holds, looking at the conversation again and again. Up to a minute, because a browser may take
+/// long to start for the first time on a computer.
 async fn until(ai: &Ai, id: Uuid, what: &str, is_true: impl Fn(&ConversationDetails) -> bool) -> ConversationDetails {
-    for _ in 0..300 {
+    for _ in 0..1200 {
         let details = ai.conversation(id).await.unwrap();
         if is_true(&details) {
             return details;

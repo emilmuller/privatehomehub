@@ -13,6 +13,7 @@ use hub_protocol::{
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::{
     Shared,
@@ -717,6 +718,11 @@ fn opens(body: &Body) -> Vec<String> {
     }
 }
 
+/// A file that came with a message. The AI reads it with a tool when it needs what is in it.
+fn about_file(id: Uuid, name: &str) -> String {
+    format!("[Attached: the file “{}”, id {id}]", tools::first_words(name, 200))
+}
+
 fn message(body: &Body) -> Option<Message> {
     match body {
         Body::Setup { .. } | Body::Summary { .. } | Body::Pause { .. } => None,
@@ -734,6 +740,7 @@ fn message(body: &Body) -> Option<Message> {
                 Content::Image { media_type, data } => {
                     hub_ai::Content::Image { media_type: media_type.clone(), data: data.clone() }
                 }
+                Content::File { id, name } => hub_ai::Content::Text { text: about_file(*id, name) },
             });
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }

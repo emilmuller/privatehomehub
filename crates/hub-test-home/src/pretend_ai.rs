@@ -329,6 +329,13 @@ fn decide(messages: &[Value]) -> Say {
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
     }
+    let given = messages.iter().rfind(is_person).and_then(letters::given);
+    if let Some(input) = given {
+        return match turn {
+            0 => Say { calls: vec![("read_letter", input)], ..Say::default() },
+            _ => Say { text: letters::about(&messages.last().map(text).unwrap_or_default()), ..Say::default() },
+        };
+    }
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
     }
@@ -337,6 +344,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
+            () if about("engineer-visit") => "Engineer visit from FibreNet",
+            () if about("football-season") => "Football in spring",
+            () if about("oliver") => "Oliver's birthday party",
             () if about("can you do") => "What the assistant can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => coding::title(&question),

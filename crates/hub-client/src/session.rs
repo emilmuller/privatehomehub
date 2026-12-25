@@ -3,10 +3,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::Stream;
 use hub_crypto::{account::AccountKey, away::AwayKey, device::DeviceKey, locker::Locker, password::Registration};
 use hub_protocol::{
-    AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FromAnywhere, HubKey,
-    InviteCreated, Location, MapPlace, Me, NewHubName, NewInvite, NewPerson, NewRestorePoint, NewWay, Outside, Person,
-    PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, Role, SignedIn, StartByItself, WayHome,
-    weather::Forecast,
+    AllowWeather, Bytes, Carers, ChangeRole, CodeFinish, CodeStart, CodeStarted, Device, FindPlaces, FromAnywhere,
+    HubKey, InviteCreated, Location, MapArea, MapPlace, Me, NewHubName, NewInvite, NewPerson, NewRestorePoint, NewWay,
+    Outside, Person, PersonPicture, PersonSummary, PhotosThere, Place, ProblemCode, RestorePoint, Role, SavePlace,
+    SavedPlace, SignedIn, StartByItself, WallPhoto, WayHome, weather::Forecast,
 };
 use reqwest::{Method, RequestBuilder, Response, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -340,6 +340,64 @@ impl Session {
         let (latitude, longitude) = (latitude.to_string(), longitude.to_string());
         let query = [("words", words), ("latitude", &latitude), ("longitude", &longitude)];
         read(self.send(Method::GET, "/map/search", |request| request.query(&query)).await?).await
+    }
+
+    /// What is at a place: the business with this name, or the nearest address if there is none.
+    pub async fn look_at_map(&self, spot: hub_map::Spot, name: &str) -> Result<MapPlace, Error> {
+        let (latitude, longitude) = (spot.latitude.to_string(), spot.longitude.to_string());
+        let query = [("latitude", latitude.as_str()), ("longitude", &longitude), ("name", name)];
+        read(self.send(Method::GET, "/map/at", |request| request.query(&query)).await?).await
+    }
+
+    /// Where the places are that people wrote down for something, in the same order.
+    pub async fn find_places(&self, places: &FindPlaces) -> Result<Vec<Option<MapPlace>>, Error> {
+        read(self.send(Method::POST, "/map/find", |request| request.json(places)).await?).await
+    }
+
+    /// `None` if there is no way, or if nobody would go so far like that.
+    pub async fn directions(
+        &self,
+        from: hub_map::Spot,
+        to: hub_map::Spot,
+        way: hub_map::Way,
+    ) -> Result<Option<hub_map::Route>, Error> {
+        #[derive(serde::Serialize)]
+        struct Asked {
+            from: String,
+            to: String,
+            way: hub_map::Way,
+        }
+        let words = |spot: hub_map::Spot| format!("{},{}", spot.latitude, spot.longitude);
+        let query = Asked { from: words(from), to: words(to), way };
+        read(self.send(Method::GET, "/map/route", |request| request.query(&query)).await?).await
+    }
+
+    /// The places that the family saved, and those only this person can see.
+    pub async fn saved_places(&self) -> Result<Vec<SavedPlace>, Error> {
+        self.get("/places").await
+    }
+
+    pub async fn save_place(&self, place: &SavePlace) -> Result<SavedPlace, Error> {
+        read(self.send(Method::POST, "/places", |request| request.json(place)).await?).await
+    }
+
+    pub async fn rename_place(&self, id: Uuid, name: &str) -> Result<(), Error> {
+        let new = NewPerson { name: name.into() };
+        self.send(Method::PUT, &format!("/places/{id}"), |request| request.json(&new)).await.map(drop)
+    }
+
+    pub async fn remove_place(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/places/{id}"), |request| request).await.map(drop)
+    }
+
+    /// Groups of photos in a part of the map.
+    pub async fn photos_on_map(&self, area: &MapArea) -> Result<Vec<PhotosThere>, Error> {
+        read(self.send(Method::GET, "/photos/map", |request| request.query(area)).await?).await
+    }
+
+    /// The newest photos in one of these groups.
+    pub async fn photos_from(&self, area: &MapArea) -> Result<Vec<WallPhoto>, Error> {
+        read(self.send(Method::GET, "/photos/map/all", |request| request.query(area)).await?).await
     }
 
     /// Everybody can change their own name, and the name of those they look after.

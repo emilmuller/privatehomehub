@@ -19,7 +19,7 @@ use crate::{
     composer::WIDEST,
     days::{between, day_name},
     look,
-    motion::smooth,
+    motion::{Held, smooth},
     talk::Row,
     transcript::{self, Moved, Shape, Transcript, under},
 };
@@ -30,6 +30,7 @@ pub struct Timeline {
     notes: Vec<Note>,
     items: Vec<Item>,
     scroller: Entity<MessageScrollerState>,
+    held: Held,
     _moves: Subscription,
 }
 
@@ -65,6 +66,7 @@ impl Timeline {
             notes: Vec::new(),
             items: Vec::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx)),
+            held: Held::default(),
             _moves: moves,
         };
         this.set_notes(notes, cx);
@@ -97,9 +99,7 @@ impl Timeline {
                 }
             }
             Moved::End => self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx)),
-            Moved::Hold => self.scroller.update(cx, |scroller, cx| {
-                scroller.scroll_to_offset(scroller.logical_scroll_top(), cx);
-            }),
+            Moved::Hold => self.held.begin(&self.scroller, cx),
         }
         cx.notify();
     }
@@ -258,6 +258,7 @@ impl Render for Timeline {
             self.measure_rows(row..row + 1, cx);
             window.request_animation_frame();
         }
+        self.held.keep(&self.scroller, cx);
         let trouble = self.transcript.read(cx).trouble();
         let this = cx.entity();
         let opacity = transition("opened", 1.0_f32, smooth(), window, cx);
