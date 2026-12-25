@@ -14,16 +14,28 @@ use jiff::{ToSpan, ZonedDateTime};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// What there is to do, who does it, how many days from now, how often, and whether it is done.
-const TASKS: &[(&str, &str, Option<i32>, &str, bool)] = &[
-    ("Sort the recycling", "Emma", Some(-1), "", true),
-    ("Take out the bins", "Leo", Some(0), "7 days", false),
-    ("Bring back the library books", "Bob", Some(-1), "", false),
-    ("Wrap the presents", "Alice", Some(1), "", false),
-    ("Bake ginger biscuits", "Rose", Some(1), "", true),
-    ("Water the plants", "Emma", Some(3), "3 days", false),
-    ("Fix the hall lamp", "Bob", None, "", false),
+/// What there is to do, who does it or takes turns, how many days from now, how often, and whether it is done.
+const TASKS: &[(&str, &[&str], Option<i32>, Often, bool)] = &[
+    ("Sort the recycling", &["Emma"], Some(-1), Often::Once, true),
+    ("Clean the toilet", &["Bob", "Alice", "Emma"], Some(0), Often::AfterDone("FREQ=WEEKLY"), true),
+    ("Take out the bins", &["Leo", "Emma"], Some(0), Often::Weekly, false),
+    ("Bring back the library books", &["Bob"], Some(-1), Often::Once, false),
+    ("Vacuum the stairs", &["Alice", "Leo"], Some(-2), Often::AfterDone("FREQ=WEEKLY;INTERVAL=2"), false),
+    ("Wrap the presents", &["Alice"], Some(1), Often::Once, false),
+    ("Bake ginger biscuits", &["Rose"], Some(1), Often::Once, true),
+    ("Water the plants", &["Emma"], Some(3), Often::AfterDone("FREQ=DAILY;INTERVAL=3"), false),
+    ("Clear out the attic", &["Bob", "Alice"], Some(5), Often::Once, false),
+    ("Replace the air filter", &["Bob"], Some(26), Often::AfterDone("FREQ=MONTHLY;INTERVAL=3"), false),
+    ("Fix the hall lamp", &["Bob"], None, Often::Once, false),
 ];
+
+enum Often {
+    Once,
+    /// On the day of the week that it is due.
+    Weekly,
+    AfterDone(&'static str),
+}
+
 const SHOPPING: &str = "Milk, Eggs, Ground coffee, Oranges, Wrapping paper, Batteries";
 
 /// What is on a packing list, for whom, and whether it is packed.
@@ -55,14 +67,23 @@ pub async fn fill(session: &Session) -> anyhow::Result<()> {
     let on = |days: i32| today.saturating_add(days.days()).to_string();
 
     let chores = page.list("Chores").await?;
-    for (name, who, days, every, done) in TASKS {
+    for (name, people, days, often, done) in TASKS {
         let look = page.add(&chores, name, None).await?;
         let Some(tick) = find(&look, name, TICK) else { continue };
-        let (who, due) = (page.id_of(who), days.map(on));
-        let task = json!({ "id": tick["id"], "name": name, "who": who, "due": due, "every": every });
+        let people: Vec<Uuid> = people.iter().filter_map(|name| page.id_of(name)).collect();
+        let due = days.map(|days| today.saturating_add(days.days()));
+        let repeat = match often {
+            Often::Once => None,
+            Often::Weekly => due.map(|due| {
+                let day = due.strftime("%a").to_string()[..2].to_uppercase();
+                json!({ "type": "rule", "rule": format!("FREQ=WEEKLY;BYDAY={day}") })
+            }),
+            Often::AfterDone(rule) => Some(json!({ "type": "rule", "rule": rule, "after_done": true })),
+        };
+        let task = json!({ "id": tick["id"], "name": name, "people": people, "due": due, "repeat": repeat });
         page.run("change", task).await?;
         if *done {
-            page.run("tick", tick).await?;
+            page.run("tick", json!({ "id": tick["id"], "done": true })).await?;
         }
     }
     let look = page.add(&page.list("Shopping").await?, SHOPPING, None).await?;

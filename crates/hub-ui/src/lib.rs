@@ -127,7 +127,7 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
-pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;

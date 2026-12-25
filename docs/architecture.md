@@ -199,7 +199,7 @@ flowchart LR
 | `hub-sources` | Keeps the hub connected to other systems with photos, such as Immich |
 | `hub-media` | What photos and videos say about themselves, and previews made from them. |
 | `hub-player` | Plays videos of any length, reading only what it needs of them. |
-| `hub-dates` | Repeating events, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
+| `hub-dates` | Repeating events and tasks, moon phases, feasts, other calendars, holidays, reading events as people type them. No I/O. |
 | `hub-dav` | The WebDAV that calendars, contacts and files have in common: what a program asks for, and how to answer. No I/O. |
 | `hub-weather` | The weather at home and elsewhere, from Yr, and the calendars that show it and the night sky |
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, and what there is to see in the sky. No I/O. |
@@ -281,6 +281,7 @@ flowchart LR
 | `hub-atlas-ui` | The page with the map: search, places, and the people, events and photos on it |
 | `hub-import-ui` | The page where people bring things along, from files, folders and other systems |
 | `hub-files-ui` | The screens for photos, files and backups. `wall` works out where photos go and draws nothing. |
+| `hub-repeat-ui` | The field for how something repeats, for events, tasks and every form of a screen, with the window for custom repeats and the list of special days |
 | `hub-calendar-ui` | The screens of the calendar. Where everything goes is worked out in `layout`, which draws nothing. |
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
@@ -1002,7 +1003,10 @@ Its answers there are `ChatAnswer`s (`answer.rs`): words, steps and pieces to us
 - The same goes for answers (`show`): instead of a Markdown table, the AI puts a small program into the conversation. It runs again whenever somebody looks, so what it takes from the database stays true, and ticking something changes the real thing.
 - A screen is a row in the database whose data it shows. One in `home` belongs to everybody and reaches nothing private. One in a private database can read `home` and change nothing there.
 - Screens with the same name for the home, a group and one person are one place in the app, with a switch for whose it shows (`Screen::others`). So a to-do list that two people share is under To-do, next to everyone's and their own. They are separate programs in separate databases, so nothing private can get into the shared one by mistake.
-- **To-do** is such a screen too (`to_do.js`, `move_in`). Every home has it from the first day, once for everybody and once for each person, and the family and the AI change it like any other. As long as nobody did, a newer hub brings its newer version. All lists of things to do, buy or pack are rows of the same two tables (`to_do_lists` and `to_dos`), so a new list needs no new screen. Whatever has a day is in the calendar too, and something that repeats moves on to its next day when it is ticked off. A packing list takes its dates and its place from the trip in the calendar, if it is there. What the assistant does by itself is called "Scheduled" and has nothing to do with these lists.
+- **To-do** is such a screen too (`to_do.js`, `move_in`). Every home has it from the first day, once for everybody and once for each person, and the family and the AI change it like any other. As long as nobody did, a newer hub brings its newer version. All lists of things to do, buy or pack are rows of the same two tables (`to_do_lists` and `to_dos`), so a new list needs no new screen. Whatever has a day is in the calendar too. A packing list takes its dates and its place from the trip in the calendar, if it is there. What the assistant does by itself is called "Scheduled" and has nothing to do with these lists.
+- What repeats in To-do is one row that moves on to its next day when it is ticked off, and leaves a done row behind, which is the history. It repeats like an event (`TaskRepeat`, the same rules as in the calendar), or some time after it was done. A rule of the program keeps it right without anybody looking: what was missed moves to its newest day, so it is never there twice, and only what counts from its completion stays overdue. When several people take turns, the next one is whoever did it the longest ago, so it stays fair when somebody steps in.
+- Whatever a rule changes has a line in Activity, in the words that `run` returns, such as “Rescheduled a missed task: Bins”.
+- Any program can do the same: `next_day`, `repeat_days` and `repeat_text` ask `hub-dates` (`dates.rs`), and its forms have fields for people and for a repeat. A text field can read what is typed, so “Water the plants every Saturday” fills in the day and the repeat.
 - Looking runs in a read-only transaction. What a press does is a single one, so it happens completely or not at all.
 - Everything that changes anywhere makes open screens look again. The AI does nothing for that.
 - Before a screen is saved, the hub runs it, tries its actions and opens every tab, and takes all of that back. The AI reads what people would see.

@@ -1035,7 +1035,7 @@ pub fn date_state(with_time: bool, window: &mut Window, cx: &mut App) -> Entity<
             };
             state.time_precision(TimePrecision::Minute).hour_cycle(cycle).date_format(format)
         } else {
-            state.date_format("%a %-d %B %Y")
+            state.date_format("%a %-d %b %Y")
         }
     })
 }

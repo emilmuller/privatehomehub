@@ -1,6 +1,7 @@
 //! Works out when things happen. No I/O, no clock and no database: whoever calls says what day it is and where.
 //!
 //! - [`expand`] turns an event that repeats into the times it happens.
+//! - [`next_due`] says when a task that repeats is due again.
 //! - [`rule_days`] finds days that move around, such as full moons, Easter or the first Sunday of Advent.
 //! - [`catalogue`] holds the feasts and other special days of many cultures as such rules.
 //! - [`holidays`] knows the public holidays of almost every country.
@@ -19,15 +20,18 @@ mod repeat;
 mod rewrite;
 mod sky;
 mod sun;
+mod tasks;
 
 pub use days::{RuleDay, check_rule, rule_days};
 pub use describe::describe;
 pub use heaven::{Moon, Stand, moon_stands, sun_stands};
 pub use repeat::{
-    Happening, check_repeat, check_when, expand, happens_at, move_rule, next, rule_for_files, stop_before, tidy_rule,
+    Happening, check_repeat, check_when, end_on, expand, happens_at, move_rule, next, rule_for_files, stop_before,
+    tidy_rule, without_end,
 };
 pub use sky::{moon_phases, sun_turn};
 pub use sun::{sun_height, sun_on};
+pub use tasks::{common_repeats, days_due, describe_task, first_due, next_due};
 
 use jiff::{
     Timestamp,
