@@ -1,3 +1,5 @@
+mod albums;
+
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
@@ -21,7 +23,7 @@ use hub_app::{
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, InPhotos, NewAlbum, NewTag, Person,
+        Album, Audience, ContactInPhotos, Destination, FaceIn, File, Guess, HomeOf, InPhotos, NewAlbum, NewTag, Person,
         PersonSummary, PhotoSort, PhotosApart, Tagged, WallPhoto,
         contacts::CONTACTS,
         homes::{ALBUMS, FILES},
@@ -107,6 +109,8 @@ const MEMORY: f32 = 150.;
 /// How high rows can be.
 const ROWS: [f32; 6] = [96., 132., 176., 228., 300., 400.];
 const MEMORIES: f32 = 196.;
+/// So many of the newest albums of each home are in the list on the left. The page with all of them has the rest.
+const LISTED: usize = 10;
 
 #[derive(Clone, PartialEq)]
 enum Showing {
@@ -149,6 +153,8 @@ struct Everybody {
 
 pub struct Photos {
     wall: Loaded<Arc<Vec<WallPhoto>>>,
+    /// Where each photo is on it.
+    places: HashMap<Uuid, usize>,
     albums: Loaded<Vec<Album>>,
     /// How many there are of each.
     apart: Loaded<PhotosApart>,
@@ -232,6 +238,7 @@ impl Photos {
         );
         let mut this = Self {
             wall: Loaded::Loading,
+            places: HashMap::new(),
             albums: Loaded::Loading,
             apart: Loaded::Loading,
             order,
@@ -327,6 +334,8 @@ impl Photos {
 
     fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
         self.wall = library.read(cx).photos.clone();
+        let wall = self.wall.ready().into_iter().flat_map(|wall| wall.iter());
+        self.places = wall.enumerate().map(|(index, photo)| (photo.id, index)).collect();
         self.memories = self.look_back(cx);
         self.refill(cx);
         cx.notify();
@@ -923,22 +932,29 @@ impl Photos {
                 }))
             };
         let count = self.wall.ready().map(|wall| wall.len() as u64);
+        let albums = self.albums_by_home();
+        let all = Some(albums.len() as u64).filter(|all| *all > 0);
         let mut items = vec![
             item(Showing::Timeline, "timeline".into(), Icon::Photos, "All photos".into(), count, cx),
             item(Showing::People, "people".into(), Icon::People, "People".into(), None, cx),
-            item(Showing::Albums, "albums".into(), Icon::Album, "Albums".into(), None, cx),
+            item(Showing::Albums, "albums".into(), Icon::Album, "Albums".into(), all, cx),
         ];
-        let mut home = None;
+        let (mut home, mut listed) = (None, 0);
         // After our own albums, and before those that other homes share.
         let mut add = Some(self.new_album(cx).pl(px(24.)));
-        for album in self.albums_by_home() {
+        for album in &albums {
             if album.home != home {
+                items.extend(self.rest_of_albums(home.as_ref(), listed, cx));
                 items.extend(add.take());
-                home = album.home.clone();
+                (home, listed) = (album.home.clone(), 0);
                 items.extend(home.as_ref().map(|home| {
                     let words = div().text_caption(&cx.style()).truncate().child(format!("From {}", home.name));
                     div().pl(px(24.)).pr(px(8.)).pt(px(10.)).pb(px(4.)).child(words).id(home.id)
                 }));
+            }
+            listed += 1;
+            if listed > LISTED && self.showing != Showing::Album(album.id) {
+                continue;
             }
             let icon = match (&album.home, album.space) {
                 (Some(_), _) => Icon::Named("homes"),
@@ -952,6 +968,7 @@ impl Photos {
                 None => line.on_mouse_down(MouseButton::Right, album_menu(id, name)),
             });
         }
+        items.extend(self.rest_of_albums(home.as_ref(), listed, cx));
         items.extend(add);
         let PhotosApart { screenshots, papers } = self.apart.ready().copied().unwrap_or_default();
         for (to, id, icon, name, count) in [
@@ -980,6 +997,16 @@ impl Photos {
                 .children(items),
         );
         side("photo-places-list", Edge::Left, 208., content, cx)
+    }
+
+    /// Leads to the albums of a home that are not in the list, if there are any.
+    fn rest_of_albums(&self, home: Option<&HomeOf>, all: usize, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let id = ElementId::from(("all-albums", home.map_or(Uuid::nil(), |home| home.id).as_u128() as usize));
+        let row = side_item(id, Icon::More, format!("Show all {}", words::count(all as u64)), None, false, cx);
+        let row = row.pl(px(24.)).on_click(cx.listener(|this, _, window, cx| {
+            this.lead_to(Showing::Albums, window, cx);
+        }));
+        (all > LISTED).then_some(row)
     }
 
     fn new_album(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -1222,20 +1249,6 @@ impl Photos {
                     .child(div().text_subtitle(&style).text_color(white()).truncate().child(card.title)),
             )
             .into_any_element()
-    }
-
-    fn cards(&self, cards: Vec<Card>, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        const LEAST: f32 = 230.;
-        let columns = ((width + 16.) / (LEAST + 16.)).floor().max(1.) as usize;
-        let mut rows = Vec::new();
-        let mut cards = cards.into_iter().enumerate().peekable();
-        while cards.peek().is_some() {
-            let mut row: Vec<AnyElement> =
-                cards.by_ref().take(columns).map(|(n, card)| self.card(n, card, px(168.), window, cx)).collect();
-            row.extend((row.len()..columns).map(|_| div().flex_1().min_w(px(120.)).into_any_element()));
-            rows.push(div().flex().gap(px(12.)).children(row));
-        }
-        div().flex().flex_col().gap(px(12.)).px(px(EDGE)).pt(px(14.)).pb(px(48.)).children(rows).into_any_element()
     }
 
     fn strips(&self, shown: &Arc<Vec<WallPhoto>>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1534,8 +1547,7 @@ impl Photos {
                 if self.albums.ready().is_none_or(Vec::is_empty) {
                     return self.missing(&self.albums, "Couldn't load your albums", cx);
                 }
-                let cards: Vec<Card> = self.albums_by_home().into_iter().map(|album| album_card(album, cx)).collect();
-                return self.cards(cards, width - 2. * EDGE, window, cx);
+                return self.all_albums(width, window, cx);
             }
             Showing::People if self.people.ready().is_none_or(|all| all.people.is_empty()) => {
                 return self.missing(&self.people, "Couldn't load people", cx);
@@ -1675,7 +1687,7 @@ impl Photos {
     }
 
     fn photo(&self, id: Uuid) -> Option<&WallPhoto> {
-        self.wall.ready()?.iter().find(|photo| photo.id == id)
+        self.wall.ready()?.get(*self.places.get(&id)?)
     }
 
     /// Faces that the hub thinks it knows, side by side, to say yes or no to.
