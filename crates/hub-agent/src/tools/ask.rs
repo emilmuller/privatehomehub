@@ -72,8 +72,8 @@ impl Job for AskPerson {
         !is_helper(talk)
     }
 
-    fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
-        Self::question(input)
+    async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        Ok(Self::question(input))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {
@@ -113,8 +113,8 @@ impl Job for AnswerFor {
         false
     }
 
-    fn waits_for(_: &Work, input: &Self::Input) -> Option<WaitsFor> {
-        AskPerson::question(input)
+    async fn waits_for(_: &Work, input: &Self::Input) -> Result<Option<WaitsFor>, Failure> {
+        Ok(AskPerson::question(input))
     }
 
     async fn run(_: &Work, _: Self::Input) -> Result<Output, Failure> {

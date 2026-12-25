@@ -106,7 +106,8 @@ pub fn close_all(cx: &mut App) {
 
 /// What somebody sees of such a window. It is as high as what is in it.
 pub fn card(largest: Size<Pixels>, cx: &App) -> Div {
-    let radius = cx.style().metrics.card_radius;
+    let style = cx.style();
+    let radius = style.metrics.card_radius;
     div()
         .relative()
         .flex()
@@ -117,7 +118,7 @@ pub fn card(largest: Size<Pixels>, cx: &App) -> Div {
         // What is next to the card is nothing, but a click in it is not for nothing.
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(floating_sheet(radius))
+        .child(floating_sheet(radius, &style))
 }
 
 /// Puts the [`card`] into its window. A click beside it closes the window.

@@ -2,9 +2,9 @@ use std::{collections::HashSet, rc::Rc, sync::OnceLock};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString, Size,
-    TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowId,
-    WindowOptions, div, point, px, rgb,
+    AnyElement, App, Bounds, Div, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString,
+    Size, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations,
+    WindowId, WindowOptions, div, point, px, rgb,
 };
 
 use crate::{ActiveStyle, Icon, Platform, Style, StyledText, frame::is_at_top};
@@ -250,6 +250,20 @@ pub fn mark_windows(mark: SharedString) {
     let _ = MARK.set(mark);
 }
 
+/// The words of [`mark_windows`], if there are any.
+pub(crate) fn mark(style: &Style) -> Option<Div> {
+    MARK.get().map(|mark| {
+        div()
+            .px(px(8.))
+            .rounded_full()
+            .bg(style.colors.waiting)
+            .text_caption(style)
+            .text_color(style.colors.on_waiting)
+            .whitespace_nowrap()
+            .child(mark.clone())
+    })
+}
+
 /// Gives a window the name under which the system lists it.
 pub fn set_title(title: &str, window: &mut Window) {
     window.set_window_title(&marked(title));
@@ -416,18 +430,7 @@ impl Control {
 /// What closes, hides and resizes a window. A Mac brings its own.
 pub fn window_buttons(style: &Style, window: &Window) -> impl IntoElement + use<> {
     let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
-    let mark = MARK.get().map(|mark| {
-        div()
-            .mx(px(8.))
-            .px(px(8.))
-            .py(px(2.))
-            .rounded_full()
-            .bg(style.colors.waiting)
-            .text_caption(style)
-            .text_color(style.colors.on_waiting)
-            .whitespace_nowrap()
-            .child(mark.clone())
-    });
+    let mark = mark(style).map(|mark| mark.mx(px(8.)).py(px(2.)));
     div().flex().flex_none().h_full().items_center().children(mark).child(controls(
         &[Control::Minimize, middle, Control::Close],
         style,
@@ -481,11 +484,11 @@ fn controls(controls: &[Control], style: &Style, window: &Window) -> impl IntoEl
 
 /// As tall as the title bar, right up in the corner, and a close button that turns red.
 fn fluent_button(
-    button: gpui_kit::Stateful<gpui_kit::Div>,
+    button: gpui_kit::Stateful<Div>,
     control: Control,
     color: Hsla,
     style: &Style,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::Stateful<Div> {
     let glyph = match control {
         Control::Minimize => "\u{e921}",
         Control::Maximize => "\u{e922}",
@@ -515,11 +518,11 @@ fn fluent_button(
 }
 
 fn round_button(
-    button: gpui_kit::Stateful<gpui_kit::Div>,
+    button: gpui_kit::Stateful<Div>,
     control: Control,
     color: Hsla,
     style: &Style,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::Stateful<Div> {
     button
         .size(px(24.))
         .rounded_full()

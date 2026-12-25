@@ -25,6 +25,8 @@ async fn site() -> String {
     let app = Router::new()
         .route("/", get(async move || Html(shop)))
         .route("/dance", get(async || Html("<h1 id=it>Dance</h1><button onclick=\"it.animate([{ marginLeft: 0 }, { marginLeft: '99px' }], 1000)\">Go</button>")))
+        .route("/cart", get(async || Html(format!("<form>{}<p>In all 4 999 kr</p><button>Place order</button><p>{}</form>",
+            (1..200).map(|n| format!("<p>Thing {n} for {n} kr</p>")).collect::<String>(), "Small print. ".repeat(200)))))
         .route("/about", get(async || Html("<title>About</title><p>Since 1920")))
         .route("/frame", get(async || Html("<button onclick=\"this.textContent='Thanks'\">Accept cookies</button>")))
         .route("/order", get(async |RawQuery(query): RawQuery| Html(format!("<p>Got {}", query.unwrap()))));
@@ -92,6 +94,24 @@ async fn it_reads_and_uses_pages() {
     assert!(matches!(tab.act(&[Step::Click(999)]).await, Err(BrowserError::Page(_))));
     drop(tab);
     browsers.stop().await;
+}
+
+#[tokio::test]
+async fn what_stands_before_a_button_is_seen_on_a_long_page() {
+    if !Browsers::is_there() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
+    let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
+    let mut tab = tab.lock().await;
+    tab.go_to(&(site().await + "cart")).await.unwrap();
+    let button = number(&tab.look().await.unwrap().text, "Place order");
+    let around = tab.plan(&Step::Click(button)).await.unwrap().around;
+    assert!(
+        around.starts_with('…') && around.contains("Thing 199 for 199 kr\nIn all 4 999 kr\nPlace order\nSmall"),
+        "{around}"
+    );
 }
 
 #[tokio::test]

@@ -32,7 +32,7 @@ pub enum LiveAbout {
     /// What takes long.
     Progress,
     Screenshots,
-    /// The codes that other services send by mail to sign in.
+    /// The verification codes that other services send by mail.
     Codes,
 }
 
@@ -166,7 +166,11 @@ pub fn end_live(id: &str, cx: &mut App) {
 
 /// Somebody does not want to see it any more.
 pub fn close_live(id: &SharedString, cx: &mut App) {
-    cx.global_mut::<All>().closed.insert(id.clone());
+    let all = cx.global_mut::<All>();
+    // The next one with the same id is something new if this one was only there for a moment.
+    if all.shown.iter().any(|shown| shown.live.id == *id && shown.live.stays) {
+        all.closed.insert(id.clone());
+    }
     end_live(id, cx);
 }
 

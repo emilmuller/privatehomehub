@@ -388,6 +388,9 @@ pub struct NewMail {
     pub beginning: String,
     pub kind: Kind,
     pub unread: bool,
+    /// The code in it to sign in somewhere, if it came just now. Somebody waits for it then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// Somebody with an email address.
