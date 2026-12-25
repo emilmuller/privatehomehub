@@ -80,12 +80,9 @@ async fn people_take_their_things_along() {
     };
     emil.add_event(&dentist).await.unwrap();
     let plumber = Contact {
-        id: uuid::Uuid::now_v7(),
-        audience: Audience::Private,
         name: "Plumber".into(),
-        about: String::new(),
-        birthday: None,
         ways: Ways { phones: vec![Way { label: "Work".into(), value: "+47 00 00 05 60".into() }], ..Ways::default() },
+        ..Contact::new()
     };
     emil.save_contact(&plumber).await.unwrap();
     emil.save_wiki_page(&SaveWikiPage {

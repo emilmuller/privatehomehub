@@ -166,11 +166,11 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
         wanted.as_ref().is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text))
     };
     let all: Vec<&Occurrence> = found.agenda.occurrences.iter().filter(shown).collect();
-    let audience = |id: Uuid| {
-        let calendar = found.calendars.iter().find(|calendar| calendar.id == id);
-        calendar.map_or(Audience::Home, |calendar| calendar.audience)
+    let audience = |occurrence: &Occurrence| {
+        let calendar = found.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
+        occurrence.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Home)
     };
-    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence.calendar)).collect();
+    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence)).collect();
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
         let id = occurrence.event.map(|id| {

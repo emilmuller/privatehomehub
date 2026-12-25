@@ -16,11 +16,11 @@ use gpui_kit::{
 use hub_app::{Account, StaysOn, runtime, stay_on};
 use hub_client::{Session, protocol::File};
 use hub_player::{Image, Player, Source, Status};
-use hub_ui::{ActiveStyle, Icon, MovingPicture, StyledText, on_photo, progress_ring_on};
+use hub_ui::{ActiveStyle, Icon, MovingPicture, StyledText, motion::Glide, on_photo, progress_ring_on};
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
-use crate::{files::habits::Habits, motion::Glide};
+use crate::files::habits::Habits;
 
 /// How long the pointer rests before only the video is there.
 const PATIENCE: Duration = Duration::from_millis(2200);

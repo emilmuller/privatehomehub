@@ -35,15 +35,13 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, page_width, side_width, smooth,
-    with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, Lasso, Notice, Platform, Tone, is_text, list_room, motion::Ramp, page_width,
+    side_width, smooth, with_list,
 };
 use uuid::Uuid;
 
 use crate::{
-    chosen::Chosen,
     cover::follow,
-    motion::Rise,
     pictures::{Pictures, open_file},
     uploads::Uploads,
     viewer::{Viewer, ViewerEvent},
@@ -121,7 +119,7 @@ pub struct Explorer {
     outdated: bool,
     /// To where somebody wants to go, while that is on its way.
     going: Option<Task<()>>,
-    waiting: Rise,
+    waiting: Ramp,
     folders: Entity<Folders>,
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
@@ -204,7 +202,7 @@ impl Explorer {
             loading: false,
             outdated: false,
             going: None,
-            waiting: Rise::now(1200),
+            waiting: Ramp::now(1200),
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
@@ -417,7 +415,7 @@ impl Explorer {
         self.said = None;
         self.lines = None;
         self.chosen.clear();
-        self.waiting = Rise::now(1200);
+        self.waiting = Ramp::now(1200);
         self.scroll = UniformListScrollHandle::new();
         self.scroll.0.borrow().base_handle.set_offset(step.scrolled);
         // The tree opens up to where somebody is, and leaves open what they opened.

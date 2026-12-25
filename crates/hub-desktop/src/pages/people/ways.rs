@@ -333,7 +333,6 @@ impl Form {
 
     /// When they were born, and who sees all of it.
     fn more(&self, about: &About, cx: &mut Context<Self>) -> Div {
-        let is_shared = about.contact.audience == Audience::Home;
         let choose = cx.listener(|this, audience: &Audience, _, cx| {
             if let Some(about) = &mut this.about {
                 about.contact.audience = *audience;
@@ -341,11 +340,11 @@ impl Form {
             cx.notify();
         });
         let choose = move |audience, window: &mut Window, cx: &mut App| choose(&audience, window, cx);
-        let whose = visible_to("audience", about.contact.audience, cx, choose);
+        // For one that is there already, that has a place of its own.
+        let is_new = about.contact.name.is_empty();
+        let whose = is_new.then(|| div().flex().child(visible_to("audience", about.contact.audience, cx, choose)));
         let born = Field::new(&about.born, "Birthday (optional)").disabled(self.busy);
-        // What is in the calendar of the family is for everyone.
-        let born = if is_shared { born.hint("Shown in the Birthdays calendar") } else { born };
-        div().flex().flex_col().gap(px(12.)).child(born).child(div().flex().child(whose))
+        div().flex().flex_col().gap(px(12.)).child(born.hint("Shown in the Birthdays calendar")).children(whose)
     }
 }
 

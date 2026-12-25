@@ -163,6 +163,7 @@ pub mod tests {
         Occurrence {
             calendar: Default::default(),
             event: None,
+            audience: None,
             original: None,
             title: "Dentist".into(),
             when: When::Times {
