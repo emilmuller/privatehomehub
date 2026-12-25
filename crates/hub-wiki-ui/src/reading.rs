@@ -13,8 +13,9 @@ use gpui_kit::{
 use hub_app::{Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, words::ago};
 use hub_client::{
     Error, Session,
-    protocol::wiki::{
-        SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiOf, WikiPage, WikiSource, with_notes,
+    protocol::{
+        Audience,
+        wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
     },
 };
 use hub_elements_ui::{look, ready, with_figures};
@@ -38,7 +39,7 @@ const HISTORY_WIDTH: f32 = 300.;
 
 /// Where somebody wants to go from here.
 pub enum Leads {
-    To(WikiOf, Uuid),
+    To(Audience, Uuid),
     /// To a page that somebody has yet to write.
     New(String),
     Edit(Arc<WikiPage>),
@@ -49,7 +50,7 @@ pub enum Leads {
 impl EventEmitter<Leads> for Reading {}
 
 pub struct Reading {
-    of: WikiOf,
+    of: Audience,
     id: Uuid,
     laid: Loaded<Laid>,
     /// An earlier version, if somebody looks at one.
@@ -118,7 +119,7 @@ impl Laid {
 }
 
 impl Reading {
-    pub fn new(of: WikiOf, id: Uuid, cx: &mut Context<Self>) -> Self {
+    pub fn new(of: Audience, id: Uuid, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
         every_minute(cx);
         let mut this = Self {
@@ -465,7 +466,7 @@ impl Reading {
         let last = block.lines.last().copied();
         let lines = || block.lines.iter().filter_map(|number| laid.line(*number));
         let name = SharedString::from(format!("line-{}", last.unwrap_or_default()));
-        let is_private = self.of == WikiOf::Mine && lines().any(|line| line.private);
+        let is_private = self.of == Audience::Private && lines().any(|line| line.private);
         let notes = lines().flat_map(|line| &line.sources).any(|cite| cite.changed).then(|| changed_since(cx));
         let tools = (self.is_current() && !self.is_busy && self.line.is_none()).then(|| self.tools(&name, block, cx));
         let text = div()

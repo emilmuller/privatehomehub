@@ -11,7 +11,7 @@ use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Shareable, Sharer};
 use hub_media::{Blot, Ink};
 use hub_protocol::{
-    ChangeFile, Destination, FileKind, NewFolder, NewUpload, Replaces, Space,
+    Audience, ChangeFile, Destination, FileKind, NewFolder, NewUpload, Replaces,
     homes::{ALBUMS, Access, FILES},
 };
 use hub_talk::Subject;
@@ -52,7 +52,7 @@ impl Shareable for SharedAlbums {
                 name: album.name,
                 icon: None,
                 ways: vec![Access::Read, Access::Edit],
-                is_open: viewer.space(audience) == Space::Household,
+                is_open: viewer.space(audience) == Audience::Home,
                 state: album.version,
                 shows: vec![],
             }))
@@ -96,7 +96,7 @@ impl Shareable for SharedFiles {
                 icon: Some(item.kind),
                 name: item.name,
                 ways: vec![Access::Read, Access::Edit],
-                is_open: viewer.space(item.audience) == Space::Household,
+                is_open: viewer.space(item.audience) == Audience::Home,
                 state: format!("{state:?}"),
                 shows: vec![],
             }))
@@ -279,7 +279,7 @@ impl Files {
         let item: Option<Item> = sqlx::query_as(if guest.is_folder_or_file { IN_FOLDER } else { IN_ALBUM })
             .bind(guest.thing)
             .bind(file)
-            .bind(guest.viewer.audience(Space::Household))
+            .bind(guest.viewer.audience(Audience::Home))
             .fetch_optional(&self.0.pool)
             .await?;
         item.ok_or(FilesError::NotFound)
@@ -297,7 +297,7 @@ impl Files {
         if item.kind != "folder" {
             return Err(FilesError::NotFound);
         }
-        let inside = self.items_in(&guest.viewer, Space::Household, Some(folder), after).await?;
+        let inside = self.items_in(&guest.viewer, Audience::Home, Some(folder), after).await?;
         debug_assert!(inside.len() <= PAGE as usize);
         Ok(inside.into_iter().map(|item| LentPhoto::new(item, &guest.viewer)).collect())
     }
@@ -316,7 +316,7 @@ impl Files {
         let mut move_to = None;
         if let Some(parent) = change.parent {
             self.item_for(&guest, parent).await?;
-            move_to = Some(Destination { space: Space::Household, parent: Some(parent) });
+            move_to = Some(Destination { space: Audience::Home, parent: Some(parent) });
         }
         let change = ChangeFile { name: change.name, move_to, ..ChangeFile::default() };
         self.change(&guest.viewer, file, change).await?;
@@ -348,7 +348,7 @@ impl Files {
             return Err(FilesError::NotFound);
         }
         let new = NewFolder {
-            space: Space::Household,
+            space: Audience::Home,
             parent: Some(folder.parent),
             name: folder.name,
             keep_out_of_photos: false,
@@ -387,7 +387,7 @@ impl Files {
             parent = Some(self.folder_from(&guest.viewer, home).await?);
         }
         let upload = NewUpload {
-            space: Space::Household,
+            space: Audience::Home,
             parent,
             name: new.name,
             mime: new.mime,
@@ -440,7 +440,7 @@ impl Files {
 
     /// Where the photos go that people of another home add to albums here.
     async fn folder_from(&self, viewer: &Viewer, home: &FromHome) -> Result<Uuid> {
-        let audience = viewer.audience(Space::Household);
+        let audience = viewer.audience(Audience::Home);
         let known: Option<Uuid> = sqlx::query_scalar(
             "select f.folder from folders_from f join items i on i.id = f.folder
              where f.home = $1 and f.audience = $2 and i.audience = $2 and i.trashed_at is null",
@@ -453,7 +453,7 @@ impl Files {
             return Ok(known);
         }
         let name = format!("From {}", home.name);
-        let new = NewFolder { space: Space::Household, parent: None, name, keep_out_of_photos: false };
+        let new = NewFolder { space: Audience::Home, parent: None, name, keep_out_of_photos: false };
         let folder = self.create_folder(viewer, new).await?.id;
         // Two photos can arrive at the same time.
         let kept: Uuid = sqlx::query_scalar(

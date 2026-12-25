@@ -15,12 +15,11 @@ use common::{TestHub, family, hears, owner, refusal};
 use hub_client::{
     Error, Session,
     protocol::{
-        ProblemCode, Space,
+        Audience, ProblemCode,
         ai::{
             AiModel, AiProtocol, AiProvider, AiSettings, Content, ConversationState, EntryBody, NewConversation,
             NewMessage,
         },
-        calendar::Audience,
         notices::{Thing, ThingKind},
         papers::{Accept, Page, Paper, PaperState, ProposalState, Suggested},
     },
@@ -219,7 +218,7 @@ async fn a_letter_becomes_an_event_a_reminder_and_a_chore() {
     let shared = emil.share_paper(paper.id).await.unwrap();
     assert!(shared.is_shared());
     let letter = shared.originals[0].file;
-    assert_eq!(anna.file(letter).await.unwrap().space, Space::Household);
+    assert_eq!(anna.file(letter).await.unwrap().space, Audience::Home);
     let mut connected = false;
     for _ in 0..100 {
         connected = anna.event(thing(&paper, 0)).await.unwrap().details.about.contains(&letter);
@@ -267,7 +266,7 @@ async fn both_parents_can_hand_in_the_same_letter() {
     let back = anna.take_back_proposal(paper.id, paper.proposals[0].id).await.unwrap();
     assert_eq!(back.proposals[0].state, ProposalState::Waiting);
     let calendars = emil.calendars().await.unwrap();
-    assert!(calendars.iter().any(|calendar| calendar.audience == Audience::Family));
+    assert!(calendars.iter().any(|calendar| calendar.audience == Audience::Home));
     hub.running.stop().await.unwrap();
 }
 
@@ -357,7 +356,7 @@ async fn the_assistant_reads_what_comes_with_a_message_and_people_decide_there()
     let (_, _, photo) = give(&emil, vec![Content::Image { media_type: "image/jpeg".into(), data }]).await;
     let photo = emil.paper(photo.unwrap()).await.unwrap();
     let original = &photo.originals[0];
-    assert!(original.name.ends_with(".jpg") && original.space == Space::Private, "{original:?}");
+    assert!(original.name.ends_with(".jpg") && original.space == Audience::Private, "{original:?}");
     assert!(anna.file(original.file).await.is_err());
     let words = "Torsdag 14. januar skal vi på tur til museet.";
     let (_, _, pasted) = give(&emil, vec![Content::Text { text: words.into() }]).await;

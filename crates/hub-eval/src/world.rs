@@ -13,7 +13,7 @@ use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
-        HubLink, Location, Space,
+        Audience, HubLink, Location,
         accounts::NewAccount,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
@@ -428,7 +428,7 @@ impl World {
         who: &Session,
         name: &str,
         content: &[u8],
-        space: Space,
+        space: Audience,
         word: &str,
     ) -> anyhow::Result<Uuid> {
         let folder = tempfile::tempdir()?;

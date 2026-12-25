@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::calendar::Audience;
+use crate::Audience;
 
 /// Somewhere on Earth, with the words people use for it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

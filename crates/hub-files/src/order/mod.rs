@@ -16,7 +16,7 @@ use std::{
 
 use futures::future::BoxFuture;
 use hub_places::Atlas;
-use hub_protocol::{Deed, DeedKind, KeepsOrder, PhotoSort, Space};
+use hub_protocol::{Audience, Deed, DeedKind, KeepsOrder, PhotoSort};
 use hub_vision::Vector;
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -560,11 +560,11 @@ impl Files {
             .bind(viewer.audiences())
             .fetch_all(&self.0.pool)
             .await?;
-        let spaces = [Space::Household, Space::Private];
+        let spaces = [Audience::Home, Audience::Private];
         Ok(spaces.map(|space| KeepsOrder { space, on: !not.contains(&viewer.audience(space)) }).into())
     }
 
-    pub async fn set_orders(&self, viewer: &Viewer, space: Space, orders: bool) -> Result<()> {
+    pub async fn set_orders(&self, viewer: &Viewer, space: Audience, orders: bool) -> Result<()> {
         let query = match orders {
             true => "delete from unordered where audience = $1",
             false => "insert into unordered (audience) values ($1) on conflict do nothing",

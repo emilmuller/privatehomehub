@@ -12,7 +12,7 @@ use std::{
 use common::{TestHub, family};
 use hub_client::{
     Session,
-    protocol::{Destination, NewFolder, Space},
+    protocol::{Audience, Destination, NewFolder},
 };
 use hub_sync::drive::{Drive, Left, Place};
 use tempfile::TempDir;
@@ -289,12 +289,12 @@ async fn upload(session: &Session, to: Destination, name: &str, content: &[u8]) 
 async fn two_computers_and_a_hub() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let taxes = NewFolder { space: Space::Household, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
+    let taxes = NewFolder { space: Audience::Home, parent: None, name: "Taxes".into(), keep_out_of_photos: false };
     let taxes = emil.create_folder(&taxes).await.unwrap();
-    let there = Destination { space: Space::Household, parent: Some(taxes.id) };
+    let there = Destination { space: Audience::Home, parent: Some(taxes.id) };
     upload(&emil, there, "letter.txt", CONTENTS[0]).await;
     upload(&emil, there, "empty.txt", b"").await;
-    upload(&emil, Destination { space: Space::Private, parent: None }, "secret.txt", CONTENTS[0]).await;
+    upload(&emil, Destination { space: Audience::Private, parent: None }, "secret.txt", CONTENTS[0]).await;
 
     let mut one = Computer::new(emil.clone(), "Emil");
     let two = Computer::new(anna.clone(), "Anna");
@@ -356,7 +356,7 @@ async fn two_computers_and_a_hub() {
 async fn leaving_and_coming_right_back() {
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
-    let there = Destination { space: Space::Private, parent: None };
+    let there = Destination { space: Audience::Private, parent: None };
     let names: Vec<String> = (10..40).map(|number| format!("{number}.txt")).collect();
     for name in &names {
         upload(&emil, there, name, CONTENTS[0]).await;
@@ -441,7 +441,7 @@ async fn like_any_other_folder_in_windows() {
 
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
-    let there = Destination { space: Space::Private, parent: None };
+    let there = Destination { space: Audience::Private, parent: None };
     let film: Vec<u8> = (0..40_000_000u32).map(|at| (at / 1000 % 251) as u8).collect();
     for name in ["film.bin", "keep.bin", "out.bin", "bin.bin", "never.bin"] {
         let mut content = film.clone();
@@ -547,10 +547,10 @@ async fn like_any_other_folder_in_windows() {
     let mut parent = None;
     for number in 1..=3 {
         let name = format!("{long}{number}");
-        let new = NewFolder { space: Space::Private, parent, name, keep_out_of_photos: false };
+        let new = NewFolder { space: Audience::Private, parent, name, keep_out_of_photos: false };
         parent = Some(emil.create_folder(&new).await.unwrap().id);
     }
-    upload(&emil, Destination { space: Space::Private, parent }, "deep.txt", b"deep").await;
+    upload(&emil, Destination { space: Audience::Private, parent }, "deep.txt", b"deep").await;
     let path = PathBuf::from(format!(r"\\?\{}\{}", one.place.path.display(), deep.replace('/', "\\")));
     one.soon("deep", |_| fs::read(path.join("deep.txt")).is_ok_and(|it| it == b"deep")).await;
 
@@ -673,8 +673,8 @@ async fn photos_are_seen_without_fetching_them() {
 
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
-    let new = NewFolder { space: Space::Household, parent: None, name: "Trip".into(), keep_out_of_photos: false };
-    let there = Destination { space: Space::Household, parent: Some(emil.create_folder(&new).await.unwrap().id) };
+    let new = NewFolder { space: Audience::Home, parent: None, name: "Trip".into(), keep_out_of_photos: false };
+    let there = Destination { space: Audience::Home, parent: Some(emil.create_folder(&new).await.unwrap().id) };
     let (red, blue) = (image::Rgb([250, 10, 10]), image::Rgb([10, 10, 250]));
     let mut photo = Cursor::new(Vec::new());
     image::RgbImage::from_fn(1200, 800, |x, _| if x < 600 { red } else { blue })
@@ -776,10 +776,10 @@ async fn nobody_who_looks_through_it_gets_stuck() {
     let (emil, _) = family(&hub).await;
     for number in 0..12 {
         let new =
-            NewFolder { space: Space::Household, parent: None, name: format!("{number}"), keep_out_of_photos: false };
+            NewFolder { space: Audience::Home, parent: None, name: format!("{number}"), keep_out_of_photos: false };
         let folder = emil.create_folder(&new).await.unwrap();
         for file in 0..10 {
-            let there = Destination { space: Space::Household, parent: Some(folder.id) };
+            let there = Destination { space: Audience::Home, parent: Some(folder.id) };
             upload(&emil, there, &format!("{number} {file}.txt"), CONTENTS[0]).await;
         }
     }

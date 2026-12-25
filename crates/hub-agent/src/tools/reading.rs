@@ -1,7 +1,7 @@
 //! What is written in the family's documents, scans and photos.
 
 use hub_files::{TextPage, Viewer, passages};
-use hub_protocol::{File, FileKind, Space};
+use hub_protocol::{Audience, File, FileKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -36,7 +36,7 @@ pub(super) fn about(file: &File, zone: &jiff::tz::TimeZone) -> String {
     };
     let whose = match &file.home {
         Some(home) => format!("what the home “{}” shares", home.name),
-        None if file.space == Space::Private => "private".into(),
+        None if file.space == Audience::Private => "private".into(),
         None => "home".into(),
     };
     if let Some(within) = &file.within {
@@ -119,7 +119,7 @@ impl Job for ReadDocument {
         if read.is_cut {
             text += "\n[It is too long. The end was not read.]";
         }
-        Ok(Output { text, private: read.file.space == Space::Private })
+        Ok(Output { text, private: read.file.space == Audience::Private })
     }
 }
 

@@ -8,7 +8,7 @@ use common::{TestHub, family};
 use hub_client::{
     Session,
     protocol::{
-        BackupOverview, MoveFiles, NewBackup, NewFolder, PlaceConfig, S3, Secret, Space, WebDav,
+        Audience, BackupOverview, MoveFiles, NewBackup, NewFolder, PlaceConfig, S3, Secret, WebDav,
         ai::{AiProtocol, AiProvider, AiSettings},
         calendar::{EventDetails, EventStatus, When},
     },
@@ -53,17 +53,17 @@ async fn a_service_cannot_read_what_it_keeps() {
 
     // Something of every kind, before the files move to a service and after it.
     let folder =
-        NewFolder { space: Space::Private, parent: None, name: "Divorce papers".into(), keep_out_of_photos: false };
+        NewFolder { space: Audience::Private, parent: None, name: "Divorce papers".into(), keep_out_of_photos: false };
     let folder = anna.create_folder(&folder).await.unwrap();
     let letter = "Nobody may know about the treasure. ".repeat(60_000);
     let letter_there = write("Letter to the lawyer.txt", letter.as_bytes());
-    let letter_there = anna.upload(&letter_there, Space::Private, Some(folder.id), |_| ()).await.unwrap();
+    let letter_there = anna.upload(&letter_there, Audience::Private, Some(folder.id), |_| ()).await.unwrap();
     let service_for_files = MoveFiles { name: "Service".into(), place: Some(service.s3("files", None)) };
     emil.move_files(&service_for_files).await.unwrap();
     done(&emil).await;
     let photo = photo();
     let photo_there = write("Summer in Lisbon.jpg", &photo);
-    let photo_there = anna.upload(&photo_there, Space::Household, None, |_| ()).await.unwrap();
+    let photo_there = anna.upload(&photo_there, Audience::Home, None, |_| ()).await.unwrap();
     for _ in 0..200 {
         if anna.file(photo_there.id).await.unwrap().has_preview {
             break;

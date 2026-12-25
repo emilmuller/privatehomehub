@@ -1,5 +1,5 @@
 use hub_blobs::Key;
-use hub_protocol::Space;
+use hub_protocol::Audience;
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result};
@@ -35,10 +35,10 @@ impl Viewer {
         Self { hands_on: true, ..self }
     }
 
-    pub(crate) fn audience(&self, space: Space) -> Uuid {
+    pub(crate) fn audience(&self, space: Audience) -> Uuid {
         match space {
-            Space::Household => self.household,
-            Space::Private => self.private,
+            Audience::Home => self.household,
+            Audience::Private => self.private,
         }
     }
 
@@ -47,8 +47,8 @@ impl Viewer {
         [self.household, self.private]
     }
 
-    pub(crate) fn space(&self, audience: Uuid) -> Space {
-        if audience == self.household { Space::Household } else { Space::Private }
+    pub(crate) fn space(&self, audience: Uuid) -> Audience {
+        if audience == self.household { Audience::Home } else { Audience::Private }
     }
 }
 

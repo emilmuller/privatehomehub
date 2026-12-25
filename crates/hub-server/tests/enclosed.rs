@@ -9,8 +9,8 @@ use data_encoding::BASE64;
 use hub_client::{
     Session,
     protocol::{
-        Bytes, ChangeFile, Destination, File, FileKind, NewAlbum, NewUpload, PreviewSize, ProblemCode, Replaces, Space,
-        UploadState,
+        Audience, Bytes, ChangeFile, Destination, File, FileKind, NewAlbum, NewUpload, PreviewSize, ProblemCode,
+        Replaces, UploadState,
     },
 };
 use uuid::Uuid;
@@ -37,7 +37,7 @@ fn page(pictures: &[(u8, &str)]) -> Vec<u8> {
 async fn upload(session: &Session, folder: &Path, name: &str, content: &[u8]) -> File {
     let path = folder.join(name);
     std::fs::write(&path, content).unwrap();
-    session.upload(&path, Space::Private, None, |_| ()).await.unwrap()
+    session.upload(&path, Audience::Private, None, |_| ()).await.unwrap()
 }
 
 /// What is in a document, once there are so many things and all can be shown.
@@ -61,7 +61,7 @@ async fn ids(session: &Session, text: &str) -> Vec<Uuid> {
     ids
 }
 
-fn to(space: Space) -> Destination {
+fn to(space: Audience) -> Destination {
     Destination { space, parent: None }
 }
 
@@ -75,7 +75,7 @@ async fn pictures_go_where_their_document_goes() {
     let manual = upload(&anna, device.path(), "Manual.html", &content).await;
     let [first, second] = &inside(&anna, manual.id, &[pipes, "Picture 2.jpg"]).await[..] else { unreachable!() };
     let within = first.within.clone().unwrap();
-    assert_eq!((first.kind, first.parent, first.space), (FileKind::Enclosed, Some(manual.id), Space::Private));
+    assert_eq!((first.kind, first.parent, first.space), (FileKind::Enclosed, Some(manual.id), Audience::Private));
     assert_eq!((within.document, within.file, within.folder), (manual.id, manual.id, None));
     assert_eq!(within.written(), "Manual.html · Heating");
     assert_eq!((first.width, first.height), (Some(160), Some(120)));
@@ -95,28 +95,28 @@ async fn pictures_go_where_their_document_goes() {
     assert!(anna.search(None, "boiler pipes", Some(true)).await.unwrap().files.is_empty());
     assert!(anna.wall().await.unwrap().is_empty());
     assert_eq!(anna.recent().await.unwrap().len(), 1);
-    assert_eq!(anna.files(Space::Private, None, 0).await.unwrap().len(), 1);
+    assert_eq!(anna.files(Audience::Private, None, 0).await.unwrap().len(), 1);
     assert_eq!(anna.tree(None).await.unwrap().items.len(), 1);
 
     // Nothing happens to it alone.
     let rename = ChangeFile { name: Some("Pipes.jpg".into()), ..Default::default() };
     assert_eq!(refusal(anna.change_file(first.id, &rename).await.unwrap_err()), ProblemCode::BadRequest);
     assert_eq!(refusal(anna.move_to_trash(first.id).await.unwrap_err()), ProblemCode::BadRequest);
-    let album = NewAlbum { name: "House".into(), space: Space::Private };
+    let album = NewAlbum { name: "House".into(), space: Audience::Private };
     let album = anna.create_album(&album).await.unwrap();
     assert_eq!(refusal(anna.add_to_album(album.id, first.id).await.unwrap_err()), ProblemCode::BadRequest);
 
-    let share = ChangeFile { move_to: Some(to(Space::Household)), ..Default::default() };
+    let share = ChangeFile { move_to: Some(to(Audience::Home)), ..Default::default() };
     anna.change_file(manual.id, &share).await.unwrap();
     assert_eq!(ids(&emil, "boiler pipes").await, both);
     assert_eq!(emil.content(first.id, 0..u64::MAX).await.unwrap(), picture(3)[..]);
     assert!(emil.file(first.id).await.unwrap().has_preview);
 
     // A copy of the document has pictures of its own, and a copy of a picture is a photo.
-    let copy = emil.copy_file(manual.id, to(Space::Private)).await.unwrap();
+    let copy = emil.copy_file(manual.id, to(Audience::Private)).await.unwrap();
     let theirs = inside(&emil, copy.id, &[pipes, "Picture 2.jpg"]).await;
     assert!(theirs[0].id != first.id && theirs[0].within.as_ref().unwrap().document == copy.id);
-    let photo = emil.copy_file(second.id, to(Space::Household)).await.unwrap();
+    let photo = emil.copy_file(second.id, to(Audience::Home)).await.unwrap();
     assert_eq!((photo.kind, photo.name.as_str()), (FileKind::Photo, "Manual, picture 2.jpg"));
     assert_eq!((photo.within, photo.has_preview), (None, true));
     assert_eq!(anna.wall().await.unwrap().len(), 1);
@@ -124,7 +124,7 @@ async fn pictures_go_where_their_document_goes() {
     // What is still in the document stays the same thing.
     let changed = page(&[(7, "A new one"), (3, "Figure 2: The same pipes")]);
     let new = NewUpload {
-        space: Space::Household,
+        space: Audience::Home,
         parent: None,
         name: manual.name.clone(),
         mime: manual.mime.clone(),
@@ -184,7 +184,7 @@ async fn documents_in_documents() {
     assert_eq!(ids(&anna, "look after").await, [offer.id]);
     assert_eq!(ids(&anna, "attached").await, [mail.id]);
     // Outside of the mail it is a file like any other, with what is in it.
-    let kept = anna.copy_file(offer.id, to(Space::Household)).await.unwrap();
+    let kept = anna.copy_file(offer.id, to(Audience::Home)).await.unwrap();
     assert_eq!((kept.kind, kept.name.as_str(), &kept.within), (FileKind::File, "Offer.html", &None));
     inside(&anna, kept.id, &["Figure 1: The roof"]).await;
     hub.running.stop().await.unwrap();

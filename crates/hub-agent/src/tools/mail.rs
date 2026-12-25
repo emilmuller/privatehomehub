@@ -5,7 +5,7 @@
 //! from them. It is for exactly the mail that they saw, or for good for whoever gets it.
 
 use hub_protocol::{
-    Destination, File, Space,
+    Audience, Destination, File,
     ai::Area,
     mail::{
         Begins, Change, ChangeThreads, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label, Last,
@@ -335,7 +335,7 @@ impl Job for KeepMailFile {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let to = Destination { space: Space::Private, parent: None };
+        let to = Destination { space: Audience::Private, parent: None };
         let kept: File = post(work, &format!("/mail/mails/{}/files/{}/keep", input.mail, input.file), &to).await?;
         Ok(Output { text: format!("“{}” is in their files, with the id {}.", kept.name, kept.id), private: true })
     }

@@ -5,9 +5,12 @@ use std::collections::{HashMap, HashSet};
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part};
 use hub_postgres::quote_name;
-use hub_protocol::calendar::{
-    Audience, Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus,
-    Participant, Repeat, Reply, SeriesPart, When,
+use hub_protocol::{
+    Audience,
+    calendar::{
+        Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus, Participant,
+        Repeat, Reply, SeriesPart, When,
+    },
 };
 use jiff::{
     Timestamp,
@@ -336,14 +339,14 @@ impl Store {
             content,
         };
         match self.audience {
-            Audience::Family => {
+            Audience::Home => {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
                 self.add_calendar(calendar("Family", "#3F7AE0", None, CalendarContent::Events)).await?;
                 self.add_calendar(calendar("Birthdays", "#D9578C", Some("🎂"), birthdays)).await?;
                 let holidays = CalendarContent::Holidays { country: None, region: None, kind: None };
                 self.add_calendar(calendar("Holidays", "#E5534B", Some("🎉"), holidays)).await?;
             }
-            Audience::OnlyMe => {
+            Audience::Private => {
                 self.add_calendar(calendar("Personal", "#7B61D9", None, CalendarContent::Events)).await?;
             }
         }
@@ -707,7 +710,7 @@ impl Store {
 
     /// Makes sure people can be linked to in this database. Everyone lives in the one of the family.
     pub async fn know_people(&self, family: &Home, people: &[Uuid]) -> Result<()> {
-        if self.audience == Audience::Family {
+        if self.audience == Audience::Home {
             return Ok(());
         }
         for id in people {

@@ -9,7 +9,7 @@ use common::{
 use hub_client::{
     Session, Topic,
     protocol::{
-        Album, Destination, FileKind, NewAlbum, PreviewSize, ProblemCode, Space, Talk,
+        Album, Audience, Destination, FileKind, NewAlbum, PreviewSize, ProblemCode, Talk,
         homes::{ALBUMS, Access},
     },
 };
@@ -32,12 +32,12 @@ async fn sees(session: &Session, what: &str, right: impl Fn(&[Album]) -> bool) -
 async fn an_album_for_friends() {
     let Friends { hub, other, emil, anna, kari, kari_home, our_home } = friends().await;
     let (photo, video, secret) = tokio::join!(
-        upload(&emil, Space::Household, "beach.jpg", PHOTO),
-        upload(&emil, Space::Household, "waves.mov", VIDEO),
-        upload(&emil, Space::Household, "secret.heic", HEIC),
+        upload(&emil, Audience::Home, "beach.jpg", PHOTO),
+        upload(&emil, Audience::Home, "waves.mov", VIDEO),
+        upload(&emil, Audience::Home, "secret.heic", HEIC),
     );
     assert!(photo.place.is_some() && video.place.is_some() && photo.moves);
-    let album = emil.create_album(&NewAlbum { space: Space::Household, name: "Summer".into() }).await.unwrap();
+    let album = emil.create_album(&NewAlbum { space: Audience::Home, name: "Summer".into() }).await.unwrap();
     for id in [photo.id, video.id] {
         emil.add_to_album(album.id, id).await.unwrap();
         until("a preview", || async { emil.file(id).await.unwrap().has_preview.then_some(()) }).await;
@@ -118,7 +118,7 @@ async fn an_album_for_friends() {
     assert_eq!(refusal(kari.rename_album(there.id, "Mine").await.unwrap_err()), ProblemCode::NotFound);
     assert_eq!(refusal(kari.file(photo.id).await.unwrap_err()), ProblemCode::NotFound);
     // Or keep one for herself.
-    let kept = kari.copy_file(beach.id, Destination { space: Space::Private, parent: None }).await.unwrap();
+    let kept = kari.copy_file(beach.id, Destination { space: Audience::Private, parent: None }).await.unwrap();
     assert_eq!((kept.home, kept.place, kept.size, kept.moves), (None, None, PHOTO.len() as u64, true));
 
     // It follows what happens to the album.
@@ -134,7 +134,7 @@ async fn an_album_for_friends() {
     assert_eq!(refusal(kari.content(waves.id, 0..10).await.unwrap_err()), ProblemCode::NotFound);
 
     // What Anna shares alone, Emil does not hear of. Nobody shares what they do not see.
-    let gifts = anna.create_album(&NewAlbum { space: Space::Private, name: "Gifts".into() }).await.unwrap();
+    let gifts = anna.create_album(&NewAlbum { space: Audience::Private, name: "Gifts".into() }).await.unwrap();
     assert_eq!(
         refusal(emil.share_with_home(ALBUMS, &gifts.id.to_string(), kari_home, Access::Read).await.unwrap_err()),
         ProblemCode::NotFound

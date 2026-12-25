@@ -9,9 +9,9 @@ use data_encoding::BASE64URL_NOPAD;
 use hub_client::{
     Session,
     protocol::{
-        ProblemCode,
+        Audience, ProblemCode,
         apps::{Access, Allowed},
-        calendar::{Audience, EventDetails, NewCalendar, When},
+        calendar::{EventDetails, NewCalendar, When},
     },
 };
 use reqwest::{Client, StatusCode, Url, header::WWW_AUTHENTICATE, redirect::Policy};
@@ -45,9 +45,9 @@ async fn calendar(session: &Session, name: &str, audience: Audience) {
 async fn a_calendar_program_sees_what_its_person_allowed() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    calendar(&emil, "Dinner with everyone", Audience::Family).await;
-    calendar(&emil, "Present for Anna", Audience::OnlyMe).await;
-    calendar(&anna, "Present for Emil", Audience::OnlyMe).await;
+    calendar(&emil, "Dinner with everyone", Audience::Home).await;
+    calendar(&emil, "Present for Anna", Audience::Private).await;
+    calendar(&anna, "Present for Emil", Audience::Private).await;
     let (http, feed) = (http(), format!("{}/calendar.ics", door(&hub)));
 
     let shared = emil.connect_app("Thunderbird", calendars(false)).await.unwrap();
@@ -302,8 +302,8 @@ fn event_file(lines: &str) -> String {
 async fn a_calendar_program_changes_what_its_person_allowed() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    calendar(&emil, "Dinner with everyone", Audience::Family).await;
-    calendar(&emil, "Present for Anna", Audience::OnlyMe).await;
+    calendar(&emil, "Dinner with everyone", Audience::Home).await;
+    calendar(&emil, "Present for Anna", Audience::Private).await;
     let made = emil.connect_app("Thunderbird", calendars(false)).await.unwrap();
     let program = Program { http: http(), door: door(&hub), username: made.username, password: made.password };
 

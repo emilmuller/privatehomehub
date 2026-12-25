@@ -5,6 +5,7 @@
 pub mod accounts;
 pub mod ai;
 pub mod apps;
+mod audience;
 mod away;
 mod bytes;
 pub mod calendar;
@@ -46,6 +47,7 @@ pub mod updates;
 pub mod weather;
 pub mod wiki;
 
+pub use audience::{Audience, NoAudience};
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};

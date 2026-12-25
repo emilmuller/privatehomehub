@@ -5,7 +5,7 @@ use std::time::Duration;
 use hub_client::{
     Session,
     protocol::{
-        FileKind, Space,
+        Audience, FileKind,
         ai::{Content, ConversationState, NewConversation, NewMessage},
         projects::NewProject,
     },
@@ -79,11 +79,11 @@ pub async fn fill(bob: &Session) -> anyhow::Result<()> {
 }
 
 async fn find(bob: &Session, folder: &str, name: &str) -> anyhow::Result<Option<Uuid>> {
-    let all = bob.files(Space::Household, None, 0).await?;
+    let all = bob.files(Audience::Home, None, 0).await?;
     let Some(folder) = all.iter().find(|file| file.kind == FileKind::Folder && file.name == folder) else {
         return Ok(None);
     };
-    let within = bob.files(Space::Household, Some(folder.id), 0).await?;
+    let within = bob.files(Audience::Home, Some(folder.id), 0).await?;
     Ok(within.iter().find(|file| file.name == name).map(|file| file.id))
 }
 

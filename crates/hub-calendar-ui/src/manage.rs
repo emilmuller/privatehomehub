@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share};
-use hub_client::protocol::{calendar::*, colors, homes::CALENDARS};
+use hub_client::protocol::{Audience, calendar::*, colors, homes::CALENDARS};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, open_dialog, region, smooth,
@@ -131,7 +131,7 @@ impl CalendarEditor {
         let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             name_is_ours: existing.is_none(),
-            audience: existing.as_ref().map_or(Audience::Family, |calendar| calendar.audience),
+            audience: existing.as_ref().map_or(Audience::Home, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.to_owned(), |details| details.color.clone()),
             icon,
             people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
@@ -694,7 +694,7 @@ impl Render for CalendarEditor {
         self.prepare_choices(window, cx);
         let is_new = self.existing.is_none();
         let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.audience = [Audience::Family, Audience::OnlyMe][*index];
+            this.audience = [Audience::Home, Audience::Private][*index];
             cx.notify();
         });
         let content = self.content(cx);
@@ -728,7 +728,7 @@ impl Render for CalendarEditor {
                             Choice::new(
                                 "audience",
                                 vec!["Everyone at home".into(), "Private".into()],
-                                Some(usize::from(self.audience == Audience::OnlyMe)),
+                                Some(usize::from(self.audience == Audience::Private)),
                             )
                             .label("Visible to")
                             .width(px(190.))
@@ -737,7 +737,7 @@ impl Render for CalendarEditor {
                     }),
             )
             .child(self.colors(cx))
-            .when(self.content.has_events() && self.audience == Audience::Family, |this| {
+            .when(self.content.has_events() && self.audience == Audience::Home, |this| {
                 let pick = cx.listener(|this, id: &Uuid, _, cx| {
                     match this.people.iter().position(|person| person == id) {
                         Some(index) => _ = this.people.remove(index),

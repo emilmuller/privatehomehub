@@ -7,7 +7,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_calendar_ui::Tint;
 use hub_client::protocol::{
-    calendar::{Audience, Calendar, CalendarContent, When},
+    Audience,
+    calendar::{Calendar, CalendarContent, When},
     papers::{Proposal, Suggested},
 };
 use hub_ui::{ActiveStyle, Choice, DateField, Field, Picked, date_state};
@@ -98,8 +99,8 @@ impl Edit {
                 let own: Vec<_> = own.collect();
                 let options = own.iter().map(|calendar| {
                     let name = match calendar.audience {
-                        Audience::Family => calendar.details.name.clone(),
-                        Audience::OnlyMe => format!("{} (private)", calendar.details.name),
+                        Audience::Home => calendar.details.name.clone(),
+                        Audience::Private => format!("{} (private)", calendar.details.name),
                     };
                     Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
                 });

@@ -11,8 +11,8 @@ use anyhow::Context;
 use hub_client::{
     Hub as Known, Session, SignUp,
     protocol::{
-        FRIENDS_HOME_PORT, HubLink, NewAlbum, NewFolder, Space, TEST_HOME_PORT,
-        calendar::{Audience, CalendarContent},
+        Audience, FRIENDS_HOME_PORT, HubLink, NewAlbum, NewFolder, TEST_HOME_PORT,
+        calendar::CalendarContent,
         homes::{ALBUMS, Access, CALENDARS, FILES, SCREENS},
         screens::{Doing, Touch},
     },
@@ -73,9 +73,9 @@ const CABIN: [&str; 10] = [
 
 /// An album in each direction.
 async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &Path) -> anyhow::Result<()> {
-    let cabin = kari.create_album(&NewAlbum { space: Space::Household, name: "At the cabin".into() }).await?;
+    let cabin = kari.create_album(&NewAlbum { space: Audience::Home, name: "At the cabin".into() }).await?;
     for name in CABIN.map(|name| samples.join(name)).iter().filter(|path| path.is_file()) {
-        let photo = kari.upload(name, Space::Household, None, |_| {}).await?;
+        let photo = kari.upload(name, Audience::Home, None, |_| {}).await?;
         kari.add_to_album(cabin.id, photo.id).await?;
     }
     kari.share_with_home(ALBUMS, &cabin.id.to_string(), bobs_home, Access::Edit).await?;
@@ -91,18 +91,14 @@ async fn share_photos(kari: &Session, bob: &Session, bobs_home: Uuid, samples: &
 /// there is football.
 async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path) -> anyhow::Result<()> {
     let cabin =
-        calendar::add(kari, Audience::Family, "Cabin bookings", "#12A383", Some("🏡"), CalendarContent::Events).await?;
+        calendar::add(kari, Audience::Home, "Cabin bookings", "#12A383", Some("🏡"), CalendarContent::Events).await?;
     calendar::plan(kari, cabin, BOOKINGS).await?;
     kari.share_with_home(CALENDARS, &cabin.to_string(), bobs_home, Access::Edit).await?;
 
     let scratch = data.join("cabin");
     fs::create_dir_all(&scratch)?;
-    let folder = |parent, name: &str| NewFolder {
-        space: Space::Household,
-        parent,
-        name: name.into(),
-        keep_out_of_photos: false,
-    };
+    let folder =
+        |parent, name: &str| NewFolder { space: Audience::Home, parent, name: name.into(), keep_out_of_photos: false };
     let guide = kari.create_folder(&folder(None, "Cabin guide")).await?.id;
     let trips = kari.create_folder(&folder(Some(guide), "Trips nearby")).await?.id;
     for (parent, name, text) in
@@ -110,7 +106,7 @@ async fn share_plans(kari: &Session, bob: &Session, bobs_home: Uuid, data: &Path
     {
         let path = scratch.join(name);
         fs::write(&path, text)?;
-        kari.upload(&path, Space::Household, Some(parent), |_| {}).await?;
+        kari.upload(&path, Audience::Home, Some(parent), |_| {}).await?;
     }
     fs::remove_dir_all(&scratch)?;
     kari.share_with_home(FILES, &guide.to_string(), bobs_home, Access::Edit).await?;

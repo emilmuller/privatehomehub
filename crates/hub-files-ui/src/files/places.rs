@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{Account, keep, on_change, online};
-use hub_client::protocol::{File, FileKind, FolderPlace, Space};
+use hub_client::protocol::{Audience, File, FileKind, FolderPlace};
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::uploads::Target;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Where {
     /// What is in no folder.
-    Top(Space),
+    Top(Audience),
     Folder(Uuid),
     /// What came last, wherever it is.
     Recent,
@@ -25,8 +25,8 @@ pub enum Where {
 impl Where {
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "household" => Some(Self::Top(Space::Household)),
-            "private" => Some(Self::Top(Space::Private)),
+            "household" => Some(Self::Top(Audience::Home)),
+            "private" => Some(Self::Top(Audience::Private)),
             "recent" => Some(Self::Recent),
             "trash" => Some(Self::Trash),
             id => id.parse().ok().map(Self::Folder),
@@ -36,8 +36,8 @@ impl Where {
     /// To remember it by, also after the app was closed.
     pub fn key(&self) -> String {
         match self {
-            Self::Top(Space::Household) => "household".into(),
-            Self::Top(Space::Private) => "private".into(),
+            Self::Top(Audience::Home) => "household".into(),
+            Self::Top(Audience::Private) => "private".into(),
             Self::Folder(id) => id.to_string(),
             Self::Recent => "recent".into(),
             Self::Trash => "trash".into(),
@@ -48,7 +48,7 @@ impl Where {
     /// For its tab, and in front of its path.
     pub fn icon(&self) -> Icon {
         match self {
-            Self::Top(Space::Private) => Icon::Lock,
+            Self::Top(Audience::Private) => Icon::Lock,
             Self::Top(_) => Icon::People,
             Self::Recent => Icon::Clock,
             Self::Trash => Icon::Delete,
@@ -62,7 +62,7 @@ impl Where {
         matches!(self, Self::Recent | Self::Trash | Self::Found(_))
     }
 
-    pub fn of(space: Space, folder: Option<Uuid>) -> Self {
+    pub fn of(space: Audience, folder: Option<Uuid>) -> Self {
         folder.map_or(Self::Top(space), Self::Folder)
     }
 
@@ -72,10 +72,10 @@ impl Where {
     }
 }
 
-pub fn name_of(space: Space) -> &'static str {
+pub fn name_of(space: Audience) -> &'static str {
     match space {
-        Space::Household => "Everyone at home",
-        Space::Private => "Private",
+        Audience::Home => "Everyone at home",
+        Audience::Private => "Private",
     }
 }
 
@@ -218,12 +218,12 @@ impl Folders {
         let mut steps = text.split(['/', '\\']).map(str::trim).filter(|step| !step.is_empty());
         let first = steps.next()?;
         let starts = match (first, first.to_lowercase().as_str()) {
-            (_, "everyone at home" | "everyone") => vec![Where::Top(Space::Household)],
-            (_, "private" | "me") => vec![Where::Top(Space::Private)],
+            (_, "everyone at home" | "everyone") => vec![Where::Top(Audience::Home)],
+            (_, "private" | "me") => vec![Where::Top(Audience::Private)],
             (_, "recent") => vec![Where::Recent],
             (_, "trash") => vec![Where::Trash],
             _ => {
-                let from = [here.clone(), Where::Top(Space::Household), Where::Top(Space::Private)];
+                let from = [here.clone(), Where::Top(Audience::Home), Where::Top(Audience::Private)];
                 from.iter().filter_map(|from| self.step(from, first)).collect()
             }
         };
@@ -256,7 +256,7 @@ impl Folders {
             None if text.contains(['/', '\\']) => Vec::new(),
             // Any folder will do as long as nobody said where it is.
             None => {
-                let tops = [Where::Top(Space::Household), Where::Top(Space::Private)];
+                let tops = [Where::Top(Audience::Home), Where::Top(Audience::Private)];
                 let mut folders: Vec<&FolderPlace> =
                     if name.is_empty() { Vec::new() } else { self.all.values().collect() };
                 folders.sort_by_cached_key(|folder| natural(&folder.name));
@@ -288,11 +288,11 @@ mod tests {
         };
         let mut folders = Folders::default();
         folders.set(vec![
-            folder(1, 0, "Trips", Space::Household),
-            folder(2, 1, "Italy 10", Space::Household),
-            folder(3, 1, "Italy 9", Space::Household),
-            folder(4, 3, "Maps", Space::Household),
-            folder(5, 0, "Taxes", Space::Private),
+            folder(1, 0, "Trips", Audience::Home),
+            folder(2, 1, "Italy 10", Audience::Home),
+            folder(3, 1, "Italy 9", Audience::Home),
+            folder(4, 3, "Maps", Audience::Home),
+            folder(5, 0, "Taxes", Audience::Private),
         ]);
         folders
     }
@@ -305,10 +305,10 @@ mod tests {
     fn paths_lead_where_they_say() {
         let folders = folders();
         assert_eq!(folders.written(&at(4)), "Everyone at home/Trips/Italy 9/Maps");
-        for place in [at(4), at(5), Where::Top(Space::Private), Where::Trash] {
+        for place in [at(4), at(5), Where::Top(Audience::Private), Where::Trash] {
             assert_eq!(folders.find(&folders.written(&place), &Where::Recent), Some(place));
         }
-        let top = Where::Top(Space::Household);
+        let top = Where::Top(Audience::Home);
         assert_eq!(folders.find(r"trips\ITALY 10\", &top), Some(at(2)));
         assert_eq!(folders.find("maps", &at(3)), Some(at(4)));
         assert_eq!(folders.find("../Italy 10", &at(3)), Some(at(2)));

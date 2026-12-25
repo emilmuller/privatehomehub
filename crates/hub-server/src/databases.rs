@@ -4,7 +4,7 @@ use anyhow::Context;
 use hub_home::{Furnish, Home, PrivateHomes, RestorePoints};
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
-use hub_protocol::calendar::Audience;
+use hub_protocol::Audience;
 use hub_vault::Vault;
 use sqlx::{
     PgPool,
@@ -47,13 +47,13 @@ fn features(family: &Home) -> Vec<Furnish> {
             let family = family.clone();
             Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
         }),
-        Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) })),
-        Arc::new(|home| Box::pin(async move { Ok(hub_screens::move_in(&home, Audience::OnlyMe).await?) })),
+        Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::Private).await?) })),
+        Arc::new(|home| Box::pin(async move { Ok(hub_screens::move_in(&home, Audience::Private).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_look::furnish(home).await?) })),
         Arc::new(|home| Box::pin(async { Ok(hub_front::furnish(home).await?) })),
-        Arc::new(|home| Box::pin(hub_day::furnish(home, Audience::OnlyMe))),
+        Arc::new(|home| Box::pin(hub_day::furnish(home, Audience::Private))),
         Arc::new(|home| Box::pin(async { Ok(hub_projects::furnish(home).await?) })),
     ]
 }
@@ -149,9 +149,9 @@ impl Databases {
         let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
         home.ensure_assistant().await?;
-        hub_calendar::furnish(home.clone(), Audience::Family).await?;
+        hub_calendar::furnish(home.clone(), Audience::Home).await?;
         hub_screens::furnish(&home).await?;
-        hub_day::furnish(home.clone(), Audience::Family).await?;
+        hub_day::furnish(home.clone(), Audience::Home).await?;
         hub_projects::furnish(home.clone()).await?;
         let pools = [files, messages, sources, homes, posts, plugins, wiki].map(|database| database.pool(admin));
         Ok((vault, home, restore_points, pools))

@@ -5,7 +5,10 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use hub_protocol::calendar::{Audience, Calendar, CalendarContent};
+use hub_protocol::{
+    Audience,
+    calendar::{Calendar, CalendarContent},
+};
 use jiff::{civil::DateTime, tz::TimeZone};
 use reqwest::{
     StatusCode,
@@ -47,9 +50,9 @@ impl Calendars {
 
     /// Brings the ones up to date that nobody looked at for a while.
     pub async fn look_at_followed(&self) {
-        let mut homes = vec![(self.family.clone(), Audience::Family)];
+        let mut homes = vec![(self.family.clone(), Audience::Home)];
         // Nobody has opened the others since the hub started.
-        homes.extend(self.private.opened().into_iter().map(|private| (private.home, Audience::OnlyMe)));
+        homes.extend(self.private.opened().into_iter().map(|private| (private.home, Audience::Private)));
         for (home, audience) in homes {
             if let Err(error) = self.look_around(home, audience).await {
                 tracing::warn!("Followed calendars cannot be brought up to date: {error}");

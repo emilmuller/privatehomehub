@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_protocol::calendar::Audience;
+use hub_protocol::Audience;
 use uuid::Uuid;
 
 use crate::{CalendarError, Calendars, Result, Viewer, store::Back};
