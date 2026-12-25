@@ -503,18 +503,17 @@ pub fn map(mut tables: Vec<String>, most: usize) -> String {
         return tables.join("\n\n") + &own;
     }
     let full = tables.clone();
-    let mut longest: Vec<usize> = (0..tables.len()).collect();
-    longest.sort_by_key(|at| std::cmp::Reverse(full[*at].len()));
-    for shorter in [names_only, purpose_only] {
-        for &at in &longest {
-            if length <= most {
-                break;
-            }
-            let brief = shorter(&full[at]);
-            if brief.len() < tables[at].len() {
-                length = length - tables[at].len() + brief.len();
-                tables[at] = brief;
-            }
+    // What is the longest right now is shortened by one step, until it fits.
+    let steps: [fn(&str) -> String; 2] = [names_only, purpose_only];
+    let mut taken = vec![0; tables.len()];
+    while length > most {
+        let left = (0..tables.len()).filter(|at| taken[*at] < steps.len());
+        let Some(at) = left.max_by_key(|at| tables[*at].len()) else { break };
+        let brief = steps[taken[at]](&full[at]);
+        taken[at] += 1;
+        if brief.len() < tables[at].len() {
+            length = length - tables[at].len() + brief.len();
+            tables[at] = brief;
         }
     }
     let note = "Tables with only the [names] of their columns or without any are shortened. describe_data shows them in \
