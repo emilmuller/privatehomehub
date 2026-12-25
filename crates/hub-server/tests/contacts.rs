@@ -1,17 +1,19 @@
-//! Contacts: those of the family, those that somebody keeps to themselves, and how to reach everybody at home.
+//! Contacts: who can see the ones that somebody adds, and how to reach everybody at home.
 
 mod common;
 
 use std::time::Duration;
 
-use common::{TestHub, family, refusal};
+use common::{TestHub, family, family_with_leo, refusal};
 use futures::StreamExt;
 use hub_client::{
     Session,
     protocol::{
-        Audience, Changed, ProblemCode,
+        Audience, Changed, NewTag, ProblemCode, Tagged,
         calendar::AgendaRequest,
-        contacts::{CONTACTS, Contact, ImportContacts, ImportedContacts, Way, Ways},
+        contacts::{CONTACTS, Contact, ImportContacts, ImportedContacts, Introduce, KNOWN, Way, Ways, Whom},
+        homes,
+        notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
         search::Find,
     },
 };
@@ -23,7 +25,7 @@ fn way(label: &str, value: &str) -> Way {
 }
 
 fn contact(name: &str, audience: Audience, ways: Ways) -> Contact {
-    Contact { id: Uuid::now_v7(), audience, name: name.into(), about: String::new(), birthday: None, ways }
+    Contact { audience, name: name.into(), ways, ..Contact::new() }
 }
 
 async fn names(session: &Session) -> Vec<String> {
@@ -69,15 +71,15 @@ async fn contacts_are_for_the_family_or_for_one_person() {
     );
     assert_eq!(refusal(anna.remove_contact(own.id).await.unwrap_err()), ProblemCode::NotFound);
 
-    // Everybody can change those of the family, and make them private or bring them back.
-    anna.save_contact(&Contact { name: "Kari Lund Vik".into(), audience: Audience::Private, ..dentist.clone() })
-        .await
-        .unwrap();
-    assert_eq!(
-        (names(&anna).await, names(&emil).await),
-        (vec!["Kari Lund Vik".to_owned()], vec!["Dr. Moe".to_owned()])
-    );
-    anna.save_contact(&dentist).await.unwrap();
+    // Everybody can change those of the family. Only whoever added one can hide it from the others.
+    let changed = Contact { name: "Kari Lund Vik".into(), ..dentist.clone() };
+    anna.save_contact(&changed).await.unwrap();
+    assert_eq!(names(&emil).await, ["Dr. Moe", "Kari Lund Vik"]);
+    let hidden = Contact { audience: Audience::Private, ..changed.clone() };
+    assert_eq!(refusal(anna.save_contact(&hidden).await.unwrap_err()), ProblemCode::Refused);
+    emil.save_contact(&hidden).await.unwrap();
+    assert_eq!((names(&emil).await.len(), names(&anna).await), (2, vec![]));
+    emil.save_contact(&dentist).await.unwrap();
     emil.remove_contact(dentist.id).await.unwrap();
     assert!(names(&anna).await.is_empty());
     assert_eq!(
@@ -99,6 +101,253 @@ async fn contacts_are_for_the_family_or_for_one_person() {
     }
     assert_eq!((found[0].title.as_str(), &*found[0].kind), ("Kari Lund", "contact"));
     assert!(found[0].text.contains("Work: +47 22 33 44 55"), "{}", found[0].text);
+}
+
+/// Somebody from work, whom nobody else at home hears of until they are shared.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_adds_a_contact_decides_who_sees_it() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let person = async |session: &Session| session.me().await.unwrap().person.id;
+    let (emil_id, anna_id) = (person(&emil).await, person(&anna).await);
+    let birthday = date(1984, 9, 12);
+    let colleague = Contact {
+        name: "Jonas Berg".into(),
+        about: "Works with me".into(),
+        birthday: Some(birthday),
+        ..Contact::new()
+    };
+    emil.save_contact(&colleague).await.unwrap();
+    let seen = async |session: &Session| {
+        let found = Find { text: "Jonas".into(), most: 5, ..Find::default() };
+        let found = session.find(&found).await.unwrap().finds.iter().any(|find| find.title == "Jonas Berg");
+        let day = on(session, date(2027, 9, 12)).await.contains(&"Jonas Berg turns 43".to_owned());
+        let changes = session.recent_changes(None).await.unwrap().changes;
+        let changes = changes.iter().any(|change| change.things.iter().any(|thing| thing.name == "Jonas Berg"));
+        (names(session).await.contains(&"Jonas Berg".to_owned()), found, day, changes)
+    };
+    // The search needs a moment for what is new.
+    let sees = async |session: &Session| {
+        for _ in 0..100 {
+            let (listed, found, day, changes) = seen(session).await;
+            assert!(listed && day, "{listed} {day}");
+            if found {
+                return changes;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the search doesn't find the contact");
+    };
+    let nothing = (false, false, false, false);
+    assert!(sees(&emil).await, "it is among the last changes");
+    assert_eq!((seen(&anna).await, seen(&leo).await), (nothing, nothing));
+    let there = emil.contacts().await.unwrap().contacts.remove(0);
+    assert_eq!((there.audience, there.added_by), (Audience::Private, Some(emil_id)));
+
+    // Not even with its id.
+    let id = colleague.id.to_string();
+    let share = async |session: &Session, audience| session.show_to(homes::CONTACTS, &id, audience).await;
+    assert_eq!(refusal(share(&anna, Audience::Home).await.unwrap_err()), ProblemCode::NotFound);
+
+    // Emil shows it to Anna, and to nobody else.
+    let circle = Audience::Circle(emil.choose_people(None, vec![emil_id, anna_id]).await.unwrap().id);
+    share(&emil, circle).await.unwrap();
+    sees(&emil).await;
+    sees(&anna).await;
+    assert_eq!(seen(&leo).await, nothing);
+    // Anna may show it to everyone, as she sees it. Only Emil can hide it again, and then it is as if it never was there.
+    share(&anna, Audience::Home).await.unwrap();
+    sees(&leo).await;
+    assert_eq!(refusal(share(&anna, circle).await.unwrap_err()), ProblemCode::Refused);
+    share(&emil, Audience::Private).await.unwrap();
+    sees(&emil).await;
+    assert_eq!((seen(&anna).await, seen(&leo).await), (nothing, nothing));
+}
+
+/// A photo is for some people, and a contact for others. Whoever sees only one of them hears nothing of the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contact_in_a_photo_is_for_those_who_see_both() {
+    let hub = TestHub::start().await;
+    let (emil, anna, leo) = family_with_leo(&hub).await;
+    let device = tempfile::tempdir().unwrap();
+    let upload = async |name: &str, color, audience| {
+        let path = device.path().join(name);
+        std::fs::write(&path, common::people::photo(color)).unwrap();
+        emil.upload(&path, audience, None, |_| ()).await.unwrap().id
+    };
+    let (party, desk) =
+        (upload("a.png", [200, 80, 40], Audience::Home).await, upload("b.png", [9, 80, 40], Audience::Private).await);
+    let maja = Contact { name: "Maja Strand".into(), ..Contact::new() };
+    emil.save_contact(&maja).await.unwrap();
+    let tag = NewTag::of(Tagged::Contact(maja.id));
+
+    // Whoever cannot see the contact cannot even find out that it exists.
+    assert_eq!(refusal(anna.add_tag(party, &tag).await.unwrap_err()), ProblemCode::NotFound);
+    let mut news = std::pin::pin!(anna.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    let there = emil.add_tag(party, &tag).await.unwrap();
+    emil.add_tag(desk, &tag).await.unwrap();
+    assert_eq!((there.tag.name.as_str(), there.seen_by), ("Maja Strand", Some(Audience::Private)));
+    assert!(!common::hears(&mut news, "tags").await);
+
+    let seen = async |session: &Session| {
+        let tags = session.tags(party).await.unwrap().into_iter().map(|tag| tag.tag.name).collect::<Vec<_>>();
+        let details = session.details(party).await.unwrap().tags.len();
+        let known = session.contacts_in_photos().await.unwrap();
+        let known = known.into_iter().map(|one| (one.name, one.count)).collect::<Vec<_>>();
+        let of = session.photos_of(maja.id, 0).await.unwrap().len();
+        let found = session.search(None, "Maja", Some(true)).await.unwrap().files.len();
+        let everywhere = async |find: Find| {
+            let finds = session.find(&Find { most: 20, ..find }).await.unwrap().finds;
+            finds.iter().filter(|find| [party, desk].contains(&find.id)).count()
+        };
+        let named = everywhere(Find { text: "maja strand".into(), ..Find::default() }).await;
+        let with = everywhere(Find { with: vec![maja.id], ..Find::default() }).await;
+        assert_eq!(tags.len(), details);
+        (tags, known, [of, found, named, with])
+    };
+    let nothing = (vec![], vec![], [0; 4]);
+    let all =
+        |photos: usize| (vec!["Maja Strand".to_owned()], vec![("Maja Strand".to_owned(), photos as u64)], [photos; 4]);
+    // The search needs a moment for new photos.
+    let sees = async |session: &Session, photos| {
+        for _ in 0..100 {
+            if seen(session).await == all(photos) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(seen(session).await, all(photos));
+    };
+    sees(&emil, 2).await;
+    assert_eq!((seen(&anna).await, seen(&leo).await), (nothing.clone(), nothing.clone()));
+    // Not even if somebody knows which tag it is.
+    anna.remove_tag(party, there.id).await.unwrap();
+    sees(&emil, 2).await;
+
+    // The tag follows the contact.
+    let person = async |session: &Session| session.me().await.unwrap().person.id;
+    let circle = emil.choose_people(None, vec![person(&emil).await, person(&anna).await]).await.unwrap();
+    let id = maja.id.to_string();
+    emil.show_to(homes::CONTACTS, &id, Audience::Circle(circle.id)).await.unwrap();
+    sees(&emil, 2).await;
+    sees(&anna, 1).await;
+    assert_eq!(seen(&leo).await, nothing);
+    emil.show_to(homes::CONTACTS, &id, Audience::Private).await.unwrap();
+    assert_eq!(seen(&anna).await, nothing);
+    emil.show_to(homes::CONTACTS, &id, Audience::Home).await.unwrap();
+    sees(&leo, 1).await;
+    leo.remove_tag(party, there.id).await.unwrap();
+    assert!(emil.tags(party).await.unwrap().is_empty());
+
+    // Once the contact is gone, so is what it was in.
+    emil.remove_contact(maja.id).await.unwrap();
+    assert!(emil.contacts_in_photos().await.unwrap().is_empty() && emil.tags(desk).await.unwrap().is_empty());
+}
+
+/// Everyone at home could see every new contact once. Whoever added one hears that this is different now.
+#[tokio::test(flavor = "multi_thread")]
+async fn contacts_from_before_stay_the_way_they_are_until_somebody_decides() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    for name in ["Kari Lund", "Nordvang School"] {
+        emil.save_contact(&contact(name, Audience::Home, Ways::default())).await.unwrap();
+    }
+    let about = async |session: &Session| -> Option<Notice> {
+        session.notices().await.unwrap().into_iter().find(|notice| notice.id.starts_with("contacts:"))
+    };
+    assert_eq!(about(&emil).await, None);
+    sqlx::query("update entities set created_at = created_at - interval '1 day' where kind = 'contact'")
+        .execute(&mut hub.home().await)
+        .await
+        .unwrap();
+    assert_eq!((names(&anna).await.len(), about(&anna).await), (2, None));
+    let notice = about(&emil).await.unwrap();
+    assert_eq!(notice.title, "Everyone at home can see 2 contacts you added earlier");
+    assert_eq!(notice.opens.map(|thing| thing.kind), Some(ThingKind::Contacts));
+    let Does::Touch(touch) = &notice.presses[0].does else { panic!("{:?}", notice.presses) };
+    let press = PressNotice { id: notice.id.clone(), with: Some(touch.clone()) };
+    let pressed = emil.press_notice(&press).await.unwrap();
+    assert_eq!((names(&emil).await.len(), names(&anna).await.len(), about(&emil).await), (2, 0, None));
+    emil.take_back_press(&TakeBack { id: notice.id, with: pressed.back.unwrap() }).await.unwrap();
+    assert_eq!(names(&anna).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_somebody_is_to_one_person_stays_with_them() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let say = |address: &str, who: Option<Whom>, relation: Option<&str>| Introduce {
+        address: Some(address.into()),
+        who,
+        relation: relation.map(Into::into),
+    };
+    let dentist = contact(
+        "Kari Lund",
+        Audience::Home,
+        Ways { emails: vec![way("Work", "kari@clinic.example")], ..Ways::default() },
+    );
+    emil.save_contact(&dentist).await.unwrap();
+    let dentist = Contact { added_by: Some(emil.me().await.unwrap().person.id), ..dentist };
+    let mut news = std::pin::pin!(anna.changes());
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+
+    // Another address of a contact that everybody sees.
+    let known = emil.introduce(&say("Kari@Home.example", Some(Whom::Known(dentist.id)), Some(" my  mother "))).await;
+    let known = known.unwrap().unwrap();
+    assert_eq!(
+        (known.id, &*known.name, &*known.relation, known.lives_here),
+        (dentist.id, "Kari Lund", "mother", false)
+    );
+    let theirs = emil.contacts().await.unwrap();
+    assert_eq!(theirs.contacts, std::slice::from_ref(&dentist));
+    assert_eq!((theirs.known[0].id, &theirs.known[0].emails[..]), (dentist.id, &[way("", "kari@home.example")][..]));
+    // Anna sees and hears nothing of it, and may say something else.
+    let seen = anna.contacts().await.unwrap();
+    assert_eq!((&seen.contacts[..], seen.known.len()), (std::slice::from_ref(&dentist), 0));
+    let known = anna.introduce(&say("kari@clinic.example", Some(Whom::Known(dentist.id)), Some("dentist"))).await;
+    assert_eq!(known.unwrap().unwrap().relation, "dentist");
+    assert_eq!(emil.contacts().await.unwrap().known[0].relation, "mother");
+    assert!(common::hears(&mut news, KNOWN).await);
+
+    // Somebody new, who is only in the contacts of whoever said it.
+    let id = Uuid::now_v7();
+    let new = Whom::New { id, name: "Tove".into() };
+    emil.introduce(&say("tove@post.example", Some(new.clone()), None)).await.unwrap().unwrap();
+    assert_eq!((names(&emil).await.len(), names(&anna).await.len()), (2, 1));
+    // An address is only ever that of one, and what was said about them stays when another address comes.
+    emil.introduce(&say("kari@home.example", Some(Whom::Known(id)), None)).await.unwrap();
+    let theirs = emil.contacts().await.unwrap();
+    let tove = theirs.contacts.iter().find(|contact| contact.id == id).unwrap();
+    assert_eq!(tove.ways.emails, [way("", "tove@post.example"), way("", "kari@home.example")]);
+    assert_eq!((theirs.known.len(), &*theirs.known[0].relation, theirs.known[0].emails.len()), (1, "mother", 0));
+    // It was a mistake.
+    assert_eq!(emil.introduce(&say("tove@post.example", None, None)).await.unwrap(), None);
+    // That is where everybody can see it, so it is not only for Emil to say.
+    let refused = emil.introduce(&say("kari@clinic.example", None, None)).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::Refused);
+    // Nobody can name somebody whom they do not see.
+    let own = contact("Dr. Moe", Audience::Private, Ways::default());
+    emil.save_contact(&own).await.unwrap();
+    let refused = anna.introduce(&say("moe@post.example", Some(Whom::Known(own.id)), None)).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::NotFound);
+
+    // Somebody who lives here, too.
+    let person = anna.me().await.unwrap().person.id;
+    let known = emil.introduce(&say("anna@work.example", Some(Whom::Known(person)), Some("wife"))).await;
+    assert!(known.unwrap().unwrap().lives_here);
+    assert!(anna.contacts().await.unwrap().people.is_empty());
+    // What she is to him has nothing to do with an address.
+    let only =
+        |relation: &str| Introduce { address: None, who: Some(Whom::Known(person)), relation: Some(relation.into()) };
+    assert_eq!(emil.introduce(&only("partner")).await.unwrap().unwrap().relation, "partner");
+    emil.introduce(&only("")).await.unwrap();
+    let theirs = emil.contacts().await.unwrap().known;
+    let of_her = theirs.iter().find(|known| known.id == person).unwrap();
+    assert_eq!((&*of_her.relation, &of_her.emails[..]), ("", &[way("", "anna@work.example")][..]));
+    // Without an address, there has to be somebody whom it is about.
+    let refused = emil.introduce(&Introduce { address: None, who: None, relation: None }).await.unwrap_err();
+    assert_eq!(refusal(refused), ProblemCode::Refused);
 }
 
 #[tokio::test(flavor = "multi_thread")]

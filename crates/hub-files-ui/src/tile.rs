@@ -6,9 +6,9 @@ use gpui_kit::{
 };
 use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
-use hub_ui::{ActiveStyle, Icon, StyledText, ring_inside};
+use hub_ui::{ActiveStyle, Icon, StyledText, choose_button, motion::mix, ring_inside};
 
-use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
+use crate::{cover, pictures::Pictures};
 
 pub const RADIUS: Pixels = px(4.);
 /// Quick, and without swinging.
@@ -36,17 +36,55 @@ pub fn tile(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let on_click = std::rc::Rc::new(on_click);
+    let on_choose = on_click.clone();
+    let open = move |event: &ClickEvent, window: &mut Window, cx: &mut App| on_click(false, event, window, cx);
+    let (tile, is_hovered) = lifted(photo, place, being, pictures, open, window, cx);
+    tile.child(choose_button(
+        photo.id.into(),
+        being.chosen,
+        being.choosing || is_hovered,
+        (Hsla { a: 0.9, ..white() }, Hsla { a: 0.15, ..black() }),
+        move |event, window, cx| {
+            cx.stop_propagation();
+            on_choose(true, event, window, cx);
+        },
+        cx,
+    ))
+}
+
+/// The same where photos are only looked at.
+pub fn plain_tile(
+    photo: &WallPhoto,
+    place: Bounds<Pixels>,
+    pictures: &Entity<Pictures>,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| open(window, cx);
+    lifted(photo, place, Being::default(), pictures, open, window, cx).0
+}
+
+/// A photo that comes a little closer under the pointer, and whether that is there.
+fn lifted(
+    photo: &WallPhoto,
+    place: Bounds<Pixels>,
+    being: Being,
+    pictures: &Entity<Pictures>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (gpui_kit::Stateful<gpui_kit::Div>, bool) {
     let accent = cx.style().colors.accent;
     let id = ElementId::from(photo.id);
     let hovered = window.use_keyed_state((id.clone(), "hovered"), cx, |_, _: &mut Context<bool>| false);
     let is_hovered = *hovered.read(cx);
-    let on_click = std::rc::Rc::new(on_click);
-    let on_choose = on_click.clone();
     let (moves, id_of_photo, shown_by) = (photo.moves, photo.id, pictures.clone());
     let longest = place.size.width.max(place.size.height).as_f32();
     let (photo, pictures) = (photo.clone(), pictures.clone());
 
-    div()
+    let tile = div()
         .id(id.clone())
         .role(Role::Button)
         .aria_label(format!("Photo of {}", hub_app::words::ago(photo.taken_at)))
@@ -68,7 +106,7 @@ pub fn tile(
                 cx.notify();
             })
         })
-        .on_click(move |event, window, cx| on_click(false, event, window, cx))
+        .on_click(on_click)
         .when(being.away, |this| this.opacity(0.))
         // The spring adds what it holds last, so it gets a layer of its own below the button.
         .child(div().absolute().inset_0().with_spring(
@@ -89,18 +127,8 @@ pub fn tile(
                 }
             },
         ))
-        .when(being.at, |this| this.child(ring_inside(RADIUS, cx)))
-        .child(choose_button(
-            id,
-            being.chosen,
-            being.choosing || is_hovered,
-            (Hsla { a: 0.9, ..white() }, Hsla { a: 0.15, ..black() }),
-            move |event, window, cx| {
-                cx.stop_propagation();
-                on_choose(true, event, window, cx);
-            },
-            cx,
-        ))
+        .when(being.at, |this| this.child(ring_inside(RADIUS, cx)));
+    (tile, is_hovered)
 }
 
 /// Drawn last, so that it can use the value of the spring.

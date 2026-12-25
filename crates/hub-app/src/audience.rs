@@ -1,8 +1,10 @@
 //! Who may see something, in the same words and with the same signs in every part of the app.
 
-use gpui_kit::{App, BorrowAppContext, Global, SharedString};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, BorrowAppContext, Global, Hsla, SharedString, div, px};
 use hub_client::protocol::{Audience, Circle};
-use hub_ui::Icon;
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText};
 use uuid::Uuid;
 
 use crate::{Account, HomePeople};
@@ -42,6 +44,90 @@ pub fn seen_by(audience: Audience, cx: &App) -> SharedString {
     audience.label(cx.global::<Account>().me.person.id, HomePeople::with_account(cx), Circles::all(cx)).into()
 }
 
+/// Who is in a group that has a name: “You and Kari”. For anything else, [`seen_by`] says it already.
+pub fn seen_by_members(audience: Audience, cx: &App) -> Option<SharedString> {
+    let Audience::Circle(id) = audience else { return None };
+    let group = Circles::get(id, cx).filter(|circle| circle.name.is_some())?;
+    Some(members(group, cx))
+}
+
+fn members(circle: &Circle, cx: &App) -> SharedString {
+    let me = cx.global::<Account>().me.person.id;
+    Circle { name: None, ..circle.clone() }.label(me, HomePeople::with_account(cx)).into()
+}
+
+/// The same as [`seen_by`], also for whoever doesn't know the group: “Parents (you and Kari)”.
+pub fn seen_by_whom(audience: Audience, cx: &App) -> SharedString {
+    let name = seen_by(audience, cx);
+    match seen_by_members(audience, cx) {
+        Some(people) => format!("{name} ({})", inside(&people)).into(),
+        None => name,
+    }
+}
+
+/// The way it is written in the middle of a sentence: “Only you and Kari can see files here.”
+fn inside(people: &str) -> String {
+    // Anything else is the name of somebody.
+    match people.split([' ', ',']).next() {
+        Some("You" | "Everyone" | "Only" | "Some") => people[..1].to_lowercase() + &people[1..],
+        _ => people.into(),
+    }
+}
+
+/// The whole sentence about what is in one place: “Only you and Kari can see files here.”
+pub fn who_can_see(audience: Audience, what: &str, cx: &App) -> SharedString {
+    let people = seen_by_members(audience, cx).unwrap_or_else(|| seen_by(audience, cx));
+    match audience {
+        Audience::Home => format!("Everyone at home can see {what}."),
+        Audience::Private => format!("Only you can see {what}. Not even administrators can."),
+        Audience::Circle(_) if ["Everyone", "Only"].iter().any(|word| people.starts_with(word)) => {
+            format!("{people} can see {what}.")
+        }
+        Audience::Circle(_) => format!("Only {} can see {what}.", inside(&people)),
+    }
+    .into()
+}
+
+/// What a page is called that has `things` for them: “Files for Parents”, “Files for you and Kari”.
+pub fn things_for(audience: Audience, things: &str, cx: &App) -> SharedString {
+    let name = seen_by(audience, cx);
+    match audience {
+        Audience::Private => format!("Private {}", things.to_lowercase()),
+        _ if seen_by_members(audience, cx).is_some() => format!("{things} for {name}"),
+        _ => format!("{things} for {}", inside(&name)),
+    }
+    .into()
+}
+
+/// Who is in a group, as faces next to its name. Each lies a little over the one before, with a line around it in the
+/// color of what is `behind`. There are none for everyone, or for only one person.
+pub fn faces(audience: Audience, size: f32, behind: Hsla, cx: &App) -> Option<impl IntoElement + use<>> {
+    const MOST: usize = 4;
+    let Audience::Circle(id) = audience else { return None };
+    let circle = Circles::get(id, cx)?;
+    let style = cx.style();
+    let all = HomePeople::with_account(cx).iter().filter(|(id, _)| circle.people.contains(id));
+    let more = circle.people.len().saturating_sub(MOST);
+    let line = (size / 14.).clamp(1., 2.);
+    let faces = all.take(MOST).enumerate().map(|(index, (id, name))| {
+        div()
+            .flex_none()
+            .when(index > 0, |this| this.ml(px(-size * 0.3)))
+            .p(px(line))
+            .rounded_full()
+            .bg(behind)
+            .child(Avatar::new(name.clone()).of(*id).size(px(size)))
+    });
+    let faces: Vec<_> = faces.collect();
+    let more = (more > 0).then(|| {
+        div().pl(px(4.)).text_caption(&style).text_color(style.colors.text_tertiary).child(format!("+{more}"))
+    });
+    let who = members(circle, cx);
+    let faces =
+        div().id(("faces", id.as_u64_pair().1)).flex().flex_none().items_center().children(faces).children(more);
+    Some(faces.tooltip(move |window, cx| Tooltip::new(who.clone()).build(window, cx)))
+}
+
 pub fn seen_by_icon(audience: Audience) -> Icon {
     match audience {
         Audience::Home => Icon::People,
@@ -56,12 +142,8 @@ pub fn seen_by_means(audience: Audience, cx: &App) -> SharedString {
     match audience {
         Audience::Home => "Includes people who get an account later.".into(),
         Audience::Private => "Hidden from everyone but you.".into(),
-        Audience::Circle(id) => match Circles::get(id, cx).filter(|circle| circle.name.is_some()) {
-            Some(group) => {
-                let me = cx.global::<Account>().me.person.id;
-                let people = Circle { name: None, ..group.clone() }.label(me, HomePeople::with_account(cx));
-                format!("{people}. {HIDDEN}").into()
-            }
+        Audience::Circle(_) => match seen_by_members(audience, cx) {
+            Some(people) => format!("{people}. {HIDDEN}").into(),
             None => HIDDEN.into(),
         },
     }

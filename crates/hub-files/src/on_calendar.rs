@@ -20,8 +20,8 @@ use crate::{Files, FilesError, Result, Viewer, home_photos::is_screenshot};
 const ALBUM: &str = "album";
 const PERSON: &str = "person";
 
-/// Of each day, when somebody looks at many of them.
-const FEW: usize = 6;
+/// Of each day, when somebody looks at many of them. A large screen has room for so many beside each other.
+const FEW: usize = 12;
 /// When somebody looks at one day. More than this in a day is a photographer.
 const MOST: usize = 1000;
 /// Among how many of the best ones of a day the model looks for what does not belong there.
@@ -54,8 +54,21 @@ impl Provider for Files {
         "photos"
     }
 
-    fn about(&self, viewer: hub_calendar::Viewer) -> Answer<'_, Vec<ProviderAbout>> {
-        Box::pin(async move { Ok(vec![self.about_calendar(viewer).await.map_err(in_words)?]) })
+    fn about(&self, _: hub_calendar::Viewer) -> Answer<'_, Vec<ProviderAbout>> {
+        let about = ProviderAbout {
+            id: "photos".into(),
+            name: "Photos".into(),
+            about: "The best photos of each day".into(),
+            icon: "📷".into(),
+            options: vec![],
+            offer: Some(Audience::Home),
+            to_add: None,
+        };
+        Box::pin(async move { Ok(vec![about]) })
+    }
+
+    fn options<'a>(&'a self, viewer: hub_calendar::Viewer, _: &'a str) -> Answer<'a, Vec<ProviderOption>> {
+        Box::pin(async move { self.choices(viewer).await.map_err(in_words) })
     }
 
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>> {
@@ -74,26 +87,20 @@ fn in_words(error: FilesError) -> String {
 }
 
 impl Files {
-    async fn about_calendar(&self, viewer: hub_calendar::Viewer) -> Result<ProviderAbout> {
+    async fn choices(&self, viewer: hub_calendar::Viewer) -> Result<Vec<ProviderOption>> {
         let viewer = self.viewer(viewer.user, viewer.person, false).await?;
         let choice = |(id, name): (Uuid, String)| OptionChoice { id: id.to_string(), name };
         let albums = self.albums(&viewer).await?.into_iter().map(|album| choice((album.id, album.name))).collect();
-        let people = self.0.home.people().await?.into_iter().map(|person| choice((person.id, person.name))).collect();
+        let mut people: Vec<_> =
+            self.0.home.people().await?.into_iter().map(|person| choice((person.id, person.name))).collect();
+        people.extend(self.contacts_to_find(&viewer).await?.into_iter().map(choice));
         let option = |id: &str, name: &str, any: &str, choices| ProviderOption {
             id: id.into(),
             name: name.into(),
             about: String::new(),
             kind: OptionKind::Choice { any: any.into(), choices },
         };
-        Ok(ProviderAbout {
-            id: "photos".into(),
-            name: "Photos".into(),
-            about: "The best photos of each day".into(),
-            icon: "📷".into(),
-            options: vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)],
-            offer: Some(Audience::Home),
-            to_add: None,
-        })
+        Ok(vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)])
     }
 
     async fn photo_days(&self, viewer: &Viewer, asked: &Asked) -> Result<Vec<Provided>> {
@@ -103,6 +110,10 @@ impl Files {
         let (album, person) = match (chosen(ALBUM).transpose(), chosen(PERSON).transpose()) {
             (Ok(album), Ok(person)) => (album, person),
             _ => return Ok(vec![]),
+        };
+        let sees_contact = match person {
+            Some(person) => self.sees_contact(viewer, person).await?,
+            None => false,
         };
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.name, i.blob, i.kind = 'video' as video, i.seconds, i.width, i.height, i.taken_at,
@@ -123,13 +134,15 @@ impl Files {
                        select from album_items ai join albums a on a.id = ai.album
                        where ai.album = $4 and ai.item = i.id and a.audience = any($1)))
                and ($5::uuid is null or exists (
-                       select from tags t where t.item = i.id and t.person = $5 and t.home is null))",
+                       select from tags t where t.item = i.id and t.person = $5 and t.home is null)
+                    or $6 and exists (select from contact_tags t where t.item = i.id and t.contact = $5))",
         )
         .bind(viewer.audiences())
         .bind(from.to_sqlx())
         .bind(to.to_sqlx())
         .bind(album)
         .bind(person)
+        .bind(sees_contact)
         .fetch_all(&self.0.pool)
         .await?;
 
@@ -142,7 +155,7 @@ impl Files {
         }
         let looked_at = days.values().flat_map(|rows| rows.iter().take(LOOKED_AT));
         let taste = self.taste(looked_at.map(|row| row.blob.as_slice()).collect()).await?;
-        let most = if asked.from.saturating_add(1.day()) >= asked.to { MOST } else { FEW };
+        let is_one_day = asked.from.saturating_add(1.day()) >= asked.to;
         let days = days.into_iter().filter_map(|(day, rows)| {
             let count = rows.len();
             let mut best: Vec<Row> = Vec::new();
@@ -159,7 +172,9 @@ impl Files {
             if best.is_empty() {
                 return None;
             }
-            let photos = best.into_iter().chain(others).take(most).map(|row| row.show(viewer)).collect();
+            // Among many days, nobody looks for screenshots or for the same thing twice. The count includes them.
+            let others = others.into_iter().take(if is_one_day { MOST - best.len() } else { 0 });
+            let photos = best.into_iter().chain(others).map(|row| row.show(viewer)).collect();
             let title = if count == 1 { "1 photo".into() } else { format!("{count} photos") };
             let look = Look::Photos { photos, count: count as u32 };
             Some(Provided { look, ..Provided::new(title, When::Days { first: day, last: day }) })

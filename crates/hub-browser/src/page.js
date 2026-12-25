@@ -29,6 +29,21 @@
         return element.getAttribute('aria-hidden') !== 'true';
     };
 
+    // Only people type here, and nobody else reads it. Many forms do not say what a field is for, but its name does.
+    const SECRET = /(^|\s)(current-password|new-password|one-time-code|cc-(number|csc|exp|exp-month|exp-year))(\s|$)/;
+    const CARD = /card[-_ ]?(number|num|no)\b|cardnumber|\bcc[-_]?(num|number|csc|cvc)|\b(cvc|cvv|csc)\d?\b|security[-_ ]?code/i;
+    const is_card = element => /(^|\s)cc-/.test(element.autocomplete ?? '')
+        || element.tagName === 'INPUT' && CARD.test([element.name, element.id, element.placeholder, element.getAttribute('aria-label')].join(' '));
+    const is_secret = element => element.type === 'password' || SECRET.test(element.autocomplete ?? '') || is_card(element);
+
+    // Whether somebody pays with what this belongs to. The number of a card is often in a frame of a payment company.
+    const pays = element => {
+        const form = element.form ?? element.closest('form') ?? element.ownerDocument;
+        const has_room = e => { const { width, height } = e.getBoundingClientRect(); return width > 1 && height > 1; };
+        return [...form.querySelectorAll('input')].some(field => is_card(field) && is_seen(field))
+            || [...form.querySelectorAll('iframe[allow*="payment"]')].some(has_room);
+    };
+
     const label = element => {
         const from = (element.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
             .map(id => element.getRootNode().getElementById?.(id)?.textContent);
@@ -71,7 +86,7 @@
         switch (what) {
             case 'link': return about ? `[${n}: ${about}]` : '';
             case 'field': {
-                const secret = element.type === 'password';
+                const secret = is_secret(element);
                 const value = secret ? (element.value ? '•••' : '') : clean(element.value ?? element.innerText);
                 const type = element.type && !['text', 'textarea', 'search'].includes(element.type) ? ` ${element.type}` : '';
                 return `[${n}${type} field: ${about}${value ? ` = "${short(value)}"` : ''}${element.required ? ' (needed)' : ''}${off}]`;
@@ -201,11 +216,64 @@
     };
 
     const kind_of_field = element => {
-        if (element.type === 'password' || /(^|\s)(current|new)-password|one-time-code|cc-(number|csc)/.test(element.autocomplete ?? '')) return 'secret';
+        if (is_secret(element)) return 'secret';
         return kind(element);
     };
 
+    const about = element => {
+        const what = kind(element) ?? '';
+        const sends = element.type === 'submit' || element.type === 'image' || element.tagName === 'BUTTON' || what === 'field';
+        const goes = what === 'link' && !element.hasAttribute('onclick') && /^https?:$/.test(element.protocol ?? '')
+            && element.href.split('#')[0] !== location.href.split('#')[0];
+        return {
+            kind: what, name: short(label(element), 120), leads_to: goes ? element.href : null,
+            pays: (sends || !goes && what !== 'checkbox' && what !== 'radio') && pays(element), is_secret: is_secret(element),
+        };
+    };
+
+    // The part of the page that somebody has to see before they agree to press something: what it is about and what it
+    // costs. That is the smallest part with enough in it.
+    const around = element => {
+        const body = element.ownerDocument.body;
+        let part = element;
+        while (part !== body && part.parentElement) {
+            const words = clean(part.innerText);
+            const is_whole = part.matches('form, dialog, [role=dialog], [aria-modal=true], article');
+            if (is_whole && (words.length > 60 || /\d/.test(words)) || words.length > 400) break;
+            part = part.parentElement;
+        }
+        const lines = (part.innerText ?? '').split('\n').map(clean).filter(Boolean);
+        return lines.join('\n').slice(0, 1500);
+    };
+
+    const focused = () => {
+        let element = document.activeElement;
+        while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+        return element && element !== document.body ? element : null;
+    };
+
     globalThis.__hub = {
+        about: n => about(find(n)),
+        around: n => around(n === null ? focused() ?? document.body : find(n)),
+
+        // What a key would go to. A form is sent with its first button.
+        about_focused() {
+            const element = focused();
+            if (!element) return null;
+            const it = about(element);
+            const button = it.kind === 'field' && element.tagName !== 'TEXTAREA'
+                && element.form?.querySelector('button:not([type]), [type=submit], [type=image]');
+            return button ? { ...it, name: `${it.name} → ${short(label(button), 80)}` } : it;
+        },
+
+        // Pictures show what is in a field, so they get the same dots as a password.
+        cover() {
+            for (const field of document.querySelectorAll('input')) {
+                if (is_secret(field) && field.type !== 'password') field.style.setProperty('-webkit-text-security', 'disc', 'important');
+            }
+            return true;
+        },
+
         read: () => ({ title: document.title, address: location.href, text: read() }),
 
         // Resolves once nothing has moved for a while. Some pages never rest.

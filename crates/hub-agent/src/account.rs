@@ -12,7 +12,7 @@ use hub_live::Listening;
 use hub_protocol::{
     self as protocol,
     ai::{
-        AiEvent, AutonomySettings, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
+        AiEvent, AiUse, AutonomySettings, ComputerCall, ComputerResult, Conversation, ConversationKind, Draft, Queued,
         computer::{CommandState, LOOK_AROUND, RunningCommand, Surroundings},
     },
 };
@@ -29,6 +29,8 @@ use crate::{
     clock,
     groups::{Group, Groups},
     happenings, initiative, minutes,
+    recorder::Running,
+    settings::Wishes,
     standins::Candidate,
     tidy, timer, work,
 };
@@ -89,6 +91,8 @@ pub struct Account {
     computers: Mutex<HashMap<Uuid, usize>>,
     /// What the hub itself wants to know from a computer. Nobody else sees these calls.
     asked: Mutex<HashMap<Uuid, oneshot::Sender<ComputerResult>>>,
+    /// What the calls that run right now have done so far.
+    pub running: Running,
     /// Commands that run on people's computers, with the device they run on.
     commands: Mutex<Vec<(Uuid, RunningCommand)>>,
     background: Mutex<Vec<JoinHandle<()>>>,
@@ -136,6 +140,7 @@ impl Account {
             drafts: Mutex::default(),
             computers: Mutex::default(),
             asked: Mutex::default(),
+            running: Running::default(),
             commands: Mutex::default(),
             background: Mutex::default(),
         });
@@ -333,25 +338,36 @@ impl Account {
 
     /// Who works on this conversation, the chosen model first.
     pub async fn line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        let name = self.chosen(talk).await?;
-        let settings = &self.hub.settings;
-        Ok(match talk.kind {
-            // Nobody waits for it, and it reads a lot for a few sentences.
-            ConversationKind::Tidying => settings.tidying_line(name.as_deref()),
-            _ => settings.line(name.as_deref()),
-        })
+        Ok(self.hub.settings.line(self.work_of(talk), &self.wishes_in(talk).await?))
     }
 
     /// Who does small jobs around this conversation, such as finding a title for it.
     pub async fn small_line(&self, talk: &Conversation) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.small_line(self.chosen(talk).await?.as_deref()))
+        Ok(self.hub.settings.line(AiUse::Small, &self.wishes_in(talk).await?))
     }
 
-    /// The name of the model that somebody chose for this conversation, or for all of theirs.
-    pub async fn chosen(&self, talk: &Conversation) -> sqlx::Result<Option<String>> {
+    /// Who does this kind of work outside of a conversation.
+    pub async fn line_for(&self, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
+        Ok(self.hub.settings.line(what, &self.books.wishes().await?))
+    }
+
+    pub fn work_of(&self, talk: &Conversation) -> AiUse {
+        match talk.kind {
+            _ if self.chat().is_some() => AiUse::Messages,
+            _ if talk.computer.is_some() => AiUse::Coding,
+            ConversationKind::Chat | ConversationKind::Helper => AiUse::Assistant,
+            ConversationKind::Task => AiUse::Tasks,
+            ConversationKind::Tidying => AiUse::Wiki,
+            // Nobody has asked for it. Once somebody wants what was suggested, it is a task.
+            ConversationKind::Idea => AiUse::Suggestions,
+        }
+    }
+
+    /// What somebody chose. A conversation can have a model of its own, which goes before everything else.
+    pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
         match &talk.model {
-            Some(name) => Ok(Some(name.clone())),
-            None => self.books.model().await,
+            Some(name) => Ok(Wishes { model: Some(name.clone()), ..Wishes::default() }),
+            None => self.books.wishes().await,
         }
     }
 

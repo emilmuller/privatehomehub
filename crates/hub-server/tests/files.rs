@@ -10,7 +10,8 @@ use hub_client::{
     Session, Topic,
     protocol::{
         Audience, ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, InPhotos, KeepsOrder,
-        NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart, PreviewSize, ProblemCode, Talk, Who,
+        NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PhotosApart, PreviewSize, ProblemCode, Tagged,
+        Talk, Who,
         calendar::{AgendaRequest, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -104,10 +105,13 @@ async fn photos_from_upload_to_trash() {
     assert_eq!((albums[0].count, albums[0].cover), (1, Some(beach.id)));
     let person = anna.me().await.unwrap().person;
     let face = Some(Face { x: 0.5, y: 0.25, width: 0.25, height: 0.25 });
-    let tag = NewTag { person: person.id, home: None, name: String::new(), face };
+    let tag = NewTag { face, ..NewTag::of(Tagged::Person(person.id)) };
     let tag = emil.add_tag(beach.id, &tag).await.unwrap();
     assert_eq!((tag.tag.name.as_str(), tag.confirmed, tag.tag.face), ("Anna", true, face));
-    let friend = NewTag { person: uuid::Uuid::now_v7(), home: Some(hub.running.key), name: "Leo".into(), face: None };
+    let friend = NewTag {
+        name: "Leo".into(),
+        ..NewTag::of(Tagged::Elsewhere { home: hub.running.key, person: uuid::Uuid::now_v7() })
+    };
     emil.add_tag(beach.id, &friend).await.unwrap();
     assert_eq!(anna.tags(beach.id).await.unwrap().len(), 2);
     assert_eq!(anna.photos_of(person.id, 0).await.unwrap()[0].id, beach.id);
@@ -240,7 +244,7 @@ async fn private_files_do_not_exist_for_others() {
 
     // Nor does searching find it for him, not even by who is in it.
     let person = anna.me().await.unwrap().person;
-    let tag = NewTag { person: person.id, home: None, name: String::new(), face: None };
+    let tag = NewTag::of(Tagged::Person(person.id));
     anna.add_tag(secret.id, &tag).await.unwrap();
     anna.add_to_album(album.id, secret.id).await.unwrap();
     for text in ["surprise", "Gifts", "Anna"] {
@@ -463,10 +467,10 @@ async fn recognising_those_who_want_it() {
     let before = choice(anna.people_in_photos().await.unwrap(), annas_person.id);
     assert_eq!((before.recognised, before.may_decide), (false, true));
 
-    let tag = |person: &Person, face| NewTag { person: person.id, home: None, name: person.name.clone(), face };
+    let tag = |person: &Person, face| NewTag { face, ..NewTag::of(Tagged::Person(person.id)) };
     let guesses = async |photo| {
         let tags = anna.tags(photo).await.unwrap().into_iter().filter(|tag| !tag.confirmed);
-        tags.map(|tag| tag.tag.person).collect::<Vec<_>>()
+        tags.map(|tag| tag.tag.who.id()).collect::<Vec<_>>()
     };
     let settled = || tokio::time::sleep(Duration::from_secs(4));
     // Without a yes, a tag teaches nothing.
@@ -1012,15 +1016,18 @@ async fn photos_in_the_calendar() {
     let (march, april) = (date(2026, 3, 1), date(2026, 4, 1));
     let calendar = photos(&anna).await;
     let hers = shown(&anna, calendar.id, march, april).await;
-    assert_eq!(hers, [(10, vec![one, screenshot], 2), (21, vec![late], 1)]);
+    assert_eq!(hers, [(10, vec![one], 2), (21, vec![late], 1)]);
     let his = shown(&emil, calendar.id, march, april).await;
     assert_eq!(his.iter().map(|(day, _, count)| (*day, *count)).collect::<Vec<_>>(), [(10, 3), (12, 1), (21, 1)]);
-    assert_eq!((his[0].1.last(), &his[1].1), (Some(&screenshot), &vec![private]));
+    assert_eq!((his[0].1.len(), his[0].1.contains(&secret), &his[1].1), (2, true, &vec![private]));
+    // Whoever looks at a single day gets all of them.
+    let his = shown(&emil, calendar.id, date(2026, 3, 10), date(2026, 3, 11)).await;
+    assert_eq!((his[0].1.len(), his[0].1.last()), (3, Some(&screenshot)));
 
     // Where a photo is cut, the faces in it stay in view.
     let me = emil.me().await.unwrap().person.id;
     let face = Some(Face { x: 0.6, y: 0.1, width: 0.2, height: 0.2 });
-    emil.add_tag(one, &NewTag { person: me, home: None, name: String::new(), face }).await.unwrap();
+    emil.add_tag(one, &NewTag { face, ..NewTag::of(Tagged::Person(me)) }).await.unwrap();
     let request =
         AgendaRequest { from: march, to: april, time_zone: "Europe/Copenhagen".into(), calendars: vec![calendar.id] };
     let agenda = anna.agenda(&request).await.unwrap();
@@ -1113,7 +1120,7 @@ async fn photos_that_are_turned_and_cropped() {
     let before = with_preview(&emil, id).await;
     let me = emil.me().await.unwrap().person;
     let face = Some(Face { x: 0.6, y: 0.1, width: 0.2, height: 0.1 });
-    emil.add_tag(id, &NewTag { person: me.id, home: None, name: me.name, face }).await.unwrap();
+    emil.add_tag(id, &NewTag { face, ..NewTag::of(Tagged::Person(me.id)) }).await.unwrap();
 
     // Computers with a folder of all files only notice another picture if it also has another date.
     let edited_at = async |id| {

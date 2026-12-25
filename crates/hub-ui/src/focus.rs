@@ -1,10 +1,15 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, BoxShadow, Context, Div, ElementId, FocusHandle, Hsla, Pixels, PlatformInput, ScrollDelta,
     ScrollEvent, Stateful, Window, canvas, div, point, px,
 };
 
-use crate::{ActiveStyle, Style};
+use crate::{
+    ActiveStyle, Style,
+    choose::{is_for_menu, right_click},
+};
 
 /// Where the keyboard is. Lets a control show it with a ring, which takes a layer of its own: anything drawn behind a
 /// control shines through, because most controls are translucent.
@@ -86,7 +91,8 @@ fn ring(radius: Pixels, style: &Style) -> Div {
 
 /// For everything that can be clicked and is not one of the controls here, such as the rows of a list and photos.
 pub trait Reachable {
-    /// Lets people get here with Tab and press it with Enter or Space. Call it once, after everything about its look.
+    /// Lets people get here with Tab and press it with Enter or Space. The menu key does the same as a right click. Call
+    /// it once, after everything about its look.
     ///
     /// A list that people go through with the arrow keys is a single stop instead, so its rows do without this.
     fn reachable(self, cx: &App) -> Self;
@@ -95,12 +101,22 @@ pub trait Reachable {
 impl Reachable for Stateful<Div> {
     fn reachable(self, cx: &App) -> Self {
         let rings = rings(&cx.style());
-        self.tab_index(0).focus_visible(move |this| this.shadow(rings))
+        let spot = Rc::new(Cell::new(Bounds::default()));
+        let on = spot.clone();
+        self.tab_index(0)
+            .focus_visible(move |this| this.shadow(rings))
+            .on_key_down(move |event, window, cx| {
+                if is_for_menu(&event.keystroke) {
+                    cx.stop_propagation();
+                    right_click(on.get(), window, cx);
+                }
+            })
+            .child(canvas(move |bounds, _, _| spot.set(bounds), |_, (), _, _| {}).absolute().inset_0())
     }
 }
 
 /// The ring inside of something, where one around it would be cut off or lie on what is next to it.
-fn rings(style: &Style) -> Vec<BoxShadow> {
+pub(crate) fn rings(style: &Style) -> Vec<BoxShadow> {
     let ring = |color: Hsla, width: f32| BoxShadow::new(px(0.), px(0.), color).spread_radius(px(width)).inset();
     vec![ring(style.colors.focus_outer, 2.), ring(style.colors.focus_inner, 3.)]
 }

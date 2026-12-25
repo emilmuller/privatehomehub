@@ -3,28 +3,28 @@
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, ClipboardItem, Context, Div, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, visible_to};
+use hub_app::{Account, Loaded, ask_relation, did_not_work, failure, online, visible_to, your};
 use hub_calendar_ui::read_birthday;
 use hub_client::{
     Error, Session,
     protocol::{
         Audience, clean_name,
-        contacts::{CONTACTS, Contact, Contacts, Way, Ways},
+        contacts::{CONTACTS, Contact, Contacts, Introduce, KNOWN, KnownAs, Way, Ways},
         mail::Party,
     },
 };
 use hub_mail_ui::write_mail_to;
 use hub_map_ui::{Wish, show_on_map};
 use hub_ui::{
-    ActiveStyle, Button, Field, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, menu, open_one_beside, smooth,
+    ActiveStyle, Button, Field, Icon, LongField, Notice, Picked, Reachable, StyledText, Tone, close_dialog,
+    dialog_buttons, dialog_content, menu, open_one_beside, smooth,
 };
 use uuid::Uuid;
 
 use super::care::{A_DAY, NO_DAY};
 
 /// What the hub says when contacts have to be fetched again.
-pub const TOPICS: &[&str] = &["entities", CONTACTS];
+pub const TOPICS: &[&str] = &["entities", CONTACTS, KNOWN];
 
 /// Fetches them now, and whenever they change.
 pub fn follow<V: 'static>(cx: &mut Context<V>, into: fn(&mut V) -> &mut Loaded<Contacts>) {
@@ -94,7 +94,7 @@ impl Kind {
                 let number: String = value.chars().filter(|c| c.is_ascii_digit() || "+*#".contains(*c)).collect();
                 cx.open_url(&format!("tel:{}", number.replace('#', "%23")));
             }
-            Self::Email => write_mail_to(Party { name: name.to_owned(), address: value.to_owned() }, cx),
+            Self::Email => write_mail_to(Party::new(name, value), cx),
             Self::Address => show_on_map(Wish::Search(value.to_owned().into()), cx),
             Self::Link if value.starts_with("http://") || value.starts_with("https://") => cx.open_url(value),
             Self::Link => cx.open_url(&format!("https://{value}")),
@@ -118,46 +118,91 @@ pub fn all(ways: &Ways) -> impl Iterator<Item = &Way> {
 
 /// One line for each. A click uses it, and a button beside it copies it.
 pub fn lines(name: &str, ways: &Ways, cx: &App) -> Div {
+    let all = Kind::ALL.into_iter().flat_map(|kind| kind.of(ways).iter().map(move |way| (kind, way)));
+    let lines = all.enumerate().map(|(index, (kind, way))| {
+        let label = if way.label.is_empty() { kind.name().to_owned() } else { way.label.clone() };
+        line(("way", index), kind, name, label, &way.value, cx)
+    });
+    div().flex().flex_col().gap(px(2.)).children(lines)
+}
+
+fn line(id: (&'static str, usize), kind: Kind, name: &str, label: String, value: &str, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
-    let line = |(index, (kind, way)): (usize, (Kind, &Way))| {
-        let (whom, value) = (name.to_owned(), SharedString::from(way.value.clone()));
-        let (copied, going) = (value.clone(), value.clone());
-        let label = if way.label.is_empty() { kind.name().to_owned() } else { way.label.clone() };
-        let copy = Button::icon_only(("copy", index), Icon::Copy, "Copy")
-            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string())));
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .child(div().text_caption(&style).text_color(c.text_secondary).child(label))
-            .child(div().text_body(&style).child(value.clone()));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(
-                div()
-                    .id(("way", index))
-                    .role(gpui_kit::Role::Button)
-                    .aria_label(format!("{}: {value}", kind.deed()))
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .px(px(8.))
-                    .py(px(5.))
-                    .rounded(style.metrics.control_radius)
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .active(|this| this.bg(c.subtle_pressed))
-                    .on_click(move |_, _, cx| kind.go(&whom, &going, cx))
-                    .child(kind.icon().size(px(18.)).text_color(c.accent_text))
-                    .child(words),
-            )
-            .child(copy)
-    };
-    let all = Kind::ALL.into_iter().flat_map(|kind| kind.of(ways).iter().map(move |way| (kind, way)));
-    div().flex().flex_col().gap(px(2.)).children(all.enumerate().map(line))
+    let (whom, value) = (name.to_owned(), SharedString::from(value.to_owned()));
+    let (copied, going) = (value.clone(), value.clone());
+    let copy = Button::icon_only((SharedString::from(format!("copy-{}", id.0)), id.1), Icon::Copy, "Copy")
+        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string())));
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(div().text_caption(&style).text_color(c.text_secondary).child(label))
+        .child(div().text_body(&style).child(value.clone()));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .id(id)
+                .role(gpui_kit::Role::Button)
+                .aria_label(format!("{}: {value}", kind.deed()))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(style.metrics.control_radius)
+                .hover(|this| this.bg(c.subtle_hover))
+                .active(|this| this.bg(c.subtle_pressed))
+                .reachable(cx)
+                .on_click(move |_, _, cx| kind.go(&whom, &going, cx))
+                .child(kind.icon().size(px(18.)).text_color(c.accent_text))
+                .child(words),
+        )
+        .child(copy)
+}
+
+/// What only whoever looks knows about somebody.
+fn known(id: Uuid, contacts: &Contacts) -> Option<&KnownAs> {
+    contacts.known.iter().find(|known| known.id == id)
+}
+
+/// What somebody is to whoever looks, such as `Your mother`.
+pub fn relation(id: Uuid, contacts: &Contacts) -> Option<String> {
+    your(&known(id, contacts)?.relation)
+}
+
+/// The addresses that whoever looks has said in Mail are theirs. Nobody else sees those.
+pub fn own_lines(id: Uuid, name: &str, contacts: &Contacts, cx: &App) -> Option<Div> {
+    let emails = known(id, contacts).map(|known| known.emails.as_slice()).filter(|emails| !emails.is_empty())?;
+    let lines = emails.iter().enumerate().map(|(index, way)| {
+        let address = way.value.clone();
+        let remove = Button::icon_only(("remove-own", index), Icon::Close, "Remove").on_click(move |_, _, cx| {
+            let nobody = Introduce { address: Some(address.clone()), who: None, relation: None };
+            let session = Account::session(cx);
+            let answer = online(cx, async move { session.introduce(&nobody).await });
+            cx.spawn(async move |cx| {
+                if let Err(error) = answer.await {
+                    cx.update(|cx| did_not_work("The address wasn't removed.", &error, cx));
+                }
+            })
+            .detach();
+        });
+        line(("own-way", index), Kind::Email, name, "Email, only you see this".into(), &way.value, cx).child(remove)
+    });
+    Some(div().flex().flex_col().gap(px(2.)).children(lines))
+}
+
+/// Says what somebody is to whoever looks, or asks for it.
+pub fn relation_button(id: Uuid, name: SharedString, contacts: &Contacts) -> Button {
+    let now = known(id, contacts).map(|known| known.relation.clone()).unwrap_or_default();
+    let words = if now.is_empty() { "Add relation" } else { "Edit relation" };
+    Button::new("relation", words)
+        .icon(Icon::Named("people"))
+        .on_click(move |_, window, cx| ask_relation(id, name.clone(), &now, window, cx))
 }
 
 /// Whose they are.
@@ -333,7 +378,6 @@ impl Form {
 
     /// When they were born, and who sees all of it.
     fn more(&self, about: &About, cx: &mut Context<Self>) -> Div {
-        let is_shared = about.contact.audience == Audience::Home;
         let choose = cx.listener(|this, audience: &Audience, _, cx| {
             if let Some(about) = &mut this.about {
                 about.contact.audience = *audience;
@@ -341,11 +385,11 @@ impl Form {
             cx.notify();
         });
         let choose = move |audience, window: &mut Window, cx: &mut App| choose(&audience, window, cx);
-        let whose = visible_to("audience", about.contact.audience, cx, choose);
+        // For one that is there already, that has a place of its own.
+        let is_new = about.contact.name.is_empty();
+        let whose = is_new.then(|| div().flex().child(visible_to("audience", about.contact.audience, cx, choose)));
         let born = Field::new(&about.born, "Birthday (optional)").disabled(self.busy);
-        // What is in the calendar of the family is for everyone.
-        let born = if is_shared { born.hint("Shown in the Birthdays calendar") } else { born };
-        div().flex().flex_col().gap(px(12.)).child(born).child(div().flex().child(whose))
+        div().flex().flex_col().gap(px(12.)).child(born.hint("Shown in the Birthdays calendar")).children(whose)
     }
 }
 

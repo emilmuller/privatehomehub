@@ -11,13 +11,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::{LookError, Looks};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Looks: FromRef<S>,
-{
-    Router::new().route("/themes", get(themes)).route("/themes/choice", put(choose))
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    looks: Looks,
+}
+
+pub fn router(gate: Gate, looks: Looks) -> Router {
+    Router::new()
+        .route("/themes", get(themes))
+        .route("/themes/choice", put(choose))
+        .with_state(RouterState { gate, looks })
 }
 
 impl From<LookError> for ApiError {

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{Failure, Job, Output, Work, find, first_words, past::ReadConversation};
-use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, secrecy::Secrecy};
+use crate::{account::WorksFor, clock, finds::CONVERSATIONS, groups::Names, recorder, secrecy::Secrecy};
 
 /// Characters of a document at once.
 const AT_ONCE: usize = 24_000;
@@ -59,9 +59,8 @@ pub(super) fn about(file: &File, names: &Names, zone: &TimeZone) -> String {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadDocumentInput {
-    /// The id of a file, a photo or anything else that search shows.
     id: Uuid,
-    /// Read this page. The sheets of a spreadsheet and the slides of a presentation count as pages.
+    /// Also a sheet or a slide.
     #[serde(default)]
     page: Option<u32>,
     /// Begin at this line of the page.
@@ -70,8 +69,7 @@ pub struct ReadDocumentInput {
     /// How many pages, 1 if left out.
     #[serde(default)]
     pages: Option<u32>,
-    /// Do not read, but show every place where one of these words is written, also within longer words. Give all words that
-    /// could stand there, in the language of the document.
+    /// Only show where one of these words is written. Give all that could stand there, in the language of the document.
     #[serde(default)]
     find: Option<String>,
 }
@@ -81,10 +79,8 @@ pub struct ReadDocument;
 impl Job for ReadDocument {
     type Input = ReadDocumentInput;
     const NAME: &'static str = "read_document";
-    const ABOUT: &'static str = "Reads what is written in one file or photo of the home hub: PDFs, scans, photos, Word, \
-        spreadsheets, slides, saved emails and text. With only the id, a short one comes whole, and a long one with its \
-        beginning and an outline of what is where. Then read the pages you need, or use find. It also shows everything \
-        else that search finds, such as an event, a list or a memo.";
+    const ABOUT: &'static str = "Reads a document, scan, photo or anything else that search finds, such as an event or a memo. \
+        Of a long one, the id alone shows the beginning and an outline.";
 
     fn title(input: &Self::Input) -> String {
         match &input.find {
@@ -105,6 +101,7 @@ impl Job for ReadDocument {
         };
         let zone = clock::zone(&work.account.time_zone().await?);
         let Some(read) = read else { return thing(work, &input, &zone).await };
+        recorder::about([&*read.file.name]);
         let pages = &read.pages;
         let names = work.account.groups.names().await?;
         let mut text = format!("# {}, {}\n", about(&read.file, &names, &zone), size(pages));

@@ -19,7 +19,8 @@ macro_rules! main_key {
 /// How this system writes a shortcut that Windows calls `Ctrl+Shift+N`.
 pub fn shortcut(windows: &str) -> String {
     if cfg!(target_os = "macos") {
-        windows.replace("Ctrl+", "⌘").replace("Shift+", "⇧").replace("Alt+", "⌥").replace("Enter", "↩")
+        let keys = [("Ctrl+", "⌘"), ("Shift+", "⇧"), ("Alt+", "⌥"), ("Enter", "↩"), ("Delete", "⌫")];
+        keys.iter().fold(windows.to_owned(), |keys, (windows, mac)| keys.replace(windows, mac))
     } else {
         windows.to_owned()
     }

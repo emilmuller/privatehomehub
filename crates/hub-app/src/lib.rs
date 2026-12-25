@@ -37,8 +37,10 @@ mod audience;
 mod changed;
 mod doing;
 mod dragged;
+mod each;
 mod faces;
 mod facts;
+mod find_who;
 mod half_written;
 mod in_use;
 mod kept;
@@ -50,6 +52,7 @@ pub mod open;
 mod own;
 mod place_search;
 mod reference;
+mod relation;
 mod saved_places;
 mod section;
 mod share;
@@ -64,12 +67,17 @@ pub mod words;
 
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
-pub use audience::{Circles, audiences, seen_by, seen_by_icon, seen_by_means};
+pub use audience::{
+    Circles, audiences, faces, seen_by, seen_by_icon, seen_by_means, seen_by_members, seen_by_whom, things_for,
+    who_can_see,
+};
 pub use changed::{change_details, changed_things, told, turn_back};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
+pub use each::{each, each_of};
 pub use faces::forget_face;
 pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
+pub use find_who::{AddWho, FindWho, Known, WhoPicked};
 pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, keep_screen_on, longest_pause, stay_on};
@@ -80,21 +88,22 @@ pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
 };
-pub use online::{Online, ask_hub, follow, online, run_with, runtime, soon};
+pub use online::{Online, ask_hub, follow, online, online_at_quit, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
+pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
-    go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,
+    go_to_part, go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
-pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, visible_to};
-pub use who::who;
+pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, seen_by_option, visible_to};
+pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
     follow_window, forget_window_set, frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab,

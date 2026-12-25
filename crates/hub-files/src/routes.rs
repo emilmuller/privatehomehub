@@ -15,10 +15,10 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Audience, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found,
-    HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts,
-    PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState, WallPhoto,
-    homes::ALBUMS,
+    Album, Audience, Bytes, ChangeFile, ContactInPhotos, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace,
+    Found, HomePhotos, InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload,
+    PhotoFacts, PhotoSort, Photos, PhotosApart, PhotosThere, PreviewSize, Rename, Seen, Tag, Tree, UploadState,
+    WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -34,13 +34,22 @@ use crate::{
 type Reply<T> = Result<Json<T>, ApiError>;
 type Sent<T> = Result<Json<T>, JsonRejection>;
 
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    files: Files,
+}
+
+/// What the routes for other homes work with.
+#[derive(Clone, FromRef)]
+struct BetweenHomesState {
+    files: Files,
+    homes: Homes,
+}
+
 /// Everything under `/v1` that has to do with files.
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Files: FromRef<S>,
-    Gate: FromRef<S>,
-{
+pub fn router(gate: Gate, files: Files) -> Router {
     let sending = Router::new()
         .route("/uploads/{id}", get(upload_state).patch(receive).delete(cancel_upload))
         // As large as it takes. What was announced is the limit.
@@ -60,6 +69,7 @@ where
         .route("/files/{id}/tags/{tag}", axum::routing::delete(remove_tag))
         .route("/files/{id}/faces", get(faces))
         .route("/photos/people", get(people_in_photos))
+        .route("/photos/contacts", get(contacts_in_photos))
         .route("/people/{id}/face", put(recognise).delete(forget_face))
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
@@ -88,9 +98,10 @@ where
         .route("/albums", get(albums).post(create_album))
         .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
-        .merge(hub_talk::router::<Files, S>("/files"))
+        .merge(hub_talk::router::<Files, RouterState>("/files"))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .merge(sending)
+        .with_state(RouterState { gate, files })
 }
 
 /// The person asking, and the files service. Every handler takes this, so none can forget to ask who it is.
@@ -432,12 +443,7 @@ fn picture(body: ByteStream) -> Response {
 
 /// What hubs of other homes can ask for under `/v1`. They only ever see albums, folders, files and other sets that
 /// somebody shared with them. Each of these is a `thing`, and everything else is something in it.
-pub fn between_homes<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Files: FromRef<S>,
-    Homes: FromRef<S>,
-{
+pub fn between_homes(files: Files, homes: Homes) -> Router {
     Router::new()
         .route("/albums", get(lent))
         .route("/lent/{thing}", get(lent_photos))
@@ -447,10 +453,11 @@ where
         .route("/lent/{thing}/files/{file}/content", get(lent_content))
         .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
         .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
-        .merge(hub_talk::between_homes::<Files, S>(ALBUMS))
+        .merge(hub_talk::between_homes::<Files, BetweenHomesState>(ALBUMS))
         .layer(DefaultBodyLimit::max(64 * 1024))
         // As large as it takes. What was announced is the limit.
         .route("/lent/{thing}/files", post(lent_upload).layer(DefaultBodyLimit::disable()))
+        .with_state(BetweenHomesState { files, homes })
 }
 
 async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
@@ -674,6 +681,10 @@ async fn remove_tag(As(files, me): As, Path((id, tag)): Path<(Uuid, Uuid)>) -> R
 
 async fn faces(As(files, me): As, Path(id): Path<Uuid>) -> Reply<Vec<Face>> {
     Ok(Json(files.faces(&me, id).await?))
+}
+
+async fn contacts_in_photos(As(files, me): As) -> Reply<Vec<ContactInPhotos>> {
+    Ok(Json(files.contacts_in_photos(&me).await?))
 }
 
 async fn people_in_photos(As(files, me): As) -> Reply<Vec<InPhotos>> {

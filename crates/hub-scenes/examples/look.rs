@@ -9,7 +9,7 @@
 use std::{fs, path::Path, time::Instant};
 
 use anyhow::{Context, Result};
-use hub_gpu::Picture;
+use hub_gpu::{Picture, Scene as _};
 use hub_scenes::{Shot, Spot, Stage};
 use hub_themes::{Scene, Theme, get, themes};
 use image::{Rgb, RgbImage};
@@ -48,7 +48,7 @@ fn main() -> Result<()> {
             }
         };
         let ready = started.elapsed();
-        let Picture { size: (width, height), bytes, stride } = stage.draw(&shot)?;
+        let Picture { size: (width, height), bytes, stride } = stage.picture(&shot)?;
         println!("{}: ready after {ready:.0?}, and drawn after {:.0?}", theme.id, started.elapsed() - ready);
         let pixel = |x, y| {
             let at = (y * stride + x * 4) as usize;

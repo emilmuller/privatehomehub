@@ -2,6 +2,7 @@ use hub_chat_ui::talk::{Effect, Row, StepState, Talk};
 use hub_client::protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
     Entry, EntryBody, Preview, Queued, WaitsFor,
+    record::{Act, Did, Record, WebPage},
 };
 use jiff::Timestamp;
 use serde_json::json;
@@ -37,6 +38,7 @@ fn talk(draft: Option<Draft>) -> Talk {
         queued: vec![],
         draft,
         commands: vec![],
+        results: vec![],
     })
 }
 
@@ -110,6 +112,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         paper: None,
         sent: vec![],
         deed: None,
+        record: Record::default(),
     }));
     let states = |talk: &Talk| match &talk.rows()[..] {
         [Row::Work { steps, .. }, ..] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
@@ -125,6 +128,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         paper: None,
         sent: vec![],
         deed: None,
+        record: Record::default(),
     }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Failed]);
@@ -145,6 +149,7 @@ fn a_letter_is_shown_with_what_was_found_in_it() {
         paper: Some(paper),
         sent: vec![],
         deed: None,
+        record: Record::default(),
     }));
     let rows = talk.rows();
     assert!(matches!(&rows[0], Row::Person(said) if said.files.first().is_some_and(|(id, _)| *id == file)));
@@ -160,7 +165,16 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
         Some(WaitsFor::Question { question: "Which milk?".into(), details: String::new(), choices: vec![] });
     talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     talk.apply(AiEvent::Call {
-        call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for },
+        call: Call {
+            id,
+            conversation: ID,
+            call: "a".into(),
+            name: "x".into(),
+            title: "x".into(),
+            waits_for,
+            began_at: None,
+            record: Record::default(),
+        },
     });
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
     assert!(matches!(&talk.rows()[..], [Row::Wait(_)]));
@@ -177,6 +191,7 @@ fn what_happens_while_a_conversation_is_loaded_is_a_part_of_it() {
         queued,
         draft,
         commands: vec![],
+        results: vec![],
     };
     let queued = Queued { id: Uuid::now_v7(), content: words("Is there milk?") };
     let question = entry(EntryBody::Person { content: words("Is there milk?") });
@@ -227,6 +242,7 @@ fn what_is_being_sent_stays_when_the_conversation_is_loaded_again() {
         queued: vec![],
         draft: None,
         commands: vec![],
+        results: vec![],
     };
     let talk = Talk::again(details, vec![], Some(before));
     assert!(matches!(&talk.rows()[..], [Row::Person(said), Row::Beginning] if said.is_sending));
@@ -244,7 +260,16 @@ fn a_preview_waits_for_somebody_like_a_question_does() {
     });
     talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     talk.apply(AiEvent::Call {
-        call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for },
+        call: Call {
+            id,
+            conversation: ID,
+            call: "a".into(),
+            name: "x".into(),
+            title: "x".into(),
+            waits_for,
+            began_at: None,
+            record: Record::default(),
+        },
     });
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
     assert!(matches!(&talk.rows()[..], [Row::Wait(call)] if call.id == id));
@@ -274,6 +299,7 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
         paper: None,
         sent: vec![],
         deed: None,
+        record: Record::default(),
     }));
     assert!(is_at_work(&talk));
     talk.apply(thinks(0, "\n\n"));
@@ -329,4 +355,72 @@ fn an_answer_stays_done_while_the_next_one_begins() {
         assert_eq!(same, before);
         assert!(matches!(new, [Row::Person(_), Row::Beginning]), "{new:?}");
     }
+}
+
+#[test]
+fn a_step_shows_what_it_does_while_it_runs_and_the_answer_says_what_it_is_from() {
+    let page = |address: &str, quote: Option<&str>| WebPage {
+        address: address.into(),
+        quotes: quote.map(str::to_owned).into_iter().collect(),
+        ..WebPage::default()
+    };
+    let searched = |pages: Vec<WebPage>| Record {
+        acts: vec![Act {
+            did: Did::Searched { with: "Anthropic".into(), queries: vec!["price of milk".into()], pages },
+            at: 0,
+            took: None,
+            problem: None,
+        }],
+        about: Some("milk".into()),
+        ..Record::default()
+    };
+    let mut talk = talk(None);
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
+    let mut running = Call {
+        id: Uuid::now_v7(),
+        conversation: ID,
+        call: "a".into(),
+        name: "change_data".into(),
+        title: "Add milk".into(),
+        waits_for: None,
+        began_at: Some(Timestamp::now()),
+        record: Record::default(),
+    };
+    let found = |talk: &Talk| match &talk.rows()[..] {
+        [Row::Work { steps, .. }, ..] => (steps[0].title.to_string(), steps[0].state, steps[0].record.pages().len()),
+        rows => panic!("{rows:?}"),
+    };
+    talk.apply(AiEvent::Call { call: running.clone() });
+    assert_eq!(found(&talk), ("Add milk".into(), StepState::Running, 0));
+    running.record = searched(vec![page("https://a.example", None)]);
+    talk.apply(AiEvent::Call { call: running });
+    assert_eq!(found(&talk), ("Add milk: milk".into(), StepState::Running, 1));
+
+    let pages = vec![
+        page("https://a.example", None),
+        page("https://b.example", Some("It costs 2 €")),
+        page("https://c.example", None),
+    ];
+    let result = EntryBody::Result {
+        call: "a".into(),
+        output: "2 €".into(),
+        failed: false,
+        pictures: vec![],
+        changes: vec![],
+        paper: None,
+        sent: vec![],
+        deed: None,
+        record: searched(pages),
+    };
+    // Another call of the same answer still runs, so the entry isn't there yet.
+    talk.apply(AiEvent::CallDone { conversation: ID, call: "a".into(), result: Some(result.clone()) });
+    assert_eq!(found(&talk), ("Add milk: milk".into(), StepState::Done, 3));
+    talk.apply(entry(result));
+    let answer = AiPart::Text { text: "2 €, or 1 € at [C](https://c.example).".into() };
+    talk.apply(entry(EntryBody::Ai { parts: vec![answer], interrupted: false, made: None }));
+    talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
+    let rows = talk.rows();
+    let Some(Row::Foot { turn, .. }) = rows.last() else { panic!("{rows:?}") };
+    let sources: Vec<_> = turn.sources.iter().map(|page| &*page.address).collect();
+    assert_eq!(sources, ["https://b.example", "https://c.example"], "quoted or linked, and not only found");
 }

@@ -364,6 +364,9 @@ pub struct Item {
     pub color: Option<Color>,
     /// Shows the portrait of whoever has this name.
     pub person: Option<String>,
+    /// The same for several people.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<String>,
     /// Shows a box to tick.
     pub checked: Option<bool>,
     /// What ticking the box does.
@@ -542,6 +545,13 @@ pub struct Field {
     /// Whether it may stay empty.
     #[serde(default)]
     pub optional: bool,
+    /// For [`FieldKind::Text`]: the app reads when something is, such as "every Saturday", takes that out of the text and
+    /// puts it into the fields for a date and a repeat in the same form.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads: bool,
+    /// For [`FieldKind::Repeat`]: people can also choose that it counts from the day something was done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_done: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -559,6 +569,11 @@ pub enum FieldKind {
     Choice,
     /// Yes or no.
     Switch,
+    /// Any number of people. Comes back as a list of ids. The options say who there is to choose from.
+    People,
+    /// How something repeats, picked like in the calendar. It begins on the day in the date field of the same form. Comes
+    /// back as a [`TaskRepeat`](crate::calendar::TaskRepeat).
+    Repeat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,16 +17,21 @@ use serde::Deserialize;
 
 use crate::{CALENDARS, WEATHER, WeatherService};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Home: FromRef<S>,
-    Live: FromRef<S>,
-    Vault: FromRef<S>,
-    WeatherService: FromRef<S>,
-{
-    Router::new().route("/home/weather", get(outside).put(allow)).route("/weather", get(forecast))
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    home: Home,
+    live: Live,
+    vault: Vault,
+    weather_service: WeatherService,
+}
+
+pub fn router(gate: Gate, home: Home, live: Live, vault: Vault, weather_service: WeatherService) -> Router {
+    Router::new()
+        .route("/home/weather", get(outside).put(allow))
+        .route("/weather", get(forecast))
+        .with_state(RouterState { gate, home, live, vault, weather_service })
 }
 
 /// What it is like outside at home right now.

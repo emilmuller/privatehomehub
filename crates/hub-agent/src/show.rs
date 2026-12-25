@@ -1,10 +1,13 @@
 //! How apps see what is in the books.
 
-use hub_ai::{Part, Stop};
-use hub_protocol::ai::{AiPart, Call, Content, Entry as Shown, EntryBody, WaitsFor, computer::FileChange};
+use hub_ai::{Lookup, LookupKind, Part, Stop};
+use hub_protocol::ai::{
+    AiPart, Call, Content, Entry as Shown, EntryBody, WaitsFor, computer::FileChange, record::Record,
+};
+use jiff::Timestamp;
 
 use crate::{
-    books::{Body, Entry, StoredCall},
+    books::{Body, Entry, Extras, StoredCall},
     hidden, tasks, tools,
 };
 
@@ -98,23 +101,36 @@ pub fn entry(entry: &Entry) -> Option<Shown> {
             interrupted: reply.stop == Stop::Interrupted,
             made: made.clone(),
         },
-        Body::Result { call, output, failed, extras, .. } => EntryBody::Result {
-            call: call.clone(),
-            output: hidden::text(output),
-            failed: *failed,
-            pictures: extras.pictures.clone(),
-            changes: extras
-                .changes
-                .iter()
-                .map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() })
-                .collect(),
-            paper: extras.paper,
-            sent: extras.sent.clone(),
-            deed: extras.deed,
-        },
+        Body::Result { call, output, failed, extras, .. } => result(call, output, *failed, extras),
         Body::Summary { text, .. } => EntryBody::Summary { text: text.clone() },
     };
     Some(Shown { id: entry.id, created_at: entry.created_at, body })
+}
+
+/// What came out of a call.
+pub fn result(call: &str, output: &str, failed: bool, extras: &Extras) -> EntryBody {
+    let changes = extras.changes.iter();
+    EntryBody::Result {
+        call: call.into(),
+        output: hidden::text(output),
+        failed,
+        pictures: extras.pictures.clone(),
+        changes: changes.map(|change| FileChange { diff: hidden::text(&change.diff), ..change.clone() }).collect(),
+        paper: extras.paper,
+        record: hidden::record(&extras.record),
+        sent: extras.sent.clone(),
+        deed: extras.deed,
+    }
+}
+
+fn looked_up(lookup: &Lookup) -> String {
+    match &lookup.what {
+        LookupKind::Search(queries) if queries.is_empty() => "Searched the web".into(),
+        LookupKind::Search(queries) => format!("Searched the web for {}", queries.join(", ")),
+        LookupKind::Open(address) => format!("Read {address}"),
+        LookupKind::Find { address, text } => format!("Looked for “{text}” on {address}"),
+        LookupKind::Program(_) => "Ran a program".into(),
+    }
 }
 
 /// What the AI says inside of a call looks as if it had said it before.
@@ -127,7 +143,8 @@ fn part(part: &Part) -> AiPart {
     match part.clone() {
         Part::Thinking { text } => AiPart::Thinking { text },
         Part::Text { text } => AiPart::Text { text },
-        Part::Provider { title } => AiPart::Provider { title },
+        // From the time when providers searched within the conversation.
+        Part::Web(lookup) => AiPart::Provider { title: hidden::text(&looked_up(&lookup)) },
         Part::Call(call) => AiPart::Call {
             title: hidden::text(&tools::title(&call.name, &call.input)),
             id: call.id,
@@ -137,7 +154,9 @@ fn part(part: &Part) -> AiPart {
     }
 }
 
-pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>) -> Call {
+/// A call that is not finished. It runs when it does not wait for a person.
+pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>, record: Record) -> Call {
+    let is_running = matches!(waits_for, None | Some(WaitsFor::Computer { .. }));
     Call {
         id: call.id,
         conversation: call.conversation,
@@ -145,6 +164,9 @@ pub fn call(call: &StoredCall, waits_for: Option<WaitsFor>) -> Call {
         name: call.call.name.clone(),
         title: hidden::text(&tools::title(&call.call.name, &call.call.input)),
         waits_for,
+        // The caller may only just have started it.
+        began_at: is_running.then(|| call.began_at.unwrap_or_else(Timestamp::now)),
+        record,
     }
 }
 

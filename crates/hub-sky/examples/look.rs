@@ -7,6 +7,7 @@
 use std::{io::stdin, time::Instant};
 
 use anyhow::{Context, Result};
+use hub_gpu::Scene;
 use hub_sky::{Glass, Picture, Shot, Sky, Weather};
 use image::{Rgb, RgbImage};
 
@@ -17,7 +18,7 @@ fn main() -> Result<()> {
     let size: (u32, u32) = (size.0.parse()?, size.1.parse()?);
     let started = Instant::now();
     let mut sky = Sky::new(None)?;
-    println!("ready after {:.0?} on {}", started.elapsed(), sky.card());
+    println!("ready after {:.0?} on {}", started.elapsed(), sky.gpu().name);
     for line in stdin().lines() {
         let line = line?;
         let mut words = line.split_whitespace();
@@ -31,10 +32,9 @@ fn main() -> Result<()> {
             weather: Weather { wind_from: 270., ..Weather::default() },
             life: 40.,
             drift: [0., 0.],
-            horizon: 0.86,
+            horizon: 0.765,
             glass: Glass::default(),
             words: None,
-            list: 0.,
         };
         let mut pictures = 6;
         for word in words {
@@ -51,13 +51,13 @@ fn main() -> Result<()> {
                 "thunder" => weather.thunder = much,
                 "wind" => weather.wind = much,
                 "from" => weather.wind_from = much,
+                "aurora" => weather.aurora = much,
                 "life" => shot.life = much,
                 "drift" => shot.drift[0] = much,
-                "list" => shot.list = much,
                 "pictures" => pictures = much as u32,
                 "glass" => {
                     let (width, height) = (size.0 as f32, size.1 as f32);
-                    let (left, right) = (shot.list + 16., width - 16.);
+                    let (left, right) = (16., width - 16.);
                     shot.glass = Glass { left, top: height * (1. - much), right, bottom: height - 16., round: 14. };
                     shot.words = Some([0.5, 0.6]);
                 }
@@ -65,11 +65,11 @@ fn main() -> Result<()> {
             }
         }
         // Each picture makes the clouds of the last one finer.
-        let mut picture = sky.draw(&shot)?;
+        let mut picture = sky.picture(&shot)?;
         let started = Instant::now();
         for _ in 1..pictures {
             shot.life += 0.05;
-            picture = sky.draw(&shot)?;
+            picture = sky.picture(&shot)?;
         }
         println!("{name}: {:.1?} for each picture", started.elapsed() / (pictures - 1).max(1));
         let Picture { size: (width, height), bytes, stride } = picture;

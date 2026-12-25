@@ -7,7 +7,7 @@ use hub_protocol::{
     Audience,
     calendar::*,
     notices::{Does, Notice, Weight},
-    weather::{Conditions, Forecast, Sky, Strength, WeatherHour},
+    weather::{Forecast, Sky, WeatherHour},
 };
 use jiff::{
     SignedDuration, Timestamp, ToSpan,
@@ -111,6 +111,7 @@ impl Known {
         let it = Occurrence {
             calendar,
             event: Some(Uuid::from_u128(100 + self.plans.len() as u128)),
+            audience: None,
             original: None,
             title: title.into(),
             when,
@@ -147,26 +148,11 @@ impl Known {
         let midnight = moment(TODAY, "0:00", &self.asked.zone);
         let hour = |ahead: i64| {
             let (kind, precipitation, temperature) = sky(ahead);
-            WeatherHour {
-                from: midnight + SignedDuration::from_hours(ahead),
-                hours: 1,
-                sky: Conditions { kind, strength: Strength::Normal, showers: false, thunder: false },
-                night: false,
-                temperature,
-                precipitation,
-                chance: None,
-                wind: 3.,
-                gusts: None,
-                wind_from: None,
-                clouds: 1.,
-                layers: None,
-                humidity: None,
-                uv: None,
-                range: None,
-            }
+            let from = midnight + SignedDuration::from_hours(ahead);
+            WeatherHour { precipitation, wind: 3., clouds: 1., ..WeatherHour::new(from, 1, kind, temperature) }
         };
         let hours = (0..72).map(hour).collect();
-        self.weather = Some(Forecast { time_zone: "Europe/Copenhagen".into(), made_at: midnight, hours, days: vec![] });
+        self.weather = Some(Forecast::new("Europe/Copenhagen", midnight, hours, vec![]));
         self
     }
 

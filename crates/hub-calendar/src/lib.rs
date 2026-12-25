@@ -26,6 +26,8 @@ pub use homes::between_homes;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
+use std::collections::HashMap;
+
 use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
@@ -129,6 +131,31 @@ impl Stores {
         found.into_iter().flatten().next().ok_or(CalendarError::NotFound)
     }
 
+    /// Where to look for what a live calendar shows. One for everyone at home also shows `viewer` what the same view
+    /// finds in their own databases, such as the birthdays of contacts that only they know. Where they have a calendar of
+    /// its own for that view, that one shows it.
+    async fn behind(
+        &self,
+        calendar: &Calendar,
+        view: &str,
+        all: &HashMap<Uuid, Calendar>,
+        viewer: Option<Viewer>,
+    ) -> Result<Vec<&Store>> {
+        let mut found = vec![self.of(calendar.audience)?];
+        if calendar.audience != Audience::Home || viewer.is_none() {
+            return Ok(found);
+        }
+        let shows =
+            |other: &Calendar| matches!(&other.details.content, CalendarContent::Live { view: its } if its == view);
+        for store in &self.own {
+            let has_own = all.values().any(|other| other.audience == store.audience && shows(other));
+            if !has_own && store.has_table(view).await? {
+                found.push(store);
+            }
+        }
+        Ok(found)
+    }
+
     async fn names_from_elsewhere(&self) -> Result<std::collections::HashSet<String>> {
         let names = try_join_all(self.all().map(Store::names_from_elsewhere)).await?;
         Ok(names.into_iter().flatten().collect())
@@ -179,8 +206,15 @@ pub struct Own {
     pub viewer: Option<Viewer>,
 }
 
-/// Looks through all calendars of the family, and the others that are to be shown.
-pub async fn overview(family: Home, own: Own, providers: Providers, mut request: AgendaRequest) -> Result<Overview> {
+/// Looks through the calendars of the family, and the others that are to be shown. Without any in the request, it is all
+/// that `matter` to whoever asks.
+pub async fn overview(
+    family: Home,
+    own: Own,
+    providers: Providers,
+    mut request: AgendaRequest,
+    matter: impl Fn(&Calendar) -> bool,
+) -> Result<Overview> {
     let homes = own.homes.into_iter().map(|(audience, home)| Store::open(home, audience));
     let family = Store::open(family, Audience::Home).await?;
     let stores = Stores { family, own: try_join_all(homes).await?, providers };
@@ -190,10 +224,12 @@ pub async fn overview(family: Home, own: Own, providers: Providers, mut request:
         return invalid(format!("There is no calendar {unknown}"));
     }
     if request.calendars.is_empty() {
-        request.calendars = calendars.iter().map(|calendar| calendar.id).collect();
+        request.calendars = calendars.iter().filter(|calendar| matter(calendar)).map(|calendar| calendar.id).collect();
     }
-    let agenda =
-        if calendars.is_empty() { Agenda::default() } else { agenda::agenda(&stores, own.viewer, &request).await? };
+    let agenda = match request.calendars.is_empty() {
+        true => Agenda::default(),
+        false => agenda::agenda(&stores, own.viewer, &request).await?,
+    };
     Ok(Overview { calendars, agenda, people: stores.family.known_people().await? })
 }
 
@@ -270,9 +306,8 @@ impl Calendars {
             return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
-        self.providers
-            .touch(&Touched { viewer, by, with: touch.with, title: touch.title, when: touch.when, zone })
-            .await
+        let TouchProvided { with, title, when, repeat, .. } = touch;
+        self.providers.touch(&Touched { viewer, by, with, title, when, repeat, zone }).await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
@@ -321,7 +356,7 @@ impl Calendars {
 
     /// The parts of the hub that can fill a calendar.
     pub async fn providers(&self, viewer: Viewer) -> Vec<ProviderAbout> {
-        self.providers.about(viewer).await.0
+        self.providers.with_options(viewer).await
     }
 
     /// Reads a calendar from the internet before it is saved, so that a wrong address is noticed right away. Without a

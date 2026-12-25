@@ -194,18 +194,21 @@ impl Atlas {
     }
 }
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Atlas: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    atlas: Atlas,
+}
+
+pub fn router(gate: Gate, atlas: Atlas) -> Router {
     Router::new()
         .route("/map/{level}/{x}/{y}", get(piece))
         .route("/map/towns/{x}/{y}", get(town))
         .route("/map/search", get(search))
         .route("/map/at", get(what_is_at))
         .route("/map/find", post(find))
+        .with_state(RouterState { gate, atlas })
 }
 
 async fn town(State(atlas): State<Atlas>, _: SignedIn, Path((x, y)): Path<(u32, u32)>) -> Result<Response, ApiError> {

@@ -13,17 +13,20 @@ use uuid::Uuid;
 
 use crate::{Apps, authorize, client::destination};
 
-pub fn router<S>() -> Router<S>
-where
-    S: Clone + Send + Sync + 'static,
-    Gate: FromRef<S>,
-    Apps: FromRef<S>,
-{
+/// What the routes work with.
+#[derive(Clone, FromRef)]
+struct RouterState {
+    gate: Gate,
+    apps: Apps,
+}
+
+pub fn router(gate: Gate, apps: Apps) -> Router {
     Router::new()
         .route("/apps", get(list).post(connect_with_password))
         .route("/apps/{id}", put(change).delete(disconnect))
         .route("/apps/request", post(look))
         .route("/apps/request/answer", post(answer))
+        .with_state(RouterState { gate, apps })
 }
 
 impl Apps {
