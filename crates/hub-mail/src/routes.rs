@@ -80,6 +80,7 @@ impl From<MailError> for ApiError {
             MailError::Accounts(error) => Self::internal(error),
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),
+            MailError::Contacts(error) => error.into(),
             MailError::Home(error) => error.into(),
             MailError::Database(error) => error.into(),
         }

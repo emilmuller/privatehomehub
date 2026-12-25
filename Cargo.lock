@@ -7180,6 +7180,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-contacts"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "calcard",
+ "hub-home",
+ "hub-protocol",
+ "hub-web",
+ "jiff 1.1.1",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "hub-crypto"
 version = "0.1.0"
 dependencies = [
@@ -7295,6 +7312,7 @@ dependencies = [
  "hub-import-ui",
  "hub-keeper",
  "hub-mail-ui",
+ "hub-map-ui",
  "hub-messages-ui",
  "hub-posts-ui",
  "hub-release",
@@ -7847,6 +7865,7 @@ dependencies = [
  "htmd",
  "hub-accounts",
  "hub-ai",
+ "hub-contacts",
  "hub-files",
  "hub-format",
  "hub-home",
@@ -8584,6 +8603,7 @@ dependencies = [
  "hub-calls",
  "hub-chat-ai",
  "hub-client",
+ "hub-contacts",
  "hub-crypto",
  "hub-day",
  "hub-export",

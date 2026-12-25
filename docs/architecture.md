@@ -143,6 +143,7 @@ flowchart LR
     files --> index
     index --> search
     index --> web
+    server --> contacts[hub-contacts]
     server --> wiki[hub-wiki]
     agent --> wiki
     wiki --> index
@@ -242,6 +243,7 @@ flowchart LR
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
+| `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Those of the family are in the database `home`, private ones in that of the person. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
 | `hub-projects` | Projects with the assistant: their name, their instructions, and what of the hub belongs to them |
 | `hub-apps` | Apps that somebody else made: letting them in, what each may do, OAuth |

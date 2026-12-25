@@ -3,13 +3,13 @@
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
+use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
     Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online,
     words::{capital, until},
 };
 use hub_calendar_ui::{Birthday, With, birthdays, next_with};
-use hub_client::protocol::{InviteCreated, PersonSummary, Role};
+use hub_client::protocol::{InviteCreated, PersonSummary, Role, contacts::Contacts, wiki::WikiCard};
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
@@ -25,6 +25,8 @@ use super::{
     child::{self, Child},
     first_name,
     one_line::{OneLine, Saved},
+    ways::{self, Whose},
+    wiki,
 };
 
 /// The key, the title and the sign of a window about somebody.
@@ -44,6 +46,9 @@ pub struct Person {
     is_inner: bool,
     people: Loaded<Vec<PersonSummary>>,
     birthdays: Loaded<Vec<Birthday>>,
+    contacts: Loaded<Contacts>,
+    /// The pages of the wiki, of which some are about them.
+    wiki: Loaded<Vec<WikiCard>>,
     next: Entity<With>,
     photos: Entity<Shown>,
     where_is: Entity<WhereIs>,
@@ -69,6 +74,8 @@ impl Person {
     pub fn new(id: Uuid, is_inner: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
+        ways::follow(cx, |this: &mut Self| &mut this.contacts);
+        Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
         if !is_inner {
             // Windows come back before the hub has said who is at home, and names change.
             let say = move |window: &mut Window, cx: &mut App| {
@@ -93,6 +100,8 @@ impl Person {
             is_inner,
             people: Loaded::Loading,
             birthdays: Loaded::Loading,
+            contacts: Loaded::Loading,
+            wiki: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
@@ -246,6 +255,27 @@ impl Person {
         )
     }
 
+    /// How to reach them, for whoever lives here. Those who decide for them can change it.
+    fn ways(&self, person: &PersonSummary, cx: &App) -> Option<AnyElement> {
+        let ways = ways::of_person(self.contacts.ready()?, self.id);
+        let decides = decides_for(person, cx);
+        if ways.is_empty() && !decides {
+            return None;
+        }
+        let (id, name) = (self.id, SharedString::from(person.person.name.clone()));
+        let words = if ways.is_empty() { "Add a phone number or email" } else { "Edit" };
+        let icon = if ways.is_empty() { Icon::Add } else { Icon::Edit };
+        let change = decides.then(|| {
+            let (name, ways) = (name.clone(), ways.clone());
+            let edit = Button::new("edit-ways", words).icon(icon).on_click(move |_, window, cx| {
+                ways::edit(Whose::Person { id, name: name.clone(), ways: ways.clone() }, window, cx);
+            });
+            div().flex().pt(px(6.)).child(edit)
+        });
+        let lines = ways::lines(&name, &ways, cx).mx(px(-8.));
+        Some(div().flex().flex_col().child(lines).children(change).into_any_element())
+    }
+
     /// The button for a birthday. It asks in a small sheet next to it, so that the page stays as it is.
     fn ask_birthday(&self, is_me: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
@@ -392,6 +422,10 @@ impl Render for Person {
             _ => None,
         };
         let child = child.map(|child| part("Child account", child.into_any_element()));
+        let there = person.as_ref().and_then(Option::as_ref);
+        let ways = there.and_then(|person| self.ways(person, cx)).map(|ways| part("Contact details", ways));
+        let wiki = there.and_then(|person| wiki::pages(&person.person.name, self.wiki.ready(), cx));
+        let wiki = wiki.map(|pages| part("Wiki", div().mx(px(-8.)).child(pages).into_any_element()));
         let body = match person {
             None => self.people.show(cx, |_| div().into_any_element()),
             Some(None) => Notice::new(Tone::Info, "This person no longer exists").into_any_element(),
@@ -401,6 +435,8 @@ impl Render for Person {
                 .gap(px(28.))
                 .child(self.top(&person, people.as_deref().unwrap_or_default(), cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
+                .child(smooth("ways").in_gap(px(28.)).children(ways))
+                .child(smooth("wiki").in_gap(px(28.)).children(wiki))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
                 .child(part(

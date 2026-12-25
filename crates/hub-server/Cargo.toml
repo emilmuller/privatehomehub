@@ -32,6 +32,7 @@ hub-crypto.workspace = true
 hub-day.workspace = true
 hub-files.workspace = true
 hub-front.workspace = true
+hub-contacts.workspace = true
 hub-home.workspace = true
 hub-homes.workspace = true
 hub-keeper.workspace = true
