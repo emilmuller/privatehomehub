@@ -107,7 +107,8 @@ async fn the_owner_can_have_help() {
 
     // Nobody gives themselves more than they have.
     assert_eq!(refusal(anna.change_role(annas, Role::Administrator).await.unwrap_err()), ProblemCode::NotAllowed);
-    let mut changes = std::pin::pin!(anna.changes());
+    let mut changes = anna.changes();
+    assert_eq!(changes.next().await, Some(Changed::EVERYTHING));
     emil.change_role(annas, Role::Administrator).await.unwrap();
     assert!(hears(&mut changes, "accounts").await);
     assert_eq!(anna.me().await.unwrap().role, Role::Administrator);
