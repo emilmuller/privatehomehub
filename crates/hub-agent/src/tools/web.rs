@@ -64,7 +64,8 @@ impl Job for SearchWeb {
     const NAME: &'static str = SEARCH;
     const ABOUT: &'static str = "Searches the web and tells you what it found, with the addresses. For everything that \
         may have changed since you learned it, and whenever you are not sure. Ask several things at once with several \
-        calls. Open a page with web_fetch when you need its exact words.";
+        calls. Open a page with web_fetch when you need its exact words. In your answer, make what is from a page a link to \
+        that page.";
 
     fn title(input: &Self::Input) -> String {
         format!("Searching the web: {}", super::first_words(&input.question, 120))

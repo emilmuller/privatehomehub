@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     fn the_line_says_what_goes_on_and_then_what_was_done() {
-        let record = |acts| Arc::new(Record { acts, milliseconds: Some(6200), whole: None });
+        let record = |acts| Arc::new(Record { acts, milliseconds: Some(6200), ..Record::default() });
         let mut step = Step {
             kind: StepKind::Web,
             title: "Searching the web: a".into(),
