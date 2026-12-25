@@ -12,7 +12,7 @@ use image::Frame;
 
 use crate::{
     ActiveStyle, Style,
-    live::{Live, NewStill},
+    live::{Began, Live},
     scene::{Down, show},
 };
 
@@ -60,8 +60,8 @@ impl ThemePreview {
             self.waking = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(LINGER).await;
                 this.update_in(cx, |this, window, cx| {
-                    let live = show(this.theme.scene.clone(), Down::default(), window, cx);
-                    cx.subscribe(&live, |this, _, _: &NewStill, cx| {
+                    let live = show(this.theme.scene.clone(), Down::default(), window, cx, |live| live);
+                    cx.subscribe(&live, |this, _, _: &Began, cx| {
                         this.is_live = true;
                         cx.notify();
                     })

@@ -472,7 +472,7 @@ impl Render for Stage {
             has_table,
             list: self.list,
         };
-        self.sky.update(cx, |sky, _| sky.look(look));
+        self.sky.update(cx, |sky, cx| sky.look(look, cx));
 
         let (measured, this) = (self.bounds.clone(), cx.entity().downgrade());
         let is_held = self.held.is_some();
@@ -525,9 +525,6 @@ impl Render for Stage {
             .on_key_down(cx.listener(|this, event, window, cx| this.key(event, window, cx)))
             .on_scroll(cx.listener(|this, event, _, cx| this.wheel(event, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event, window, cx| this.take(event, window, cx)))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
-                this.sky.update(cx, |sky, _| sky.touch());
-            }))
             .child(measure.absolute().inset_0().size_full())
             .child(takes_steps())
             .child(div().absolute().inset_0().child(front))

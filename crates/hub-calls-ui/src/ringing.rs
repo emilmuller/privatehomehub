@@ -13,7 +13,7 @@ use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
 use hub_ui::{
     ActiveStyle, Avatar, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, keep_on_top, pt,
-    remove_system_shadow, see_through,
+    remove_system_shadow, see_through, window_options,
 };
 
 use crate::{Calls, Other, window::waves};
@@ -49,7 +49,7 @@ pub fn open_in_corner<V: Render>(
         is_minimizable: false,
         display_id: display.map(|display| display.id()),
         window_background: WindowBackgroundAppearance::Transparent,
-        ..Default::default()
+        ..window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         remove_system_shadow(window);
@@ -165,7 +165,7 @@ impl Render for Ringing {
             .relative()
             .flex_none()
             .size(px(56.))
-            .child(waves("who-calls", px(56.), GREEN, Duration::from_millis(2600)))
+            .child(waves(px(56.), GREEN, Duration::from_millis(2600)))
             .child(div().relative().child(picture));
         let words = div()
             .flex()

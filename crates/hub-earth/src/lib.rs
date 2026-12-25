@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use glam::Vec3;
 use jiff::Timestamp;
 
-use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Print, wgpu};
+use hub_gpu::{COLOUR, Gpu, LIGHT, Painter, Paper, Scene, wgpu};
 use pictures::Pictures;
 
 pub use heaven::{Spot, sun_over};
@@ -20,15 +20,15 @@ pub use hub_gpu::Picture;
 pub use shot::{Camera, Shot};
 
 /// Everything that is needed to draw it, on the graphics card. It takes a moment to get there, so do this and
-/// [`Earth::draw`] in the background.
+/// [`Scene::draw`] in the background.
 pub struct Earth {
     gpu: Gpu,
     ball: Painter,
     finish: Painter,
     stars: Painter,
     pictures: Pictures,
-    /// How much light there is, before it is a picture, and the picture.
-    canvas: Option<(wgpu::TextureView, Print)>,
+    /// How much light there is, before it is a picture, and how large that is.
+    light: Option<(wgpu::TextureView, (u32, u32))>,
 }
 
 /// What `view.wgsl` calls `View`: how somebody sees a ball, which can be another one than the earth.
@@ -77,31 +77,30 @@ impl Earth {
         });
         let ready = |painter: thread::Result<Painter>| painter.ok().context("a shader of the earth does not work");
         let (ball, finish, stars) = (ready(ball)?, ready(finish)?, ready(stars)?);
-        Ok(Self { gpu, ball, finish, stars, pictures: pictures?, canvas: None })
+        Ok(Self { gpu, ball, finish, stars, pictures: pictures?, light: None })
+    }
+}
+
+impl Scene for Earth {
+    type Shot = Shot;
+
+    fn gpu(&self) -> &Gpu {
+        &self.gpu
     }
 
-    /// What the graphics card that draws it is called.
-    pub fn card(&self) -> &str {
-        &self.gpu.name
+    fn size(shot: &Shot) -> (u32, u32) {
+        shot.size
     }
 
-    /// Whether a graphics card draws it. The processor can as well, but needs all of its strength for it.
-    pub fn is_light_work(&self) -> bool {
-        self.gpu.is_real
-    }
-
-    pub fn draw(&mut self, shot: &Shot) -> Result<Picture> {
-        let canvas = self.canvas.take().filter(|(_, print)| print.size == shot.size);
-        let (light, print) =
-            canvas.unwrap_or_else(|| (self.gpu.sheet(shot.size, LIGHT), Print::new(&self.gpu, shot.size)));
+    fn draw(&mut self, shot: &Shot, onto: &Paper) {
+        let light = self.light.take().filter(|(_, size)| *size == shot.size);
+        let (light, _) = self.light.insert(light.unwrap_or_else(|| (self.gpu.sheet(shot.size, LIGHT), shot.size)));
         let view = self.gpu.uniform(bytemuck::bytes_of(&shot.view()));
-        let seen = wgpu::BindingResource::TextureView(&light);
-        let picture = print.paint(
-            &self.gpu,
-            &[(&light, &[(&self.ball, &self.pictures.with(&view))])],
+        let seen = wgpu::BindingResource::TextureView(light);
+        self.gpu.paint(
+            &[(light, &[(&self.ball, &self.pictures.with(&view))])],
+            onto,
             &[(&self.finish, &[view.as_entire_binding(), seen]), (&self.stars, &[view.as_entire_binding()])],
         );
-        self.canvas = Some((light, print));
-        picture
     }
 }

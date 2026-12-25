@@ -183,8 +183,14 @@ pub fn app_window_options(
             WindowBackgroundAppearance::Transparent
         },
         window_decorations: Some(WindowDecorations::Client),
-        ..Default::default()
+        ..window_options()
     }
+}
+
+/// What all windows have in common. Without this, gpui shows no more than 30 pictures a second in a window that is not
+/// in use, and people see that beside the one that is.
+pub fn window_options() -> WindowOptions {
+    WindowOptions { inactive_frame_interval: None, ..Default::default() }
 }
 
 /// The strip at the top that moves the window. Windows and Linux get their window buttons here, macOS brings its own.

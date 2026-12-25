@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, choose::menu_layer, frame::drag_area,
-    glide::glides, smooth::take_to_come, style::wide, system::has_material, window::close_button,
+    glide::glides, smooth::take_to_come, style::wide, system::has_material, window::close_button, window_options,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -149,7 +149,7 @@ fn open<A: Into<Asked>>(
         window_decorations: Some(WindowDecorations::Client),
         // It shows itself once it knows how high it is, so nobody sees it change its size.
         show: false,
-        ..Default::default()
+        ..window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         let Asked { view, focus } = make(window, cx).into();

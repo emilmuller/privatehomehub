@@ -12,6 +12,7 @@ futures.workspace = true
 gpui-kit.workspace = true
 hub-earth.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
+hub-gpu.workspace = true
 hub-icons.workspace = true
 hub-scenes.workspace = true
 hub-themes.workspace = true
@@ -30,6 +31,7 @@ uuid.workspace = true
 ashpd.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+gpui-fast-d3d11.workspace = true
 raw-window-handle.workspace = true
 windows = { workspace = true, features = [
     "Foundation_Metadata", "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem",
