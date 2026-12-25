@@ -17,7 +17,7 @@ use hub_client::{
         Audience,
         ai::{AiModel, AiProtocol, AiProvider, AiSettings},
         calendar::*,
-        customize::{Customize, PINNED},
+        customize::Customize,
         day::Day,
         notices::{Does, Notice, PressNotice, TakeBack, WantNotices},
         screens::{Doing, Touch},
@@ -253,42 +253,35 @@ async fn an_ai_finds_better_words_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn everybody_pins_their_own_apps() {
+async fn everybody_puts_the_pages_in_their_own_order() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let wish = |text: &str| serde_json::from_str::<Customize>(text).unwrap();
-    let pinned = async |session: &Session| {
-        session.arrangement().await.unwrap().pinned().into_iter().map(str::to_owned).collect::<Vec<_>>()
-    };
-    assert_eq!(pinned(&emil).await, PINNED, "the app decides until somebody chooses");
+    let order = async |session: &Session| session.arrangement().await.unwrap().order;
+    assert!(order(&emil).await.is_empty(), "the app decides until somebody chooses");
 
-    let mail = wish(r#"{ "pages": { "mail": { "pinned": true }, "files": { "pinned": false } }, "order": ["mail"] }"#);
-    let mail = emil.customize(&mail).await.unwrap();
-    assert_eq!(mail.why, "Unpinned Files from Home, Pinned Mail to Home");
-    let map = emil.customize(&wish(r#"{ "pages": { "map": { "pinned": true } } }"#)).await.unwrap();
-    assert_eq!(pinned(&emil).await, ["mail", "messages", "calendar", "photos", "posts", "assistant", "map"]);
-    assert_eq!(pinned(&anna).await, PINNED);
+    let mail = emil.customize(&wish(r#"{ "order": ["mail"] }"#)).await.unwrap();
+    assert_eq!(mail.why, "Reordered the pages");
+    let map = emil.customize(&wish(r#"{ "order": ["map"] }"#)).await.unwrap();
+    assert_eq!(order(&emil).await, ["map", "mail"], "what nobody mentions stays as it was");
+    assert!(order(&anna).await.is_empty());
 
-    // What an owner pins for everyone comes to those that have chosen for themselves as well.
-    emil.customize(&wish(r#"{ "for_everyone": true, "pages": { "weather": { "pinned": true } } }"#)).await.unwrap();
-    assert!(pinned(&anna).await.contains(&"weather".to_owned()));
-
-    // Undoing one of them leaves the others alone.
-    emil.undo_customization(mail.id).await.unwrap();
-    let now = pinned(&emil).await;
-    assert!(now.starts_with(&PINNED.map(str::to_owned)) && now[6..] == ["map", "weather"], "{now:?}");
-    emil.undo_customization(map.id).await.unwrap();
-    assert!(!pinned(&emil).await.contains(&"map".to_owned()));
+    // What an owner puts first for everyone comes to the others, below what they have chosen for themselves.
+    emil.customize(&wish(r#"{ "for_everyone": true, "order": ["weather"] }"#)).await.unwrap();
+    assert_eq!(order(&anna).await, ["weather"]);
+    assert_eq!(order(&emil).await, ["map", "mail", "weather"]);
 
     // Of many moves only the last is one to undo, and then the one before it.
-    let first = emil.customize(&wish(r#"{ "order": ["posts"] }"#)).await.unwrap();
-    let gone = wish(r#"{ "order": ["files", "screen:00000000-0000-0000-0000-000000000000"] }"#);
-    let second = emil.customize(&gone).await.unwrap();
     let ids = async || emil.customizations().await.unwrap().into_iter().map(|one| one.id).collect::<Vec<_>>();
-    assert!(ids().await.contains(&second.id) && !ids().await.contains(&first.id));
-    emil.undo_customization(second.id).await.unwrap();
-    assert!(ids().await.contains(&first.id));
-    assert_eq!(pinned(&emil).await[0], "posts");
+    assert!(ids().await.contains(&map.id) && !ids().await.contains(&mail.id));
+    emil.undo_customization(map.id).await.unwrap();
+    assert!(ids().await.contains(&mail.id));
+    assert_eq!(order(&emil).await, ["mail", "weather"]);
+
+    // An app may not know yet that a page is gone.
+    let gone = wish(r#"{ "order": ["files", "screen:00000000-0000-0000-0000-000000000000"] }"#);
+    emil.customize(&gone).await.unwrap();
+    assert_eq!(order(&emil).await[0], "files");
 
     let no = emil.customize(&wish(r#"{ "pages": { "settings": { "hidden": true } } }"#)).await;
     assert!(no.is_err(), "the settings are where people find their way back");

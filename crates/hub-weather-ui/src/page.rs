@@ -5,8 +5,8 @@ use std::{rc::Rc, time::Duration};
 use futures::future::join_all;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Div, Entity, Focusable, KeyDownEvent, MouseButton, SharedString, Stateful, StyleRefinement,
-    Task, Window, div, px,
+    Anchor, AnyElement, App, Context, Div, Entity, Focusable, KeyDownEvent, MouseButton, SharedString, Stateful,
+    StyleRefinement, Task, Window, div, px,
 };
 use hub_app::{
     Account, HomeLocation, HomeWeather, Loaded, PlacePicked, PlaceSearch, can_undo, could_not_load, failure, for_whom,

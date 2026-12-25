@@ -1,379 +1,383 @@
-//! The menu at the bottom of Home. What somebody pinned stands in one row, which is always in the same place, and
-//! everything else is behind "More". For that the menu grows upward, over the page and not into it.
+//! The bar at the bottom of Home, with every page there is. It is one row, and always in the same place. The icons grow
+//! under the pointer, give way to a click, and hop when something new is in one of them.
 //!
-//! There is one arrangement, and people make it with their hands: whatever they drag from one part to the other makes
-//! room for itself on the way, and stays there once they let go.
+//! There is one arrangement, and people make it with their hands: whatever they drag makes room for itself on the way,
+//! and stays there once they let go.
+
+use std::{cell::Cell, collections::HashMap, f32::consts::PI, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, DragMoveEvent, KeyDownEvent, MouseButton, Pixels,
-    Point, SharedString, SpringAnimation, Window, WindowId, canvas, div, point, px, size,
+    AnyElement, App, Bounds, Context, DragMoveEvent, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle,
+    SharedString, SpringConfig, Window, WindowId, canvas, div, point, px, size,
 };
-use hub_app::{arrange, arrangement, go_to, go_to_and, hide_page, is_arranged, open_window};
+use hub_app::{arrange, go_to, go_to_and, hide_page, is_arranged, on_arrangement, open_window};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Launcher, Picked, RightClickMenu, Scrolls, Tile, badge, front, high,
-    motion::{Fades, GLIDE, PAGE, Rise, TOUCH},
-    open_menu, pane, raised, smooth, two_lines, wide,
+    ActiveStyle, Icon, Launcher, Picked, Pose, Spring, Springs, StyledText, high, motion::GLIDE, open_menu, over_photo,
+    wide,
 };
 
-use super::{Home, Up};
+use super::ground;
 use crate::{
     desk,
-    dock::{Entry, To, all, go, moved, pinning, pins, split},
+    dock::{Entry, all, moved},
     pages::CUSTOMIZE,
-    sections::{SETTINGS, thing},
+    sections::{SETTINGS, all_places, thing},
 };
 
-/// Between two of them, and around all of them.
-const GAP: Pixels = px(2.);
-const AROUND: Pixels = px(6.);
-/// The most that something behind "More" is wide.
-const WIDEST: Pixels = px(340.);
-/// So many of those stand below each other before there is one more column.
-const LONG: usize = 5;
-/// The row has a line above it while the rest is there.
-const PARTED: Pixels = px(13.);
+/// Around all of them.
+const AROUND: Pixels = px(8.);
+const RADIUS: Pixels = px(24.);
+/// How much larger the one under the pointer is, and how much smaller the one that somebody presses.
+const GROWS: f32 = 0.38;
+const PRESSED: f32 = 0.82;
+/// So many places away from the pointer they are as large as always.
+const REACH: f32 = 2.2;
+/// How far above and below the bar somebody can drag something without giving up.
+const NEAR: Pixels = px(48.);
 
-/// What somebody is dragging in the menu, and what is pinned while they do.
-pub(super) struct Carrying {
+/// For what follows the pointer.
+const FOLLOWS: SpringConfig = SpringConfig::new(620., 38., 1.);
+/// For what somebody presses: it has to be there at once.
+const PRESSES: SpringConfig = SpringConfig::new(1800., 62., 1.);
+/// It bounces twice, and that is it.
+const HOPS: SpringConfig = SpringConfig::new(420., 14., 1.);
+const HOP: f32 = 330.;
+const COMES: SpringConfig = SpringConfig::new(260., 25., 1.);
+/// Between one icon and the next when the bar comes.
+const WAVE: f32 = 0.022;
+const BELOW: f32 = 26.;
+
+pub(super) struct Dock {
+    /// What the page says about it, see [`Self::stand`].
+    stands: Stands,
+    icons: HashMap<SharedString, Moves>,
+    springs: Springs,
+    /// Where the pointer is on the bar.
+    pointer: Option<Pixels>,
+    pressed: Option<SharedString>,
+    carrying: Option<Carrying>,
+    /// The name of the one under the pointer, where there is no room for all names.
+    name: Name,
+    row: Rc<Cell<Bounds<Pixels>>>,
+    focus: FocusHandle,
+    scroll: ScrollHandle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct Stands {
+    /// How wide it can be.
+    pub room: Pixels,
+    pub is_on_picture: bool,
+    /// Whether the page goes on below it.
+    pub is_over_page: bool,
+}
+
+/// How one of them moves.
+struct Moves {
+    left: Spring,
+    scale: Spring,
+    lift: Spring,
+    light: Spring,
+    waits: f32,
+    /// How many new things were in it.
+    waiting: usize,
+}
+
+struct Name {
+    at: Spring,
+    light: Spring,
+    words: SharedString,
+}
+
+/// What somebody is dragging, and in whose place it is.
+struct Carrying {
     key: SharedString,
-    pins: Vec<String>,
+    there: Option<SharedString>,
 }
 
-/// The menu, and what the page has to know about it.
-pub(super) struct Drawn {
-    pub menu: AnyElement,
-    /// Whether it is as wide as the page.
-    pub is_covered: bool,
-    /// How much higher it is than its row.
-    pub grows: Pixels,
+/// How everything fits into the room there is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Fit {
+    /// How wide each of them is.
+    slot: Pixels,
+    icon: Pixels,
+    has_names: bool,
+    /// Whether some of them are only there after scrolling.
+    scrolls: bool,
+    height: Pixels,
 }
 
-/// Where the row is, to know what the pointer is over.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Row {
-    bounds: Bounds<Pixels>,
-    /// How far it is from one to the next.
-    step: Pixels,
+impl Fit {
+    fn new(room: Pixels, count: usize) -> Self {
+        let inner = room - AROUND * 2.;
+        let slot = (inner / count.max(1) as f32).floor();
+        // The longest name of our own pages has room in that.
+        if slot >= wide(60.) {
+            let slot = slot.min(wide(78.));
+            return Self { slot, icon: px(34.), has_names: true, scrolls: false, height: high(68.) + AROUND };
+        }
+        const LEAST: Pixels = px(44.);
+        let icon = if slot >= px(52.) { px(34.) } else { px(30.) };
+        Self { slot: slot.max(LEAST), icon, has_names: false, scrolls: slot < LEAST, height: px(50.) + AROUND }
+    }
 }
 
-impl Home {
-    /// `room` is how wide it can be, and `tallest` how high.
-    pub(super) fn dock(&mut self, room: Pixels, tallest: Pixels, window: &Window, cx: &mut Context<Self>) -> Drawn {
+impl Dock {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        on_arrangement(cx, |_, cx| cx.notify());
+        Self {
+            stands: Stands::default(),
+            icons: HashMap::new(),
+            springs: Springs::default(),
+            pointer: None,
+            pressed: None,
+            carrying: None,
+            name: Name { at: Spring::at(0.), light: Spring::at(0.), words: SharedString::default() },
+            row: Rc::default(),
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Says how much room there is, and tells how high the bar is then.
+    pub fn stand(&mut self, stands: Stands, cx: &mut Context<Self>) -> Pixels {
+        if self.stands != stands {
+            // In another size everything is somewhere else at once.
+            if self.stands.room != stands.room {
+                self.icons.values_mut().for_each(|icon| icon.left = Spring::at(f32::NAN));
+            }
+            self.stands = stands;
+            cx.notify();
+        }
+        Fit::new(stands.room, all(cx).len()).height
+    }
+
+    /// Goes on to this moment, and tells how each of them is drawn.
+    fn go_on(&mut self, entries: &[Entry], fit: Fit, window: &Window, cx: &App) -> Vec<(Pose, Pixels, f32)> {
+        let is_first = self.icons.is_empty();
+        let springs = &mut self.springs;
+        springs.begin(cx);
+        let slot = fit.slot.as_f32();
+        let is_dragging = self.carrying.is_some();
+        let pointer = self.pointer.filter(|_| !is_dragging).map(Pixels::as_f32);
+        let mut poses = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let to = slot * index as f32;
+            let moves = self.icons.entry(entry.key.clone()).or_insert_with(|| Moves {
+                left: Spring::at(to),
+                scale: Spring::at(1.),
+                lift: Spring::at(0.),
+                light: Spring::at(0.),
+                waits: if is_first { WAVE * index as f32 } else { 0. },
+                waiting: entry.waiting,
+            });
+            if moves.left.now().is_nan() {
+                moves.left = Spring::at(to);
+            }
+            if entry.waiting > std::mem::replace(&mut moves.waiting, entry.waiting) {
+                moves.lift.push(HOP);
+            }
+            let near = pointer.map_or(0., |pointer| {
+                let away = ((pointer - to - slot / 2.) / slot).abs() / REACH;
+                if away < 1. { (1. + (PI * away).cos()) / 2. } else { 0. }
+            });
+            let is_pressed = self.pressed.as_ref() == Some(&entry.key) && !is_dragging;
+            let (scale, spring) = if is_pressed { (PRESSED, PRESSES) } else { (1. + GROWS * near, FOLLOWS) };
+            let scale = springs.send(&mut moves.scale, scale, spring, 0.002);
+            let left = springs.send(&mut moves.left, to, GLIDE, 0.2);
+            let lift = springs.send(&mut moves.lift, 0., HOPS, 0.3);
+            moves.waits = if springs.is_still() { 0. } else { (moves.waits - springs.since()).max(0.) };
+            let light = if moves.waits > 0. {
+                springs.go_on();
+                0.
+            } else {
+                springs.send(&mut moves.light, 1., COMES, 0.004).clamp(0., 1.)
+            };
+            let pose = Pose {
+                size: size(fit.slot, fit.height - AROUND),
+                icon: fit.icon,
+                scale,
+                lift: px(lift.max(0.) - BELOW * (1. - light)),
+                is_named: fit.has_names,
+            };
+            poses.push((pose, px(left), light));
+        }
+        // What is gone comes back as new.
+        self.icons.retain(|key, _| entries.iter().any(|entry| entry.key == *key));
+        let under = pointer.map(|pointer| (pointer / slot).floor().max(0.) as usize).filter(|_| !fit.has_names);
+        let under = under.and_then(|index| Some((index, entries.get(index)?)));
+        if let Some((index, entry)) = under {
+            let to = slot * (index as f32 + 0.5);
+            // It does not come flying from where it was a while ago.
+            if self.name.light.now() <= 0. {
+                self.name.at = Spring::at(to);
+            }
+            springs.send(&mut self.name.at, to, GLIDE, 0.2);
+            self.name.words = entry.name.clone();
+        }
+        springs.send(&mut self.name.light, if under.is_some() { 1. } else { 0. }, FOLLOWS, 0.01);
+        springs.end(window);
+        poses
+    }
+
+    fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.carrying.is_some() && !cx.has_active_drag() {
             self.carrying = None;
         }
-        let is_up = self.up == Some(Up::More);
-        let carrying = self.carrying.as_ref();
-        let pins = carrying.map_or_else(|| pins(&arrangement(cx)), |carrying| carrying.pins.clone());
-        let held = carrying.map(|carrying| carrying.key.clone());
-        let (mut row, others) = split(all(cx), &pins);
-        // It is one row in every window, so what has no room there comes first behind "More".
-        let inner = room - AROUND * 2.;
-        let fit = ((inner + GAP) / (wide(72.) + GAP)).floor().max(2.) as usize;
-        let mut rest = row.split_off(row.len().min(fit - 1));
-        let has_no_room = rest.len();
-        rest.extend(others);
-
-        let count = row.len() + 1;
-        let width = ((inner + GAP) / count as f32 - GAP).floor().min(wide(96.));
-        let whole = (width + GAP) * count as f32 - GAP;
-        // Those behind "More" say what they are for, and need more room.
-        let columns = {
-            let fit = ((inner + GAP) / (wide(270.) + GAP)).floor().max(1.) as usize;
-            rest.len().div_ceil(LONG).max(2).min(fit)
-        };
-        let open = ((WIDEST + GAP) * columns as f32 - GAP).min(inner).max(whole);
-        let glides = Glides { room, is_there: is_arranged(cx) };
-
-        // Nothing new is out of sight.
-        let waiting = rest.iter().map(|entry| entry.waiting).sum();
-        let toggle = cx.listener(|this, _, window, cx| {
-            this.pull((this.up != Some(Up::More)).then_some(Up::More), window, cx);
-        });
-        let more = Launcher::new("more", Icon::Named("more-pages"), "More", toggle)
-            .picture(sign(is_up))
-            .waiting(waiting)
-            .held(is_up)
-            .width(width);
-        let window_id = window.window_handle().window_id();
-        let place = |at: usize| (width + GAP) * at as f32 - whole / 2.;
-        let pinned = row.into_iter().enumerate().map(|(at, entry)| {
-            let is_held = held.as_ref() == Some(&entry.key);
-            let id = SharedString::from(format!("pinned-{}", entry.key));
-            let key = entry.key.clone();
-            let carried = Carried { entry: entry.clone(), from: Some(width), window: window_id, at: Point::default() };
-            let it = div()
-                .id(id)
-                .when(is_held, |this| this.opacity(0.3))
-                .on_drag(carried, Carried::lift)
-                .child(launcher(entry, width));
-            glides.put(&key, place(at), it)
-        });
-        let pinned: Vec<_> = pinned.collect();
-        let more = glides.put("more", place(count - 1), more);
-
+        let mut entries = all(cx);
+        let fit = Fit::new(self.stands.room, entries.len());
+        // What somebody chose is not known for a moment, and then nothing should change its place.
+        if !is_arranged(cx) {
+            return div().h(fit.height).into_any_element();
+        }
+        if let Some(Carrying { key, there: Some(there) }) = &self.carrying {
+            let find = |key: &SharedString| entries.iter().position(|entry| entry.key == *key);
+            if let Some((from, to)) = find(key).zip(find(there)) {
+                let it = entries.remove(from);
+                entries.insert(to, it);
+            }
+        }
+        let whole = fit.slot * entries.len() as f32;
+        let poses = self.go_on(&entries, fit, window, cx);
+        let id = window.window_handle().window_id();
+        let held = self.carrying.as_ref().map(|carrying| carrying.key.clone());
+        let icons: Vec<_> = entries
+            .into_iter()
+            .zip(poses)
+            .map(|(entry, (pose, left, light))| {
+                let is_held = held.as_ref() == Some(&entry.key);
+                let carried = Carried { entry: entry.clone(), pose, window: id, at: Point::default() };
+                div()
+                    .id(SharedString::from(format!("page-{}", entry.key)))
+                    .absolute()
+                    .bottom_0()
+                    .left(left)
+                    .when(light < 1., |this| this.opacity(light))
+                    .when(is_held, |this| this.opacity(0.25))
+                    .on_drag(carried, Carried::lift)
+                    .child(launcher(entry, pose, cx))
+            })
+            .collect();
         let at_row = self.row.clone();
-        let find = canvas(move |bounds, _, _| at_row.set(Row { bounds, step: width + GAP }), |_, (), _, _| {});
+        let find = canvas(move |bounds, _, _| at_row.set(bounds), |_, (), _, _| {});
+        // As high as the largest icon, which reaches over the edge of the bar.
         let row = div()
             .relative()
-            .flex()
             .flex_none()
-            .gap(GAP)
             .w(whole)
-            .track_focus(&self.row_focus)
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            .h(fit.height - AROUND)
+            .track_focus(&self.focus)
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "right" => window.focus_next(cx),
                     "left" => window.focus_prev(cx),
-                    "up" if this.up != Some(Up::More) => this.pull(Some(Up::More), window, cx),
-                    // To the last one of those above.
-                    "up" => (0..count).for_each(|_| {
-                        if this.row_focus.contains_focused(window, cx) {
-                            window.focus_prev(cx);
-                        }
-                    }),
                     _ => return,
                 }
                 cx.stop_propagation();
-            }))
-            .child(find.absolute().inset_0())
-            .children(pinned)
-            .child(more);
-
-        // They are read down one column and then the next, so when one comes or goes, the others only move up or down.
-        let tile = size(((open + GAP) / columns as f32 - GAP).floor(), high(56.));
-        let long = rest.len().div_ceil(columns);
-        let tiles = rest.into_iter().enumerate().map(|(at, entry)| {
-            let is_held = held.as_ref() == Some(&entry.key);
-            let (column, line) = (at / long, at % long);
-            // In another column it is another one, and fades in there instead of crossing all the others.
-            let id = SharedString::from(format!("more-{}-{column}", entry.key));
-            let place = point((tile.width + GAP) * column as f32, (tile.height + GAP) * line as f32);
-            let it = self.tile(entry, at < has_no_room, window_id, cx).size_full();
-            let it = div().size_full().when(is_held, |this| this.opacity(0.3)).child(it);
-            // From the top, because that is what comes into view first.
-            let rises = SharedString::from(format!("{id}-rises"));
-            glides.stand(&id, place, open, div().size_full().child(it).rise(rises, line)).w(tile.width).h(tile.height)
-        });
-        let whole_grid = (tile.height + GAP) * long as f32 - GAP;
-        let tiles = div().relative().flex_none().w(open).h(whole_grid).children(tiles);
-        let line = div().flex_none().h(px(1.)).w_full().my(AROUND).bg(cx.style().colors.divider);
-        let above = tallest - PARTED;
-        let rest = div()
-            .id("rest")
-            .flex()
-            .flex_col()
-            .items_center()
-            // The ring around the one that has the keyboard is not cut off.
-            .w(open + AROUND * 2.)
-            .p(AROUND)
-            .m(-AROUND)
-            .max_h(above.max(px(120.)) + AROUND * 2.)
-            .scrolls()
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let (is_on, steps) = match event.keystroke.key.as_str() {
-                    "down" => (true, 1),
-                    "up" => (false, 1),
-                    "right" => (true, long),
-                    "left" => (false, long),
-                    _ => return,
-                };
-                cx.stop_propagation();
-                (0..steps).for_each(|_| if is_on { window.focus_next(cx) } else { window.focus_prev(cx) });
             })
-            .child(tiles);
-        let rest = div().flex().flex_col().items_center().w_full().child(rest).child(line);
-
-        let radius = cx.style().metrics.card_radius + AROUND;
-        // It is there before anything shines through what grows, and goes once that is gone.
-        let was_up = self.was == Some(Up::More);
-        let thick = || div().absolute().inset_0().child(raised(radius));
-        // A page that is longer than the window goes on below the menu.
-        let is_over_page = self.scroll.max_offset().y > px(0.);
-        let is_thick = is_up || is_over_page || (was_up && self.glides.is_some());
-        let thick = match (is_thick, was_up) {
-            (true, _) => Some(thick().into_any_element()),
-            (false, true) => {
-                let goes = Animation::new(PAGE);
-                Some(thick().with_animation("goes", goes, |this, t| this.opacity(1. - t)).into_any_element())
-            }
-            (false, false) => None,
+            .child(find.absolute().inset_0())
+            .children(icons);
+        let row = match fit.scrolls {
+            true => div()
+                .id("row")
+                .w(self.stands.room - AROUND * 2.)
+                .overflow_x_scroll()
+                .track_scroll(&self.scroll)
+                .child(row)
+                .into_any_element(),
+            false => row.into_any_element(),
         };
-        let sheet = div()
+        let name = self.name.light.now().clamp(0., 1.);
+        let named = (name > 0.).then(|| {
+            const ROOM: Pixels = px(240.);
+            let style = cx.style();
+            let left = px(self.name.at.now()) + self.scroll.offset().x + AROUND - ROOM / 2.;
+            let words = div().relative().px(px(10.)).py(px(5.)).child(ground(px(10.), true, cx)).child(
+                div().relative().text_caption(&style).text_color(style.colors.text).child(self.name.words.clone()),
+            );
+            let words = div().w(ROOM).flex().justify_center().opacity(name).child(words);
+            div().absolute().left(left).bottom(fit.height + px(10.) + px(4.) * name).child(words)
+        });
+        div()
+            .id("bar")
             .relative()
-            .flex()
-            .flex_col()
-            .items_center()
-            .p(AROUND)
-            // What somebody chose is not known for a moment, and then nothing should change its place.
-            .when(!glides.is_there, |this| this.invisible())
-            // A click between two of them is not one beside the menu, which lets it down.
+            .h(fit.height)
+            .px(AROUND)
+            .pt(AROUND)
+            // A click between two of them is not one beside the bar.
             .occlude()
+            .on_mouse_move(cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                let at = event.position.x - this.row.get().left();
+                if this.pointer != Some(at) {
+                    this.pointer = Some(at);
+                    cx.notify();
+                }
+            }))
+            .on_hover(cx.listener(|this, is_over: &bool, _, cx| {
+                if !is_over && this.pointer.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_drag_move(cx.listener(Self::carry))
             .on_drop(cx.listener(|this, _: &Carried, window, cx| this.put_down(window, cx)))
-            .child(pane(radius))
-            .children(thick)
-            .child(smooth("rest").folded(!is_up).child(rest))
-            .child(row);
-        let to = if is_up { open } else { whole } + AROUND * 2.;
-        let spring = SpringAnimation::new(GLIDE).to(to);
-        let sheet = glides.keyed("sheet", sheet.with_spring("width", spring, |this, now| this.w(now)));
-        let grows = if is_up { (whole_grid + PARTED).min(tallest) } else { px(0.) };
-        Drawn { menu: sheet, is_covered: whole + px(24.) >= inner, grows }
+            .child(ground(RADIUS, self.stands.is_over_page, cx))
+            .child(row)
+            .children(named)
+            .into_any_element()
     }
 
-    /// Something from the menu is over it, or beside it, where it does not go anywhere.
-    fn carry(&mut self, event: &DragMoveEvent<Carried>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Something from the bar is over it, or beside it, where it does not go anywhere.
+    fn carry(&mut self, event: &DragMoveEvent<Carried>, _: &mut Window, cx: &mut Context<Self>) {
         let key = event.drag(cx).entry.key.clone();
-        let mut now = arrangement(cx).clone();
-        let before = pins(&now);
-        if let Some(Carrying { key, pins }) = &self.carrying {
-            now.then(pinning(&now, key, pins));
-        }
-        let at = event.event.position;
-        let Row { bounds, step } = self.row.get();
-        let pins = if !event.bounds.contains(&at) {
-            before
-        } else if at.y < bounds.top() {
-            moved(&now, &key, To::More)
-        } else {
-            // Not what is drawn there: that is still on its way to another place.
-            let index = ((at.x - bounds.left()) / step).floor().max(0.) as usize;
-            let (row, _) = split(all(cx), &pins(&now));
-            // The last place in the row is that of "More".
-            let count = (bounds.size.width / step).round() as usize - 1;
-            match row.get(index).filter(|_| index < count) {
-                Some(there) => moved(&now, &key, To::Where(&there.key)),
-                None if row.is_empty() => moved(&now, &key, To::Home),
-                None => {
-                    // So everybody sees where it goes.
-                    self.pull(Some(Up::More), window, cx);
-                    moved(&now, &key, To::More)
-                }
-            }
-        };
-        if self.carrying.as_ref().is_none_or(|carrying| carrying.pins != pins) {
-            self.carrying = Some(Carrying { key, pins });
+        let (at, row) = (event.event.position, self.row.get());
+        let is_near = (row.top() - NEAR..row.bottom() + NEAR).contains(&at.y);
+        let entries = all(cx);
+        let slot = Fit::new(self.stands.room, entries.len()).slot;
+        let index = ((at.x - row.left()) / slot).floor().max(0.) as usize;
+        let there = is_near.then(|| entries.get(index.min(entries.len().saturating_sub(1)))).flatten();
+        let there = there.map(|entry| entry.key.clone());
+        if self.carrying.as_ref().is_none_or(|carrying| carrying.there != there) {
+            self.carrying = Some(Carrying { key, there });
+            self.pressed = None;
             cx.notify();
         }
     }
 
     fn put_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // What had the keyboard is somewhere else now.
-        window.focus(&self.focus, cx);
-        if let Some(Carrying { key, pins }) = self.carrying.take() {
-            let changes = pinning(&arrangement(cx).clone(), &key, &pins);
-            arrange(changes, cx);
-            cx.notify();
+        window.blur(cx);
+        let Some(Carrying { key, there }) = self.carrying.take() else { return };
+        if let Some(there) = there.filter(|there| *there != key) {
+            arrange(moved(&all_places(cx), &key, &there), cx);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Dock {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.stands.is_on_picture {
+            true => over_photo(cx, |cx| self.draw(window, cx)).into_any_element(),
+            false => self.draw(window, cx),
         }
     }
-
-    /// Something behind "More", with what it is for. `is_pinned` says that it only has no room in the row.
-    fn tile(&self, entry: Entry, is_pinned: bool, window: WindowId, cx: &mut Context<Self>) -> gpui_kit::Stateful<Div> {
-        let style = cx.style();
-        let key = entry.key.clone();
-        let group = SharedString::from(format!("page-{key}"));
-        let pin = {
-            let (key, id) = (key.clone(), SharedString::from(format!("pin-{key}")));
-            let (name, to) = if is_pinned { ("Unpin from Home", To::More) } else { ("Pin to Home", To::Home) };
-            let pin = Button::icon_only(id, Icon::Named("pin"), name).small().on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                go(&key, to, cx);
-            });
-            // At the end of its name, which is short, so that the words below have all of the room.
-            div()
-                .absolute()
-                .top(px(5.))
-                .right(px(6.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .invisible()
-                .group_hover(group.clone(), |this| this.visible())
-                .child(pin)
-        };
-        let new = (entry.waiting > 0)
-            .then(|| div().absolute().top(-px(3.)).left(px(22.)).child(badge(entry.waiting, &style)));
-        let picture = front(entry.icon.size(px(32.)).painted()).relative().children(new);
-        let words = two_lines(picture, entry.name.clone(), entry.about.clone(), false, cx);
-        let label = format!("{}. {}", entry.name, entry.about);
-        let open = {
-            let (key, is_whole) = (key.clone(), entry.is_whole);
-            cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
-                match event.modifiers().secondary(cx) && is_whole {
-                    true => open_apart(&key, cx),
-                    false => desk::open(&key, cx),
-                }
-                this.pull(None, window, cx);
-            })
-        };
-        div()
-            .id(group.clone())
-            .group(group)
-            .flex_none()
-            .on_drag(Carried { entry, from: None, window, at: Point::default() }, Carried::lift)
-            .right_click_menu(move |_, cx| choices(&key, is_pinned, cx))
-            .relative()
-            .child(Tile::new("open", label, open).child(words))
-            .child(pin)
-    }
 }
 
-/// Lets everything in the menu get to its place when something comes, goes or is dragged. Another size of the window
-/// counts at once.
-struct Glides {
-    room: Pixels,
-    is_there: bool,
-}
-
-impl Glides {
-    /// Is another one in a window of another size.
-    fn keyed(&self, name: &str, it: impl IntoElement) -> AnyElement {
-        div()
-            .id(SharedString::from(format!("{name}-{}-{}", self.room.as_f32(), self.is_there)))
-            .child(it)
-            .into_any_element()
-    }
-
-    /// In a row. `to` is how far its place is from a point that never moves.
-    fn put(&self, key: &str, to: Pixels, it: impl IntoElement) -> Div {
-        let glide = SpringAnimation::new(GLIDE).to(to);
-        let there = div().relative().child(it).with_spring("place", glide, move |this, now| this.left(now - to));
-        div().flex_none().child(self.keyed(key, Self::comes(there)))
-    }
-
-    /// Below others, at `place` from the upper corner of all of them, which are `whole` wide.
-    fn stand(&self, key: &str, place: Point<Pixels>, whole: Pixels, it: impl IntoElement) -> Div {
-        let Point { x, y } = point(place.x - whole / 2., place.y);
-        let down = SpringAnimation::new(GLIDE).to(y);
-        let there = div().relative().child(it).with_spring("line", down, move |this, now| this.top(now - y));
-        let across = SpringAnimation::new(GLIDE).to(x);
-        let there = div().relative().child(there).with_spring("column", across, move |this, now| this.left(now - x));
-        div().absolute().left(place.x).top(place.y).child(self.keyed(key, Self::comes(there)))
-    }
-
-    /// What is new fades in.
-    fn comes(it: impl IntoElement) -> impl IntoElement {
-        let comes = SpringAnimation::new(TOUCH).to(1.).from(0.);
-        div().size_full().child(it).with_spring("comes", comes, |this, light: f32| this.opacity(light.clamp(0., 1.)))
-    }
-}
-
-/// What stands for "More": three dots, and an arrow down while the rest is there.
-fn sign(is_up: bool) -> impl IntoElement {
-    let part = |name: &'static str, id: &'static str, is_there: bool| {
-        div().absolute().inset_0().child(Icon::Named(name).size(px(32.)).painted()).shown(id, is_there)
-    };
-    div().relative().flex_none().size(px(32.)).child(part("more-pages", "dots", !is_up)).child(part(
-        "fewer-pages",
-        "arrow",
-        is_up,
-    ))
-}
-
-fn launcher(entry: Entry, width: Pixels) -> Launcher {
+fn launcher(entry: Entry, pose: Pose, cx: &mut Context<Dock>) -> Launcher {
     let (key, again) = (entry.key.clone(), entry.clone());
     let id = SharedString::from(format!("open-{key}"));
-    Launcher::new(id, entry.icon, entry.name, move |event, _, cx| {
+    let press = {
+        let key = key.clone();
+        cx.listener(move |this, is_down: &bool, _, cx| {
+            let pressed = is_down.then(|| key.clone());
+            if this.pressed != pressed {
+                this.pressed = pressed;
+                cx.notify();
+            }
+        })
+    };
+    Launcher::new(id, entry.icon, entry.name, pose, move |event, _, cx| {
         match event.modifiers().secondary(cx) && again.is_whole {
             true => open_apart(&again.key, cx),
             false => desk::open(&again.key, cx),
@@ -381,25 +385,20 @@ fn launcher(entry: Entry, width: Pixels) -> Launcher {
     })
     .open(entry.is_open)
     .waiting(entry.waiting)
-    .width(width)
+    .on_press(move |is_down, window, cx| press(&is_down, window, cx))
     .on_menu(move |at, window, cx| {
-        let (options, pick) = choices(&key, true, cx);
+        let (options, pick) = choices(&key, cx);
         open_menu(at, options, pick, window, cx);
     })
 }
 
 /// What a click with the right button offers.
-fn choices(
-    key: &SharedString,
-    is_pinned: bool,
-    cx: &mut App,
-) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
+fn choices(key: &SharedString, cx: &mut App) -> (Vec<Picked>, impl Fn(usize, &mut Window, &mut App) + 'static + use<>) {
     #[derive(Clone, Copy)]
     enum Act {
         Open,
         Apart,
         Make(&'static str, hub_app::Create),
-        Pin,
         Hide,
         Customize,
     }
@@ -413,10 +412,8 @@ fn choices(
     if let Some((section, create)) = entry.as_ref().and_then(|entry| entry.create) {
         all.push((Picked::from(create.name).icon(Icon::Add).divided(), Act::Make(section, create)));
     }
-    let name = if is_pinned { "Unpin from Home" } else { "Pin to Home" };
-    all.push((Picked::from(name).icon(Icon::Named("pin")).divided(), Act::Pin));
     if key != SETTINGS {
-        all.push((Picked::from("Hide").icon(Icon::Named("eye-off")), Act::Hide));
+        all.push((Picked::from("Hide").icon(Icon::Named("eye-off")).divided(), Act::Hide));
         all.push((Picked::from("Customize").icon(CUSTOMIZE.icon), Act::Customize));
     }
     let name = entry.map(|entry| entry.name).unwrap_or_default();
@@ -426,7 +423,6 @@ fn choices(
         Act::Open => desk::open(&key, cx),
         Act::Apart => open_apart(&key, cx),
         Act::Make(section, create) => go_to_and(section, move |window, cx| (create.make)(window, cx), cx),
-        Act::Pin => go(&key, if is_pinned { To::More } else { To::Home }, cx),
         Act::Hide => hide_page(key.clone(), name.clone(), cx),
         Act::Customize => go_to(CUSTOMIZE.id, cx),
     };
@@ -440,12 +436,12 @@ fn open_apart(key: &str, cx: &mut App) {
     }
 }
 
-/// Something on its way to another place in the menu.
+/// Something on its way to another place on the bar.
 #[derive(Clone)]
 struct Carried {
     entry: Entry,
-    /// How wide it was in the row, if it comes from there.
-    from: Option<Pixels>,
+    /// How it was drawn when that began.
+    pose: Pose,
     /// Where that began. Every window draws what is dragged, but it belongs in this one.
     window: WindowId,
     /// Where the pointer took hold of it.
@@ -464,12 +460,26 @@ impl Render for Carried {
         if self.window != window.window_handle().window_id() {
             return div();
         }
-        const ICON: Pixels = px(32.);
-        // Out of the row it stays right where it was. Of a tile only the icon goes along, under the pointer.
-        let place = match self.from {
-            Some(width) => point((width - ICON) / 2., px(10.)),
-            None => self.at - point(ICON / 2., ICON / 2.),
-        };
-        div().pl(place.x.max(px(0.))).pt(place.y.max(px(0.))).child(self.entry.icon.size(ICON).painted())
+        // The pointer holds it in its middle.
+        let icon = (self.pose.icon * (1. + GROWS)).round();
+        let place = self.at - point(icon / 2., icon / 2.);
+        div().pl(place.x.max(px(0.))).pt(place.y.max(px(0.))).child(self.entry.icon.size(icon).painted())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_has_a_place_on_the_bar() {
+        // The window as it comes, with everything that a home has from the first day.
+        let usual = Fit::new(px(1044.), 15);
+        assert!(usual.has_names && !usual.scrolls, "{usual:?}");
+        // With few pages it is not as wide as the window.
+        assert!(Fit::new(px(1044.), 5).slot * 5. < px(420.));
+        let slim = Fit::new(px(760.), 15);
+        assert!(!slim.has_names && !slim.scrolls && slim.slot * 15. <= px(744.), "{slim:?}");
+        assert!(Fit::new(px(390.), 15).scrolls);
     }
 }

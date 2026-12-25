@@ -41,7 +41,7 @@ pub use element::element;
 use hub_app::{Create, Part, Section, tint};
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
-pub use on_home::upcoming;
+pub use on_home::{Beside, LINE, has_tasks, to_do, upcoming};
 pub use open::{open_event, open_event_of, open_event_on};
 pub use page::{fill_in, show_day, show_family};
 pub use person::{

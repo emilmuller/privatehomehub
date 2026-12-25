@@ -356,7 +356,7 @@ fn whereabouts(brings: &Brings) -> String {
     match &brings.replaces {
         Some(page) => words.push(format!("It is what people see on the page {page} now.")),
         None if brings.page => {
-            words.push("It is in the app now: on Home under More, until someone pins it to Home.".into())
+            words.push("It is in the app now: on the bar on Home.".into())
         }
         None => {}
     }

@@ -290,15 +290,15 @@ pub static DEEDS: &[Deed] = &[
         "/arrangement/pages",
         Looks,
         "",
-        "All pages of the app with their keys. Those pinned to Home come first, in their order, and the others by name.",
+        "All pages of the app with their keys, in the order of the bar on Home.",
     ),
     deed(
         "app.change",
         "POST",
         "/customizations",
         Shared,
-        "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
-        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+        "{ pages?: { [key]: { hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of the pages that come first; the others stay in their order after them */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
+        "Puts the pages on the bar on Home in order, and hides or renames them, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
     )
     .tells(Tells::HomeIf("for_everyone")),
     deed(

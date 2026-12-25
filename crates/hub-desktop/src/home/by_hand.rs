@@ -15,6 +15,7 @@ use hub_ui::{ActiveStyle, Button, Icon, Picked, RightClickMenu, StyledText, menu
 use super::{
     Home,
     front::{Front, why_and_who},
+    ground,
     things::name,
 };
 use crate::{desk, pages::HOME_SCREEN, sections};
@@ -76,7 +77,6 @@ impl Home {
         &self,
         placed: &HomePlaced,
         index: usize,
-        width: Pixels,
         content: AnyElement,
         window: &Window,
         cx: &mut Context<Self>,
@@ -96,37 +96,61 @@ impl Home {
             let (hands, placed) = (self.hands(), placed.clone());
             move |cx: &mut App| thing_menu(&hands, &placed, cx)
         };
-        // Whoever does not think of the right button finds the same here. A notice has a cross in this corner, and the
-        // schedule has its words there.
-        let has_more = match placed.thing.kind {
-            HomeKind::Notice => placed.size == HomeSize::Small,
-            HomeKind::Schedule => false,
-            _ => true,
-        };
-        let more = has_more.then(|| {
-            let part = |part: &str| SharedString::from(format!("{part}-{id}"));
-            let button = Button::icon_only(part("more-button"), Icon::More, "More").small();
-            let (options, run) = options(cx);
-            let more = menu(part("more"), button, gpui_kit::Anchor::TopRight, options, run);
-            div()
-                .absolute()
-                .top(px(6.))
-                .right(px(6.))
-                .invisible()
-                .group_hover(id.clone(), |this| this.visible())
-                .child(more)
-        });
         div()
             .id(id.clone())
-            .group(id)
+            .group(id.clone())
             .relative()
-            .w(width)
+            .size_full()
             .when(is_held, |this| this.opacity(0.45))
             .on_drag(held, |held, _, _, cx| cx.new(|_| held.clone()))
             .on_drag_move(moves)
-            .right_click_menu(move |_, cx| options(cx))
+            .right_click_menu({
+                let options = options.clone();
+                move |_, cx| options(cx)
+            })
             .child(content)
-            .children(more)
+            .child(self.corner(&id, placed, options, cx))
+            .into_any_element()
+    }
+
+    /// Whoever does not think of the right button finds the same at the corner, once the pointer is there. A notice can
+    /// be dismissed there.
+    fn corner<Run: Fn(usize, &mut Window, &mut App) + 'static>(
+        &self,
+        id: &SharedString,
+        placed: &HomePlaced,
+        options: impl Fn(&mut App) -> (Vec<Picked>, Run),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const SIZE: Pixels = px(28.);
+        let part = |part: &str| SharedString::from(format!("{part}-{id}"));
+        let dismiss = (placed.thing.kind == HomeKind::Notice)
+            .then(|| hub_day_ui::notice_choices(&self.today, &placed.thing.id, cx))
+            .flatten();
+        let button = match dismiss {
+            Some((_, choose)) => Button::icon_only(part("dismiss"), Icon::Close, "Dismiss")
+                .small()
+                .on_click(move |_, window, cx| choose(0, window, cx))
+                .into_any_element(),
+            None => {
+                let button = Button::icon_only(part("more-button"), Icon::More, "More").small();
+                let (options, run) = options(cx);
+                menu(part("more"), button, gpui_kit::Anchor::TopRight, options, run).into_any_element()
+            }
+        };
+        div()
+            .absolute()
+            .top(px(-8.))
+            .right(px(-8.))
+            .size(SIZE)
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .invisible()
+            .group_hover(id.clone(), |this| this.visible())
+            .child(ground(SIZE / 2., true, cx))
+            .child(div().relative().child(button))
             .into_any_element()
     }
 

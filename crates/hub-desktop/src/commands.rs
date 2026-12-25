@@ -109,7 +109,7 @@ pub fn init(cx: &mut App) {
         when_in(cx, move |cx| match number.checked_sub(1) {
             None => desk::show_home(cx),
             Some(place) => {
-                if let Some(entry) = dock::pinned(cx).get(place) {
+                if let Some(entry) = dock::all(cx).get(place) {
                     desk::open(&entry.key, cx);
                 }
             }

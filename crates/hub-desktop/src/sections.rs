@@ -95,8 +95,8 @@ impl Place {
     }
 }
 
-/// Every page there is for whoever is signed in, the way they or their home arranged them, with those that are hidden. They
-/// are in the order of their names, and the settings are the last.
+/// Every page there is for whoever is signed in, in the order and with the names that they or their home gave them. Those
+/// that are hidden are among them.
 pub fn all_places(cx: &mut App) -> Vec<Place> {
     let arrangement = arrangement(cx).clone();
     arranged_places(&arrangement, cx)
@@ -133,7 +133,6 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         }
     });
     let mut all: Vec<Place> = ours.chain(made).collect();
-    all.sort_by_cached_key(|place| place.name.to_lowercase());
     all.push(Place {
         key: SETTINGS.into(),
         name: "Settings".into(),
@@ -144,6 +143,7 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
         is_hidden: false,
         is: Is::Settings,
     });
+    all.sort_by_cached_key(|place| (arrangement.place(&place.key), place.name.to_lowercase()));
     all
 }
 
