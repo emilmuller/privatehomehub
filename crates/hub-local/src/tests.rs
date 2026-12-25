@@ -458,9 +458,10 @@ async fn it_sees_what_it_makes() {
     // Its number is the only one.
     let seen = here.step("", "use_page", json!({ "steps": [{ "click": 1 }, { "click": 1 }] })).await.unwrap();
     assert!(seen.output.contains("7 left") && seen.output.contains("oops is not defined"), "{}", seen.output);
-    // What is changed is there at once.
+    // What is changed is there at once. The page itself only looks at its width when it opens.
+    here.step("", "use_page", json!({ "device": "phone" })).await.unwrap();
     write("site/count.js", "export const left = { now: 3 };").await;
-    let seen = here.step("", "use_page", json!({ "device": "phone" })).await.unwrap();
+    let seen = here.step("", "use_page", json!({ "part": 1 })).await.unwrap();
     assert!(seen.output.contains("3 left at 390") && !seen.output.contains("oops"), "{}", seen.output);
     let seen = here.step("", "use_page", json!({ "open": "site/index.html", "device": "computer" })).await.unwrap();
     assert!(seen.output.contains("3 left at 1280"), "{}", seen.output);
