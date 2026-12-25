@@ -3,11 +3,14 @@
 //! Everything here belongs to one person. Nobody else at home gets any of it, and neither does the AI while it works
 //! for somebody else.
 
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::accounts::{NewAccount, Service};
+use crate::{
+    accounts::{NewAccount, Service},
+    calendar::EventDetails,
+};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
 pub const MAIL: &str = "mail";
@@ -223,6 +226,8 @@ pub enum Place {
     Inbox(Option<Kind>),
     /// Waiting for an answer from the person.
     ToAnswer,
+    /// They have to do something because of it, and have not said that it is done. See [`ToDo`].
+    ToDo,
     Flagged,
     /// Out of the inbox until some moment.
     Snoozed,
@@ -294,6 +299,53 @@ pub struct ThreadLine {
     /// Somebody should look twice before they trust it. See [`Mail::doubts`].
     #[serde(default)]
     pub is_doubtful: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_do: Option<ToDo>,
+}
+
+/// What somebody has to do because of a conversation, as the AI understood it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToDo {
+    /// Begins with what to do, such as `Pick a time for the parents' evening`.
+    pub text: String,
+    /// The last day for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<Date>,
+    #[serde(default)]
+    pub is_done: bool,
+}
+
+/// A reply that would fit, so that somebody only has to choose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyIdea {
+    /// A few words for a button.
+    pub label: String,
+    /// What the reply would say. See [`Wish::words`].
+    pub says: String,
+    /// What they agree to with it. See [`DraftContent::event`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<EventDetails>,
+    /// What else they have at that time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clash: Option<String>,
+}
+
+/// What the mail of the last days comes down to.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overview {
+    /// What to do, the most urgent first.
+    pub to_do: Vec<OverviewLine>,
+    /// What came in, was not read yet and asks for nothing.
+    pub news: Vec<ThreadLine>,
+    /// Newsletters that were not read yet.
+    pub newsletters: Vec<ThreadLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewLine {
+    pub line: ThreadLine,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<ReplyIdea>,
 }
 
 /// Asks for mail that came lately.
@@ -357,6 +409,11 @@ pub struct Thread {
     /// The rule that last did something with it, if that is still there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<Uuid>,
+    /// What a long conversation comes down to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<ReplyIdea>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,6 +541,8 @@ pub enum Change {
     Sort(Kind),
     /// Nobody waits for an answer, or somebody does.
     ToAnswer(bool),
+    /// Whether they did what there was to do. See [`ToDo`].
+    Done(bool),
     /// Out of the inbox until then. It comes back before that if somebody writes in it. Right away with no time.
     Snooze(Option<Timestamp>),
     Label {
@@ -700,6 +759,9 @@ pub struct DraftContent {
     pub bcc: Vec<Party>,
     pub subject: String,
     pub text: String,
+    /// What they agree to with it. The hub adds it to their calendar once the mail is out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<EventDetails>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

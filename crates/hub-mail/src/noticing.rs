@@ -1,5 +1,5 @@
-//! Mail that waits for an answer, in the overview of somebody's day. The AI has said so when it sorted the mail, so nobody
-//! is asked here.
+//! Mail that waits for an answer, and what has to be done because of one by today or tomorrow, in the overview of
+//! somebody's day. The AI has said so when it sorted the mail, so nobody is asked here.
 
 use hub_live::To;
 use hub_notice::{Answer, Asked, Lookout};
@@ -20,8 +20,40 @@ const PATIENCE: i64 = 14;
 
 /// What the button settles, and what takes that back.
 #[derive(Debug, Serialize, Deserialize)]
-struct Deed {
-    needs_no_answer: Uuid,
+#[serde(rename_all = "snake_case")]
+enum Deed {
+    NeedsNoAnswer(Uuid),
+    Done(Uuid),
+}
+
+/// How many days are left to do what there is to do, if that is not many. After a while, nobody has to hear of it any more.
+fn days_left(line: &ThreadLine, asked: &Asked) -> Option<i32> {
+    let to_do = line.to_do.as_ref().filter(|to_do| !to_do.is_done && !line.is_doubtful)?;
+    let days = (to_do.due? - asked.zone.to_datetime(asked.now).date()).get_days();
+    (-3..=1).contains(&days).then_some(days)
+}
+
+fn due(line: &ThreadLine, days: i32, mine: &[String]) -> Notice {
+    let (when, said, weight) = match days {
+        1 => ("tomorrow", "Due tomorrow", Weight::Matters),
+        0 => ("today", "Due today", Weight::Urgent),
+        _ => ("late", "Overdue", Weight::Matters),
+    };
+    Notice {
+        // Whoever put it off yesterday should hear of it on the last day.
+        id: format!("{}-{when}", line.id),
+        kind: "due".into(),
+        icon: "📌".into(),
+        title: line.to_do.as_ref().map(|to_do| to_do.text.clone()).unwrap_or_default(),
+        text: format!("{said}. From an email from {}", who(line, mine)),
+        weight,
+        presses: vec![press("Mark as done", &Deed::Done(line.id))],
+        ..notice(line, mine)
+    }
+}
+
+fn press(label: &str, deed: &Deed) -> Press {
+    Press { label: label.into(), does: Does::Touch(serde_json::to_value(deed).unwrap_or_default()) }
 }
 
 /// Whoever wrote, and not the one who reads it.
@@ -31,7 +63,6 @@ fn who<'a>(line: &'a ThreadLine, mine: &[String]) -> &'a str {
 }
 
 fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
-    let deed = Deed { needs_no_answer: line.id };
     Notice {
         // When somebody writes again, it matters anew.
         id: format!("{}-{}", line.id, line.at.as_second()),
@@ -45,15 +76,22 @@ fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
         private: true,
         about: Some(Thing::new(ThingKind::Mail, line.id)),
         opens: None,
-        presses: vec![Press {
-            label: "No reply needed".into(),
-            does: Does::Touch(serde_json::to_value(deed).unwrap_or_default()),
-        }],
+        presses: vec![press("No reply needed", &Deed::NeedsNoAnswer(line.id))],
     }
 }
 
-/// `lines` has the newest first.
-fn notices(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
+/// `to_do` are those that somebody has to do something about, and `waiting` those that wait for an answer. Both have the
+/// newest first, and a conversation can be in both.
+fn notices(to_do: &[ThreadLine], waiting: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
+    let pressing: Vec<_> = to_do.iter().filter_map(|line| Some((line, days_left(line, asked)?))).collect();
+    let is_pressing = |line: &ThreadLine| pressing.iter().any(|(one, _)| one.id == line.id);
+    let waiting: Vec<ThreadLine> = waiting.iter().filter(|line| !is_pressing(line)).cloned().collect();
+    let mut notices: Vec<Notice> = pressing.iter().map(|(line, days)| due(line, *days, mine)).collect();
+    notices.extend(waits(&waiting, mine, asked));
+    notices
+}
+
+fn waits(lines: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
     let oldest = asked.hours_ahead(-24 * PATIENCE);
     let waits: Vec<Notice> = lines.iter().filter(|line| line.at > oldest).map(|line| notice(line, mine)).collect();
     if waits.len() <= MOST {
@@ -84,7 +122,11 @@ impl Mail {
 
     async fn settle(&self, asked: &Asked, with: &Value, is_settled: bool) -> Result<(), String> {
         let deed: Deed = serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
-        let change = ChangeThreads { threads: vec![deed.needs_no_answer], change: Change::ToAnswer(!is_settled) };
+        let (thread, change) = match deed {
+            Deed::NeedsNoAnswer(thread) => (thread, Change::ToAnswer(!is_settled)),
+            Deed::Done(thread) => (thread, Change::Done(is_settled)),
+        };
+        let change = ChangeThreads { threads: vec![thread], change };
         self.change(reader(asked), &change).await.map_err(|error| error.to_string())
     }
 }
@@ -96,9 +138,13 @@ impl Lookout for Mail {
 
     fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
         Box::pin(async {
-            let find = FindThreads { place: Place::ToAnswer, ..Default::default() };
-            let found = self.find(reader(asked), &find).await.map_err(|error| error.to_string())?;
-            if found.threads.is_empty() {
+            let find = async |place| {
+                let find = FindThreads { place, ..Default::default() };
+                let found = self.find(reader(asked), &find).await.map_err(|error| error.to_string())?;
+                Ok::<_, String>(found.threads)
+            };
+            let (to_do, waiting) = (find(Place::ToDo).await?, find(Place::ToAnswer).await?);
+            if to_do.is_empty() && waiting.is_empty() {
                 return Ok(vec![]);
             }
             let mailboxes = self.mailboxes(reader(asked)).await.map_err(|error| error.to_string())?;
@@ -107,16 +153,19 @@ impl Lookout for Mail {
                 let its = mailboxes.iter().find(|mailbox| mailbox.id == line.mailbox);
                 its.is_none_or(|mailbox| mailbox.details.access == MailAccess::Off)
             };
-            let lines: Vec<ThreadLine> = found.threads.into_iter().filter(|line| !is_closed(line)).collect();
+            let open = |lines: Vec<ThreadLine>| lines.into_iter().filter(|line| !is_closed(line)).collect::<Vec<_>>();
+            let (to_do, waiting) = (open(to_do), open(waiting));
             let mine: Vec<String> = mailboxes.into_iter().map(|mailbox| mailbox.address).collect();
-            Ok(notices(&lines, &mine, asked))
+            Ok(notices(&to_do, &waiting, &mine, asked))
         })
     }
 
     fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
         Box::pin(async {
             self.settle(asked, with, true).await?;
-            Ok(Pressed { said: Some("No longer waiting for a reply".into()), back: Some(with.clone()) })
+            let is_done = matches!(serde_json::from_value(with.clone()), Ok(Deed::Done(_)));
+            let said = if is_done { "Marked as done" } else { "No longer waiting for a reply" };
+            Ok(Pressed { said: Some(said.into()), back: Some(with.clone()) })
         })
     }
 
@@ -131,7 +180,7 @@ fn reader(asked: &Asked) -> Reader {
 
 #[cfg(test)]
 mod tests {
-    use hub_protocol::mail::Kind;
+    use hub_protocol::mail::{Kind, ToDo};
     use jiff::{Timestamp, ToSpan, tz::TimeZone};
 
     use super::*;
@@ -159,6 +208,7 @@ mod tests {
             is_answered: false,
             muted: false,
             is_doubtful: false,
+            to_do: None,
             mails: 2,
             unread: false,
             flagged: false,
@@ -170,7 +220,7 @@ mod tests {
     #[test]
     fn it_names_whoever_waits_and_forgets_what_is_old() {
         let mine = ["bob@bergs.example".to_owned()];
-        let found = notices(&[line("Kari", 1), line("Bo", 20)], &mine, &asked());
+        let found = waits(&[line("Kari", 1), line("Bo", 20)], &mine, &asked());
         assert_eq!(found.len(), 1);
         assert_eq!(
             (found[0].title.as_str(), found[0].text.as_str()),
@@ -180,9 +230,30 @@ mod tests {
     }
 
     #[test]
+    fn what_is_due_comes_first_and_only_once() {
+        let due = |name: &str, days: i64, left: i64| {
+            let due = TimeZone::UTC.to_datetime(asked().now).date().checked_add(left.days()).unwrap();
+            ThreadLine {
+                to_do: Some(ToDo { text: format!("Pay {name}"), due: Some(due), is_done: false }),
+                ..line(name, days)
+            }
+        };
+        let to_do = [due("Kari", 1, 1), due("Bo", 2, 0), due("Tove", 3, 9), due("Erik", 4, -20)];
+        let waiting = [to_do[0].clone(), to_do[2].clone()];
+        let found = notices(&to_do, &waiting, &["bob@bergs.example".to_owned()], &asked());
+        let said: Vec<_> = found.iter().map(|one| (one.title.as_str(), one.text.as_str(), one.weight)).collect();
+        let expected = [
+            ("Pay Kari", "Due tomorrow. From an email from Kari", Weight::Matters),
+            ("Pay Bo", "Due today. From an email from Bo", Weight::Urgent),
+            ("Tove is waiting for your reply", "Asks whether Friday works", Weight::Note),
+        ];
+        assert_eq!(said, expected);
+    }
+
+    #[test]
     fn many_are_one_pile() {
         let lines = [line("Kari", 1), line("Bo", 2), line("Kari", 3), line("Tove", 4)];
-        let found = notices(&lines, &["bob@bergs.example".to_owned()], &asked());
+        let found = waits(&lines, &["bob@bergs.example".to_owned()], &asked());
         assert_eq!(found.len(), 1);
         let said = (found[0].title.as_str(), found[0].text.as_str());
         assert_eq!(said, ("4 emails need your reply", "From Kari, Bo, Tove"));

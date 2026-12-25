@@ -2,13 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use hub_protocol::mail::{
-    Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind,
-    Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads,
+use hub_protocol::{
+    calendar::EventDetails,
+    mail::{
+        Away, Change, Counts, Doubt, Draft, DraftContent, DraftState, FindNews, FindThreads, Folder, FolderRole, Kind,
+        Mail, MailAccess, MailFile, MailNews, MailboxDetails, NewMail, Party, Place, Thread, ThreadLine, Threads, ToDo,
+    },
 };
 use hub_search::Folded;
 use jiff::Timestamp;
-use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp, ToSqlx};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
@@ -18,6 +21,7 @@ use crate::{
     asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
     content::{Content, READING, Stop, bare_subject},
+    digest::{Digest, Idea},
     looks::wants_looks,
     pictures::keep_page,
 };
@@ -173,12 +177,18 @@ struct ThreadRow {
     muted: bool,
     is_doubtful: bool,
     rule: Option<Uuid>,
+    to_do: Option<String>,
+    due: Option<SqlDate>,
+    is_done: bool,
 }
 
 const THREAD: &str = "t.id, t.mailbox, t.subject, t.shown_at as at, t.kind, t.gist, t.to_answer, t.to_remember, \
                       t.mails, t.unread, t.flagged, t.has_files, t.folders, t.labels, t.snoozed_until, \
-                      t.back_at is not null as is_back, t.muted, t.is_doubtful, (select id from rules where id = t.rule) as rule";
+                      t.back_at is not null as is_back, t.muted, t.is_doubtful, (select id from rules where id = t.rule) as rule, \
+                      t.to_do, t.due, t.done_at is not null as is_done";
 
+/// Those that somebody still has to do something about.
+const HAS_TO_DO: &str = "t.to_do is not null and t.done_at is null and not t.is_doubtful";
 /// What is in the inbox: what the service has there, and what came back, without what somebody has put off.
 const IN_INBOX: &str = "((t.roles @> '{inbox}' or t.back_at is not null) and t.snoozed_until is null)";
 
@@ -254,6 +264,9 @@ pub struct DraftRow {
     pub problem: Option<String>,
     pub by_ai: bool,
     pub remind_at: Option<SqlTimestamp>,
+    pub event: Option<Json<EventDetails>>,
+    /// Who sent it with that event.
+    pub event_for: Option<Uuid>,
     pub changed_at: SqlTimestamp,
     /// The conversation of the mail it answers.
     pub thread: Option<Uuid>,
@@ -279,6 +292,7 @@ impl DraftRow {
             bcc: self.hidden.0.clone(),
             subject: self.subject.clone(),
             text: self.body.clone(),
+            event: self.event.as_ref().map(|event| event.0.clone()),
         }
     }
 }
@@ -291,7 +305,12 @@ pub struct Sorted {
     pub gist: String,
     pub to_answer: bool,
     pub to_remember: bool,
+    /// Whether they have to do anything about it.
+    pub to_do: bool,
 }
+
+/// From so many mails or characters on, somebody is glad about the points of a conversation.
+const LONG: (i32, i64) = (4, 2500);
 
 /// PostgreSQL keeps at most a megabyte of words for one mail.
 const MOST_WORDS: usize = 300_000;
@@ -793,10 +812,12 @@ impl Store {
         let (mut folders, mut labels, mut roles): (Vec<Uuid>, Vec<Uuid>, Vec<String>) = Default::default();
         let (mut not, mut kind, mut to_answer, mut flagged, mut is_gone) = (None, None, false, false, None);
         let mut is = "true";
+        let in_inbox_to_do = format!("{IN_INBOX} and {HAS_TO_DO}");
         let place = asked.place_in(find.place);
         match place {
             Place::Inbox(part) => (is, kind) = (IN_INBOX, part.map(word)),
             Place::ToAnswer => (is, to_answer) = (IN_INBOX, true),
+            Place::ToDo => is = &in_inbox_to_do,
             Place::Snoozed => is = "t.snoozed_until is not null",
             Place::Label(label) => {
                 labels.push(label);
@@ -967,6 +988,7 @@ impl Store {
                 is_answered,
                 muted: row.muted,
                 is_doubtful: row.is_doubtful,
+                to_do: row.to_do.map(|text| ToDo { text, due: row.due.map(|due| due.to_jiff()), is_done: row.is_done }),
             }
         });
         Ok(lines.collect())
@@ -997,7 +1019,19 @@ impl Store {
         .collect();
         let shows_all = thrown_away.len() == mails.len();
         let mails = mails.into_iter().filter(|mail| shows_all || !thrown_away.contains(&mail.id));
-        Ok(Thread { line, mails: mails.map(MailRow::show).collect(), folders, unsubscribe, rule })
+        let points: Option<Json<Vec<String>>> = sqlx::query_scalar("select points from digests where thread = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(Thread {
+            line,
+            mails: mails.map(MailRow::show).collect(),
+            folders,
+            unsubscribe,
+            rule,
+            points: points.map(|points| points.0).unwrap_or_default(),
+            replies: vec![],
+        })
     }
 
     pub async fn mails_of(&self, thread: Uuid) -> Result<Vec<MailRow>> {
@@ -1085,11 +1119,28 @@ impl Store {
             Change::Read(on) => mark(&mut tx, threads, "seen", "\\Seen", on).await?,
             Change::Flag(on) => mark(&mut tx, threads, "flagged", "\\Flagged", on).await?,
             Change::ToAnswer(on) => {
-                sqlx::query("update threads set to_answer = $2 where id = any($1)")
-                    .bind(threads)
-                    .bind(on)
-                    .execute(&mut *tx)
-                    .await?;
+                sqlx::query(
+                    "update threads set to_answer = $2,
+                         done_at = case when not is_reply then done_at when $2 then null else coalesce(done_at, now()) end
+                     where id = any($1)",
+                )
+                .bind(threads)
+                .bind(on)
+                .execute(&mut *tx)
+                .await?;
+            }
+            Change::Done(on) => {
+                sqlx::query(
+                    "update threads t set done_at = case when $2 then coalesce(done_at, now()) end,
+                         to_answer = case when $2 then false when not is_reply then to_answer
+                             else not coalesce((select is_mine from mails where thread = t.id order by at desc limit 1), true)
+                             end
+                     where id = any($1) and to_do is not null",
+                )
+                .bind(threads)
+                .bind(on)
+                .execute(&mut *tx)
+                .await?;
             }
             Change::Snooze(until) => {
                 sqlx::query(
@@ -1227,9 +1278,13 @@ impl Store {
     pub async fn sorted(&self, sorted: &Sorted, looked_at: Timestamp) -> Result<()> {
         sqlx::query(
             // Only if nothing came meanwhile. What a person said about it counts more, and whoever answered is done.
-            "update threads t set kind = case when kind_by_person then kind else $2 end, gist = $3,
+            "update threads t set kind = case when kind_by_person then kind else $2 end, gist = nullif($3, ''),
                  to_answer = $4 and not coalesce((select is_mine from mails where thread = t.id order by at desc limit 1), false),
-                 to_remember = $5, sorted_at = now()
+                 to_remember = $5, sorted_at = now(),
+                 -- What there is still to do can have changed too.
+                 wants_digest = $4 or $5 or $7 or (to_do is not null and done_at is null)
+                     or $2 = 'for_you' and (mails >= $8
+                         or (select sum(length(body)) from mails where thread = t.id) >= $9)
              where id = $1 and at <= $6",
         )
         .bind(sorted.thread)
@@ -1238,9 +1293,88 @@ impl Store {
         .bind(sorted.to_answer)
         .bind(sorted.to_remember)
         .bind(looked_at.to_sqlx())
+        .bind(sorted.to_do)
+        .bind(LONG.0)
+        .bind(LONG.1)
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Conversations that the AI should read as a whole.
+    pub async fn undigested(&self, most: i64) -> Result<Vec<Uuid>> {
+        let query = format!(
+            "select t.id from threads t join mailboxes b on b.id = t.mailbox
+             where t.wants_digest and t.sorted_at is not null and b.access in ('organize', 'send') and {IN_INBOX}
+                 -- Whoever pretends to be somebody else should not get an answer that is ready to send.
+                 and not t.is_doubtful and t.at > now() - interval '7 days'
+             order by t.at desc limit $1"
+        );
+        Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(query)).bind(most).fetch_all(&self.pool).await?)
+    }
+
+    pub async fn digested(&self, thread: Uuid, digest: &Digest, looked_at: Timestamp) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // Only if nothing came meanwhile.
+        let is_same = sqlx::query(
+            "update threads set to_do = $2, due = $3, done_at = null, is_reply = to_answer, wants_digest = false
+             where id = $1 and at <= $4",
+        )
+        .bind(thread)
+        .bind(&digest.to_do)
+        .bind(digest.due.map(|due| due.to_sqlx()))
+        .bind(looked_at.to_sqlx())
+        .execute(&mut *tx)
+        .await?;
+        if is_same.rows_affected() > 0 {
+            sqlx::query(
+                "insert into digests (thread, points, replies) values ($1, $2, $3)
+                 on conflict (thread) do update set points = $2, replies = $3, made_at = now()",
+            )
+            .bind(thread)
+            .bind(Json(&digest.points))
+            .bind(Json(&digest.replies))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The replies that would fit, as long as somebody waits for one.
+    pub async fn replies(&self, threads: &[Uuid]) -> Result<Vec<(Uuid, Vec<Idea>)>> {
+        let rows: Vec<(Uuid, Json<Vec<Idea>>)> = sqlx::query_as(
+            "select d.thread, d.replies from digests d join threads t on t.id = d.thread
+             where d.thread = any($1) and t.to_answer and not t.is_doubtful",
+        )
+        .bind(threads)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(|(thread, replies)| (thread, replies.0)).collect())
+    }
+
+    /// What somebody still has to do because of mail in the inbox, the most urgent first.
+    pub async fn to_do(&self) -> Result<Vec<ThreadLine>> {
+        self.pick(HAS_TO_DO, "t.due, t.at desc", 30).await
+    }
+
+    /// What is new in the inbox and asked for nothing, the newest first.
+    pub async fn unread_lately(&self, newsletters: bool) -> Result<Vec<ThreadLine>> {
+        let kind = if newsletters { "=" } else { "<>" };
+        let what = format!(
+            "t.unread and t.at > now() - interval '3 days' and t.kind {kind} 'news' and (t.to_do is null or t.is_doubtful)"
+        );
+        self.pick(&what, "t.at desc", 12).await
+    }
+
+    async fn pick(&self, what: &str, order: &str, most: i64) -> Result<Vec<ThreadLine>> {
+        let query = format!(
+            "select {THREAD} from threads t where {IN_INBOX} and {what} and ($1::uuid[] is null or t.mailbox = any($1))
+             order by {order} limit $2"
+        );
+        let query = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(&self.only).bind(most);
+        let rows: Vec<ThreadRow> = query.fetch_all(&self.pool).await?;
+        self.lines(rows).await
     }
 
     /// Lets these be, because the AI has nothing to say about them.
@@ -1337,7 +1471,7 @@ impl Store {
     pub async fn change_draft(&self, id: Uuid, content: &DraftContent, by_ai: bool) -> Result<()> {
         let changed = sqlx::query(
             "update drafts set mailbox = $2, receivers = $3, copied = $4, hidden = $5, subject = $6, body = $7,
-                 by_ai = $8, state = 'writing', problem = null, changed_at = now()
+                 by_ai = $8, event = $9, state = 'writing', problem = null, changed_at = now()
              where id = $1 and state in ('writing', 'failed')",
         )
         .bind(id)
@@ -1348,6 +1482,7 @@ impl Store {
         .bind(&content.subject)
         .bind(&content.text)
         .bind(by_ai)
+        .bind(content.event.as_ref().map(Json))
         .execute(&self.pool)
         .await?;
         if changed.rows_affected() == 0 {
@@ -1395,6 +1530,16 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(changed.rows_affected() > 0)
+    }
+
+    /// Whoever sends a draft agrees to what is in it.
+    pub async fn event_is_for(&self, id: Uuid, person: Uuid) -> Result<()> {
+        sqlx::query("update drafts set event_for = $2 where id = $1 and event is not null")
+            .bind(id)
+            .bind(person)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn remind_draft(&self, id: Uuid, at: Option<Timestamp>) -> Result<()> {
@@ -1732,7 +1877,10 @@ async fn add_mail(
     let thread = thread_for(tx, mailbox.id, &content, kind, at).await?;
     if is_mine {
         // Whoever has answered need not be reminded.
-        sqlx::query("update threads set to_answer = false where id = $1 and at <= $2")
+        sqlx::query(
+            "update threads set to_answer = false, done_at = case when is_reply then coalesce(done_at, now()) else done_at end
+             where id = $1 and at <= $2",
+        )
             .bind(thread)
             .bind(at.to_sqlx())
             .execute(&mut *tx)

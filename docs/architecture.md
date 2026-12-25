@@ -148,6 +148,7 @@ flowchart LR
     server --> changes[hub-changes]
     server --> wiki[hub-wiki]
     agent --> wiki
+    agent --> facts
     wiki --> index
     posts --> index
     reader --> vision
@@ -465,6 +466,8 @@ The index can be made again at any time. It is in no backup and no restore point
 **What people say to each other** (`minutes.rs`). In a chat that the AI is a member of, a small model looks once at what is new, as soon as the chat has been quiet for a minute and a half. It picks what somebody will want to know in a few months, which is rarely anything, and names the messages that say so. A second question makes sure that they really do, and the same checks as for the wiki refuse numbers and days that nobody said. Everybody sees the memo at the message, and whoever is in the chat can take it back. The chat and the wiki are brought together by comparing them (`Agents::agree`), whichever of them has changed and whatever was missed while the hub was off. In a chat, only the AI's own word counts for what it keeps, and only for messages that were said while everybody was there. When the AI is sent away from a chat, the wiki of that chat goes, and the memos of the people stay.
 
 **The keepers** (`tidy.rs`). About once a day, when it is quiet, the AI puts each wiki in order: that of the family, that of each person, that of each group at home and that of each chat that is not the whole family. It gets the memos that no page has yet, what was said, what is new in the hub, the lines that have to be looked at again, and what a program finds wrong with the pages (`hub-wiki/src/care.rs`). What it was given only counts as done when it is over. Private conversations have a go of their own and lead to private lines. What was said to a model at home is only read by that model. Mail is left out, because most of it is from strangers. The keeper of the family works for nobody in particular (`WorksFor::Home`) and sees what everybody at home sees. The one of a group (`WorksFor::Group`) sees the same and what is in that group, and nothing else of the people in it. It begins once something is in the group, and only changes the wiki of the group. When one of these people has chosen a model at home, it uses that one.
+
+What people look up and copy about someone, such as a shoe size, a keeper saves as a detail on the page of that person (`tools/detail.rs`, `hub_facts::learn`), in the same database as its wiki, so for the same people. The source is checked as for a line (`Wiki::vouch`). A detail that is there only changes if the source is newer, so what someone writes by hand stays until something newer is said. The change is in Recent changes, where it can be undone.
 
 ## Everything is live
 
@@ -818,6 +821,13 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 
+**What to do about it** (`digest`). When somebody has to do something because of a mail, or a conversation is long, a small model reads it as a whole and fills in a second form: the one thing to do and by when, the points of a long conversation, and two or three replies that would fit. `Overview` puts that together for the page on which nothing is open: what to do, what is new, and the newsletters. What is due by tomorrow is also a `Notice`.
+
+- A reply can agree to a time. When somebody looks at it, the hub says what else they have then, from the calendars that this person sees. The suggestion only becomes a draft, and the mail always waits for the person.
+- With the mail goes the event (`DraftContent::event`), and the hub adds it to their own calendar once the mail is out. The assistant can't set or change it, because what stands in a private mail could end up in a calendar of the family that way.
+- Mail with a doubt gets none of this, so nobody has a reply ready for a scam.
+- What there is to do ends when somebody ticks it, or when they answer and a reply was all there was to do.
+
 **What it can do with mail** (`care`, `rules`) is the same for a person and for the assistant: labels, snoozing, muting, rules, unsubscribing, automatic replies, templates. So whatever somebody asks for in their own words is made of things that they can see and change in the app.
 
 - Labels belong to the hub, and one label counts for all mailboxes. Folders that a service treats as labels become labels.
@@ -831,7 +841,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 
-**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
+**What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 
 **Signing in.** `hub-accounts` knows which services take a password made for one program, and which want people to sign in on their own page. Google takes both: a password for one program works at once, and its page once the owner has made the hub known to Google. Microsoft only takes its page, and needs to know the hub as well. For everything else, the hub finds the servers by itself (what the domain or Thunderbird's list says about it, and the usual names) and asks only if it cannot.
 
@@ -1085,7 +1095,7 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 - *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
 - *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/meet.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
 
-`cargo run -p hub-guests --example pretend` is a family to try the page with. The test home with `--relay` and `--guest-page` does the whole way.
+`cargo run -p hub-guests --example pretend` is a family to try the page with, and with a folder behind it, it keeps the pictures of guests there as the app gets them. The test home with `--relay` and `--guest-page` does the whole way.
 
 **Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
 

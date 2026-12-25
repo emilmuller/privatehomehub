@@ -353,7 +353,10 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
     }
-    if is_told("You write a mail for a person") {
+    if is_told("You read one conversation from a person's mail") {
+        return Say { calls: vec![("note_down", mail::noted(&question))], ..Say::default() };
+    }
+    if is_told("You write an email for a person") {
         return Say { calls: vec![("write_mail", mail::written(&question))], ..Say::default() };
     }
     if about("write its title") {

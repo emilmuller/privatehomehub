@@ -26,6 +26,7 @@ hub-call.workspace = true
 hub-icons.workspace = true
 hub-sockets.workspace = true
 hub-sound.workspace = true
+hub-video.workspace = true
 serde = { workspace = true, features = ["derive"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tower-http = { workspace = true, features = ["fs"] }
