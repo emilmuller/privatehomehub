@@ -13,10 +13,10 @@ use hub_web::{ApiError, Body};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::Homes;
+use crate::{Homes, sharing::Gift};
 
 /// A home that is connected with this one, and whose hub has proven who it is. Every route for other homes takes this,
-/// and asks [`Homes::may`] before it gives anything away.
+/// and asks [`Homes::given`] before it gives anything away.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FromHome {
     pub id: Uuid,
@@ -76,6 +76,7 @@ where
         .route("/card", post(card))
         .route("/changed", post(changed))
         .route("/goodbye", post(goodbye))
+        .route("/shared", get(shared))
         .route("/people", get(people))
         .route("/people/{id}/picture", get(picture))
         .layer(DefaultBodyLimit::max(64 * 1024));
@@ -110,6 +111,10 @@ async fn changed(State(homes): State<Homes>, home: FromHome, Body(changes): Body
 async fn goodbye(State(homes): State<Homes>, home: FromHome) -> Result<StatusCode, ApiError> {
     homes.ended_there(home.key).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn shared(State(homes): State<Homes>, home: FromHome) -> Result<Json<Vec<Gift>>, ApiError> {
+    Ok(Json(homes.gifts(home.id).await?))
 }
 
 async fn people(State(homes): State<Homes>, home: FromHome) -> Result<Json<Vec<Resident>>, ApiError> {

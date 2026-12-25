@@ -12,7 +12,7 @@ use axum::{
 };
 use hub_protocol::{
     ProblemCode, Role,
-    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome},
+    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome, ShareWith, Sharing},
 };
 use hub_web::{ApiError, Body, Gate, Owner, SignedIn};
 use uuid::Uuid;
@@ -33,6 +33,9 @@ where
         .route("/homes/{id}", delete(end))
         .route("/homes/{id}/found", put(let_find))
         .route("/homes/{id}/shares/{share}", delete(stop_sharing))
+        .route("/homes/received/{id}", put(show_received).delete(hide_received))
+        .route("/shares/{area}/{item}", get(sharing))
+        .route("/shares/{area}/{item}/homes/{home}", put(share).delete(unshare))
 }
 
 impl From<HomesError> for ApiError {
@@ -102,6 +105,44 @@ async fn stop_sharing(
         return Err(HomesError::NotAllowed.into());
     }
     homes.stop_sharing(home, &share.area, &share.item).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Who sees something, whatever it is.
+async fn sharing(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item)): Path<(String, String)>,
+) -> Reply<Json<Sharing>> {
+    Ok(Json(homes.sharing(me.user_id, &area, &item).await?))
+}
+
+async fn share(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item, home)): Path<(String, String, Uuid)>,
+    Body(with): Body<ShareWith>,
+) -> Reply<StatusCode> {
+    homes.share_thing(me.user_id, home, &area, &item, with.access).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unshare(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item, home)): Path<(String, String, Uuid)>,
+) -> Reply<StatusCode> {
+    homes.stop_sharing_thing(me.user_id, home, &area, &item).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn show_received(State(homes): State<Homes>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+    homes.hide(id, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn hide_received(State(homes): State<Homes>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+    homes.hide(id, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

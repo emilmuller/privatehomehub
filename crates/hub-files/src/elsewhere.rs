@@ -15,7 +15,9 @@ use futures::TryStreamExt;
 use hub_blobs::ByteStream;
 use hub_homes::{HomeNews, HomesError, Share};
 use hub_media::{Blot, Ink};
-use hub_protocol::{Album, Destination, File, FileKind, HomeOf, NewUpload, PreviewSize, Space, WallPhoto, clean_name};
+use hub_protocol::{
+    Album, Destination, File, FileKind, HomeOf, NewUpload, PreviewSize, Space, WallPhoto, clean_name, homes::Access,
+};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
@@ -162,7 +164,14 @@ impl Files {
         let name: String =
             sqlx::query_scalar("select name from albums where id = $1").bind(album).fetch_one(&self.0.pool).await?;
         let is_open = viewer.space(audience) == Space::Household;
-        let share = Share { area: AREA, item: &album.to_string(), label: &name, by: viewer.user, is_open };
+        let share = Share {
+            area: AREA,
+            item: &album.to_string(),
+            label: &name,
+            by: viewer.user,
+            is_open,
+            access: Access::Read,
+        };
         Ok(self.0.homes.share(home, share).await?)
     }
 
@@ -372,7 +381,7 @@ impl Files {
             match news.recv().await {
                 Ok(HomeNews::Came(home)) => homes.push(home),
                 Ok(HomeNews::Changed(home, topic)) if topic == AREA => homes.push(home),
-                Ok(HomeNews::Changed(..) | HomeNews::Went(_)) => {}
+                Ok(HomeNews::Changed(..) | HomeNews::Shared(_) | HomeNews::Went(_)) => {}
                 Ok(HomeNews::Ended(_)) => {
                     if let Err(error) = self.forget_homes().await {
                         tracing::warn!(%error, "albums of a home that is gone are still here");

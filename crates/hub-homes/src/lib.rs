@@ -4,10 +4,13 @@
 //! and everything social between homes builds on that: chats, calls, photos, calendars, and AIs that ask each other.
 //!
 //! **Nothing is shared by connecting.** What another home may see is one list for the whole hub ([`Homes::share`]), so
-//! people find all of it in one place and can take it back there. A feature that opens something to other homes
+//! people find all of it in one place and can take it back there. A feature with things that people can share
 //!
-//! - exports a router whose handlers take [`FromHome`], and asks [`Homes::may`] in every one of them,
-//! - calls [`Homes::share`] when somebody shares something, and [`Homes::stop_sharing`] when they do not any more.
+//! - is [`Shareable`], which gives it the dialog, the lists on both sides and news about changes,
+//! - exports a router whose handlers take [`FromHome`], and asks [`Homes::given`] in every one of them,
+//! - shows what [`Homes::got`] says that others share, and looks again at [`HomeNews::Shared`].
+//!
+//! What is not a thing of its own, such as who can be found, uses [`Homes::share`] and [`Homes::stop_sharing`] directly.
 //!
 //! To talk to another home it has
 //!
@@ -23,6 +26,7 @@
 mod door;
 mod learn;
 mod routes;
+mod sharing;
 mod store;
 mod work;
 
@@ -51,8 +55,8 @@ use hub_live::{Live, To};
 use hub_protocol::{
     HubKey, Problem, ProblemCode, clean_name,
     homes::{
-        ConnectHome, HOMES, HomeInvitation, HomeLink, HomeShare, HomeState, INVITATION_DAYS, LetFind, OpenInvitation,
-        OtherHome, PEOPLE, PersonElsewhere,
+        Access, ConnectHome, HOMES, HomeInvitation, HomeLink, HomeShare, HomeState, INVITATION_DAYS, LetFind,
+        OpenInvitation, OtherHome, PEOPLE, PersonElsewhere, Received,
     },
 };
 use hub_tls::HubIdentity;
@@ -66,8 +70,10 @@ use uuid::Uuid;
 pub use door::{FromHome, between_homes};
 pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
 pub use routes::router;
+pub use sharing::{Given, Got, Shareable, Sharer, Thing};
 
 use door::{Card, Meet, Resident};
+use sharing::SHARED;
 use store::Store;
 
 /// How long another hub gets to begin an answer.
@@ -100,6 +106,9 @@ pub enum HomesError {
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
     Vault(#[from] hub_vault::VaultError),
+    /// The part of the hub that knows a thing could not say what it is.
+    #[error(transparent)]
+    Thing(#[from] anyhow::Error),
 }
 
 impl HomesError {
@@ -119,6 +128,8 @@ pub enum HomeNews {
     Went(Uuid),
     /// Something with this topic changed there.
     Changed(Uuid, String),
+    /// It shares something else with this home now, see [`Homes::got`].
+    Shared(Uuid),
     /// These homes are not connected any more, whoever ended it.
     Ended(Uuid),
 }
@@ -136,6 +147,8 @@ pub struct Share<'a> {
     pub by: Uuid,
     /// Whether everybody at home may know. If not, only `by` sees it in the list.
     pub is_open: bool,
+    /// What the other home can do with it.
+    pub access: Access,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -159,6 +172,8 @@ struct Inner {
     reach: Reach,
     /// Taken away when the hub stops, because it holds on to everything that answers.
     router: RwLock<Option<Router>>,
+    /// The parts of the hub with things that can be shared, by their areas. Taken away like the router.
+    kinds: RwLock<HashMap<&'static str, Arc<dyn Shareable>>>,
     bridge: RwLock<Option<Bridge>>,
     /// How many are inviting or connecting somebody right now, and need the bridge.
     needed: AtomicUsize,
@@ -227,6 +242,7 @@ impl Homes {
             secret,
             reach,
             router: RwLock::default(),
+            kinds: RwLock::default(),
             bridge: RwLock::default(),
             needed: AtomicUsize::new(0),
             building: tokio::sync::Mutex::default(),
@@ -351,6 +367,7 @@ impl Homes {
         if self.0.store.share(home, &share).await? {
             self.changed();
             self.tell(home, share.area);
+            self.tell(home, SHARED);
         }
         Ok(())
     }
@@ -367,6 +384,7 @@ impl Homes {
         if self.0.store.stop_sharing(home, area, item).await? {
             self.changed();
             self.tell(home, area);
+            self.tell(home, SHARED);
         }
         Ok(())
     }
@@ -376,6 +394,7 @@ impl Homes {
         for home in self.0.store.stop_sharing_everywhere(area, item).await? {
             self.changed();
             self.tell(home, area);
+            self.tell(home, SHARED);
         }
         Ok(())
     }
@@ -417,7 +436,9 @@ impl Homes {
     async fn let_people_find(&self, home: Uuid, by: Uuid, find: &[Uuid]) -> Result<()> {
         for person in self.0.home.people().await?.into_iter().filter(|person| find.contains(&person.id)) {
             let item = person.id.to_string();
-            self.share(home, Share { area: PEOPLE, item: &item, label: &person.name, by, is_open: true }).await?;
+            let access = Access::Read;
+            self.share(home, Share { area: PEOPLE, item: &item, label: &person.name, by, is_open: true, access })
+                .await?;
         }
         Ok(())
     }
@@ -477,8 +498,23 @@ impl Homes {
         let store = &self.0.store;
         let accounts: HashMap<Uuid, Uuid> = self.0.vault.owners().await?.into_iter().collect();
         let mut people: HashMap<Uuid, Vec<_>> = HashMap::new();
+        let mut known: HashMap<(Uuid, Uuid), Uuid> = HashMap::new();
         for person in store.people().await? {
+            known.insert((person.home, person.theirs), person.id);
             people.entry(person.home).or_default().push(person.person());
+        }
+        let mut received: HashMap<Uuid, Vec<_>> = HashMap::new();
+        for got in store.received().await? {
+            received.entry(got.home).or_default().push(Received {
+                id: got.id,
+                access: got.access(),
+                by: got.by.and_then(|by| known.get(&(got.home, by)).copied()),
+                since: got.since.to_jiff(),
+                is_hidden: got.hidden,
+                area: got.area,
+                name: got.name,
+                icon: got.icon,
+            });
         }
         let all_shares = store.shares().await?;
         let family: Vec<Uuid> = self.0.home.people().await?.into_iter().map(|person| person.id).collect();
@@ -488,7 +524,8 @@ impl Homes {
             // Whether somebody can be found is their own decision, also if the owner of the hub looks.
             let is_mine = match share.area.as_str() {
                 PEOPLE => share.item.parse().is_ok_and(|person: Uuid| mine.contains(&person)),
-                _ => share.by == viewer.account || viewer.is_owner,
+                // Everybody who sees something decides who else does.
+                _ => share.is_open || share.by == viewer.account,
             };
             shares.entry(share.home).or_default().push(HomeShare {
                 id: share.id,
@@ -497,6 +534,7 @@ impl Homes {
                 area: share.area,
                 item: share.item,
                 label: share.label,
+                access: share.access.0,
                 is_mine,
             });
         }
@@ -512,6 +550,7 @@ impl Homes {
             },
             people: people.remove(&home.id).unwrap_or_default(),
             shares: shares.remove(&home.id).unwrap_or_default(),
+            received: received.remove(&home.id).unwrap_or_default(),
             name: home.name,
         });
         let homes = homes.collect();

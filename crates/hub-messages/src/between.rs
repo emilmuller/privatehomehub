@@ -161,6 +161,7 @@ impl Messages {
                         self.keep_guests(home, Vec::new()).await;
                     }
                     Ok(HomeNews::Changed(home, topic)) => self.hear(home, &topic),
+                    Ok(HomeNews::Shared(_)) => {}
                     Ok(HomeNews::Ended(home)) => {
                         self.forget_ended().await;
                         self.keep_going(home, Vec::new()).await;

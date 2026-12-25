@@ -142,6 +142,9 @@ pub(crate) fn may_become(before: &CalendarContent, after: &CalendarContent) -> R
         (CalendarContent::Connected { .. }, _) if before != after => {
             invalid("The type of a connected calendar can't be changed")
         }
+        (CalendarContent::Shared { .. }, _) if before != after => {
+            invalid("This calendar belongs to another home, so its type can't be changed")
+        }
         _ if !before.has_events() && !after.has_events() => Ok(()),
         _ if std::mem::discriminant(before) == std::mem::discriminant(after) => Ok(()),
         _ => invalid("A calendar with events can't be turned into an automatic one, or the other way around"),

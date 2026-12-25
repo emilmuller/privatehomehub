@@ -541,7 +541,7 @@ impl Store {
     pub async fn names_from_elsewhere(&self) -> Result<HashSet<String>> {
         let names: Vec<String> = sqlx::query_scalar(
             "select distinct coalesce(e.uid, e.id::text) from events e join calendars c on c.id = e.calendar_id
-             where c.content->>'type' in ('connected', 'followed') and e.series_id is null",
+             where c.content->>'type' in ('connected', 'followed', 'shared') and e.series_id is null",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;

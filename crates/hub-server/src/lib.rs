@@ -103,6 +103,7 @@ pub struct Hub {
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
     outside_calendar_work: JoinHandle<()>,
+    shared_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
@@ -305,6 +306,7 @@ impl Hub {
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),
+            homes.clone(),
             internet.clone(),
             calendar_providers,
             outside_accounts.clone(),
@@ -449,6 +451,7 @@ impl Hub {
             None => programs::write_shape(&data)?,
         }
         homes.opens(between_homes);
+        homes.offers(vec![Arc::new(calendars.clone())]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -484,6 +487,7 @@ impl Hub {
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
             outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
+            shared_calendar_work: tokio::spawn(calendars.clone().keep_in_touch()),
             meeting_work: tokio::spawn(meetings::follow(
                 calendars.clone(),
                 messages.clone(),
@@ -552,6 +556,7 @@ impl Hub {
         self.schedule.abort();
         self.calendar_work.abort();
         self.outside_calendar_work.abort();
+        self.shared_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
         self.file_work.abort();

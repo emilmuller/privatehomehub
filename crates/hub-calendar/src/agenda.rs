@@ -88,12 +88,13 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events | CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
-                match calendar.audience {
-                    hub_protocol::calendar::Audience::Family => family.push(id),
-                    hub_protocol::calendar::Audience::OnlyMe => private.push(id),
-                }
-            }
+            CalendarContent::Events
+            | CalendarContent::Followed { .. }
+            | CalendarContent::Connected { .. }
+            | CalendarContent::Shared { .. } => match calendar.audience {
+                hub_protocol::calendar::Audience::Family => family.push(id),
+                hub_protocol::calendar::Audience::OnlyMe => private.push(id),
+            },
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
             CalendarContent::Holidays { country, region, kind } => {
                 let home = stores.family.country().await?;
@@ -153,7 +154,7 @@ fn in_words(error: &CalendarError) -> String {
 }
 
 /// Looks through combined calendars at the ones behind them. Each comes only once, however often it is included.
-fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
+pub(crate) fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
     let (mut seen, mut queue, mut found) = (HashSet::new(), wanted, vec![]);
     while let Some(id) = queue.pop() {
         // One that was deleted, or that belongs to somebody else, is simply not there.

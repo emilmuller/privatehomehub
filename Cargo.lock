@@ -6936,6 +6936,7 @@ dependencies = [
 name = "hub-calendar"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "blake3",
  "calcard",
@@ -6945,6 +6946,7 @@ dependencies = [
  "hub-dav",
  "hub-emoji",
  "hub-home",
+ "hub-homes",
  "hub-internet",
  "hub-live",
  "hub-postgres",
