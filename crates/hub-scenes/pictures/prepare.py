@@ -40,13 +40,20 @@ def slopes(name, metres, radius, strong):
         write(f"{name}-{side}.jpg", np.uint8(np.round((root * 0.5 + 0.5) * 255)), 74)
 
 
+def whole(picture):
+    """Fills the gaps between the strips that the camera took. They are black in places where nothing else is."""
+    gaps = np.uint8(picture < np.minimum(cv2.medianBlur(picture, 31) * 0.4, 16))
+    gaps = cv2.dilate(gaps, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    return cv2.inpaint(picture, gaps, 5, cv2.INPAINT_TELEA)
+
+
 mars = read("Mars_Viking_ClrMosaic_global_925m", [3, 2, 1], WIDTH)
 write("mars.jpg", mars.transpose(1, 2, 0), 82)
 height = read("Mars_MGS_MOLA_DEM_mosaic_global_463m", [1], WIDTH)[0].astype(np.float32)
 slopes("mars", height, 3_396_190, 4.0)
 
 moon = read("Lunar_Clementine_UVVIS_750nm_Global_Mosaic_118m_v2.1", [1], WIDTH)[0]
-write("moon.jpg", moon, 84)
+write("moon.jpg", whole(moon), 84)
 # Kept in halves of a metre.
 height = read("Lunar_LRO_LOLA_Global_LDEM_118m_Mar2014", [1], WIDTH)[0].astype(np.float32) * 0.5
 slopes("moon", height, 1_737_400, 2.5)

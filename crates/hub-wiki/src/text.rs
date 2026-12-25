@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 
+use hub_protocol::wiki::with_notes;
+
 /// A line of a page as somebody wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Written {
@@ -82,18 +84,6 @@ pub fn without_notes(line: &str) -> (String, Vec<u32>) {
     (text.trim_end().to_owned(), notes)
 }
 
-/// A line with its footnotes. The last bar of a table stays the last.
-pub fn with_notes(text: &str, notes: &[u32]) -> String {
-    if notes.is_empty() {
-        return text.to_owned();
-    }
-    let marks: String = notes.iter().map(|note| format!("[^{note}]")).collect();
-    match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
-        Some(row) => format!("{} {marks} |", row.trim_end()),
-        None => format!("{text} {marks}"),
-    }
-}
-
 /// The other way round. `definitions` are the texts of the footnotes, from the first one on.
 pub fn write<'a>(lines: impl IntoIterator<Item = &'a Written>, definitions: &[String]) -> String {
     let mut text = String::new();
@@ -101,7 +91,7 @@ pub fn write<'a>(lines: impl IntoIterator<Item = &'a Written>, definitions: &[St
         if line.gap && !text.is_empty() {
             text.push('\n');
         }
-        text += &with_notes(&line.text, &line.notes);
+        text += &with_notes(&line.text, line.notes.iter().copied());
         text.push('\n');
     }
     if !definitions.is_empty() {

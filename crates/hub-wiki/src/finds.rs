@@ -4,7 +4,7 @@
 //! something that others will see finds the page without its private lines.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, Mutex, PoisonError, Weak},
 };
 
@@ -98,6 +98,9 @@ impl Found {
         if self.lines.iter().filter(|line| heading(&line.text).is_none()).all(is_outside) {
             labels.push(OUTSIDE.into());
         }
+        let sources =
+            self.lines.iter().flat_map(|line| &line.cites.0).filter_map(|cite| seen.sources.get(&cite.source));
+        let rests_on: BTreeSet<Uuid> = sources.filter_map(|source| source.thing).collect();
         Thing {
             key: Key::new(PAGES, self.id()),
             version: self.version(),
@@ -107,6 +110,7 @@ impl Found {
             parts,
             at: self.lines.iter().map(|line| line.made_at.to_jiff()).max(),
             labels,
+            with: rests_on.into_iter().collect(),
         }
     }
 }
@@ -233,5 +237,6 @@ fn memo(memo: From) -> Thing {
         parts: if memo.quote.is_empty() { Vec::new() } else { vec![quote] },
         at: memo.said_at.map(jiff_sqlx::Timestamp::to_jiff),
         labels: open.into_iter().chain(outside).collect(),
+        with: memo.said_by.into_iter().chain(memo.talk).collect(),
     }
 }

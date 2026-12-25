@@ -25,7 +25,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    Files, FilesError, Only, Viewer,
+    Files, FilesError, Viewer,
     elsewhere::{AREA, Lent, LentPhoto, Want},
 };
 
@@ -258,8 +258,7 @@ struct SearchQuery {
 }
 
 async fn search(As(files, me): As, Query(q): Query<SearchQuery>) -> Reply<Found> {
-    let only = Only { photos: q.photos, ..Only::default() };
-    Ok(Json(files.search_only(&me, q.space, &q.text, &only).await?))
+    Ok(Json(files.search(&me, q.space, &q.text, q.photos).await?))
 }
 
 async fn trash(As(files, me): As) -> Reply<Vec<File>> {

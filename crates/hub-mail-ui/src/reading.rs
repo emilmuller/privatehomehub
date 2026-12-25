@@ -248,7 +248,7 @@ impl Reading {
         let id = self.id;
         let done =
             |_: &mut Self, paper: hub_client::protocol::papers::Paper, _: &mut Window, cx: &mut Context<Self>| {
-                hub_papers_ui::show(paper.id, cx);
+                hub_papers_ui::show_paper(paper.id, cx);
             };
         self.ask(Busy::Remembering, async move |session| session.remember_mail(id).await, done, window, cx);
     }

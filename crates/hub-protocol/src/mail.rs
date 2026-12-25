@@ -331,7 +331,8 @@ pub struct MailFile {
     pub size: u64,
 }
 
-/// Does something with conversations. Each of these can be taken back with another one.
+/// Does something with conversations, by their ids or by those of mails in them. Each of these can be undone with another
+/// one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeThreads {
     pub threads: Vec<Uuid>,

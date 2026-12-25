@@ -4,14 +4,14 @@ mod common;
 
 use std::{io::Cursor, path::Path, time::Duration};
 
-use common::{TestHub, family};
+use common::{TestHub, family, refusal};
 use data_encoding::BASE64;
 use hub_client::{
     Session, Topic,
     protocol::{
-        ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, RestorePointReason, Space,
+        ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason, Space,
         calendar::*,
-        search::{Find, Finds, Found},
+        search::{EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
     },
 };
 use hub_home::PrivateHome;
@@ -371,4 +371,182 @@ async fn what_others_wrote_says_so() {
     let mail = upload(&anna, device.path(), "Trip.eml", mail, None).await;
     assert!(is_from_outside(mail.id).await);
     hub.running.stop().await.unwrap();
+}
+
+/// A program at home that runs models, and knows only what it has to for this.
+mod pretend {
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode},
+        routing::{get, post},
+    };
+    use serde_json::{Value, json};
+
+    pub const KEY: &str = "very-secret";
+    const WIDTH: usize = 1000;
+
+    /// What the hub tries models with, and which of them belongs to this one.
+    fn known(text: &str) -> Option<usize> {
+        let pairs: Value = serde_json::from_str(include_str!("../../hub-search-models/src/pairs.json")).unwrap();
+        pairs.as_array().unwrap().iter().position(|pair| pair["question"] == text || pair["text"] == text)
+    }
+
+    /// Everything about cats goes one way, and everything else another one each.
+    fn meaning(text: &str) -> Vec<f32> {
+        let letters = text.bytes().fold(7usize, |all, letter| (all * 31 + letter as usize) % 950);
+        let is_about_cats = ["cat", "feline"].iter().any(|word| text.to_lowercase().contains(word));
+        let place = known(text).unwrap_or(if is_about_cats { 30 } else { 40 + letters });
+        (0..WIDTH).map(|n| if n == place { 1.0 } else { 0.001 }).collect()
+    }
+
+    fn is_allowed(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
+        let given = headers.get("authorization").and_then(|given| given.to_str().ok());
+        let refusal = (StatusCode::UNAUTHORIZED, Json(json!({ "error": { "message": "wrong key" } })));
+        if given == Some(&format!("Bearer {KEY}")) { Ok(()) } else { Err(refusal) }
+    }
+
+    async fn embeddings(
+        headers: HeaderMap,
+        Json(asked): Json<Value>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        is_allowed(&headers)?;
+        let texts = asked["input"].as_array().unwrap().iter().enumerate();
+        // One of the models was made for something else.
+        let read =
+            |text: &Value| if asked["model"] == "chatty" { vec![1.0; WIDTH] } else { meaning(text.as_str().unwrap()) };
+        let data: Vec<Value> = texts.map(|(n, text)| json!({ "index": n, "embedding": read(text) })).collect();
+        Ok(Json(json!({ "data": data })))
+    }
+
+    /// Likes what is best.
+    async fn rerank(headers: HeaderMap, Json(asked): Json<Value>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        is_allowed(&headers)?;
+        let wanted = known(asked["query"].as_str().unwrap());
+        let score = |text: &str| match wanted {
+            Some(pair) => known(text) == Some(pair),
+            None => text.to_lowercase().contains("best"),
+        };
+        let texts = asked["documents"].as_array().unwrap().iter().enumerate();
+        let mut results: Vec<Value> = texts
+            .map(|(n, text)| json!({ "index": n, "relevance_score": if score(text.as_str().unwrap()) { 4.2 } else { -3.0 } }))
+            .collect();
+        results.reverse();
+        Ok(Json(json!({ "results": results })))
+    }
+
+    /// Its address, and what ends it.
+    pub async fn start() -> (String, tokio::task::JoinHandle<()>) {
+        let models = Json(json!({ "data": [{ "id": "all-about-cats" }, { "id": "chatty" }, { "id": "best-first" }] }));
+        let router = Router::new()
+            .route("/v1/models", get(async move || models))
+            .route("/v1/embeddings", post(embeddings))
+            .route("/v1/rerank", post(rerank));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        (address, tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_chooses_models_that_run_at_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let shared = emil.add_calendar(&calendar("Family", Audience::Family)).await.unwrap().id;
+    for (title, notes) in
+        [("Cat to the vet", ""), ("Swimming", "lesson one"), ("Swimming lesson", ""), ("Badminton", "")]
+    {
+        emil.add_event(&event(shared, title, notes)).await.unwrap();
+    }
+    soon(&anna, "vet", &["Cat to the vet"]).await;
+    assert!(titles(&anna, "feline").await.is_empty());
+    assert_eq!(emil.search_models().await.unwrap().stage, SearchStage::Off);
+    assert_eq!(refusal(anna.search_models().await.unwrap_err()), ProblemCode::NotAllowed);
+
+    // Only what runs at home, answers, takes the key and can do the job.
+    let (address, program) = pretend::start().await;
+    let server = |model: &str, key: Option<&str>| ModelServer {
+        address: address.clone(),
+        model: model.into(),
+        key: key.map(Into::into),
+        has_key: key.is_none(),
+    };
+    let embedding = |server| SearchModels { embedding: EmbeddingModel::Server(server), reranker: None };
+    let refused = async |models: SearchModels| match emil.change_search_models(&models).await.unwrap_err() {
+        hub_client::Error::Refused(problem) => problem.title,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let elsewhere = ModelServer { address: "https://api.example.com/v1".into(), ..server("all-about-cats", None) };
+    assert!(refused(embedding(elsewhere)).await.contains("home network"));
+    let nobody = ModelServer { address: "127.0.0.1:9".into(), ..server("all-about-cats", None) };
+    assert!(refused(embedding(nobody)).await.contains("Can't connect to http://127.0.0.1:9/v1"));
+    assert!(refused(embedding(server("all-about-cats", Some("wrong")))).await.contains("API key"));
+    assert!(refused(embedding(server("chatty", Some(pretend::KEY)))).await.contains("doesn't work for search"));
+    let offers = emil.search_model_offers(&server("", Some(pretend::KEY))).await.unwrap();
+    assert_eq!(offers, ["all-about-cats", "chatty", "best-first"]);
+
+    let models = embedding(server("all-about-cats", Some(pretend::KEY)));
+    let status = emil.change_search_models(&models).await.unwrap();
+    let EmbeddingModel::Server(shown) = &status.models.embedding else { panic!("{status:?}") };
+    assert_eq!((shown.key.as_ref(), shown.has_key), (None, true));
+    soon(&anna, "feline", &["Cat to the vet"]).await;
+    let ready = async |session: &Session| {
+        for _ in 0..100 {
+            if session.search_models().await.unwrap().stage == SearchStage::Ready {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{:?}", session.search_models().await);
+    };
+    ready(&emil).await;
+
+    // The reranker likes what is best, and does not get to see what is not found.
+    emil.add_event(&event(shared, "Water", "The best swimming lesson")).await.unwrap();
+    soon(&anna, "best", &["Water"]).await;
+    let before = titles(&anna, "swimming lesson").await;
+    assert_eq!((before.len(), before[2].as_str()), (3, "Water"));
+    let both = SearchModels { reranker: Some(server("best-first", None)), ..status.models.clone() };
+    emil.change_search_models(&both).await.unwrap();
+    let mut finds = Finds::default();
+    for _ in 0..50 {
+        finds = find(&anna, "swimming lesson").await;
+        if finds.finds[0].title == "Water" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let order: Vec<&str> = finds.finds.iter().map(|found| found.title.as_str()).collect();
+    assert_eq!(order, ["Water", &before[0], &before[1]]);
+    // The pages fit together.
+    let page = Find { text: "swimming lesson".into(), skip: 1, most: 1, ..Find::default() };
+    let page = anna.find(&page).await.unwrap();
+    assert_eq!((page.finds.len(), page.finds[0].title.as_str(), page.total), (1, before[0].as_str(), 3));
+
+    // It is all still there after a restart, and nothing of the key is written down where somebody could read it.
+    let settings = std::fs::read_to_string(hub.folder.path().join("secrets/search.json")).unwrap();
+    assert!(settings.contains("best-first") && !settings.contains(pretend::KEY));
+    let hub = hub.restart().await;
+    ready(&emil).await;
+    soon(&anna, "feline", &["Cat to the vet"]).await;
+
+    // Without the program, words are still found, and the owner sees what is wrong.
+    program.abort();
+    let _ = program.await;
+    for _ in 0..50 {
+        if titles(&anna, "swimming lesson").await == before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(titles(&anna, "swimming lesson").await, before);
+    let status = emil.search_models().await.unwrap();
+    assert!(status.problem.unwrap().contains("Can't connect"));
+    assert!(status.reranker_problem.unwrap().contains("Can't connect"));
+
+    // Off is off.
+    let off = SearchModels { embedding: EmbeddingModel::Off, reranker: None };
+    let status = emil.change_search_models(&off).await.unwrap();
+    assert_eq!((status.stage, status.models), (SearchStage::Off, off));
+    assert_eq!(titles(&anna, "vet").await, ["Cat to the vet"]);
+    drop(hub);
 }
