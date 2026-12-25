@@ -40,7 +40,12 @@ fn lost(files: u64) -> Notice {
         1 => "A file on the hub is damaged or missing".into(),
         _ => format!("{files} files on the hub are damaged or missing"),
     };
-    notice("lost".into(), "lost", title, "No backup has a good version of what's missing.".into())
+    notice(
+        "lost".into(),
+        "lost",
+        title,
+        "No connected backup has them. If you have another disk with a backup, connect it.".into(),
+    )
 }
 
 fn notice(id: String, kind: &str, title: String, text: String) -> Notice {
