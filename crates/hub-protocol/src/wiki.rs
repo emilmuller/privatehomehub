@@ -119,6 +119,16 @@ pub struct WikiSource {
     pub outside: bool,
 }
 
+/// Something that a person wants to name as a source on a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewWikiSource {
+    /// Anything that the hub keeps, called as in a search.
+    Thing { source: String, id: Uuid },
+    /// A page on the web. The hub keeps what it says now.
+    Web { address: String },
+}
+
 /// A new page, or a change to one. Whatever others did meanwhile stays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveWikiPage {

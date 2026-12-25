@@ -22,6 +22,7 @@ mod outline;
 mod routes;
 mod rules;
 mod run;
+mod showing;
 mod things;
 mod versions;
 

@@ -117,7 +117,7 @@ async fn ask_whether_wanted(work: &Work, to: &[Spot], plan: &Plan<'_>) -> Result
 }
 
 /// Nothing in it can end the part that it stands in.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     text.replace('<', "‹").replace('>', "›")
 }
 

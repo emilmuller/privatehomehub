@@ -74,6 +74,10 @@ impl Source for Conversations {
         CONVERSATIONS
     }
 
+    fn is_evidence(&self) -> bool {
+        false
+    }
+
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {
         Box::pin(async move {
             let Some(books) = self.0.books(audience).await? else { return Ok(Vec::new()) };
@@ -183,6 +187,10 @@ impl Skills {
 impl Source for Skills {
     fn name(&self) -> &'static str {
         SKILLS
+    }
+
+    fn is_evidence(&self) -> bool {
+        false
     }
 
     fn list(&self, audience: Audience) -> BoxFuture<'_, anyhow::Result<Vec<(Uuid, u64)>>> {

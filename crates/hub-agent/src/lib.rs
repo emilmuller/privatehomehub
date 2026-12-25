@@ -13,6 +13,7 @@ mod children;
 mod clock;
 mod context;
 mod deeds;
+mod engines;
 mod finds;
 mod folder;
 mod groups;
@@ -43,6 +44,7 @@ mod timer;
 mod tools;
 mod unasked;
 mod watching;
+mod websites;
 mod whereabouts;
 mod work;
 mod writing;
@@ -75,6 +77,7 @@ use hub_files::Files;
 use hub_home::{Home, Journal, PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
+use hub_internet::Internet;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
@@ -91,12 +94,13 @@ use uuid::Uuid;
 
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
+use engines::Engines;
 use groups::{Group, Groups};
 use post::Post;
 use settings::{Settings, Wishes};
 use spending::Spending;
 use standins::{Candidate, Standins};
-use tools::Web;
+use websites::Seal;
 use whereabouts::Whereabouts;
 
 /// What the harness needs from the hub.
@@ -114,7 +118,7 @@ pub struct Setup {
     pub live: Live,
     /// False lets the AI open web pages on this computer and in the network at home. Only for tests.
     pub only_public_web: bool,
-    /// Where the browser may leave its things while it runs. It is emptied.
+    /// Where browsers may leave their things while they run. It is emptied.
     pub browser_folder: PathBuf,
     /// The parts of the hub that fill calendars.
     pub calendar_providers: hub_calendar::Providers,
@@ -162,8 +166,10 @@ pub struct Shared {
     settings: Settings,
     spending: Spending,
     standins: Standins,
-    web: Web,
+    internet: Internet,
+    engines: Engines,
     browsers: Browsers,
+    seal: Seal,
     home: Space,
     calendar_providers: hub_calendar::Providers,
     files: Files,
@@ -344,9 +350,11 @@ impl Agents {
         let shared = Shared {
             era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
+            seal: Seal::new(setup.safe.clone()),
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
-            web: Web::new(setup.only_public_web)?,
+            internet: Internet::new(setup.only_public_web)?,
+            engines: Engines::new()?,
             browsers: Browsers::new(
                 setup.browser_folder,
                 // Tests run their web server on the same computer.
@@ -387,11 +395,12 @@ impl Agents {
     /// Goes on with everything that was planned or not finished when the hub was switched off. Takes the id of every
     /// account and of the person it belongs to.
     pub async fn resume(self, accounts: Vec<(Uuid, Uuid)>) {
+        let mut profiles = Vec::new();
         for (user, person) in accounts {
             let resumed = async {
                 // Whoever never used the AI has nothing to go on with.
                 if self.0.books.is_there(user).await? {
-                    self.account(user, person).await?;
+                    profiles.extend(self.account(user, person).await?.browser_profiles().await?);
                 }
                 anyhow::Ok(())
             };
@@ -399,6 +408,7 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
+        self.0.shared.browsers.tidy(&profiles).await;
         self.start_keepers().await;
     }
 
@@ -407,7 +417,10 @@ impl Agents {
         let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
         if let Some(account) = account {
             // Tools that are running get a moment.
-            tokio::spawn(async move { account.stop().await });
+            tokio::spawn(async move {
+                account.stop().await;
+                account.put_browsers_away().await;
+            });
         }
     }
 
@@ -599,7 +612,8 @@ impl Agents {
         *self.0.shared.hands.write().unwrap_or_else(|e| e.into_inner()) = None;
         let accounts = self.opened();
         futures::future::join_all(accounts.iter().map(|account| account.stop())).await;
-        futures::future::join_all(self.0.books.opened().iter().map(|books| books.pool.close())).await;
+        // What they remember goes into the books.
         self.0.shared.browsers.stop().await;
+        futures::future::join_all(self.0.books.opened().iter().map(|books| books.pool.close())).await;
     }
 }

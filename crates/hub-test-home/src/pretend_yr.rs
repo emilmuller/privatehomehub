@@ -204,7 +204,9 @@ fn weeks(now: Timestamp, latitude: f64, longitude: f64) -> Option<Value> {
         let time = today + SignedDuration::from_hours(24 * ahead);
         let day = ahead as f64;
         let usual = 27.0 - (latitude - (-10.0)).abs().powf(1.12) * 0.24;
-        let middle = usual + 4.5 * (day / 9.0 * TAU + longitude).sin() - day * 0.12;
+        // No two days are quite alike.
+        let uneven = 2.4 * ((day * 2.3).sin() + (day * 4.1 + latitude).cos());
+        let middle = usual + 4.5 * (day / 9.0 * TAU + longitude).sin() - day * 0.12 + uneven;
         let (low, high, unsure) = (middle - 2.6, middle + 2.2, 0.8 + day * 0.28);
         let wetness = ((day / 5.3 + latitude).sin() + 0.4 * (day * 2.1).cos()).max(0.0);
         json!({ "time": time, "data": { "next_24_hours": { "details": {
@@ -216,7 +218,8 @@ fn weeks(now: Timestamp, latitude: f64, longitude: f64) -> Option<Value> {
             "probability_of_frost": tenths((50.0 - low * 12.0).clamp(0.0, 100.0)),
         } } } })
     };
-    let entries: Vec<_> = (1..=21).map(entry).collect();
+    // The real one says more than its name promises, too.
+    let entries: Vec<_> = (1..=26).map(entry).collect();
     Some(json!({ "type": "Feature", "properties": { "meta": { "updated_at": now }, "timeseries": entries } }))
 }
 

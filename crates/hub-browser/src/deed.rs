@@ -1,6 +1,7 @@
 //! What a step does to a page, for whoever has to decide whether it may happen, and for people who want to know what did.
 
 use hub_protocol::ai::page::{Step, Way};
+use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 
 use crate::{Result, tab::Tab};
@@ -25,6 +26,87 @@ pub struct Target {
 /// What only says something in a form, and does nothing before the form is sent.
 const ONLY_SETS: &[&str] = &["field", "checkbox", "radio", "choice", "combobox", "tab", "file"];
 
+/// Whether opening an address might do something, such as `/subscription/cancel?id=7`. It should not, but on some websites
+/// it does. Mostly there is only a page behind it, so this is for finding out which ones are worth a closer look.
+pub fn may_act(address: &str) -> bool {
+    const WORDS: &[&str] = &["book", "buy", "kjop", "kjøp", "kop", "köp", "pay", "send", "vote"];
+    // In the languages that most websites here are in, without their endings.
+    const PARTS: &[&str] = &[
+        "accept",
+        "achet",
+        "acquist",
+        "activat",
+        "annul",
+        "approv",
+        "authori",
+        "avbest",
+        "avbok",
+        "avbryt",
+        "bekraeft",
+        "bekräft",
+        "bekreft",
+        "bestaetig",
+        "bestätig",
+        "bestel",
+        "bestil",
+        "betaal",
+        "betal",
+        "bevestig",
+        "bezahl",
+        "cancel",
+        "checkout",
+        "compra",
+        "conferm",
+        "confirm",
+        "delet",
+        "elimin",
+        "fjern",
+        "godkend",
+        "godkjenn",
+        "godkänn",
+        "kauf",
+        "kuendig",
+        "kündig",
+        "loesch",
+        "logout",
+        "lösch",
+        "oppsig",
+        "opzeg",
+        "payer",
+        "purchas",
+        "radera",
+        "remov",
+        "resili",
+        "revok",
+        "signout",
+        "slett",
+        "stornier",
+        "submit",
+        "subscri",
+        "supprim",
+        "transfer",
+        "uppsäg",
+        "verwijder",
+    ];
+    let place = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let path = place.find(['/', '?']).map_or("", |at| &place[at..]);
+    // Letters can be written in other ways there.
+    let path = percent_decode_str(path).decode_utf8_lossy();
+    let mut apart = String::new();
+    let mut was_small = false;
+    for letter in path.chars() {
+        // `buyNow` is two words.
+        if was_small && letter.is_uppercase() {
+            apart.push(' ');
+        }
+        was_small = letter.is_lowercase();
+        apart.extend(letter.to_lowercase());
+    }
+    apart
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| WORDS.contains(&word) || PARTS.iter().any(|part| word.contains(part)))
+}
+
 /// One step on a page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deed {
@@ -40,7 +122,10 @@ pub struct Deed {
 impl Deed {
     /// Whether it can set something off, such as an order. Typing, scrolling and opening another page does not.
     pub fn sets_off(&self) -> bool {
-        let is_link = self.target.as_ref().is_some_and(|target| target.leads_to.is_some() && !target.pays);
+        let is_link = self
+            .target
+            .as_ref()
+            .is_some_and(|target| target.leads_to.as_ref().is_some_and(|address| !may_act(address)) && !target.pays);
         let is_field = self.target.as_ref().is_some_and(|target| target.kind == "field");
         match &self.step {
             Step::Click(_) => {
@@ -193,6 +278,7 @@ mod tests {
             (Step::Click(1), "button", None, true),
             (Step::Click(1), "link", None, true),
             (Step::Click(1), "link", Some("https://example.com/tea"), false),
+            (Step::Click(1), "link", Some("https://example.com/subscription/cancel?id=7"), true),
             (Step::Click(1), "field", None, false),
             (press("Enter"), "field", None, true),
             (press("Space"), "button", None, true),
@@ -205,6 +291,23 @@ mod tests {
             (Step::Back, "", None, false),
         ] {
             assert_eq!(deed(step.clone(), kind, leads_to).sets_off(), sets_off, "{step:?} {kind}");
+        }
+    }
+
+    #[test]
+    fn some_addresses_are_worth_a_closer_look() {
+        for (address, may) in [
+            ("https://example.com", false),
+            ("https://cancel.example.com/tea", false),
+            ("https://example.com/orders/4711?page=2", false),
+            ("https://example.com/facebook", false),
+            ("https://example.com/buyNow?id=7", true),
+            ("https://example.com/orders?do=deleteAll", true),
+            ("https://example.com/orders?do=%64elete", true),
+            ("https://example.no/ordre/4711/avbestilling", true),
+            ("https://example.de/konto/l%C3%B6schen", true),
+        ] {
+            assert_eq!(may_act(address), may, "{address}");
         }
     }
 

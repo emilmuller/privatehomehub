@@ -134,6 +134,8 @@ pub struct Question<'a> {
     pub with: &'a [Vec<Uuid>],
     /// Leaves out everything with one of these labels.
     pub without: &'a [&'a str],
+    /// Leaves out everything from these parts of the hub, see [`Key::source`].
+    pub without_sources: &'a [&'a str],
     /// Leaves these out, because somebody has them in front of them.
     pub except: &'a [Key],
     /// Leaves out so many of the best, because somebody has seen them already.
