@@ -85,6 +85,9 @@ pub struct Entry {
     pub key: String,
     #[serde(skip)]
     pub by_assistant: bool,
+    /// Who did it, or for whom the assistant did it. Nobody for what happens by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<Uuid>,
     /// What happened, such as `Backed up 214 files`.
     pub title: String,
     /// How many files, photos or whatever else it was about. What happens again on the same day adds up.
@@ -128,6 +131,15 @@ impl Entry {
 
     pub fn assistant(key: impl Into<String>, title: impl Into<String>) -> Self {
         Self { by_assistant: true, ..Self::hub(key, title) }
+    }
+
+    /// Something that a person does and that changes nothing in the databases, such as sharing an album. Without a doer,
+    /// the hub did it. Everybody who does the same on one day has a line of their own.
+    pub fn by(self, doer: Option<&Doer>) -> Self {
+        let Some(Doer { person, is_assistant, .. }) = doer else { return self };
+        let who = if *is_assistant { "assistant" } else { "person" };
+        let key = format!("{}:{who}:{}", self.key, person.unwrap_or_default());
+        Self { key, by_assistant: self.by_assistant || *is_assistant, person: person.or(self.person), ..self }
     }
 
     /// Why it happened, such as `Every night at 3:00`.
@@ -230,6 +242,7 @@ impl Entry {
             sent: joined(earlier.sent, said.sent, MOST),
             deeds: joined(earlier.deeds, said.deeds, MOST_DEEDS),
             conversation: said.conversation.or(earlier.conversation),
+            person: said.person.or(earlier.person),
             ..said
         }
     }
@@ -462,22 +475,23 @@ impl Home {
 
     /// The newest of what the assistant and the hub did, or what was before `before`.
     pub async fn activity(&self, before: Option<Timestamp>, most: usize, filter: Filter) -> Result<Vec<Kept>> {
-        let by_assistant = match filter {
-            Filter::People => return Ok(Vec::new()),
-            Filter::Assistant => Some(true),
-            Filter::Hub => Some(false),
+        let by = match filter {
+            Filter::People => Some("person"),
+            Filter::Assistant => Some("assistant"),
+            Filter::Hub => Some("hub"),
             Filter::Everything | Filter::Outside => None,
         };
         let rows: Vec<KeptRow> = sqlx::query_as(
             "select a.id, a.at, a.times, a.by_assistant, a.deeds, a.entry,
                  (select count(*) from hub.activity_requests r where r.activity = a.id) as requests
              from hub.activity a
-             where ($1::timestamptz is null or a.at < $1) and ($2::boolean is null or a.by_assistant = $2)
+             where ($1::timestamptz is null or a.at < $1) and ($2::text is null or $2 = case
+                     when a.by_assistant then 'assistant' when a.entry ? 'person' then 'person' else 'hub' end)
                and (a.is_outside or not $3)
              order by a.at desc, a.id desc limit $4",
         )
         .bind(before.map(|at| at.to_sqlx()))
-        .bind(by_assistant)
+        .bind(by)
         .bind(filter == Filter::Outside)
         .bind(most as i64)
         .fetch_all(&mut *self.connection().await?)

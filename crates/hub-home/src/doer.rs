@@ -3,12 +3,12 @@
 //! The databases write it down with every row that changes, see [`changes`](crate::changes). What the hub does without
 //! anybody, such as fetching a calendar, has nobody behind it and is not written down.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use uuid::Uuid;
 
 /// Somebody who does something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doer {
     /// Everything that belongs together has the same one, such as all that one request changes.
     pub deed: Uuid,
@@ -16,6 +16,8 @@ pub struct Doer {
     /// somebody in another home.
     pub person: Option<Uuid>,
     pub is_assistant: bool,
+    /// What their home is called, for somebody in another one.
+    pub home: Option<Arc<str>>,
 }
 
 tokio::task_local! {
@@ -25,17 +27,22 @@ tokio::task_local! {
 impl Doer {
     /// Begins something new.
     pub fn new(person: Option<Uuid>, is_assistant: bool) -> Self {
-        Self { deed: Uuid::now_v7(), person, is_assistant }
+        Self { deed: Uuid::now_v7(), person, is_assistant, home: None }
+    }
+
+    /// Somebody in another home. Nobody here knows more than that.
+    pub fn elsewhere(home: &str) -> Self {
+        Self { home: Some(home.into()), ..Self::new(None, false) }
     }
 
     /// Who does what runs right now.
     pub fn now() -> Option<Self> {
-        DOER.try_with(|doer| doer.get().copied()).ok().flatten()
+        DOER.try_with(|doer| doer.get().cloned()).ok().flatten()
     }
 
     /// Does this work in their name.
-    pub async fn does<F: Future>(self, work: F) -> F::Output {
-        DOER.scope(OnceLock::from(self), work).await
+    pub fn does<F: Future>(&self, work: F) -> impl Future<Output = F::Output> + use<F> {
+        DOER.scope(OnceLock::from(self.clone()), work)
     }
 
     /// Does work of which it turns out on the way who is behind it, such as a request. Whatever is a part of something
@@ -54,13 +61,20 @@ impl Doer {
 
     /// It turned out who it is. The first who says so is right.
     pub fn is(person: Option<Uuid>, is_assistant: bool) {
-        let _ = DOER.try_with(|doer| doer.get_or_init(|| Self::new(person, is_assistant)).deed);
+        Self::new(person, is_assistant).is_it();
+    }
+
+    /// The same, for somebody who is known already.
+    pub fn is_it(self) {
+        let _ = DOER.try_with(|doer| doer.set(self));
     }
 
     /// The way the databases read it.
     pub(crate) fn written(self) -> String {
         let person = self.person.map_or_else(|| "nobody".into(), |person| person.to_string());
-        format!("{} {person} {}", self.deed, if self.is_assistant { "assistant" } else { "person" })
+        let who = if self.is_assistant { "assistant" } else { "person" };
+        // The name comes last, because it may have spaces in it.
+        format!("{} {person} {who} {}", self.deed, self.home.as_deref().unwrap_or_default())
     }
 }
 

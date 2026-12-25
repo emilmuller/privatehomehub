@@ -1,6 +1,7 @@
 use axum::{body::Body, extract::Request, http::StatusCode};
 use futures::{StreamExt, TryStreamExt, future::BoxFuture};
 use hub_blobs::{BlobId, ByteStream, Candidate, Inventory, Key, Ledger, Store};
+use hub_homes::Parcel;
 use hub_protocol::{HubKey, chats::Address};
 use uuid::Uuid;
 
@@ -45,6 +46,9 @@ impl Messages {
         } else if !is_old {
             touch(&mut *self.0.pool.acquire().await?, chat).await?;
             self.tell_chat(chat).await?;
+        }
+        if !is_old {
+            self.note_sent(me, chat, Parcel::Attachment);
         }
         Ok(())
     }
