@@ -338,9 +338,7 @@ impl World {
             tools: &[],
             messages: &messages,
             job: "judging",
-            conversation: None,
-            titles: false,
-            max_output: None,
+            ..Request::default()
         };
         let reply = hub_ai::Client::default().reply(&self.judge, &request, |_| {}).await?;
         self.judged += reply.usage;

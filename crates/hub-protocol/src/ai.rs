@@ -830,6 +830,9 @@ pub struct Schedule {
     /// False while the AI works out when it has to do what.
     #[serde(default = "yes")]
     pub is_ready: bool,
+    /// Whether everything that it sends to someone waits for a yes, also where that is allowed for good.
+    #[serde(default)]
+    pub asks_first: bool,
     /// The latest times that it did something, or wants to know something, the newest first.
     #[serde(default)]
     pub runs: Vec<TaskRun>,
@@ -946,6 +949,8 @@ pub struct ScheduleChange {
     pub when: Option<When>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks_first: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

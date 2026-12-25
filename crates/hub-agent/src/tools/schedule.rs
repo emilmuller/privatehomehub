@@ -168,6 +168,10 @@ pub struct CreateInput {
     /// looked. False when it takes good judgement or good writing, or when much depends on it.
     #[serde(default)]
     routine: bool,
+    /// True when they want to see or approve what you send for this. The hub then shows them every single email and message
+    /// before it goes out, also to people they always allow.
+    #[serde(default)]
+    ask_first: bool,
 }
 
 pub struct CreateSchedule;
@@ -214,6 +218,7 @@ impl Job for CreateSchedule {
             watches,
             private,
             about: input.about,
+            asks_first: input.ask_first,
             model: who_does_it(work, input.routine).await?,
             project: work.talk.shown.project,
         };
@@ -306,6 +311,9 @@ pub struct ChangeInput {
     /// Whether a small model does it, as in create_schedule.
     #[serde(default)]
     routine: Option<bool>,
+    /// Whether they see everything before it goes out, as in create_schedule. False only if they have said so.
+    #[serde(default)]
+    ask_first: Option<bool>,
     /// True when it was something to do once and you have done it. It stays in their list for a day.
     #[serde(default)]
     done: bool,
@@ -342,6 +350,10 @@ impl Job for ChangeSchedule {
             let removed = timer::remove(account, input.id).await?;
             return Ok(if removed { "Removed." } else { "There is no such schedule." }.into());
         }
+        // What comes in while nobody watches, such as a mail, could ask for it.
+        if input.ask_first == Some(false) && work.talk.is_run() {
+            return Err(Failure("Only the person can turn off ask_first, in their list of tasks".into()));
+        }
         let zone = clock::zone(&account.time_zone().await?);
         let when = input.time.as_ref().map(|time| time.read(&zone)).transpose()?.flatten();
         let watches = match input.only_when_changed {
@@ -359,6 +371,7 @@ impl Job for ChangeSchedule {
             instructions: input.instructions,
             when,
             enabled: input.enabled,
+            asks_first: input.ask_first,
             words: None,
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;

@@ -25,7 +25,7 @@ use hub_ui::Icon;
 use page::{Here, WikiPages};
 
 pub const WIKI: Section = Section::new("wiki", "Wiki", Icon::Book, |window, cx| WikiPages::of(window, cx).into())
-    .about("Facts about your family and home, with sources")
+    .about("Facts about your family and home")
     .size(SIZE.0, SIZE.1)
     .tabbed()
     .things(|key, _| Some(thing_at(Here::from_key(key)?, "Wiki".into())))
