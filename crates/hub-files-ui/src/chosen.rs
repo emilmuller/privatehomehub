@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, ops::Deref};
 
+use futures::{StreamExt, stream};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, Role, Window, div, px, white};
 use hub_client::{Error, Session};
@@ -86,16 +87,38 @@ impl Chosen {
     }
 }
 
-/// Does something with every one. If it does not work for some, it is still done for the others.
+/// Does something with every one, a few at a time. If it does not work for some, it is still done for the others. Says
+/// for which ones it worked.
+pub async fn each_of<F>(
+    session: Session,
+    ids: Vec<Uuid>,
+    call: impl Fn(Session, Uuid) -> F,
+) -> (Vec<Uuid>, Result<(), Error>)
+where
+    F: Future<Output = Result<(), Error>>,
+{
+    const AT_ONCE: usize = 6;
+    let calls = ids.into_iter().map(|id| {
+        let call = call(session.clone(), id);
+        async move { (id, call.await) }
+    });
+    let mut calls = stream::iter(calls).buffer_unordered(AT_ONCE);
+    let (mut done, mut all) = (Vec::new(), Ok(()));
+    while let Some((id, answer)) = calls.next().await {
+        match answer {
+            Ok(()) => done.push(id),
+            Err(error) => all = all.and(Err(error)),
+        }
+    }
+    (done, all)
+}
+
+/// The same, when it only matters whether it worked.
 pub async fn each<F>(session: Session, ids: Vec<Uuid>, call: impl Fn(Session, Uuid) -> F) -> Result<(), Error>
 where
     F: Future<Output = Result<(), Error>>,
 {
-    let mut all = Ok(());
-    for id in ids {
-        all = all.and(call(session.clone(), id).await);
-    }
-    all
+    each_of(session, ids, call).await.1
 }
 
 /// Rises from below while something is chosen, and says what can be done with it.

@@ -10,12 +10,12 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, MouseButton, Pixels, Point, Role,
-    SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px, relative, size,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, KeyDownEvent, MouseButton, Pixels, Point,
+    Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px, relative, size,
 };
 
 use crate::{
-    ActiveStyle, Icon, Platform, Sign, StyledText,
+    ActiveStyle, Icon, Platform, Reachable, Sign, StyledText,
     arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
@@ -326,6 +326,7 @@ impl RenderOnce for Toolbar {
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
+                .reachable(cx)
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                 .on_click(move |event, window, cx| on_click(event, window, cx))
                 .children(sign)
@@ -386,8 +387,14 @@ impl RenderOnce for Toolbar {
     }
 }
 
-/// Makes a row of a list into one that leads somewhere. Where somebody is looks the same in every list.
+/// Makes a row of a list into one that leads somewhere, such as to another page. Where somebody is looks the same in every
+/// list. In one where people select something, [`ListKeys::row`](crate::ListKeys::row) does this instead.
 pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
+    marked(row, is_here, cx).reachable(cx).on_key_down(up_and_down)
+}
+
+/// How a row looks where somebody is, and everywhere else.
+pub(crate) fn marked(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let side = relative(0.27);
@@ -396,6 +403,19 @@ pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
         true => this.bg(c.subtle_pressed).child(mark()),
         false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
     })
+}
+
+/// Goes from one row of a list to the next with the arrow keys, when every row is [`Reachable`].
+pub fn up_and_down(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.modifiers.modified() {
+        return;
+    }
+    match event.keystroke.key.as_str() {
+        "up" => window.focus_prev(cx),
+        "down" => window.focus_next(cx),
+        _ => return,
+    }
+    cx.stop_propagation();
 }
 
 /// A place to go in the list beside a page. `count` says how much is there.
@@ -421,12 +441,23 @@ pub fn side_item_with(
     is_here: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    to_go_to(item(id, front, name, count, is_here, cx).role(Role::Tab), is_here, cx)
+}
+
+/// What is in such a row.
+pub(crate) fn item(
+    id: impl Into<ElementId>,
+    front: impl IntoElement,
+    name: impl Into<SharedString>,
+    count: Option<SharedString>,
+    is_here: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let name = name.into();
     div()
         .id(id)
-        .role(Role::Tab)
         .aria_label(name.clone())
         .aria_selected(is_here)
         .relative()
@@ -441,7 +472,6 @@ pub fn side_item_with(
             true => this.font_weight(FontWeight::MEDIUM),
             false => this.text_color(c.text_secondary),
         })
-        .map(|this| to_go_to(this, is_here, cx))
         .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))

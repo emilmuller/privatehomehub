@@ -8,8 +8,8 @@ use hub_client::{
     protocol::homes::{HomeState, Homes, OtherHome},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Sky, StyledText, Tone, Toolbar, home_place, menu, paper,
-    row, screen, smooth,
+    ActiveStyle, Button, Card, Icon, Notice, Painting, Picked, Scrolls, Sky, StyledText, Tone, Toolbar, home_place,
+    menu, paper, row, screen, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -368,7 +368,7 @@ impl Render for HomesPage {
             }
         };
         let id = SharedString::from(showing.map_or_else(|| "homes".to_owned(), |home| format!("home-{home}")));
-        let content = div().id(id).size_full().overflow_y_scroll().px(px(28.)).pt(px(20.)).pb(px(36.)).child(content);
+        let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(20.)).pb(px(36.)).child(content);
         screen(toolbar.inner(), content, cx)
     }
 }

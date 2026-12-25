@@ -9,8 +9,8 @@ use hub_client::protocol::{
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, high, list_folds, open_menu,
-    pt, region, side, side_item, side_title, side_width,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, high, list_folds,
+    open_menu, pt, region, side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
@@ -95,7 +95,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .id("calendar-side")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .px(px(PADDING))
                 .pt(px(2.))
                 .pb(px(12.))

@@ -4,13 +4,13 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, Role,
-    SharedString, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, EventEmitter, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString,
+    Subscription, Task, Window, div, px,
 };
 use hub_app::{Hit, HomeLocation, words};
 use hub_client::messenger::{Address, Message, Position, Sharing};
 use hub_map_ui::{Looks, Marker, Pieces, SURE, Spot, Wish};
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, StyledText, high, smooth, to_go_to};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, ListKeys, StyledText, high, smooth};
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
 
@@ -270,8 +270,6 @@ impl Sharers {
         let can_find = somebody.position.is_some();
         let row = div()
             .id(("somebody", id))
-            .role(Role::Button)
-            .aria_selected(is_here)
             .aria_label(format!("{name}. {words}"))
             .flex()
             .items_center()
@@ -305,9 +303,8 @@ impl Sharers {
                     )
                     .child(div().text_caption(&style).truncate().child(words)),
             )
-            .child(act)
-            .when(is_here, |this| this.child(self.keys.mark()));
-        to_go_to(row, is_here, cx).into_any_element()
+            .child(act);
+        self.keys.row(row, is_here, cx).into_any_element()
     }
 }
 

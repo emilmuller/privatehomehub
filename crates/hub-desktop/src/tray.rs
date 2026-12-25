@@ -43,14 +43,16 @@ mod windows {
     use tokio::sync::mpsc;
     use tray_icon::{
         MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-        menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+        menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, accelerator::Accelerator},
     };
 
-    use crate::{NAME, commands, desk, look, search};
+    use crate::{NAME, anywhere::Anywhere, commands, desk, look, quick_add, search};
 
     /// The icon goes away with this.
     struct Tray {
         icon: TrayIcon,
+        /// The line of the menu that says which keys do the same.
+        quick_add: MenuItem,
         /// How many new things it speaks of.
         new: usize,
     }
@@ -59,6 +61,7 @@ mod windows {
 
     enum Asked {
         Open,
+        QuickAdd,
         Search,
         Settings,
         Quit,
@@ -66,8 +69,10 @@ mod windows {
 
     pub fn show(cx: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
+        let quick = item("quick-add", "Quick add");
         let menu = Menu::with_items(&[
             &item("open", "Open"),
+            &quick,
             &item("search", "Search"),
             &item("settings", "Settings"),
             &PredefinedMenuItem::separator(),
@@ -80,7 +85,9 @@ mod windows {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
-        cx.set_global(Tray { icon, new: 0 });
+        cx.set_global(Tray { icon, quick_add: quick, new: 0 });
+        cx.observe_global::<Anywhere>(say_keys).detach();
+        say_keys(cx);
         when_badges(say_what_is_new, cx);
         say_what_is_new(cx);
 
@@ -98,6 +105,7 @@ mod windows {
         }));
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             let _ = say.send(match event.id.as_ref() {
+                "quick-add" => Asked::QuickAdd,
                 "search" => Asked::Search,
                 "settings" => Asked::Settings,
                 "quit" => Asked::Quit,
@@ -107,6 +115,7 @@ mod windows {
         cx.spawn(async move |cx| {
             while let Some(asked) = said.recv().await {
                 cx.update(|cx| match asked {
+                    Asked::QuickAdd => quick_add::open(cx),
                     Asked::Search => search::open(cx),
                     Asked::Settings if Account::is_in(cx) => desk::open_settings(None, cx),
                     Asked::Open | Asked::Settings => desk::show_home(cx),
@@ -141,6 +150,15 @@ mod windows {
         })
         .detach();
         Ok(())
+    }
+
+    /// Shows in the menu which keys open quick add from everywhere.
+    fn say_keys(cx: &mut App) {
+        let anywhere = cx.global::<Anywhere>();
+        let keys = anywhere.works().then(|| Accelerator::new(anywhere.keys.mods, anywhere.keys.key));
+        if let Err(error) = cx.global::<Tray>().quick_add.set_accelerator(keys) {
+            tracing::warn!(%error, "the menu by the clock cannot say the shortcut");
+        }
     }
 
     /// A dot, for when no window is open that says it, and how much there is for whoever points at it.

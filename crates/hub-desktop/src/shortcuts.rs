@@ -3,7 +3,7 @@
 use gpui_kit::{App, Window};
 use hub_ui::{Shortcuts, show_shortcuts};
 
-use crate::{desk, dock::pinned, sections::creates};
+use crate::{anywhere, desk, dock::pinned, sections::creates};
 
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut left = Vec::new();
@@ -27,13 +27,16 @@ pub fn show(window: &mut Window, cx: &mut App) {
     if hub_ui::CAN_STAY_ON_TOP {
         windows.push(line("Always on top", "Ctrl+Shift+P"));
     }
-    let general = vec![
+    let mut general = vec![
         line("Search or ask anything", "Ctrl+K"),
         line("Undo", "Ctrl+Z"),
         line("Settings", "Ctrl+,"),
         line("Keyboard shortcuts", "Ctrl+/"),
         line("Reopen closed tab", "Ctrl+Shift+T"),
     ];
+    if let Some(keys) = anywhere::name_now(cx) {
+        general.insert(1, ("Quick add, from any program".into(), keys));
+    }
     let right =
         vec![Shortcuts { name: "Tabs and windows", lines: windows }, Shortcuts { name: "General", lines: general }];
     show_shortcuts(left, right, window, cx);

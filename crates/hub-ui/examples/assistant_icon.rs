@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Window, div, px};
-use hub_ui::{ActiveStyle, AssistantIcon, StyledText, progress_ring};
+use hub_ui::{ActiveStyle, AssistantIcon, Scrolls, StyledText, progress_ring};
 
 struct Page {
     drawn: usize,
@@ -54,7 +54,7 @@ impl Render for Page {
                     .child(row("Changing", self.is_working))
                     .child(progress_ring("ring", px(32.), cx)),
             )
-            .child(div().id("list").w(px(180.)).h_full().overflow_y_scroll().children(list))
+            .child(div().id("list").w(px(180.)).h_full().scrolls().children(list))
     }
 }
 

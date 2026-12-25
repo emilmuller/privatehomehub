@@ -6,9 +6,17 @@ use std::{
 
 use gpui_kit::component::input::{Escape, MoveDown};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, FocusHandle, KeyDownEvent, Pixels, ScrollHandle, SharedString, Window, canvas, point, px};
+use gpui_kit::{
+    App, Div, ElementId, FocusHandle, KeyDownEvent, Pixels, Role, ScrollHandle, SharedString, Stateful, Window, canvas,
+    point, px,
+};
 
-use crate::in_view::way_to;
+use crate::{
+    ActiveStyle, Icon,
+    frame::{item, marked},
+    in_view::way_to,
+    wide,
+};
 
 /// What somebody wants from a list with the keyboard. Rows are counted from 0. A page leaves out what it has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +67,7 @@ const PAUSE: Duration = Duration::from_millis(900);
 /// while. Which row is selected is for the page to know, and [`to_go_to`](crate::to_go_to) marks it.
 ///
 /// Put [`Self::around`] around the page or only the list, [`Self::field`] around a field that searches it, and
-/// [`Self::mark`] in the selected row, so that it is always in view.
+/// [`Self::row`] or [`Self::item`] make the rows. The whole list is one stop for the Tab key.
 ///
 /// A right click is not a selection: its menu is about the row under the pointer, and what is beside the list stays.
 #[derive(Clone)]
@@ -76,7 +84,7 @@ pub struct ListKeys {
 impl ListKeys {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true).tab_index(0),
             scroll: ScrollHandle::new(),
             is_new: Rc::default(),
             height: Rc::new(Cell::new(px(30.))),
@@ -166,8 +174,29 @@ impl ListKeys {
             })
     }
 
-    /// Goes into the selected row, which has to be `relative`.
-    pub fn mark(&self) -> impl IntoElement + use<> {
+    /// Makes this one of the rows. The selected one looks like where somebody is in every other list.
+    pub fn row(&self, row: Stateful<Div>, is_selected: bool, cx: &App) -> Stateful<Div> {
+        let row = marked(row, is_selected, cx).role(Role::ListItem).aria_selected(is_selected);
+        if is_selected { row.child(self.mark()) } else { row }
+    }
+
+    /// The same as a [`side_item`](crate::side_item) for something that can be selected.
+    pub fn item(
+        &self,
+        id: impl Into<ElementId>,
+        icon: Icon,
+        name: impl Into<SharedString>,
+        is_selected: bool,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let c = &cx.style().colors;
+        let color = if is_selected { c.accent_text } else { c.text_secondary };
+        let icon = icon.size(wide(16.)).flex_none().text_color(color);
+        self.row(item(id, icon, name, None, is_selected, cx), is_selected, cx)
+    }
+
+    /// Keeps the selected row in view.
+    fn mark(&self) -> impl IntoElement + use<> {
         let (is_new, scroll, height) = (self.is_new.clone(), self.scroll.clone(), self.height.clone());
         canvas(
             move |bounds, window, _| {

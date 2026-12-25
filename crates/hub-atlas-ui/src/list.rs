@@ -2,12 +2,12 @@
 //! stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Role, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Window, div, px};
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Choice, Edge, Field, Icon, Notice, Rows, Side, StyledText, Tone, progress_ring, region, side,
-    side_heading, side_item, side_title, switch, to_go_to,
+    ActiveStyle, Choice, Edge, Field, Icon, Notice, Rows, Scrolls, Side, StyledText, Tone, progress_ring, region, side,
+    side_heading, side_title, switch,
 };
 
 use crate::{
@@ -39,7 +39,7 @@ impl MapPage {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .track_scroll(self.keys.scroll())
                 .gap(px(10.))
                 .px(AROUND)
@@ -84,9 +84,7 @@ impl MapPage {
             let (row, is_here) = (Row::Found(number), self.row == Some(Row::Found(number)));
             let line = div()
                 .id(("found", number))
-                .role(Role::Button)
                 .aria_label(format!("{}. {note}", place.name))
-                .aria_selected(is_here)
                 .flex()
                 .items_center()
                 .gap(px(11.))
@@ -94,7 +92,6 @@ impl MapPage {
                 .py(px(7.))
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
                 .on_mouse_down(MouseButton::Right, self.asks(row, cx))
-                .when(is_here, |this| this.child(self.keys.mark()))
                 .child(badge(looks(place, cx), 30.))
                 .child(
                     div()
@@ -108,7 +105,7 @@ impl MapPage {
                 .children(
                     away.map(|away| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(away)),
                 );
-            to_go_to(line, is_here, cx)
+            self.keys.row(line, is_here, cx)
         };
         let lines: Vec<_> = found.iter().enumerate().map(line).collect();
         div().flex().flex_col().gap(px(1.)).children(lines).into_any_element()
@@ -126,10 +123,10 @@ impl MapPage {
             let (row, is_here) = (Row::Saved(saved.id), self.row == Some(Row::Saved(saved.id)));
             let is_mine = saved.audience == Audience::Private;
             let icon = if is_mine { Icon::Lock } else { Icon::Named("bookmark") };
-            side_item(("saved", number), icon, saved.place.name.clone(), None, is_here, cx)
+            self.keys
+                .item(("saved", number), icon, saved.place.name.clone(), is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
                 .on_mouse_down(MouseButton::Right, self.asks(row, cx))
-                .when(is_here, |this| this.child(self.keys.mark()))
         });
         let items: Vec<_> = items.collect();
         let settings = self.settings;

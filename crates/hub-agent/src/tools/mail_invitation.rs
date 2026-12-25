@@ -62,15 +62,23 @@ pub(super) fn show(one: &Invitation) -> String {
             None => "waits for an answer, which answer_invitation gives".to_owned(),
             Some(answer) => format!("the person said {}", answer.name().to_lowercase()),
         },
-        InvitationState::Offers if one.event.is_some() => "it is in their calendar, and nobody asks for an answer".into(),
-        InvitationState::Offers => "nobody asks for an answer. answer_invitation with yes adds it to their calendar".into(),
+        InvitationState::Offers if one.event.is_some() => {
+            "it is in their calendar, and nobody asks for an answer".into()
+        }
+        InvitationState::Offers => {
+            "nobody asks for an answer. answer_invitation with yes adds it to their calendar".into()
+        }
         InvitationState::Cancelled => "it was cancelled".into(),
         InvitationState::Outdated => "a later mail says something else about it".into(),
         InvitationState::Over => "it is over".into(),
     };
     let mut lines = vec![
         format!("Event: “{}”, {state}", first_words(&one.details.title, 200)),
-        format!("When: {}{}", told(&one.when), one.was.iter().map(|was| format!(", moved from {}", told(was))).collect::<String>()),
+        format!(
+            "When: {}{}",
+            told(&one.when),
+            one.was.iter().map(|was| format!(", moved from {}", told(was))).collect::<String>()
+        ),
     ];
     lines.extend(one.repeats.iter().map(|repeats| format!("Repeats: {repeats}")));
     if !one.details.location.trim().is_empty() {

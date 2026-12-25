@@ -370,3 +370,27 @@ async fn what_somebody_changed_stays_as_it_is() {
     assert!(format!("{:?}", look(&emil, id).await.parts).contains("ours"));
     drop(hub);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_deleted_can_be_put_back() {
+    let hub = TestHub::start().await;
+    let (emil, _) = family(&hub).await;
+    let screen = to_do(&emil).await.id;
+    let today = ZonedDateTime::now().date();
+    let nothing = Map::new();
+    let made = act(&emil, screen, &nothing, "create", json!({ "name": "House", "kind": "tasks" })).await;
+    act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": "Water the plants" })).await;
+    let before = act(&emil, screen, &made.state, "add", json!({ "list": made.state["list"], "name": "Bins" })).await;
+    let bins = items(&before).into_iter().find(|item| item.title == "Bins").unwrap();
+    let weekly = json!({ "id": with(bins.check.as_ref())["id"], "name": "Bins", "due": today, "every": "7 days" });
+    let before = act(&emil, screen, &made.state, "change", weekly).await;
+
+    let bins = items(&before).into_iter().find(|item| item.title == "Bins").unwrap();
+    let delete = &bins.buttons[0];
+    let gone = act(&emil, screen, &made.state, "remove", with(Some(&delete.press))).await;
+    assert_eq!(gone.say.as_deref(), Some("“Bins” deleted"));
+    assert_eq!(titles(&gone), ["Water the plants"]);
+
+    let back = act(&emil, screen, &made.state, "restore", with(delete.undo.as_ref())).await;
+    assert_eq!(back.parts, before.parts, "it is where it was, with its day and how often it repeats");
+}

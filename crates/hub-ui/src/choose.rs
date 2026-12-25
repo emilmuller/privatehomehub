@@ -5,9 +5,9 @@ use std::{
 };
 
 use crate::{
-    ActiveStyle, Avatar, Button, Icon, Style, StyledText,
+    ActiveStyle, Avatar, Button, Icon, Scrolls, Style, StyledText,
     focus::KeyboardFocus,
-    motion::{GLIDE, Opens, blend},
+    motion::{GLIDE, Leaving, Opens, blend},
     on_photo::off_photo,
     region,
     style::wide,
@@ -289,15 +289,8 @@ impl RenderOnce for Menu {
                 }
                 let place = Place::By { target: *spot.read(cx), anchor, wide };
                 let at = by_key.then(|| selected.unwrap_or(0));
-                let menu = OpenMenu {
-                    place,
-                    options: options.clone(),
-                    on_pick: on_pick.clone(),
-                    at,
-                    selected,
-                    from: Some(from),
-                };
-                put_up(menu, window, cx);
+                let menu = OpenMenu::new(place, options.clone(), on_pick.clone());
+                put_up(OpenMenu { at, selected, from: Some(from), ..menu }, window, cx);
             })
         };
         let by_key = open.clone();
@@ -330,7 +323,7 @@ pub fn menu_at(
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
-    list_at(&Place::At(place), options, None, None, on_pick, on_close, cx)
+    list_at(&Place::At(place), options, (None, None), Stage::Open(0), on_pick, on_close, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -347,11 +340,19 @@ enum Place {
 /// Longer lists scroll.
 const LONGEST: Pixels = px(420.);
 
+#[derive(Clone, Copy)]
+enum Stage {
+    /// It counts the menus of the window, so that each one comes out of what opened it, also right after another one.
+    Open(usize),
+    /// So much of it is left.
+    Leaving(f32),
+}
+
 fn list_at(
     place: &Place,
     options: &[Picked],
-    at: Option<usize>,
-    selected: Option<usize>,
+    (at, selected): (Option<usize>, Option<usize>),
+    stage: Stage,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
@@ -387,23 +388,24 @@ fn list_at(
         _ => px(210.),
     };
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
-    let list = floats(cx)
-        .id("menu-at")
-        .role(Role::Menu)
-        .occlude()
-        .child(
-            div()
-                .id("options")
-                .flex()
-                .flex_col()
-                .min_w(width)
-                .max_h(LONGEST)
-                .overflow_y_scroll()
-                .p(px(5.))
-                .children(rows.collect::<Vec<_>>()),
-        )
-        .on_mouse_down_out(move |_, window, cx| on_close(window, cx))
-        .opens(up);
+    let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
+    let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).child(
+        div()
+            .id("options")
+            .flex()
+            .flex_col()
+            .min_w(width)
+            .max_h(LONGEST)
+            .scrolls()
+            .p(px(5.))
+            .children(rows.collect::<Vec<_>>()),
+    );
+    let list = match stage {
+        Stage::Open(_) => {
+            list.occlude().on_mouse_down_out(move |_, window, cx| on_close(window, cx)).opens(up).into_any_element()
+        }
+        Stage::Leaving(left) => list.opacity(left).into_any_element(),
+    };
     let at = match *place {
         Place::At(place) => anchored().position(place),
         Place::By { target, anchor, .. } => {
@@ -433,13 +435,33 @@ struct OpenMenu {
     selected: Option<usize>,
     /// The [`Menu`] that opened it.
     from: Option<EntityId>,
+    turn: usize,
+}
+
+impl OpenMenu {
+    fn new(place: Place, options: Vec<Picked>, on_pick: OnPick) -> Self {
+        Self { place, options, on_pick, at: None, selected: None, from: None, turn: 0 }
+    }
 }
 
 #[derive(Default)]
 struct OpenMenus {
     open: HashMap<WindowId, OpenMenu>,
+    /// The last one of a window, on its way out.
+    leaving: HashMap<WindowId, (OpenMenu, Leaving)>,
     /// Which one a click elsewhere closed last.
     closed: Option<(EntityId, Instant)>,
+    turns: usize,
+}
+
+impl OpenMenus {
+    /// Closes the menu of a window, and hands out what it does when something is picked.
+    fn close(&mut self, id: WindowId) -> Option<OnPick> {
+        let menu = self.open.remove(&id)?;
+        let on_pick = menu.on_pick.clone();
+        self.leaving.insert(id, (menu, Leaving::now()));
+        Some(on_pick)
+    }
 }
 
 impl Global for OpenMenus {}
@@ -452,8 +474,7 @@ pub fn open_menu(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let place = Place::At(place);
-    put_up(OpenMenu { place, options, on_pick: Rc::new(on_pick), at: None, selected: None, from: None }, window, cx);
+    put_up(OpenMenu::new(Place::At(place), options, Rc::new(on_pick)), window, cx);
 }
 
 /// For rows and cards. What a click with the right button offers is the same as under the three dots, so both ask one
@@ -476,7 +497,12 @@ impl<E: InteractiveElement> RightClickMenu for E {}
 
 fn put_up(menu: OpenMenu, window: &mut Window, cx: &mut App) {
     if !menu.options.is_empty() {
-        cx.default_global::<OpenMenus>().open.insert(window.window_handle().window_id(), menu);
+        let id = window.window_handle().window_id();
+        let menus = cx.default_global::<OpenMenus>();
+        menus.turns += 1;
+        // The one before it leaves at the same time.
+        menus.close(id);
+        menus.open.insert(id, OpenMenu { turn: menus.turns, ..menu });
         window.refresh();
     }
 }
@@ -498,12 +524,12 @@ pub(crate) fn init(cx: &mut App) {
             "up" => go(at.map_or(count - 1, |at| (at + count - 1) % count), cx),
             "home" => go(0, cx),
             "end" => go(count - 1, cx),
-            "escape" => drop(cx.global_mut::<OpenMenus>().open.remove(&id)),
+            "escape" => drop(cx.global_mut::<OpenMenus>().close(id)),
             "enter" | "space" => {
                 if let Some(at) = at
-                    && let Some(menu) = cx.global_mut::<OpenMenus>().open.remove(&id)
+                    && let Some(on_pick) = cx.global_mut::<OpenMenus>().close(id)
                 {
-                    (menu.on_pick)(at, window, cx);
+                    on_pick(at, window, cx);
                 }
             }
             // Shift alone, for example, does nothing yet.
@@ -521,18 +547,25 @@ pub(crate) fn is_menu_open(window: &Window, cx: &App) -> bool {
 }
 
 /// The menu that is open in this window. Every window of the app has this on top.
-pub fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
+pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
     let id = window.window_handle().window_id();
-    let open = cx.try_global::<OpenMenus>()?.open.get(&id)?;
-    let (on_pick, from) = (open.on_pick.clone(), open.from);
-    let close = move |window: &mut Window, cx: &mut App| {
-        let menus = cx.default_global::<OpenMenus>();
-        menus.open.remove(&id);
-        menus.closed = from.map(|from| (from, Instant::now()));
-        window.refresh();
-    };
-    let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
-    Some(list_at(&open.place, &open.options, open.at, open.selected, pick, close, cx))
+    let Some(menus) = cx.try_global::<OpenMenus>() else { return Vec::new() };
+    let leaving = menus.leaving.get(&id).and_then(|(menu, leaving)| {
+        let stage = Stage::Leaving(leaving.left(window, cx)?);
+        Some(list_at(&menu.place, &menu.options, (menu.at, menu.selected), stage, |_, _, _| {}, |_, _| {}, cx))
+    });
+    let open = menus.open.get(&id).map(|menu| {
+        let (on_pick, from) = (menu.on_pick.clone(), menu.from);
+        let close = move |window: &mut Window, cx: &mut App| {
+            let menus = cx.default_global::<OpenMenus>();
+            menus.close(id);
+            menus.closed = from.map(|from| (from, Instant::now()));
+            window.refresh();
+        };
+        let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
+        list_at(&menu.place, &menu.options, (menu.at, menu.selected), Stage::Open(menu.turn), pick, close, cx)
+    });
+    leaving.into_iter().chain(open).collect()
 }
 
 /// The line above what is parted from the rest.
