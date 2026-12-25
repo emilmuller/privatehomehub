@@ -8,6 +8,7 @@ mod config;
 mod control;
 mod databases;
 mod diary;
+mod for_home;
 mod hands;
 mod install;
 mod live;
@@ -40,7 +41,8 @@ use hub_backup::Backups;
 use hub_calendar::{Calendars, Viewer};
 use hub_chat_ai::ChatAi;
 use hub_day::Days;
-use hub_files::Files;
+use hub_files::{Files, SharedAlbums, SharedFiles};
+use hub_front::Fronts;
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
@@ -106,6 +108,7 @@ pub struct Hub {
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
     outside_calendar_work: JoinHandle<()>,
+    shared_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
     rule_work: JoinHandle<()>,
@@ -120,6 +123,7 @@ pub struct Hub {
     mail_work: JoinHandle<()>,
     post_work: JoinHandle<()>,
     day_work: JoinHandle<()>,
+    front_work: JoinHandle<()>,
     source_work: JoinHandle<()>,
     updates: Updates,
     update_work: JoinHandle<()>,
@@ -312,6 +316,9 @@ impl Hub {
         )
         .await?;
         let accounts = databases.vault.owners().await?;
+        // Before anybody begins to work for them.
+        let resting = databases.vault.owners_of_removed().await?;
+        resting.iter().for_each(|(user, _)| outside_accounts.set_resting(*user, true));
         let backups = Backups::open(
             data.clone(),
             files.clone(),
@@ -325,6 +332,7 @@ impl Hub {
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),
+            homes.clone(),
             internet.clone(),
             calendar_providers,
             outside_accounts.clone(),
@@ -350,6 +358,7 @@ impl Hub {
             live: live.clone(),
             sorter: mail_reader(agents.clone(), databases.vault.clone(), true),
             writer: mail_reader(agents.clone(), databases.vault.clone(), false),
+            tasks: tasks(agents.clone(), databases.vault.clone()),
             pretend: config.mail_service.clone(),
         })?;
         let posts = Posts::open(
@@ -403,7 +412,39 @@ impl Hub {
         notices.add(plugins.clone());
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
+        let looks = Looks::new(databases.private_homes.clone());
+        let fronts = Fronts::new(hub_front::Setup {
+            vault: databases.vault.clone(),
+            private_homes: databases.private_homes.clone(),
+            has_ai: Box::new({
+                let agents = agents.clone();
+                move || agents.is_ready()
+            }),
+            ask: Box::new({
+                let agents = agents.clone();
+                move |user, person, system, facts| {
+                    let agents = agents.clone();
+                    Box::pin(async move { agents.ask_briefly_for(user, person, system, facts).await })
+                }
+            }),
+            left_out: Box::new({
+                let screens = screens.clone();
+                move |user, person| {
+                    let screens = screens.clone();
+                    Box::pin(async move { screens.left_out(user, person).await.map_err(|error| error.to_string()) })
+                }
+            }),
+        });
+        fronts.add(days.clone());
+        fronts.add(notices.clone());
+        fronts.add(weather.clone());
+        fronts.add(plugins.clone());
+        fronts.add(screens.clone());
+        fronts.add(files.clone());
+        fronts.add(for_home::Scenes { home: databases.home.clone(), looks: looks.clone() });
+        fronts.add(for_home::SetUp { home: databases.home.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
+        resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(mail.clone()));
         index.add_homes(databases.home.clone(), databases.private_homes.clone());
@@ -440,7 +481,8 @@ impl Hub {
             mail: mail.clone(),
             posts: posts.clone(),
             notices,
-            looks: Looks::new(databases.private_homes.clone()),
+            looks,
+            fronts: fronts.clone(),
             days: days.clone(),
             sources: sources.clone(),
             plugins: plugins.clone(),
@@ -478,6 +520,11 @@ impl Hub {
         }
         restore::is_proven(&data)?;
         homes.opens(between_homes);
+        homes.offers(vec![
+            Arc::new(calendars.clone()),
+            Arc::new(SharedAlbums(files.clone())),
+            Arc::new(SharedFiles(files.clone())),
+        ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -513,6 +560,7 @@ impl Hub {
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
             outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
+            shared_calendar_work: tokio::spawn(calendars.clone().keep_in_touch()),
             meeting_work: tokio::spawn(meetings::follow(
                 calendars.clone(),
                 messages.clone(),
@@ -529,7 +577,8 @@ impl Hub {
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
-            day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
+            day_work: tokio::spawn(days.work()),
+            front_work: tokio::spawn(fronts.work()),
             paper_work: tokio::spawn(papers.work(readers)),
             mail_work: tokio::spawn(mail.work()),
             post_work: tokio::spawn(posts.work()),
@@ -589,6 +638,7 @@ impl Hub {
         self.schedule.abort();
         self.calendar_work.abort();
         self.outside_calendar_work.abort();
+        self.shared_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
         self.rule_work.abort();
@@ -610,6 +660,7 @@ impl Hub {
         self.mail_work.abort();
         self.post_work.abort();
         self.day_work.abort();
+        self.front_work.abort();
         self.source_work.abort();
         self.update_work.abort();
         self.index_work.abort();
@@ -650,6 +701,17 @@ fn mail_reader(agents: Agents, vault: Vault, is_small: bool) -> Box<hub_mail::As
                 Err(AskError::Ai(error)) => Err(error.into()),
                 other => Ok(other?),
             }
+        })
+    })
+}
+
+fn tasks(agents: Agents, vault: Vault) -> Box<hub_mail::AskTask> {
+    Box::new(move |user, task| {
+        let (agents, vault) = (agents.clone(), vault.clone());
+        Box::pin(async move {
+            let owner = vault.owners().await?.into_iter().find(|(known, _)| *known == user);
+            let (user, person) = owner.context("there is no such account")?;
+            agents.task(user, person, task).await
         })
     })
 }

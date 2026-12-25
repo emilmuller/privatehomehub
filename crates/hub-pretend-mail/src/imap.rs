@@ -287,6 +287,17 @@ impl Talk {
                 self.office.change(|post| post.add_folder(&self.me, &word(0), None));
                 done
             }
+            "RENAME" | "DELETE" => {
+                let is_done = self.office.change(|post| {
+                    let folders = &mut post.mailboxes.get_mut(&self.me)?.folders;
+                    let folder = folders.remove(&word(0))?;
+                    if command == "RENAME" {
+                        folders.insert(word(1), folder);
+                    }
+                    Some(())
+                });
+                if is_done.is_some() { done } else { "NO there is no such folder".into() }
+            }
             "APPEND" => {
                 let flags: Vec<String> = word(1)
                     .trim_matches(['(', ')'])

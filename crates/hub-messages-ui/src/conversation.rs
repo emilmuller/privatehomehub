@@ -22,7 +22,7 @@ use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
     days::between,
-    motion::{appear, smooth},
+    motion::{Held, appear, smooth},
     written::Writings,
 };
 use hub_client::{
@@ -65,6 +65,7 @@ pub struct Conversation {
     /// When rows appeared that were not there from the beginning.
     born: HashMap<Key, Instant>,
     scroller: Entity<MessageScrollerState>,
+    held: Held,
     /// What the AI said, or is saying.
     answers: HashMap<Uuid, (Entity<Transcript>, Subscription)>,
     /// What people wrote.
@@ -137,6 +138,7 @@ impl Conversation {
             rows: Vec::new(),
             born: HashMap::new(),
             scroller: cx.new(|cx| MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)),
+            held: Held::default(),
             answers: HashMap::new(),
             writings: Writings::default(),
             maps: HashMap::new(),
@@ -241,10 +243,7 @@ impl Conversation {
         let transcript = cx.new(|cx| Transcript::of_answer(within, &answer, message.at, message.number.is_none(), cx));
         let changes = cx.subscribe(&transcript, move |this, _, moved, cx| {
             match moved {
-                // What was clicked stays where it is.
-                Moved::Hold => this.scroller.update(cx, |scroller, cx| {
-                    scroller.scroll_to_offset(scroller.logical_scroll_top(), cx);
-                }),
+                Moved::Hold => this.held.begin(&this.scroller, cx),
                 _ => this.measure(id, cx),
             }
             cx.notify();
@@ -1112,6 +1111,7 @@ impl Render for Conversation {
             self.measure(message, cx);
             window.request_animation_frame();
         }
+        self.held.keep(&self.scroller, cx);
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
         let ended = match self.chat.as_deref() {

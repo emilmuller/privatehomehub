@@ -17,6 +17,7 @@ mod keeper;
 mod library;
 mod opinion;
 mod papers;
+mod standing;
 mod world;
 
 use std::{
@@ -110,7 +111,9 @@ async fn start() -> anyhow::Result<()> {
     let models = Arc::new(args.model.read(args.out.join("models"))?);
     // All hubs use the same ones, so they have to be there before they start.
     hub_vision::Words::open(&models.at_home).await?;
-    hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
+    if !models.no_search_model {
+        hub_meaning::Local::open(&hub_meaning::SMALL, &models.at_home).await?;
+    }
     let everyday = tasks::ALL.iter().map(|task| (Place::Assistant, task));
     let chosen: Vec<_> = everyday
         .chain(chats::ALL.iter().map(|task| (Place::Chat, task)))
@@ -119,6 +122,7 @@ async fn start() -> anyhow::Result<()> {
         .chain(library::ALL.iter().map(|task| (Place::Library, task)))
         .chain(coding::ALL.iter().map(|task| (Place::Folder, task)))
         .chain(alone::ALL.iter().map(|task| (Place::Alone, task)))
+        .chain(standing::ALL.iter().map(|task| (Place::Alone, task)))
         .chain(opinion::ALL.iter().map(|task| (Place::Opinion, task)))
         .chain(judgment::ALL.iter().map(|task| (Place::Judgment, task)))
         .chain(builds::ALL.iter().map(|task| (Place::Builds, task)))

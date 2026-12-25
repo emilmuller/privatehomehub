@@ -6,6 +6,7 @@ use rubato::{Fft, FixedSync, Resampler, audioadapter_buffers::direct::Sequential
 use crate::{AudioError, Result};
 
 pub struct Pieces {
+    rate: usize,
     channels: usize,
     /// None if the device has the right speed already.
     resampler: Option<Fft<f32>>,
@@ -18,7 +19,13 @@ impl Pieces {
         let rate = rate as usize;
         let make = || Fft::new(rate, RATE, rate / 100, 1, FixedSync::Input);
         let resampler = (rate != RATE).then(make).transpose().map_err(|error| AudioError::Device(error.to_string()))?;
-        Ok(Self { channels: usize::from(channels).max(1), resampler, raw: Vec::new(), ready: Vec::new() })
+        Ok(Self { rate, channels: usize::from(channels).max(1), resampler, raw: Vec::new(), ready: Vec::new() })
+    }
+
+    /// How many seconds before the sound that comes next the next piece begins.
+    pub fn waiting(&self) -> f64 {
+        let ready = self.ready.len() + self.resampler.as_ref().map_or(0, Resampler::output_delay);
+        self.raw.len() as f64 / self.rate as f64 + ready as f64 / RATE as f64
     }
 
     /// Takes sound as it comes from the device, one sample of every channel after the other.
@@ -64,7 +71,10 @@ mod tests {
             let sample = |n: u32| (n as f32 / rate as f32 * 440. * std::f32::consts::TAU).sin() * 0.5;
             let sound: Vec<f32> = (0..rate).flat_map(|n| (0..channels).map(move |_| sample(n))).collect();
             let mut made = Vec::new();
-            for part in sound.chunks(usize::from(channels) * 333) {
+            for (n, part) in sound.chunks(usize::from(channels) * 333).enumerate() {
+                let begins = n as f64 * 333. / f64::from(rate) - pieces.waiting();
+                // One sample is 0.02 ms.
+                assert!((begins - made.len() as f64 / 48_000.).abs() < 0.000_03 || rate != 48_000, "{rate}: {begins}");
                 pieces.push(part, |piece| made.extend(piece));
             }
             assert!(made.len() > 45_000 && made.len() <= 48_000, "{rate}: {}", made.len());

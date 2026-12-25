@@ -25,7 +25,7 @@ use hub_client::{
 };
 use serde_json::{Value, json};
 
-use crate::{coding, day, ideas, letters, mail, projects, wiki};
+use crate::{coding, day, ideas, letters, mail, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -138,6 +138,7 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
         ask(owner, question).await?;
     }
     projects::fill(owner).await?;
+    tasks::fill(owner).await?;
     change_the_app(owner).await
 }
 
@@ -314,11 +315,26 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("They want it. You can do everything") {
         return ideas::wanted(turn);
     }
+    if is_told("Here you set up a task") {
+        return tasks::set_up(&question, turn);
+    }
+    if is_told("tasks here. Each time is a conversation of its own")
+        && let Some(say) = tasks::work(&question, turn)
+    {
+        return say;
+    }
     if about("nobody is waiting for you now") {
         return Say { text: "There is nothing to change.", ..Say::default() };
     }
     if about("call sort_letter now") {
         return Say { calls: vec![("sort_letter", letters::sorted(&question))], ..Say::default() };
+    }
+    let given = messages.iter().rfind(is_person).and_then(letters::given);
+    if let Some(input) = given {
+        return match turn {
+            0 => Say { calls: vec![("read_letter", input)], ..Say::default() },
+            _ => Say { text: letters::about(&messages.last().map(text).unwrap_or_default()), ..Say::default() },
+        };
     }
     if is_told("You sort the new mail of one person") {
         return Say { calls: vec![("sort_mail", mail::sorted(&question))], ..Say::default() };
@@ -328,6 +344,9 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
+            () if about("engineer-visit") => "Engineer visit from FibreNet",
+            () if about("football-season") => "Football in spring",
+            () if about("oliver") => "Oliver's birthday party",
             () if about("can you do") => "What the assistant can do",
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => coding::title(&question),

@@ -101,6 +101,7 @@ impl From<CalendarError> for ApiError {
             }
             CalendarError::Account(error) => Self::internal(error),
             CalendarError::Home(error) => error.into(),
+            CalendarError::Homes(error) => error.into(),
             CalendarError::Database(error) => error.into(),
         }
     }

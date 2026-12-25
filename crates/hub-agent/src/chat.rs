@@ -535,10 +535,9 @@ pub(crate) async fn ask(
         tools: &[],
         messages: &messages,
         job,
-        conversation: None,
-        titles: false,
         // Some models think before they say that one word.
         max_output: Some(2000),
+        ..Request::default()
     };
     let (_, reply) = account.hub.reply_in_turn(line, &request).await?;
     Ok(reply.text().trim().to_owned())

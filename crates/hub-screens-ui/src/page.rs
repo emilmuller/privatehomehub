@@ -117,14 +117,16 @@ impl ScreenPage {
         let sign = icon(&self.screen.icon).size(px(16.)).text_color(style.colors.accent_text);
         let mut toolbar = Toolbar::new(self.screen.name.clone()).sign(div().pr(px(3.)).child(sign));
         if self.screen.private {
-            toolbar = toolbar.detail("Only me");
+            toolbar = toolbar.detail("Private");
         }
         if self.screen.mine.is_some() {
             let look = cx.listener(|this, mine: &bool, _, cx| this.look_at(*mine, cx));
-            let whose =
-                Segmented::new("whose", &["Everyone", "Only me"], self.is_mine.into(), move |index, window, cx| {
-                    look(&(index == 1), window, cx)
-                });
+            let whose = Segmented::new(
+                "whose",
+                &["Everyone at home", "Private"],
+                self.is_mine.into(),
+                move |index, window, cx| look(&(index == 1), window, cx),
+            );
             toolbar = toolbar.right(div().pr(px(4.)).child(whose));
         }
         toolbar.right(menu("screen-menu", more, Anchor::TopRight, options, pick))

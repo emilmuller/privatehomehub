@@ -1,7 +1,7 @@
 use bytes::Bytes;
-use futures::{Stream, TryStreamExt};
+use futures::{Stream, TryStreamExt, stream};
 use hub_blobs::BlobId;
-use hub_protocol::{File, FileKind, NewUpload, Replaces, UploadState};
+use hub_protocol::{Destination, File, FileKind, NewUpload, Replaces, UploadState};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -31,6 +31,10 @@ impl Files {
 
     pub async fn begin_upload(&self, viewer: &Viewer, mut new: NewUpload) -> Result<UploadState> {
         new.name = clean_file_name(&new.name)?;
+        if new.history.is_none() && self.goes_elsewhere(&new).await? {
+            let (id, _) = self.open_upload(viewer, new).await?;
+            return Ok(UploadState::Send { upload: id, offset: 0 });
+        }
         if new.history.is_some() && new.replaces.is_some() {
             return Err(FilesError::BadRequest("Imported files can't replace existing ones".into()));
         }
@@ -61,6 +65,38 @@ impl Files {
 
         let (id, _) = self.open_upload(viewer, new).await?;
         Ok(UploadState::Send { upload: id, offset: 0 })
+    }
+
+    /// Adds a file that the hub has got from somewhere else than an app.
+    pub async fn add(
+        &self,
+        viewer: &Viewer,
+        to: Destination,
+        name: String,
+        mime: String,
+        content: impl Into<Bytes>,
+    ) -> Result<File> {
+        let content = content.into();
+        let new = NewUpload {
+            space: to.space,
+            parent: to.parent,
+            name,
+            mime,
+            size: content.len() as u64,
+            content: hub_protocol::Bytes(blake3::hash(&content).as_bytes().to_vec()),
+            modified_at: None,
+            replaces: None,
+            history: None,
+        };
+        match self.begin_upload(viewer, new).await? {
+            UploadState::Send { upload, offset } => {
+                let rest = content.slice(offset as usize..);
+                self.receive(viewer, upload, offset, stream::iter([Ok::<_, std::io::Error>(rest)])).await?;
+                self.finish_upload(viewer, upload).await
+            }
+            UploadState::Done(file) => Ok(*file),
+            UploadState::Deleted => Err(FilesError::NotFound),
+        }
     }
 
     /// Makes room for a file that is on its way. Returns the upload and what the storage calls it.
@@ -209,6 +245,16 @@ impl Files {
     }
 
     pub async fn finish_upload(&self, viewer: &Viewer, id: Uuid) -> Result<File> {
+        let (name, request) = self.upload(viewer, id).await?;
+        if request.history.is_none() && self.goes_elsewhere(&request).await? {
+            let file = {
+                let _busy = self.reserve(id)?;
+                self.pass_upload_on(request, self.0.store.upload_file(&name).await?).await?
+            };
+            // It is over there now, and nothing of it stays here.
+            self.cancel_upload(viewer, id).await?;
+            return Ok(file);
+        }
         let item = self.keep_upload(viewer, id, None).await?;
         self.file(viewer, item).await
     }

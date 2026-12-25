@@ -145,7 +145,9 @@ fn picture(corner: Corner) -> @location(0) vec4f {
         color *= 1.0 + lean.y * 0.16 * shown.gives.x;
     }
     if shown.air.x > 0.0 {
-        let stars = max(color - sky(at) - 0.05, vec3f(0.0));
+        // The glow along the horizon is brighter than the sky behind it as well, but only stars twinkle.
+        let behind = sky(at);
+        let stars = max(color - behind - 0.05, vec3f(0.0)) * (1.0 - smoothstep(0.22, 0.42, behind.g));
         let twinkle = chance(floor(at * vec2f(420.0, 280.0)));
         color += stars * part.r * (sin(life * (0.6 + twinkle * 1.7) + twinkle * 40.0) * 0.35);
         color += northern_lights(at, life) * part.r * shown.air.x;

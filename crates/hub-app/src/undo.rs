@@ -1,11 +1,11 @@
 //! Taking things back, the same way everywhere: Ctrl+Z works for as long as somebody is signed in, one step after the
 //! other. When something is gone, a line at the bottom of the window offers the same.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
-use gpui_kit::{AnyElement, App, Global, SharedString, Task, Window, WindowId};
+use gpui_kit::{AnyElement, App, Global, Pixels, SharedString, Task, Window, WindowId, px};
 use hub_client::{Error, Session};
-use hub_ui::{Button, Icon, passing};
+use hub_ui::{Button, Icon, passing, shortcut};
 
 use crate::{Account, failure, online, windows::last_window};
 
@@ -107,6 +107,20 @@ fn say(words: SharedString, can_undo: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What is so far from the bottom of windows stays in view, such as the apps on Home.
+#[derive(Default)]
+struct Clear(HashMap<WindowId, Pixels>);
+
+impl Global for Clear {}
+
+/// Keeps the line off what a window has at its bottom.
+pub fn keep_clear(height: Pixels, window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    if cx.try_global::<Clear>().and_then(|clear| clear.0.get(&id)) != Some(&height) {
+        cx.default_global::<Clear>().0.insert(id, height);
+    }
+}
+
 /// The line, in the window where somebody did it.
 pub(crate) fn line(window: &Window, cx: &App) -> Option<AnyElement> {
     let line = cx.try_global::<Done>()?.line.as_ref()?;
@@ -115,10 +129,7 @@ pub(crate) fn line(window: &Window, cx: &App) -> Option<AnyElement> {
     }
     let button = line
         .can_undo
-        .then(|| Button::new("undo", "Undo").icon(Icon::Undo).hint(undo_keys()).on_click(|_, _, cx| undo(cx)));
-    Some(passing(("undo-line", line.id), line.words.clone(), button, cx))
-}
-
-fn undo_keys() -> &'static str {
-    if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" }
+        .then(|| Button::new("undo", "Undo").icon(Icon::Undo).hint(shortcut("Ctrl+Z")).on_click(|_, _, cx| undo(cx)));
+    let clear = cx.try_global::<Clear>().and_then(|clear| clear.0.get(&line.window)).copied().unwrap_or(px(28.));
+    Some(passing(("undo-line", line.id), line.words.clone(), button, clear + px(12.), cx))
 }

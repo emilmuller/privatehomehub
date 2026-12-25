@@ -1,14 +1,20 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, SharedString, deferred, div, px};
+use gpui_kit::{AnyElement, App, ElementId, Pixels, SharedString, deferred, div, px};
 
 use crate::{ActiveStyle, Button, StyledText, motion::Rise};
 
-/// Something that just happened, with one thing to do about it, at the bottom of a `relative()` box. Whoever shows it
-/// takes it away after some seconds. `id` is new for everything that happens.
-pub fn passing(id: impl Into<ElementId>, words: SharedString, action: Option<Button>, cx: &App) -> AnyElement {
+/// Something that just happened, with one thing to do about it, so far above the bottom of a `relative()` box. Whoever
+/// shows it takes it away after some seconds. `id` is new for everything that happens.
+pub fn passing(
+    id: impl Into<ElementId>,
+    words: SharedString,
+    action: Option<Button>,
+    above: Pixels,
+    cx: &App,
+) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
-    let line = div().absolute().left_0().right_0().bottom(px(40.)).px(px(12.)).flex().justify_center().child(
+    let line = div().absolute().left_0().right_0().bottom(above).px(px(12.)).flex().justify_center().child(
         div()
             .occlude()
             .flex()

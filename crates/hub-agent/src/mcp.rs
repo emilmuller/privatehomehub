@@ -189,12 +189,17 @@ impl Server {
             project: None,
             computer: None,
             call: None,
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,
         };
         // Whatever the app writes down may repeat something private it has seen.
-        let mut work = Work::new(self.account.clone(), Talk { shown, head: None, private: true }, Origin::Person);
+        let mut work = Work::new(
+            self.account.clone(),
+            Talk { shown, head: None, private: true, asks_first: false, about: vec![] },
+            Origin::Person,
+        );
         work.is_outside = !self.user.private;
         work
     }

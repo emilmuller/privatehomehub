@@ -111,8 +111,6 @@ const EARLY: Duration = Duration::from_secs(10);
 /// After this long without a line, it is worth trying another way, and again after each of those pauses.
 const ANEW: Duration = Duration::from_secs(1);
 const NEXT_TRY: Duration = Duration::from_secs(5);
-/// How much sound may wait before pictures wait for it as well. People do not notice less than that.
-const TOGETHER: Duration = Duration::from_millis(70);
 /// How long nobody else is in the call of a group before it ends.
 const ALONE: Duration = Duration::from_secs(8);
 /// The same in a meeting that others have yet to join, or can join with a link. It has an end, so that nobody forgets
@@ -995,14 +993,9 @@ impl Engine {
                     (going.interrupted, going.next_try, changed) = (going.interrupted.or(Some(now)), now + ANEW, true);
                 }
                 Event::Seats => (seats, changed) = (true, true),
-                Event::Picture(seat, kind, picture) => {
-                    let hearing = match kind {
-                        Kind::Screen => going.talk.hearing_along(seat),
-                        _ => going.talk.hearing(seat),
-                    };
-                    let waits = Duration::from_millis(hearing.waits.into());
+                Event::Picture(seat, kind, picture, shown) => {
                     if let Some(opening) = going.openings.get(&seat) {
-                        opening.open(kind, picture, waits.saturating_sub(TOGETHER).min(PATIENCE / 100));
+                        opening.open(kind, picture, shown);
                     }
                 }
                 Event::Split(_) => {}

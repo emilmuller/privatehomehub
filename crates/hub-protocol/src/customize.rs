@@ -35,7 +35,6 @@ pub const PAGES: &[BuiltIn] = &[
     page("wiki", "Wiki", "facts about the family and the home, with sources"),
     page("weather", "Weather", "the forecast"),
     page("house", "Smart home", "lights, heating, locks and sensors"),
-    page("paperwork", "Paperwork", "letters and invoices, and what follows from them"),
     page("photos", "Photos", "photos, videos and albums"),
     page("files", "Files", "folders and documents"),
     page("people", "People", "everyone at home, and the other homes that are connected"),
@@ -133,6 +132,11 @@ impl Arrangement {
             page.icon = change.icon.or(page.icon.take());
         }
         self.order = newer.order.or(self.order.take());
+    }
+
+    /// The keys of the pages that nobody wants to see.
+    pub fn hidden(&self) -> impl Iterator<Item = &str> {
+        self.pages.iter().filter(|(_, page)| page.hidden.unwrap_or_default()).map(|(key, _)| key.as_str())
     }
 
     pub fn is_hidden(&self, key: &str) -> bool {

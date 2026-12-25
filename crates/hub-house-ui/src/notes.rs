@@ -1,7 +1,7 @@
 //! What is worth knowing about the house without looking at every device: that something is wrong, that a door is open,
 //! that lamps are on.
 
-use gpui_kit::{App, Context, SharedString};
+use gpui_kit::{Context, SharedString};
 use hub_app::words::many;
 use hub_client::protocol::house::{Command, Danger, Device, DeviceKind};
 use hub_ui::Icon;
@@ -178,21 +178,18 @@ pub fn follow_house<V: 'static>(cx: &mut Context<V>) {
     cx.observe(&house, |_, _, cx| cx.notify()).detach();
 }
 
-/// None while there are no devices. Whoever shows it needs [`follow_house`] too.
-pub fn at_home(cx: &mut App) -> Option<AtHome> {
-    let house = House::of(cx);
-    let all = house.read(cx).devices().filter(|all| !all.is_empty())?;
-    Some(in_two_lines(&all))
+/// How warm it is inside, such as `21.5° inside`.
+pub fn warm_inside(all: &[Device]) -> Option<String> {
+    warmth_inside(all).map(|(value, unit)| format!("{} inside", words::measure(value, Some(&unit))))
 }
 
-fn in_two_lines(all: &[Device]) -> AtHome {
+pub fn in_two_lines(all: &[Device]) -> AtHome {
     let mut notes = notes(all).into_iter();
-    let warm = warmth_inside(all).map(|(value, unit)| format!("{} inside", words::measure(value, Some(&unit))));
     let first = notes.next();
     let icon = first.as_ref().map_or(Icon::Named("smart-home"), |note| note.icon);
     let mut said: Vec<String> = first.map(|note| note.words).into_iter().collect();
     // Warmth stands second at most, because it is what people look for.
-    said.extend(warm);
+    said.extend(warm_inside(all));
     said.extend(notes.next().map(|note| note.words));
     let mut said = said.into_iter();
     let big = said.next().unwrap_or_else(|| "All good".into());

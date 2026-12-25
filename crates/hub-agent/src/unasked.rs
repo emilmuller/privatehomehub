@@ -1,4 +1,4 @@
-//! What the AI may do that nobody has asked for, and undoing it.
+//! What the AI may do that nobody has asked for, and undoing what it did while nobody was there.
 //!
 //! Code decides this and not the model. A tool that changes something only runs without being asked if it says in which
 //! [`Area`] and if the hub can undo the call. The way back is written down before the change counts. Everything else is
@@ -13,7 +13,7 @@ use std::sync::Arc;
 use hub_home::undo::{self, Recorded};
 use hub_protocol::{
     ChangeFile, Destination,
-    ai::{Area, Autonomy, AutonomySettings, ConversationKind},
+    ai::{Area, Autonomy, AutonomySettings, ConversationKind, Undone},
     house::Command,
     mail::ChangeThreads,
 };
@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::{
     account::{Account, WorksFor},
-    books::{from_word, word},
+    books::{Books, NewLetter, Origin, from_word, word},
     deeds, timer,
     tools::{self, Place, Work},
 };
@@ -39,6 +39,7 @@ pub enum Back {
     Screen { place: Place, version: Uuid },
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
+    MailRule { id: Uuid },
     Schedule { id: Uuid },
     RenameFile { id: Uuid, name: String },
     MoveFile { id: Uuid, to: Destination },
@@ -95,10 +96,32 @@ impl Account {
     }
 }
 
+impl Back {
+    /// The things that were made or changed, as the search knows them.
+    fn things(&self) -> Vec<Uuid> {
+        match self {
+            Self::Rows { recorded, .. } => recorded.things().collect(),
+            Self::Draft { id } | Self::Schedule { id } | Self::MailRule { id } => vec![*id],
+            Self::RenameFile { id, .. } | Self::MoveFile { id, .. } => vec![*id],
+            Self::ToTrash { id } | Self::FromTrash { id } | Self::Device { id, .. } => vec![*id],
+            Self::RemoveAlbum { id } | Self::RenameAlbum { id, .. } => vec![*id],
+            Self::AddToAlbum { album, .. } | Self::RemoveFromAlbum { album, .. } => vec![*album],
+            // Nothing about the mail itself is different, and the search does not know the pages of the app.
+            Self::Mail { .. } | Self::Screen { .. } => vec![],
+        }
+    }
+}
+
 impl Work {
     /// Whether nobody has asked for this.
     pub fn is_unasked(&self) -> bool {
         self.talk.shown.kind == ConversationKind::Idea
+    }
+
+    /// Whether nobody sees what is done here, so that it is written down and can be undone: what nobody has asked for,
+    /// and what a task does.
+    pub fn is_recorded(&self) -> bool {
+        self.is_unasked() || self.talk.shown.task.is_some()
     }
 
     /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.
@@ -137,30 +160,39 @@ impl Work {
 
     /// Writes down how to undo something. Call it before the change counts, or right after if there is no other way.
     pub async fn can_go_back(&self, back: Back) -> sqlx::Result<()> {
-        if self.is_unasked() {
-            sqlx::query("insert into backs (conversation_id, back) values ($1, $2)")
+        if !self.is_recorded() {
+            return Ok(());
+        }
+        // A task does not wake up because of what it did itself.
+        if self.talk.shown.task.is_some() {
+            sqlx::query("insert into touched select $1, unnest($2::uuid[]) on conflict do nothing")
                 .bind(self.talk.shown.id)
-                .bind(Json(back))
+                .bind(back.things())
                 .execute(&self.account.books.pool)
                 .await?;
         }
+        sqlx::query("insert into backs (conversation_id, back) values ($1, $2)")
+            .bind(self.talk.shown.id)
+            .bind(Json(back))
+            .execute(&self.account.books.pool)
+            .await?;
         Ok(())
     }
 
     /// Writes down what it changed, for people.
     pub async fn did(&self, what: &str) -> sqlx::Result<()> {
-        sqlx::query("update ideas set did = array_append(did, $2) where conversation_id = $1")
-            .bind(self.talk.shown.id)
-            .bind(what)
-            .execute(&self.account.books.pool)
-            .await?;
+        let query = match self.is_unasked() {
+            true => "update ideas set did = array_append(did, $2) where conversation_id = $1",
+            false => "update conversations set did = array_append(did, $2) where id = $1 and cardinality(did) < 50",
+        };
+        sqlx::query(query).bind(self.talk.shown.id).bind(what).execute(&self.account.books.pool).await?;
         Ok(())
     }
 }
 
 /// Undoes everything that was done in this conversation, the last thing first. Returns how much had to stay, because
 /// someone has changed the same things since.
-pub async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<usize> {
+async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<usize> {
     let backs: Vec<(i64, Json<Back>)> =
         sqlx::query_as("select id, back from backs where conversation_id = $1 order by id desc")
             .bind(talk)
@@ -176,6 +208,18 @@ pub async fn undo(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<usize> {
         sqlx::query("delete from backs where id = $1").bind(id).execute(&account.books.pool).await?;
     }
     Ok(stayed)
+}
+
+/// The same, and lets the conversation know, for when somebody goes on with it.
+pub async fn undo_and_say(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<Undone> {
+    let stayed = undo(account, talk).await?;
+    let mut said = "Someone has undone what you did here.".to_owned();
+    if stayed > 0 {
+        said += &format!(" {stayed} of the changes stayed, because someone has changed the same things since.");
+    }
+    let letter = NewLetter { quiet: true, ..NewLetter::notice(Origin::Person, said, false) };
+    Books::post(&mut *account.books.pool.acquire().await?, talk, &letter).await?;
+    Ok(Undone { stayed })
 }
 
 async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
@@ -208,6 +252,10 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
                 let request = deeds::HubRequest { method: "POST", path: "/mail/threads/change".into(), body };
                 stayed += usize::from(ask(account, request).await.is_err());
             }
+        }
+        Back::MailRule { id } => {
+            let path = format!("/mail/rules/{id}");
+            ask(account, deeds::HubRequest { method: "DELETE", path, body: None }).await?;
         }
         Back::Schedule { id } => stayed = usize::from(!timer::remove(account, id).await?),
         Back::RenameFile { id, name } => {

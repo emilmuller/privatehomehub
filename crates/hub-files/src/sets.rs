@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    elsewhere::{Lent, LentPhoto},
+    elsewhere::{LentPhoto, Theirs},
     items::{Item, items},
 };
 
@@ -112,8 +112,8 @@ impl Files {
     /// Keeps the list of the photos in a set of another home, which calls it `theirs`. The photos stay over there.
     pub async fn keep_set(&self, area: &str, home: Uuid, theirs: Uuid, photos: Vec<LentPhoto>) -> Result<()> {
         let photos = photos.into_iter().map(LentPhoto::checked).collect();
-        let lent = Lent { id: theirs, name: String::new(), version: String::new() };
-        self.keep_album(home, area, &lent, "", photos).await
+        let share = Theirs { id: Uuid::now_v7(), home, area, theirs, name: "", can_edit: false };
+        self.keep_album(share, "", photos).await
     }
 
     /// Forgets all sets of another home but these.
@@ -146,7 +146,7 @@ impl Files {
         .await?;
         let mut photos: HashMap<(Uuid, Uuid), Vec<WallPhoto>> = HashMap::new();
         for (home, theirs, id, Json(photo)) in rows {
-            let file = photo.show(id, HomeOf { id: home, name: String::new() });
+            let file = photo.show(id, None, HomeOf { id: home, name: String::new(), can_edit: false });
             photos.entry((home, theirs)).or_default().extend(WallPhoto::of(&file));
         }
         Ok(photos)

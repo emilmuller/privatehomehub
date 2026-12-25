@@ -270,6 +270,14 @@ fn body(model: &Model, request: &Request<'_>, features: Features) -> Value {
         "system": [system],
         "messages": messages(model, request.messages, &later),
     });
+    if features.original && request.shared > 0 {
+        // Tasks begin many conversations, and most of what is said before each of them is the same.
+        let shared = messages(model, &request.messages[..request.shared], &later);
+        let place = shared.len().checked_sub(1).zip(shared.last().and_then(|last| last["content"].as_array()));
+        if let Some((message, content)) = place {
+            body["messages"][message]["content"][content.len() - 1]["cache_control"] = remember.clone();
+        }
+    }
     if let Some(container) = container(model, request.messages) {
         body["container"] = json!(container);
     }
@@ -574,6 +582,7 @@ mod tests {
         let opened =
             Reply { parts: vec![Part::Call(call)], stop: Stop::Calls, usage: Usage::default(), original: None };
         let messages = [
+            Message::user("What you know"),
             Message::user("Hello"),
             Message::Assistant(opened),
             Message::Tool {
@@ -589,10 +598,10 @@ mod tests {
             system: "Help",
             tools: &tools,
             messages: &messages,
+            shared: 1,
             job: "test",
-            conversation: None,
             titles: true,
-            max_output: None,
+            ..Request::default()
         };
         let mut features = Features::of(&model);
         features.titles = true;
@@ -603,6 +612,9 @@ mod tests {
         assert_eq!(sent["tools"][0].get("cache_control"), None);
         assert_eq!(sent["tools"][1]["cache_control"]["type"], "ephemeral");
         assert_eq!(sent["system"][0]["cache_control"]["type"], "ephemeral");
+        let said = &sent["messages"][0]["content"];
+        assert_eq!(said[0]["cache_control"]["type"], "ephemeral");
+        assert_eq!((said[1]["text"].as_str(), said[1].get("cache_control")), (Some("Hello"), None));
         // What is only there on request comes last and is not known before a result names it.
         assert_eq!(
             (&sent["tools"][2]["name"], &sent["tools"][2]["defer_loading"]),

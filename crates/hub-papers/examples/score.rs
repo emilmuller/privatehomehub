@@ -231,8 +231,7 @@ fn ask(model: Model, spent: Arc<Mutex<f64>>) -> Box<Ask> {
     Box::new(move |system, tools, messages| {
         let (client, model, spent) = (client.clone(), model.clone(), spent.clone());
         Box::pin(async move {
-            let request =
-                Request { system, tools, messages, job: "score", conversation: None, titles: false, max_output: None };
+            let request = Request { system, tools, messages, job: "score", ..Request::default() };
             let reply = client.reply(&model, &request, |_| {}).await?;
             *spent.lock().unwrap() += hub_ai::cost(&model, reply.usage);
             Ok(reply)
@@ -256,6 +255,7 @@ async fn read(ask: &Ask, folder: &Path, name: &str, about: &About, known: &Known
         people: known.people.clone(),
         calendars: known.calendars.clone(),
         has_chores: true,
+        is_email: about.shown_as == "mail",
     };
     Ok(understand(ask, letter, &known).await?.found)
 }
@@ -286,6 +286,7 @@ fn known() -> Known {
             calendar("Personal", "", Audience::OnlyMe),
         ],
         has_chores: true,
+        is_email: false,
     }
 }
 

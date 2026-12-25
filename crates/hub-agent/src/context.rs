@@ -13,6 +13,7 @@ use hub_protocol::{
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::{
     Shared,
@@ -22,7 +23,7 @@ use crate::{
     projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
-    tidy,
+    tasks, tidy,
     tools::{self, OPEN_TOOLS},
     writing,
 };
@@ -178,6 +179,8 @@ const ON_YOUR_OWN: &str = "\
 # Working on your own
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
+- When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
+on the page Tasks, with what you did each time. They can also write one there themselves.
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
@@ -341,6 +344,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     if talk.shown.kind == ConversationKind::Idea {
         system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
     }
+    if talk.shown.task.is_some() {
+        let here = if talk.is_run() { tasks::ONE_TIME } else { tasks::SETTING_UP };
+        system.push_str(&format!("\n\n{}", here.replace("{person}", &person)));
+    }
     Ok(Body::Setup { system, tools })
 }
 
@@ -455,7 +462,7 @@ pub fn knows_private_background(path: &[Entry]) -> bool {
 /// The shape of a database, which saves the AI from looking first. When it gets long, the longest tables are shortened
 /// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
 /// because this is only sent again when it changes.
-fn map(mut tables: Vec<String>) -> String {
+pub fn map(mut tables: Vec<String>) -> String {
     const IN_FULL: usize = 12_000;
     if tables.is_empty() {
         return "None yet.".into();
@@ -476,7 +483,7 @@ fn map(mut tables: Vec<String>) -> String {
             tables[at] = brief;
         }
     }
-    let note = "Tables with [names] of columns are shortened. describe_data shows all of them.";
+    let note = "Tables with [names] of columns are shortened. describe_data shows them in full if you name them.";
     format!("{note}\n\n{}", short(tables, IN_FULL))
 }
 
@@ -531,11 +538,15 @@ pub struct Seen {
     pub system: String,
     pub tools: Vec<ToolDefinition>,
     pub messages: Vec<Message>,
+    /// What it has in mind from the start is the same in other conversations of the same person.
+    pub shared: usize,
 }
 
 impl Seen {
     pub fn of(path: &[Entry]) -> Self {
-        let mut seen = Self { system: String::new(), tools: vec![], messages: vec![] };
+        let begins = path.iter().map(|entry| &entry.body).find(|body| !matches!(body, Body::Setup { .. }));
+        let shared = usize::from(matches!(begins, Some(Body::Background { .. })));
+        let mut seen = Self { system: String::new(), tools: vec![], messages: vec![], shared };
         let setup = path.iter().rev().find_map(|entry| match &entry.body {
             Body::Setup { system, tools } => Some((system, tools)),
             _ => None,
@@ -558,6 +569,7 @@ impl Seen {
                 "[The conversation so far was too long. These are your notes about the part that was left out. \
                  search and read_conversation find the original words.]\n\n{text}"
             )));
+            seen.shared = 0;
             let from = keeps_from.and_then(|id| path.iter().position(|entry| entry.id == id)).unwrap_or(at);
             // Thoughts are only valid together with everything that was before them.
             seen.messages.extend((from..at).filter_map(told).map(without_thoughts));
@@ -578,6 +590,7 @@ impl Seen {
             system: &self.system,
             tools: &self.tools,
             messages: &self.messages,
+            shared: self.shared,
             job,
             conversation: Some(conversation),
             titles,
@@ -707,6 +720,11 @@ fn opens(body: &Body) -> Vec<String> {
     }
 }
 
+/// A file that came with a message. The AI reads it with a tool when it needs what is in it.
+fn about_file(id: Uuid, name: &str) -> String {
+    format!("[Attached: the file “{}”, id {id}]", tools::first_words(name, 200))
+}
+
 fn message(body: &Body) -> Option<Message> {
     match body {
         Body::Setup { .. } | Body::Summary { .. } | Body::Pause { .. } => None,
@@ -724,6 +742,7 @@ fn message(body: &Body) -> Option<Message> {
                 Content::Image { media_type, data } => {
                     hub_ai::Content::Image { media_type: media_type.clone(), data: data.clone() }
                 }
+                Content::File { id, name } => hub_ai::Content::Text { text: about_file(*id, name) },
             });
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }
@@ -834,9 +853,8 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
             tools: &[],
             messages: &messages,
             job: "notes",
-            conversation: None,
-            titles: false,
             max_output: Some(8000),
+            ..Request::default()
         };
         let reply = hub.reply(who, &request, |_| {}).await?;
         spent.usage += reply.usage;

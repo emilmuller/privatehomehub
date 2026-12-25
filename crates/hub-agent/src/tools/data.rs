@@ -16,7 +16,7 @@ use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
 use super::{Failure, Job, Output, Place, Request, Work, first_words, screen, sharing};
-use crate::{account::Space, unasked::Back};
+use crate::{account::Space, context, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
 const LONGEST_STATEMENT: Duration = Duration::from_secs(30);
@@ -43,7 +43,7 @@ impl Job for DescribeData {
     const NAME: &'static str = "describe_data";
     const ABOUT: &'static str = "Shows the tables of a database with their columns, rules, comments and number of \
         rows. You usually know the shape already from the start of the conversation. Use this when something is \
-        missing there.";
+        missing there, and name the tables.";
 
     fn title(input: &Self::Input) -> String {
         match input.database {
@@ -55,7 +55,12 @@ impl Job for DescribeData {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let wanted = (!input.tables.is_empty()).then_some(input.tables.as_slice());
         let tables = shape(input.database.space(&work.account), wanted, true).await?;
-        let text = if tables.is_empty() { "There are no such tables.".into() } else { tables.join("\n\n") };
+        let text = match wanted {
+            _ if tables.is_empty() => "There are no such tables.".into(),
+            Some(_) => tables.join("\n\n"),
+            // All of it would be long, and mostly about something else.
+            None => context::map(tables),
+        };
         // Names and comments can say as much as the data itself.
         Ok(Output { text, private: input.database == Place::Private })
     }
@@ -202,17 +207,32 @@ impl Job for ChangeData {
         for statement in &input.statements {
             check(statement)?;
         }
-        // Every row is written down then, and a restore point would disconnect everyone for a moment.
-        if !work.is_unasked() && input.statements.iter().any(|statement| is_hard_to_undo(statement)) {
-            let label = format!("Before: {}", input.summary);
+        // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
+        // to do, which disconnects everyone for a moment.
+        let mut is_recorded = work.is_unasked()
+            || work.is_recorded() && input.statements.iter().all(|statement| undo::can_undo(statement));
+        let needs_restore_point = input.statements.iter().any(|statement| is_hard_to_undo(statement));
+        let label = format!("Before: {}", input.summary);
+        if needs_restore_point && !is_recorded {
             space.restore_points.create_before_ai_change(&label).await?;
         }
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, input.database, &input.statements).await {
+            match change(work, input.database, &input.statements, is_recorded).await {
+                Ok(Some(results)) => break results,
+                Ok(None) if work.is_unasked() => {
+                    let why = "Nothing was changed. This is too much at once to do without being asked";
+                    return Err(Failure(why.into()));
+                }
+                Ok(None) => {
+                    is_recorded = false;
+                    if needs_restore_point {
+                        space.restore_points.create_before_ai_change(&label).await?;
+                    }
+                }
                 Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
-                other => break other?,
+                Err(trouble) => return Err(trouble.into()),
             }
         };
         // What rows come back can be private, and the AI wrote the rest itself.
@@ -220,12 +240,18 @@ impl Job for ChangeData {
     }
 }
 
-async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<String>, Trouble> {
+/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
+async fn change(
+    work: &Work,
+    place: Place,
+    statements: &[String],
+    is_recorded: bool,
+) -> Result<Option<Vec<String>>, Trouble> {
     let space = place.space(&work.account);
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
     let screens = Screens::begin(work, place, statements, &mut tx).await?;
-    let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
+    let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = Vec::new();
     for (number, statement) in statements.iter().enumerate() {
         let statement = statement.trim().trim_end_matches(';');
@@ -250,9 +276,7 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         screens.check(&mut tx).await?;
     }
     if let Some(recording) = recording {
-        let too_much =
-            || Trouble::Other("Nothing was changed. This is too much at once to do without being asked".into());
-        let recorded = recording.end(&mut tx).await?.ok_or_else(too_much)?;
+        let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
         if !work.may_replace()
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
@@ -273,7 +297,7 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         results
             .push("Please describe new tables with COMMENT ON, so that you and others understand them later.".into());
     }
-    Ok(results)
+    Ok(Some(results))
 }
 
 /// Keeps an eye on the screens while the shape of the database changes. They are somebody's shopping list, and the AI

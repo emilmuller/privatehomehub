@@ -143,9 +143,11 @@ mod tests {
             files: Json(vec![file]),
             has_page: false,
             unsubscribe: None,
+            is_automatic: false,
             is_mine,
             seen: true,
             flagged: false,
+            thread: Uuid::nil(),
         };
         thing(mail, is_hidden)
     }

@@ -231,8 +231,8 @@ impl Job for SendMessage {
             Way::Chat(chat) => (chat.id, &chat.title),
             Way::Assistant(neighbour) => (neighbour.account, &neighbour.name),
         };
-        // To other homes always. At home, once there is something private that could slip in.
-        Ok((has_guests || work.is_private()).then(|| Request {
+        // To other homes always. At home, once there is something private that could slip in, or if they want to see it.
+        Ok((has_guests || work.is_private() || work.talk.asks_first).then(|| Request {
             keys: vec![format!("message:{id}:{name}")],
             question: format!("Send this to {name}?"),
             details: input.text.clone(),
@@ -308,7 +308,10 @@ async fn wait_for_answer(work: &Work, way: &Way, question: &str, answer: &Answer
         when: When::Once(clock::read(&answer.by, &zone)?),
         watches: Some(Watch::Answer(AnswerWatch { from: from.clone(), question: question.into(), chat })),
         private: work.is_private(),
+        about: Vec::new(),
+        asks_first: false,
+        model: None,
         project: None,
     };
-    Ok(timer::create(&work.account, new, Some(work.talk.shown.id), None).await?)
+    Ok(timer::create(&work.account, new, Some(work.talk.shown.id)).await?)
 }

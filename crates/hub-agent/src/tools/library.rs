@@ -14,7 +14,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Place, Request, Work, first_words,
+    Failure, Job, Output, Place, Request, Work, first_words, reaching_homes,
     reading::{about, viewer},
     sharing,
 };
@@ -114,8 +114,10 @@ impl Job for BrowseFiles {
                 rows.extend(albums);
                 rows.extend(files.albums_elsewhere().await?.into_iter().map(|album| {
                     let count = many(album.count as usize, "photo");
-                    let home = album.home.map(|home| home.name).unwrap_or_default();
-                    let whose = format!("shared by the home “{home}”, nothing in it can be changed");
+                    let whose = album.home.map_or_else(String::new, |home| {
+                        let can = if home.can_edit { "can be changed" } else { "can't be changed" };
+                        format!("belongs to the home “{}”, {can}", home.name)
+                    });
                     (Space::Household, format!("“{}” ({count}, {whose}, id {})", album.name, album.id))
                 }));
             }
@@ -124,7 +126,11 @@ impl Job for BrowseFiles {
                 let mut paths: Vec<_> = folders.iter().map(|folder| (path(&folders, folder), folder)).collect();
                 paths.sort_by(|a, b| a.0.cmp(&b.0));
                 let line = |(path, folder): (String, &FolderPlace)| {
-                    (folder.space, format!("{path} ({}, id {})", whose(folder.space), folder.id))
+                    let whose = match &folder.home {
+                        Some(home) => format!("shared by the home “{}”", home.name),
+                        None => whose(folder.space).into(),
+                    };
+                    (folder.space, format!("{path} ({whose}, id {})", folder.id))
                 };
                 rows.extend(paths.into_iter().map(line));
             }
@@ -179,6 +185,13 @@ impl Job for BrowseFiles {
     }
 }
 
+/// Their names, one per line, for whoever has to say yes.
+fn listed<'a>(files: impl IntoIterator<Item = &'a File>) -> String {
+    let names: Vec<&str> = files.into_iter().map(|file| &*file.name).collect();
+    let more = if names.len() > 20 { format!("\nand {} more", names.len() - 20) } else { String::new() };
+    names[..names.len().min(20)].join("\n") + &more
+}
+
 fn whose(space: Space) -> &'static str {
     if space == Space::Private { "private" } else { "home" }
 }
@@ -196,16 +209,11 @@ fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
 /// the family reads.
 fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: String) -> Option<Request> {
     let private: Vec<&File> = touched.iter().filter(|file| file.space == Space::Private).collect();
-    let names = |files: &[&File]| {
-        let names: Vec<&str> = files.iter().take(20).map(|file| &*file.name).collect();
-        let more = if files.len() > 20 { format!("\nand {} more", files.len() - 20) } else { String::new() };
-        names.join("\n") + &more
-    };
     if reaches_home && !private.is_empty() {
         return Some(Request {
             keys: vec!["files:share".into()],
             question: format!("Share {} with everyone at home?", many(private.len(), "file")),
-            details: names(&private),
+            details: listed(private.iter().copied()),
             can_always: false,
             always: None,
         });
@@ -214,8 +222,7 @@ fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: Stri
     if !at_home {
         return None;
     }
-    let all: Vec<&File> = touched.iter().collect();
-    sharing(work, "Change photos or files that everyone at home can see?", format!("{what}\n{}", names(&all)))
+    sharing(work, "Change photos or files that everyone at home can see?", format!("{what}\n{}", listed(touched)))
 }
 
 /// Those that exist. The others are told about when the job runs.
@@ -336,6 +343,18 @@ impl Job for ChangeFiles {
         let mut what = Self::title(input);
         if let Some(name) = &input.name {
             what += &format!(": {name}");
+        }
+        // A copy leaves the file as it is.
+        let changed = if input.change == FileChange::Copy { &[][..] } else { &input.ids[..] };
+        let places: Vec<Uuid> = changed.iter().copied().chain(input.folder).collect();
+        let reach = work.account.hub.files.reach(&places).await?;
+        if let Some(request) = reaching_homes(
+            work.is_private() || is_private(&touched),
+            &reach.owners,
+            &reach.seen_by,
+            format!("{what}\n{}", listed(&touched)),
+        ) {
+            return Ok(Some(request));
         }
         Ok(before_changing(work, &touched, reaches_home, what))
     }
@@ -523,6 +542,14 @@ impl Job for ArrangePhotos {
         let files = &work.account.hub.files;
         // Nothing private gets into an album of the home, so nothing is shared here but names.
         let touched = those(work, &viewer, &input.photos).await;
+        let places: Vec<Uuid> = input.photos.iter().copied().chain(input.album).collect();
+        let reach = files.reach(&places).await?;
+        let details = format!("{}\n{}", Self::title(input), listed(&touched));
+        if let Some(request) =
+            reaching_homes(work.is_private() || is_private(&touched), &reach.owners, &reach.seen_by, details)
+        {
+            return Ok(Some(request));
+        }
         let mut at_home = touched.iter().any(|file| file.space == Space::Household);
         at_home |= input.change == Arrangement::CreateAlbum && input.place == Some(Place::Home);
         if let Some(album) = input.album {

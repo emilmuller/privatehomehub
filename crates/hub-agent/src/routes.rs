@@ -14,8 +14,8 @@ use hub_protocol::{
         AiEvent, AiOffer, AiPrice, AiProtocol, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer,
         AutonomySettings, Begun, ChooseModel, Computer, ComputerCall, ComputerReady, ComputerResult, Content,
         Conversation, ConversationChange, ConversationDetails, ConversationKind, FirstWords, HouseholdAutonomy, Ideas,
-        LookedAround, NewConversation, NewMessage, Notification, Permission, Queued, Schedule, ScheduleChange, Skill,
-        SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
+        LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission, Queued, Schedule, ScheduleChange,
+        Skill, SkillGoBack, SkillName, SkillVersion, Undone, WaitsFor,
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -35,7 +35,7 @@ use crate::{
     finds::CONVERSATIONS,
     hidden, ideas, mcp,
     projects::ProjectError,
-    settings, show, skills, tidy, timer, tools, work,
+    settings, show, skills, tasks, tidy, timer, tools, work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -74,8 +74,9 @@ where
         .route("/computer/ready", post(computer_ready))
         .route("/computer/commands", post(computer_command))
         .route("/conversations/{id}/news", post(computer_news))
-        .route("/schedules", get(schedules))
+        .route("/schedules", get(schedules).post(add_task))
         .route("/schedules/{id}", patch(change_schedule).delete(remove_schedule))
+        .route("/conversations/{id}/undo", post(undo_run))
         .route("/ideas", get(ideas))
         .route("/ideas/look", post(look_around))
         .route("/ideas/{id}/answer", post(answer_idea))
@@ -612,8 +613,22 @@ async fn schedules(mine: Mine) -> Reply<Vec<Schedule>> {
     Ok(Json(timer::list(&mine.account).await?.into_iter().map(|(schedule, _)| schedule).collect()))
 }
 
+/// Somebody has written down what they want. The AI works out the rest.
+async fn add_task(mine: Mine, task: Sent<NewTask>) -> Reply<Schedule> {
+    if mine.account.hub.settings.model(None).is_none() {
+        return Err(ApiError::bad_request("Set up an AI model first"));
+    }
+    let added = tasks::add(&mine.account, task?.0).await;
+    added.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
+}
+
+/// Undoes what a task did in one of its times.
+async fn undo_run(mine: Mine, Path(id): Path<Uuid>) -> Reply<Undone> {
+    tasks::undo(&mine.account, id).await?.map(Json).ok_or_else(ApiError::not_found)
+}
+
 async fn change_schedule(mine: Mine, Path(id): Path<Uuid>, change: Sent<ScheduleChange>) -> Reply<Schedule> {
-    let changed = timer::change(&mine.account, id, change?.0, false).await;
+    let changed = timer::change(&mine.account, id, change?.0, None).await;
     changed.map(Json).map_err(|error| ApiError::bad_request(error.to_string()))
 }
 

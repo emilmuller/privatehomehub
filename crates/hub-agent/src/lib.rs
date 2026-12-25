@@ -29,6 +29,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod tasks;
 mod tidy;
 mod timer;
 mod tools;
@@ -285,6 +286,15 @@ impl Agents {
         self.start_keeper().await;
     }
 
+    /// Stops working for an account that was removed. What is not finished goes on when it is restored.
+    pub fn let_go(&self, user: Uuid) {
+        let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
+        if let Some(account) = account {
+            // Tools that are running get a moment.
+            tokio::spawn(async move { account.stop().await });
+        }
+    }
+
     /// Lets the AI look after the wiki of the family, as soon as there is an AI.
     async fn start_keeper(&self) {
         if self.is_ready()
@@ -361,15 +371,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let request = Request {
-            system,
-            tools,
-            messages,
-            job: "part of the hub",
-            conversation: None,
-            titles: false,
-            max_output: None,
-        };
+        let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
         Ok(self.0.shared.reply_in_turn(&line, &request).await?.1)
     }
 
@@ -396,10 +398,9 @@ impl Agents {
             tools: &[],
             messages: &messages,
             job: "few words",
-            conversation: None,
-            titles: false,
             // Some models think before they say those few words.
             max_output: Some(2000),
+            ..Request::default()
         };
         let (_, reply) = self.0.shared.reply_in_turn(&line, &request).await.ok()?;
         Some(reply.text().trim().to_owned()).filter(|text| !text.is_empty())

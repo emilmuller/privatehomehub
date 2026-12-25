@@ -15,9 +15,9 @@ use axum::{
 use hub_blobs::ByteStream;
 use hub_homes::{FromHome, Homes};
 use hub_protocol::{
-    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice,
-    HomePhotos, InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, Bytes, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
+    InPhotos, KeepPhoto, KeepsOrder, Location, MapArea, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort,
+    Photos, PhotosThere, PreviewSize, Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto, homes::ALBUMS,
 };
 use hub_web::{ApiError, Gate, SignedIn};
 use jiff::{Timestamp, civil::Date};
@@ -26,7 +26,8 @@ use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Viewer,
-    elsewhere::{AREA, Lent, LentPhoto, Want},
+    elsewhere::{Lent, LentPhoto, Want},
+    lending::{LentChange, LentFolder, LentUpload},
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;
@@ -62,6 +63,8 @@ where
         .route("/folders", get(folders).post(create_folder))
         .route("/photos", get(photos))
         .route("/photos/wall", get(wall))
+        .route("/photos/map", get(photos_on_map))
+        .route("/photos/map/all", get(photos_from))
         .route("/photos/facts", put(set_facts))
         .route("/photos/towns", get(find_towns))
         .route("/photos/apart/{sort}", get(set_apart))
@@ -71,7 +74,7 @@ where
         .route("/photos/order/{id}/copies", axum::routing::delete(clear_copies))
         .route("/files/{id}/sort", put(sort_by_hand))
         .route("/files/{id}/alike", get(alike).put(choose_best).delete(stand_alone))
-        .route("/photos/home", get(home_photos).put(choose_for_home))
+        .route("/photos/home", get(home_photos).put(keep_on_home))
         .route("/photos/home/never/{id}", put(never_on_home).delete(allow_on_home))
         .route("/search", get(search))
         .route("/people/{id}/photos", get(photos_of))
@@ -82,7 +85,6 @@ where
         .route("/uploads/{id}/finish", post(finish_upload))
         .route("/albums", get(albums).post(create_album))
         .route("/albums/{id}", get(album).patch(rename_album).delete(delete_album))
-        .route("/albums/{id}/homes/{home}", put(share_album).delete(stop_sharing_album))
         .route("/albums/{id}/files/{file}", put(add_to_album).delete(remove_from_album))
         .merge(hub_talk::router::<Files, S>("/files"))
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -215,6 +217,14 @@ async fn wall(As(files, me): As, Query(q): Query<WallQuery>) -> Reply<Photos> {
     Ok(Json(files.wall(&me, q.since.as_deref(), q.newest).await?))
 }
 
+async fn photos_from(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<WallPhoto>> {
+    Ok(Json(files.photos_from(&me, area).await?))
+}
+
+async fn photos_on_map(As(files, me): As, Query(area): Query<MapArea>) -> Reply<Vec<PhotosThere>> {
+    Ok(Json(files.photos_on_map(&me, area).await?))
+}
+
 #[derive(Deserialize)]
 struct DayQuery {
     /// Where the person is. The hub may be somewhere else.
@@ -225,8 +235,8 @@ async fn home_photos(As(files, me): As, Query(q): Query<DayQuery>) -> Reply<Home
     Ok(Json(files.home_photos(&me, q.today).await?))
 }
 
-async fn choose_for_home(As(files, me): As, body: Sent<HomeChoice>) -> Result<StatusCode, ApiError> {
-    files.choose_for_home(&me, body?.0).await?;
+async fn keep_on_home(As(files, me): As, body: Sent<KeepPhoto>) -> Result<StatusCode, ApiError> {
+    files.keep_on_home(&me, body?.photo).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -418,8 +428,8 @@ fn picture(body: ByteStream) -> Response {
 
 // For other homes
 
-/// What hubs of other homes can ask for under `/v1`. They only ever see albums and other sets that somebody shared with
-/// them.
+/// What hubs of other homes can ask for under `/v1`. They only ever see albums, folders, files and other sets that
+/// somebody shared with them. Each of these is a `thing`, and everything else is something in it.
 pub fn between_homes<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -428,11 +438,17 @@ where
 {
     Router::new()
         .route("/albums", get(lent))
-        .route("/albums/{id}", get(lent_photos))
-        .route("/albums/{id}/files/{file}/content", get(lent_content))
-        .route("/albums/{id}/files/{file}/motion", get(lent_motion))
-        .route("/albums/{id}/files/{file}/preview/{size}", get(lent_preview))
-        .merge(hub_talk::between_homes::<Files, S>(AREA))
+        .route("/lent/{thing}", get(lent_photos))
+        .route("/lent/{thing}/folders", post(lent_folder))
+        .route("/lent/{thing}/files/{file}", get(lent_file).patch(lent_change).delete(lent_remove))
+        .route("/lent/{thing}/files/{file}/inside", get(lent_inside))
+        .route("/lent/{thing}/files/{file}/content", get(lent_content))
+        .route("/lent/{thing}/files/{file}/motion", get(lent_motion))
+        .route("/lent/{thing}/files/{file}/preview/{size}", get(lent_preview))
+        .merge(hub_talk::between_homes::<Files, S>(ALBUMS))
+        .layer(DefaultBodyLimit::max(64 * 1024))
+        // As large as it takes. What was announced is the limit.
+        .route("/lent/{thing}/files", post(lent_upload).layer(DefaultBodyLimit::disable()))
 }
 
 async fn lent(State(files): State<Files>, home: FromHome) -> Reply<Vec<Lent>> {
@@ -448,34 +464,102 @@ async fn lent_photos(
     Ok(Json(files.lent_photos(home.id, album, q.after).await?))
 }
 
+async fn lent_file(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+) -> Reply<LentPhoto> {
+    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    Ok(Json(LentPhoto::new(item, &guest.viewer)))
+}
+
+async fn lent_inside(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, folder)): Path<(Uuid, Uuid)>,
+    Query(q): Query<AfterQuery>,
+) -> Reply<Vec<LentPhoto>> {
+    Ok(Json(files.lent_inside(home.id, thing, folder, q.after).await?))
+}
+
+async fn lent_change(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+    body: Sent<LentChange>,
+) -> Reply<LentPhoto> {
+    Ok(Json(files.lent_change(home.id, thing, id, body?.0).await?))
+}
+
+async fn lent_remove(
+    State(files): State<Files>,
+    home: FromHome,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    files.lent_remove(home.id, thing, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn lent_folder(
+    State(files): State<Files>,
+    home: FromHome,
+    Path(thing): Path<Uuid>,
+    body: Sent<LentFolder>,
+) -> Reply<LentPhoto> {
+    Ok(Json(files.lent_folder(home.id, thing, body?.0).await?))
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    /// A [`LentUpload`] as JSON.
+    about: String,
+}
+
+async fn lent_upload(
+    State(files): State<Files>,
+    home: FromHome,
+    Path(thing): Path<Uuid>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Reply<LentPhoto> {
+    let about: LentUpload = serde_json::from_str(&q.about).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    Ok(Json(files.lent_upload(&home, thing, about, body.into_data_stream()).await?))
+}
+
 async fn lent_content(
     State(files): State<Files>,
     home: FromHome,
-    Path((album, id)): Path<(Uuid, Uuid)>,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, file) = files.lent_photo(home.id, album, id).await?;
-    send(&file.mime, 0..file.size, &headers, |range| files.unplaced(&guest, id, range)).await
+    let (guest, item) = files.lent_file(home.id, thing, id).await?;
+    let is_picture = matches!(item.kind.as_str(), "photo" | "video");
+    let size = item.len.unwrap_or_default() as u64;
+    send(&item.mime, 0..size, &headers, async |range| match is_picture {
+        true => files.unplaced(&guest.viewer, id, range).await,
+        false => files.content(&guest.viewer, id, range, None).await,
+    })
+    .await
 }
 
 async fn lent_motion(
     State(files): State<Files>,
     home: FromHome,
-    Path((album, id)): Path<(Uuid, Uuid)>,
+    Path((thing, id)): Path<(Uuid, Uuid)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_photo(home.id, album, id).await?;
-    let motion = files.motion(&guest, id).await?;
-    send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest, motion.item, range)).await
+    let (guest, _) = files.lent_file(home.id, thing, id).await?;
+    let motion = files.motion(&guest.viewer, id).await?;
+    send(&motion.mime, motion.within, &headers, |range| files.unplaced(&guest.viewer, motion.item, range)).await
 }
 
 async fn lent_preview(
     State(files): State<Files>,
     home: FromHome,
-    Path((album, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
+    Path((thing, id, size)): Path<(Uuid, Uuid, PreviewSize)>,
 ) -> Result<Response, ApiError> {
-    let (guest, _) = files.lent_photo(home.id, album, id).await?;
-    Ok(picture(files.preview(&guest, id, size).await?))
+    let (guest, _) = files.lent_file(home.id, thing, id).await?;
+    Ok(picture(files.preview(&guest.viewer, id, size).await?))
 }
 
 // Albums and tags
@@ -492,19 +576,6 @@ async fn create_album(As(files, me): As, body: Sent<NewAlbum>) -> Reply<Album> {
 
 async fn album(As(files, me): As, Path(id): Path<Uuid>, Query(q): Query<AfterQuery>) -> Reply<Vec<File>> {
     Ok(Json(files.album(&me, id, q.after).await?))
-}
-
-async fn share_album(As(files, me): As, Path((album, home)): Path<(Uuid, Uuid)>) -> Result<StatusCode, ApiError> {
-    files.share_album(&me, album, home).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn stop_sharing_album(
-    As(files, me): As,
-    Path((album, home)): Path<(Uuid, Uuid)>,
-) -> Result<StatusCode, ApiError> {
-    files.stop_sharing_album(&me, album, home).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn rename_album(As(files, me): As, Path(id): Path<Uuid>, body: Sent<Rename>) -> Result<StatusCode, ApiError> {

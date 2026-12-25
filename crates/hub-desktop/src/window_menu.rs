@@ -5,12 +5,9 @@ use hub_app::{
     bring_back, can_bring_back, forget_window_set, gather, is_on_top, new_tab, open_window_set, save_window_set,
     show_twice, shown_in, stay_on_top, tab_count, tab_to_window, window_count, window_sets,
 };
-use hub_ui::{CAN_STAY_ON_TOP, Icon, NameForm, Picked, WindowMenu, ask_name, close_dialog, open_menu};
+use hub_ui::{CAN_STAY_ON_TOP, Icon, NameForm, Picked, WindowMenu, ask_name, close_dialog, open_menu, shortcut};
 
-use crate::{
-    commands::{self, keys},
-    desk, search, shortcuts,
-};
+use crate::{commands, desk, search, shortcuts};
 
 type Deed = Box<dyn Fn(&mut Window, &mut App)>;
 
@@ -28,18 +25,18 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
         deeds.push(deed);
     };
     if !is_home {
-        add(Picked::from("Home").icon(Icon::Home).keys(keys("Ctrl+1")), Box::new(|_, cx| desk::show_home(cx)));
-        add(Picked::from("New tab").icon(Icon::Add).keys(keys("Ctrl+T")).divided(), Box::new(new_tab));
-        add(Picked::from("Duplicate window").icon(Icon::Window).keys(keys("Ctrl+Shift+N")), Box::new(show_twice));
+        add(Picked::from("Home").icon(Icon::Home).keys(shortcut("Ctrl+1")), Box::new(|_, cx| desk::show_home(cx)));
+        add(Picked::from("New tab").icon(Icon::Add).keys(shortcut("Ctrl+T")).divided(), Box::new(new_tab));
+        add(Picked::from("Duplicate window").icon(Icon::Window).keys(shortcut("Ctrl+Shift+N")), Box::new(show_twice));
         if tab_count(id, cx) > 1 {
             add(
-                Picked::from("Move tab to new window").icon(Icon::Apart).keys(keys("Ctrl+Shift+D")),
+                Picked::from("Move tab to new window").icon(Icon::Apart).keys(shortcut("Ctrl+Shift+D")),
                 Box::new(tab_to_window),
             );
         }
         if CAN_STAY_ON_TOP {
             let words = if is_on_top(id, cx) { "Turn off always on top" } else { "Always on top" };
-            add(Picked::from(words).icon(Icon::Named("pin")).keys(keys("Ctrl+Shift+P")), Box::new(stay_on_top));
+            add(Picked::from(words).icon(Icon::Named("pin")).keys(shortcut("Ctrl+Shift+P")), Box::new(stay_on_top));
         }
         if window_count(cx) > 1 {
             add(Picked::from("Merge all windows").icon(Icon::Panel), Box::new(gather));
@@ -47,7 +44,7 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     }
     if can_bring_back(cx) {
         add(
-            Picked::from("Reopen closed tab").icon(Icon::Undo).keys(keys("Ctrl+Shift+T")).divided(),
+            Picked::from("Reopen closed tab").icon(Icon::Undo).keys(shortcut("Ctrl+Shift+T")).divided(),
             Box::new(|_, cx| bring_back(cx)),
         );
     }
@@ -65,13 +62,16 @@ fn open(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     if !is_first {
         add(Picked::from("Delete window layout…"), Box::new(move |window, cx| forget(at, window, cx)));
     }
-    add(Picked::from("Search").icon(Icon::Search).keys(keys("Ctrl+K")).divided(), Box::new(|_, cx| search::open(cx)));
     add(
-        Picked::from("Keyboard shortcuts").icon(Icon::Named("keyboard")).keys(keys("Ctrl+/")),
+        Picked::from("Search").icon(Icon::Search).keys(shortcut("Ctrl+K")).divided(),
+        Box::new(|_, cx| search::open(cx)),
+    );
+    add(
+        Picked::from("Keyboard shortcuts").icon(Icon::Named("keyboard")).keys(shortcut("Ctrl+/")),
         Box::new(shortcuts::show),
     );
     add(
-        Picked::from("Settings").icon(Icon::Settings).keys(keys("Ctrl+,")),
+        Picked::from("Settings").icon(Icon::Settings).keys(shortcut("Ctrl+,")),
         Box::new(|_, cx| desk::open_settings(None, cx)),
     );
     if is_home {

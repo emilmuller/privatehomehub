@@ -194,6 +194,16 @@ pub struct PersonSummary {
     /// Who looks after them for as long as they have no account, next to the administrators.
     #[serde(default)]
     pub carers: Vec<Uuid>,
+    /// Their account, if it was removed and can still be restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<AccountRemoved>,
+}
+
+/// An account that nobody can sign in to any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRemoved {
+    pub username: String,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

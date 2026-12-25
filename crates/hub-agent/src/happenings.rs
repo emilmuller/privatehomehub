@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use hub_index::{Audience, Change, How, News};
+use hub_index::{Audience, Change, How, News, OUTSIDE};
 use hub_live::To;
 use hub_protocol::ai::{Autonomy, Watch};
 use sqlx::{FromRow, types::Json};
@@ -78,6 +78,8 @@ pub struct Happening {
     pub thing: Option<Uuid>,
     /// Whether others in the household must not hear of it.
     pub private: bool,
+    /// Whether it is something new, instead of a change to something that was there.
+    pub is_new: bool,
 }
 
 impl Agents {
@@ -139,7 +141,9 @@ fn in_words(change: &Change, audience: Audience) -> Happening {
         How::Different { .. } => "Changed",
         How::Gone => "Removed",
     };
-    let mut words = format!("{how} ({kind}): {}", thing.title);
+    let id = (change.how != How::Gone).then_some(thing.key.id);
+    let known_as = id.map(|id| format!(" {id}")).unwrap_or_default();
+    let mut words = format!("{how} ({kind}{known_as}): {}", thing.title);
     if !thing.within.is_empty() {
         words += &format!(" ({})", thing.within);
     }
@@ -153,13 +157,16 @@ fn in_words(change: &Change, audience: Audience) -> Happening {
             words += &format!("\nBefore:\n{}", tools::cut(&before, LONGEST / 2));
         }
     }
-    let is_open = thing.labels.iter().any(|label| label == hub_index::OPEN);
+    let has = |label: &str| thing.labels.iter().any(|one| one == label);
+    // Nobody waits for mail that they have written themselves.
+    let is_sent = thing.kind == "mail" && !has(OUTSIDE);
     Happening {
         kind: thing.kind.to_string(),
         text: words,
         chat: None,
-        thing: (change.how != How::Gone).then_some(thing.key.id),
-        private: audience != Audience::Home && !is_open,
+        thing: id,
+        private: audience != Audience::Home && !has(hub_index::OPEN),
+        is_new: change.how == How::New && !is_sent,
     }
 }
 
@@ -176,9 +183,9 @@ async fn note(account: &Account, what: &[Happening], is_own: bool) -> sqlx::Resu
     let looks_around = account.autonomy() > Autonomy::OnlyWhenAsked;
     let column = |text: fn(&Happening) -> String| what.iter().map(text).collect::<Vec<_>>();
     let done = sqlx::query(
-        "insert into happenings (kind, text, chat, private, thing, is_own)
-         select what.*, $6 from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[], $5::uuid[]) what (kind)
-         where exists (select from schedules where enabled and watches::jsonb ?| array['happens', 'answer'])
+        "insert into happenings (kind, text, chat, private, thing, is_new, is_own)
+         select what.*, $6 from unnest($1::text[], $2::text[], $3::uuid[], $4::bool[], $5::uuid[], $10::bool[]) what (kind)
+         where exists (select from schedules where enabled and watches::jsonb ?| array['happens', 'answer', 'new'])
              or $7 or $8 and what.kind <> all($9)",
     )
     .bind(column(|one| one.kind.replace('\0', "")))
@@ -190,6 +197,7 @@ async fn note(account: &Account, what: &[Happening], is_own: bool) -> sqlx::Resu
     .bind(looks_around)
     .bind(is_for_the_wiki)
     .bind(tidy::LEFT_OUT)
+    .bind(what.iter().map(|one| one.is_new).collect::<Vec<_>>())
     .execute(&account.books.pool)
     .await?;
     if done.rows_affected() > 0 {
@@ -202,6 +210,8 @@ async fn note(account: &Account, what: &[Happening], is_own: bool) -> sqlx::Resu
 struct Waiting {
     id: Uuid,
     watches: Json<Watch>,
+    /// What it has made or changed itself.
+    touched: Vec<Uuid>,
 }
 
 impl Waiting {
@@ -215,8 +225,12 @@ impl Waiting {
 
     /// Whether it can be this at all.
     fn may_be(&self, happened: &Happened) -> bool {
+        if happened.thing.is_some_and(|thing| self.touched.contains(&thing)) {
+            return false;
+        }
         match &self.watches.0 {
             Watch::Answer(answer) => answer.chat.is_some() && answer.chat == happened.chat,
+            Watch::New(kinds) => happened.is_new && kinds.contains(&happened.kind),
             _ => true,
         }
     }
@@ -225,9 +239,12 @@ impl Waiting {
 #[derive(FromRow)]
 struct Happened {
     id: i64,
+    kind: String,
     text: String,
     chat: Option<Uuid>,
     private: bool,
+    thing: Option<Uuid>,
+    is_new: bool,
 }
 
 /// Runs for as long as the hub does.
@@ -255,18 +272,27 @@ async fn compare(account: &Account) -> anyhow::Result<bool> {
     .bind(MOST)
     .execute(pool)
     .await?;
-    let happened: Vec<Happened> =
-        sqlx::query_as("select id, text, chat, private from happenings where not compared order by id limit $1")
-            .bind(AT_ONCE)
-            .fetch_all(pool)
-            .await?;
+    let happened: Vec<Happened> = sqlx::query_as("select * from happenings where not compared order by id limit $1")
+        .bind(AT_ONCE)
+        .fetch_all(pool)
+        .await?;
     let Some(last) = happened.last().map(|happened| happened.id) else { return Ok(false) };
     let waiting: Vec<Waiting> = sqlx::query_as(
-        "select id, watches from schedules where enabled and watches::jsonb ?| array['happens', 'answer'] order by id",
+        "select s.id, s.watches, array(select t.thing from touched t join conversations c on c.id = t.conversation_id
+             where t.thing = any($1) and s.own and (c.schedule_id = s.id or c.id = s.conversation_id)) as touched
+         from schedules s where s.enabled and s.watches::jsonb ?| array['happens', 'answer', 'new'] order by s.id",
     )
+    .bind(happened.iter().filter_map(|one| one.thing).collect::<Vec<_>>())
     .fetch_all(pool)
     .await?;
-    for (waiting, fits) in what_fits(account, &waiting, &happened).await? {
+    let (all_new, waiting): (Vec<_>, Vec<_>) =
+        waiting.into_iter().partition(|one| matches!(one.watches.0, Watch::New(_)));
+    // Nothing has to be compared with words for these.
+    let new =
+        all_new.iter().map(|one| (one, happened.iter().filter(|happened| one.may_be(happened)).collect::<Vec<_>>()));
+    let new: Vec<_> = new.filter(|(_, fits)| !fits.is_empty()).collect();
+    let compared = what_fits(account, &waiting, &happened).await?;
+    for (waiting, fits) in new.into_iter().chain(compared) {
         let text = fits.iter().map(|one| tools::cut(&one.text, LONGEST)).collect::<Vec<_>>().join("\n\n");
         let private = fits.iter().any(|one| one.private);
         tell(account, waiting.id, &text, private).await?;
@@ -340,7 +366,7 @@ fn read(answer: &str) -> BTreeMap<String, HashSet<usize>> {
 /// Lets a schedule know what it waited for. It wakes up its conversation as soon as it may.
 pub async fn tell(account: &Account, schedule: Uuid, text: &str, private: bool) -> sqlx::Result<bool> {
     let done = sqlx::query(
-        "update schedules set seen = right(concat_ws(E'\\n\\n', seen, $2), $3), private = private or $4, enabled = true,
+        "update schedules set seen = right(concat_ws(E'\\n\\n', seen, $2), $3), private = private or $4, enabled = enabled or not own,
              next_at = case
                  when rule::jsonb ? 'cron' then next_at
                  when rule::jsonb ? 'every_minutes' then
