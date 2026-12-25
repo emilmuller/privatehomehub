@@ -275,7 +275,7 @@ async fn every_line_says_where_it_is_known_from() {
 
     let found = kit.find(Reader::home(), "shoes size").await;
     assert_eq!((found[0].kind.as_str(), found[0].title.as_str()), ("wiki", "Emma"));
-    assert_eq!((found[0].part_id, found[0].private), (Some(emma.card.id), false));
+    assert_eq!((found[0].part_id, found[0].own, found[0].private), (Some(emma.card.id), false, false));
 
     // A page is no source, whoever it is about.
     let itself = Evidence::Thing(Key::new(hub_wiki::PAGES, emma.card.id));
@@ -536,6 +536,9 @@ async fn what_is_private_stays_there() {
     let all = titles(kit.find(Reader::who_lives_here(EMIL), "ring").await);
     assert!(all.len() == 2 && all.iter().all(|(_, private)| *private), "{all:?}");
     assert!(kit.find(Reader::who_lives_here(EMIL).only_open(), "ring").await.is_empty());
+    // What the assistant may tell others is still on a page of their own.
+    let sailing = kit.find(Reader::who_lives_here(EMIL), "sailing").await;
+    assert!(!sailing.is_empty() && sailing.iter().all(|found| found.own && !found.private), "{sailing:?}");
     assert!(kit.find(Reader::who_lives_here(ANNA), "ring").await.is_empty());
     assert!(matches!(hers.page(id, None, Sight::All).await, Err(WikiError::NotFound)));
 

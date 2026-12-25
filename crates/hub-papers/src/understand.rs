@@ -245,7 +245,8 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         }
     };
     if known.is_shared_email() {
-        doubt = doubt.or_else(|| Some("Everyone at home will see this, because you don't have a private calendar".into()));
+        doubt =
+            doubt.or_else(|| Some("Everyone at home will see this, because you don't have a private calendar".into()));
     }
     if last < known.today && !matches!(&what, Suggested::Event(details) if details.repeat.is_some()) {
         doubt = doubt.or_else(|| Some("This date is in the past".into()));
@@ -310,9 +311,10 @@ fn people(names: &[String], known: &Known) -> Vec<Uuid> {
 
 /// The one the model chose. Without a choice, one that nobody else sees.
 fn calendar(thing: &Thing, known: &Known) -> Option<Uuid> {
-    let chosen = thing.calendar.as_deref().and_then(|name| {
-        known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim()))
-    });
+    let chosen = thing
+        .calendar
+        .as_deref()
+        .and_then(|name| known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim())));
     let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::OnlyMe);
     chosen.or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
 }
@@ -412,7 +414,10 @@ mod tests {
             })
         };
         let about = about_home(&known);
-        assert!(!about.contains("Family") && about.contains("Personal") && about.contains("no list of chores"), "{about}");
+        assert!(
+            !about.contains("Family") && about.contains("Personal") && about.contains("no list of chores"),
+            "{about}"
+        );
         let Suggested::Event(details) = found_in(thing("event"), &known).unwrap().what else { panic!() };
         assert_eq!(details.calendar, known.calendars[1].id, "whatever the model says");
         assert!(found_in(thing("chore"), &known).is_none(), "everyone at home sees the chores");
