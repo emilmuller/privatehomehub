@@ -50,6 +50,23 @@ pub fn seen_by_icon(audience: Audience) -> Icon {
     }
 }
 
+/// What that means, for a line under the choice: who is in a group with a name, and who doesn't see it.
+pub fn seen_by_means(audience: Audience, cx: &App) -> SharedString {
+    const HIDDEN: &str = "Hidden from everyone else.";
+    match audience {
+        Audience::Home => "Includes people who get an account later.".into(),
+        Audience::Private => "Hidden from everyone but you.".into(),
+        Audience::Circle(id) => match Circles::get(id, cx).filter(|circle| circle.name.is_some()) {
+            Some(group) => {
+                let me = cx.global::<Account>().me.person.id;
+                let people = Circle { name: None, ..group.clone() }.label(me, HomePeople::with_account(cx));
+                format!("{people}. {HIDDEN}").into()
+            }
+            None => HIDDEN.into(),
+        },
+    }
+}
+
 /// Every audience that this person can put something into right now, the home first.
 pub fn audiences(cx: &App) -> Vec<Audience> {
     let circles = Circles::all(cx).iter().map(|circle| Audience::Circle(circle.id));

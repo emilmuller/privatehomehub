@@ -4,6 +4,7 @@
 mod care;
 mod child;
 mod contacts;
+mod facts;
 mod groups;
 mod one_line;
 mod person;
@@ -20,7 +21,8 @@ use gpui_kit::{
     Stateful, Window, div, px,
 };
 use hub_app::{
-    Account, Circles, HomePeople, Loaded, Part, Section, failure, go_to_and, keep_in, online, show, words::capital,
+    Account, Circles, HomePeople, Loaded, Part, Section, did_not_work, failure, go_to_and, keep_in, online, show,
+    words::capital,
 };
 use hub_calendar_ui::{Birthday, Everybody, birthdays, next_for_everybody, read_birthday};
 use hub_client::{
@@ -52,6 +54,9 @@ pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |wind
                 go_to_and(PEOPLE.id, move |window, cx| show_contact(contact, window, cx), cx)
             }));
         }
+        if let Some(fact) = thing.is("home", "fact") {
+            return Some(Rc::new(move |_, cx| show_whose(fact, cx)));
+        }
         let person = thing.is("home", "person")?;
         Some(Rc::new(move |_, cx| show(person::thing(person, cx), cx)))
     });
@@ -61,6 +66,20 @@ fn show_contact(contact: Uuid, window: &mut Window, cx: &mut App) {
         this.contacts.update(cx, |contacts, cx| contacts.show(contact, window, cx));
         this.go(Here::Contacts, cx);
     });
+}
+
+/// Opens the person that a fact is about.
+fn show_whose(fact: Uuid, cx: &mut App) {
+    let session = Account::session(cx);
+    let found = online(cx, async move { session.fact(fact).await });
+    cx.spawn(async move |cx| {
+        let found = found.await;
+        cx.update(|cx| match found {
+            Ok(fact) => show(person::thing(fact.about, cx), cx),
+            Err(error) => did_not_work("Couldn't open it.", &error, cx),
+        });
+    })
+    .detach();
 }
 
 /// What the hub says when this has to be fetched again.

@@ -43,6 +43,7 @@ use hub_calendar::{Calendars, Viewer};
 use hub_changes::History;
 use hub_chat_ai::ChatAi;
 use hub_contacts::Contacts;
+use hub_facts::Facts;
 use hub_day::Days;
 use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_front::Fronts;
@@ -371,6 +372,7 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let contacts = Contacts::new(databases.home.clone(), databases.private_homes.clone());
+        let facts = Facts::new(databases.home.clone(), databases.private_homes.clone());
         let mail = Mail::new(hub_mail::Setup {
             era,
             databases: databases.accounts.clone(),
@@ -500,6 +502,7 @@ impl Hub {
             backups: backups.clone(),
             calendars: calendars.clone(),
             contacts,
+            facts,
             history: History::new(databases.home.clone(), databases.private_homes.clone()),
             screens: screens.clone(),
             agents: agents.clone(),

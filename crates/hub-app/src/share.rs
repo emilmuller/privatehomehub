@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     Account, Circles, HomePeople, Loaded, can_undo, did_not_work, failure, go_to, gone, online, seen_by, seen_by_icon,
-    visible_to, words::ago,
+    seen_by_means, visible_to, words::ago,
 };
 
 /// Something that people can share, or several things of one kind.
@@ -187,6 +187,7 @@ impl Share {
                 cx.notify();
             });
         }));
+        let count = before.len();
         let (session, area) = (Account::session(cx), self.thing.area.clone());
         let answer = online(cx, show_all(session, area.clone(), before, move |_| audience));
         cx.spawn(async move |this, cx| {
@@ -211,7 +212,13 @@ impl Share {
                     if let Some(sharing) = this.sharing.ready_mut().filter(|_| !done.is_empty()) {
                         sharing.audience = audience;
                     }
-                    this.trouble = trouble.as_ref().map(|error| failure(error, cx));
+                    this.trouble = trouble.as_ref().map(|error| match done.len() {
+                        0 => failure(error, cx),
+                        some => {
+                            let failed = count - some;
+                            format!("Couldn't change {failed} of {count}. {}", failure(error, cx)).into()
+                        }
+                    });
                     cx.notify();
                 });
                 // Nobody has to wait for it with the dialog open.
@@ -317,7 +324,7 @@ impl Share {
     fn at_home(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let now = self.audience();
-        let quiet = |words: &'static str| {
+        let quiet = |words: SharedString| {
             div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
         };
         if let Some(sharing) = self.sharing.ready().filter(|sharing| !sharing.can_move) {
@@ -338,13 +345,10 @@ impl Share {
         });
         let choice = choice.placeholder(if self.thing.only().is_some() { "" } else { "Mixed" });
         let words = match now {
-            _ if self.says_slow => "This can take a while. You can close this window.",
-            None if self.thing.only().is_some() => "",
-            None => "Not everyone can see the same ones now.",
-            Some(Audience::Circle(_)) => "No one else can tell that it exists.",
-            Some(Audience::Private) => "Only you can see it.",
-            Some(Audience::Home) if &*self.thing.area == ALBUMS => "They also see the photos in it.",
-            Some(Audience::Home) => "Everyone with an account here can see it.",
+            _ if self.says_slow => "This can take a while. You can close this window.".into(),
+            None if self.thing.only().is_some() => SharedString::default(),
+            None => "They don't all have the same setting.".into(),
+            Some(audience) => seen_by_means(audience, cx),
         };
         div().flex().flex_col().gap(px(6.)).child(choice).child(quiet(words)).into_any_element()
     }

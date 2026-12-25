@@ -60,7 +60,7 @@ pub mod words;
 
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
-pub use audience::{Circles, audiences, seen_by, seen_by_icon};
+pub use audience::{Circles, audiences, seen_by, seen_by_icon, seen_by_means};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;

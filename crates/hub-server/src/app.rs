@@ -14,6 +14,7 @@ use hub_calendar::Calendars;
 use hub_changes::History;
 use hub_chat_ai::ChatAi;
 use hub_contacts::Contacts;
+use hub_facts::Facts;
 use hub_crypto::password::PasswordServer;
 use hub_day::Days;
 use hub_files::Files;
@@ -63,6 +64,7 @@ pub struct App {
     pub backups: Backups,
     pub calendars: Calendars,
     pub contacts: Contacts,
+    pub facts: Facts,
     pub history: History,
     pub screens: Screens,
     pub agents: Agents,
@@ -159,6 +161,7 @@ pub fn router(app: App) -> Router {
         .merge(manage::router())
         .merge(circles::router())
         .merge(hub_contacts::router())
+        .merge(hub_facts::router())
         .merge(hub_changes::router())
         .merge(place::router())
         .merge(hub_weather::router())

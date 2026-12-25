@@ -10,29 +10,29 @@
 //! Which conversations belong to a project, and in which folder of a computer the AI works for it, is not in here: that
 //! belongs to one person and is kept where the AI cannot change it, in the books of `hub-agent`.
 
-use hub_home::{Home, HomeConnection, HomeError, Part};
+use hub_home::{Home, HomeConnection, HomeError, Tables};
 use hub_protocol::projects::ProjectThing;
 use jiff::Timestamp;
 use jiff_sqlx::Timestamp as SqlTimestamp;
-use sqlx::{AssertSqlSafe, Connection, PgConnection, migrate::Migrator};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use uuid::Uuid;
 
 /// What the kind of a project is called in `entities`.
 pub const KIND: &str = "project";
 
-const NEEDED: &[Part] = &[
-    ("projects", "id", "uuid"),
-    ("projects", "icon", "text"),
-    ("projects", "about", "text"),
-    ("projects", "made_by", "uuid"),
-    ("project_things", "project", "uuid"),
-    ("project_things", "thing", "uuid"),
-    ("project_things", "added_at", "timestamp with time zone"),
-];
-
-static TABLES: Migrator = sqlx::migrate!();
-/// Which of them a database has had.
-const DONE: &str = "_project_migrations";
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_project_migrations",
+    &[
+        ("projects", "id", "uuid"),
+        ("projects", "icon", "text"),
+        ("projects", "about", "text"),
+        ("projects", "made_by", "uuid"),
+        ("project_things", "project", "uuid"),
+        ("project_things", "thing", "uuid"),
+        ("project_things", "added_at", "timestamp with time zone"),
+    ],
+);
 
 type Result<T> = std::result::Result<T, HomeError>;
 
@@ -56,34 +56,7 @@ const ROWS: &str = "select id, name, icon, about, made_by, e.created_at from pro
 
 /// Puts the tables into a database.
 pub async fn furnish(home: Home) -> Result<()> {
-    get_ready(&home).await
-}
-
-/// Cheap after the first time, so it is done for everybody who asks: going back to an old restore point can take the
-/// tables away while the hub runs.
-async fn get_ready(home: &Home) -> Result<()> {
-    /// Only one at a time, so that nobody sees half of it.
-    static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    home.needs(NEEDED);
-    if !is_ready(home).await? {
-        let _one = PREPARING.lock().await;
-        if !is_ready(home).await? {
-            home.update(sqlx::migrate!(), DONE).await?;
-        }
-    }
-    Ok(())
-}
-
-async fn is_ready(home: &Home) -> Result<bool> {
-    let mut connection = home.connection().await?;
-    let there: bool =
-        sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
-    if !there {
-        return Ok(false);
-    }
-    let newest = format!("select max(version) from {DONE} where success");
-    let newest: Option<i64> = sqlx::query_scalar(AssertSqlSafe(newest)).fetch_one(&mut *connection).await?;
-    Ok(newest >= TABLES.iter().map(|migration| migration.version).max())
+    TABLES.furnish(&home).await
 }
 
 /// The projects of one person: those of the family and their own.
@@ -94,8 +67,8 @@ pub struct Projects {
 
 impl Projects {
     pub async fn open(home: &Home, private: &Home) -> Result<Self> {
-        get_ready(home).await?;
-        get_ready(private).await?;
+        TABLES.furnish(home).await?;
+        TABLES.furnish(private).await?;
         Ok(Self { home: home.clone(), private: private.clone() })
     }
 

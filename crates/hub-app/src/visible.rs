@@ -242,7 +242,7 @@ impl Render for ChoosePeople {
             (1, false) if is_there => "Only you can see what is in the group.".into(),
             (1, false) => "Select at least one other person.".into(),
             (_, true) => "You leave the group and can't see what is in it any more.".into(),
-            (_, false) => SharedString::from(format!("Visible to: {seen}. No one else can tell that it exists.")),
+            (_, false) => SharedString::from(format!("Visible to: {seen}. Hidden from everyone else.")),
         };
         let (hint, button, is_ready) = match self.wanted {
             Wanted::People => (

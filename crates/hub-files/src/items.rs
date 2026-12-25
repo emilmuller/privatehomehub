@@ -393,8 +393,8 @@ impl Files {
         self.show_all_to(viewer, &[item.id], &inside, to.space, Lands::In(to.parent)).await
     }
 
-    /// Lets these people see a file, or a folder with everything in it, and nobody else. It goes back to the folder that it
-    /// was in when they could see it the last time.
+    /// Lets these people see a file, or a folder with everything in it, and nobody else. It goes back to the folder and the
+    /// albums that it was in when they could see it the last time.
     pub(crate) async fn show_item_to(&self, viewer: &Viewer, id: Uuid, space: Audience) -> Result<()> {
         let item = self.own_item(viewer, id).await?;
         if item.audience == viewer.audience(space)? {
@@ -438,7 +438,10 @@ impl Files {
     ) -> Result<()> {
         let audience = viewer.audience(space)?;
         if inside.iter().any(|i| viewer.takes_away(i.audience, space) && i.uploaded_by != viewer.user) {
-            return Err(FilesError::NotAllowed("Only the person who added this can hide it from others"));
+            return Err(FilesError::NotAllowed(match inside {
+                [_] => "Only the person who added this can hide it from others",
+                _ => "Someone else added some of this. Only they can hide it from others",
+            }));
         }
         // The other audience has another key, so everything is sealed again first.
         for i in inside {
@@ -475,11 +478,25 @@ impl Files {
             .execute(&mut *tx)
             .await?;
         // Albums belong to an audience too, and posts to everybody.
-        sqlx::query("delete from album_items where item = any($1) and album is distinct from $2")
-            .bind(&ids)
-            .bind(album)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "with gone as (
+                delete from album_items where item = any($1) and album is distinct from $2 returning item, album, added_at)
+             insert into left_albums (item, album, added_at) select * from gone on conflict do nothing",
+        )
+        .bind(&ids)
+        .bind(album)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "with back as (
+                delete from left_albums l using albums a
+                where l.item = any($1) and a.id = l.album and a.audience = $2 returning l.item, l.album, l.added_at)
+             insert into album_items (item, album, added_at) select * from back on conflict do nothing",
+        )
+        .bind(&ids)
+        .bind(audience)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("delete from set_items where item = any($1)").bind(&ids).execute(&mut *tx).await?;
         if let Some(album) = album {
             sqlx::query("update albums set audience = $2 where id = $1")

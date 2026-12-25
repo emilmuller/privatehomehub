@@ -338,6 +338,7 @@ async fn whatever_is_shared_can_change_who_sees_it() {
     assert_eq!(leo.album(of_everyone, 0).await.unwrap().len(), 0, "nor is it in an album that they see");
     anna.show_to(ALBUMS, &album.to_string(), Audience::Home).await.unwrap();
     assert_eq!(leo.album(album, 0).await.unwrap().len(), 2);
+    assert_eq!(leo.album(of_everyone, 0).await.unwrap()[0].id, photos[0], "it goes back to where it was");
     // With a photo of someone else in it, not even whoever made the album can hide it.
     let photo = upload(&leo, Audience::Home, "c.png", &picture([40, 40, 200])).await;
     leo.add_to_album(album, photo.id).await.unwrap();

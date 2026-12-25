@@ -18,7 +18,7 @@ pub fn draw(columns: u16, cx: &App) -> Option<AnyElement> {
     let groups: Vec<_> = Circles::all(cx).iter().filter(|circle| circle.name.is_some()).collect();
     let words = match groups.is_empty() {
         true => "Share calendars, files, photos and notes with only some of the people at home.",
-        false => "Only the people in a group can tell that it exists.",
+        false => "Only the people in a group can see it and what is shared with it.",
     };
     let add = Button::new("add-group", "New group").icon(Icon::Add).on_click(|_, window, cx| add_group(window, cx));
     let heading = div()

@@ -9,7 +9,7 @@ use hub_app::{
     words::{capital, until},
 };
 use hub_calendar_ui::{Birthday, With, birthdays, next_with};
-use hub_client::protocol::{InviteCreated, PersonSummary, Role, contacts::Contacts, wiki::WikiCard};
+use hub_client::protocol::{InviteCreated, PersonSummary, Role, about::Fact, contacts::Contacts, wiki::WikiCard};
 use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
@@ -23,7 +23,7 @@ use super::{
     PEOPLE, TOPICS,
     care::{self, Care, decides_for, is_offered, looked_after_by},
     child::{self, Child},
-    first_name,
+    facts, first_name,
     one_line::{OneLine, Saved},
     ways::{self, Whose},
     wiki,
@@ -47,6 +47,8 @@ pub struct Person {
     people: Loaded<Vec<PersonSummary>>,
     birthdays: Loaded<Vec<Birthday>>,
     contacts: Loaded<Contacts>,
+    /// What whoever looks may know about them.
+    facts: Loaded<Vec<Fact>>,
     /// The pages of the wiki, of which some are about them.
     wiki: Loaded<Vec<WikiCard>>,
     next: Entity<With>,
@@ -75,6 +77,7 @@ impl Person {
         Loaded::follow(cx, TOPICS, |this: &mut Self| &mut this.people, |session| async move { session.people().await });
         Loaded::follow(cx, &["people", "calendars"], |this: &mut Self| &mut this.birthdays, birthdays);
         ways::follow(cx, |this: &mut Self| &mut this.contacts);
+        facts::follow(id, cx, |this: &mut Self| &mut this.facts);
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
         if !is_inner {
             // Windows come back before the hub has said who is at home, and names change.
@@ -101,6 +104,7 @@ impl Person {
             people: Loaded::Loading,
             birthdays: Loaded::Loading,
             contacts: Loaded::Loading,
+            facts: Loaded::Loading,
             wiki: Loaded::Loading,
             next: next_with(id, cx),
             photos: photos_of(id, cx),
@@ -424,6 +428,8 @@ impl Render for Person {
         let child = child.map(|child| part("Child account", child.into_any_element()));
         let there = person.as_ref().and_then(Option::as_ref);
         let ways = there.and_then(|person| self.ways(person, cx)).map(|ways| part("Contact details", ways));
+        let facts = there.zip(self.facts.ready()).map(|(person, facts)| facts::list(person, facts, cx));
+        let facts = facts.map(|facts| part("Details", facts));
         let wiki = there.and_then(|person| wiki::pages(&person.person.name, self.wiki.ready(), cx));
         let wiki = wiki.map(|pages| part("Wiki", div().mx(px(-8.)).child(pages).into_any_element()));
         let body = match person {
@@ -436,6 +442,7 @@ impl Render for Person {
                 .child(self.top(&person, people.as_deref().unwrap_or_default(), cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
                 .child(smooth("ways").in_gap(px(28.)).children(ways))
+                .child(smooth("facts").in_gap(px(28.)).children(facts))
                 .child(smooth("wiki").in_gap(px(28.)).children(wiki))
                 .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(smooth("child").in_gap(px(28.)).children(child))
