@@ -320,6 +320,7 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
             let start = FOR_THE_HOUSEHOLD.replace("{called}", &called).replace("{people}", &people);
             ("the people at home".into(), start)
         }
+        WorksFor::Group(_) => anyhow::bail!("nobody talks to the one who keeps the wiki of a group"),
     };
     let skills = skills::list(account).await?;
     let open = skills::seen(&skills, false, false);

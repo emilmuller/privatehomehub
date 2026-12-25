@@ -27,7 +27,7 @@ use crate::{
     books::{Books, Letter},
     chat::Chat,
     clock,
-    groups::Groups,
+    groups::{Group, Groups},
     happenings, initiative, minutes,
     standins::Candidate,
     tidy, timer, work,
@@ -62,6 +62,9 @@ pub enum WorksFor {
     Chat(Arc<Chat>),
     /// Everybody at home and nobody in particular, to keep the wiki of the family. It knows what everybody may know.
     Home,
+    /// Some of the people at home, to keep the wiki that they share. It knows what is in their group and what everybody may
+    /// know. Nobody talks to it, and it tells nobody anything.
+    Group(Group),
 }
 
 pub struct Account {
@@ -158,7 +161,7 @@ impl Account {
     pub fn chat(&self) -> Option<&Arc<Chat>> {
         match &self.works_for {
             WorksFor::Chat(chat) => Some(chat),
-            WorksFor::Person { .. } | WorksFor::Home => None,
+            WorksFor::Person { .. } | WorksFor::Home | WorksFor::Group(_) => None,
         }
     }
 
@@ -287,8 +290,10 @@ impl Account {
             chat.say(format!("**{title}**\n\n{text}").into());
             return Ok(());
         }
-        if matches!(self.works_for, WorksFor::Home) {
-            return self.tell_the_household(conversation, title, text, urgent).await;
+        match self.works_for {
+            WorksFor::Home => return self.tell_the_household(conversation, title, text, urgent).await,
+            WorksFor::Group(_) => return Ok(()),
+            WorksFor::Person { .. } | WorksFor::Chat(_) => {}
         }
         // People never see the conversation of a helper by itself.
         let conversation = match conversation {
@@ -381,6 +386,7 @@ impl Account {
             WorksFor::Person { user, .. } => Audience::Own(*user),
             WorksFor::Chat(chat) => Audience::Own(chat.memory()),
             WorksFor::Home => Audience::Home,
+            WorksFor::Group(group) => Audience::Own(group.id()),
         }
     }
 

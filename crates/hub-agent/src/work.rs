@@ -975,6 +975,11 @@ impl Thread {
             let text = "This needs permission, and nobody can give it here. Do without, or ask in the chat.";
             return Err(Failure(text.into()));
         }
+        if work.is_tidying() {
+            let text = "Not everyone who could see this may know what it is about, and nobody can be asked now. Only put it \
+                        where you write by yourself, with visible_to left out.";
+            return Err(Failure(text.into()));
+        }
         if work.is_unasked() {
             let text = "Nobody has asked for this, so nobody is asked to allow it. Do without, or make it a part of what \
                         you suggest.";

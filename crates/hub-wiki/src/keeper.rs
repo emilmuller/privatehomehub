@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use hub_index::{Audience, Key, OUTSIDE, is_private};
+use hub_index::{Audience, Key, OUTSIDE, Thing, is_private};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
 use uuid::Uuid;
@@ -323,6 +323,7 @@ impl Wiki {
 
     async fn thing(&self, key: &Key, sight: Sight) -> Result<Known> {
         let things = self.index().things(&self.reader, std::slice::from_ref(key)).await.map_err(WikiError::Source)?;
+        let is_private = |thing: &Thing| !self.is_shared && is_private(thing);
         let thing = things.into_iter().map(|(_, thing)| thing).find(|thing| sight == Sight::All || !is_private(thing));
         let thing = thing.ok_or_else(no_source)?;
         Ok(Known {

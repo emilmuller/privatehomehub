@@ -278,8 +278,9 @@ impl Agents {
         }
     }
 
-    /// Deletes everything the AI remembers of a chat, and what it planned there.
-    pub async fn forget_room(&self, memory: Uuid) -> anyhow::Result<()> {
+    /// Deletes everything the AI remembers of a chat, and what it planned there. The same for a group at home that nobody is
+    /// in any more, by its id.
+    pub async fn forget_all_of(&self, memory: Uuid) -> anyhow::Result<()> {
         let account = lock(&self.0.accounts).remove(&memory);
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {
             account.stop().await;

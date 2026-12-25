@@ -713,6 +713,16 @@ async fn what_is_private_stays_there() {
     assert_eq!(chat.cards(Sight::All).await.unwrap().len(), 1);
     let chat = kit.wikis.chat(CHAT, false).await.unwrap();
     assert!(chat.cards(Sight::All).await.unwrap().is_empty());
+    // What is only in a chat is no secret in there. For a person it is, as long as nobody says otherwise.
+    for (whose, wiki) in [(CHAT, &chat), (EMIL, &mine)] {
+        let berth = kit.drawer.put(Audience::Own(whose), "Berth", "The berth is number 14", &[]);
+        let berth = from(Evidence::Thing(berth), "berth is number 14");
+        let written = wiki.write(new_page("Harbour", vec![add("The berth is number 14", berth)])).await;
+        match whose {
+            CHAT => assert_eq!(written.unwrap().lines, [1]),
+            _ => refused(written, "it is private"),
+        }
+    }
     let found = kit.find(Reader::chat(CHAT, false), "boat").await;
     assert!(found.is_empty(), "{found:?}");
     kit.wikis.remove(CHAT).await.unwrap();

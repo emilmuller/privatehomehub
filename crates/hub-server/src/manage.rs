@@ -175,7 +175,7 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
     // Nobody could ever get to what is in these again.
     for circle in circles.forget(person).await? {
         circles.remove(circle).await?;
-        app.private_homes.remove(circle).await?;
+        app.agents.forget_all_of(circle).await?;
     }
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;

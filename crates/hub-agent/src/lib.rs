@@ -83,7 +83,7 @@ use uuid::Uuid;
 
 use account::{Account, Space, WorksFor, lock};
 use books::Books;
-use groups::Groups;
+use groups::{Group, Groups};
 use post::Post;
 use settings::Settings;
 use spending::Spending;
@@ -331,7 +331,7 @@ impl Agents {
                 tracing::error!("The AI cannot go on with the work for an account: {error:#}");
             }
         }
-        self.start_keeper().await;
+        self.start_keepers().await;
     }
 
     /// Stops working for an account that was removed. What is not finished goes on when it is restored.
@@ -343,12 +343,28 @@ impl Agents {
         }
     }
 
-    /// Lets the AI look after the wiki of the family, as soon as there is an AI.
-    async fn start_keeper(&self) {
-        if self.is_ready()
-            && let Err(error) = self.keeper().await
-        {
+    /// Lets the AI look after the wiki of the family and those of groups, as soon as there is an AI.
+    async fn start_keepers(&self) {
+        if !self.is_ready() {
+            return;
+        }
+        if let Err(error) = self.keeper().await {
             tracing::error!("Nobody looks after the wiki of the family: {error:#}");
+        }
+        for group in self.0.private_homes.circles().all() {
+            if let Err(error) = self.keeper_if_needed(group.id).await {
+                tracing::error!("Nobody looks after the wiki of a group: {error:#}");
+            }
+        }
+    }
+
+    /// Something is new in this group, if it is one, so somebody has to look after its wiki from now on.
+    async fn look_after_group(&self, id: Uuid) {
+        if self.is_ready()
+            && self.0.private_homes.circles().is_there(id)
+            && let Err(error) = self.keeper_of(id).await
+        {
+            tracing::error!("Nobody looks after the wiki of a group: {error:#}");
         }
     }
 
@@ -457,6 +473,23 @@ impl Agents {
         Ok(cell.get_or_try_init(|| self.open(FAMILY, WorksFor::Home)).await?.clone())
     }
 
+    /// The AI as the one who looks after the wiki of a group. It knows nothing but what is in the group and what everybody at
+    /// home may know.
+    async fn keeper_of(&self, group: Uuid) -> anyhow::Result<Arc<Account>> {
+        anyhow::ensure!(!self.0.shared.is_stopping(), "the hub is being switched off");
+        let circles = self.0.private_homes.circles();
+        anyhow::ensure!(circles.is_there(group), "this group is gone");
+        let works_for = || WorksFor::Group(Group::new(group, circles.clone()));
+        let cell = lock(&self.0.accounts).entry(group).or_default().clone();
+        Ok(cell.get_or_try_init(|| self.open(group, works_for())).await?.clone())
+    }
+
+    /// The same, as long as there is something to look after. Most groups only share a photo or an event.
+    async fn keeper_if_needed(&self, group: Uuid) -> anyhow::Result<Option<Arc<Account>>> {
+        let is_needed = self.0.books.is_there(group).await? || self.0.shared.wikis.is_there(group).await?;
+        Ok(if is_needed { Some(self.keeper_of(group).await?) } else { None })
+    }
+
     async fn open(&self, id: Uuid, works_for: WorksFor) -> anyhow::Result<Arc<Account>> {
         let books = self.0.books.open(id, Books::open).await?;
         let private = match works_for {
@@ -466,7 +499,7 @@ impl Agents {
         };
         let person = match works_for {
             WorksFor::Person { person, .. } => Some(person),
-            WorksFor::Chat(_) | WorksFor::Home => None,
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
         };
         let news = self.0.live.listen(id, person);
         let groups = Groups::new(&works_for, self.0.shared.home.home.clone(), self.0.private_homes.clone());

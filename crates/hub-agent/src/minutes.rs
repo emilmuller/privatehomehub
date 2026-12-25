@@ -298,7 +298,7 @@ async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<(
 fn chat_of(account: &Account) -> anyhow::Result<Uuid> {
     match &account.works_for {
         WorksFor::Chat(chat) => Ok(chat.room().chat),
-        WorksFor::Person { .. } | WorksFor::Home => anyhow::bail!("this is not a chat"),
+        WorksFor::Person { .. } | WorksFor::Home | WorksFor::Group(_) => anyhow::bail!("this is not a chat"),
     }
 }
 

@@ -129,6 +129,7 @@ impl Post {
             WorksFor::Person { user, .. } => user,
             WorksFor::Home => FAMILY,
             WorksFor::Chat(_) => anyhow::bail!("A chat asks the people who are in it"),
+            WorksFor::Group(_) => anyhow::bail!("Whoever keeps a wiki asks nobody"),
         };
         let account = self.agents()?.account(to.account, to.person).await?;
         let notice = match &question {
@@ -238,7 +239,7 @@ async fn screen_name(account: &Account) -> anyhow::Result<String> {
         WorksFor::Person { person, .. } => {
             account.home.home.person(person).await?.map(|person| person.name).unwrap_or_default()
         }
-        WorksFor::Chat(_) | WorksFor::Home => String::new(),
+        WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => String::new(),
     })
 }
 
