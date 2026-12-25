@@ -104,9 +104,9 @@ pub use file_kind::{is_markdown, is_text};
 pub use flow::{Flow, Shape, flow};
 pub use focus::{Reachable, ring_inside};
 pub use frame::{
-    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
-    set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
+    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, list_title, page_bounds, page_width, screen,
+    set_corner, set_rail, set_strip, show_window_menu, side, side_heading, side_icon, side_item, side_item_with,
+    side_title, side_width, side_widths, status_bar, to_go_to, up_and_down, window_menu_arrow, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, raised, sheet, well};
 pub use glide::{glides, takes_steps};

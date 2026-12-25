@@ -25,7 +25,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, ListKey, ListKeys, Notice, Picked,
-    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise,
+    RightClickMenu, Rows, Scrolls, Segmented, Side, StyledText, Tone, Toolbar, high, list_title, menu, motion::Rise,
     open_menu, page_bounds, page_width, progress_ring, screen, share_ring, side, side_heading, side_icon, side_item,
     side_item_with, side_title, smooth, with_bar, with_list,
 };

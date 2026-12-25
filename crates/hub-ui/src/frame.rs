@@ -592,6 +592,22 @@ pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, windo
         .child(div().relative().flex_none().occlude().child(tools))
 }
 
+/// The top of a second list between the first one and the page, such as the messages of a mailbox.
+pub fn list_title(title: impl Into<SharedString>, tools: impl IntoElement, cx: &App) -> Div {
+    let style = cx.style();
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(style.metrics.title_bar_height)
+        .pl(px(16.))
+        .pr(px(10.))
+        .child(drag_area())
+        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title.into()))
+        .child(div().relative().flex().items_center().gap(px(4.)).occlude().child(tools))
+}
+
 /// Moves the window. Lies under what is on the title bar.
 pub fn drag_area() -> impl IntoElement {
     div()
