@@ -5,10 +5,7 @@ use std::{fs, path::Path};
 
 use hub_client::{
     OldChatWriter, OldMessage, Session,
-    protocol::{
-        Space,
-        wiki::{SaveWikiPage, WikiOf},
-    },
+    protocol::{Audience, wiki::SaveWikiPage},
 };
 use jiff::{SignedDuration, Timestamp};
 
@@ -16,10 +13,11 @@ use crate::family::Family;
 
 pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     let boiler = "- Serviced every May by Lars from Varme & Vann\n- The valve is behind the white panel in the cellar";
-    know(&family.bob, WikiOf::Home, "Boiler", "How to look after the boiler", boiler).await?;
+    know(&family.bob, Audience::Home, "Boiler", "How to look after the boiler", boiler).await?;
     let mia = "- Emma's best friend since first grade\n- Can't have strawberries, she gets a rash";
-    know(&family.alice, WikiOf::Home, "Mia", "Emma's best friend", mia).await?;
-    know(&family.bob, WikiOf::Mine, "Presents", "Ideas for presents", "- Alice looks at the red kayak a lot").await?;
+    know(&family.alice, Audience::Home, "Mia", "Emma's best friend", mia).await?;
+    know(&family.bob, Audience::Private, "Presents", "Ideas for presents", "- Alice looks at the red kayak a lot")
+        .await?;
 
     fs::create_dir_all(scratch)?;
     for (session, name, text) in [
@@ -30,7 +28,7 @@ pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     ] {
         let path = scratch.join(name);
         fs::write(&path, text)?;
-        session.upload(&path, Space::Private, None, |_| {}).await?;
+        session.upload(&path, Audience::Private, None, |_| {}).await?;
         fs::remove_file(&path)?;
     }
 
@@ -56,7 +54,7 @@ pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     Ok(family.rose.save_old_chat(&mut chat, true).await?)
 }
 
-async fn know(session: &Session, of: WikiOf, name: &str, about: &str, text: &str) -> anyhow::Result<()> {
+async fn know(session: &Session, of: Audience, name: &str, about: &str, text: &str) -> anyhow::Result<()> {
     let page = SaveWikiPage {
         of,
         id: None,

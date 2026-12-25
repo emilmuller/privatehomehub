@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use hub_notice::Asked;
 use hub_protocol::{
-    calendar::{Audience, Calendar, EventStatus, Occurrence, When},
+    Audience,
+    calendar::{Calendar, EventStatus, Occurrence, When},
     notices::{Thing, ThingKind},
     weather::Forecast,
 };
@@ -101,7 +102,7 @@ impl Span {
 
 impl Plan {
     pub fn new(it: Occurrence, calendar: Option<&Calendar>, me: Uuid, nature: Nature) -> Self {
-        let private = calendar.is_some_and(|calendar| calendar.audience == Audience::OnlyMe);
+        let private = calendar.is_some_and(|calendar| calendar.audience == Audience::Private);
         Self { who: it.whose(calendar, me), private, nature, it }
     }
 

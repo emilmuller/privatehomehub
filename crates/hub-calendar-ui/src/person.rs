@@ -7,7 +7,7 @@ use gpui_kit::{App, Context, Entity, Window, div, px};
 use hub_app::{Account, Loaded, every_minute, online};
 use hub_client::{
     Error, Session,
-    protocol::{Person, calendar::*},
+    protocol::{Audience, Person, calendar::*},
 };
 use hub_ui::{ActiveStyle, StyledText};
 use jiff::{
@@ -197,7 +197,7 @@ pub(crate) fn plans_on(
             color,
             icon,
             is_mark,
-            is_private: calendar.is_some_and(|calendar| calendar.audience == Audience::OnlyMe),
+            is_private: calendar.is_some_and(|calendar| calendar.audience == Audience::Private),
         })
     };
     // Something without a length is on, too.

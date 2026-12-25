@@ -41,9 +41,7 @@ use hub_homes::{Homes, HomesError};
 use hub_live::Live;
 use hub_plugins::Plugins;
 use hub_protocol::{
-    ProblemCode,
-    calendar::Audience,
-    customize,
+    Audience, ProblemCode, customize,
     screens::{Dated, Doing, Glances, Look, Screen, Subject, Touch},
 };
 use hub_web::ApiError;
@@ -139,8 +137,8 @@ const BETTER: &str = "Replaced by the version from a hub update";
 pub async fn move_in(home: &Home, whose: Audience) -> Result<(), ScreenError> {
     furnish(home).await?;
     let all: &[First] = match whose {
-        Audience::Family => &[CHORES, PACKING],
-        Audience::OnlyMe => &[PACKING],
+        Audience::Home => &[CHORES, PACKING],
+        Audience::Private => &[PACKING],
     };
     for first in all {
         let mut connection = home.connection().await?;

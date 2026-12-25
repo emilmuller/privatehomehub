@@ -3,7 +3,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
 use hub_app::{Account, Loaded, failure, online};
-use hub_client::protocol::calendar::*;
+use hub_client::protocol::{Audience, calendar::*};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
     close_dialog, date_state, dialog_buttons, dialog_content, open_beside, region, smooth, switch,
@@ -425,7 +425,7 @@ impl Editor {
     /// Whom a meeting about the event is for: the people in it, or the whole family if it does not say.
     fn who_meets(&self) -> Option<Vec<Uuid>> {
         let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.details.calendar);
-        let is_for_all = calendar.is_some_and(|calendar| calendar.audience == Audience::Family);
+        let is_for_all = calendar.is_some_and(|calendar| calendar.audience == Audience::Home);
         let people: Vec<Uuid> = self.details.people.iter().map(|participant| participant.person).collect();
         (!is_for_all || !people.is_empty()).then_some(people)
     }
@@ -659,8 +659,8 @@ impl Editor {
         let ids: Vec<Uuid> = own.iter().map(|calendar| calendar.id).collect();
         let options = own.iter().map(|calendar| {
             let name = match calendar.audience {
-                Audience::Family => calendar.details.name.clone(),
-                Audience::OnlyMe => format!("{} (private)", calendar.details.name),
+                Audience::Home => calendar.details.name.clone(),
+                Audience::Private => format!("{} (private)", calendar.details.name),
             };
             hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
         });

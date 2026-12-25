@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use hub_files::Viewer;
 use hub_protocol::{
-    ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort, Space,
+    Audience, ChangeFile, DeedKind, Destination, File, FolderPlace, NewAlbum, NewFolder, NewTag, PhotoFacts, PhotoSort,
     ai::Area,
 };
 use jiff::{civil::DateTime, tz::TimeZone};
@@ -23,10 +23,10 @@ use crate::{account::WorksFor, clock, unasked::Back};
 const MOST: usize = 200;
 
 /// Where somebody means. Everything in a chat belongs to everybody at home.
-fn space(work: &Work, place: Place) -> Result<Space, Failure> {
+fn space(work: &Work, place: Place) -> Result<Audience, Failure> {
     match (place, &work.account.works_for) {
-        (Place::Home, _) => Ok(Space::Household),
-        (Place::Private, WorksFor::Person { .. }) => Ok(Space::Private),
+        (Place::Home, _) => Ok(Audience::Home),
+        (Place::Private, WorksFor::Person { .. }) => Ok(Audience::Private),
         (Place::Private, WorksFor::Chat(_) | WorksFor::Home) => {
             Err(Failure("A chat has no private files. Use home.".into()))
         }
@@ -38,7 +38,7 @@ async fn zone(work: &Work) -> Result<TimeZone, Failure> {
 }
 
 fn is_private(files: &[File]) -> bool {
-    files.iter().any(|file| file.space == Space::Private)
+    files.iter().any(|file| file.space == Audience::Private)
 }
 
 fn lines(files: &[File], zone: &TimeZone) -> String {
@@ -103,8 +103,8 @@ impl Job for BrowseFiles {
         let zone = zone(work).await?;
         let files = &work.account.hub.files;
         let place = input.place.map(|place| space(work, place)).transpose()?;
-        let fits = |space: Space| place.is_none_or(|place| place == space);
-        let mut rows: Vec<(Space, String)> = Vec::new();
+        let fits = |space: Audience| place.is_none_or(|place| place == space);
+        let mut rows: Vec<(Audience, String)> = Vec::new();
         match input.show {
             Part::Albums => {
                 let albums = files.albums(&viewer).await?.into_iter().map(|album| {
@@ -118,7 +118,7 @@ impl Job for BrowseFiles {
                         let can = if home.can_edit { "can be changed" } else { "can't be changed" };
                         format!("belongs to the home “{}”, {can}", home.name)
                     });
-                    (Space::Household, format!("“{}” ({count}, {whose}, id {})", album.name, album.id))
+                    (Audience::Home, format!("“{}” ({count}, {whose}, id {})", album.name, album.id))
                 }));
             }
             Part::Folders => {
@@ -138,8 +138,8 @@ impl Job for BrowseFiles {
                 let spaces = match input.folder {
                     Some(folder) => vec![files.file(&viewer, folder).await?.space],
                     // To a chat both are the same.
-                    None if !matches!(work.account.works_for, WorksFor::Person { .. }) => vec![Space::Household],
-                    None => [Space::Household, Space::Private].into_iter().filter(|space| fits(*space)).collect(),
+                    None if !matches!(work.account.works_for, WorksFor::Person { .. }) => vec![Audience::Home],
+                    None => [Audience::Home, Audience::Private].into_iter().filter(|space| fits(*space)).collect(),
                 };
                 for space in spaces {
                     let inside = files.list(&viewer, space, input.folder, input.skip.into()).await?;
@@ -181,7 +181,7 @@ impl Job for BrowseFiles {
         if all > MOST {
             text += &format!("[There are more. Go on with skip {}.]\n", input.skip as usize + MOST);
         }
-        Ok(Output { text, private: rows.iter().any(|(space, _)| *space == Space::Private) })
+        Ok(Output { text, private: rows.iter().any(|(space, _)| *space == Audience::Private) })
     }
 }
 
@@ -192,8 +192,8 @@ fn listed<'a>(files: impl IntoIterator<Item = &'a File>) -> String {
     names[..names.len().min(20)].join("\n") + &more
 }
 
-fn whose(space: Space) -> &'static str {
-    if space == Space::Private { "private" } else { "home" }
+fn whose(space: Audience) -> &'static str {
+    if space == Audience::Private { "private" } else { "home" }
 }
 
 /// Such as "House/Insurance".
@@ -208,7 +208,7 @@ fn path(folders: &[FolderPlace], folder: &FolderPlace) -> String {
 /// Asks before the family sees something private, and before a conversation that knows something private writes where
 /// the family reads.
 fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: String) -> Option<Request> {
-    let private: Vec<&File> = touched.iter().filter(|file| file.space == Space::Private).collect();
+    let private: Vec<&File> = touched.iter().filter(|file| file.space == Audience::Private).collect();
     if reaches_home && !private.is_empty() {
         return Some(Request {
             keys: vec!["files:share".into()],
@@ -218,7 +218,7 @@ fn before_changing(work: &Work, touched: &[File], reaches_home: bool, what: Stri
             always: None,
         });
     }
-    let at_home = reaches_home || touched.iter().any(|file| file.space == Space::Household);
+    let at_home = reaches_home || touched.iter().any(|file| file.space == Audience::Home);
     if !at_home {
         return None;
     }
@@ -339,7 +339,7 @@ impl Job for ChangeFiles {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let viewer = viewer(work).await?;
         let touched = those(work, &viewer, &input.ids).await;
-        let reaches_home = input.has_destination() && input.destination(work, &viewer).await?.space == Space::Household;
+        let reaches_home = input.has_destination() && input.destination(work, &viewer).await?.space == Audience::Home;
         let mut what = Self::title(input);
         if let Some(name) = &input.name {
             what += &format!(": {name}");
@@ -550,15 +550,15 @@ impl Job for ArrangePhotos {
         {
             return Ok(Some(request));
         }
-        let mut at_home = touched.iter().any(|file| file.space == Space::Household);
+        let mut at_home = touched.iter().any(|file| file.space == Audience::Home);
         at_home |= input.change == Arrangement::CreateAlbum && input.place == Some(Place::Home);
         if let Some(album) = input.album {
             let albums = files.albums(&viewer).await?;
-            at_home |= albums.iter().any(|other| other.id == album && other.space == Space::Household);
+            at_home |= albums.iter().any(|other| other.id == album && other.space == Audience::Home);
         }
         if let Some(done) = input.done {
             let deeds = files.deeds(&viewer).await?;
-            at_home |= deeds.iter().any(|deed| deed.id == done && deed.space == Space::Household);
+            at_home |= deeds.iter().any(|deed| deed.id == done && deed.space == Audience::Home);
         }
         Ok(before_changing(work, &[], at_home, Self::title(input)))
     }
@@ -577,7 +577,7 @@ impl Job for ArrangePhotos {
                 work.can_go_back(Back::RemoveAlbum { id: album.id }).await?;
                 let made = format!("Made the album “{}” in {}, id {}.", album.name, whose(space), album.id);
                 if photos.is_empty() {
-                    return Ok(Output { text: made, private: space == Space::Private });
+                    return Ok(Output { text: made, private: space == Audience::Private });
                 }
                 match each(photos, |id| files.add_to_album(viewer, album.id, id)).await {
                     Ok((added, failed)) => format!("{made} It has {}.{failed}", many(added.len(), "photo")),

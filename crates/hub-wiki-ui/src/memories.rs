@@ -9,7 +9,10 @@ use hub_app::{
     Account, Loaded, every_minute, failure, on_change, online, show, thing,
     words::{ago, capital},
 };
-use hub_client::protocol::wiki::{NewWikiMemo, WikiMemo, WikiOf};
+use hub_client::protocol::{
+    Audience,
+    wiki::{NewWikiMemo, WikiMemo},
+};
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Segmented, StyledText, Tone, Toolbar, screen,
     smooth,
@@ -24,7 +27,7 @@ const AT_ONCE: usize = 50;
 const PARTS: [&str; 2] = ["Shared", "Private"];
 
 pub struct Memories {
-    of: WikiOf,
+    of: Audience,
     memos: Loaded<Vec<WikiMemo>>,
     /// There may be older ones.
     has_more: bool,
@@ -44,7 +47,7 @@ pub struct Memories {
 
 impl Memories {
     /// All of them, with this one in view.
-    pub fn new(one: Option<(WikiOf, Uuid)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(one: Option<(Audience, Uuid)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new = cx.new(|cx| InputState::new(window, cx).placeholder("Add a memory"));
         let typing = cx.subscribe_in(&new, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -55,7 +58,7 @@ impl Memories {
         every_minute(cx);
         let scroll = ScrollHandle::new();
         let mut this = Self {
-            of: one.map_or(WikiOf::Home, |(of, _)| of),
+            of: one.map_or(Audience::Home, |(of, _)| of),
             memos: Loaded::Loading,
             has_more: false,
             is_loading: false,
@@ -114,7 +117,7 @@ impl Memories {
         .detach();
     }
 
-    fn turn_to(&mut self, of: WikiOf, cx: &mut Context<Self>) {
+    fn turn_to(&mut self, of: Audience, cx: &mut Context<Self>) {
         if self.of != of {
             (self.of, self.memos, self.trouble, self.is_sought) = (of, Loaded::Loading, None, false);
             self.load(0, cx);
@@ -266,9 +269,9 @@ impl Render for Memories {
             window.on_next_frame(|window, _| window.refresh());
         }
         let this = cx.weak_entity();
-        let selected = usize::from(self.of == WikiOf::Mine);
+        let selected = usize::from(self.of == Audience::Private);
         let parts = Segmented::new("whose-memories", &PARTS, selected, move |part, _, cx| {
-            let of = if part == 0 { WikiOf::Home } else { WikiOf::Mine };
+            let of = if part == 0 { Audience::Home } else { Audience::Private };
             let _ = this.update(cx, |this, cx| this.turn_to(of, cx));
         });
         let list = match &self.memos {
@@ -276,10 +279,10 @@ impl Render for Memories {
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };
         let about = match self.of {
-            WikiOf::Home => {
+            Audience::Home => {
                 "Facts that everyone at home and your assistant can use. Deleting one also removes it from the pages that use it."
             }
-            WikiOf::Mine => {
+            Audience::Private => {
                 "Only you and your assistant can see these. Deleting one also removes it from the pages that use it."
             }
         };

@@ -17,7 +17,7 @@ use hub_app::{Account, Loaded, OtherHomes, Thing, close_tab, failure, now_showin
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Space, Tag, WallPhoto,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Tag, WallPhoto,
         Within,
         homes::{ALBUMS, FILES},
     },
@@ -121,7 +121,7 @@ pub struct Viewer {
     /// Where the hub sees faces, and in which photo.
     faces: Option<(Uuid, Vec<Face>)>,
     /// Photos of another home that were copied from here, so that nobody does it twice.
-    kept: Vec<(Uuid, Space)>,
+    kept: Vec<(Uuid, Audience)>,
     /// The pointer is on the photo.
     over: bool,
     /// A face somebody clicked, and where.
@@ -949,9 +949,9 @@ impl Viewer {
         }
         if fixed {
             let keep = Picked::from("Save a copy for everyone at home").icon(Icon::People);
-            all.push((keep, |this, _, cx| this.keep(Space::Household, cx)));
+            all.push((keep, |this, _, cx| this.keep(Audience::Home, cx)));
             let mine = Picked::from("Save a private copy").icon(Icon::Lock);
-            all.push((mine, |this, _, cx| this.keep(Space::Private, cx)));
+            all.push((mine, |this, _, cx| this.keep(Audience::Private, cx)));
         }
         if !self.photos[self.index].video && !fixed {
             let show: Does = |this, _, cx| show_on_home(this.current(), cx);
@@ -1003,7 +1003,7 @@ impl Viewer {
         photo.away || photo.within.is_some()
     }
 
-    fn with_document(&self, cx: &mut Context<Self>, does: fn(Space, &Within, &mut App)) {
+    fn with_document(&self, cx: &mut Context<Self>, does: fn(Audience, &Within, &mut App)) {
         let photo = &self.photos[self.index];
         if let Some(within) = &photo.within {
             does(photo.space, within, cx);
@@ -1011,7 +1011,7 @@ impl Viewer {
     }
 
     /// Copies a photo of another home, or a picture in a document, to the photos of this home, where it stays.
-    fn keep(&mut self, space: Space, cx: &mut Context<Self>) {
+    fn keep(&mut self, space: Audience, cx: &mut Context<Self>) {
         if !self.kept.contains(&(self.current(), space)) {
             self.kept.push((self.current(), space));
             let to = Destination { space, parent: None };
@@ -1416,8 +1416,8 @@ impl Viewer {
                     div()
                         .mt(px(10.))
                         .ml(px(-10.))
-                        .child(keep("keep-home", "Save a shared copy", Space::Household, Icon::People))
-                        .child(keep("keep-mine", "Save a private copy", Space::Private, Icon::Lock)),
+                        .child(keep("keep-home", "Save a shared copy", Audience::Home, Icon::People))
+                        .child(keep("keep-mine", "Save a private copy", Audience::Private, Icon::Lock)),
                 ),
             )
             .into_any_element()
@@ -1431,7 +1431,7 @@ impl Viewer {
         let me = cx.global::<Account>().me.person.clone();
         let shown = self.details.show(cx, |details| {
             let file = &details.file;
-            let private = file.space == Space::Private;
+            let private = file.space == Audience::Private;
             let part = |title: &'static str| {
                 div().text_caption(&style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(10.)).child(title)
             };

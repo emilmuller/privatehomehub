@@ -14,7 +14,7 @@ use common::{
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Content, Wish},
-    protocol::Space,
+    protocol::Audience,
 };
 
 /// Signs in on one more device.
@@ -112,17 +112,17 @@ async fn chats_go_on_after_a_restore() {
 async fn folders_notice_that_the_hub_went_back() {
     let hub = TestHub::start().await;
     let (emil, _) = family(&hub).await;
-    let before = upload(&emil, Space::Private, "before.txt", b"before").await;
+    let before = upload(&emil, Audience::Private, "before.txt", b"before").await;
     let disk = tempfile::tempdir().unwrap();
     let key = back_up(&emil, disk.path()).await;
-    let after = upload(&emil, Space::Private, "after.txt", b"after").await;
+    let after = upload(&emil, Audience::Private, "after.txt", b"after").await;
     let tree = emil.tree(None).await.unwrap();
     assert_eq!(tree.items.len(), 2);
 
     let hub = hub.restore_from(disk.path(), &key).await;
     // Enough to be past everything the folder on this computer knows.
     for n in 0..30 {
-        upload(&emil, Space::Private, &format!("{n}.txt"), format!("content {n}").as_bytes()).await;
+        upload(&emil, Audience::Private, &format!("{n}.txt"), format!("content {n}").as_bytes()).await;
     }
     let now = emil.tree(Some(&tree.cursor)).await.unwrap();
     assert!(now.complete, "the folder would go on thinking that {} is safe on the hub", after.name);

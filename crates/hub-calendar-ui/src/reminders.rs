@@ -5,7 +5,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 use gpui_kit::{App, Context, SharedString, Task};
 use hub_app::{About, Account, Nudge, Says, keep, line, nudge, nudges, on_change, online, take_back};
 use hub_calls_ui::can_join;
-use hub_client::protocol::calendar::*;
+use hub_client::protocol::{Audience, calendar::*};
 use jiff::{SignedDuration, Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -207,7 +207,7 @@ fn says(occurrence: &Occurrence, calendar: Option<&Calendar>, now: Timestamp, zo
         everything: line(title.clone(), place.map_or_else(|| when.clone(), |place| format!("{when} · {place}"))),
         // What the family has in its calendar is no secret of one of them.
         name: match calendar {
-            Some(Calendar { audience: Audience::Family, .. }) => line(title, when),
+            Some(Calendar { audience: Audience::Home, .. }) => line(title, when),
             _ => nothing.clone(),
         },
         nothing,
@@ -260,7 +260,7 @@ mod tests {
         (dentist.title, dentist.location) = ("Dentist".into(), "Main Street 1".into());
         let mut calendar = Calendar {
             id: dentist.calendar,
-            audience: Audience::Family,
+            audience: Audience::Home,
             version: 1,
             details: CalendarDetails {
                 name: "Home".into(),
@@ -283,7 +283,7 @@ mod tests {
         assert!(!all.name.words.contains("Main Street"));
         assert_eq!(all.nothing.title, "Reminder");
 
-        calendar.audience = Audience::OnlyMe;
+        calendar.audience = Audience::Private;
         assert_eq!(says(Some(&calendar)).name, all.nothing);
         assert_eq!(says(None).name, all.nothing, "nobody knows whose it is");
     }

@@ -7,22 +7,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    Location,
+    Audience, Location,
     accounts::{Account, Service},
     homes::Access,
     sky::SkyScene,
 };
-
-/// Who can see a calendar and everything in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    /// Everyone with an account on this hub.
-    #[default]
-    Family,
-    /// Only the person who made it. Kept in a database nobody else can open, not even through the AI.
-    OnlyMe,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calendar {
@@ -537,7 +526,7 @@ impl Occurrence {
         }
         match calendar {
             Some(calendar) if !calendar.details.people.is_empty() => calendar.details.people.clone(),
-            Some(calendar) if calendar.audience == Audience::OnlyMe && self.look.is_happening() => vec![me],
+            Some(calendar) if calendar.audience == Audience::Private && self.look.is_happening() => vec![me],
             _ => vec![],
         }
     }

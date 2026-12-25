@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use hub_calendar::{Answer, Asked, Provided, Provider, Touched};
 use hub_emoji::Languages;
 use hub_protocol::{
-    calendar::{Audience, Look, ProviderAbout, When},
+    Audience,
+    calendar::{Look, ProviderAbout, When},
     screens::{Act, Dated, Doing, Screen},
 };
 use jiff::{ToSpan, tz::TimeZone};
@@ -100,7 +101,7 @@ fn about(screen: Screen) -> ProviderAbout {
         about: screen.about,
         icon: icon.unwrap_or_default(),
         options: vec![],
-        offer: Some(if screen.private { Audience::OnlyMe } else { Audience::Family }),
+        offer: Some(if screen.private { Audience::Private } else { Audience::Home }),
     }
 }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use hub_client::{
     Hub as FoundHub, Session,
-    protocol::{File, Space, homes::HomeState},
+    protocol::{Audience, File, homes::HomeState},
 };
 use uuid::Uuid;
 
@@ -51,7 +51,7 @@ pub async fn friends() -> Friends {
     Friends { hub, other, emil, anna, kari, kari_home, our_home }
 }
 
-pub async fn upload(session: &Session, space: Space, name: &str, content: &[u8]) -> File {
+pub async fn upload(session: &Session, space: Audience, name: &str, content: &[u8]) -> File {
     let device = tempfile::tempdir().unwrap();
     let path = device.path().join(name);
     std::fs::write(&path, content).unwrap();

@@ -11,7 +11,7 @@ use std::{
 use common::{TestHub, back_up, config, family, friends::upload, refusal};
 use hub_client::{
     Hub as FoundHub, Session,
-    protocol::{Folder, HubLink, PlaceConfig, PreviewSize, ProblemCode, Secret, Space},
+    protocol::{Audience, Folder, HubLink, PlaceConfig, PreviewSize, ProblemCode, Secret},
 };
 use hub_postgres::Engine;
 use hub_server::{End, run, stop};
@@ -42,7 +42,7 @@ fn place(path: &Path) -> PlaceConfig {
 async fn a_new_hub_becomes_the_one_that_was_lost() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let beach = upload(&anna, Space::Private, "beach.jpg", &photo()).await;
+    let beach = upload(&anna, Audience::Private, "beach.jpg", &photo()).await;
     has_preview(&anna, beach.id).await;
     let before = anna.preview(beach.id, PreviewSize::Small).await.unwrap();
     // The lost hub ran on another system.

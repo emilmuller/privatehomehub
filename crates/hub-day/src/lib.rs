@@ -27,7 +27,8 @@ use hub_calendar::{Calendars, Viewer};
 use hub_home::{Home, PrivateHomes};
 use hub_notice::{Answer, Asked, Lookout, NoticeError, Notices};
 use hub_protocol::{
-    calendar::{AgendaRequest, Audience, Calendar, CalendarContent, EditEvent, Look, Participant, Reply, Scope},
+    Audience,
+    calendar::{AgendaRequest, Calendar, CalendarContent, EditEvent, Look, Participant, Reply, Scope},
     day::Day,
     notices::{Notice, Pressed},
 };
@@ -111,11 +112,11 @@ impl Days {
     }
 
     async fn private(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::OnlyMe).await
+        Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::Private).await
     }
 
     async fn family(&self) -> Result<Store> {
-        Store::open(self.0.setup.home.clone(), Audience::Family).await
+        Store::open(self.0.setup.home.clone(), Audience::Home).await
     }
 
     /// Collects everything about the days ahead that somebody can see.

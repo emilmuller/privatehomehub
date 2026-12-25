@@ -5,7 +5,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_app::{OtherHomes, ToShare, hide_shared, share};
 use hub_client::protocol::{
-    calendar::{Audience, Calendar, CalendarContent},
+    Audience,
+    calendar::{Calendar, CalendarContent},
     homes::CALENDARS,
 };
 use hub_ui::{
@@ -34,8 +35,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
     let family: Vec<_> =
-        of(|calendar| calendar.audience == Audience::Family).filter(|c| !is_combined(c) && !is_theirs(c)).collect();
-    let mine: Vec<_> = of(|calendar| calendar.audience == Audience::OnlyMe).filter(|c| !is_combined(c)).collect();
+        of(|calendar| calendar.audience == Audience::Home).filter(|c| !is_combined(c) && !is_theirs(c)).collect();
+    let mine: Vec<_> = of(|calendar| calendar.audience == Audience::Private).filter(|c| !is_combined(c)).collect();
     let combined: Vec<_> = of(|_| true).filter(|c| is_combined(c)).collect();
     let mut groups: Vec<AnyElement> = Vec::new();
     let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = vec![

@@ -55,9 +55,7 @@ use hub_notice::Notices;
 use hub_papers::{Papers, Reader};
 use hub_plugins::Plugins;
 use hub_posts::Posts;
-use hub_protocol::{
-    HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, calendar::Audience, normalize_username,
-};
+use hub_protocol::{Audience, HubKey, HubLink, RestorePoint, RestorePointReason, ai::Absence, normalize_username};
 use hub_screens::Screens;
 use hub_sources::Sources;
 use hub_updates::Updates;
@@ -474,7 +472,7 @@ impl Hub {
         );
         let readers = readers(&databases).await?;
         let audiences = audiences(&databases, &chat_ai).await?;
-        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
+        if let Err(error) = hub_screens::move_in(&databases.home, Audience::Home).await {
             tracing::warn!(%error, "the home begins without the screens every home has");
         }
 

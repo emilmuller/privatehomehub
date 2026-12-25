@@ -9,7 +9,7 @@ use anyhow::Context;
 use futures::{StreamExt, TryStreamExt};
 use hub_client::{
     Session, Topic,
-    protocol::{File, NewAlbum, NewTag, Person, Space},
+    protocol::{Audience, File, NewAlbum, NewTag, Person},
 };
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 
@@ -21,7 +21,7 @@ struct Photo {
     name: String,
     taken: DateTime,
     album: &'static str,
-    space: Space,
+    space: Audience,
     /// What Open Images calls it.
     id: &'static str,
 }
@@ -35,7 +35,7 @@ fn photos() -> impl Iterator<Item = Photo> {
             name: format!("IMG_{}.jpg", 4211 + n),
             taken: next().parse().expect("photos.tab starts with a date and a time"),
             album: next(),
-            space: if next() == "private" { Space::Private } else { Space::Household },
+            space: if next() == "private" { Audience::Private } else { Audience::Home },
             id: next(),
         }
     })
@@ -62,7 +62,7 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
             }
             set_time(&path, photo.taken)?;
             // What is private is Bob's.
-            let who = if photo.space == Space::Private { photographers[0] } else { photographers[n % 3] };
+            let who = if photo.space == Audience::Private { photographers[0] } else { photographers[n % 3] };
             let file = who.upload(&path, photo.space, None, |_| {}).await?;
             anyhow::Ok((photo, file))
         })
@@ -75,7 +75,7 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
     let mut albums = HashMap::new();
     for (photo, file) in files.iter().filter(|(photo, _)| !photo.album.is_empty()) {
         if !albums.contains_key(photo.album) {
-            let album = NewAlbum { space: Space::Household, name: photo.album.into() };
+            let album = NewAlbum { space: Audience::Home, name: photo.album.into() };
             albums.insert(photo.album, family.alice.create_album(&album).await?.id);
         }
         family.alice.add_to_album(albums[photo.album], file.id).await?;
@@ -84,7 +84,7 @@ pub async fn add(family: &Family, cache: &Path) -> anyhow::Result<()> {
         let path = cache.join(name);
         fs::write(&path, content)?;
         set_time(&path, taken.parse()?)?;
-        let file = family.bob.upload(&path, Space::Household, None, |_| {}).await?;
+        let file = family.bob.upload(&path, Audience::Home, None, |_| {}).await?;
         family
             .alice
             .add_to_album(*albums.get(album).context("a video is in an album without photos")?, file.id)
@@ -160,7 +160,7 @@ async fn talk(family: &Family, files: &[(Photo, File)]) -> anyhow::Result<()> {
     let alice = family.alice.me().await?.person;
     let emma = family.emma.me().await?.person;
     let rose = family.rose.me().await?.person;
-    let shared: Vec<&(Photo, File)> = files.iter().filter(|(photo, _)| photo.space == Space::Household).collect();
+    let shared: Vec<&(Photo, File)> = files.iter().filter(|(photo, _)| photo.space == Audience::Home).collect();
     let who_was_there: [&[&Person]; 7] =
         [&[&emma, &family.leo], &[&bob], &[&alice, &family.leo], &[], &[&rose, &alice], &[&emma], &[&family.leo, &bob]];
     for ((_, file), people) in shared.iter().zip(who_was_there.iter().cycle()) {

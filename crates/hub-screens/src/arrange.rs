@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use hub_home::Home;
 use hub_protocol::{
-    calendar::Audience,
+    Audience,
     customize::{
         ArrangedPage, Arrangement, Customization, CustomizationState, Customize, PAGES, PageChange, SCREEN, SETTINGS,
         built_in,
@@ -191,7 +191,7 @@ impl Screens {
     pub(crate) async fn customizations(&self, asking: Asking) -> Result<Vec<Customization>, ScreenError> {
         let own = self.private.open(asking.user).await?.home;
         let mut all = Vec::new();
-        for (home, whose) in [(&self.family, Audience::Family), (&own, Audience::OnlyMe)] {
+        for (home, whose) in [(&self.family, Audience::Home), (&own, Audience::Private)] {
             all.extend(arranged(home, whose).await?);
             all.extend(versions::changes(home, whose).await?);
         }
@@ -291,7 +291,7 @@ async fn arranged(home: &Home, whose: Audience) -> Result<Vec<Customization>, Sc
             screen: None,
             title: title(&changes, own_name).to_owned(),
             why: made.why,
-            for_everyone: whose == Audience::Family,
+            for_everyone: whose == Audience::Home,
             by: made.made_by,
             by_assistant: made.by_assistant,
             at: made.created_at.to_jiff(),

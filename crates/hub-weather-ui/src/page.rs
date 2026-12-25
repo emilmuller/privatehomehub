@@ -15,8 +15,8 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Location,
-        calendar::{Audience, Calendar, CalendarContent, CalendarDetails, NewCalendar},
+        Audience, Location,
+        calendar::{Calendar, CalendarContent, CalendarDetails, NewCalendar},
         weather::Forecast,
     },
 };
@@ -386,7 +386,7 @@ impl WeatherPage {
         }
         if has_calendar || spot.place.is_some() {
             let words = if spot.place.is_some() { "Remove" } else { "Remove from calendar" };
-            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Family);
+            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Home);
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
                 (true, true) => remove.note("Also from everyone's calendar"),
@@ -465,7 +465,7 @@ impl WeatherPage {
             Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds().opens_menu();
         let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
         bar.right(menu("keep", button, Anchor::TopRight, who, move |at, _, cx| {
-            let audience = if at == 0 { Audience::Family } else { Audience::OnlyMe };
+            let audience = if at == 0 { Audience::Home } else { Audience::Private };
             let _ = this.update(cx, |this, cx| this.keep(&spot, audience, cx));
         }))
     }

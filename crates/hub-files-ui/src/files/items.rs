@@ -9,7 +9,7 @@ use gpui_kit::{
     Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
 use hub_app::{DraggedFiles, Loaded, OtherHomes, is_anything_done, undo, words};
-use hub_client::protocol::{File, FileKind, Space, homes::FILES};
+use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
     ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, home_sign,
     lasso, open_menu, progress_ring, pull_edge, pulled,
@@ -552,7 +552,7 @@ impl Explorer {
             Where::Found(_) => (Icon::Search, "No results", "Try a different name."),
             Where::Trash => (Icon::Delete, "The trash is empty", "Deleted items stay here for 30 days."),
             Where::Recent => (Icon::Clock, "No recent files", "Your latest files show up here."),
-            Where::Top(Space::Private) => {
+            Where::Top(Audience::Private) => {
                 (Icon::Lock, "Private files", "Only you can see files here. Not even administrators can.")
             }
             _ => (Icon::Folder, "This folder is empty", "Drag files or folders here, or paste them."),

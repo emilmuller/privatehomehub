@@ -62,7 +62,7 @@ pub fn fits(card: &WikiCard, words: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::wiki::WikiOf;
+    use hub_client::protocol::Audience;
     use jiff::Timestamp;
     use uuid::Uuid;
 
@@ -70,7 +70,7 @@ mod tests {
 
     fn card(folder: &str, name: &str) -> WikiCard {
         WikiCard {
-            of: WikiOf::Home,
+            of: Audience::Home,
             id: Uuid::now_v7(),
             folder: folder.into(),
             name: name.into(),

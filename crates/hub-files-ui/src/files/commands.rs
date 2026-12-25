@@ -4,7 +4,7 @@
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Window, div, px};
-use hub_client::protocol::Space;
+use hub_client::protocol::Audience;
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, menu, page_width};
 
 use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, places::Where, spans};
@@ -67,7 +67,7 @@ impl Explorer {
         let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         let able = if files.is_empty() { Vec::new() } else { self.deeds(&files, cx) };
         let target = self.folders.read(cx).target(&self.here);
-        let is_shared = files.iter().any(|file| file.space == Space::Household);
+        let is_shared = files.iter().any(|file| file.space == Audience::Home);
         let deeds: &[Deed] = match (&self.here, room < ROOM_FOR_ALL) {
             (Where::Trash, _) => &[Deed::BringBack, Deed::Erase],
             (_, true) => &[Deed::Rename, Deed::Share, Deed::Save, Deed::Trash],
