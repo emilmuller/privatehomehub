@@ -394,7 +394,7 @@ type OnMenu = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct Launcher {
     id: ElementId,
-    icon: Icon,
+    picture: AnyElement,
     name: SharedString,
     waiting: usize,
     is_open: bool,
@@ -415,7 +415,7 @@ impl Launcher {
     ) -> Self {
         Self {
             id: id.into(),
-            icon,
+            picture: icon.size(px(32.)).painted().flex_none().into_any_element(),
             name: name.into(),
             waiting: 0,
             is_open: false,
@@ -433,6 +433,12 @@ impl Launcher {
 
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
+        self
+    }
+
+    /// In place of the icon, and as large as that.
+    pub fn picture(mut self, picture: impl IntoElement) -> Self {
+        self.picture = picture.into_any_element();
         self
     }
 
@@ -490,7 +496,7 @@ impl RenderOnce for Launcher {
                     on_menu(event.position, window, cx);
                 })
             })
-            .child(self.icon.size(px(32.)).painted().flex_none())
+            .child(self.picture)
             .child(div().max_w_full().px(px(1.)).truncate().text_caption(&style).text_color(c.text).child(self.name))
             .when(self.is_open, |this| {
                 this.child(

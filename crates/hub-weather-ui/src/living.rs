@@ -58,6 +58,12 @@ pub struct Look {
     pub moves: bool,
     /// The height of the glass at the bottom, its distance from the sides, and how round it is.
     pub glass: Option<(Pixels, Pixels, Pixels)>,
+    /// How far down the horizon is, from 0 to 1.
+    pub horizon: f32,
+    /// The glass holds the table, and takes nearly all of the window.
+    pub has_table: bool,
+    /// How wide the list of places is, which lies on the left side of the sky. Nothing else is in front of that part.
+    pub list: Pixels,
 }
 
 pub struct LivingSky {
@@ -77,6 +83,8 @@ pub struct LivingSky {
     to_settle: u32,
     slow: u32,
     detail: f32,
+    /// How high the glass was when the table came or went, and when that was.
+    folds: Option<(f32, Instant)>,
     wake: mpsc::UnboundedSender<()>,
     _drawing: Task<()>,
 }
@@ -170,6 +178,7 @@ impl LivingSky {
             to_settle: TO_SETTLE,
             slow: 0,
             detail: 1.,
+            folds: None,
             wake,
             _drawing: drawing,
         }
@@ -183,6 +192,9 @@ impl LivingSky {
         // Another place is no journey.
         if self.look.place != look.place {
             (self.weather, self.moment) = (look.weather, look.moment);
+        }
+        if self.look.has_table != look.has_table && self.look.place == look.place {
+            self.folds = self.look.glass.map(|(high, ..)| (high.as_f32(), Instant::now()));
         }
         let is_only_later = Look { moment: self.look.moment, ..look } == self.look;
         if !(is_only_later && (look.moment - self.look.moment).abs() < 90.) {
@@ -253,9 +265,10 @@ impl LivingSky {
             weather: self.weather,
             life: self.life,
             drift: self.drift,
-            horizon: 0.92,
+            horizon: self.look.horizon,
             glass: Glass::default(),
             words: Some([0.6, 0.55]),
+            list: 0.,
         };
         if moves {
             self.life += passed;
@@ -270,7 +283,7 @@ impl LivingSky {
             if self.to_settle > 0 { FAST } else { STILL }
         } else if !is_active {
             ASIDE
-        } else if self.look.moves || self.weather.falls() || self.weather.thunder > 0. {
+        } else if self.look.moves || self.folds.is_some() || self.weather.falls() || self.weather.thunder > 0. {
             FAST
         } else {
             DRIFTING
@@ -279,12 +292,21 @@ impl LivingSky {
         let scale = if moves { most * self.detail } else { most };
         shot.size = ((width * scale).round() as u32, (height * scale).round() as u32);
         shot.scale = scale;
+        let list = self.look.list.as_f32();
+        shot.list = list * scale;
+        shot.words = Some([(list + (width - list) * 0.6) / width, 0.55]);
         if let Some((high, aside, round)) = self.look.glass {
-            let (high, aside) = (high.as_f32(), aside.as_f32());
+            let (mut high, aside) = (high.as_f32(), aside.as_f32());
+            if let Some((before, since)) = self.folds.filter(|_| moves) {
+                let far = (since.elapsed().as_secs_f32() / UNFOLDS.as_secs_f32()).min(1.);
+                high = before + (high - before) * (1. - (1. - far).powi(3));
+                self.folds = self.folds.filter(|_| far < 1.);
+            } else {
+                self.folds = None;
+            }
             let top = height - aside - high;
-            shot.horizon = ((top + high * 0.45) / height).clamp(0.5, 1.);
             shot.glass = Glass {
-                left: aside * scale,
+                left: (list + aside) * scale,
                 top: top * scale,
                 right: (width - aside) * scale,
                 bottom: (height - aside) * scale,
@@ -373,7 +395,8 @@ impl Render for LivingSky {
                 .inset_0()
                 .bg(linear_gradient(180., linear_color_stop(top, 0.), linear_color_stop(low, 0.9)))
                 .children(self.look.glass.map(|(high, aside, round)| {
-                    let glass = div().absolute().left(aside).right(aside).bottom(aside).h(high).rounded(round);
+                    let glass =
+                        div().absolute().left(self.look.list + aside).right(aside).bottom(aside).h(high).rounded(round);
                     glass.bg(gpui_kit::black().opacity(0.5))
                 }));
             match has_begun {
@@ -395,5 +418,7 @@ impl Drop for LivingSky {
     }
 }
 
+/// How long the glass takes to make room for the table.
+pub const UNFOLDS: Duration = Duration::from_millis(220);
 /// The distance of the glass from the sides of the sky.
 pub const ASIDE_GLASS: Pixels = px(12.);

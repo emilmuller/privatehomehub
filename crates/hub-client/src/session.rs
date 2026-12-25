@@ -125,7 +125,7 @@ impl SavedSession {
         Self { open: None, ..self }
     }
 
-    pub(crate) fn hub_key(&self) -> HubKey {
+    pub fn hub_key(&self) -> HubKey {
         self.hub_key
     }
 

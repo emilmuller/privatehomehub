@@ -582,7 +582,7 @@ pub fn side_width(name: &'static str, usual: f32, cx: &App) -> f32 {
 
 /// A list beside a page. People can pull its edge, see [`Side::lay`].
 pub fn side(name: &'static str, edge: Edge, usual: f32, content: impl IntoElement, _: &App) -> Side {
-    Side { name, edge, usual, content: content.into_any_element() }
+    Side { name, edge, usual, content: content.into_any_element(), is_clear: false }
 }
 
 #[derive(IntoElement)]
@@ -591,9 +591,16 @@ pub struct Side {
     edge: Edge,
     usual: f32,
     content: AnyElement,
+    is_clear: bool,
 }
 
 impl Side {
+    /// For a list in front of a picture that fills the whole window. It has no ground of its own then, and no line where
+    /// it ends.
+    pub fn clear(self, is_clear: bool) -> Self {
+        Self { is_clear, ..self }
+    }
+
     /// Puts it beside `page`, which gets the rest of the room.
     pub fn lay(self, page: impl IntoElement, cx: &App) -> Div {
         let Self { name, edge, usual, .. } = self;
@@ -616,7 +623,7 @@ impl Side {
 
 impl RenderOnce for Side {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { name, edge, usual, content } = self;
+        let Self { name, edge, usual, content, is_clear } = self;
         let style = cx.style();
         let c = &style.colors;
         let width = side_width(name, usual, cx);
@@ -625,13 +632,11 @@ impl RenderOnce for Side {
             let width = px(width.max(LEAST_UNDER_NAME));
             return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
         }
-        div()
-            .flex_none()
-            .w(px(width))
-            .h_full()
-            .bg(c.side)
-            .border_color(c.divider)
-            .map(|this| if edge == Edge::Left { this.border_r_1() } else { this.border_l_1() })
-            .child(content)
+        let list = div().flex_none().w(px(width)).h_full().child(content);
+        if is_clear {
+            return list;
+        }
+        let list = list.bg(c.side).border_color(c.divider);
+        if edge == Edge::Left { list.border_r_1() } else { list.border_l_1() }
     }
 }

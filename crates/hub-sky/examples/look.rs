@@ -34,6 +34,7 @@ fn main() -> Result<()> {
             horizon: 0.86,
             glass: Glass::default(),
             words: None,
+            list: 0.,
         };
         let mut pictures = 6;
         for word in words {
@@ -52,10 +53,11 @@ fn main() -> Result<()> {
                 "from" => weather.wind_from = much,
                 "life" => shot.life = much,
                 "drift" => shot.drift[0] = much,
+                "list" => shot.list = much,
                 "pictures" => pictures = much as u32,
                 "glass" => {
                     let (width, height) = (size.0 as f32, size.1 as f32);
-                    let (left, right) = (16., width - 16.);
+                    let (left, right) = (shot.list + 16., width - 16.);
                     shot.glass = Glass { left, top: height * (1. - much), right, bottom: height - 16., round: 14. };
                     shot.words = Some([0.5, 0.6]);
                 }

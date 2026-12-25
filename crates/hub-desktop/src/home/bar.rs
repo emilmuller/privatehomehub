@@ -27,7 +27,9 @@ impl Home {
             let things = home.front.read(cx).things();
             things.iter().any(|placed| placed.thing.kind == HomeKind::Photo && placed.size == HomeSize::Background)
         };
-        let caption = is_behind(self, cx).then(|| PhotoOfTheDay::menu(&self.photo, width > px(480.), cx)).flatten();
+        let has_room = width >= px(380.);
+        let caption =
+            (has_room && is_behind(self, cx)).then(|| PhotoOfTheDay::menu(&self.photo, width > px(480.), cx)).flatten();
         let has_field = width >= NARROW;
         let field = has_field.then(|| ask_field(width.as_f32(), cx));
         let search = (!has_field).then(|| {

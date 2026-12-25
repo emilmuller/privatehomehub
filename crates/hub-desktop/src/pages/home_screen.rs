@@ -1,13 +1,13 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::Section;
-use hub_client::protocol::front::{HomeKind, HomeThing, Wish};
+use hub_client::protocol::front::{ChosenBy, HomeKind, HomeThing, Wish};
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Card, Icon, Segmented, StyledText, page, row, switch};
+use hub_ui::{ActiveStyle, Card, Icon, Segmented, StyledText, heading, page, row, switch};
 
 use uuid::Uuid;
 
-use crate::home::front::Front;
+use crate::home::front::{Front, why};
 
 pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon::Home, |window, cx| {
     cx.new(|cx| HomeScreenPage::new(window, cx)).into()
@@ -24,6 +24,8 @@ struct HomeScreenPage {
 struct Known {
     thing: HomeThing,
     name: String,
+    /// Why it is there right now, or why not.
+    why: String,
     wish: Wish,
 }
 
@@ -37,10 +39,17 @@ impl HomeScreenPage {
     }
 
     fn automatic(&self, cx: &mut Context<Self>) -> Card {
-        let is_on = self.front.read(cx).page().is_none_or(|page| page.automatic);
+        let page = self.front.read(cx).page();
+        let is_on = page.is_none_or(|page| page.automatic);
+        let by_assistant = page.is_some_and(|page| page.things.iter().any(|placed| placed.by == ChosenBy::Assistant));
+        let who = if by_assistant { "Your assistant" } else { "Simple rules" };
         let words = match is_on {
-            true => "Home shows what matters most right now. It doesn't change while you're looking at it.",
-            false => "Home stays the same. Urgent items still show up.",
+            true => format!(
+                "Your assistant chooses what's on Home for the morning, the day, the evening and the night, and again \
+                 when something important changes. Without AI, simple rules choose. Home doesn't change while you're \
+                 looking at it.\n{who} chose what's there now."
+            ),
+            false => "Home stays the same. Urgent items still show up.".to_owned(),
         };
         let front = self.front.clone();
         let turn = switch("automatic", if is_on { "On" } else { "Off" }, is_on, cx, move |is_on, _, cx| {
@@ -58,11 +67,13 @@ impl HomeScreenPage {
         let placed = page.things.iter().filter(|placed| !is_passing(&placed.thing)).map(|placed| Known {
             thing: placed.thing.clone(),
             name: placed.name.clone(),
+            why: format!("On Home now. {}", why(placed)),
             wish: placed.wish,
         });
         let others = page.others.iter().filter(|other| !other.passing).map(|other| Known {
             thing: other.thing.clone(),
             name: other.name.clone(),
+            why: format!("Not on Home now. {}", other.why),
             wish: other.wish,
         });
         let mut known: Vec<Known> = placed.chain(others).collect();
@@ -79,7 +90,7 @@ impl HomeScreenPage {
     fn things(&self, cx: &App) -> Card {
         const CHOICES: [Option<bool>; 3] = [None, Some(true), Some(false)];
         let color = cx.style().colors.text_secondary;
-        let rows = self.known(cx).into_iter().enumerate().map(|(index, Known { thing, name, wish })| {
+        let rows = self.known(cx).into_iter().enumerate().map(|(index, Known { thing, name, why, wish })| {
             let selected = CHOICES.iter().position(|choice| *choice == wish.show).unwrap_or(0);
             let id = SharedString::from(format!("show-{:?}-{}", thing.kind, thing.id));
             let (icon, words) = looks(thing.kind);
@@ -90,6 +101,7 @@ impl HomeScreenPage {
                 front.update(cx, |front, cx| front.want(thing.clone(), |wish| wish.show = CHOICES[index], cx));
             });
             let icon = icon.size(px(24.)).text_color(color);
+            let words = format!("{words}\n{why}");
             row(icon, name, words, vec![pick.into_any_element()], index == 0, cx).into_any_element()
         });
         let rows: Vec<AnyElement> = rows.collect();
@@ -116,20 +128,16 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
 impl Render for HomeScreenPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
-        let heading = |words: &'static str| div().pb(px(8.)).text_strong(&style).child(words);
         let has_things = !self.known(cx).is_empty();
         let automatic = self.automatic(cx);
+        let shares = "To choose, your assistant gets a short summary of each item, and nothing private.";
         page(
             "home-screen",
             "Home screen",
             "Right-click anything on Home to change its size or hide it. Drag it to move it.",
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(22.))
-                .text_body(&style)
-                .child(automatic)
-                .when(has_things, |this| this.child(div().child(heading("Show on Home")).child(self.things(cx)))),
+            div().flex().flex_col().gap(px(22.)).text_body(&style).child(automatic).when(has_things, |this| {
+                this.child(div().child(heading("Show on Home", shares, cx).pb(px(8.))).child(self.things(cx)))
+            }),
             cx,
         )
     }
