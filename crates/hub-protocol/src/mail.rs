@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Bytes,
     accounts::{NewAccount, Service},
 };
 
@@ -47,6 +46,9 @@ pub struct MailboxDetails {
     pub signature: String,
     #[serde(default)]
     pub access: MailAccess,
+    /// Whether the hub gets the pictures of emails as they arrive. Otherwise somebody asks for them in each one.
+    #[serde(default = "yes")]
+    pub loads_pictures: bool,
 }
 
 /// An automatic reply, for a vacation. Everybody gets it once in a few days, and newsletters and programs never.
@@ -382,8 +384,11 @@ pub struct Mail {
     pub flagged: bool,
     /// Whether the person wrote it.
     pub is_mine: bool,
-    /// Whether its sender designed a page that can be opened in a browser.
+    /// Whether it also has a page. See [`MailPage`].
     pub has_page: bool,
+    /// Whether somebody designed that page, so that its words alone are not what they wanted to show.
+    #[serde(default)]
+    pub is_designed: bool,
 }
 
 /// Something that came with a mail or goes with one.
@@ -676,10 +681,19 @@ pub struct Wish {
     pub words: String,
 }
 
-/// The mail as its sender designed it, and nothing in it that reaches out into the internet.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A mail as its sender designed it. Nothing in it reaches out into the internet: its pictures are `picture:0`,
+/// `picture:1` and so on, and the hub hands them out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MailPage {
-    pub html: Bytes,
+    pub html: String,
+    /// How many pictures it has.
+    pub pictures: u32,
+    /// Whether some of them stay where they are until somebody asks for them, because the sender would learn of it.
+    #[serde(default)]
+    pub holds_back: bool,
+    /// The sites that would have told the sender when somebody reads this. What they put there is left out.
+    #[serde(default)]
+    pub trackers: Vec<String>,
 }
 
 #[cfg(test)]

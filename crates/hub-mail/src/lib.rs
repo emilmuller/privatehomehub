@@ -18,6 +18,8 @@ mod care;
 mod content;
 mod finding;
 mod noticing;
+mod page;
+mod pictures;
 mod routes;
 mod rules;
 mod server;
@@ -450,7 +452,12 @@ impl Mail {
                 id: row.id,
                 service: self.accounts().about(account, Part::Mail).service,
                 address: row.address,
-                details: MailboxDetails { name: row.name, signature: row.signature, access },
+                details: MailboxDetails {
+                    name: row.name,
+                    signature: row.signature,
+                    access,
+                    loads_pictures: row.loads_pictures,
+                },
                 away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
                 folders: if is_closed { vec![] } else { store.show_folders(row.id).await? },
@@ -613,13 +620,6 @@ impl Mail {
         let raw = self.raw(reader, mail).await?;
         let found = tokio::task::spawn_blocking(move || content::file(&raw, index, &wanted.name)).await;
         found.ok().flatten().ok_or(MailError::NotFound)
-    }
-
-    /// The mail as its sender designed it.
-    pub async fn page(&self, reader: Reader, mail: Uuid) -> Result<String> {
-        let raw = self.raw(reader, mail).await?;
-        let page = tokio::task::spawn_blocking(move || content::page(&raw)).await;
-        page.ok().flatten().ok_or(MailError::NotFound)
     }
 
     /// Keeps something among the files of the person.

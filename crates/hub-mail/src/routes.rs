@@ -46,6 +46,8 @@ where
         .route("/mail/threads/{id}/unsubscribe", post(unsubscribe))
         .route("/mail/threads/{id}/remember", post(remember))
         .route("/mail/mails/{id}/page", get(page))
+        .route("/mail/mails/{id}/pictures", post(show_pictures))
+        .route("/mail/mails/{id}/pictures/{number}", get(picture))
         .route("/mail/mails/{id}/files/{index}", get(file))
         .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
         .route("/mail/labels", get(labels).post(add_label))
@@ -176,8 +178,25 @@ async fn remember(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) 
 }
 
 async fn page(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<MailPage> {
-    let html = mail.page(reader(&me), id).await?;
-    Ok(Json(MailPage { html: hub_protocol::Bytes(html.into_bytes()) }))
+    Ok(Json(mail.page(reader(&me), id).await?))
+}
+
+async fn show_pictures(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Done {
+    mail.show_pictures(reader(&me), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Never as what the sender says it is, so that nothing shows it as a page of the hub.
+fn as_bytes(content: Vec<u8>) -> Response {
+    ([(header::CONTENT_TYPE, "application/octet-stream")], content).into_response()
+}
+
+async fn picture(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path((id, number)): Path<(Uuid, u32)>,
+) -> Result<Response, ApiError> {
+    Ok(as_bytes(mail.picture(reader(&me), id, number).await?))
 }
 
 async fn file(
@@ -185,9 +204,7 @@ async fn file(
     me: SignedIn,
     Path((id, index)): Path<(Uuid, u32)>,
 ) -> Result<Response, ApiError> {
-    let (_, content) = mail.file(reader(&me), id, index).await?;
-    // Never as what the sender says it is, so that nothing shows it as a page of the hub.
-    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], content).into_response())
+    Ok(as_bytes(mail.file(reader(&me), id, index).await?.1))
 }
 
 async fn keep_file(

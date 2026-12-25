@@ -1,0 +1,456 @@
+//! An email as its sender designed it, right among the others. The page is drawn by [`hub_page`], and its pictures come from
+//! the hub, so nothing here reaches out into the internet.
+
+use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Duration};
+
+use data_encoding::BASE64;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role, SharedString, Window,
+    canvas, div, point, px, size,
+};
+use hub_app::{Account, online};
+use hub_client::{Session, protocol::mail::MailPage};
+use hub_elements_ui::links::is_safe;
+use hub_page::{Look, Over, PIECE, Page, Piece, Said};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, progress_ring};
+use image::{Frame, RgbaImage};
+use tokio::sync::mpsc::unbounded_channel;
+use uuid::Uuid;
+
+/// How long the pictures may take before the page is shown without them. The hub mostly has them already.
+const PATIENCE: Duration = Duration::from_millis(700);
+/// Nobody has to know that something loads if it is this quick.
+const QUICK: Duration = Duration::from_millis(250);
+const RADIUS: Pixels = px(10.);
+/// How far the pointer may move while somebody clicks.
+const STILL: f32 = 3.;
+
+/// What somebody sees or does there.
+pub enum Did {
+    /// Nobody can draw it, so its words have to do.
+    Failed,
+    /// The pointer is over a link to there, or over none any more.
+    Over(Option<SharedString>),
+}
+
+pub struct Designed {
+    mail: Uuid,
+    page: Option<Page>,
+    /// The hub knows about it as much as this.
+    about: Option<MailPage>,
+    /// There is nothing to see until the pictures are here, or for too long.
+    waits: bool,
+    is_slow: bool,
+    height: Option<f32>,
+    pieces: BTreeMap<u32, Arc<RenderImage>>,
+    look: Option<Look>,
+    shown: Range<f32>,
+    /// Somebody wants to see its own colours also in the dark.
+    pub is_bright: bool,
+    over: Over,
+    selected: String,
+    /// Where it is in the window.
+    place: Bounds<Pixels>,
+    /// Where somebody holds the button down, and whether they moved since.
+    pressed: Option<(Point<Pixels>, bool)>,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<Did> for Designed {}
+
+fn rgb(color: Hsla) -> [u8; 3] {
+    let color = Rgba::from(color);
+    [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8)
+}
+
+fn image_of(piece: Piece) -> Option<Arc<RenderImage>> {
+    let pixels = RgbaImage::from_raw(piece.width, piece.height, piece.pixels)?;
+    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+}
+
+impl Designed {
+    pub fn new(mail: Uuid, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        cx.on_release(|this: &mut Self, cx| this.forget(cx)).detach();
+        let this = Self {
+            mail,
+            page: None,
+            about: None,
+            waits: true,
+            is_slow: false,
+            height: None,
+            pieces: BTreeMap::new(),
+            look: None,
+            shown: 0. ..0.,
+            is_bright: false,
+            over: Over::default(),
+            selected: String::new(),
+            place: Bounds::default(),
+            pressed: None,
+            focus,
+        };
+        this.load(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUICK).await;
+            this.update(cx, |this, cx| {
+                this.is_slow = true;
+                cx.notify();
+            })
+        })
+        .detach();
+        this
+    }
+
+    fn forget(&mut self, cx: &mut App) {
+        std::mem::take(&mut self.pieces).into_values().for_each(|image| cx.drop_image(image, None));
+    }
+
+    fn load(&self, cx: &mut Context<Self>) {
+        let (session, mail) = (Account::session(cx), self.mail);
+        let page = online(cx, async move { session.mail_page(mail).await });
+        cx.spawn(async move |this, cx| {
+            let page = page.await;
+            this.update(cx, |this, cx| match page {
+                Ok(page) => this.open(page, cx),
+                Err(error) => {
+                    // The words are there in any case.
+                    tracing::info!("An email cannot be shown as it was designed: {error}");
+                    cx.emit(Did::Failed);
+                }
+            })
+        })
+        .detach();
+    }
+
+    fn open(&mut self, about: MailPage, cx: &mut Context<Self>) {
+        let (say, mut said) = unbounded_channel();
+        self.page = Some(Page::open(about.html.clone(), move |what| drop(say.send(what))));
+        cx.spawn(async move |this, cx| {
+            while let Some(what) = said.recv().await {
+                if this.update(cx, |this, cx| this.hear(what, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        self.about = Some(about);
+        self.load_pictures(cx);
+    }
+
+    fn load_pictures(&mut self, cx: &mut Context<Self>) {
+        let count = self.about.as_ref().map_or(0, |about| about.pictures);
+        self.waits = true;
+        let (done, mut all) = unbounded_channel::<()>();
+        for number in 0..count {
+            let (session, mail, done) = (Account::session(cx), self.mail, done.clone());
+            let picture = online(cx, async move { session.mail_picture(mail, number).await });
+            cx.spawn(async move |this, cx| {
+                let picture = picture.await.ok();
+                let _ = this.update(cx, |this, _| {
+                    if let Some(page) = &this.page {
+                        page.picture(number, picture);
+                    }
+                });
+                drop(done);
+            })
+            .detach();
+        }
+        drop(done);
+        let late = cx.background_executor().timer(PATIENCE);
+        cx.spawn(async move |this, cx| {
+            // It ends when the last one of them is there.
+            let all = std::pin::pin!(all.recv());
+            futures::future::select(all, late).await;
+            this.update(cx, |this, cx| {
+                this.waits = false;
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// The person wants to see its pictures, whoever learns of it.
+    pub fn show_pictures(&mut self, cx: &mut Context<Self>) {
+        let (session, mail) = (Account::session(cx), self.mail);
+        if let Some(about) = &mut self.about {
+            about.holds_back = false;
+        }
+        let shown = online(cx, async move { session.show_mail_pictures(mail).await });
+        cx.spawn(async move |this, cx| {
+            let shown = shown.await.is_ok();
+            this.update(cx, |this, cx| {
+                if shown {
+                    this.load_pictures(cx);
+                } else if let Some(about) = &mut this.about {
+                    about.holds_back = true;
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn holds_back(&self) -> bool {
+        self.about.as_ref().is_some_and(|about| about.holds_back)
+    }
+
+    /// Who would have liked to know that somebody reads this.
+    pub fn trackers(&self) -> &[String] {
+        self.about.as_ref().map_or(&[], |about| &about.trackers)
+    }
+
+    pub fn set_bright(&mut self, is_bright: bool, cx: &mut Context<Self>) {
+        self.is_bright = is_bright;
+        cx.notify();
+    }
+
+    fn hear(&mut self, said: Said, cx: &mut Context<Self>) {
+        match said {
+            Said::Height(height) => {
+                self.height = Some(height);
+                let count = self.look.map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
+                // What somebody sees stays until the new pieces are there.
+                for image in self.pieces.split_off(&count).into_values() {
+                    cx.drop_image(image, None);
+                }
+            }
+            Said::Piece(piece) => {
+                let number = piece.number;
+                if let Some(old) = image_of(piece).and_then(|image| self.pieces.insert(number, image)) {
+                    cx.drop_image(old, None);
+                }
+            }
+            Said::Gone(number) => {
+                if let Some(old) = self.pieces.remove(&number) {
+                    cx.drop_image(old, None);
+                }
+            }
+            Said::Over(over) => {
+                if over.link != self.over.link {
+                    let to = over.link.as_ref().map(|link| link.address.clone().into());
+                    cx.emit(Did::Over(to));
+                }
+                self.over = over;
+            }
+            Said::Selected(text) => self.selected = text,
+            Said::Failed => cx.emit(Did::Failed),
+        }
+        cx.notify();
+    }
+
+    // The pointer and keys
+
+    fn at(&self, position: Point<Pixels>) -> (f32, f32) {
+        let at = position - self.place.origin;
+        (at.x.as_f32(), at.y.as_f32())
+    }
+
+    fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        let (x, y) = self.at(event.position);
+        if let Some(page) = &self.page {
+            page.press(x, y, event.click_count);
+        }
+        self.pressed = Some((event.position, event.click_count > 1));
+        cx.stop_propagation();
+    }
+
+    fn moved(&mut self, event: &MouseMoveEvent) {
+        let Some(page) = &self.page else { return };
+        let (x, y) = self.at(event.position);
+        if let Some((from, has_moved)) = &mut self.pressed {
+            let way = event.position - *from;
+            *has_moved |= way.x.as_f32().hypot(way.y.as_f32()) > STILL;
+            if *has_moved {
+                return page.drag(x, y);
+            }
+        }
+        page.point(x, y);
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let Some((_, has_moved)) = self.pressed.take() else { return };
+        if let Some(link) = self.over.link.as_ref().filter(|link| !has_moved && is_safe(&link.address)) {
+            cx.open_url(&link.address);
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if key.modifiers.secondary(cx) && key.key == "c" && !self.selected.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.selected.clone()));
+            cx.stop_propagation();
+        }
+    }
+
+    // Drawing
+
+    /// Tells the page how it should look now, and what of it somebody sees.
+    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, scale: f32, paper: Option<[u8; 3]>) {
+        self.place = place;
+        let Some(page) = self.page.as_ref().filter(|_| !self.waits) else { return };
+        let look = Look { width: place.size.width.as_f32().max(80.), scale, dark: paper };
+        if self.look != Some(look) {
+            self.look = Some(look);
+            page.look(look);
+        }
+        let seen = place.intersect(&seen);
+        let top = (seen.origin.y - place.origin.y).as_f32();
+        let shown = top..top + seen.size.height.as_f32().max(1.);
+        if self.shown != shown && seen.size.height > px(0.) || self.pieces.is_empty() {
+            self.shown = shown.clone();
+            page.show(shown);
+        }
+    }
+
+    fn paint(&self, place: Bounds<Pixels>, scale: f32, window: &mut Window) {
+        let last = self.pieces.keys().last().copied();
+        let high = px(PIECE as f32 / scale);
+        for (number, image) in &self.pieces {
+            let all = image.size(0);
+            let from = place.origin + point(px(0.), high * *number as f32);
+            let all = size(px(all.width.0 as f32 / scale), px(all.height.0 as f32 / scale));
+            let (first, last) = (*number == 0, Some(*number) == last);
+            let round = |is_end: bool| if is_end { RADIUS } else { px(0.) };
+            let corners = Corners {
+                top_left: round(first),
+                top_right: round(first),
+                bottom_left: round(last),
+                bottom_right: round(last),
+            };
+            let bounds = Bounds::new(from, all);
+            if let Err(error) = window.paint_image(bounds, bounds, corners, image.clone(), 0, false) {
+                tracing::warn!("A piece of a page is not shown: {error}");
+            }
+        }
+    }
+}
+
+/// The page with everything in it, for a browser. It reaches nowhere from there either.
+pub async fn whole(session: &Session, mail: Uuid) -> Result<String, hub_client::Error> {
+    let page = session.mail_page(mail).await?;
+    let mut pictures = Vec::new();
+    for number in 0..page.pictures {
+        pictures.push(session.mail_picture(mail, number).await.unwrap_or_default());
+    }
+    Ok(with_pictures(&page.html, &pictures))
+}
+
+fn with_pictures(html: &str, pictures: &[Vec<u8>]) -> String {
+    let mut whole = String::from(
+        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; \
+         img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'\"><meta name=\"referrer\" \
+         content=\"no-referrer\">",
+    );
+    let mut parts = html.split("picture:");
+    whole.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        let (number, rest) = part.split_at(part.find(|c: char| !c.is_ascii_digit()).unwrap_or(part.len()));
+        // The words of an email can say the same.
+        let is_address = whole.ends_with("=\"") || whole.ends_with("url(");
+        match number.parse::<usize>().ok().and_then(|number| pictures.get(number)).filter(|_| is_address) {
+            // A browser looks at the picture itself to learn what kind it is.
+            Some(picture) => whole += &format!("data:image/png;base64,{}", BASE64.encode(picture)),
+            None => whole += &format!("picture:{number}"),
+        }
+        whole.push_str(rest);
+    }
+    whole
+}
+
+impl Render for Designed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = cx.style();
+        let c = style.colors.clone();
+        let dark = Some(c.on_pane(c.card)).filter(|_| style.dark && !self.is_bright);
+        let (paper, ground) = (dark.map(rgb), dark.unwrap_or(gpui_kit::white()));
+        let hidden = self.holds_back().then(|| {
+            let show = Button::new("show-pictures", "Show pictures")
+                .icon(Icon::Named("image"))
+                .on_click(cx.listener(|this, _, _, cx| this.show_pictures(cx)));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .pb(px(10.))
+                .child(show)
+                .child(div().text_caption(&style).child("The sender may see that you opened the email."))
+        });
+        let waiting = (self.height.is_none() && self.is_slow).then(|| {
+            div().absolute().inset_0().flex().items_center().justify_center().child(progress_ring("designed", px(18.), cx))
+        });
+        let this = cx.entity();
+        let page = canvas(
+            |_, _, _| {},
+            move |place, (), window, cx| {
+                let scale = window.scale_factor();
+                let seen = window.content_mask().bounds;
+                this.update(cx, |this, _| this.fit(place, seen, scale, paper));
+                this.read(cx).paint(place, scale, window);
+                let on_move = this.downgrade();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    let _ = on_move.update(cx, |this, _| {
+                        if phase.bubble() && (place.intersect(&seen).contains(&event.position) || this.pressed.is_some()) {
+                            this.moved(event);
+                        }
+                    });
+                });
+                let on_up = this.downgrade();
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    let _ = on_up.update(cx, |this, cx| {
+                        if phase.bubble() {
+                            this.let_go(cx);
+                        }
+                    });
+                });
+            },
+        );
+        let cursor = match &self.over {
+            Over { link: Some(_), .. } => CursorStyle::PointingHand,
+            Over { is_text: true, .. } => CursorStyle::IBeam,
+            _ => CursorStyle::Arrow,
+        };
+        let height = self.height.map_or(px(160.), |height| px(height));
+        let sheet = div()
+            .id(SharedString::from(format!("designed-{}", self.mail)))
+            .role(Role::Document)
+            .track_focus(&self.focus)
+            .relative()
+            .w_full()
+            .h(height)
+            .rounded(RADIUS)
+            .bg(ground)
+            .cursor(cursor)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_key_down(cx.listener(Self::on_key))
+            .children(waiting)
+            .child(page.size_full());
+        let frame = div().rounded(RADIUS).border_1().border_color(c.card_border).child(sheet);
+        div().w_full().children(hidden).child(frame)
+    }
+}
+
+/// Nothing stands for a page that is not there.
+pub fn trackers_said(trackers: &[String]) -> Option<SharedString> {
+    let names = trackers.join(", ");
+    match trackers.len() {
+        0 => None,
+        1 => Some(format!("Tracker blocked: {names}").into()),
+        count => Some(format!("{count} trackers blocked: {names}").into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_pictures;
+
+    #[test]
+    fn a_browser_gets_all_of_it_and_reaches_nowhere() {
+        let whole = with_pictures("<img src=\"picture:1\"><p style=\"background:url(picture:0)\">picture:1", &[vec![1], vec![2]]);
+        assert!(whole.contains("base64,Ag==\"") && whole.contains("base64,AQ==)") && whole.ends_with(">picture:1"));
+        assert!(whole.contains("default-src 'none'"));
+    }
+}

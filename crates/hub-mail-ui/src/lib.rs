@@ -11,6 +11,7 @@ mod assistant;
 mod away;
 mod composer;
 mod connect;
+mod designed;
 mod filter;
 mod keys;
 mod labels;

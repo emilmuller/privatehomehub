@@ -299,8 +299,10 @@ impl Visit {
             let ask = format!("(UID BODYSTRUCTURE BODY.PEEK[]<0.{BEGINNING}>)");
             self.each(&one.uid.to_string(), &ask, |said| {
                 let Some(mut content) = said.body().and_then(content::read) else { return };
+                // The rest of it is missing.
+                content.page = None;
                 if let Some(structure) = said.bodystructure() {
-                    content.files = files(structure);
+                    content.files = files(structure, content.is_designed);
                 }
                 contents.insert(one.uid, content);
             })
@@ -322,6 +324,9 @@ impl Visit {
                 }
                 (says, came) => says.or(came),
             };
+            if !crate::store::is_fresh(folder, content.at) {
+                content.page = None;
+            }
             let is = Is::New(Box::new(content));
             arrived.push(Arrived { uid: one.uid.into(), seen: one.seen, flagged: one.flagged, is });
         }
@@ -496,7 +501,7 @@ fn set(uids: impl IntoIterator<Item = i64>) -> String {
 }
 
 /// The files of a mail as the service describes them, in the order they are in it.
-fn files(structure: &BodyStructure<'_>) -> Vec<MailFile> {
+fn files(structure: &BodyStructure<'_>, is_designed: bool) -> Vec<MailFile> {
     fn walk(part: &BodyStructure<'_>, files: &mut Vec<(MailFile, bool)>) {
         let (common, octets) = match part {
             BodyStructure::Multipart { bodies, .. } => {
@@ -529,7 +534,8 @@ fn files(structure: &BodyStructure<'_>) -> Vec<MailFile> {
     }
     let mut found = vec![];
     walk(structure, &mut found);
-    found.into_iter().filter(|(_, is_in_page)| !is_in_page).map(|(file, _)| file).collect()
+    let is_shown = |(file, is_in_page): &(MailFile, bool)| !is_in_page || content::is_pasted(is_designed, file.size);
+    found.into_iter().filter(is_shown).map(|(file, _)| file).collect()
 }
 
 /// A line of the list of folders.

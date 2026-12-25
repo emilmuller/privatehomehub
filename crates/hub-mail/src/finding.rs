@@ -142,6 +142,7 @@ mod tests {
             quoted: "Earlier".into(),
             files: Json(vec![file]),
             has_page: false,
+            is_designed: false,
             unsubscribe: None,
             is_automatic: false,
             is_mine,

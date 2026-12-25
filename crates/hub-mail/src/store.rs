@@ -14,6 +14,7 @@ use sqlx::{FromRow, PgConnection, PgPool, types::Json};
 use uuid::Uuid;
 
 use crate::{
+    pictures::keep_page,
     MailError, Result,
     asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
@@ -81,9 +82,10 @@ pub struct MailboxRow {
     pub signature: String,
     pub access: String,
     pub away: Option<Json<Away>>,
+    pub loads_pictures: bool,
 }
 
-const MAILBOX: &str = "id, address, name, signature, access, away";
+const MAILBOX: &str = "id, address, name, signature, access, away, loads_pictures";
 
 impl MailboxRow {
     pub fn access(&self) -> MailAccess {
@@ -194,6 +196,7 @@ pub struct MailRow {
     pub quoted: String,
     pub files: Json<Vec<MailFile>>,
     pub has_page: bool,
+    pub is_designed: bool,
     pub unsubscribe: Option<Json<Stop>>,
     pub is_automatic: bool,
     pub is_mine: bool,
@@ -203,7 +206,7 @@ pub struct MailRow {
 }
 
 pub const MAIL: &str = "m.id, m.mailbox, m.message_id, m.refs, m.sender, m.receivers, m.copied, m.reply_to, \
-                        m.subject, m.at, m.body, m.quoted, m.files, m.has_page, m.unsubscribe, m.is_automatic, \
+                        m.subject, m.at, m.body, m.quoted, m.files, m.has_page, m.is_designed, m.unsubscribe, m.is_automatic, \
                         m.is_mine, m.seen, m.flagged, m.thread";
 
 /// Nobody looks for spam, or for what they threw away.
@@ -225,6 +228,7 @@ impl MailRow {
             flagged: self.flagged,
             is_mine: self.is_mine,
             has_page: self.has_page,
+            is_designed: self.is_designed,
         }
     }
 }
@@ -367,11 +371,12 @@ impl Store {
     }
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<()> {
-        sqlx::query("update mailboxes set name = $2, signature = $3, access = $4 where id = $1")
+        sqlx::query("update mailboxes set name = $2, signature = $3, access = $4, loads_pictures = $5 where id = $1")
             .bind(id)
             .bind(details.name.trim())
             .bind(details.signature.trim_end())
             .bind(word(details.access))
+            .bind(details.loads_pictures)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -1587,6 +1592,12 @@ fn is_by_person(mailbox: &MailboxRow, folder: &FolderRow, content: &Content) -> 
 /// What people send to a group or to themselves also comes back to them, and may be here before the one they sent. Then the
 /// sent one takes its place, with everything it says. Otherwise somebody else could send a mail with the same id, and
 /// would have put words into the person's mouth.
+/// Whether a mail comes in now. A mailbox that is new here brings many old ones, which had their time.
+pub fn is_fresh(folder: &FolderRow, at: Option<Timestamp>) -> bool {
+    let is_new = |at| Timestamp::now().duration_since(at) < jiff::SignedDuration::from_hours(48);
+    folder.role() == Some(FolderRole::Inbox) && at.is_none_or(is_new)
+}
+
 async fn add_mail(
     tx: &mut PgConnection,
     mailbox: &MailboxRow,
@@ -1636,10 +1647,7 @@ async fn add_mail(
         .execute(&mut *tx)
         .await?;
     }
-    // A mailbox that is new here brings many old ones, which had their time.
-    let is_fresh = !is_mine
-        && folder.role() == Some(FolderRole::Inbox)
-        && now.duration_since(at) < jiff::SignedDuration::from_hours(48);
+    let is_fresh = !is_mine && is_fresh(folder, Some(at));
     if is_fresh {
         // Whoever put it off wanted to hear if somebody writes.
         sqlx::query("update threads set snoozed_until = null, back_at = null where id = $1")
@@ -1672,14 +1680,15 @@ async fn add_mail(
     }
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
-             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh)
+             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             to_tsvector('simple', $19), $20, $21)
+             to_tsvector('simple', $19), $20, $21, $22)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
              quoted = excluded.quoted, files = excluded.files, has_page = excluded.has_page,
-             unsubscribe = excluded.unsubscribe, is_mine = excluded.is_mine, words = excluded.words
+             unsubscribe = excluded.unsubscribe, is_mine = excluded.is_mine, words = excluded.words,
+             is_designed = excluded.is_designed
          returning id",
     )
     .bind(mailbox.id)
@@ -1703,8 +1712,12 @@ async fn add_mail(
     .bind(searchable(&content, &everybody))
     .bind(content.is_automatic)
     .bind(is_fresh)
-    .fetch_one(tx)
+    .bind(content.is_designed)
+    .fetch_one(&mut *tx)
     .await?;
+    if let Some(page) = content.page.filter(|_| is_fresh && content.is_designed) {
+        keep_page(tx, mail, &page, true).await?;
+    }
     Ok((mail, thread))
 }
 

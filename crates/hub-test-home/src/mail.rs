@@ -71,6 +71,11 @@ const SOUPS: &str = include_str!("mail/soups.html");
 const INVOICE: &str = include_str!("mail/invoice.html");
 const PARCEL: &str = include_str!("mail/parcel.html");
 const SLOPES: &str = include_str!("mail/slopes.html");
+/// What is in those pages, by the names that they have for it.
+const PICTURES: &[(&str, &str, &[u8])] = &[
+    ("logo@fjellco", "image/png", include_bytes!("mail/logo.png")),
+    ("slopes@fjellco", "image/jpeg", include_bytes!("mail/slopes.jpg")),
+];
 
 const KARI: (&str, &str) = ("Kari Holm", "kari@holm.example");
 const ERIK: (&str, &str) = ("Erik Lund", "erik.lund@havna.example");
@@ -433,6 +438,9 @@ impl Letter {
         }
         if let Some(html) = self.html {
             mail = mail.html_body(html);
+            for (name, mime, content) in PICTURES.iter().filter(|(name, ..)| html.contains(name)) {
+                mail = mail.inline(*mime, *name, *content);
+            }
         }
         if let Some((name, mime, content)) = self.file {
             mail = mail.attachment(mime, name, content);
