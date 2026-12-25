@@ -32,7 +32,7 @@ async fn ask<T: DeserializeOwned>(
     let (status, answer) = hands.ask(*user, HubRequest { method, path, body }).await?;
     match status {
         200..300 => Ok(serde_json::from_value(answer)?),
-        403 => Err(Failure("Only the hub's owner can view and add plugins".into())),
+        403 => Err(Failure("Only administrators can view and add plugins".into())),
         _ => Err(Failure(answer["title"].as_str().unwrap_or("That failed").into())),
     }
 }

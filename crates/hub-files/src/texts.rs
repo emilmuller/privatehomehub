@@ -125,7 +125,9 @@ impl Files {
                 Reading::default()
             }
             Err(error) => {
-                tracing::warn!("Reading a file failed: {error}");
+                if !error.is_missing() {
+                    tracing::warn!("Reading a file failed: {error}");
+                }
                 return Ok(());
             }
         };

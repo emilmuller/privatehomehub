@@ -63,7 +63,7 @@ async fn hand_in(
     me: SignedIn,
     Body(new): Body<NewPaper>,
 ) -> Result<(StatusCode, Json<Paper>), ApiError> {
-    Ok((StatusCode::CREATED, Json(papers.hand_in(reader(&me), &new.files).await?)))
+    Ok((StatusCode::CREATED, Json(papers.hand_in(reader(&me), &new.files, new.place).await?)))
 }
 
 async fn paper(State(papers): State<Papers>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Paper> {

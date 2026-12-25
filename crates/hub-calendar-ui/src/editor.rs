@@ -660,7 +660,7 @@ impl Editor {
         let options = own.iter().map(|calendar| {
             let name = match calendar.audience {
                 Audience::Family => calendar.details.name.clone(),
-                Audience::OnlyMe => format!("{} (only you)", calendar.details.name),
+                Audience::OnlyMe => format!("{} (private)", calendar.details.name),
             };
             hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
         });
@@ -777,7 +777,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Field::new(&self.typed, "Custom repeat").icon(Icon::Sparkle))
+            .child(Field::new(&self.typed, "Custom repeat").icon(Icon::Assistant))
             .child(
                 div()
                     .text_body(&style)

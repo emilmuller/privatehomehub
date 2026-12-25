@@ -18,8 +18,8 @@ use hub_client::protocol::{
     wiki::{SaveWikiPage, WikiCard, WikiOf, WikiPage},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, StyledText, Sure, Tone, badge, open_menu, side,
-    side_heading, side_item, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Notice, Picked, Side, StyledText, Sure, Tone, badge, open_menu,
+    side, side_heading, side_item, side_title, smooth, to_go_to, with_list,
 };
 use uuid::Uuid;
 
@@ -44,7 +44,8 @@ const PAUSE: Duration = Duration::from_millis(150);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Here {
     Overview,
-    Memories,
+    /// All of them, or one among them.
+    Memories(Option<(WikiOf, Uuid)>),
     Page(WikiOf, Uuid),
 }
 
@@ -53,7 +54,9 @@ impl Here {
     pub fn key(self) -> SharedString {
         match self {
             Self::Overview => WIKI.id.into(),
-            Self::Memories => format!("{}:memories", WIKI.id).into(),
+            Self::Memories(None) => format!("{}:memories", WIKI.id).into(),
+            Self::Memories(Some((WikiOf::Home, id))) => format!("{}:memory/{id}", WIKI.id).into(),
+            Self::Memories(Some((WikiOf::Mine, id))) => format!("{}:my-memory/{id}", WIKI.id).into(),
             Self::Page(WikiOf::Home, id) => format!("{}:home/{id}", WIKI.id).into(),
             Self::Page(WikiOf::Mine, id) => format!("{}:mine/{id}", WIKI.id).into(),
         }
@@ -63,7 +66,9 @@ impl Here {
         match key.split_once('/') {
             Some(("home", id)) => id.parse().ok().map(|id| Self::Page(WikiOf::Home, id)),
             Some(("mine", id)) => id.parse().ok().map(|id| Self::Page(WikiOf::Mine, id)),
-            _ => (key == "memories").then_some(Self::Memories),
+            Some(("memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((WikiOf::Home, id)))),
+            Some(("my-memory", id)) => id.parse().ok().map(|id| Self::Memories(Some((WikiOf::Mine, id)))),
+            _ => (key == "memories").then_some(Self::Memories(None)),
         }
     }
 }
@@ -199,9 +204,9 @@ impl WikiPages {
                 self._hears = Some(cx.subscribe_in(&overview, window, Self::led));
                 self.shown = Shown::Overview(overview);
             }
-            Here::Memories => {
+            Here::Memories(one) => {
                 self._hears = None;
-                self.shown = Shown::Memories(cx.new(|cx| Memories::new(window, cx)));
+                self.shown = Shown::Memories(cx.new(|cx| Memories::new(one, window, cx)));
             }
             Here::Page(of, id) => {
                 let reading = cx.new(|cx| Reading::new(of, id, cx));
@@ -217,7 +222,7 @@ impl WikiPages {
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title: SharedString = match self.here {
             Here::Overview => WIKI.name.into(),
-            Here::Memories => "Memories".into(),
+            Here::Memories(_) => "Memories".into(),
             Here::Page(of, id) => self.card(of, id).map_or(WIKI.name.into(), |card| card.name.clone().into()),
         };
         let now = (self.here.key(), title);
@@ -317,7 +322,7 @@ impl WikiPages {
         cx.notify();
     }
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let new = Button::icon_only("new-page", Icon::Add, "New page")
             .on_click(cx.listener(|this, _, window, cx| this.new_page(window, cx)));
         let words = self.search.read(cx).value().trim().to_owned();
@@ -341,19 +346,21 @@ impl WikiPages {
                     .gap(px(1.))
                     .children(content),
             );
-        side(LIST.0, Edge::Left, LIST.1, content, cx).into_any_element()
+        side(LIST.0, Edge::Left, LIST.1, content, cx)
     }
 
     fn everything(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let is_reading = !matches!(self.shown, Shown::Editor(_));
         let place = |id: &'static str, icon, name, here: Here, cx: &mut Context<Self>| {
-            side_item(id, icon, name, None, is_reading && self.here == here, cx)
+            // One memory is among the others.
+            let is_here = std::mem::discriminant(&self.here) == std::mem::discriminant(&here);
+            side_item(id, icon, name, None, is_reading && is_here, cx)
                 .on_click(cx.listener(move |this, _, window, cx| this.go(here, window, cx)))
                 .into_any_element()
         };
         let mut all = vec![
             place("overview", Icon::Home, "Overview", Here::Overview, cx),
-            place("memories", Icon::Notes, "Memories", Here::Memories, cx),
+            place("memories", Icon::Notes, "Memories", Here::Memories(None), cx),
         ];
         let cards = self.cards.ready().map_or(&[][..], |cards| cards);
         for of in [WikiOf::Home, WikiOf::Mine] {

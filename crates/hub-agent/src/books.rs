@@ -3,9 +3,12 @@
 
 use hub_ai::{Reply, ToolCall, ToolDefinition};
 use hub_postgres::AccountDatabase;
-use hub_protocol::ai::{
-    Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
-    computer::{FileChange, Picture},
+use hub_protocol::{
+    Era,
+    ai::{
+        Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
+        computer::{FileChange, Picture},
+    },
 };
 use jiff::Timestamp;
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -88,6 +91,9 @@ pub struct Extras {
     /// Only people see these. The AI knows what it did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<FileChange>,
+    /// The letter it is about, which people see with what the hub would add because of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper: Option<Uuid>,
 }
 
 impl Body {
@@ -117,8 +123,13 @@ pub fn said(reply: &Reply) -> String {
     all.join("\n\n")
 }
 
+/// What somebody said, with the names of the files that came with it.
 pub fn text_of(content: &[Content]) -> String {
-    let texts = content.iter().filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None });
+    let texts = content.iter().filter_map(|content| match content {
+        Content::Text { text } => Some(text.as_str()),
+        Content::File { name, .. } => Some(name.as_str()),
+        Content::Image { .. } => None,
+    });
     texts.collect::<Vec<_>>().join("\n\n")
 }
 
@@ -136,11 +147,19 @@ pub struct Talk {
     pub private: bool,
 }
 
+impl Talk {
+    /// Whether this is one time that a task does its work.
+    pub fn is_run(&self) -> bool {
+        self.shown.task.is_some() && self.shown.parent.is_some()
+    }
+}
+
 #[derive(FromRow)]
 struct TalkRow {
     id: Uuid,
     kind: String,
     parent_id: Option<Uuid>,
+    task: Option<Uuid>,
     call: Option<String>,
     title: String,
     model: Option<String>,
@@ -164,6 +183,7 @@ impl From<TalkRow> for Talk {
                 title: row.title,
                 kind: from_word(&row.kind).unwrap_or(ConversationKind::Chat),
                 parent: row.parent_id,
+                task: row.task,
                 call: row.call,
                 state: from_word(&row.state).unwrap_or(ConversationState::Idle),
                 problem: row.problem,
@@ -356,8 +376,9 @@ pub struct Look {
 
 /// Conversations as [`TalkRow`]s, with the folder of their project. What is done by itself has the whole hub instead of
 /// a folder.
-const TALKS: &str = "select c.*, p.computer from conversations c
-    left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')";
+const TALKS: &str = "select c.*, p.computer,
+        coalesce(c.schedule_id, (select s.id from schedules s where s.conversation_id = c.id and s.own limit 1)) as task
+    from conversations c left join projects p on p.id = c.project_id and c.kind in ('chat', 'helper')";
 
 async fn talk(from: impl PgExecutor<'_>, id: Uuid) -> Result<Option<Talk>> {
     let row: Option<TalkRow> =
@@ -400,8 +421,13 @@ impl Books {
 
     // Conversations
 
+    /// The latest ones. Of all the times that a task did its work, only those that have something to say.
     pub async fn talks(&self) -> Result<Vec<Talk>> {
-        let query = format!("{TALKS} order by c.updated_at desc limit 2000");
+        let query = format!(
+            "{TALKS} where c.schedule_id is null or c.state <> 'idle'
+                 or exists (select from notifications n where n.conversation_id = c.id)
+             order by c.updated_at desc limit 2000"
+        );
         let rows: Vec<TalkRow> = sqlx::query_as(AssertSqlSafe(query)).fetch_all(&self.pool).await?;
         Ok(rows.into_iter().map(Talk::from).collect())
     }
@@ -544,6 +570,37 @@ impl Books {
             .bind(word(origin))
             .fetch_one(&self.pool)
             .await
+    }
+
+    /// What was unfinished in the backup from which this hub was restored went on until the old hub was lost, and nobody
+    /// knows how far it got. The AI hears of it once, before it goes on.
+    pub async fn note_restore(&self, era: &Era) -> Result<()> {
+        let Some(last) = era.before.last() else { return Ok(()) };
+        let mut tx = self.pool.begin().await?;
+        let open: Vec<(Uuid, String)> = sqlx::query_as(
+            "select r.conversation_id, r.origin from runs r
+             where r.state in ('working', 'waiting') and r.started_at < $1
+               and not exists (select from inbox i where i.conversation_id = r.conversation_id and i.created_at >= $1)
+               and not exists (select from entries e where e.conversation_id = r.conversation_id and e.created_at >= $1)",
+        )
+        .bind(era.since.to_sqlx())
+        .fetch_all(&mut *tx)
+        .await?;
+        for (talk, origin) in open {
+            sqlx::query("update calls set state = 'started' where conversation_id = $1 and state = 'new'")
+                .bind(talk)
+                .execute(&mut *tx)
+                .await?;
+            let origin = if origin == word(Origin::Schedule) { Origin::Schedule } else { Origin::Person };
+            let text = format!(
+                "The hub was restored from a backup made at {}. What you did here after that isn't in this \
+                 conversation any more, but it did happen. Check how things are before you do something that shouldn't \
+                 happen twice, such as sending a message.",
+                last.until
+            );
+            Self::post(&mut tx, talk, &NewLetter::notice(origin, text, false)).await?;
+        }
+        tx.commit().await
     }
 
     pub async fn set_run_state(&self, run: Uuid, state: RunState) -> Result<()> {
@@ -705,13 +762,17 @@ impl Books {
 
     // Permissions
 
-    pub async fn is_allowed(&self, talk: Uuid, key: &str) -> Result<bool> {
+    /// What was allowed for a task counts each time that it does its work. `for_good` says whether it also counts when it
+    /// was allowed for every conversation.
+    pub async fn is_allowed(&self, talk: Uuid, key: &str, for_good: bool) -> Result<bool> {
         sqlx::query_scalar(
             "select exists (select from permissions
-             where key = $1 and (conversation_id is null or conversation_id = $2))",
+             where key = $1 and (conversation_id = $2 or $3 and conversation_id is null
+                 or conversation_id = (select parent_id from conversations where id = $2 and schedule_id is not null)))",
         )
         .bind(key)
         .bind(talk)
+        .bind(for_good)
         .fetch_one(&self.pool)
         .await
     }

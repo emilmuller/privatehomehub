@@ -10,6 +10,7 @@ use hub_app::{
 };
 use hub_calendar_ui::{Birthday, With, birthdays, next_with};
 use hub_client::protocol::{InviteCreated, PersonSummary, Role};
+use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, smooth};
@@ -17,7 +18,7 @@ use uuid::Uuid;
 
 use super::{
     PEOPLE, TOPICS,
-    care::{self, Care, decides_for, looked_after_by},
+    care::{self, Care, decides_for, is_offered, looked_after_by},
     first_name,
     one_line::{OneLine, Saved},
 };
@@ -42,6 +43,8 @@ pub struct Person {
     next: Entity<With>,
     photos: Entity<Shown>,
     where_is: Entity<WhereIs>,
+    /// What programs of this home add to every person.
+    additions: Entity<Additions>,
     share: Entity<ShareWith>,
     care: Entity<Care>,
     /// The day they were born, as long as nobody has said it.
@@ -74,6 +77,8 @@ impl Person {
             cx.notify();
         })
         .detach();
+        let additions = additions("people.person", Some(id), None, cx);
+        cx.observe(&additions, |_, _, cx| cx.notify()).detach();
         Self {
             id,
             is_inner,
@@ -82,6 +87,7 @@ impl Person {
             next: next_with(id, cx),
             photos: photos_of(id, cx),
             where_is: cx.new(|cx| WhereIs::new(id, cx)),
+            additions,
             share: cx.new(|cx| ShareWith::new(id, cx)),
             care,
             birthday,
@@ -139,7 +145,7 @@ impl Person {
     ) -> impl IntoElement + use<> {
         let style = cx.style();
         let me = &cx.global::<Account>().me;
-        let (is_me, is_owner) = (me.person.id == self.id, me.role == Role::Owner);
+        let (is_me, is_in_charge) = (me.person.id == self.id, me.role.is_in_charge());
         let has_account = person.account.is_some();
         let decides = decides_for(person, cx);
         let name = person.person.name.clone();
@@ -158,19 +164,27 @@ impl Person {
         let words =
             birthday.map(|birthday| format!("{} on {}", capital(&birthday.words), birthday.day.strftime("%A %-d %B")));
         let role = match &person.account {
-            Some(_) if is_me => Some("You".to_owned()),
-            Some(account) if account.role == Role::Owner => Some("Owner".to_owned()),
-            Some(_) => None,
+            Some(account) => role_in_words(account.role).map(str::to_owned),
+            None if person.removed.is_some() => Some("Account removed".to_owned()),
             None => looked_after_by(person, people, cx).or_else(|| Some("No account".to_owned())),
         };
-        let words = words.into_iter().chain(role).collect::<Vec<_>>().join(" · ");
+        let words =
+            words.into_iter().chain(is_me.then(|| "You".to_owned())).chain(role).collect::<Vec<_>>().join(" · ");
         let id = self.id;
         let write = (!is_me && can_write_to(id, cx)).then(|| {
             Button::new("write", "Message").primary().icon(Icon::Comment).on_click(move |_, _, cx| write_to(id, cx))
         });
         let ask = (self.birthdays.ready().is_some() && birthday.is_none()).then(|| self.ask_birthday(is_me, cx));
-        let invite = (is_owner && !has_account).then(|| self.ask_invite(&person.person.name, cx));
-        let care = decides.then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
+        let invite = (is_in_charge && !has_account && person.removed.is_none())
+            .then(|| self.ask_invite(&person.person.name, cx));
+        let restore = (is_in_charge && person.removed.is_some()).then(|| {
+            let care = self.care.clone();
+            Button::new("restore", "Restore account")
+                .icon(Icon::Undo)
+                .on_click(move |_, _, cx| care.update(cx, |care, cx| care.ask_to_restore(cx)))
+        });
+        let care = is_offered(person, cx)
+            .then(|| Care::button(&self.care, person.clone(), people.to_vec(), birthday.is_some(), cx));
         div().flex().items_center().gap(px(24.)).child(avatar).child(
             div()
                 .flex_1()
@@ -192,6 +206,7 @@ impl Person {
                         )
                         .children(ask)
                         .children(invite)
+                        .children(restore)
                         .children(care),
                 ),
         )
@@ -278,6 +293,15 @@ impl Person {
     }
 }
 
+/// What somebody is on the hub, if they do more than live there.
+pub fn role_in_words(role: Role) -> Option<&'static str> {
+    match role {
+        Role::Owner => Some("Owner"),
+        Role::Administrator => Some("Administrator"),
+        Role::Member => None,
+    }
+}
+
 /// What somebody gets who has never heard of all this. The app finds the link in it.
 fn invitation(home: &str, link: &str, app: Option<&str>) -> String {
     let get = app.map(|app| format!("1. Get the app for Windows and open it: {app}\n2. ")).unwrap_or_default();
@@ -294,6 +318,7 @@ impl Render for Person {
         let part = |words: &'static str, body: gpui_kit::AnyElement| {
             div().flex().flex_col().gap(px(10.)).child(div().text_strong(&style).child(words)).child(body)
         };
+        let additions = Some(self.additions.clone()).filter(|additions| !additions.read(cx).is_empty(cx));
         let body = match person {
             None => self.people.show(cx, |_| div().into_any_element()),
             Some(None) => Notice::new(Tone::Info, "This person no longer exists").into_any_element(),
@@ -303,6 +328,7 @@ impl Render for Person {
                 .gap(px(28.))
                 .child(self.top(&person, people.as_deref().unwrap_or_default(), cx))
                 .child(smooth("where").in_gap(px(28.)).child(self.where_is.clone()))
+                .child(smooth("additions").in_gap(px(28.)).children(additions))
                 .child(part(
                     "Upcoming",
                     smooth("next").child(div().mx(px(-12.)).child(self.next.clone())).into_any_element(),

@@ -5,7 +5,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, Section, failure, on_change, online,
+    Account, Loaded, Part, Section, failure, on_change, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -26,9 +26,11 @@ use crate::{
     naming::Naming,
 };
 
-pub const MIND: Section =
-    Section::new("assistant-mind", "Assistant", Icon::Sparkle, |window, cx| cx.new(|cx| Mind::new(window, cx)).into())
-        .setting();
+pub const MIND: Section = Section::new("assistant-mind", "Assistant", Icon::Assistant, |window, cx| {
+    cx.new(|cx| Mind::new(window, cx)).into()
+})
+.setting()
+.parts(&[Part::of("Memories", Icon::Notes), Part::of("Skills", Icon::Idea), Part::of("Permissions", Icon::Shield)]);
 
 pub struct Mind {
     part: usize,
@@ -293,7 +295,7 @@ impl Mind {
         let style = cx.style();
         let c = &style.colors;
         let skill = self.find(&open.name)?;
-        let whose = if skill.name.shared { "Shared with everyone at home" } else { "Only you" };
+        let whose = if skill.name.shared { "Everyone at home" } else { "Private" };
         let about = format!("{whose} · Edited {}", ago(skill.changed_at));
         let text = safe_links(TextView::new(&open.text))
             .selectable(true)

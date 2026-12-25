@@ -21,6 +21,7 @@ fn conversation(state: ConversationState) -> Conversation {
         model: None,
         project: None,
         computer: None,
+        task: None,
         archived: false,
         created_at: Timestamp::UNIX_EPOCH,
         updated_at: Timestamp::UNIX_EPOCH,
@@ -106,6 +107,7 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         failed: false,
         pictures: vec![],
         changes: vec![],
+        paper: None,
     }));
     let states = |talk: &Talk| match &talk.rows()[..] {
         [Row::Work { steps, .. }, ..] => steps.iter().map(|step| step.state).collect::<Vec<_>>(),
@@ -118,9 +120,30 @@ fn what_the_ai_does_between_two_answers_is_one_row() {
         failed: true,
         pictures: vec![],
         changes: vec![],
+        paper: None,
     }));
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Idle) });
     assert_eq!(states(&talk), [StepState::Done, StepState::Done, StepState::Failed]);
+}
+
+#[test]
+fn a_letter_is_shown_with_what_was_found_in_it() {
+    let mut talk = talk(None);
+    let (file, paper) = (Uuid::now_v7(), Uuid::now_v7());
+    talk.apply(entry(EntryBody::Person { content: vec![Content::File { id: file, name: "Invoice.pdf".into() }] }));
+    talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
+    talk.apply(entry(EntryBody::Result {
+        call: "a".into(),
+        output: "Read".into(),
+        failed: false,
+        pictures: vec![],
+        changes: vec![],
+        paper: Some(paper),
+    }));
+    let rows = talk.rows();
+    assert!(matches!(&rows[0], Row::Person(said) if said.files.first().is_some_and(|(id, _)| *id == file)));
+    let shown = |row: &Row| matches!(row, Row::Letter { paper: shown, .. } if *shown == paper);
+    assert_eq!(rows.iter().filter(|row| shown(row)).count(), 1);
 }
 
 #[test]
@@ -158,6 +181,7 @@ fn something_always_says_that_the_ai_is_at_work_and_never_in_another_line() {
         failed: false,
         pictures: vec![],
         changes: vec![],
+        paper: None,
     }));
     assert!(is_at_work(&talk));
     talk.apply(thinks(0, "\n\n"));

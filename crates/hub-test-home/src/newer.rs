@@ -7,7 +7,7 @@ use hub_pretend_mail::PretendMail;
 
 use crate::{
     family::{Family, sign_in},
-    files, house, mail, posts, pretend_ai, wiki,
+    files, house, keepsakes, mail, places, posts, pretend_ai, wiki,
 };
 
 // These say that a home has it, also when somebody has removed it since.
@@ -15,11 +15,16 @@ const HOUSE: &str = "has-a-house";
 const POSTS: &str = "has-posts";
 const STORY: &str = "has-a-story";
 const MAIL: &str = "has-mail";
+const PLACES: &str = "has-places";
+const KEEPSAKES: &str = "has-keepsakes";
 const WIKI: &str = "has-a-wiki";
+const CHANGES: &str = "has-changes";
 
 /// For a new family, which gets all of it while it moves in.
 pub fn has_everything(data: &Path) -> anyhow::Result<()> {
-    [HOUSE, POSTS, STORY, MAIL, WIKI].into_iter().try_for_each(|name| Ok(fs::write(data.join(name), "")?))
+    [HOUSE, POSTS, STORY, MAIL, PLACES, KEEPSAKES, WIKI, CHANGES]
+        .into_iter()
+        .try_for_each(|name| Ok(fs::write(data.join(name), "")?))
 }
 
 /// Whether a home lacks it. From now on it counts as there, because half of it twice would be worse than half of it.
@@ -34,8 +39,10 @@ fn lacks(data: &Path, name: &str) -> anyhow::Result<bool> {
 
 pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::Result<()> {
     let (house, posts, story) = (lacks(data, HOUSE)?, lacks(data, POSTS)?, lacks(data, STORY)?);
-    let (mail, wiki) = (!data.join(MAIL).exists(), !data.join(WIKI).exists());
-    if house || posts || story || mail || wiki {
+    let places = lacks(data, PLACES)?;
+    let (mail, keepsakes) = (!data.join(MAIL).exists(), lacks(data, KEEPSAKES)?);
+    let (wiki, changes) = (!data.join(WIKI).exists(), !data.join(CHANGES).exists());
+    if house || posts || story || places || mail || keepsakes || wiki || changes {
         let family = Family::come_home(hub).await?;
         if house {
             house::build(&family.bob).await?;
@@ -46,14 +53,25 @@ pub async fn bring(hub: SocketAddr, data: &Path, post: &PretendMail) -> anyhow::
         if story {
             files::tell_story(&family.bob, data).await?;
         }
+        if places {
+            // One of them is her secret.
+            places::save(&family.alice).await?;
+        }
         // A real one would sort all of it, which costs money that nobody has agreed to. Mail and the wiki come when the
         // pretend one is back, or with a new family.
         let is_free = pretend_ai::is_used(&family.bob).await?;
         if is_free && mail && lacks(data, MAIL)? {
             mail::fill(&family, post).await?;
         }
+        if keepsakes {
+            keepsakes::keep(&family, &data.join("papers")).await?;
+        }
         if is_free && wiki && lacks(data, WIKI)? {
             wiki::fill(&family).await?;
+        }
+        // What it adds to the app.
+        if is_free && changes && lacks(data, CHANGES)? {
+            pretend_ai::change_the_app(&family.bob).await?;
         }
         family.leave().await?;
     }

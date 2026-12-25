@@ -10,7 +10,7 @@ use hub_ui::{ActiveStyle, StyledText};
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::{json, look};
+use crate::{json, look, talk::Step};
 
 /// Longer values get a block of their own.
 const SHORT: usize = 80;
@@ -79,6 +79,23 @@ impl Code {
         Self { language: Some(language.to_owned()), text: text.into(), first_line }
     }
 
+    /// How many spaces each level is further in, as most lines have it.
+    pub fn indentation(&self) -> usize {
+        const USUAL: usize = 4;
+        let mut found = [0_usize; 9];
+        let mut before = 0;
+        for line in self.text.lines().filter(|line| !line.trim().is_empty()) {
+            let now = line.len() - line.trim_start_matches(' ').len();
+            if let Some(count) = now.checked_sub(before).and_then(|by| found.get_mut(by)) {
+                *count += 1;
+            }
+            before = now;
+        }
+        // The shorter one if there are as many of both.
+        let most = (2..found.len()).rev().max_by_key(|by| found[*by]).unwrap_or(USUAL);
+        if found[most] == 0 { USUAL } else { most }
+    }
+
     /// Only the beginning, for a place with little room.
     pub fn shortened(self) -> Self {
         const MOST: usize = 4000;
@@ -112,12 +129,19 @@ impl Code {
 }
 
 impl Given {
-    pub fn of(input: &Value) -> Self {
+    /// Without what the title of the step says already.
+    pub fn of(step: &Step) -> Self {
+        let mut given = Self::from(&*step.given);
+        given.values.retain(|(_, value)| value.trim().trim_end_matches('.') != &*step.title);
+        given
+    }
+
+    fn from(input: &Value) -> Self {
         let Value::Object(fields) = input else { return Self::default() };
         let mut given = Self::default();
         for (name, value) in fields {
-            let name = SharedString::from(name.replace('_', " "));
-            let known = |text: &str| known_language(&name, text, fields);
+            let known = |text: &str| known_language(name, text, fields);
+            let name = SharedString::from(in_words(name));
             match value {
                 Value::Null => {}
                 Value::String(text) => match known(text) {
@@ -172,6 +196,12 @@ impl Given {
                 .children(self.values.iter().map(one))
         })
     }
+}
+
+/// `from_line` is “From line”.
+fn in_words(name: &str) -> String {
+    let mut letters = name.chars().map(|letter| if letter == '_' { ' ' } else { letter });
+    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
 /// Some values say by their name what they are.
@@ -322,17 +352,26 @@ mod tests {
 
     #[test]
     fn everything_long_has_its_language() {
-        let given = Given::of(&json!({
+        let given = Given::from(&json!({
             "database": "home", "sql": "select 1", "command": "ls -la", "code": "let a = 1;", "nothing": null,
             "path": "src/main.rs", "text": "fn main() {}", "tables": ["a", "b"], "input": { "to": 3 },
         }));
         let values: Vec<_> = given.values.iter().map(|(name, value)| format!("{name}={value}")).collect();
-        assert_eq!(values, ["database=home", "path=src/main.rs", "tables=a, b"]);
+        assert_eq!(values, ["Database=home", "Path=src/main.rs", "Tables=a, b"]);
         let codes = given.codes.iter().map(|(name, code)| (name.as_ref(), code.language.as_deref().unwrap()));
         let codes: std::collections::BTreeMap<_, _> = codes.collect();
-        let wanted = [("sql", "sql"), ("command", "bash"), ("code", "javascript"), ("text", "rs"), ("input", "json")];
+        let wanted = [("Sql", "sql"), ("Command", "bash"), ("Code", "javascript"), ("Text", "rs"), ("Input", "json")];
         assert_eq!(codes, wanted.into());
         assert_eq!(Code::command("Get-ChildItem -Recurse").language.as_deref(), Some("powershell"));
+    }
+
+    #[test]
+    fn lines_are_further_in_as_the_file_has_it() {
+        let by = |text: &str| Code::file("a.py", text.to_owned()).indentation();
+        assert_eq!(by("def a():\n    if b:\n        c\n\n    d(e,\n      f)\ndef g():\n    h"), 4);
+        assert_eq!(by("a {\n  b {\n    c\n  }\n}"), 2);
+        assert_eq!(by("a\n\tb\nc"), 4);
+        assert_eq!(by(""), 4);
     }
 
     #[test]

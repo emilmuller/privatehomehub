@@ -18,8 +18,10 @@ mod passkeys;
 mod place;
 mod program;
 mod programs;
+mod restore;
 mod run;
 mod secrets;
+mod space;
 mod start_by_itself;
 mod throttle;
 mod trial;
@@ -35,11 +37,10 @@ use hub_ai::Effort;
 use hub_apps::{Apps, Door};
 use hub_atlas::Atlas;
 use hub_backup::Backups;
-use hub_blobs::PlaceConfig;
 use hub_calendar::{Calendars, Viewer};
 use hub_chat_ai::ChatAi;
 use hub_day::Days;
-use hub_files::Files;
+use hub_files::{Files, SharedAlbums, SharedFiles};
 use hub_home::{PrivateHomes, RestorePoints};
 use hub_homes::Homes;
 use hub_index::Index;
@@ -70,15 +71,17 @@ pub use config::Config;
 pub use control::stop;
 pub use install::{Installed, install, stop_kept};
 pub use program::program;
+pub use restore::restore_here;
 pub use run::{End, run};
 pub use start_by_itself::StartByItself;
-pub use trial::Trouble;
+pub use trial::{Trouble, first_questions};
 
 use app::{About, App};
 use away::Away;
 use databases::Databases;
 use diary::HomeDiary;
 use nearby::Sign;
+use restore::Restore;
 use secrets::Secrets;
 
 /// Where the link to set up a new hub waits for the app on the same computer.
@@ -103,8 +106,10 @@ pub struct Hub {
     calendars: Calendars,
     calendar_work: JoinHandle<()>,
     outside_calendar_work: JoinHandle<()>,
+    shared_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
+    rule_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
@@ -133,6 +138,7 @@ pub struct Hub {
     live: Live,
     databases: Databases,
     inside: Arc<Inside>,
+    restore: Arc<Restore>,
     /// Taken down when the hub stops.
     _sign: Option<Sign>,
 }
@@ -158,6 +164,7 @@ impl Hub {
     async fn put_together(config: &Config) -> anyhow::Result<Self> {
         let data = config.data()?;
         let programs = programs::of_this_hub();
+        hub_backup::finish(&data)?;
         let secrets = Secrets::open(&data)?;
         let identity = secrets.identity()?;
         let passwords = secrets.passwords(&identity)?;
@@ -179,6 +186,7 @@ impl Hub {
         });
         let setup_link = prepare_setup(&databases, &about).await?;
 
+        let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
         let homes = Homes::open(
             databases.homes.clone(),
@@ -208,6 +216,7 @@ impl Hub {
             },
             index.clone(),
             live.clone(),
+            era.id,
         )
         .await?;
 
@@ -253,6 +262,7 @@ impl Hub {
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
         let agents = Agents::new(hub_agent::Setup {
             settings_file: secrets.ai_settings(),
+            era: era.clone(),
             safe: safe.clone(),
             home: databases.home.clone(),
             restore_points: databases.restore_points.clone(),
@@ -286,6 +296,7 @@ impl Hub {
             databases.home.clone(),
             homes.clone(),
             identity.key(),
+            era.clone(),
             live.clone(),
             hub_messages::Files { store: files.store().clone(), key: secrets.chat_files_key()? },
             config.for_guests(secrets.guests()?),
@@ -302,18 +313,23 @@ impl Hub {
         )
         .await?;
         let accounts = databases.vault.owners().await?;
+        // Before anybody begins to work for them.
+        let resting = databases.vault.owners_of_removed().await?;
+        resting.iter().for_each(|(user, _)| outside_accounts.set_resting(*user, true));
         let backups = Backups::open(
             data.clone(),
             files.clone(),
             vec![Box::new(messages.clone())],
             databases.snapshots(),
             secrets.backup_key()?,
+            era.clone(),
             live.clone(),
         )?;
 
         let calendars = Calendars::new(
             databases.home.clone(),
             databases.private_homes.clone(),
+            homes.clone(),
             internet.clone(),
             calendar_providers,
             outside_accounts.clone(),
@@ -328,6 +344,7 @@ impl Hub {
             letter_reader(agents.clone()),
         );
         let mail = Mail::new(hub_mail::Setup {
+            era,
             databases: databases.accounts.clone(),
             accounts: outside_accounts,
             internet,
@@ -388,7 +405,11 @@ impl Hub {
         notices.add(screens.clone());
         notices.add(papers.clone());
         notices.add(mail.clone());
+        notices.add(plugins.clone());
+        notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
+        notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
         let sources = Sources::open(databases.sources.clone(), safe, files.clone(), live.clone()).await?;
+        resting.iter().for_each(|(user, _)| sources.set_resting(*user, true));
         // Last, because it leaves out what the others tell about.
         index.add(Arc::new(mail.clone()));
         index.add_homes(databases.home.clone(), databases.private_homes.clone());
@@ -405,6 +426,8 @@ impl Hub {
         if let Err(error) = hub_screens::move_in(&databases.home, Audience::Family).await {
             tracing::warn!(%error, "the home begins without the screens every home has");
         }
+
+        let restore = Arc::new(Restore::new(data.clone()));
 
         let app = App {
             gate: Gate::new(databases.vault.clone()),
@@ -441,6 +464,7 @@ impl Hub {
             start_by_itself: StartByItself::of(config)?.map(Arc::new),
             passwords: Arc::new(passwords),
             logins: Arc::default(),
+            restore: restore.clone(),
             passkeys: Arc::new(passkeys),
             about,
         };
@@ -458,7 +482,13 @@ impl Hub {
             }
             None => programs::write_shape(&data)?,
         }
+        restore::is_proven(&data)?;
         homes.opens(between_homes);
+        homes.offers(vec![
+            Arc::new(calendars.clone()),
+            Arc::new(SharedAlbums(files.clone())),
+            Arc::new(SharedFiles(files.clone())),
+        ]);
         agents.give_hands(inside.clone());
         away.start(router.clone()).await?;
         let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -494,6 +524,7 @@ impl Hub {
             )),
             calendar_work: tokio::spawn(calendars.clone().keep_up()),
             outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
+            shared_calendar_work: tokio::spawn(calendars.clone().keep_in_touch()),
             meeting_work: tokio::spawn(meetings::follow(
                 calendars.clone(),
                 messages.clone(),
@@ -501,6 +532,7 @@ impl Hub {
                 live.clone(),
             )),
             weather_work: tokio::spawn(weather.keep_up()),
+            rule_work: tokio::spawn(screens.keep_rules(live.clone(), databases.vault.clone())),
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
@@ -509,7 +541,7 @@ impl Hub {
             agents,
             backup_work: tokio::spawn(backups.work()),
             message_work: tokio::spawn(messages.work()),
-            day_work: tokio::spawn(days.work(readers.iter().map(|reader| (reader.user, reader.person)).collect())),
+            day_work: tokio::spawn(days.work()),
             paper_work: tokio::spawn(papers.work(readers)),
             mail_work: tokio::spawn(mail.work()),
             post_work: tokio::spawn(posts.work()),
@@ -530,7 +562,13 @@ impl Hub {
             live,
             databases,
             inside,
+            restore,
         })
+    }
+
+    /// Returns once a restored home waits to take the place of this one, which has no owner. The next start does that.
+    pub async fn is_replaced(&self) {
+        self.restore.is_ready().await;
     }
 
     /// The private databases of the people on this hub.
@@ -563,8 +601,10 @@ impl Hub {
         self.schedule.abort();
         self.calendar_work.abort();
         self.outside_calendar_work.abort();
+        self.shared_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
+        self.rule_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.ai_care.abort();
@@ -730,12 +770,6 @@ async fn automatic_restore_points(shared: RestorePoints, private: PrivateHomes) 
             }
         }
     }
-}
-
-/// Fills an empty data folder from a backup. Returns when the backup was made.
-pub async fn bring_back(config: &Config, place: PlaceConfig, recovery_key: &str) -> anyhow::Result<String> {
-    let key = recovery_key.trim().parse().context("the recovery key is incorrect")?;
-    hub_backup::recover(&config.data()?, place, key).await
 }
 
 /// Things to do on the hub's own computer, next to the running server or without it.

@@ -13,12 +13,30 @@ pub struct HubInfo {
     pub claimed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What somebody may do on the hub. None of them lets anybody see what is private to somebody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// Runs the hub: invites people and manages restore points.
+    /// Whoever set the hub up. An administrator whom nobody can remove, and who says who the others are.
     Owner,
+    /// Takes care of the hub: invites people, and manages its settings, updates, backups and connections.
+    Administrator,
+    /// Also what only a later hub knows about, so that an older app never offers too much.
+    #[serde(other)]
     Member,
+}
+
+impl Role {
+    /// Whether they take care of the hub.
+    pub fn is_in_charge(self) -> bool {
+        matches!(self, Self::Owner | Self::Administrator)
+    }
+}
+
+/// Makes somebody an administrator, or a member again.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ChangeRole {
+    pub role: Role,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,9 +191,19 @@ pub struct PersonSummary {
     #[serde(flatten)]
     pub person: Person,
     pub account: Option<Account>,
-    /// Who looks after them for as long as they have no account, next to the owner of the hub.
+    /// Who looks after them for as long as they have no account, next to the administrators.
     #[serde(default)]
     pub carers: Vec<Uuid>,
+    /// Their account, if it was removed and can still be restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<AccountRemoved>,
+}
+
+/// An account that nobody can sign in to any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRemoved {
+    pub username: String,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

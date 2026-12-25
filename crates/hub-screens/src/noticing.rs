@@ -3,14 +3,14 @@
 
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
-    notices::{Does, Notice, Press, Pressed, Thing, ThingKind},
+    notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
     screens::{Act, Doing, Noticed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Asking, Ran, Reach, Row, ScreenError, Screens, Task, defines, list, on_calendar::emoji, run};
+use crate::{Asking, Ran, Reach, Row, ScreenError, Screens, Task, heal, list, on_calendar::emoji};
 
 /// More than this from one screen is a list, and that is what the screen is for.
 const MOST: usize = 4;
@@ -30,14 +30,15 @@ impl Screens {
         let viewer = self.viewer(Asking { user: asked.user, person: asked.person }, asked.zone.iana_name()).await?;
         let people = self.family.people().await?;
         let person = |name: &str| people.iter().find(|person| person.name == name).map(|person| person.id);
-        let mut found = Vec::new();
+        let mut found = heal::troubles(&self.family, asked, false).await?;
+        found.extend(heal::troubles(&own, asked, true).await?);
         for (reach, private) in [
             (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, false),
             (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, true),
         ] {
             let rows = list(reach.own).await?;
-            for row in rows.into_iter().filter(|row| defines(&row.code, "notices")) {
-                match run(reach, &row.code, &viewer, Map::new(), Task::Notices).await {
+            for row in rows.into_iter().filter(|row| row.brings().notices) {
+                match heal::show(reach, &row, &viewer, &Map::new(), || Task::Notices).await {
                     Ok(Ran { noticed, .. }) => found.extend(noticed.into_iter().take(MOST).map(|noticed| {
                         let people = noticed.person.as_deref().and_then(person).into_iter().collect();
                         Notice { people, private, ..notice(&row, noticed, asked) }
@@ -79,7 +80,8 @@ fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
         icon: icon.map_or("📋", |emoji| emoji.as_str()).into(),
         title: noticed.title,
         text: noticed.text.unwrap_or_default(),
-        weight: noticed.weight,
+        // Nobody can turn off danger, so what the AI wrote does not decide what that is.
+        weight: noticed.weight.min(Weight::Urgent),
         at,
         people: vec![],
         private: false,

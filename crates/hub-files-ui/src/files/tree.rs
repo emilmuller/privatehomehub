@@ -4,10 +4,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, ExternalPaths, MouseButton, MouseDownEvent, Role, Stateful, Window, div, px,
 };
-use hub_app::{DraggedFiles, go_to};
-use hub_client::protocol::Space;
+use hub_app::{DraggedFiles, ToShare, go_to, share};
+use hub_client::protocol::{Space, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Edge, FileIcon, Icon, Picked, open_menu, side, side_heading, side_item, side_item_with, side_title,
+    ActiveStyle, Edge, FileIcon, Icon, Picked, Side, home_sign, open_menu, side, side_heading, side_item,
+    side_item_with, side_title,
 };
 
 use super::{Explorer, TREE, deeds::Deed, places::Where, spans};
@@ -16,7 +17,7 @@ use crate::uploads::Target;
 const DEEPER: f32 = 14.;
 
 impl Explorer {
-    pub fn tree(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn tree(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let folders = self.folders.read(cx);
         let mut rows = Vec::new();
         // From the outside in, and only what is open.
@@ -116,7 +117,11 @@ impl Explorer {
             });
         let id = format!("tree-{}", place.key());
         let item = match place {
-            Where::Folder(_) => side_item_with(id, FileIcon::folder(), name, None, is_here, cx),
+            Where::Folder(folder) => {
+                let shared_by = self.folders.read(cx).shared_by(folder);
+                let sign = shared_by.map(|home| div().flex_none().ml_auto().child(home_sign(&home, px(16.))));
+                side_item_with(id, FileIcon::folder(), name, None, is_here, cx).children(sign)
+            }
             _ => side_item(id, place.icon(), name, None, is_here, cx),
         };
         let item = item.pl(px(DEEPER * depth as f32 + 22.)).child(arrow);
@@ -159,7 +164,7 @@ impl Explorer {
     }
 
     fn menu_of_place(&mut self, place: Where, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        #[derive(Clone, Copy)]
+        #[derive(Clone)]
         enum Act {
             Open,
             Tab,
@@ -167,6 +172,7 @@ impl Explorer {
             NewFolder,
             Paste(Target),
             Pin(uuid::Uuid, bool),
+            Share(ToShare),
         }
         let mut all = vec![
             (Picked::from("Open").icon(Icon::Eye), Act::Open),
@@ -183,11 +189,15 @@ impl Explorer {
             let pinned = self.habits.read(cx).pinned().contains(&id);
             let words = if pinned { "Unpin from sidebar" } else { "Pin to sidebar" };
             all.push((Picked::from(words).icon(Icon::Named("pin")).divided(), Act::Pin(id, !pinned)));
+            if let Some(folder) = self.folders.read(cx).get(id).filter(|folder| folder.home.is_none()) {
+                let thing = ToShare::new(FILES, id, folder.name.clone());
+                all.push((Picked::from("Share with other homes").icon(Icon::Named("homes")), Act::Share(thing)));
+            }
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();
         let page = cx.weak_entity();
         let pick = move |index: usize, window: &mut Window, cx: &mut App| {
-            let _ = page.update(cx, |page, cx| match acts[index] {
+            let _ = page.update(cx, |page, cx| match acts[index].clone() {
                 Act::Open => page.go(place.clone(), window, cx),
                 Act::Tab => page.open_apart(place.clone(), true, window, cx),
                 Act::Window => page.open_apart(place.clone(), false, window, cx),
@@ -196,6 +206,7 @@ impl Explorer {
                     page.make_folder(cx);
                 }
                 Act::Paste(target) => page.paste(target, cx),
+                Act::Share(thing) => share(thing, window, cx),
                 Act::Pin(id, pin) => page.habits.update(cx, |habits, cx| habits.pin(id, pin, cx)),
             });
         };

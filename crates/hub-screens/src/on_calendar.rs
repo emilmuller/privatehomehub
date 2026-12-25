@@ -77,7 +77,11 @@ fn screen(by: &str) -> Result<Uuid, String> {
 
 fn in_words(error: ScreenError) -> String {
     match error {
-        ScreenError::Broken(words) | ScreenError::Refused(words) => words,
+        ScreenError::Broken(words)
+        | ScreenError::Unshown(words)
+        | ScreenError::Slow(words)
+        | ScreenError::Refused(words)
+        | ScreenError::Forbidden(words) => words,
         ScreenError::NotFound => "The source of this calendar no longer exists".into(),
         error => {
             tracing::warn!(%error, "a screen cannot fill its calendar");

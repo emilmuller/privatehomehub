@@ -5,7 +5,6 @@ use std::{
 };
 
 use gpui_kit::{AnyView, App, BorrowAppContext, Global, Hsla, SharedString, Task, Window};
-use hub_client::protocol::Role;
 use hub_ui::Icon;
 use uuid::Uuid;
 
@@ -77,7 +76,7 @@ pub struct Section {
     pub icon: Icon,
     /// The page. It may use everything between the navigation and the edge of the window.
     pub open: Open,
-    pub owner_only: bool,
+    pub administrators_only: bool,
     pub setting: bool,
     /// Something else leads there already, so Home does not list it.
     pub unlisted: bool,
@@ -96,8 +95,8 @@ pub struct Section {
     pub parts: &'static [Part],
 }
 
-/// What people look for by its own name although it is a part of a page, such as a view of the calendar. The search
-/// finds it.
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
+/// search finds it.
 #[derive(Clone, Copy)]
 pub struct Part {
     pub name: &'static str,
@@ -135,7 +134,7 @@ impl Section {
             about: "",
             icon,
             open,
-            owner_only: false,
+            administrators_only: false,
             setting: false,
             unlisted: false,
             possible: true,
@@ -160,9 +159,9 @@ impl Section {
         self
     }
 
-    /// Only for whoever runs the hub. The hub checks this too, so it only keeps the list tidy.
-    pub const fn for_owners(mut self) -> Self {
-        self.owner_only = true;
+    /// Only for whoever takes care of the hub. The hub checks this too, so it only keeps the list tidy.
+    pub const fn for_administrators(mut self) -> Self {
+        self.administrators_only = true;
         self
     }
 
@@ -231,11 +230,8 @@ impl Section {
     }
 
     /// The whole section, for a window or a tab.
-    pub fn thing(&self) -> Thing {
-        self.thing_at(self.id, self.open)
-    }
-
-    /// The same at a certain place in it. `key` is what the page says to [`now_showing`](crate::now_showing) there.
+    ///
+    /// `key` is what the page says to [`now_showing`](crate::now_showing) there.
     pub fn thing_at<V: Into<AnyView>>(
         &self,
         key: impl Into<SharedString>,
@@ -271,7 +267,7 @@ impl Section {
     }
 
     pub fn is_for_me(&self, cx: &App) -> bool {
-        self.possible && (!self.owner_only || cx.global::<Account>().me.role == Role::Owner)
+        self.possible && (!self.administrators_only || cx.global::<Account>().me.role.is_in_charge())
     }
 }
 

@@ -6,7 +6,8 @@
 //!   where people write.
 //! - `page` is what a window shows: a chat, the page of a project (`project`, with `details` beside it), or the one where
 //!   something new begins (`start`). `list` stands beside it.
-//! - `jobs` is what the AI does by itself, `news` what it says without being asked, and `mind` what it knows and may do.
+//! - `jobs` is the page of what the AI does by itself. [`tasks`] is what people have asked for there, and also stands in
+//!   other sections. `news` is what it says without being asked, and `mind` what it knows and may do.
 //! - `glance` is what Home says about it.
 //! - `folder` is the work in a folder on this computer, and `background` the commands that go on meanwhile.
 //! - `hands` is how the AI works in folders on this computer, `changes` shows what it did there, and `terminal` the
@@ -15,6 +16,7 @@
 //! - [`bubble`] and [`days`] are what all chats look like, also those between people.
 
 mod assistant;
+mod attached;
 mod autonomy;
 mod background;
 pub mod bubble;
@@ -45,6 +47,7 @@ mod project;
 mod setup;
 mod start;
 pub mod talk;
+pub mod tasks;
 mod terminal;
 mod timeline;
 mod transcript;
@@ -67,7 +70,7 @@ pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// Chats with the assistant, and the projects they belong to.
 pub const ASSISTANT: Section =
-    Section::new("assistant", "Assistant", Icon::Sparkle, |window, cx| Page::of(window, cx).into())
+    Section::new("assistant", "Assistant", Icon::Assistant, |window, cx| Page::of(window, cx).into())
         .about("Ask questions and get things done")
         .size(1240., 820.)
         .comes_back()

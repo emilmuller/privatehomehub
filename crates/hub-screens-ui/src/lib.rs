@@ -1,69 +1,22 @@
 //! The screens that the AI makes, in windows and tabs. What is on them is drawn by `hub-elements-ui`.
 //!
-//! - [`Screens`] knows which ones there are, and [`thing`] shows one of them.
+//! - [`Screens`], which `hub-elements-ui` keeps, knows which ones there are, and [`thing`] shows one of them.
 //! - `page` is one of them: its name, and what can be done with it.
+//! - [`section_thing`] is a page of ours, with what this home has changed about it.
 
+mod ours;
 mod page;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, SharedString, Task, Window, div};
-use hub_app::{Loaded, Thing, close_tab, keep, now_showing, on_any_change};
-use hub_client::protocol::screens::{Glances, Screen};
+use gpui_kit::{App, Context, Entity, SharedString, Window, div};
+use hub_app::{Thing, close_tab, now_showing};
+use hub_client::protocol::screens::Screen;
 use hub_ui::{Icon, Toolbar, screen};
 use uuid::Uuid;
 
-pub use hub_elements_ui::icon;
+pub use hub_elements_ui::{SCREEN, Screens, Whereabouts, icon};
+pub use ours::section_thing;
 pub use page::ScreenPage;
-
-/// All screens this person has, kept up to date for as long as they are signed in.
-pub struct Screens {
-    list: Loaded<Vec<Screen>>,
-    glances: Loaded<Glances>,
-}
-
-impl Screens {
-    pub fn all(cx: &mut App) -> Entity<Self> {
-        keep(cx, |cx| {
-            Loaded::follow(
-                cx,
-                &["screens"],
-                |this: &mut Self| &mut this.list,
-                |session| async move { session.screens().await },
-            );
-            let look =
-                Loaded::fetcher(|this: &mut Self| &mut this.glances, |session| async move { session.glances().await });
-            look(cx);
-            on_any_change(cx, move |_, cx| {
-                look(cx);
-                Task::ready(())
-            });
-            Self { list: Loaded::Loading, glances: Loaded::Loading }
-        })
-    }
-
-    /// The oldest first, so that they keep their places.
-    pub fn list(&self) -> &[Screen] {
-        self.list.ready().map_or(&[], Vec::as_slice)
-    }
-
-    pub fn get(&self, id: Uuid) -> Option<&Screen> {
-        self.list().iter().find(|screen| screen.id == id || screen.mine == Some(id))
-    }
-
-    /// The one that people know by this name.
-    pub fn called(&self, name: &str) -> Option<&Screen> {
-        self.list().iter().find(|screen| screen.name.to_lowercase() == name.to_lowercase())
-    }
-
-    /// The ones that have something to say on Home.
-    pub fn glances(&self) -> Vec<(&Screen, &hub_client::protocol::screens::Glance)> {
-        let Some(glances) = self.glances.ready() else { return vec![] };
-        self.list().iter().filter_map(|screen| Some((screen, glances.get(&screen.id)?))).collect()
-    }
-}
-
-/// What the keys of screens begin with, see [`Thing::key`].
-pub const SCREEN: &str = "screen";
 
 /// One of them, for a window or a tab. It may still be on its way, because the AI made it only just now.
 pub fn thing(id: Uuid, cx: &mut App) -> Thing {

@@ -230,7 +230,7 @@ fn row(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
         id("more"),
         Button::icon_only(id("more-button"), Icon::More, "More").small(),
         gpui_kit::Anchor::TopRight,
-        choices(),
+        choices(notice),
         choose(today, notice),
     );
     let has_presses = !notice.presses.is_empty();
@@ -287,11 +287,12 @@ fn presses(today: &Entity<Today>, notice: &Notice, most: usize) -> Div {
 }
 
 /// What else can be done about any of them.
-fn choices() -> Vec<Picked> {
-    vec![
-        Picked::from("Dismiss").icon(Icon::Close),
-        Picked::from("Don't notify me about this again").icon(Icon::Named("bell")),
-    ]
+fn choices(notice: &Notice) -> Vec<Picked> {
+    let mut choices = vec![Picked::from("Dismiss").icon(Icon::Close)];
+    if notice.weight < Weight::Danger {
+        choices.push(Picked::from("Don't notify me about this again").icon(Icon::Named("bell")));
+    }
+    choices
 }
 
 /// Does what was picked from [`choices`].
@@ -306,13 +307,13 @@ fn choose(today: &Entity<Today>, notice: &Notice) -> impl Fn(usize, &mut Window,
 }
 
 fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::Stateful<Div> {
-    let choose = std::rc::Rc::new(choose(today, notice));
+    let (choices, choose) = (choices(notice), std::rc::Rc::new(choose(today, notice)));
     content.id(SharedString::from(format!("notice-{}", notice.id))).on_mouse_down(
         MouseButton::Right,
         move |event, window, cx| {
             cx.stop_propagation();
             let choose = choose.clone();
-            open_menu(event.position, choices(), move |index, window, cx| choose(index, window, cx), window, cx);
+            open_menu(event.position, choices.clone(), move |index, window, cx| choose(index, window, cx), window, cx);
         },
     )
 }

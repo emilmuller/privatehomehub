@@ -74,11 +74,16 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-plugins", &["/house", "/plugins"]),
     ("hub-posts", &["/posts"]),
     ("hub-projects", &["/ai/projects"]),
-    ("hub-screens", &["/screens"]),
+    ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
     ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=mine", "/wiki/questions"]),
 ];
+
+/// Paths that show something of every part of the home, to whoever asks.
+pub fn first_questions() -> impl Iterator<Item = &'static str> {
+    FIRST_QUESTIONS.iter().flat_map(|(_, questions)| *questions).copied()
+}
 
 /// Looks at everything once with the eyes of everybody who lives here.
 pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<Vec<Trouble>> {
@@ -93,8 +98,8 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
         lacks(Some(user), databases.private_homes.open(user).await?.home.missing_parts().await?);
     }
     for (user, _) in databases.vault.owners().await? {
-        for question in FIRST_QUESTIONS.iter().flat_map(|(_, questions)| *questions) {
-            let request = HubRequest { method: "GET", path: (*question).into(), body: None };
+        for question in first_questions() {
+            let request = HubRequest { method: "GET", path: question.into(), body: None };
             let what = match inside.ask(user, request).await {
                 // Some things are only for the owner, who is asked as well.
                 Ok((200 | 403, _)) => continue,
@@ -106,7 +111,7 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
                 Ok((status, _)) => format!("Couldn't load {question}: error {status}"),
                 Err(error) => format!("Couldn't load {question}: {error:#}"),
             };
-            troubles.push(Trouble { user: Some(user), part: (*question).into(), what });
+            troubles.push(Trouble { user: Some(user), part: question.into(), what });
         }
     }
     Ok(troubles)

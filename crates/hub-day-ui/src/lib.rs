@@ -7,14 +7,16 @@
 mod matters;
 mod open;
 mod ribbon;
+mod tell;
 mod today;
 mod whole;
 mod words;
 
 pub use hub_calendar_ui::board::faces;
 pub use matters::{card, private_tile, tile};
-pub use open::open;
+pub use open::{open, open_paper};
 pub use ribbon::day_line;
+pub use tell::tell_what_cannot_wait;
 pub use today::Today;
 pub use whole::{Folded, Whole};
 pub use words::in_words;

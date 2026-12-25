@@ -2,7 +2,7 @@
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, div, px};
+use gpui_kit::{AnyElement, Context, SharedString, div, px, white};
 use hub_client::protocol::calendar::{CalendarContent, Occurrence};
 use hub_ui::{ActiveStyle, StyledText};
 use jiff::civil::Date;
@@ -17,7 +17,14 @@ const LETTER: f32 = 6.6;
 /// The marks of a day that fit into `room`, each with its icon and its few words. Where the weather of several places
 /// is there, each says which one it is. When the words of all of them do not fit, only the icons are there. A click
 /// tells more.
-pub fn marks(page: &CalendarPage, day: Date, size: f32, room: f32, cx: &mut Context<CalendarPage>) -> Vec<AnyElement> {
+pub fn marks(
+    page: &CalendarPage,
+    day: Date,
+    size: f32,
+    room: f32,
+    on_photo: bool,
+    cx: &mut Context<CalendarPage>,
+) -> Vec<AnyElement> {
     let style = cx.style();
     let calendar = |mark: &Occurrence| page.calendars.iter().find(|calendar| calendar.id == mark.calendar);
     let source = |mark: &Occurrence| match &calendar(mark)?.details.content {
@@ -68,7 +75,10 @@ pub fn marks(page: &CalendarPage, day: Date, size: f32, room: f32, cx: &mut Cont
                 this.open(&mark, window, cx);
             }))
             .children(icon)
-            .when(with_words, |this| this.child(div().text_caption(&style).child(words)))
+            .when(with_words, |this| {
+                let words = div().text_caption(&style).child(words);
+                this.child(words.when(on_photo, |this| this.text_color(white())))
+            })
             .when(!with_words, |this| this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
             .into_any_element()
     });

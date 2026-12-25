@@ -1,15 +1,12 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, SharedString, Window, div, px};
 use hub_app::{
-    Account, Loaded, Section, failure, online,
+    Account, Loaded, Part, Section, failure, online,
     words::{ago, capital, size},
 };
 use hub_client::{
     Error, Session,
-    protocol::{
-        Role,
-        updates::{Doing, LastUpdate, NewVersion as NewHub, UPDATES as TOPIC, Updates as Hub},
-    },
+    protocol::updates::{Doing, LastUpdate, NewVersion as NewHub, UPDATES as TOPIC, Updates as Hub},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Icon, Notice, StyledText, Tone, on_off, page, progress_ring, row, share_ring, smooth,
@@ -18,12 +15,13 @@ use jiff::{Timestamp, tz::TimeZone};
 
 use crate::updates::{self, NewVersion};
 
-pub const UPDATES: Section =
-    Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into()).setting();
+pub const UPDATES: Section = Section::new("updates", "Updates", Icon::Refresh, |_, cx| cx.new(Updates::new).into())
+    .setting()
+    .parts(&[Part::of("Install automatically", Icon::Refresh)]);
 
 /// The versions of the hub and of this app. They change by themselves, so this is mostly to see that all is well.
 pub struct Updates {
-    /// Only the owner decides about the hub.
+    /// Only administrators decide about the hub.
     hub: Loaded<Hub>,
     asking: bool,
     trouble: Option<SharedString>,
@@ -33,7 +31,7 @@ impl Updates {
     fn new(cx: &mut Context<Self>) -> Self {
         updates::on_news(cx);
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
-        if is_owner(cx) {
+        if is_in_charge(cx) {
             Loaded::follow(
                 cx,
                 &[TOPIC],
@@ -182,7 +180,7 @@ impl Updates {
                 None,
             ),
             NewVersion::Here { version, .. } => (
-                Icon::Sparkle.size(px(24.)).text_color(style.colors.accent_text).into_any_element(),
+                Icon::Refresh.size(px(24.)).text_color(style.colors.accent_text).into_any_element(),
                 format!("App update available: version {version}"),
                 "The app restarts and reopens your windows. Otherwise it updates the next time you open it.".into(),
                 Some(
@@ -197,8 +195,8 @@ impl Updates {
     }
 }
 
-fn is_owner(cx: &gpui_kit::App) -> bool {
-    cx.global::<Account>().me.role == Role::Owner
+fn is_in_charge(cx: &gpui_kit::App) -> bool {
+    cx.global::<Account>().me.role.is_in_charge()
 }
 
 /// How it stands with the hub: a title, and a few words about it.
@@ -288,7 +286,7 @@ fn list(title: String, news: &[String], cx: &Context<Updates>) -> Div {
 impl Render for Updates {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let trouble = self.trouble.clone().or_else(|| Some(self.hub.ready()?.trouble.clone()?.into()));
-        let hub = is_owner(cx).then(|| match &self.hub {
+        let hub = is_in_charge(cx).then(|| match &self.hub {
             Loaded::Ready(hub) => self.hub(&hub.clone(), cx).into_any_element(),
             waiting => waiting.show(cx, |_| div().into_any_element()),
         });

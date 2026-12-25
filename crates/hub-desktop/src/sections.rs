@@ -1,7 +1,13 @@
 //! Everything there is in the app.
 
-use gpui_kit::{App, px, size};
-use hub_app::{Go, Reference, Section, Thing};
+use std::rc::Rc;
+
+use gpui_kit::{App, SharedString, px, size};
+use hub_app::{Create, Go, Reference, Section, Thing, arrangement};
+use hub_client::protocol::customize::{self, Arrangement};
+use hub_screens_ui::Screens;
+use hub_ui::Icon;
+use uuid::Uuid;
 
 use crate::{
     pages,
@@ -15,10 +21,9 @@ static PLACES: &[Section] = &[
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
-    hub_messages_ui::MAP,
+    hub_atlas_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
-    hub_papers_ui::PAPERWORK,
     hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
@@ -29,7 +34,18 @@ static PLACES: &[Section] = &[
 /// Those in the window with the settings, by whom they are for. Somebody who looks for something reads a few headings
 /// first, and not a dozen names.
 pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
-    ("You", &[pages::APPEARANCE, pages::DEVICES, pages::PASSKEYS, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
+    (
+        "You",
+        &[
+            pages::APPEARANCE,
+            pages::CUSTOMIZE,
+            pages::DEVICES,
+            pages::PASSKEYS,
+            hub_apps_ui::CONNECTED_APPS,
+            hub_import_ui::BRING,
+            hub_export_ui::EXPORT,
+        ],
+    ),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
     ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::SEARCH]),
     ("Your hub", &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
@@ -41,17 +57,105 @@ pub fn sections() -> impl Iterator<Item = &'static Section> {
 }
 
 /// The key of the settings. Which one is open stands behind a colon.
-pub const SETTINGS: &str = "settings";
+pub const SETTINGS: &str = customize::SETTINGS;
 
-/// The sections that have windows of their own, for whoever is signed in.
-pub fn places(cx: &App) -> Vec<&'static Section> {
-    let has_window = |section: &&Section| !section.unlisted && section.within.is_none() && section.is_for_me(cx);
-    PLACES.iter().filter(has_window).collect()
+/// A page that people can open: one of ours, one that a program makes, or the settings.
+#[derive(Clone)]
+pub struct Place {
+    /// What it is called in an [`Arrangement`], and what [`desk::open`](crate::desk::open) takes.
+    pub key: SharedString,
+    pub name: SharedString,
+    /// The name it has where nobody changed it.
+    pub usual_name: SharedString,
+    /// What it is for, in a few words.
+    pub about: SharedString,
+    pub icon: Icon,
+    /// Whether only this person has it.
+    pub is_private: bool,
+    pub is_hidden: bool,
+    pub is: Is,
 }
 
-/// Everything that somebody can open, also what is a part of something else, for whoever is signed in.
+#[derive(Clone, Copy)]
+pub enum Is {
+    Ours(&'static Section),
+    Screen(Uuid),
+    Settings,
+}
+
+impl Place {
+    pub fn section(&self) -> Option<&'static Section> {
+        match self.is {
+            Is::Ours(section) => Some(section),
+            Is::Screen(_) | Is::Settings => None,
+        }
+    }
+}
+
+/// Every page there is for whoever is signed in, the way they or their home arranged them, with those that are hidden. They
+/// are in the order of their names, and the settings are the last.
+pub fn all_places(cx: &mut App) -> Vec<Place> {
+    let arrangement = arrangement(cx).clone();
+    arranged_places(&arrangement, cx)
+}
+
+/// The same for any arrangement, such as that of everyone.
+pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
+    let screens = Screens::all(cx).read(cx);
+    let about = |section: &'static Section| match screens.instead_of(section.id) {
+        Some(screen) => screen.about.clone().into(),
+        None => section.about.into(),
+    };
+    let ours = listed(cx).map(|section| Place {
+        key: section.id.into(),
+        name: arrangement.name(section.id).unwrap_or(section.name).to_owned().into(),
+        usual_name: section.name.into(),
+        about: about(section),
+        icon: arrangement.icon(section.id).and_then(Icon::named).unwrap_or(section.icon),
+        is_private: false,
+        is_hidden: arrangement.is_hidden(section.id),
+        is: Is::Ours(section),
+    });
+    let made = screens.pages().map(|screen| {
+        let key = screen_key(screen.id);
+        Place {
+            name: arrangement.name(&key).unwrap_or(&screen.name).to_owned().into(),
+            usual_name: screen.name.clone().into(),
+            about: screen.about.clone().into(),
+            icon: hub_screens_ui::icon(arrangement.icon(&key).unwrap_or(&screen.icon)),
+            is_private: screen.private,
+            is_hidden: arrangement.is_hidden(&key),
+            is: Is::Screen(screen.id),
+            key,
+        }
+    });
+    let mut all: Vec<Place> = ours.chain(made).collect();
+    all.sort_by_cached_key(|place| place.name.to_lowercase());
+    all.push(Place {
+        key: SETTINGS.into(),
+        name: "Settings".into(),
+        usual_name: "Settings".into(),
+        about: "Appearance, notifications, AI and your hub".into(),
+        icon: Icon::Settings,
+        is_private: false,
+        is_hidden: false,
+        is: Is::Settings,
+    });
+    all
+}
+
+pub fn screen_key(id: Uuid) -> SharedString {
+    format!("{}{id}", customize::SCREEN).into()
+}
+
+/// Every feature that somebody can open, also what is a part of something else, for whoever is signed in.
 pub fn listed(cx: &App) -> impl Iterator<Item = &'static Section> {
     PLACES.iter().filter(|section| !section.unlisted && section.is_for_me(cx))
+}
+
+/// What somebody can make in a section. That is nothing of ours if another page stands in for it.
+pub fn creates(section: &Section, cx: &mut App) -> Option<Create> {
+    section.create.filter(|_| Screens::all(cx).read(cx).instead_of(section.id).is_none())
 }
 
 pub fn section(id: &str) -> Option<&'static Section> {
@@ -67,24 +171,28 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
     if id == hub_screens_ui::SCREEN {
         return Some(hub_screens_ui::thing(rest.parse().ok()?, cx));
     }
+    if id == hub_files_ui::TEXT {
+        return Some(hub_files_ui::text(rest.parse().ok()?));
+    }
     let section = section(id).filter(|section| !section.setting && section.is_for_me(cx))?;
     if !rest.is_empty() {
         return (section.things?)(rest, cx);
     }
-    Some(match section.within {
-        Some(within) => self::section(within.section)?.thing(),
-        None => section.thing(),
-    })
+    let whole = section.within.map_or(Some(section), |within| self::section(within.section))?;
+    Some(hub_screens_ui::section_thing(whole, cx))
 }
 
-/// How to open something that the hub keeps, if one of the sections can.
+/// How to open something that the hub keeps, if one of the sections can. A letter can be in several of them.
 pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
+    if let Some(paper) = thing.is("home", "paper") {
+        return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
+    }
     sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {
     let key = section.map_or_else(|| SETTINGS.into(), |section| format!("{SETTINGS}:{}", section.id));
-    let mut thing = Thing::new(key, "Settings", hub_ui::Icon::Settings, (980., 700.), move |window, cx| {
+    let mut thing = Thing::new(key, "Settings", Icon::Settings, (980., 700.), move |window, cx| {
         hub_app::keep_in(window, cx, |window, cx| Settings::new(section, window, cx))
     });
     thing.least = size(px(700.), px(480.));

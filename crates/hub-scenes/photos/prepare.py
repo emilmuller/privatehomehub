@@ -73,6 +73,14 @@ def smaller(mask, by):
     return cv2.erode(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * by + 1, 2 * by + 1)))
 
 
+def far_from_edges(air):
+    """Lets clouds stand still beside a tree or a mountain, because nobody knows what the sky behind it looks like.
+    `photo.wgsl` moves them by almost a twentieth of the width to both sides."""
+    reach = round(air.shape[1] * 0.05) + 14
+    wide = cv2.getStructuringElement(cv2.MORPH_RECT, (2 * reach + 1, 27))
+    return np.minimum(soft(cv2.erode(air, wide), 9), soft(smaller(air, 1), 1.2))
+
+
 def filled(picture, known):
     """Goes on with the picture where it is not known, softly, from whatever is around."""
     known = (known > 0).astype(np.float32)[..., None]
@@ -95,8 +103,9 @@ def northern_lights(small):
     ridge = """0 .625  .1 .63  .19 .585  .25 .565  .3 .615  .345 .67  .36 .695  .5 .69  .62 .68  .7 .64  .78 .575
         .83 .515  .9 .465  .96 .385  1 .32"""
     air = refined(small, above(size, ridge, -0.03), above(size, ridge, 0.02))
-    # Clouds belong to the sky.
-    air = cv2.morphologyEx(air, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 9)))
+    # Clouds belong to the sky, but the peaks below them do not.
+    closed = cv2.morphologyEx(air, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 9)))
+    air = np.where(above(size, ridge, -0.03) > 0, closed, air)
     water = polygon(size, [(0, 0.8), (0.3, 0.805), (0.66, 0.812), (0.72, 0.875), (0.79, 0.95), (0.83, 1), (0, 1)])
     return air, water, np.zeros(size, np.uint8)
 
@@ -174,6 +183,7 @@ PHOTOS = {
 # Looks better with the church beside the words than behind them.
 MIRRORED = {"christmas"}
 STARRY = {"northern-lights"}
+CLOUDY = {"winter", "summer"}
 MISTY = {"autumn", "christmas"}
 QUALITY = {"spring": 80, "summer": 80, "autumn": 80}
 
@@ -194,12 +204,12 @@ def main(folder, names):
             air = soft(air, 6)
         elif air.max() > 0:
             sky = fit(AIR)
-            # Whatever touches an edge has something of what stands there in it.
-            known = smaller(cv2.resize(air, sky.shape[1::-1], interpolation=cv2.INTER_NEAREST), 9)
+            # Whatever is close to an edge has something of what stands there in it, such as the tip of a branch.
+            known = smaller(cv2.resize(air, sky.shape[1::-1], interpolation=cv2.INTER_NEAREST), 18)
             if name in STARRY:
                 sky = soft(cv2.medianBlur(sky, 21), 3)
             save("-air", filled(sky, known), cv2.IMWRITE_JPEG_QUALITY, 88)
-            air = soft(smaller(air, 1), 1.2)
+            air = far_from_edges(air) if name in CLOUDY else soft(smaller(air, 1), 1.2)
         parts = cv2.merge([soft(lamps, 2.5), soft(gives, 3), air])
         exact = (cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444)
         save("-parts", parts, cv2.IMWRITE_JPEG_QUALITY, 90, *exact)

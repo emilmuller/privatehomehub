@@ -64,10 +64,31 @@ pub struct Beat {
 pub enum Good {
     /// Until the screen can show the next one, for as long as something flies or falls.
     Never,
-    /// This long while the scene moves at its full pace, and longer the slower it moves.
-    Moving(Duration),
+    /// As long as its tempo says, for as long as the scene moves.
+    Moving(Tempo),
     /// Until this much has passed, for what stands still.
     For(Duration),
+}
+
+/// How long a picture of something that moves is good for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tempo {
+    /// While the scene moves at its full pace.
+    lively: Duration,
+    /// When it has calmed down. It moves slower then, so fewer pictures are as smooth: nothing goes further than about a
+    /// pixel from one to the next.
+    calm: Duration,
+}
+
+impl Tempo {
+    const fn new(lively: u64, calm: u64) -> Self {
+        Self { lively: Duration::from_millis(lively), calm: Duration::from_millis(calm) }
+    }
+
+    fn at(self, pace: f32) -> Duration {
+        let calm = ((1. - pace) / (1. - CALMLY)).clamp(0., 1.);
+        self.lively + self.calm.saturating_sub(self.lively).mul_f32(calm)
+    }
 }
 
 /// A scene in a view. It fills its parent.
@@ -108,17 +129,24 @@ pub struct NewStill;
 
 impl<S: Scene> EventEmitter<NewStill> for Live<S> {}
 
-/// For [`Good::Moving`], when a scene only drifts. So little changes that more would be a waste.
-pub const DRIFTING: Duration = Duration::from_millis(50);
-/// The same for one in which something falls or flies.
-pub const FALLING: Duration = Duration::from_millis(16);
+/// When a scene only turns, such as a planet. So little changes that more would be a waste.
+pub const TURNING: Tempo = Tempo::new(80, 200);
+/// With wind and waves in it.
+pub const DRIFTING: Tempo = Tempo::new(50, 100);
+/// When something falls or flies.
+pub const FALLING: Tempo = Tempo::new(16, 60);
 const FLYING: Duration = Duration::from_millis(16);
+/// What was painted this short a time ago is still there.
+const JUST_NOW: Duration = Duration::from_millis(50);
 /// While it stands still, for the time of day.
 const STILL: Duration = Duration::from_secs(60);
 /// While another window is in front, or something else is in its place.
 const UNSEEN: Duration = Duration::from_secs(600);
 /// How long the graphics card keeps a scene that nobody sees. Some are large, and other programs may need the room.
 pub(crate) const KEEP: Duration = Duration::from_secs(20);
+/// How often whatever shows the scene out of focus gets a new picture, at its full pace. That takes some work, and
+/// nobody sees the difference.
+const REFOCUS: Duration = Duration::from_millis(700);
 /// Seconds after which it calms down, if nothing happens in the window, and how fast it moves from then on.
 const CALM: f32 = 6.;
 const CALMLY: f32 = 0.25;
@@ -165,6 +193,8 @@ impl<S: Scene> Live<S> {
                         }
                     }
                 };
+                // Whatever happens from here on is not in this picture, so it has to bring the next one.
+                while woken.try_recv().is_ok() {}
                 let next = this.update_in(cx, |this, window, cx| {
                     let (beat, is_seen) = this.beat(window);
                     let (shot, good) = direct(beat, window, cx);
@@ -202,7 +232,6 @@ impl<S: Scene> Live<S> {
                     rehearsals -= 1;
                     continue;
                 }
-                while woken.try_recv().is_ok() {}
                 let mut is_woken = async |after| {
                     let mut timer = cx.background_executor().timer(after).fuse();
                     select_biased! { () = timer => false, _ = woken.next() => true }
@@ -291,7 +320,7 @@ impl<S: Scene> Live<S> {
         let since = |then: Instant| now.saturating_duration_since(then).as_secs_f32();
         let place = self.place.get();
         // It is painted with every new picture. When it was not, something else is in its place.
-        let is_shown = self.began.is_none() || place.seen + DRIFTING >= self.last;
+        let is_shown = self.began.is_none() || place.seen + JUST_NOW >= self.last;
         self.last = now;
         self.place.set(Place { is_hidden: !is_shown, ..place });
 
@@ -325,7 +354,7 @@ impl<S: Scene> Live<S> {
             _ if !is_seen => UNSEEN,
             Good::Never => FLYING,
             Good::Moving(_) if follows => FLYING,
-            Good::Moving(time) if self.pace > 0.02 => time.div_f32(self.pace.clamp(CALMLY, 1.)),
+            Good::Moving(tempo) if self.pace > 0.02 => tempo.at(self.pace),
             Good::Moving(_) => STILL,
             Good::For(time) => time,
         }
@@ -350,7 +379,7 @@ impl<S: Scene> Live<S> {
             return;
         }
         self.began.get_or_insert_with(Instant::now);
-        if self.still_at.is_none_or(|then| then.elapsed() > Duration::from_millis(700)) {
+        if self.still_at.is_none_or(|then| then.elapsed() > REFOCUS.div_f32(self.pace.clamp(CALMLY, 1.))) {
             self.still = picture_of(picture);
             self.still_at = Some(Instant::now());
             cx.emit(NewStill);

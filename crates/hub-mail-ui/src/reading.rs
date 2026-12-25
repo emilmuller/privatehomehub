@@ -18,10 +18,13 @@ use hub_client::{
     protocol::{
         Destination, Space,
         mail::{Begins, Change, Draft, DraftState, Mail, MailFile, NewDraft, Thread, Unsubscribe},
+        notices::{Thing, ThingKind},
+        papers::Paper,
     },
 };
+use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, FileIcon, Icon, Kind, Light, Notice, Picked, StyledText, Sure, Tone, menu,
+    ActiveStyle, AssistantIcon, Avatar, Button, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
     motion::Rise, progress_ring, smooth,
 };
 use jiff::ZonedDateTime;
@@ -57,6 +60,8 @@ pub struct Reading {
     /// What the hub does at the moment.
     busy: Option<Busy>,
     said: Option<(Tone, SharedString)>,
+    /// What the hub would add because of it, once it has read it like a letter.
+    letter: Option<(Uuid, Entity<Suggestions>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +85,7 @@ impl EventEmitter<Wants> for Reading {}
 impl Reading {
     pub fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
         on_change(cx, &[hub_client::protocol::mail::MAIL], |this, cx| this.load(cx));
+        on_change(cx, &["papers"], |this, cx| this.find_letter(cx));
         let post = Post::of(cx);
         // Somebody began an answer before.
         let begun = post.read(cx).open_drafts().find(|draft| draft.thread == Some(id)).cloned();
@@ -97,8 +103,10 @@ impl Reading {
             scroll: ScrollHandle::new(),
             busy: None,
             said: None,
+            letter: None,
         };
         this.load(cx);
+        this.find_letter(cx);
         if let Some(draft) = begun {
             this.show_answer(draft, false, window, cx);
         }
@@ -244,13 +252,31 @@ impl Reading {
 
     // What the assistant does with it
 
+    /// Has the hub look for dates, bills and chores, and shows them right here.
     pub fn remember(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id;
-        let done =
-            |_: &mut Self, paper: hub_client::protocol::papers::Paper, _: &mut Window, cx: &mut Context<Self>| {
-                hub_papers_ui::show_paper(paper.id, cx);
-            };
+        let done = |this: &mut Self, paper: Paper, _: &mut Window, cx: &mut Context<Self>| {
+            this.show_letter(paper.id, cx);
+        };
         self.ask(Busy::Remembering, async move |session| session.remember_mail(id).await, done, window, cx);
+    }
+
+    fn show_letter(&mut self, paper: Uuid, cx: &mut Context<Self>) {
+        if self.letter.as_ref().is_none_or(|(shown, _)| *shown != paper) {
+            self.letter = Some((paper, Suggestions::new(paper, cx)));
+            cx.notify();
+        }
+    }
+
+    /// The hub may have looked for them before, also because the assistant asked it to.
+    fn find_letter(&self, cx: &mut Context<Self>) {
+        let answer = Suggestions::of(Thing::new(ThingKind::Mail, self.id), cx);
+        cx.spawn(async move |this, cx| {
+            if let Some(paper) = answer.await {
+                let _ = this.update(cx, |this, cx| this.show_letter(paper, cx));
+            }
+        })
+        .detach();
     }
 
     pub fn unsubscribe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -296,7 +322,7 @@ impl Reading {
     }
 
     fn open_file(&mut self, mail: Uuid, file: &MailFile, window: &Window, cx: &mut Context<Self>) {
-        if open::is_program(&file.name) {
+        if !open::can_open(&file.name) {
             return self.save_file(mail, file, window, cx);
         }
         let (session, index) = (Account::session(cx), file.index);
@@ -433,7 +459,7 @@ impl Reading {
         });
         let deeds = (!deeds.is_empty())
             .then(|| div().flex().flex_wrap().gap(px(8.)).when(has_words, |this| this.pl(px(36.))).children(deeds));
-        let light = has_words.then(|| Light::new("advice", px(22.)).working(self.busy.is_some()));
+        let light = has_words.then(|| AssistantIcon::new("advice", px(22.)).working(self.busy.is_some()));
         Some(
             div()
                 .flex()
@@ -789,6 +815,10 @@ impl Render for Reading {
         let mails = self.mails(&thread, cx);
         let leaving = self.leaving(cx);
         let below = self.below(&thread, cx);
+        let letter = self
+            .letter
+            .as_ref()
+            .map(|(_, letter)| div().px(px(16.)).py(px(14.)).rounded(px(14.)).bg(c.subtle_hover).child(letter.clone()));
         let said = self.said.clone().map(|(tone, words)| Notice::new(tone, words));
         let opening = (self.busy == Some(Busy::Opening)).then(|| {
             let ring = progress_ring("opening", px(16.), cx);
@@ -820,6 +850,7 @@ impl Render for Reading {
                         .pb(px(40.))
                         .child(div().text_title(&style).child(subject))
                         .child(smooth("advice").children(self.advice(&thread, cx)))
+                        .child(smooth("letter").in_gap(px(12.)).children(letter))
                         .child(smooth("said").in_gap(px(12.)).children(said.map(IntoElement::into_any_element)))
                         .child(smooth("opening").in_gap(px(12.)).children(opening))
                         .children(mails)

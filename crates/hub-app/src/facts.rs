@@ -8,11 +8,12 @@ use hub_client::{
     LOOK,
     protocol::{
         Location, Me, Outside, Person, PersonSummary,
+        homes::{HOMES, HomeState, Homes, OtherHome},
         weather::{Conditions, Sky},
     },
 };
 use hub_themes::Year;
-use hub_ui::{Icon, Light, Place, Weather, set_place, set_weather};
+use hub_ui::{AssistantIcon, Icon, Place, Weather, set_place, set_weather};
 use uuid::Uuid;
 
 use crate::{Account, HomeThemes, Loaded, themes::dress};
@@ -46,6 +47,7 @@ pub(crate) struct Facts {
     people: Loaded<Vec<PersonSummary>>,
     assistant: Loaded<Person>,
     themes: Loaded<Year>,
+    homes: Loaded<Homes>,
 }
 
 /// The hub asks the weather service less often than this, and answers from memory in between.
@@ -117,6 +119,31 @@ fn only(people: &[Person], name: &str) -> Option<Uuid> {
     one(&|known| known == name).or_else(|| one(&|known| known.split_whitespace().next() == Some(&name)))
 }
 
+/// The homes that are connected with this one.
+#[derive(Default)]
+pub struct OtherHomes(Vec<OtherHome>);
+
+impl Global for OtherHomes {}
+
+impl OtherHomes {
+    pub fn all(cx: &App) -> &[OtherHome] {
+        &cx.global::<Self>().0
+    }
+
+    /// What it is called. Something of it can be here a moment longer than the connection.
+    pub fn name(home: Uuid, cx: &App) -> SharedString {
+        let found = Self::all(cx).iter().find(|other| other.id == home);
+        found.map_or("Another home".into(), |home| home.name.clone().into())
+    }
+
+    /// The names of those that see something of this home, as far as whoever is signed in may know.
+    pub fn who_see(area: &str, item: Uuid, cx: &App) -> Vec<SharedString> {
+        let item = item.to_string();
+        let sees = |home: &&OtherHome| home.shares.iter().any(|share| share.area == area && share.item == item);
+        Self::all(cx).iter().filter(sees).map(|home| home.name.clone().into()).collect()
+    }
+}
+
 /// The AI of the home, as the family calls it.
 #[derive(Default)]
 pub struct HomeAssistant(Option<Person>);
@@ -137,9 +164,9 @@ impl HomeAssistant {
         cx.global::<Self>().0.as_ref()
     }
 
-    /// Its light, or the picture that the family chose for it. Takes as much room as an avatar.
-    pub fn face(id: impl Into<ElementId>, size: Pixels, cx: &App) -> Light {
-        Light::in_place_of(id, Self::person(cx).map_or(Uuid::nil(), |assistant| assistant.id), size)
+    /// Its icon, or the picture that the family chose for it. Takes as much room as an avatar.
+    pub fn face(id: impl Into<ElementId>, size: Pixels, cx: &App) -> AssistantIcon {
+        AssistantIcon::in_place_of(id, Self::person(cx).map_or(Uuid::nil(), |assistant| assistant.id), size)
     }
 
     /// For the middle of a sentence: “the assistant”, or its name.
@@ -192,6 +219,12 @@ impl TheFacts {
                 |this: &mut Facts| &mut this.themes,
                 |session| async move { session.themes().await },
             );
+            Loaded::follow(
+                cx,
+                &[HOMES],
+                |this: &mut Facts| &mut this.homes,
+                |session| async move { session.homes().await },
+            );
             const OUTSIDE: &[&str] = &["weather", "places"];
             Loaded::follow(
                 cx,
@@ -223,6 +256,7 @@ impl TheFacts {
                 people: Loaded::Loading,
                 assistant: Loaded::Loading,
                 themes: Loaded::Loading,
+                homes: Loaded::Loading,
             }
         });
         cx.observe(&facts, |facts, cx| {
@@ -237,6 +271,14 @@ impl TheFacts {
                 let assistant = Some(assistant.clone());
                 if assistant != cx.global::<HomeAssistant>().0 {
                     cx.set_global(HomeAssistant(assistant));
+                    cx.refresh_windows();
+                }
+            }
+            if let Some(homes) = facts.read(cx).homes.ready() {
+                let homes: Vec<_> =
+                    homes.homes.iter().filter(|home| !matches!(home.state, HomeState::Ended { .. })).cloned().collect();
+                if homes != cx.global::<OtherHomes>().0 {
+                    cx.set_global(OtherHomes(homes));
                     cx.refresh_windows();
                 }
             }
@@ -278,6 +320,7 @@ impl TheFacts {
         cx.set_global(HomeLocation::Unknown);
         cx.set_global(HomeWeather::default());
         cx.set_global(HomePeople::default());
+        cx.set_global(OtherHomes::default());
     }
 }
 

@@ -1,6 +1,5 @@
-//! What a picture looks like from far away: where heads are, and how much light there is. From this follow the light that
-//! somebody gets and the part of the picture that is shown. It comes one or two pictures late, which nobody notices,
-//! because both change slowly.
+//! What a picture looks like from far away: where heads are, and how much light there is. From this follows the light that
+//! somebody gets. It comes one or two pictures late, which nobody notices, because light changes slowly.
 
 use std::time::Duration;
 
@@ -31,23 +30,12 @@ pub(crate) struct Area {
 }
 
 impl Area {
-    pub const ALL: Self = Self { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 };
-
     fn width(self) -> f32 {
         self.right - self.left
     }
 
     fn height(self) -> f32 {
         self.bottom - self.top
-    }
-
-    fn with(self, other: Self) -> Self {
-        Self {
-            left: self.left.min(other.left),
-            top: self.top.min(other.top),
-            right: self.right.max(other.right),
-            bottom: self.bottom.max(other.bottom),
-        }
     }
 }
 
@@ -172,19 +160,6 @@ impl Seen {
         rows.flat_map(move |row| &self.row(row)[columns.clone()])
     }
 
-    /// The part of the picture in which people sit in the middle, at the distance of somebody across a table.
-    pub fn best_part(&self) -> Area {
-        let heads = self.heads();
-        let Some(all) = heads.iter().copied().reduce(Area::with) else { return Area::ALL };
-        let average = |of: fn(Area) -> f32| heads.iter().copied().map(of).sum::<f32>() / heads.len() as f32;
-        let (wide, tall) = (average(Area::width), average(Area::height));
-        // Coming closer than this would show that the camera has no more pixels.
-        let size = (tall * 3.0).max(0.56).max(all.width() + wide * 1.6).max(all.height() + tall * 1.4).min(1.0);
-        let left = ((all.left + all.right - size) / 2.0).clamp(0.0, 1.0 - size);
-        let top = (all.top - size * 0.16).clamp(0.0, 1.0 - size);
-        Area { left, top, right: left + size, bottom: top + size }
-    }
-
     /// What it takes to see somebody well.
     pub fn best_light(&self) -> Light {
         let Some(head) = self.heads().into_iter().max_by(|a, b| a.height().total_cmp(&b.height())) else {
@@ -268,52 +243,6 @@ impl Light {
     }
 }
 
-/// Moves the picture like somebody with a steady hand: not for every small movement, and never with a jerk.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Framing {
-    /// The middle and the size, how fast these change, and where they go.
-    now: [f32; 3],
-    speed: [f32; 3],
-    wanted: [f32; 3],
-}
-
-impl Default for Framing {
-    fn default() -> Self {
-        let all = [0.5, 0.5, 1.0];
-        Self { now: all, speed: [0.0; 3], wanted: all }
-    }
-}
-
-impl Framing {
-    /// Follows people only once they have left the middle.
-    pub fn follow(&mut self, best: Area) {
-        let new = [(best.left + best.right) / 2.0, (best.top + best.bottom) / 2.0, best.width()];
-        let [x, y, size] = self.wanted;
-        let has_moved = (new[0] - x).abs().max((new[1] - y).abs()) > size * 0.06;
-        if has_moved || (new[2] - size).abs() > size * 0.12 {
-            self.wanted = new;
-        }
-    }
-
-    /// The part to show after some time has passed.
-    pub fn after(&mut self, passed: Duration) -> Area {
-        // A spring that comes to rest without swinging. The formula holds for any time that has passed.
-        let time = passed.as_secs_f32().min(0.5);
-        let pull = 3.2;
-        for index in 0..3 {
-            let away = self.now[index] - self.wanted[index];
-            let rest = (self.speed[index] + pull * away) * time;
-            let fading = (-pull * time).exp();
-            self.now[index] = self.wanted[index] + (away + rest) * fading;
-            self.speed[index] = (self.speed[index] - pull * rest) * fading;
-        }
-        let [x, y, size] = self.now;
-        let size = size.clamp(0.1, 1.0);
-        let (left, top) = ((x - size / 2.0).clamp(0.0, 1.0 - size), (y - size / 2.0).clamp(0.0, 1.0 - size));
-        Area { left, top, right: left + size, bottom: top + size }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,23 +299,8 @@ mod tests {
     }
 
     #[test]
-    fn nobody_is_the_whole_picture() {
-        assert_eq!(seen(&[], 0.5, 0.5).best_part(), Area::ALL);
+    fn nobody_needs_no_light() {
         assert_eq!(seen(&[], 0.5, 0.5).best_light(), Light::NONE);
-    }
-
-    #[test]
-    fn somebody_at_the_side_comes_to_the_middle() {
-        let part = seen(&[(0.3, 0.5, 0.08)], 0.5, 0.5).best_part();
-        assert!(is_near((part.left + part.right) / 2.0, 0.3), "{part:?}");
-        assert!(is_near(part.width(), 0.56) && is_near(part.height(), 0.56), "{part:?}");
-        assert!(part.top < 0.4 && part.top > 0.2, "{part:?}");
-    }
-
-    #[test]
-    fn everybody_stays_in_the_picture() {
-        let part = seen(&[(0.15, 0.4, 0.1), (0.85, 0.4, 0.1)], 0.5, 0.5).best_part();
-        assert!(part.left < 0.1 && part.right > 0.9, "{part:?}");
     }
 
     #[test]
@@ -399,21 +313,5 @@ mod tests {
         // Dark skin in a room that is well lit gets a little more light, and does not turn pale.
         let skin = light(0.3, 0.45);
         assert!(skin.people > 1.0 && skin.people < gain(0.3, 0.45), "{skin:?}");
-    }
-
-    #[test]
-    fn the_picture_rests_until_somebody_leaves_the_middle() {
-        let mut framing = Framing::default();
-        framing.follow(Area { left: 0.02, top: 0.0, right: 1.0, bottom: 0.98 });
-        assert_eq!(framing.after(Duration::from_secs(1)), Area::ALL);
-        let there = Area { left: 0.1, top: 0.2, right: 0.7, bottom: 0.8 };
-        framing.follow(there);
-        let mut last = Area::ALL.width();
-        for _ in 0..90 {
-            let now = framing.after(Duration::from_millis(33)).width();
-            assert!(now <= last + 1e-4 && last - now < 0.03, "from {last} to {now}");
-            last = now;
-        }
-        assert!(is_near(last, 0.6) && is_near(framing.after(Duration::ZERO).left, 0.1));
     }
 }

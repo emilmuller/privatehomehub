@@ -29,7 +29,7 @@ use crate::{
     finds::CONVERSATIONS,
     ideas, initiative, show,
     standins::{self, Candidate, Turn},
-    tidy,
+    tasks, tidy,
     tools::{self, AnswerFor, Failure, Work},
 };
 
@@ -280,7 +280,9 @@ impl Thread {
         let (hub, books, id) = (&account.hub, &account.books, talk.shown.id);
         let line = account.line(&talk.shown).await?;
         let Some(chosen) = line.first() else {
-            return self.fail(talk, run, "The hub's owner hasn't set up an AI model yet").await;
+            return self
+                .fail(talk, run, "No AI model is set up yet. An administrator can add one in the AI settings")
+                .await;
         };
         if run.steps >= MOST_STEPS {
             return self.fail(talk, run, "This took too many steps, so I stopped").await;
@@ -578,6 +580,9 @@ impl Thread {
         if talk.shown.kind == ConversationKind::Idea {
             ideas::finished(&account, talk.shown.id, &answer).await?;
         }
+        if talk.shown.task.is_some() {
+            tasks::finished(&account, talk, &answer).await?;
+        }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&account, talk.shown.id, true).await?;
         }
@@ -614,6 +619,9 @@ impl Thread {
         let is_idea = talk.shown.kind == ConversationKind::Idea;
         if is_idea {
             ideas::finished(&self.account, talk.shown.id, "").await?;
+        }
+        if talk.shown.task.is_some() {
+            self.account.emit(AiEvent::SchedulesChanged);
         }
         if talk.shown.kind == ConversationKind::Tidying {
             tidy::finished(&self.account, talk.shown.id, false).await?;
@@ -839,6 +847,9 @@ impl Thread {
         }
         books.set_run_state(run.id, RunState::Waiting).await?;
         account.show(books.set_state(talk.shown.id, state, problem).await?.shown);
+        if talk.shown.task.is_some() {
+            account.emit(AiEvent::SchedulesChanged);
+        }
         if account.chat().is_some() {
             return Ok(()); // The question is what the AI says next, see `chat`.
         }
@@ -848,7 +859,8 @@ impl Thread {
         let for_another = calls.iter().any(|call| call.call.name == tools::ANSWER_FOR);
         let is_seen = account.is_watched() && talk.shown.kind == ConversationKind::Chat && !for_another;
         if let Some(question) = question.filter(|_| !is_seen) {
-            let title = if for_another { talk.shown.title.as_str() } else { "I need an answer from you" };
+            let has_a_name = for_another || talk.shown.task.is_some();
+            let title = if has_a_name { talk.shown.title.as_str() } else { "I need an answer from you" };
             account.point_to(talk.shown.id, title, question, true).await?;
         }
         Ok(())
@@ -870,7 +882,7 @@ impl Thread {
                             let result: ComputerResult = serde_json::from_value(result)?;
                             // Files on somebody's own computer are as private as it gets.
                             work.mark_private().await?;
-                            extras = Extras { pictures: result.pictures, changes: result.changes };
+                            extras = Extras { pictures: result.pictures, changes: result.changes, paper: None };
                             if result.failed { Err(Failure(result.output)) } else { Ok(result.output) }
                         }
                     }
@@ -919,6 +931,7 @@ impl Thread {
                 None => return Ok(()),
             },
         };
+        extras.paper = work.paper_of(&call.call.id);
         let (output, failed) = match result {
             Ok(output) => (output, false),
             Err(failure) => (failure.0, true),
@@ -1045,11 +1058,17 @@ impl Thread {
     }
 
     async fn remember_permission(&self, work: &Work, call: &StoredCall, answer: &Answer) -> Result<()> {
+        if !matches!(answer, Answer::AllowInConversation | Answer::AllowAlways) {
+            return Ok(());
+        }
         let Some(tool) = tools::find(&call.call.name) else { return Ok(()) };
         let request = tool.permission(work, &call.call.input).await.ok().flatten();
         let Some(request) = request else { return Ok(()) };
         let counts_for = match answer {
-            Answer::AllowInConversation => Some(work.talk.shown.id),
+            // Each time that a task does its work is a conversation of its own, and people mean the task.
+            Answer::AllowInConversation => {
+                Some(work.talk.shown.parent.filter(|_| work.talk.is_run()).unwrap_or(work.talk.shown.id))
+            }
             Answer::AllowAlways if request.can_always => None,
             _ => return Ok(()),
         };
@@ -1158,16 +1177,16 @@ struct Limit {
 const DAY: Limit = Limit {
     problem: "Paused until tomorrow: the daily limit for tasks is used up",
     title: "The daily limit for tasks is used up",
-    text: "Tasks continue tomorrow. The hub's owner can raise the limit in the AI settings. You can still chat.",
+    text: "Tasks continue tomorrow. An administrator can raise the limit in the AI settings. You can still chat.",
 };
 
 const MONTH: Limit = Limit {
     problem: "Paused: this month's AI budget is used up",
     title: "This month's AI budget is used up",
-    text: "The assistant is paused until next month, or until the hub's owner raises the budget in the AI settings.",
+    text: "The assistant is paused until next month, or until an administrator raises the budget in the AI settings.",
 };
 
-const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. The hub's owner can raise it in the AI settings";
+const MONTH_IS_USED_UP: &str = "This month's AI budget is used up. An administrator can raise it in the AI settings";
 
 /// What a day's limit counts. Providers charge about a tenth for what they remembered.
 fn spent(usage: Usage) -> i64 {
@@ -1201,6 +1220,11 @@ async fn find_title(account: Arc<Account>, id: Uuid, beginning: String) {
     if title.is_empty() || title.chars().count() > 80 {
         return;
     }
+    call_it(&account, id, &title).await;
+}
+
+/// Gives a conversation a title, unless somebody has chosen one.
+pub async fn call_it(account: &Account, id: Uuid, title: &str) {
     let changed = sqlx::query("update conversations set title = $2 where id = $1 and not title_by_person")
         .bind(id)
         .bind(title)

@@ -163,7 +163,7 @@ impl Page {
         let ready = self.connected.ready().is_some();
         let has_code = self.has_code(cx);
         let code = way(
-            Icon::Sparkle,
+            Icon::Named("key"),
             "Connect with a code",
             "Enter the code the app shows. For newer apps and AI assistants.",
             cx,
@@ -291,10 +291,9 @@ impl Page {
                 .py(px(32.))
                 .child(div().text_subtitle(&style).child("No connected apps"))
                 .child(
-                    div()
-                        .text_body(&style)
-                        .text_color(style.colors.text_secondary)
-                        .child("Use your favorite calendar, mail and AI apps with your hub."),
+                    div().text_body(&style).text_color(style.colors.text_secondary).child(
+                        "Use your favorite calendar and AI apps with your hub, or open its files in other apps.",
+                    ),
                 )
                 .into_any_element();
         }

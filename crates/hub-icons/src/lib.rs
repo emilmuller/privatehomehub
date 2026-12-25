@@ -33,6 +33,19 @@ pub enum Layer {
     Ink,
     /// The lines that take the accent color. They belong on top of [`Self::Ink`].
     Accent,
+    /// Only one of its painted shapes, for the second color of a [`Part`].
+    Part(usize),
+    /// The same shape once more, for the first color. It belongs on top of [`Self::Part`] and lets more and more of it
+    /// through.
+    PartLight(usize),
+}
+
+/// One shape of a painted icon, for a view that moves the shapes on their own. They come in the order in which they lie on
+/// top of each other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    /// The two colors it goes through, such as `#439cf0`.
+    pub colors: [String; 2],
 }
 
 static ICONS: LazyLock<Icons> = LazyLock::new(|| read::icons(include_str!("drawings.txt")));
@@ -80,6 +93,12 @@ pub fn svg(name: &str, pixels: u32, layer: Layer) -> Option<String> {
     Some(draw::svg(icon(name)?, &ICONS.colors, pixels.max(1), layer))
 }
 
+/// The shapes of a painted icon, to draw with [`Layer::Part`] and [`Layer::PartLight`]. Empty for one that has only lines.
+pub fn parts(name: &str, lead: Lead) -> Vec<Part> {
+    let shapes = icon(name).into_iter().flat_map(Icon::painted);
+    shapes.map(|(_, color)| Part { colors: ICONS.colors[color].led_by(lead) }).collect()
+}
+
 /// A square picture in the form that Windows wants for an icon: a bitmap from the bottom to the top, with an empty mask from
 /// the time before transparency. `rgba` has four bytes for each pixel.
 pub fn windows_bitmap(size: u32, rgba: &[u8]) -> Vec<u8> {
@@ -104,7 +123,9 @@ mod tests {
     fn draws_every_icon_at_every_size() {
         for name in names() {
             for pixels in 8..=128 {
-                for layer in [Layer::Colors(Lead::default()), Layer::Shape, Layer::Ink, Layer::Accent] {
+                for layer in
+                    [Layer::Colors(Lead::default()), Layer::Shape, Layer::Ink, Layer::Accent, Layer::PartLight(0)]
+                {
                     let svg = svg(name, pixels, layer).unwrap();
                     assert!(!svg.contains("NaN") && !svg.contains("inf"), "{name} at {pixels}: {svg}");
                 }
@@ -127,6 +148,15 @@ mod tests {
             assert!(telling.len() < 2, "{name} has {telling:?}, and only one color may say something");
         }
         assert!(ICONS.colors.len() <= 12, "a new color makes the whole set louder");
+    }
+
+    #[test]
+    fn takes_an_icon_apart() {
+        let parts = parts("assistant", Lead::default());
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts[0].colors, ["#439cf0", "#1162c6"]);
+        let drawn = |layer| svg("assistant", 32, layer).unwrap().matches("<path").count();
+        assert_eq!((drawn(Layer::Part(0)), drawn(Layer::PartLight(2)), drawn(Layer::Part(3))), (1, 1, 0));
     }
 
     #[test]

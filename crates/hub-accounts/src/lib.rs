@@ -8,7 +8,7 @@ mod typed;
 mod web;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -119,12 +119,23 @@ pub struct Accounts {
     waiting: web::Waiting,
     /// Only one at a time gets a new key.
     renewing: Arc<tokio::sync::Mutex<()>>,
+    resting: Arc<Mutex<HashSet<Uuid>>>,
 }
 
 impl Accounts {
     pub fn new(safe: Safe, internet: Internet, pretend: Option<String>) -> Self {
-        let (changing, waiting, renewing) = Default::default();
-        Self { safe, internet, pretend, changing, waiting, renewing }
+        let (changing, waiting, renewing, resting) = Default::default();
+        Self { safe, internet, pretend, changing, waiting, renewing, resting }
+    }
+
+    /// Whether the hub leaves everything of this person alone, because their account here was removed.
+    pub fn set_resting(&self, user: Uuid, rests: bool) {
+        let mut resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        if rests {
+            resting.insert(user)
+        } else {
+            resting.remove(&user)
+        };
     }
 
     /// The services that people can choose from.
@@ -188,9 +199,12 @@ impl Accounts {
         names.iter().filter_map(|name| self.read(name).transpose()).collect()
     }
 
-    /// The ones of everybody.
+    /// The ones of everybody whose account here is in use.
     pub fn all(&self) -> Result<Vec<Account>> {
-        self.named("account/")
+        let mut accounts = self.named("account/")?;
+        let resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        accounts.retain(|account| !resting.contains(&account.user));
+        Ok(accounts)
     }
 
     pub fn of(&self, user: Uuid) -> Result<Vec<Account>> {

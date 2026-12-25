@@ -20,9 +20,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, Button, Field, FileIcon, Icon, IconChoice, Light, LongField, NameForm, Notice, Picked, Picture,
-    Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, open_dialog, open_menu,
-    smooth,
+    ActiveStyle, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, NameForm, Notice, Picked,
+    Picture, Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, open_dialog,
+    open_menu, smooth,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -268,7 +268,7 @@ impl Page {
         let icon = self.details_of(project, window, cx).read(cx).icon.clone();
         let style = cx.style();
         let c = &style.colors;
-        let whose = if project.private { (Icon::Lock, "Only you") } else { (Icon::People, "Everyone at home") };
+        let whose = if project.private { (Icon::Lock, "Private") } else { (Icon::People, "Everyone at home") };
         let name = div()
             .id("project-name")
             .min_w_0()
@@ -395,7 +395,7 @@ impl Page {
         let icon = icon.size(px(16.)).text_color(c.text_tertiary).into_any_element();
         let (front, state): (AnyElement, SharedString) = match chat.state {
             ConversationState::Working => {
-                (Light::new(("row-light", number), px(14.)).working(true).into_any_element(), "Working".into())
+                (AssistantIcon::new(("row-light", number), px(14.)).working(true).into_any_element(), "Working".into())
             }
             ConversationState::Waiting => (icon, "Waiting for your reply".into()),
             ConversationState::Failed => (icon, "Stopped with an error".into()),
@@ -574,7 +574,7 @@ impl NewProjectForm {
         let style = cx.style();
         let this = cx.weak_entity();
         let choice =
-            Segmented::new("who", &["Only you", "Everyone at home"], self.is_shared.into(), move |index, _, cx| {
+            Segmented::new("who", &["Private", "Everyone at home"], self.is_shared.into(), move |index, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.is_shared = index == 1;
                     cx.notify();

@@ -40,7 +40,7 @@ pub fn deeds(
         }
         let has_ai = chat.has_ai();
         let words = format!("{} {}", if has_ai { "Remove" } else { "Add" }, HomeAssistant::called(cx));
-        all.push((Picked::from(words).icon(Icon::Sparkle), Deed::WithAi(!has_ai)));
+        all.push((Picked::from(words).icon(Icon::Assistant), Deed::WithAi(!has_ai)));
     }
     if !is_apart {
         all.push((Picked::from("Open in new window").icon(Icon::Apart).divided(), Deed::Apart));

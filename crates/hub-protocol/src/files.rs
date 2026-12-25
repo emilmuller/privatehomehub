@@ -152,6 +152,10 @@ pub struct Tree {
     pub items: Vec<TreeItem>,
     /// What is in the trash, erased, or not for this person any more.
     pub gone: Vec<Uuid>,
+    /// Set if the hub was restored from a backup since the last time: it has lost everything that happened from this
+    /// revision on. What a computer knows from then is newer than what is on the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_from: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,6 +260,9 @@ pub struct FolderPlace {
     pub space: Space,
     pub parent: Option<Uuid>,
     pub name: String,
+    /// Set if it belongs to another home that shares it. Of those, only the ones that somebody has seen are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeOf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -299,6 +306,10 @@ pub struct WallPhoto {
     /// See [`File::within`]. Such a picture is not on the wall, but can be looked at like one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Box<Within>>,
+    /// What stays in view where the photo is cut, as shares of its width and height: the faces, or where most is going
+    /// on. Only there where photos are cut, such as in the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<(f32, f32)>,
 }
 
 fn is_none(count: &u32) -> bool {
@@ -435,6 +446,7 @@ impl WallPhoto {
             alike: 0,
             away: file.home.is_some(),
             within: file.within.clone().map(Box::new),
+            focus: None,
         })
     }
 }
@@ -444,6 +456,9 @@ impl WallPhoto {
 pub struct HomeOf {
     pub id: Uuid,
     pub name: String,
+    /// Whether it lets people here change this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_edit: bool,
 }
 
 /// What was done to a photo, and the file with the photo as it was before.

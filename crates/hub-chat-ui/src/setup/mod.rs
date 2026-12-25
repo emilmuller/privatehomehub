@@ -16,15 +16,17 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, online, words};
+use hub_app::{Account, Loaded, Part, Section, failure, online, words};
 use hub_client::{
     Error,
     protocol::{
-        ProblemCode, Role,
+        ProblemCode,
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
     },
 };
-use hub_ui::{ActiveStyle, Icon, Light, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, smooth};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Icon, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, smooth,
+};
 
 use adding::Adding;
 use models::Details;
@@ -35,8 +37,13 @@ pub use search::SEARCH;
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
     Section::new("ai-models", "AI models", Icon::Chip, |window, cx| cx.new(|cx| Setup::new(true, window, cx)).into())
-        .for_owners()
-        .setting();
+        .for_administrators()
+        .setting()
+        .parts(&[
+            Part::of("Providers", Icon::Chip),
+            Part::of("Fallback models", Icon::Chip),
+            Part::of("Usage and limits", Icon::Chip),
+        ]);
 
 pub struct Setup {
     /// Whether it is a page of the settings. Otherwise it stands where the first AI is still missing.
@@ -75,7 +82,7 @@ fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElemen
 
 impl Setup {
     pub fn new(is_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        if cx.global::<Account>().me.role == Role::Owner {
+        if cx.global::<Account>().me.role.is_in_charge() {
             let ai = Account::session(cx).ai();
             let (look, costs) = (ai.clone(), ai.clone());
             Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
@@ -247,13 +254,13 @@ impl Setup {
     fn as_a_welcome(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let (title, words) = match is_owner {
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        let (title, words) = match is_in_charge {
             true => ("Choose your AI", "It runs on your hub and works for everyone at home."),
-            false => ("No AI set up", "The hub's owner can set it up here."),
+            false => ("No AI set up", "An administrator can set it up here."),
         };
         let below = match &self.adding {
-            _ if !is_owner => None,
+            _ if !is_in_charge => None,
             Some(adding) => Some(
                 div()
                     .flex()
@@ -290,7 +297,7 @@ impl Setup {
                             .flex_col()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().pb(px(16.)).child(Light::new("setup", px(60.)).working(is_asking)))
+                            .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
                             .child(
                                 div()

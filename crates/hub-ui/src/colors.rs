@@ -65,6 +65,9 @@ pub struct Colors {
     pub field_focused: Hsla,
     pub field_edge: Hsla,
 
+    /// Behind a file, solid, because its line numbers cover what is under them.
+    pub code: Hsla,
+
     pub subtle_hover: Hsla,
     pub subtle_pressed: Hsla,
     pub divider: Hsla,
@@ -182,6 +185,7 @@ impl Colors {
             field: either(clear(WHITE, 0.8), ink(0.062)),
             field_focused: either(rgb(WHITE), tones.map_or(clear(0x1e1e1e, 0.7), |_| greys.window.opacity(0.7))),
             field_edge: ink(either_f(dark, 0.15, 0.12)),
+            code: over(ink(either_f(dark, 0.045, 0.065)), greys.flyout),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),
             subtle_pressed: ink(either_f(dark, 0.03, 0.045)),
             divider: ink(either_f(dark, 0.08, 0.085)),

@@ -18,7 +18,7 @@ use hub_away::{DeviceName, Door, Porter, Reach, Visit};
 use hub_live::{Live, To};
 use hub_protocol::{AWAY, Bytes, FromAnywhere, NewWay, Place, WayHome};
 use hub_vault::Vault;
-use hub_web::{ApiError, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, SignedIn};
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo},
@@ -41,13 +41,13 @@ pub fn router() -> Router<App> {
     Router::new().route("/hub/away", get(is_on).put(switch)).route("/hub/way", put(way))
 }
 
-async fn is_on(State(vault): State<Vault>, _: Owner) -> Result<Json<FromAnywhere>, ApiError> {
+async fn is_on(State(vault): State<Vault>, _: Administrator) -> Result<Json<FromAnywhere>, ApiError> {
     Ok(Json(FromAnywhere { on: vault.away().await? }))
 }
 
 async fn switch(
     State(away): State<Away>,
-    _: Owner,
+    _: Administrator,
     Json(FromAnywhere { on }): Json<FromAnywhere>,
 ) -> Result<StatusCode, ApiError> {
     away.switch(on).await?;

@@ -9,10 +9,6 @@ pub struct Look {
     pub behind: Behind,
     /// More light on somebody who sits in the dark or in front of a window.
     pub light: bool,
-    /// Skin without small spots and shine.
-    pub soft: bool,
-    /// The picture follows them when they move, and comes closer when they are far away.
-    pub middle: bool,
 }
 
 /// What others see behind somebody.
@@ -31,7 +27,7 @@ pub enum Behind {
     Picture(PathBuf),
 }
 
-/// Places that the graphics card paints, and that move.
+/// Places that the graphics card paints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scene {
@@ -56,7 +52,7 @@ impl Scene {
         }
     }
 
-    /// One moment of it, small, as a JPEG.
+    /// A small one, as a JPEG.
     pub fn thumbnail(self) -> &'static [u8] {
         match self {
             Self::Lamps => include_bytes!("../thumbnails/lamps.jpg"),

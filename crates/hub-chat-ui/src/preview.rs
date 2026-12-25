@@ -19,7 +19,7 @@ use gpui_kit::{
 use hub_app::online;
 use hub_client::protocol::ai::page::Device;
 use hub_local::{Held, Press, Sight, Size, View, size};
-use hub_ui::{ActiveStyle, Button, Icon, Light, StyledText};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, StyledText};
 use image::Frame;
 use tokio::sync::broadcast::error::RecvError;
 use uuid::Uuid;
@@ -368,7 +368,9 @@ impl Preview {
         let c = &style.colors;
         let Some(image) = self.image.clone() else {
             let waits = div().size_full().flex().items_center().justify_center();
-            return waits.child(Light::new("comes", px(22.)).working(self.trouble.is_none())).into_any_element();
+            return waits
+                .child(AssistantIcon::new("comes", px(22.)).working(self.trouble.is_none()))
+                .into_any_element();
         };
         let page = self.view.as_ref().map_or_else(Size::default, View::size);
         let place = self.place.clone();
@@ -385,9 +387,16 @@ impl Preview {
                 .left(px(x - 11.))
                 .top(px(y - 11.))
                 .opacity(strength)
-                .child(Light::new("points", px(22.)).working(true))
+                .child(AssistantIcon::new("points", px(22.)).working(true))
         });
-        let picture = img(image).size_full().object_fit(ObjectFit::Cover);
+        // A picture that is a pixel off would be scaled, which makes every letter soft.
+        let drawn = image.size(0).map(|pixels| pixels.0 as f32 / window.scale_factor());
+        let room = self.place.get().size;
+        let is_off = |drawn: f32, room: Pixels| (drawn - room.as_f32()).abs() < 2.;
+        let picture = match is_off(drawn.width, room.width) && is_off(drawn.height, room.height) {
+            true => img(image).w(px(drawn.width)).h(px(drawn.height)),
+            false => img(image).size_full().object_fit(ObjectFit::Cover),
+        };
         let screen = div()
             .id("page")
             .relative()
@@ -462,8 +471,8 @@ impl Preview {
 }
 
 /// In the order of the bytes that the screen wants.
-fn for_screen(jpeg: &[u8]) -> Option<Arc<RenderImage>> {
-    let mut pixels = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?.into_rgba8();
+fn for_screen(picture: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut pixels = image::load_from_memory(picture).ok()?.into_rgba8();
     pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
     Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
 }

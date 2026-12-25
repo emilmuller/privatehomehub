@@ -1,12 +1,12 @@
-//! The models of the search: which one knows what texts mean, and which one puts the results in order. Only the owner
-//! chooses them, and nobody has to.
+//! The models of the search: which one knows what texts mean, and which one puts the results in order. Only
+//! administrators choose them, and nobody has to.
 
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Pixels, SharedString, Subscription, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, online, words::count};
+use hub_app::{Account, Loaded, Part, Section, failure, online, words::count};
 use hub_client::protocol::search::{EmbeddingModel, ModelServer, SearchModels, SearchStage, SearchStatus};
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Notice, Picked, StyledText, Tone, motion::Rise, page,
@@ -18,8 +18,9 @@ use crate::offers::{is_for_meaning, is_reranker};
 /// In the window with the settings.
 pub const SEARCH: Section =
     Section::new("search-models", "Search", Icon::Search, |window, cx| cx.new(|cx| Search::new(window, cx)).into())
-        .for_owners()
-        .setting();
+        .for_administrators()
+        .setting()
+        .parts(&[Part::of("Embedding model", Icon::Search), Part::of("Reranker", Icon::Search)]);
 
 /// How often to look how far it is, while it is on its way and otherwise.
 const SOON: Duration = Duration::from_secs(2);

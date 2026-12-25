@@ -8,13 +8,11 @@ use gpui_kit::{
     point, px,
 };
 use hub_app::{Account, Hit, Loaded, go_to, keep_in};
-use hub_client::protocol::{
-    Role,
-    house::{Device, DeviceKind},
-};
+use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, StyledText, Tone, Toolbar, list_room, motion::Rise,
-    page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Side, StyledText, Tone, Toolbar, list_room,
+    motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth,
+    with_list,
 };
 
 use crate::{
@@ -108,7 +106,7 @@ impl HousePage {
         cx.notify();
     }
 
-    fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, rooms: &[Room<'_>], hidden: usize, window: &Window, cx: &mut Context<Self>) -> Side {
         let all = side_item("everything", Icon::Named("smart-home"), "All devices", None, self.room.is_none(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.go(None, cx)));
         let items =
@@ -148,7 +146,7 @@ impl HousePage {
                 .child(div().flex_1())
                 .children(show),
         );
-        side(LIST, Edge::Left, WIDE, content, cx).into_any_element()
+        side(LIST, Edge::Left, WIDE, content, cx)
     }
 
     fn room(&self, room: &Room<'_>, turn: usize, is_alone: bool, width: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -180,7 +178,7 @@ impl HousePage {
                     "Some of our smart home devices aren't assigned to a room. Assign them based on their names.";
                 hub_chat_ui::ask(words.into(), cx);
             };
-            Button::new("sort", "Assign rooms with AI").icon(Icon::Sparkle).kind(Kind::Subtle).on_click(ask)
+            Button::new("sort", "Assign rooms with AI").icon(Icon::Assistant).kind(Kind::Subtle).on_click(ask)
         });
         // In the room itself, the page has its name.
         let name = (!is_alone).then(|| {
@@ -367,10 +365,10 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
 /// There is nothing to show before the owner of the hub has connected something.
 fn nothing(cx: &App) -> AnyElement {
     let style = cx.style();
-    let is_owner = cx.global::<Account>().me.role == Role::Owner;
-    let words = match is_owner {
+    let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+    let words = match is_in_charge {
         true => "Connect your lights, heating, locks and sensors to control them here.",
-        false => "The hub's owner can connect lights, heating, locks and sensors.",
+        false => "An administrator can connect lights, heating, locks and sensors.",
     };
     div()
         .size_full()
@@ -385,7 +383,7 @@ fn nothing(cx: &App) -> AnyElement {
         .child(
             div().max_w(px(400.)).text_center().text_body(&style).text_color(style.colors.text_secondary).child(words),
         )
-        .when(is_owner, |this| {
+        .when(is_in_charge, |this| {
             let connect = Button::new("connect", "Add devices").primary().large();
             this.child(div().pt(px(12.)).child(connect.on_click(|_, _, cx| go_to(PLUGINS.id, cx))))
         })

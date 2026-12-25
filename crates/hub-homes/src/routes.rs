@@ -11,10 +11,10 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{
-    ProblemCode, Role,
-    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome},
+    ProblemCode,
+    homes::{ConnectHome, HomeInvitation, InviteHome, LetFind, OtherHome, ShareWith, Sharing},
 };
-use hub_web::{ApiError, Body, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Body, Gate, SignedIn};
 use uuid::Uuid;
 
 use crate::{Homes, HomesError, Viewer};
@@ -33,6 +33,9 @@ where
         .route("/homes/{id}", delete(end))
         .route("/homes/{id}/found", put(let_find))
         .route("/homes/{id}/shares/{share}", delete(stop_sharing))
+        .route("/homes/received/{id}", put(show_received).delete(hide_received))
+        .route("/shares/{area}/{item}", get(sharing))
+        .route("/shares/{area}/{item}/homes/{home}", put(share).delete(unshare))
 }
 
 impl From<HomesError> for ApiError {
@@ -46,6 +49,13 @@ impl From<HomesError> for ApiError {
                 tracing::debug!(%error, "another home could not be asked");
                 Self::refused("The other home isn't responding right now")
             }
+            // What they say about it is for them. What it means here, this hub says itself.
+            HomesError::Answered(problem) => match problem.code {
+                ProblemCode::NotFound => Self::not_found(),
+                ProblemCode::NotAllowed => Self::new(ProblemCode::NotAllowed, "The other home doesn't allow this"),
+                ProblemCode::Conflict => Self::new(ProblemCode::Conflict, "Someone else changed it in the meantime"),
+                _ => Self::refused("The other home couldn't do this"),
+            },
             other => Self::internal(other),
         }
     }
@@ -54,27 +64,35 @@ impl From<HomesError> for ApiError {
 type Reply<T> = Result<T, ApiError>;
 
 fn viewer(me: &SignedIn) -> Viewer {
-    Viewer { account: me.user_id, is_owner: me.role == Role::Owner }
+    Viewer { account: me.user_id, is_owner: me.role.is_in_charge() }
 }
 
 async fn list(State(homes): State<Homes>, me: SignedIn) -> Reply<Json<hub_protocol::homes::Homes>> {
     Ok(Json(homes.overview(viewer(&me)).await?))
 }
 
-async fn invite(State(homes): State<Homes>, me: Owner, Body(invite): Body<InviteHome>) -> Reply<Json<HomeInvitation>> {
+async fn invite(
+    State(homes): State<Homes>,
+    me: Administrator,
+    Body(invite): Body<InviteHome>,
+) -> Reply<Json<HomeInvitation>> {
     Ok(Json(homes.invite(me.user_id, &invite.find).await?))
 }
 
-async fn take_back(State(homes): State<Homes>, _: Owner, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+async fn take_back(State(homes): State<Homes>, _: Administrator, Path(id): Path<Uuid>) -> Reply<StatusCode> {
     homes.take_back(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn connect(State(homes): State<Homes>, me: Owner, Body(new): Body<ConnectHome>) -> Reply<Json<OtherHome>> {
+async fn connect(
+    State(homes): State<Homes>,
+    me: Administrator,
+    Body(new): Body<ConnectHome>,
+) -> Reply<Json<OtherHome>> {
     Ok(Json(homes.connect(me.user_id, new).await?))
 }
 
-async fn end(State(homes): State<Homes>, _: Owner, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+async fn end(State(homes): State<Homes>, _: Administrator, Path(id): Path<Uuid>) -> Reply<StatusCode> {
     homes.end(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -102,6 +120,44 @@ async fn stop_sharing(
         return Err(HomesError::NotAllowed.into());
     }
     homes.stop_sharing(home, &share.area, &share.item).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Who sees something, whatever it is.
+async fn sharing(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item)): Path<(String, String)>,
+) -> Reply<Json<Sharing>> {
+    Ok(Json(homes.sharing(me.user_id, &area, &item).await?))
+}
+
+async fn share(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item, home)): Path<(String, String, Uuid)>,
+    Body(with): Body<ShareWith>,
+) -> Reply<StatusCode> {
+    homes.share_thing(me.user_id, home, &area, &item, with.access).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unshare(
+    State(homes): State<Homes>,
+    me: SignedIn,
+    Path((area, item, home)): Path<(String, String, Uuid)>,
+) -> Reply<StatusCode> {
+    homes.stop_sharing_thing(me.user_id, home, &area, &item).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn show_received(State(homes): State<Homes>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+    homes.hide(id, false).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn hide_received(State(homes): State<Homes>, _: SignedIn, Path(id): Path<Uuid>) -> Reply<StatusCode> {
+    homes.hide(id, true).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

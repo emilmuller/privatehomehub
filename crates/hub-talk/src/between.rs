@@ -384,7 +384,7 @@ pub async fn work<S: Subject>(subject: S) {
             Ok(HomeNews::Came(home)) => homes.push(home),
             // They may see more or fewer things now, and what is said about them.
             Ok(HomeNews::Changed(home, topic)) if topic == books.topic || topic == books.area => homes.push(home),
-            Ok(HomeNews::Changed(..) | HomeNews::Went(_)) => {}
+            Ok(HomeNews::Changed(..) | HomeNews::Shared(_) | HomeNews::Went(_)) => {}
             Ok(HomeNews::Ended(_)) => {
                 if let Err(error) = forget_homes(&subject).await {
                     tracing::warn!(%error, "what was said in a home that is gone is still here");

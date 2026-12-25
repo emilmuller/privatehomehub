@@ -67,7 +67,7 @@ impl Job for UseHub {
             keys: vec![format!("hub:{}", deed.name)],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: details(deed, &input.input),
-            can_always: deed.effect != Effect::Final,
+            can_always: false,
             always: None,
         }))
     }

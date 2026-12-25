@@ -10,11 +10,12 @@ use hub_home::{
     undo::{self, Recorded},
 };
 use hub_protocol::ai::Area;
+use hub_screens::{Reach, ScreenError, Viewer, Watch};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
-use sqlx::{AssertSqlSafe, Connection};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
-use super::{Failure, Job, Output, Place, Request, Work, first_words, sharing};
+use super::{Failure, Job, Output, Place, Request, Work, first_words, screen, sharing};
 use crate::{account::Space, unasked::Back};
 
 /// A program that needs longer than this is better off as several small ones.
@@ -79,7 +80,7 @@ pub async fn shape(space: &Space, only: Option<&[String]>, count: bool) -> Resul
         from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
             left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
         where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'v', 'm', 'p')
-            and c.relname not in ('pages', 'screens') and c.relname !~ '_migrations$'
+            and c.relname not in ('pages', 'screens', 'customizations') and c.relname !~ '_migrations$'
             and ($1::text[] is null or c.relname = any($1))
         group by c.oid order by c.relname";
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
@@ -201,17 +202,32 @@ impl Job for ChangeData {
         for statement in &input.statements {
             check(statement)?;
         }
-        // Every row is written down then, and a restore point would disconnect everyone for a moment.
-        if !work.is_unasked() && input.statements.iter().any(|statement| is_hard_to_undo(statement)) {
-            let label = format!("Before: {}", input.summary);
+        // Where nobody watches, every row is written down so that the change can be undone. Otherwise a restore point has
+        // to do, which disconnects everyone for a moment.
+        let mut is_recorded = work.is_unasked()
+            || work.is_recorded() && input.statements.iter().all(|statement| undo::can_undo(statement));
+        let needs_restore_point = input.statements.iter().any(|statement| is_hard_to_undo(statement));
+        let label = format!("Before: {}", input.summary);
+        if needs_restore_point && !is_recorded {
             space.restore_points.create_before_ai_change(&label).await?;
         }
         let mut tries = 0;
         let results = loop {
             tries += 1;
-            match change(work, input.database, &input.statements).await {
+            match change(work, input.database, &input.statements, is_recorded).await {
+                Ok(Some(results)) => break results,
+                Ok(None) if work.is_unasked() => {
+                    let why = "Nothing was changed. This is too much at once to do without being asked";
+                    return Err(Failure(why.into()));
+                }
+                Ok(None) => {
+                    is_recorded = false;
+                    if needs_restore_point {
+                        space.restore_points.create_before_ai_change(&label).await?;
+                    }
+                }
                 Err(trouble) if trouble.is_disconnect() && tries < TRIES => {}
-                other => break other?,
+                Err(trouble) => return Err(trouble.into()),
             }
         };
         // What rows come back can be private, and the AI wrote the rest itself.
@@ -219,11 +235,18 @@ impl Job for ChangeData {
     }
 }
 
-async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<String>, Trouble> {
+/// Changes nothing and returns nothing if it `is_recorded` and that would be too much to keep.
+async fn change(
+    work: &Work,
+    place: Place,
+    statements: &[String],
+    is_recorded: bool,
+) -> Result<Option<Vec<String>>, Trouble> {
     let space = place.space(&work.account);
     let mut connection = sql::connect(&space.home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;
-    let recording = if work.is_unasked() { Some(undo::record(&mut tx).await?) } else { None };
+    let screens = Screens::begin(work, place, statements, &mut tx).await?;
+    let recording = if is_recorded { Some(undo::record(&mut tx).await?) } else { None };
     let mut results = Vec::new();
     for (number, statement) in statements.iter().enumerate() {
         let statement = statement.trim().trim_end_matches(';');
@@ -244,10 +267,11 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         )));
     }
     space.home.announce_new_tables(&mut tx).await?;
+    if let Some(screens) = screens {
+        screens.check(&mut tx).await?;
+    }
     if let Some(recording) = recording {
-        let too_much =
-            || Trouble::Other("Nothing was changed. This is too much at once to do without being asked".into());
-        let recorded = recording.end(&mut tx).await?.ok_or_else(too_much)?;
+        let Some(recorded) = recording.end(&mut tx).await? else { return Ok(None) };
         if !work.may_replace()
             && let Some(what) = recorded.replaces(&work.recorded().await?)
         {
@@ -268,7 +292,56 @@ async fn change(work: &Work, place: Place, statements: &[String]) -> Result<Vec<
         results
             .push("Please describe new tables with COMMENT ON, so that you and others understand them later.".into());
     }
-    Ok(results)
+    Ok(Some(results))
+}
+
+/// Keeps an eye on the screens while the shape of the database changes. They are somebody's shopping list, and the AI
+/// forgets easily that one of them needs the column it is about to drop.
+struct Screens<'a> {
+    reach: Reach<'a>,
+    viewer: Viewer,
+    watch: Watch,
+}
+
+impl<'a> Screens<'a> {
+    /// Nothing if the statements leave the shape as it is.
+    async fn begin(
+        work: &'a Work,
+        place: Place,
+        statements: &[String],
+        connection: &mut PgConnection,
+    ) -> Result<Option<Self>, Trouble> {
+        let words = |statement: &String| {
+            let lower = statement.to_lowercase();
+            lower.split(|c: char| !c.is_alphanumeric()).any(|word| matches!(word, "alter" | "drop"))
+        };
+        if !statements.iter().any(words) {
+            return Ok(None);
+        }
+        let reach = screen::reach(&work.account, place);
+        let viewer = screen::viewer(&work.account).await.map_err(|failure| Trouble::Other(failure.0))?;
+        let watch = Watch::begin(connection, reach, &viewer).await.map_err(unclear)?;
+        Ok(Some(Self { reach, viewer, watch }))
+    }
+
+    async fn check(self, connection: &mut PgConnection) -> Result<(), Trouble> {
+        let broken = self.watch.broken(connection, self.reach, &self.viewer).await.map_err(unclear)?;
+        broken.map_or(Ok(()), |(name, problem)| {
+            Err(Trouble::Other(format!(
+                "Nothing was changed, because the screen “{name}” would stop working: {problem}\nAdd what is new \
+                 first, change the screen with save_screen, and then take away what is old. If nobody needs the screen \
+                 any more, take it out with remove_screen first."
+            )))
+        })
+    }
+}
+
+fn unclear(error: ScreenError) -> Trouble {
+    match error {
+        ScreenError::Database(error) => Trouble::Database(error),
+        ScreenError::Home(error) => Trouble::Home(error),
+        other => Trouble::Other(other.to_string()),
+    }
 }
 
 /// The rows of a result as text, with what happened in front.

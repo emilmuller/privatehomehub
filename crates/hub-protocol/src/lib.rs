@@ -10,8 +10,10 @@ mod bytes;
 pub mod calendar;
 pub mod chats;
 pub mod colors;
+pub mod customize;
 pub mod day;
 mod edit;
+mod era;
 mod facts;
 mod files;
 mod home_photos;
@@ -46,6 +48,7 @@ pub mod wiki;
 pub use away::{AWAY, FromAnywhere, NewWay, Place, WayHome};
 pub use bytes::Bytes;
 pub use edit::{Crop, Edit, MOST_TILT};
+pub use era::{Era, PastEra};
 pub use facts::{PhotoFacts, TakenIn};
 pub use files::*;
 pub use home_photos::*;
@@ -54,7 +57,10 @@ pub use link::{HubLink, LinkError};
 pub use live::Changed;
 pub use messages::*;
 pub use names::{NameError, clean_name, normalize_password, normalize_username};
-pub use place::{AllowWeather, Location, MapPlace, NewHubName, Outside, StartByItself, Weather};
+pub use place::{
+    AllowWeather, FindPlaces, Location, MapArea, MapPlace, NewHubName, NewPlace, Outside, PhotosThere, SavePlace,
+    SavedPlace, StartByItself, Weather,
+};
 pub use posts::*;
 pub use problem::{Problem, ProblemCode};
 pub use storage::*;

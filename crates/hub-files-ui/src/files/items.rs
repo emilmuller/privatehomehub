@@ -5,19 +5,19 @@ use std::{collections::HashSet, ops::Range};
 use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, ElementId, Empty, ExternalPaths,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
+    Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
-use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
-use hub_client::protocol::{File, FileKind, Space};
+use hub_app::{DraggedFiles, Loaded, OtherHomes, is_anything_done, undo, words};
+use hub_client::protocol::{File, FileKind, Space, homes::FILES};
 use hub_ui::{
-    ActiveStyle, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, lasso,
-    open_menu, progress_ring,
+    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, home_sign,
+    lasso, open_menu, progress_ring, pull_edge, pulled,
 };
 use uuid::Uuid;
 
 use super::{
-    Explorer, as_photo,
+    Explorer, as_photo, date_of,
     deeds::is_cut,
     grid::Grid,
     habits::{Look, View},
@@ -35,15 +35,9 @@ use crate::{
 };
 
 const HEAD: f32 = 28.;
-
-/// The edge of a column while somebody pulls it.
-struct ColumnDrag(Column);
-
-impl Render for ColumnDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
+const EDGE: &str = "edge-of-column";
+/// What the name keeps, however wide the columns after it are.
+const LEAST_FOR_NAME: f32 = 220.;
 
 impl Lassoed for Explorer {
     type Id = Uuid;
@@ -120,8 +114,14 @@ impl Explorer {
         let grid = self.grid(window, cx);
         self.columns = grid.columns;
         let details = self.look(cx).view == View::Details;
-        let columns = details.then(|| self.columns_for(window, cx));
-        let head = columns.as_ref().map(|columns| self.head(columns, cx));
+        // One that comes or goes would move the edge away from the pointer.
+        let is_pulled = matches!(pulled(cx), Some(ElementId::NamedInteger(name, _)) if name == EDGE);
+        let columns = match self.with_columns.take().filter(|_| is_pulled && details) {
+            Some(columns) => Some(columns),
+            None => details.then(|| self.columns_for(window, cx)),
+        };
+        self.with_columns = columns.clone();
+        let head = columns.as_ref().map(|columns| self.head(columns, window, cx));
         let rows = cx.processor(move |this: &mut Self, rows: Range<usize>, window, cx| {
             rows.map(|row| this.row(row, &grid, columns.as_deref(), window, cx)).collect()
         });
@@ -277,12 +277,42 @@ impl Explorer {
         }
         match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize),
-            _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
+            _ => {
+                let date = file.trashed_at.unwrap_or_else(|| date_of(file));
+                format!("{}, {}", words::size(file.size as i64), words::ago(date))
+            }
         }
     }
 
-    /// The picture of a file, or a drawing if it has none, in a box of this size.
+    /// The picture of a file, or a drawing if it has none, in a box of this size. With a sign in the corner if another
+    /// home shares it, or can see it.
     pub fn drawing(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let drawing = self.picture(file, size, window, cx);
+        let theirs = file.home.as_ref().filter(|_| file.parent.is_none());
+        let is_seen = file.home.is_none() && !OtherHomes::who_see(FILES, file.id, cx).is_empty();
+        if theirs.is_none() && !is_seen {
+            return drawing;
+        }
+        let c = cx.style().colors.clone();
+        let mark = px((size * 0.3).clamp(12., 26.));
+        let mark_of = match theirs {
+            Some(home) => home_sign(&home.name, mark).into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(mark)
+                .rounded(mark * 0.3)
+                .bg(c.accent)
+                .child(Icon::Named("homes").size(mark * 0.66).text_color(c.on_accent))
+                .into_any_element(),
+        };
+        let corner =
+            div().absolute().right(px(-3.)).bottom(px(-3.)).rounded(mark * 0.36).border_1().border_color(c.card);
+        div().relative().child(drawing).child(corner.child(mark_of)).into_any_element()
+    }
+
+    fn picture(&self, file: &File, size: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if let Some(it) = as_photo(file).filter(|_| file.has_preview) {
             let radius = px(if size > 60. { 5. } else { 3. });
             let picture = photo(&it, size > 300., radius, 1., &self.pictures, window, cx);
@@ -426,16 +456,16 @@ impl Explorer {
 
     /// The columns there is room for, after the name.
     fn columns_for(&self, window: &Window, cx: &App) -> Vec<Column> {
-        const NAME: f32 = 220.;
         let habits = self.habits.read(cx);
         let wanted = match self.here.is_mixed() {
             true => vec![Column::Added, Column::Folder, Column::Size, Column::Kind],
             false => vec![Column::Added, Column::Size, Column::Kind],
         };
-        let mut room = self.room(window, cx) - NAME;
+        let mut room = self.room(window, cx) - LEAST_FOR_NAME;
         let fits = wanted.into_iter().filter(|column| {
             let width = habits.width(*column);
-            let fits = width <= room;
+            // One that was pulled as wide as it can be takes exactly what is left.
+            let fits = width <= room + 0.5;
             if fits {
                 room -= width;
             }
@@ -447,10 +477,13 @@ impl Explorer {
     }
 
     /// What the columns are. A click sorts by one, and its edge can be pulled.
-    fn head(&self, columns: &[Column], cx: &mut Context<Self>) -> AnyElement {
+    fn head(&self, columns: &[Column], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
         let look = self.look(cx);
+        let taken: f32 = columns.iter().map(|column| self.habits.read(cx).width(*column)).sum();
+        // Wider than this, one column would push another one out of the list, and jump away from under the pointer.
+        let spare = (self.room(window, cx) - LEAST_FOR_NAME - taken).max(0.);
         let cells = std::iter::once(&Column::Name).chain(columns).map(|&column| {
             let name = match column {
                 Column::Name => "Name",
@@ -466,36 +499,19 @@ impl Explorer {
             });
             let width = self.habits.read(cx).width(column);
             let handle = (column != Column::Name).then(|| {
-                let edge = c.divider;
-                div()
-                    .id(("column-edge", column as usize))
-                    .absolute()
-                    .left(px(-3.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(7.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .occlude()
-                    .child(div().h_full().w(px(1.)).mx(px(3.)).bg(edge))
-                    .on_drag(ColumnDrag(column), |drag, _, _, cx| {
-                        let column = drag.0;
-                        cx.new(|_| ColumnDrag(column))
-                    })
-                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ColumnDrag>, _, cx| {
-                        if event.drag(cx).0 == column {
-                            let away = (event.bounds.center().x - event.event.position.x).as_f32();
-                            this.habits.update(cx, |habits, cx| {
-                                let width = habits.width(column) + away;
-                                habits.set_width(column, Some(width), cx);
-                            });
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if event.click_count() == 2 {
-                            this.habits.update(cx, |habits, cx| habits.set_width(column, None, cx));
-                        }
-                    }))
+                let habits = self.habits.clone();
+                // The column has its edge on the left, so the name gets what it gives away.
+                pull_edge(
+                    (EDGE, column as usize),
+                    Edge::Right,
+                    width,
+                    move |wanted, _, cx| {
+                        let wanted = wanted.map(|wanted| wanted.min(width + spare));
+                        habits.update(cx, |habits, cx| habits.set_width(column, wanted, cx));
+                    },
+                    cx,
+                )
+                .child(div().absolute().left(px(3.5)).top(px(6.)).bottom(px(6.)).w(px(1.)).bg(c.divider))
             });
             div()
                 .id(("column", column as usize))
@@ -537,7 +553,7 @@ impl Explorer {
             Where::Trash => (Icon::Delete, "The trash is empty", "Deleted items stay here for 30 days."),
             Where::Recent => (Icon::Clock, "No recent files", "Your latest files show up here."),
             Where::Top(Space::Private) => {
-                (Icon::Lock, "Private files", "Only you can see files here. Not even the hub's owner can.")
+                (Icon::Lock, "Private files", "Only you can see files here. Not even administrators can.")
             }
             _ => (Icon::Folder, "This folder is empty", "Drag files or folders here, or paste them."),
         };
@@ -623,6 +639,7 @@ impl Explorer {
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
+            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),

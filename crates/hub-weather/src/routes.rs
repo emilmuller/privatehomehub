@@ -11,7 +11,7 @@ use hub_protocol::{
     weather::{Forecast, WeatherHour},
 };
 use hub_vault::Vault;
-use hub_web::{ApiError, Gate, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Gate, SignedIn};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -47,7 +47,7 @@ async fn outside(
 async fn allow(
     State(vault): State<Vault>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Json(AllowWeather { allowed }): Json<AllowWeather>,
 ) -> Result<StatusCode, ApiError> {
     vault.allow_weather(allowed).await?;
