@@ -195,7 +195,8 @@ impl Homes {
         let (key, title) = match earlier {
             Some(earlier) if earlier.access.0 == access => return,
             Some(_) => ("access", format!("Changed what {} can do with {}", home.name, thing(area, label))),
-            None if area == PEOPLE => ("share", format!("Let {} find {label}", home.name)),
+            None if area == PEOPLE && is_doer(item) => ("share", format!("Became visible to {}", home.name)),
+            None if area == PEOPLE => ("share", format!("Made {label} visible to {}", home.name)),
             None => ("share", format!("Shared {} with {}", thing(area, label), home.name)),
         };
         let said = Entry::hub(format!("{key}:{}:{area}:{item}", home.id), title).by(Doer::now().as_ref());
@@ -207,7 +208,8 @@ impl Homes {
         let Some(home) = self.connected_among([share.home]).pop() else { return };
         let ShareRow { area, item, label, by, audience, .. } = share;
         let title = match area.as_str() {
-            PEOPLE => format!("Stopped letting {} find {label}", home.name),
+            PEOPLE if is_doer(&item) => format!("Stopped being visible to {}", home.name),
+            PEOPLE => format!("Hid {label} from {}", home.name),
             _ => format!("Stopped sharing {} with {}", thing(&area, &label), home.name),
         };
         let doer = Doer::now();
@@ -247,6 +249,11 @@ impl Homes {
         };
         self.0.journal.write(None, said).await;
     }
+}
+
+/// Whether this person does it themselves.
+fn is_doer(person: &str) -> bool {
+    Doer::now().is_some_and(|doer| !doer.is_assistant && doer.person.is_some_and(|doer| doer.to_string() == person))
 }
 
 /// What every connected home has to know, so that it can find this one.

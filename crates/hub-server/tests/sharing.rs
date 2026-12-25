@@ -736,6 +736,13 @@ async fn people_read_what_went_to_another_home() {
     assert_eq!((shared.by, who(&shared), shared.audience), (By::Person, Some("Emil Müller"), Audience::Home));
     assert_eq!(sent(&shared), [(name, "The calendar Football, to view and edit")]);
 
+    // Whom others see is something that people decide for themselves.
+    let me = anna.me().await.unwrap().person.id;
+    for (on, said) in [(true, "Became visible"), (false, "Stopped being visible")] {
+        anna.let_find(*kari_home, me, on).await.unwrap();
+        assert_eq!(who(&reads(emil, &format!("{said} to {name}")).await), Some("Anna"));
+    }
+
     // What Anna keeps to herself is only in her own list.
     let photo = upload(anna, Audience::Private, "placed.jpg", PHOTO).await;
     let album = NewAlbum { space: Audience::Private, name: "Gifts".into() };
