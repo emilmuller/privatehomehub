@@ -493,7 +493,7 @@ fn without_name(title: &str, name: &str) -> String {
 }
 
 /// With a capital letter.
-fn sentence(words: &str) -> String {
+pub fn sentence(words: &str) -> String {
     let mut letters = words.strip_prefix("on ").unwrap_or(words).chars();
     letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }

@@ -23,8 +23,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels,
-    Point, ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop,
+    AnimationExt, AnyElement, App, BoxShadow, Context, DragMoveEvent, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    Pixels, Point, ScrollHandle, SharedString, Size, SpringAnimation, Task, Window, black, div, linear_color_stop,
     linear_gradient, px, size,
 };
 use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
@@ -280,7 +280,7 @@ impl Home {
         let grid = grid(size(room.width, height), columns);
         let rows = (height / (grid.cell.height + GAP)).floor().max(2.) as usize;
         let shapes = tiles.iter().map(|(_, placed)| (things::name(&placed.thing), self.shapes(placed, cx)));
-        let filled = self.laid.lay(self.front.read(cx).turn(), (columns, rows), shapes.collect());
+        let filled = self.laid.lay((columns, rows), shapes.collect());
         if !self.laid.has_hole() {
             self.closes = None;
         } else if self.closes.is_none() {
@@ -291,8 +291,8 @@ impl Home {
         }
         self.spread.grid = Some(grid);
         self.spread.places = tiles.iter().map(|(index, _)| *index).collect();
-        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture).lands(self.lands.take());
-        page = page.tells_origin(&self.spread.origin);
+        let mut page = mosaic("things", grid, &filled).from_bottom(self.is_on_picture);
+        page = page.lands(self.lands.take(), |cx| ground(TILE_RADIUS, true, cx)).tells_origin(&self.spread.origin);
         page = page.leaves(|cx| ground(TILE_RADIUS, false, cx));
         for ((_, placed), cell) in tiles.into_iter().zip(&filled.cells) {
             let room = grid.size(cell.across, cell.down);
@@ -301,9 +301,10 @@ impl Home {
             page = page.tile(things::name(&placed.thing), *cell, self.ground_of(placed, cx), content.size_full());
         }
         let headline = headline.into_iter().next().map(|(_, placed)| {
-            let content = self.headline(placed.size, window.viewport_size().width, cx);
+            let corner = self.corner(placed, cx);
+            let content = self.headline(placed.size, corner, window.viewport_size().width, cx);
             let content = self.by_hand(placed, None, content, window, cx);
-            let content = content.min_w_0();
+            let content = div().relative().min_w_0().children(self.is_on_picture.then(dusk)).child(content);
             div().flex().w(room.width).pl(px(4.)).pb(px(18.)).child(content).rise_for(ARRIVE, 14., "headline", 0)
         });
         Some(div().flex().flex_col().children(headline).child(page).into_any_element())
@@ -366,8 +367,9 @@ impl Home {
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
             .right_click_menu(move |window, cx| by_hand::page_menu(&hands, window, cx))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Held>, _, cx| {
-                let (thing, pointer) = (event.drag(cx).thing(), event.event.position);
-                this.hold_over(thing, pointer, cx);
+                let held = event.drag(cx);
+                let (thing, middle) = (held.thing(), held.middle(event.event.position));
+                this.hold_over(thing, middle, cx);
             }))
             .on_drop(cx.listener(|this, held: &Held, window, cx| this.drop_it(held, window, cx)))
             .relative()
@@ -420,6 +422,13 @@ fn shade() -> impl IntoElement {
     };
     let top = div().absolute().top_0().left_0().right_0().h(px(150.)).bg(dark(0., 0., 0.34));
     div().absolute().inset_0().child(top).child(div().absolute().inset_0().bg(dark(180., 0.2, 0.42)))
+}
+
+/// And a little more right behind the greeting, for pictures with small lights or branches there. It has no edge that
+/// anybody could see.
+fn dusk() -> impl IntoElement {
+    let dark = BoxShadow::new(px(0.), px(0.), black().opacity(0.34)).blur_radius(px(56.));
+    div().absolute().top(px(20.)).bottom(px(4.)).left(px(-20.)).right(px(8.)).rounded(px(40.)).shadow(vec![dark])
 }
 
 /// How many tiles fit beside each other.

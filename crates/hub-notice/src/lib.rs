@@ -26,7 +26,7 @@ use jiff::civil::Date;
 use serde_json::Value;
 use uuid::Uuid;
 
-pub use asked::{Asked, Here};
+pub use asked::{Asked, Here, NIGHT};
 pub use difference::Difference;
 use memory::Memory;
 pub use routes::router;

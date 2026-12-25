@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{Account, can_undo, did_not_work, gone, keep, on_any_change, online};
-use hub_client::protocol::front::{ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish};
+use hub_client::{
+    Error, Session,
+    protocol::front::{ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish},
+};
 use hub_ui::region;
 
 /// Several things often change together, and they are fetched once.
@@ -25,8 +28,6 @@ pub struct Front {
     next: Option<HomePage>,
     /// What went away while they were looking, and where it was.
     gone: Vec<(usize, HomePlaced)>,
-    /// Counts how often everything could find another place, because nobody was looking.
-    turn: usize,
     /// Whether a window with Home is in front.
     is_open: bool,
     touched: Instant,
@@ -77,7 +78,6 @@ impl Front {
             shown: None,
             next: None,
             gone: Vec::new(),
-            turn: 0,
             is_open: false,
             touched: Instant::now(),
             changed: 0,
@@ -131,7 +131,6 @@ impl Front {
     fn show(&mut self, new: HomePage, is_watched: bool, cx: &mut Context<Self>) {
         let old = self.shown.replace(new).filter(|_| is_watched);
         if old.is_none() {
-            self.turn += 1;
             self.gone.clear();
         }
         self.gone.extend(old.into_iter().flat_map(|page| page.things).enumerate());
@@ -170,11 +169,6 @@ impl Front {
         self.shown.as_ref()
     }
 
-    /// While this is the same, nothing goes to another column by itself.
-    pub fn turn(&self) -> usize {
-        self.turn
-    }
-
     /// What is on the page, with what somebody drags in the place where it would stay.
     pub fn things(&self) -> Vec<HomePlaced> {
         let mut things = self.shown.as_ref().map(|page| page.things.clone()).unwrap_or_default();
@@ -206,23 +200,26 @@ impl Front {
         }
         let is_hidden = wish.show == Some(false);
         let name = self.name(&thing);
+        let mut new = vec![HomeWish { thing: thing.clone(), wish }];
+        let mut old = vec![HomeWish { thing: thing.clone(), wish: before }];
         if let Some(mut page) = self.shown.clone() {
             obey(&mut page, &thing, wish);
+            for (thing, before, wish) in moved_along(&mut page, &thing) {
+                old.push(HomeWish { thing: thing.clone(), wish: before });
+                new.push(HomeWish { thing, wish });
+            }
             self.show(page, true, cx);
         }
         self.next = None;
         self.changed = self.asked;
-        let (new, old) = (HomeWish { thing: thing.clone(), wish }, HomeWish { thing, wish: before });
         let session = Account::session(cx);
-        let answer = online(cx, async move { session.want_on_home(&new).await });
+        let answer = online(cx, want_all(session, new));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let load = this.update(cx, |this, cx| {
                 match answer {
-                    Ok(_) => {
-                        let back = move |session: hub_client::Session| async move {
-                            session.want_on_home(&old).await.map(drop)
-                        };
+                    Ok(()) => {
+                        let back = move |session| want_all(session, old);
                         match is_hidden {
                             true => gone(format!("“{name}” is hidden from Home"), back, cx),
                             false => can_undo(back, cx),
@@ -310,6 +307,27 @@ fn obey(page: &mut HomePage, thing: &HomeThing, wish: Wish) {
     if let Some(place) = wish.place {
         put(&mut page.things, thing, place as usize);
     }
+}
+
+async fn want_all(session: Session, wishes: Vec<HomeWish>) -> Result<(), Error> {
+    for wish in &wishes {
+        session.want_on_home(wish).await?;
+    }
+    Ok(())
+}
+
+/// What somebody put in its place earlier, and what has another number there now because of this one: what they wanted
+/// of it, and what they want. Without that, it would push the others around once the hub puts the page together.
+fn moved_along(page: &mut HomePage, moved: &HomeThing) -> Vec<(HomeThing, Wish, Wish)> {
+    let numbered = page.things.iter_mut().enumerate();
+    let others = numbered
+        .filter(|(at, placed)| placed.thing != *moved && placed.wish.place.is_some_and(|place| place as usize != *at));
+    let change = |(at, placed): (usize, &mut HomePlaced)| {
+        let before = placed.wish;
+        placed.wish.place = Some(at as u32);
+        (placed.thing.clone(), before, placed.wish)
+    };
+    others.map(change).collect()
 }
 
 /// What changes while somebody is looking: what is no longer there goes, and what cannot wait comes, or what they have just
@@ -447,6 +465,17 @@ mod tests {
         let now = meanwhile(&now, &[], &page(vec![danger.clone()], &[Day, Weather, Photo]));
         assert_eq!(kinds(&now), [Notice, Day, Weather, Photo]);
         assert_eq!(now.things[0], danger);
+    }
+
+    #[test]
+    fn what_somebody_put_in_its_place_keeps_its_neighbors() {
+        let mut shown = page(vec![placed(Day, Large), placed(House, Small), placed(Weather, Small)], &[]);
+        shown.things[2].wish.place = Some(2);
+        let wish = |place| Wish { place: Some(place), ..Wish::default() };
+        obey(&mut shown, &House.into(), wish(2));
+        assert_eq!(kinds(&shown), [Day, Weather, House]);
+        assert_eq!(moved_along(&mut shown, &House.into()), [(Weather.into(), wish(2), wish(1))]);
+        assert_eq!(moved_along(&mut shown, &House.into()), []);
     }
 
     #[test]

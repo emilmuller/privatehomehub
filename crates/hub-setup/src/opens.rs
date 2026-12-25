@@ -6,8 +6,8 @@ use std::{fs, io, path::Path};
 
 use windows::{
     Win32::UI::Shell::{
-        ASSOCF_NONE, ASSOCSTR, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_PROGID, AssocQueryStringW, SHCNE_ASSOCCHANGED,
-        SHCNF_IDLIST, SHChangeNotify,
+        ASSOCF_NONE, ASSOCSTR, ASSOCSTR_EXECUTABLE, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_PROGID, AssocQueryStringW,
+        SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify,
     },
     core::{HSTRING, PCWSTR, PWSTR},
 };
@@ -24,8 +24,16 @@ const REGISTERED: &str = r"Software\RegisteredApplications";
 /// For links, and for files.
 const LISTS: [&str; 2] = ["UrlAssociations", "FileAssociations"];
 
+/// Stands in for a program as long as nobody has chosen one, and asks for one.
+const ASKS: &str = "OpenWith.exe";
+
+/// Where the app keeps things in the registry.
+fn own() -> String {
+    format!(r"Software\{}", key())
+}
+
 fn abilities() -> String {
-    format!(r"Software\{}\Capabilities", key())
+    format!(r"{}\Capabilities", own())
 }
 
 /// What Windows calls a kind of thing that this app opens, such as `PrivateHomeHub.ics`.
@@ -85,8 +93,16 @@ pub fn withdraw() -> io::Result<()> {
         }
     }
     let _ = CURRENT_USER.remove_tree(abilities());
+    if is_empty(&own()).unwrap_or(false) {
+        let _ = CURRENT_USER.remove_tree(own());
+    }
     has_changed();
     set_send_to(None)
+}
+
+fn is_empty(place: &str) -> io::Result<bool> {
+    let entry = CURRENT_USER.open(place)?;
+    Ok(entry.keys()?.next().is_none() && entry.values()?.next().is_none())
 }
 
 /// Windows remembers the lists until somebody says so.
@@ -103,6 +119,10 @@ pub fn opener(opens: &Opens) -> Option<Opener> {
     let mark = mark(opens);
     if ask(ASSOCSTR_PROGID, &mark).is_some_and(|class| class.eq_ignore_ascii_case(&class_of(opens))) {
         return Some(Opener::ThisApp);
+    }
+    // Its name is a request, such as "Pick an app".
+    if ask(ASSOCSTR_EXECUTABLE, &mark).is_some_and(|program| Path::new(&program).ends_with(ASKS)) {
+        return None;
     }
     ask(ASSOCSTR_FRIENDLYAPPNAME, &mark).filter(|name| !name.is_empty()).map(Opener::Other)
 }

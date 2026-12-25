@@ -34,13 +34,16 @@ mod side;
 mod tasks;
 mod ticks;
 mod week;
+mod which;
 mod words;
 mod world;
 
 use std::rc::Rc;
 
 pub use element::element;
+use hub_accounts_ui::offer_part;
 use hub_app::{Create, Part, Section, tint};
+use hub_client::protocol::accounts;
 use hub_ui::Icon;
 use jiff::{ZonedDateTime, tz::TimeZone};
 pub use on_home::{Beside, LINE, has_tasks, to_do, upcoming};
@@ -76,6 +79,7 @@ pub const CALENDAR: Section = Section::new("calendar", "Calendar", Icon::Calenda
 .starts(|cx| {
     reminders::start(cx);
     ahead::start(cx);
+    offer_part(accounts::Part::Calendars, which::Which::new, cx);
 })
 .opens(|thing, _| {
     let (event, at) = (thing.is("home", "event")?, thing.at);

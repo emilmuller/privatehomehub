@@ -101,7 +101,7 @@ impl MailPage {
         });
         let folders = folders.filter(|folders| !folders.is_empty());
         let add = side_item("add-mailbox", Icon::Add, "Add mailbox", None, false, cx)
-            .on_click(|_, window, cx| Connect::ask(window, cx));
+            .on_click(|_, window, cx| add_mailbox(window, cx));
         let new_label = Button::icon_only("new-label", Icon::Add, "New label")
             .small()
             .on_click(|_, window, cx| labels::make_label(|_, _, _| {}, window, cx));
@@ -252,21 +252,19 @@ impl MailPage {
             }
         };
         let front = div().flex_none().child(service_tile(&mailbox.service, px(16.), cx));
-        let settings = mailbox.clone();
         let look = Button::icon_only(("mailbox", id.as_u64_pair().1), Icon::More, "Mailbox settings").on_click(
             move |_, window, cx| {
                 cx.stop_propagation();
-                Connect::look_at(settings.clone(), false, window, cx);
+                look_at_mailbox(id, window, cx);
             },
         );
-        let about = mailbox.clone();
         side_item_with(id, front, mailbox.address.clone(), None, is_here, cx)
             .pr(px(2.))
             .children(state)
             .child(look)
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !is_one_of_many {
-                    return Connect::look_at(about.clone(), false, window, cx);
+                    return look_at_mailbox(id, window, cx);
                 }
                 let mailbox = (this.mailbox != Some(id)).then_some(id);
                 // Its folders are not in the others.

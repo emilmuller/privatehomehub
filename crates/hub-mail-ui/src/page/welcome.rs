@@ -10,7 +10,7 @@ pub struct Welcome {
 impl Welcome {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let session = Account::session(cx);
-        Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.mail_services().await });
+        Loaded::fetch(cx, |this: &mut Self| &mut this.services, async move { session.account_services().await });
         Self { services: Loaded::Loading }
     }
 }
@@ -20,7 +20,7 @@ impl Render for Welcome {
         let style = cx.style();
         let c = &style.colors;
         let services = self.services.ready().cloned().unwrap_or_default();
-        let pick = |service: &Service, window: &mut Window, cx: &mut App| Connect::ask_for(service.clone(), window, cx);
+        let pick = |service: &Service, window: &mut Window, cx: &mut App| add_mailbox_at(service.clone(), window, cx);
         div().size_full().flex().items_center().justify_center().p(px(28.)).child(
             div()
                 .flex()
@@ -41,7 +41,7 @@ impl Render for Welcome {
                         Button::new("add", "Add mailbox")
                             .primary()
                             .large()
-                            .on_click(|_, window, cx| Connect::ask(window, cx)),
+                            .on_click(|_, window, cx| add_mailbox(window, cx)),
                     ),
                 )
                 .child(

@@ -41,11 +41,11 @@ use crate::{
     ENVELOPE, ENVELOPE_OPEN, Email, INBOX, MAIL, activity,
     assistant::Assistant,
     composer::{Composer, Done},
-    connect::Connect,
     designed,
     filter::Filter,
     keys::{self, *},
     lines::{self, DraggedMail},
+    mailbox::{add_mailbox, add_mailbox_at, look_at_mailbox},
     overview::{Go, Overview},
     post::Post,
     reading::{Reading, Wants, make_room},
@@ -635,7 +635,7 @@ impl MailPage {
     pub fn begin(&mut self, email: Email, window: &mut Window, cx: &mut Context<Self>) {
         // There is nothing to send it from yet.
         if self.post.read(cx).mailboxes.ready().is_some_and(Vec::is_empty) {
-            return Connect::ask(window, cx);
+            return add_mailbox(window, cx);
         }
         let new = NewDraft { mailbox: self.mailbox, begins: None };
         let (files, words) = (email.files.clone(), email);
