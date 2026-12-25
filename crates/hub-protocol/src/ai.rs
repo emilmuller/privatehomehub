@@ -2,6 +2,7 @@
 //!
 //! An app loads what it shows with ordinary requests and keeps it current with one stream of [`AiEvent`]s.
 
+pub mod browser;
 pub mod computer;
 pub mod page;
 pub mod record;

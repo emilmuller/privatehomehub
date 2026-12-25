@@ -26,6 +26,8 @@ pub enum FilesError {
     #[error(transparent)]
     Home(#[from] hub_home::HomeError),
     #[error(transparent)]
+    Contacts(hub_contacts::ContactsError),
+    #[error(transparent)]
     Vision(#[from] hub_vision::VisionError),
     #[error(transparent)]
     Reading(#[from] hub_reader::ReadError),
@@ -50,6 +52,16 @@ impl From<NameError> for FilesError {
     }
 }
 
+/// A contact that somebody cannot see is as good as none.
+impl From<hub_contacts::ContactsError> for FilesError {
+    fn from(error: hub_contacts::ContactsError) -> Self {
+        match error {
+            hub_contacts::ContactsError::NotFound => Self::NotFound,
+            error => Self::Contacts(error),
+        }
+    }
+}
+
 impl From<FilesError> for ApiError {
     fn from(error: FilesError) -> Self {
         use hub_blobs::Error as Storage;
@@ -63,6 +75,7 @@ impl From<FilesError> for ApiError {
             ),
             FilesError::Homes(error) => error.into(),
             FilesError::Talk(error) => error.into(),
+            FilesError::Contacts(error) => error.into(),
             FilesError::Storage(error @ (Storage::Mismatch { .. } | Storage::WrongOffset { .. })) => {
                 Self::bad_request(error.to_string())
             }

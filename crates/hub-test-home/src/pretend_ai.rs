@@ -26,7 +26,7 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{coding, day, ideas, letters, mail, projects, tasks, wiki};
+use crate::{coding, day, ideas, letters, mail, pretend_web, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -39,6 +39,9 @@ pub const NAME: &str = "Pretend";
 
 /// The provider that counts as one outside of the home.
 const ELSEWHERE: &str = "Pretend elsewhere";
+
+/// The provider that searches the web, and its model.
+const SEARCHER: &str = "Pretend search";
 
 /// A model whose account is always empty, to see how others step in for it.
 const BROKE: &str = "pretend-broke";
@@ -58,7 +61,10 @@ pub struct Say {
 /// Runs for as long as the test home does.
 pub async fn start(hub: SocketAddr) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(address(hub)).await.context("another test home runs already")?;
-    let app = Router::new().route("/v1/chat/completions", post(answer)).route("/v1/models", get(models));
+    let app = Router::new()
+        .route("/v1/chat/completions", post(answer))
+        .route("/v1/models", get(models))
+        .merge(pretend_web::router(address(hub)));
     tokio::spawn(async move { axum::serve(listener, app).await });
     Ok(())
 }
@@ -101,14 +107,29 @@ pub async fn connect(owner: &Session, hub: SocketAddr) -> anyhow::Result<()> {
         has_key: true,
         ..provider.clone()
     };
-    settings.providers.extend([provider, outside]);
+    let searcher = AiProvider {
+        name: SEARCHER.into(),
+        protocol: AiProtocol::Claude,
+        address: Some(format!("http://{}", address(hub))),
+        key: Some("pretend".into()),
+        has_key: true,
+    };
+    settings.providers.extend([provider, outside, searcher]);
     let quick = AiModel { name: format!("{NAME}, quick"), model: "pretend-quick".into(), ..model.clone() };
     let broke =
         AiModel { name: format!("{NAME}, broke"), provider: ELSEWHERE.into(), model: BROKE.into(), ..model.clone() };
     let price = Some(AiPrice { input: 4., cached: 0.2, output: 20. });
     let paid = AiModel { name: format!("{NAME}, paid"), provider: ELSEWHERE.into(), price, ..model.clone() };
-    settings.models.splice(0..0, [model, quick, broke, paid]);
-    settings.standins = vec![format!("{NAME}, quick")];
+    let search = AiModel {
+        name: SEARCHER.into(),
+        provider: SEARCHER.into(),
+        model: pretend_web::MODEL.into(),
+        web_search: true,
+        price: Some(AiPrice { input: 0.1, cached: 0.01, output: 0.5 }),
+        ..model.clone()
+    };
+    settings.models.splice(0..0, [model, quick, broke, paid, search]);
+    settings.standins = vec![format!("{NAME}, quick"), SEARCHER.into()];
     let small_model = Some(NAME.into());
     ai.change_settings(&AiSettings { small_model, ..settings }).await?;
     Ok(())
@@ -121,8 +142,8 @@ pub async fn is_used(owner: &Session) -> anyhow::Result<bool> {
 
 /// Leaves only what is not pretended.
 pub fn take_out(settings: &mut AiSettings) {
-    settings.providers.retain(|provider| ![NAME, ELSEWHERE].contains(&provider.name.as_str()));
-    settings.models.retain(|model| ![NAME, ELSEWHERE].contains(&model.provider.as_str()));
+    settings.providers.retain(|provider| ![NAME, ELSEWHERE, SEARCHER].contains(&provider.name.as_str()));
+    settings.models.retain(|model| ![NAME, ELSEWHERE, SEARCHER].contains(&model.provider.as_str()));
     let is_there = |name: &String| settings.models.iter().any(|model| model.name == *name);
     settings.small_model = settings.small_model.take().filter(is_there);
     settings.standins.retain(is_there);
@@ -255,7 +276,7 @@ pub fn be_watched() {
     IS_WATCHED.store(true, Ordering::Relaxed);
 }
 
-async fn pause(milliseconds: u64) {
+pub async fn pause(milliseconds: u64) {
     if IS_WATCHED.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(milliseconds)).await;
     }
@@ -367,6 +388,7 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("write its title") {
         let text = match () {
+            () if about("stroller") => "Price of a travel stroller",
             () if about("engineer-visit") => "Engineer visit from FibreNet",
             () if about("football-season") => "Football in spring",
             () if about("oliver") => "Oliver's birthday party",
@@ -423,6 +445,12 @@ fn decide(messages: &[Value]) -> Say {
     }
     if about("electricity") {
         return piece("This is best shown as a chart.", ELECTRICITY, "Electricity", ELECTRICITY_CODE);
+    }
+    if about("in the shop") {
+        return pretend_web::in_the_shop(turn);
+    }
+    if about("stroller") {
+        return pretend_web::stroller(turn);
     }
     if about("every departure") {
         return departures(turn);

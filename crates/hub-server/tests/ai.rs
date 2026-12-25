@@ -32,6 +32,7 @@ use hub_client::{
             ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy,
             Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
             ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch, When,
+            browser::{BrowserNews, Glimpse},
             computer::CommandState,
             record::{self, Did, Record},
         },
@@ -2943,7 +2944,7 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
 
     let hub = TestHub::start().await;
-    let emil = owner(&hub).await;
+    let (emil, anna) = family(&hub).await;
     let steps = |to: &str| {
         json!({ "purpose": "Looking for trains",
             "steps": [{ "type": { "into": 1, "text": to } }, { "click": 2 }] })
@@ -2984,6 +2985,24 @@ async fn it_uses_websites_and_asks_first_once_it_knows_something_private() {
     let used = steps[1].acts.iter().map(|act| if let Did::Used { what, .. } = &act.did { what } else { "" });
     assert_eq!(used.collect::<Vec<_>>(), ["Typing “Oslo” in “To”", "Clicking “Search”"]);
     assert!(ai.kept(chat, kept.id).await.unwrap().starts_with(&[0xff, 0xd8]));
+
+    // An app that also works without the hub sees the page live, too, and nobody else does.
+    let copies = tempfile::tempdir().unwrap();
+    let live = emil.with_copies(copies.path().to_owned()).ai().browser(chat).await.unwrap();
+    let mut live = std::pin::pin!(live);
+    let (mut address, mut has_picture) = (String::new(), false);
+    let look = async {
+        while address.is_empty() || !has_picture {
+            match live.next().await.expect("the page stays open") {
+                Glimpse::Picture(picture) => has_picture = picture.starts_with(&[0xff, 0xd8]),
+                Glimpse::News(BrowserNews::Page { address: new, .. }) => address = new,
+                Glimpse::News(_) => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), look).await.expect("the page can be seen");
+    assert!(address.starts_with("http://127.0.0.1"), "{address}");
+    assert!(anna.ai().browser(chat).await.is_err());
 }
 
 /// An app on somebody's computer with a small project in a folder.
@@ -4193,7 +4212,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     assert_eq!(allowed.iter().map(|one| one.key.as_str()).collect::<Vec<_>>(), ["mail:to:kari@friends.example"]);
     let begin_with = async |text: &str, to: &[&str], begins: Option<Begins>| {
         let draft = emil.begin_mail(&NewDraft { mailbox: Some(own.id), begins }).await.unwrap();
-        let to = to.iter().map(|address| Party { name: String::new(), address: (*address).into() }).collect();
+        let to = to.iter().map(|address| Party::new("", *address)).collect();
         let content = DraftContent { to, subject: "Hello".into(), text: text.into(), ..draft.content.clone() };
         emil.change_mail_draft(draft.id, &content).await.unwrap()
     };

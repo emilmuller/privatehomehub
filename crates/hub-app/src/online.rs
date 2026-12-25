@@ -79,6 +79,13 @@ pub fn online<T: Send + 'static>(cx: &App, call: impl Future<Output = T> + Send 
     })
 }
 
+/// Runs a last call when the app quits, for `on_app_quit`. What [`online`] gives back comes through the user interface, and
+/// that stands still by then, so waiting for it would only take all the time there is.
+pub fn online_at_quit<F: Future<Output = ()> + Send + 'static>(cx: &App, call: F) -> impl Future<Output = ()> + use<F> {
+    let call = cx.global::<Online>().handle.spawn(call);
+    async move { _ = call.await }
+}
+
 /// Waits for what a page shows before it goes there, but not for longer than anybody wants to. Then it gives the task back,
 /// and the page can say itself that it's waiting.
 pub async fn soon<T: Unpin + 'static>(answer: Task<T>, cx: &AsyncApp) -> Result<T, Task<T>> {

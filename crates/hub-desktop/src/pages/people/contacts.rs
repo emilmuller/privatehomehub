@@ -174,8 +174,12 @@ impl ContactsPage {
     /// Those that fit what somebody looks for, in the order of the list.
     fn shown(&self, cx: &App) -> Vec<Contact> {
         let words = self.search.read(cx).value().trim().to_lowercase();
-        let all = self.all.ready().into_iter().flat_map(|all| &all.contacts);
-        all.filter(|contact| contact.words().to_lowercase().contains(&words)).cloned().collect()
+        let Some(all) = self.all.ready() else { return Vec::new() };
+        let fits = |contact: &&Contact| {
+            let relation = ways::relation(contact.id, all).unwrap_or_default();
+            relation.to_lowercase().contains(&words) || contact.words().to_lowercase().contains(&words)
+        };
+        all.contacts.iter().filter(fits).cloned().collect()
     }
 
     /// The selected one of these. Beside the list, that is the first one until somebody goes to another.
@@ -318,6 +322,7 @@ impl ContactsPage {
         // What tells most about them, as long as it is one line.
         let words = contact.about.lines().next().filter(|line| !line.is_empty()).map(str::to_owned);
         let words = words.or_else(|| ways::all(&contact.ways).next().map(|way| way.value.clone()));
+        let words = [self.relation(id), words].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         let shared = (contact.audience != Audience::Private).then(|| seen_by_icon(contact.audience));
         let row = div()
             .id(ElementId::Uuid(id))
@@ -336,7 +341,7 @@ impl ContactsPage {
                     .flex_1()
                     .min_w_0()
                     .child(div().text_strong(&style).truncate().child(contact.name.clone()))
-                    .children(words.map(|words| div().text_caption(&style).truncate().child(words))),
+                    .when(!words.is_empty(), |this| this.child(div().text_caption(&style).truncate().child(words))),
             )
             .children(shared.map(|icon| icon.size(px(14.)).text_color(c.text_tertiary)));
         self.keys.row(row, is_selected, cx).into_any_element()
@@ -488,6 +493,11 @@ impl ContactsPage {
         screen(toolbar, page, cx).into_any_element()
     }
 
+    /// What somebody is to whoever looks.
+    fn relation(&self, contact: Uuid) -> Option<String> {
+        ways::relation(contact, self.all.ready()?)
+    }
+
     /// Everything about one of them.
     fn details(&self, contact: &Contact, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
@@ -508,6 +518,7 @@ impl ContactsPage {
                     .flex_col()
                     .gap(px(2.))
                     .child(div().text_title(&style).child(contact.name.clone()))
+                    .children(self.relation(contact.id).map(|words| div().text_note(&style).child(words)))
                     .children(about),
             );
         let born = contact.birthday.map(|day| {
@@ -530,9 +541,14 @@ impl ContactsPage {
             .gap(px(2.))
             .child(head)
             .child(ways::lines(&contact.name, &contact.ways, cx))
+            .children(self.all.ready().and_then(|all| ways::own_lines(contact.id, &contact.name, all, cx)))
             .children(born)
             .children(wiki::pages(&contact.name, self.wiki.ready(), cx))
             .child(who_sees(contact, cx))
+            .children(self.all.ready().map(|all| {
+                let relation = ways::relation_button(contact.id, contact.name.clone().into(), all);
+                div().flex().px(px(8.)).pt(px(10.)).child(relation)
+            }))
     }
 
     /// An empty page says what belongs there.
