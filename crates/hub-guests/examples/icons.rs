@@ -2,8 +2,8 @@
 
 use hub_icons::{Layer, svg};
 
-const ICONS: [&str; 9] =
-    ["mic-on", "mic-off", "video-call", "video-off", "screen-share", "hang-up", "lock", "people", "link"];
+const ICONS: [&str; 8] =
+    ["mic-on", "mic-off", "video-call", "video-off", "screen-share", "screen-small", "hang-up", "lock"];
 
 fn main() {
     let mut all = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">\n");

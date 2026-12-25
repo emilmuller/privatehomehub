@@ -11,7 +11,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         Audience,
-        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing},
+        homes::{ALBUMS, Access, CALENDARS, FILES, HOMES, HomeState, Homes, OtherHome, SCREENS, Sharing, THINGS},
     },
 };
 use hub_ui::{
@@ -354,7 +354,11 @@ impl Share {
     }
 
     /// Which other homes see it.
-    fn elsewhere(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn elsewhere(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // It would only say that no other home can have it.
+        if self.thing.area == THINGS {
+            return None;
+        }
         let style = cx.style();
         let words = |words: SharedString| {
             div().flex_1().min_w_0().text_caption(&style).text_color(style.colors.text_secondary).child(words)
@@ -398,7 +402,7 @@ impl Share {
             (_, None) => self.sharing.show(cx, |_| div().into_any_element()),
         };
         let title = div().text_strong(&style).child("Other homes");
-        div().flex().flex_col().gap(px(8.)).child(title).child(content).into_any_element()
+        Some(div().flex().flex_col().gap(px(8.)).child(title).child(content).into_any_element())
     }
 }
 
@@ -427,7 +431,7 @@ impl Render for Share {
             .flex_col()
             .gap(px(20.))
             .child(self.at_home(cx))
-            .child(self.elsewhere(cx))
+            .children(self.elsewhere(cx))
             .child(
                 smooth("trouble")
                     .in_gap(px(20.))

@@ -6,7 +6,7 @@ use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
 use hub_protocol::Audience;
 use uuid::Uuid;
 
-use crate::{Circles, Doer, Home, HomeError, RestorePoints, Result};
+use crate::{Circles, Doer, Home, HomeError, Preview, RestorePoints, Result};
 
 /// The database of one person, or of a circle, which nobody else's AI can connect to.
 ///
@@ -71,15 +71,20 @@ impl PrivateHomes {
 
     /// `user` is the id of the account, not of the person it belongs to, or that of a circle.
     pub async fn open(&self, user: Uuid) -> Result<PrivateHome> {
-        self.databases.open(user, async |database| Doer::nobody(self.make(user, database)).await).await
+        self.databases.open(user, async |database| self.make(user, database).await).await
     }
 
     /// The same for whoever only wants to look: `None` if this account has never used its database.
     pub async fn open_if_there(&self, user: Uuid) -> Result<Option<PrivateHome>> {
-        self.databases.open_if_there(user, async |database| Doer::nobody(self.make(user, database)).await).await
+        self.databases.open_if_there(user, async |database| self.make(user, database).await).await
     }
 
+    /// It is the hub that does this, and it is real, whatever the one who needs it first is doing.
     async fn make(&self, user: Uuid, database: &AccountDatabase<'_>) -> Result<PrivateHome> {
+        Doer::nobody(Preview::none(self.prepare(user, database))).await
+    }
+
+    async fn prepare(&self, user: Uuid, database: &AccountDatabase<'_>) -> Result<PrivateHome> {
         let (its, admin) = database.with_admin();
         let restore_points = RestorePoints::new(admin.clone(), its);
         restore_points.clean_up().await?;

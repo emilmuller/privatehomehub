@@ -118,9 +118,7 @@ class Tile {
 
   place(...where) {
     place(this.root, ...where);
-    const high = where[3];
-    // Counts in what the screen really has.
-    this.high = Math.round(high * devicePixelRatio);
+    this.high = where[3];
   }
 
   remove() {
@@ -138,6 +136,7 @@ export class Tiles {
   #seats = new Map();
   #context;
   #wished;
+  #unsettle;
 
   /** `wished` hears which pictures are drawn and how large. */
   constructor(place, context, wished) {
@@ -145,11 +144,29 @@ export class Tiles {
     this.#mine = place.querySelector(".mine");
     this.#context = context;
     this.#wished = wished;
-    this.watch = new ResizeObserver(() => this.arrange());
-    this.watch.observe(place);
-    this.look = () => this.arrange();
-    document.addEventListener("visibilitychange", this.look);
-    this.timer = setInterval(() => this.#tiles.forEach((tile) => tile.listen()), 120);
+    this.settle();
+  }
+
+  get #window() {
+    return this.#place.ownerDocument.defaultView;
+  }
+
+  /** Watches the window with the pictures. To be called when that is another one. */
+  settle() {
+    this.#unsettle?.();
+    // Nothing happens in the page as long as nobody looks at it, so the window with the pictures does all this itself.
+    const view = this.#window;
+    const look = () => this.arrange();
+    const watch = new view.ResizeObserver(look);
+    watch.observe(this.#place);
+    view.document.addEventListener("visibilitychange", look);
+    const timer = view.setInterval(() => this.#tiles.forEach((tile) => tile.listen()), 120);
+    this.#unsettle = () => {
+      watch.disconnect();
+      view.document.removeEventListener("visibilitychange", look);
+      view.clearInterval(timer);
+    };
+    this.arrange();
   }
 
   /** `people` are the others, and `slots` has the sound and the pictures of each by seat. */
@@ -184,6 +201,9 @@ export class Tiles {
     if (!width || !height) return;
     const screens = all.filter((tile) => tile.isScreen);
     const faces = all.filter((tile) => !tile.isScreen);
+    // The mini window has no room for one's own picture next to those of the others.
+    const isMini = this.#window !== window;
+    this.#mine.classList.toggle("unseen", isMini && all.length > 0);
     this.#mine.classList.toggle("floats", !screens.length && faces.length > 0);
     if (screens.length) {
       // What somebody shows is large, and the faces are next to it.
@@ -191,7 +211,7 @@ export class Tiles {
       const strip = isWide ? Math.min(240, width * 0.24) : Math.min(140, height * 0.24);
       const [w, h] = isWide ? [width - strip - GAP, height] : [width, height - strip - GAP];
       this.#grid(screens, 0, 0, w, h);
-      const line = [...faces, { place: (...where) => place(this.#mine, ...where) }];
+      const line = isMini ? faces : [...faces, { place: (...where) => place(this.#mine, ...where) }];
       if (isWide) this.#grid(line, w + GAP, 0, strip, height);
       else this.#grid(line, 0, h + GAP, width, strip);
     } else {
@@ -219,19 +239,18 @@ export class Tiles {
   #wish() {
     const [cameras, screens] = [[], []];
     // Nobody looks at a page in the background.
-    for (const [key, tile] of document.hidden ? [] : this.#tiles) {
+    for (const [key, tile] of this.#window.document.hidden ? [] : this.#tiles) {
       const seat = this.#seats.get(key);
       if (seat === undefined) continue;
       if (tile.isScreen) screens.push(seat);
-      else cameras.push([seat, tile.high]);
+      // Counts in what the screen really has.
+      else cameras.push([seat, Math.round(tile.high * this.#window.devicePixelRatio)]);
     }
     this.#wished(cameras, screens);
   }
 
   close() {
-    this.watch.disconnect();
-    document.removeEventListener("visibilitychange", this.look);
-    clearInterval(this.timer);
+    this.#unsettle();
     this.#tiles.forEach((tile) => tile.remove());
     this.#tiles.clear();
   }

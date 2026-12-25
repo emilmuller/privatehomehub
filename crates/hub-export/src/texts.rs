@@ -47,7 +47,7 @@ impl Export<'_> {
         Ok(spaces.filter(|(of, _)| *of != Audience::Home || self.wanted.shared).collect())
     }
 
-    /// Every page as Markdown, and what the assistant noted down for them.
+    /// Every page as Markdown.
     pub async fn wiki(&mut self, to: &Path) -> Result<(), Error> {
         let mut cards = self.session.wiki().await?;
         cards.retain(|card| card.of != Audience::Home || self.wanted.shared);
@@ -65,7 +65,12 @@ impl Export<'_> {
             let name = folders.entry(folder.clone()).or_default().file(&format!("{}.md", card.name));
             self.write(folder.join(name), format!("# {}\n\n{}\n", card.name, page.text.trim())).await?;
         }
-        for (of, top) in &tops {
+        Ok(())
+    }
+
+    /// What the assistant noted down for the pages of the wiki.
+    pub async fn memos(&mut self, to: &Path) -> Result<(), Error> {
+        for (of, top) in &self.tops().await? {
             let mut lines = String::new();
             let mut skip = 0;
             loop {
@@ -79,9 +84,7 @@ impl Export<'_> {
                     .for_each(|memo| lines.push_str(&format!("- {}: {}\n", day(memo.at), one_line(&memo.text))));
             }
             if !lines.is_empty() {
-                let folder = to.join(top);
-                let name = folders.entry(folder.clone()).or_default().file("Notes of the assistant.md");
-                self.write(folder.join(name), lines).await?;
+                self.write(to.join(top).join("Notes of the assistant.md"), lines).await?;
             }
         }
         Ok(())

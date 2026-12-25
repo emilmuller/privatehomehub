@@ -5,8 +5,8 @@ use hub_protocol::{
         AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
         ChatStep, ChooseModel, ComputerCall, ComputerReady, ComputerResult, Content, Conversation, ConversationChange,
         ConversationDetails, FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask,
-        Notification, Permission, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion,
-        Undone,
+        Notification, Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName,
+        SkillVersion, Undone,
         computer::{ComputerNews, RunningCommand},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
@@ -17,7 +17,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Error, Session, hub::read, time_zone};
+use crate::{Error, Session, calendar::here, hub::read, time_zone};
 
 /// Talks to the hub's AI, see [`Session::ai`].
 #[derive(Clone)]
@@ -185,6 +185,11 @@ impl Ai {
 
     pub async fn answer(&self, call: Uuid, answer: &Answer) -> Result<(), Error> {
         self.post(&format!("/calls/{call}/answer"), answer).await
+    }
+
+    /// What a change that waits for an answer would do by now. `clock_24` says how whoever looks writes times.
+    pub async fn preview(&self, call: Uuid, clock_24: bool) -> Result<Preview, Error> {
+        self.get(&format!("{}&clock_24={clock_24}", here(&format!("/calls/{call}/preview")))).await
     }
 
     /// Says that this computer can work, and returns what is waiting for it.

@@ -64,6 +64,7 @@ main {
 }
 [data-view="lobby"] #lobby,
 [data-view="call"] #call,
+[data-view="call"].away #away,
 [data-view="message"] #message {
   opacity: 1;
   visibility: visible;
@@ -406,6 +407,9 @@ input::placeholder {
 .tile.mine {
   inset: 0;
 }
+.tile.mine.unseen {
+  display: none;
+}
 .tile.mine.floats {
   inset: auto 0.7rem 0.7rem auto;
   z-index: 1;
@@ -444,11 +448,59 @@ h2 {
   inset: auto 0 calc(1.1rem + env(safe-area-inset-bottom));
 }
 
+/* The call in the mini window. The buttons only cover the pictures while somebody needs them. */
+
+.mini,
+.mini #call {
+  background: #0a0a0b;
+}
+.mini #tiles {
+  inset: 0.25rem;
+}
+.mini .tile {
+  border-radius: 0.6rem;
+}
+.mini .who {
+  inset: 0.35rem auto auto 0.35rem;
+  max-width: calc(100% - 0.7rem);
+  padding: 0.1rem 0.5rem;
+  font-size: 0.75rem;
+}
+.mini #call-title,
+.mini #mini {
+  display: none;
+}
+.mini #call header {
+  inset: 0.75rem 0.75rem auto;
+}
+.mini #call footer {
+  inset: auto 0 0;
+  gap: 0.6rem;
+  padding: 2.5rem 0 0.75rem;
+  background: linear-gradient(transparent, #000000b3);
+  opacity: 0;
+  transition: opacity var(--quick);
+}
+.mini:hover #call footer,
+.mini #call footer:focus-within {
+  opacity: 1;
+}
+.mini .round {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.mini .round svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
 /* Anything else */
 
-[data-view="message"] #message {
+[data-view="message"] #message,
+[data-view="call"].away #away {
   display: grid;
 }
+#away,
 #message {
   place-content: center;
   justify-items: center;
@@ -460,6 +512,7 @@ h2 {
   color: var(--soft);
   max-width: 28rem;
 }
+#away .main,
 #message .main {
   margin-top: 1rem;
 }

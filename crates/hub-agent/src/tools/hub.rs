@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     account::{Account, WorksFor},
-    deeds::{self, Deed, Effect},
+    deeds::{self, Deed, Effect, HubRequest},
     secrecy::Secrecy,
 };
 
@@ -66,8 +66,11 @@ impl Job for UseHub {
         let to = audience(work, &input.input).await?.map(|(_, spot)| spot);
         let asks = match (deed.effect, &to) {
             (Effect::Looks | Effect::Mine, _) => false,
-            // Whoever gets to see it may know all that this conversation knows.
-            (Effect::Shared, Some(to)) => !to.may_know(&work.account, &work.secrecy()),
+            // Whoever gets to see it may know all that this conversation knows, and the thing itself.
+            (Effect::Shared, Some(to)) => {
+                let secrecy = work.secrecy().and(so_far(work, deed, &input.input).await?);
+                !to.may_know(&work.account, &secrecy)
+            }
             (Effect::Shared, None) => work.is_private(),
             (Effect::Final, _) => true,
         };
@@ -99,8 +102,7 @@ impl Job for UseHub {
         let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
         let (status, answer) = hands.ask(*user, request).await?;
         if !(200..300).contains(&status) {
-            let why = answer["title"].as_str().or(answer.as_str()).map_or_else(|| answer.to_string(), str::to_owned);
-            return Err(Failure(format!("That failed: {why}")));
+            return Err(did_not_work(&answer));
         }
         let secrecy = match deed.private {
             true if deed.says_who => known_to(&answer),
@@ -120,6 +122,28 @@ async fn audience(work: &Work, input: &Map<String, Value>) -> Result<Option<(&'s
         }
     }
     Ok(None)
+}
+
+fn did_not_work(answer: &Value) -> Failure {
+    let why = answer["title"].as_str().or(answer.as_str()).map_or_else(|| answer.to_string(), str::to_owned);
+    Failure(format!("That failed: {why}"))
+}
+
+/// Who sees something that this would show to others.
+async fn so_far(work: &Work, deed: &Deed, input: &Map<String, Value>) -> Result<Secrecy, Failure> {
+    let (Some(path), WorksFor::Person { user, .. }) = (deed.so_far, &work.account.works_for) else {
+        return Ok(Secrecy::Open);
+    };
+    let hands = work.account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
+    let look = Deed { method: "GET", path, ..*deed };
+    let request = HubRequest { body: None, ..look.request(input.clone(), "UTC").map_err(Failure)? };
+    let (status, answer) = hands.ask(*user, request).await?;
+    match status {
+        200..300 => Ok(known_to(&answer)),
+        // Then there is nothing to show either.
+        404 => Ok(Secrecy::Open),
+        _ => Err(did_not_work(&answer)),
+    }
 }
 
 /// Who may know an answer in which each thing says who sees it.

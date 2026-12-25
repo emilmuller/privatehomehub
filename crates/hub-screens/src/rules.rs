@@ -12,6 +12,7 @@ use std::{
 
 use hub_home::Home;
 use hub_live::{Changed, Live};
+use hub_protocol::Audience;
 use hub_vault::Vault;
 use jiff::{Timestamp, Unit, civil::DateTime, tz::TimeZone};
 use serde_json::Map;
@@ -170,7 +171,7 @@ impl Screens {
         let zone = zone.clone();
         let (reach, viewer) = match rule.owner {
             None => (
-                Reach { own: &self.family, family: None, house },
+                Reach { audience: Audience::Home, own: &self.family, family: None, house },
                 Viewer { id: Uuid::nil(), name: String::new(), zone },
             ),
             Some((user, person)) => {
@@ -180,7 +181,8 @@ impl Screens {
                     None => None,
                 };
                 let (id, name) = known.map(|person| (person.id, person.name)).unwrap_or_default();
-                (Reach { own: &own, family: Some(&self.family), house }, Viewer { id, name, zone })
+                let audience = person.map_or(Audience::Circle(user), |_| Audience::Private);
+                (Reach { audience, own: &own, family: Some(&self.family), house }, Viewer { id, name, zone })
             }
         };
         if rule.in_a_row >= MOST_IN_A_ROW {

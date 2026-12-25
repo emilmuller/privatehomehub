@@ -1,11 +1,12 @@
 //! Lists that a family uses, on the page To-do: chores, shopping, and what to take along on trips of different kinds. One
-//! trip is over, one is soon, one is from the calendar, and one list only Bob sees.
+//! trip is over, one is soon, one is from the calendar, one list only Bob sees, and one only the parents.
 
 use anyhow::Context;
 use hub_client::{
     Session,
     protocol::{
-        PersonSummary,
+        Audience, PersonSummary,
+        homes::THINGS,
         screens::{Doing, Screen, Touch},
     },
 };
@@ -75,6 +76,28 @@ pub async fn fill(session: &Session) -> anyhow::Result<()> {
     page.private()?.pack_for("mountains", ONLY_BOB).await
 }
 
+/// Bob begins a list alone and then shows it to the others who should know.
+pub async fn for_a_surprise(session: &Session, who: Audience) -> anyhow::Result<()> {
+    let page = Page::open(session).await?.private()?;
+    let list = json!({ "name": "Leo's birthday", "kind": "tasks", "starts": null, "ends": null });
+    let list = page.run("create", list).await?["state"]["list"].take();
+    let things = [
+        ("Order the cake", false),
+        ("Invite the judo club", false),
+        ("Hide the bicycle", true),
+        ("Buy candles", false),
+    ];
+    for (name, done) in things {
+        let look = page.add(&list, name, None).await?;
+        if let Some(tick) = find(&look, name, TICK).filter(|_| done) {
+            page.run("tick", tick).await?;
+        }
+    }
+    let list = list.as_str().context("the list has no id")?;
+    session.show_to(THINGS, list, who).await?;
+    Ok(())
+}
+
 /// What ticking off a thing passes on.
 const TICK: &str = "/check/run/with";
 
@@ -94,7 +117,7 @@ impl<'a> Page<'a> {
 
     /// The same page with the lists that only this person sees.
     fn private(mut self) -> anyhow::Result<Self> {
-        self.screen.id = self.screen.mine.context("nobody has lists of their own")?;
+        self.screen.id = self.screen.mine().context("nobody has lists of their own")?;
         Ok(self)
     }
 

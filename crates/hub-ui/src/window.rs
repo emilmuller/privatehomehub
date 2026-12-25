@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::OnceLock};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -68,6 +68,17 @@ pub(crate) fn native(window: &Window) -> Option<windows::Win32::Foundation::HWND
     }
 }
 
+/// The number that Windows has for a window, or `None` on other systems.
+pub fn number_of(window: &Window) -> Option<isize> {
+    #[cfg(target_os = "windows")]
+    return native(window).map(|handle| handle.0 as isize);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        None
+    }
+}
+
 /// Windows that float on the screen without a frame.
 #[derive(Default)]
 struct Floating(HashSet<WindowId>);
@@ -111,6 +122,24 @@ pub fn let_others_come_to_front() {
     }
 }
 
+/// What every window says next to its buttons, and first in its title, if this is not the app that somebody lives with.
+static MARK: OnceLock<SharedString> = OnceLock::new();
+
+/// Marks every window of this app, so that nobody takes a copy that tries something out for their own. Call it before
+/// the first one opens.
+pub fn mark_windows(mark: SharedString) {
+    let _ = MARK.set(mark);
+}
+
+/// Gives a window the name under which the system lists it.
+pub fn set_title(title: &str, window: &mut Window) {
+    window.set_window_title(&marked(title));
+}
+
+fn marked(title: &str) -> SharedString {
+    MARK.get().map_or_else(|| title.to_owned().into(), |mark| format!("{mark}: {title}").into())
+}
+
 /// How every window of the app opens: with room for our own title bar.
 pub fn app_window_options(
     title: SharedString,
@@ -122,7 +151,7 @@ pub fn app_window_options(
         window_bounds: Some(bounds),
         window_min_size: Some(least),
         titlebar: Some(TitlebarOptions {
-            title: Some(title),
+            title: Some(marked(&title)),
             appears_transparent: true,
             traffic_light_position: Some(point(px(14.), px(15.))),
         }),
@@ -243,7 +272,23 @@ impl Control {
 /// What closes, hides and resizes a window. A Mac brings its own.
 pub fn window_buttons(style: &Style, window: &Window) -> impl IntoElement + use<> {
     let middle = if window.is_maximized() { Control::Restore } else { Control::Maximize };
-    controls(&[Control::Minimize, middle, Control::Close], style, window)
+    let mark = MARK.get().map(|mark| {
+        div()
+            .mx(px(8.))
+            .px(px(8.))
+            .py(px(2.))
+            .rounded_full()
+            .bg(style.colors.waiting)
+            .text_caption(style)
+            .text_color(style.colors.on_waiting)
+            .whitespace_nowrap()
+            .child(mark.clone())
+    });
+    div().flex().flex_none().h_full().items_center().children(mark).child(controls(
+        &[Control::Minimize, middle, Control::Close],
+        style,
+        window,
+    ))
 }
 
 /// The only button that a dialog has.

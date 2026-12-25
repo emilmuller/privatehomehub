@@ -16,6 +16,7 @@ use crate::{
     devices::{Connected, Offer, Part, system_settings, trouble_in_words},
     effects::{EFFECTS, in_words, open_effects},
     mirror::Mirror,
+    share::SOUND,
 };
 
 pub const CALL_SETTINGS: Section =
@@ -26,7 +27,7 @@ pub const CALL_SETTINGS: Section =
             hub_app::Part::of("Speakers", Icon::Named("call")),
             hub_app::Part::of("Camera", Icon::Named("call")),
             hub_app::Part::of("Noise cancellation", Icon::Named("call")),
-            hub_app::Part::of("Share computer sound", Icon::Named("call")),
+            hub_app::Part::of(SOUND, Icon::Named("call")),
         ]);
 
 /// How often to look whether somebody connected something.
@@ -338,7 +339,7 @@ impl Render for CallSettings {
         );
         let screen = self.turn(
             ("screen-sound", Icon::Named("screen-share")),
-            ("Share computer sound", "When you share your screen, others also hear what your computer plays."),
+            (SOUND, "When you share your screen, others also hear what your computer plays."),
             !devices.mute_screen,
             |devices, on| devices.mute_screen = !on,
             cx,

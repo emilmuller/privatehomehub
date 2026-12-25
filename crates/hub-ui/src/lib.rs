@@ -132,8 +132,8 @@ pub use theme_preview::ThemePreview;
 pub use tick::Tick;
 pub use watch::mark;
 pub use window::{
-    CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, remove_system_shadow,
-    see_through, window_buttons,
+    CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
+    remove_system_shadow, see_through, set_title, window_buttons,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 
@@ -143,6 +143,7 @@ use gpui_kit::App;
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     style::init(cx);
+    on_photo::init(cx);
     dialog::init(cx);
     // Before the menus, so that it knows whether Escape was for one of those.
     drawer::init(cx);
