@@ -55,7 +55,8 @@ pub use hub_call::{
     ring::{Ending, From, Giving, Stage},
 };
 pub use hub_looks::{Behind, Look, Scene};
-pub use hub_video::{Coding, Image};
+use hub_video::pretend;
+pub use hub_video::{Coding, Image, Offer};
 use serde::{Deserialize, Serialize};
 pub use testing::{SoundTest, Testing};
 use tokio::sync::watch;
@@ -215,7 +216,7 @@ pub enum Trouble {
     NoScreen,
     /// The background can't be hidden on this computer, so the camera is off.
     NoEffects,
-    /// Others see the screen, but do not hear what the computer plays.
+    /// Others see the screen or the window, but do not hear what it plays.
     NoScreenSound,
 }
 
@@ -245,6 +246,8 @@ pub struct CallView {
     pub interrupted: bool,
     /// What this device should give. A camera may still need a moment.
     pub giving: Giving,
+    /// Which screen or window that is, if it is one.
+    pub sharing: Option<Offer>,
     /// More than one other person may take part.
     pub group: bool,
     /// People can still join with a link.
@@ -452,9 +455,21 @@ impl Caller {
         self.tell(Input::Film(on));
     }
 
-    /// Shares a screen, one of [`screens`], or stops that.
-    pub fn share_screen(&self, screen: Option<String>) {
-        self.tell(Input::ShareScreen(screen));
+    /// Shares a screen or a window, one of [`offers`](Self::offers), or stops that.
+    pub fn share(&self, offer: Option<Offer>) {
+        self.tell(Input::Share(offer));
+    }
+
+    /// All screens and windows that can be shared. `not` is a window that should not be among them, by the number that
+    /// the system has for it.
+    pub fn offers(&self, not: Option<isize>) -> Vec<Offer> {
+        if self.pretend { pretend::offers() } else { pictures::offers(not) }
+    }
+
+    /// A small picture of one of them to choose by, no larger than this. Nobody else gets to see it. `None` if there is
+    /// nothing to see, such as in a window that is minimized.
+    pub fn glimpse(&self, id: &str, width: u32, height: u32) -> Option<Image> {
+        if self.pretend { pretend::glimpse(id, width, height, 0) } else { pictures::glimpse(id, width, height) }
     }
 
     pub fn use_devices(&self, devices: Devices) {
@@ -521,11 +536,6 @@ impl Caller {
     pub fn drawn_at(&self, place: Place, width: u32, height: u32) {
         self.views.drawn.lock().unwrap_or_else(PoisonError::into_inner).insert(place, (width, height));
     }
-}
-
-/// All screens that can be shared.
-pub fn screens() -> Vec<hub_video::Choice> {
-    pictures::screens()
 }
 
 /// Only looks at names.

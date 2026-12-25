@@ -1,6 +1,6 @@
 //! Made-up pictures, for trying things without a camera.
 
-use crate::Image;
+use crate::{Image, Offer};
 
 /// After so many pictures, everything is where it was in the beginning. So they can go around without a jump, which would
 /// look like a mistake of whatever is being tried.
@@ -49,6 +49,35 @@ pub fn picture(width: u32, height: u32, n: u32) -> Image {
 /// How large each of the squares is that tell the number of a picture.
 fn mark(height: u32) -> u32 {
     height / 20
+}
+
+/// Made-up screens and windows to share, with sizes as different as those of real ones.
+const OFFERS: [(&str, u32, u32); 7] = [
+    ("Entire screen", 1920, 1080),
+    ("Summer holiday - Word", 1500, 1000),
+    ("Photos", 1280, 720),
+    ("How to build a treehouse in one weekend, with a drawing for every step - Google Chrome", 1600, 900),
+    ("Calculator", 320, 500),
+    ("Notes", 900, 260),
+    ("Music", 0, 0),
+];
+
+pub fn offers() -> Vec<Offer> {
+    let offer = |(n, (name, ..)): (usize, &(&str, u32, u32))| Offer {
+        id: n.to_string(),
+        name: (*name).into(),
+        is_window: n > 0,
+        program: None,
+    };
+    OFFERS.iter().enumerate().map(offer).collect()
+}
+
+/// How one of the made-up offers looks at the moment. The last one is minimized.
+pub fn glimpse(id: &str, width: u32, height: u32, n: u32) -> Option<Image> {
+    let (_, wide, high) = OFFERS.get(id.parse::<usize>().ok()?).filter(|(_, wide, _)| *wide > 0)?;
+    let zoom = f64::min(f64::from(width) / f64::from(*wide), f64::from(height) / f64::from(*high)).min(1.);
+    let small = |length: &u32| (f64::from(*length) * zoom).round() as u32;
+    Some(picture(small(wide), small(high), n))
 }
 
 /// The last eight bits of the number of a made-up picture, however often it was compressed and scaled.

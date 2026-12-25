@@ -24,12 +24,15 @@ use uuid::Uuid;
 
 use crate::{Place, Trouble, Views, dressing::Dressing, engine::Input, pace::Pace, sizing::Sizing};
 
-pub use hub_video::{cameras, screens};
+pub use hub_video::{cameras, glimpse, offers};
 
 /// Nobody sees more than this on a call, and it keeps small computers cool.
 const CAMERA: Shape = Shape { width: 1920, height: 1080, pace: 60 };
 /// A screen changes less often, and has to be read.
 const SCREEN: Shape = Shape { width: 3840, height: 2160, pace: 60 };
+/// Somebody who pulls at the edge of a window changes its size with every picture, and each size takes a new compressor.
+/// Until it has stayed the same for this long, others see the window as it was.
+const RESIZED: Duration = Duration::from_millis(150);
 /// Whatever worked for this long may fail again a few times.
 const SETTLED: Duration = Duration::from_secs(3);
 /// So often in a row a camera or a screen may fail before somebody is told.
@@ -154,11 +157,13 @@ impl Sending {
             if let Err(error) = film.run_on(&source) {
                 tracing::warn!("{:?} ended: {error}", film.kind);
                 let trouble = match (film.kind, &error) {
-                    (Kind::Screen, _) => Trouble::NoScreen,
-                    _ if film.dressing.is_given_up() && film.views.look().hides() => Trouble::NoEffects,
-                    (_, VideoError::NotAllowed) => Trouble::CameraNotAllowed,
-                    _ if cameras().is_empty() => Trouble::NoCamera,
-                    _ => Trouble::CameraBusy,
+                    // Whoever closes a window knows that nobody sees it any more.
+                    (Kind::Screen, VideoError::Gone) => None,
+                    (Kind::Screen, _) => Some(Trouble::NoScreen),
+                    _ if film.dressing.is_given_up() && film.views.look().hides() => Some(Trouble::NoEffects),
+                    (_, VideoError::NotAllowed) => Some(Trouble::CameraNotAllowed),
+                    _ if cameras().is_empty() => Some(Trouble::NoCamera),
+                    _ => Some(Trouble::CameraBusy),
                 };
                 _ = film.inputs.send(Input::NoPictures(film.call, film.kind, trouble));
             }
@@ -274,6 +279,33 @@ impl View {
     }
 }
 
+/// What a screen or a window shows. It only gives a picture when something on it has changed, so the last one stays
+/// here until it was sent.
+#[derive(Default)]
+struct Still {
+    picture: Option<Texture>,
+    resized: Option<Instant>,
+    is_owed: bool,
+}
+
+impl Still {
+    fn take(&mut self, gpu: &Gpu, now: &Texture) -> Result<(), VideoError> {
+        let is_other = |last: &Texture| (last.width, last.height) != (now.width, now.height);
+        if self.picture.as_ref().is_some_and(is_other) {
+            self.resized = Some(Instant::now());
+        }
+        // A copy, because the screen needs its own back.
+        (self.picture, self.is_owed) = (Some(gpu.copy(now)?), true);
+        Ok(())
+    }
+
+    /// What to send now, if there is something. `again` also asks for what others have seen already.
+    fn due(&mut self, again: bool) -> Option<Texture> {
+        self.resized = self.resized.filter(|since| since.elapsed() < RESIZED);
+        self.picture.clone().filter(|_| self.resized.is_none() && (self.is_owed || again))
+    }
+}
+
 struct Film {
     call: Uuid,
     kind: Kind,
@@ -311,7 +343,8 @@ impl Film {
             let began = Instant::now();
             let Err(error) = self.run(source) else { return Ok(()) };
             failures = if began.elapsed() > SETTLED { 1 } else { failures + 1 };
-            if matches!(error, VideoError::NotAllowed) || failures > MOST_FAILURES || self.wishes.stop.load(Relaxed) {
+            let is_final = matches!(error, VideoError::NotAllowed | VideoError::Gone);
+            if is_final || failures > MOST_FAILURES || self.wishes.stop.load(Relaxed) {
                 return Err(error);
             }
             tracing::warn!("{:?} begins again: {error}", self.kind);
@@ -328,8 +361,7 @@ impl Film {
         let mut filming = Filming::start(gpu, source)?;
         let most = filming.most();
         let mut chosen = None;
-        // The last picture of a screen, which may have to be sent again although nothing on it moves.
-        let mut still: Option<Texture> = None;
+        let mut still = Still::default();
         while !self.wishes.stop.load(Relaxed) {
             let mut picture = filming.wait()?;
             let at = self.joined.elapsed();
@@ -351,13 +383,13 @@ impl Film {
                 self.pace.took(began.elapsed());
                 picture = Some(dressed);
             }
-            let is_screen = self.kind == Kind::Screen;
-            let wants_again = is_screen && self.wishes.large.whole.load(Relaxed);
-            let Some(picture) = picture.or_else(|| still.clone().filter(|_| wants_again)) else { continue };
-            if is_screen {
-                // A copy, because the screen needs its own back.
-                still = Some(gpu.copy(&picture)?);
+            if self.kind == Kind::Screen {
+                if let Some(now) = picture {
+                    still.take(gpu, &now)?;
+                }
+                picture = still.due(self.wishes.large.whole.load(Relaxed));
             }
+            let Some(picture) = picture else { continue };
             let coding = {
                 let theirs = self.wishes.theirs.lock().unwrap_or_else(PoisonError::into_inner);
                 (!theirs.is_empty()).then(|| Coding::best(compresses, &theirs))
@@ -376,6 +408,9 @@ impl Film {
             for making in [&mut self.large, &mut self.small] {
                 let kind = making.kind;
                 making.send(gpu, coding, &picture, at, most.pace, &self.wishes, |picture| {
+                    if kind == Kind::Screen {
+                        still.is_owed = false;
+                    }
                     _ = self.inputs.send(Input::Shown(self.call, kind, picture));
                 })?;
             }
@@ -431,7 +466,7 @@ impl Making {
         let all = Shape { width: picture.width, height: picture.height, pace: fastest.min(most) };
         let shape = self.sizing.choose(Instant::now(), all.within(highest), slowest, coding, bits);
         // Another size takes a new one, but not another pace.
-        let made = Shape { pace: all.pace, ..shape };
+        let made = Shape { pace: all.pace, ..shape }.large_enough();
         if self.compressor.as_ref().is_none_or(|now| now.shape != made) {
             self.compressor = Some(Compressor::new(gpu, coding, made, bits)?);
         }

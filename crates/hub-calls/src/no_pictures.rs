@@ -12,7 +12,7 @@ use std::{
 };
 
 use hub_call::{keys::Kind, talk::Picture};
-use hub_video::Coding;
+use hub_video::{Coding, Image, Offer};
 use uuid::Uuid;
 
 use crate::{Trouble, Views, engine::Input};
@@ -20,8 +20,12 @@ use crate::{Trouble, Views, engine::Input};
 /// So many made-up pictures there are in a second.
 const PACE: u32 = 60;
 
-pub fn screens() -> Vec<hub_video::Choice> {
+pub fn offers(_: Option<isize>) -> Vec<Offer> {
     Vec::new()
+}
+
+pub fn glimpse(_: &str, _: u32, _: u32) -> Option<Image> {
+    None
 }
 
 pub fn cameras() -> Vec<hub_video::Choice> {
@@ -73,7 +77,7 @@ impl Sending {
             Source::Pretend(_) => None,
         };
         match trouble {
-            Some(trouble) => _ = inputs.send(Input::NoPictures(call, kind, trouble)),
+            Some(_) => _ = inputs.send(Input::NoPictures(call, kind, trouble)),
             None => {
                 let (sizes, inputs) = (Arc::downgrade(&sizes), inputs.clone());
                 thread::spawn(move || {

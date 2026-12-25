@@ -18,13 +18,16 @@ use std::time::Duration;
 pub use coding::{Chain, Coding};
 #[cfg(windows)]
 pub use windows::{
-    Camera, Compressor, FilmOpener, Gpu, Handles, Lent, Opener, Plain, Screen, Texture, Turn, cameras, screens,
+    Camera, Compressor, FilmOpener, Gpu, Handles, Lent, Opener, Plain, Screen, Texture, Turn, cameras, glimpse, offers,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {
     #[error("there is none")]
     None,
+    /// It was there a moment ago and will not come back, such as a window that was closed.
+    #[error("it is gone")]
+    Gone,
     #[error("the system does not allow it")]
     NotAllowed,
     /// Some editions of Windows for Europe and Korea come without the parts for films and cameras.
@@ -53,6 +56,13 @@ impl Shape {
         let height = self.height.min(height).max(2);
         let width = (u64::from(self.width) * u64::from(height) / u64::from(self.height.max(1))) as u32;
         Self { width: width.max(2) & !1, height: height & !1, ..self }
+    }
+
+    /// The same shape, but large enough for every graphics card to compress it. Without this, a window that is very
+    /// narrow or very low could not be shared.
+    pub fn large_enough(self) -> Self {
+        let times = 192_u32.div_ceil(self.width.max(1)).max(128_u32.div_ceil(self.height.max(1)));
+        Self { width: self.width * times, height: self.height * times, ..self }
     }
 
     /// The bits a second at which more would not look better.
@@ -106,11 +116,21 @@ pub struct Compressed {
     pub data: Vec<u8>,
 }
 
-/// A camera or something on a screen, to choose from.
+/// A camera to choose from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
     pub name: String,
+}
+
+/// A screen or the window of an app, to share.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub name: String,
+    pub is_window: bool,
+    /// The process that a window belongs to, if what that plays is the sound of this app and of nothing else.
+    pub program: Option<u32>,
 }
 
 #[cfg(test)]
@@ -124,5 +144,16 @@ mod tests {
         assert_eq!([20_000_000, 3_000_000, 1_500_000, 400_000, 50_000].map(height), [1080, 1080, 720, 360, 180]);
         assert_eq!(camera.within(720), Shape { width: 1280, height: 720, pace: 30 });
         assert_eq!(camera.within(4000), camera);
+    }
+
+    #[test]
+    fn narrow_and_low_windows_are_large_enough() {
+        let enough = |width, height| {
+            let Shape { width, height, .. } = Shape { width, height, pace: 30 }.large_enough();
+            (width, height)
+        };
+        assert_eq!(enough(320, 180), (320, 180));
+        assert_eq!(enough(28, 180), (196, 1260));
+        assert_eq!(enough(1200, 40), (4800, 160));
     }
 }
