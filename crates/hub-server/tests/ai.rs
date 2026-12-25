@@ -3173,7 +3173,10 @@ async fn it_uses_websites_as_whoever_has_signed_in_there_and_asks_before_what_co
         panic!("{asked:?}")
     };
     assert_eq!((question.as_str(), can_always, can_repeat), ("Order tea for 249 kr", false, false));
-    assert!(details.starts_with("shop.localhost\nClicking “Order now”") && details.contains("249,00 kr"), "{details}");
+    assert!(
+        details.starts_with("Website: shop.localhost\nStep: Clicking “Order now”") && details.contains("249,00 kr"),
+        "{details}"
+    );
     assert!(done.lock().unwrap().is_empty());
     ai.answer(order, &Answer::AllowOnce).await.unwrap();
     let end = until_idle(&ai, chat).await;

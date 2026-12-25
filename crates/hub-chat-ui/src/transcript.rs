@@ -93,6 +93,8 @@ struct Written {
 }
 
 const SAYS_COPIED: Duration = Duration::from_secs(2);
+/// With this, the assistant asks for a yes to one step on the web page that it has open.
+const CONFIRMS: &str = "browser_confirm";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Copied {
@@ -656,9 +658,14 @@ impl Transcript {
         self.rows.iter().rposition(|row| matches!(row, Row::Work { steps, .. } if is_browsing(steps)))
     }
 
+    /// Whether it asks about a step on the page that it has open.
+    fn asks_about_page(&self) -> bool {
+        self.rows.iter().any(|row| matches!(row, Row::Wait(call) if call.name == CONFIRMS))
+    }
+
     /// Shows the browser of the assistant for as long as it uses it.
     fn look_on(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.id.filter(|_| self.browsing().is_some()) else {
+        let Some(id) = self.id.filter(|_| self.browsing().is_some() || self.asks_about_page()) else {
             self.watch = None;
             return;
         };
@@ -1593,6 +1600,8 @@ impl Transcript {
         match call.waits_for {
             Some(WaitsFor::Preview { .. }) => self.planned(call, cx).into_any_element(),
             Some(WaitsFor::Approval { question, details, can_always, always, can_repeat }) => {
+                let page = self.watch.clone().filter(|watch| call.name == CONFIRMS && watch.read(cx).is_there());
+                let page = page.map(|watch| watch::beside_question(&watch, cx));
                 let button = |name: &'static str, label: SharedString, answer: Answer| {
                     Button::new((name, id.as_u128() as u64), label)
                         .on_click(cx.listener(move |this, _, _, cx| this.answer(id, answer.clone(), cx)))
@@ -1600,7 +1609,13 @@ impl Transcript {
                 card.child(head(Icon::Shield, question))
                     .when(!details.trim().is_empty(), |this| {
                         let exactly = match call.name.as_str() {
-                            "send_mail" | "answer_invitation" => email(&details, &style).id("details").max_h(px(320.)),
+                            "send_mail" | "answer_invitation" => letter(&details, &style).id("details").max_h(px(320.)),
+                            CONFIRMS => {
+                                let words =
+                                    letter(&details, &style).id("details").flex_1().min_w(px(240.)).max_h(px(320.));
+                                let both = div().flex().flex_wrap().items_start().gap(px(12.));
+                                return this.child(both.child(words.scrolls()).children(page));
+                            }
                             _ => look::exact(&style)
                                 .id("details")
                                 .max_h(px(180.))
@@ -1726,8 +1741,9 @@ impl Transcript {
     }
 }
 
-/// An email that wants to go out, the way a mail program shows it: who and what about on top, then what it says.
-fn email(whole: &str, style: &Style) -> Div {
+/// Words that belong to somebody else or go out to them, the way a mail program shows an email: who and what about on top,
+/// then what it says.
+fn letter(whole: &str, style: &Style) -> Div {
     let c = &style.colors;
     let (head, text) = whole.split_once("\n\n").unwrap_or(("", whole));
     let lines = head.lines().filter_map(|line| line.split_once(": ")).map(|(name, what)| {

@@ -39,12 +39,22 @@ struct TakeOver {
 
 /// Opens a page to sign in on, for a call that waits for that if there is one.
 pub fn sign_in(address: &str, call: Option<Uuid>, window: &mut Window, cx: &mut App) {
-    let address = address.to_owned();
-    let make = {
-        let address = address.clone();
-        move |window: &mut Window, cx: &mut App| cx.new(|cx| TakeOver::begin(address, call, window, cx))
+    let title = match hub_sites::site(address) {
+        Some(site) => format!("Sign in to {}", hub_sites::readable(&site)),
+        None => "Sign in to a website".into(),
     };
-    open_one_beside(format!("sign in to {address}"), "Sign in to a website", px(WIDTH), make, window, cx);
+    open_website(title, address.to_owned(), call, window, cx);
+}
+
+/// Opens a website that they are signed in to already.
+pub fn open(website: &Website, window: &mut Window, cx: &mut App) {
+    open_website(website.site.clone(), website.address.clone(), None, window, cx);
+}
+
+fn open_website(title: String, address: String, call: Option<Uuid>, window: &mut Window, cx: &mut App) {
+    let key = format!("website {address}");
+    let make = move |window: &mut Window, cx: &mut App| cx.new(|cx| TakeOver::begin(address, call, window, cx));
+    open_one_beside(key, title, px(WIDTH), make, window, cx);
 }
 
 /// Shows the page that the assistant has open in a chat.
@@ -203,6 +213,11 @@ impl Render for TakeOver {
         let style = cx.style();
         let c = &style.colors;
         let (title, about) = match &self.whose {
+            Whose::Website(Some(Website { signed_in_at: Some(_), .. })) => (
+                "Couldn't open the website",
+                "You're signed in here, and your assistant can use this website as you. It can't see what you do in this \
+                 window. You can sign out in Settings > Assistant > Websites.",
+            ),
             Whose::Website(_) => (
                 "Couldn't open the website",
                 "Sign in as you always do. Your assistant can't see this page or what you type. When you're done, it can use \

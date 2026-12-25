@@ -95,12 +95,12 @@ impl Websites {
             );
         self.all.show(cx, |all| {
             let rows = all.iter().enumerate().map(|(index, website)| {
-                let (id, address) = (website.id, website.address.clone());
+                let (id, shown) = (website.id, website.clone());
                 let used = website.used_at.map(|at| format!("Last used {}", ago(at)));
                 let signed_in = website.signed_in_at.map(|at| format!("Signed in {}", ago(at)));
                 let about = used.or(signed_in).map(|words| capital(&words)).unwrap_or_default();
                 let open = Button::new(("open", index), "Open").on_click(move |_, window, cx| {
-                    take_over::sign_in(&address, None, window, cx);
+                    take_over::open(&shown, window, cx);
                 });
                 let remove = Button::new(("remove", index), "Sign out")
                     .kind(Kind::Subtle)

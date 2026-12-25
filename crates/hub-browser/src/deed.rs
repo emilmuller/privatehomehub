@@ -1,6 +1,7 @@
 //! What a step does to a page, for whoever has to decide whether it may happen, and for people who want to know what did.
 
 use hub_protocol::ai::page::{Step, Way};
+use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 
 use crate::{Result, tab::Tab};
@@ -25,37 +26,85 @@ pub struct Target {
 /// What only says something in a form, and does nothing before the form is sent.
 const ONLY_SETS: &[&str] = &["field", "checkbox", "radio", "choice", "combobox", "tab", "file"];
 
-/// Whether opening an address may do something, such as `/subscription/cancel?id=7`. It should not, but on many websites it
-/// does.
+/// Whether opening an address might do something, such as `/subscription/cancel?id=7`. It should not, but on some websites
+/// it does. Mostly there is only a page behind it, so this is for finding out which ones are worth a closer look.
 pub fn may_act(address: &str) -> bool {
-    const WORDS: &[&str] = &[
+    const WORDS: &[&str] = &["book", "buy", "kjop", "kjøp", "kop", "köp", "pay", "send", "vote"];
+    // In the languages that most websites here are in, without their endings.
+    const PARTS: &[&str] = &[
         "accept",
-        "activate",
-        "approve",
-        "authorize",
-        "book",
-        "buy",
+        "achet",
+        "acquist",
+        "activat",
+        "annul",
+        "approv",
+        "authori",
+        "avbest",
+        "avbok",
+        "avbryt",
+        "bekraeft",
+        "bekräft",
+        "bekreft",
+        "bestaetig",
+        "bestätig",
+        "bestel",
+        "bestil",
+        "betaal",
+        "betal",
+        "bevestig",
+        "bezahl",
         "cancel",
         "checkout",
+        "compra",
+        "conferm",
         "confirm",
-        "deactivate",
-        "delete",
+        "delet",
+        "elimin",
+        "fjern",
+        "godkend",
+        "godkjenn",
+        "godkänn",
+        "kauf",
+        "kuendig",
+        "kündig",
+        "loesch",
         "logout",
-        "pay",
-        "purchase",
-        "remove",
-        "revoke",
-        "send",
+        "lösch",
+        "oppsig",
+        "opzeg",
+        "payer",
+        "purchas",
+        "radera",
+        "remov",
+        "resili",
+        "revok",
         "signout",
+        "slett",
+        "stornier",
         "submit",
-        "subscribe",
+        "subscri",
+        "supprim",
         "transfer",
-        "unsubscribe",
-        "vote",
+        "uppsäg",
+        "verwijder",
     ];
     let place = address.split_once("://").map_or(address, |(_, rest)| rest);
     let path = place.find(['/', '?']).map_or("", |at| &place[at..]);
-    path.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&&*word.to_ascii_lowercase()))
+    // Letters can be written in other ways there.
+    let path = percent_decode_str(path).decode_utf8_lossy();
+    let mut apart = String::new();
+    let mut was_small = false;
+    for letter in path.chars() {
+        // `buyNow` is two words.
+        if was_small && letter.is_uppercase() {
+            apart.push(' ');
+        }
+        was_small = letter.is_lowercase();
+        apart.extend(letter.to_lowercase());
+    }
+    apart
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| WORDS.contains(&word) || PARTS.iter().any(|part| word.contains(part)))
 }
 
 /// One step on a page.
@@ -242,6 +291,23 @@ mod tests {
             (Step::Back, "", None, false),
         ] {
             assert_eq!(deed(step.clone(), kind, leads_to).sets_off(), sets_off, "{step:?} {kind}");
+        }
+    }
+
+    #[test]
+    fn some_addresses_are_worth_a_closer_look() {
+        for (address, may) in [
+            ("https://example.com", false),
+            ("https://cancel.example.com/tea", false),
+            ("https://example.com/orders/4711?page=2", false),
+            ("https://example.com/facebook", false),
+            ("https://example.com/buyNow?id=7", true),
+            ("https://example.com/orders?do=deleteAll", true),
+            ("https://example.com/orders?do=%64elete", true),
+            ("https://example.no/ordre/4711/avbestilling", true),
+            ("https://example.de/konto/l%C3%B6schen", true),
+        ] {
+            assert_eq!(may_act(address), may, "{address}");
         }
     }
 

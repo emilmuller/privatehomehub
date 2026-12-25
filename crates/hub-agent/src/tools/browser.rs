@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use hub_browser::{Along, BrowserError, Browsers, Deed, Seen, Step, Tab, may_act};
+use hub_browser::{Along, BrowserError, Browsers, Deed, Seen, Step, Tab};
 use hub_protocol::ai::{
     Answer, ConversationKind, WaitsFor,
     record::{Did, Kept, WebPage},
@@ -19,8 +19,8 @@ use serde::Deserialize;
 use super::{
     Failure, Job, Output, Request, Sent, Work,
     consent::SAID_NO,
-    cut, is_helper,
-    needs_yes::needs_yes,
+    is_helper,
+    needs_yes::{needs_yes, opening_needs_yes},
     web::{address, permission_to_open},
 };
 use crate::{
@@ -32,8 +32,6 @@ use crate::{
 };
 
 const PART: usize = 20_000;
-/// How much of a page somebody reads who is asked about a step on it.
-const LONGEST_AROUND: usize = 1_200;
 
 const HELD: &str = "This one needs the person's yes, so it wasn't done. Ask for it with browser_confirm";
 
@@ -68,24 +66,34 @@ async fn picture(recorder: Option<&Recorder>, tab: &Tab) -> Option<Kept> {
 struct Watcher<'a> {
     work: &'a Work,
     recorder: Option<Arc<Recorder>>,
-    /// The step that has begun last.
+    /// The step that goes on right now.
     place: Option<Place>,
+    /// The one that was done last.
+    done: Option<Place>,
     /// They have said yes to it.
     is_allowed: bool,
 }
 
 impl<'a> Watcher<'a> {
     fn new(work: &'a Work, is_allowed: bool) -> Self {
-        Self { work, recorder: recorder::current(), place: None, is_allowed }
+        Self { work, recorder: recorder::current(), place: None, done: None, is_allowed }
     }
 
     /// What came of the steps, with the page as it is now.
     async fn finish(self, tab: &mut Tab, problem: Option<BrowserError>) -> Result<Output, Failure> {
         // The one that didn't work is still open.
-        if let Some((recorder, place)) = self.recorder.zip(self.place) {
+        if let Some((recorder, place)) = self.recorder.as_deref().zip(self.place) {
             recorder.end(place, problem.as_ref().map(ToString::to_string));
         }
         let seen = tab.look().await?;
+        // By now the page where it has led has a name.
+        if let Some((recorder, place)) = self.recorder.as_deref().zip(self.done) {
+            recorder.change(place, |did| {
+                if let Did::Used { page, .. } = did {
+                    *page = page_of(&seen);
+                }
+            });
+        }
         let seen = shown(tab, &seen, None)?;
         match problem {
             // What the page looks like now helps to do better.
@@ -119,6 +127,7 @@ impl Along for Watcher<'_> {
             }
         });
         recorder.end(place, None);
+        self.done = Some(place);
     }
 }
 
@@ -202,8 +211,7 @@ impl Job for BrowserOpen {
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         // They have signed in there so that the AI uses it.
         if acts_as_them(work) && work.account.signed_in_at(&input.url).await?.is_some() {
-            // Such an address can already do what a button would need a yes for.
-            return Ok(may_act(&input.url).then(|| Request {
+            return Ok(opening_needs_yes(work, &input.url).await.then(|| Request {
                 keys: vec![],
                 question: format!("Open this page on {} as you?", host(&input.url)),
                 details: format!("{}\n\nOpening it could change something in your account.", input.url),
@@ -370,11 +378,12 @@ impl Job for BrowserConfirm {
         let tab = open(work).await?;
         let plan = tab.lock().await.plan(&input.step).await?;
         // The AI could be mistaken in its summary, so they also see what the page says.
-        let details = format!("{}\n{}\n\n{}", host(&plan.deed.address), plan.deed.words(), plan.around);
+        let (website, step) = (host(&plan.deed.address), plan.deed.words());
+        let details = format!("Website: {website}\nStep: {step}\n\n{}", plan.around);
         Ok(Some(Request {
             keys: vec![],
             question: input.summary.trim().into(),
-            details: cut(details.trim_end(), LONGEST_AROUND),
+            details: details.trim_end().into(),
             can_always: false,
             always: None,
         }))
@@ -437,6 +446,12 @@ impl Job for BrowserTakeOver {
                 None => open(work).await?.lock().await.address().await?.into(),
             };
             let site = hub_sites::site(&address).ok_or_else(|| Failure("No page is open to sign in to".into()))?;
+            // They only see that they sign in, and not what the address does.
+            if opening_needs_yes(work, &address).await {
+                return Err(Failure(
+                    "Use the address of the page on which they sign in, or of the first page there".into(),
+                ));
+            }
             return Ok(Some(WaitsFor::TakeOver { what, site: hub_sites::readable(&site), sign_in: Some(address) }));
         }
         let tab = open(work).await?;
