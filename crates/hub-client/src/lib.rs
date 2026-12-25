@@ -4,6 +4,7 @@
 //!    [`Hub::find`] (someone typed an address).
 //! 2. Get a [`Session`] with [`Hub::sign_in`] or [`Hub::sign_up`].
 //! 3. Store [`Session::save`] in the system's credential store and bring it back with [`Session::restore`].
+//! 4. With [`Session::with_copies`], people can go on reading while the hub cannot be reached.
 //!
 //! All futures need a tokio runtime.
 
@@ -17,6 +18,7 @@ mod chat_files;
 mod chats;
 mod circles;
 mod contacts;
+mod copies;
 mod error;
 mod events;
 mod facts;

@@ -81,6 +81,21 @@ fn ago_from(moment: Timestamp, now: &ZonedDateTime) -> String {
     }
 }
 
+/// The same for something that stays on the screen, where “a minute ago” would soon be wrong.
+pub fn at(moment: Timestamp) -> String {
+    at_from(moment, &ZonedDateTime::now())
+}
+
+fn at_from(moment: Timestamp, now: &ZonedDateTime) -> String {
+    let then = moment.to_zoned_datetime(now.time_zone().clone());
+    let time = then.strftime("%H:%M");
+    match () {
+        () if then.date() == now.date() => format!("at {time}"),
+        () if then.year() == now.year() => then.strftime("on %-d %B at %H:%M").to_string(),
+        () => then.strftime("on %-d %B %Y").to_string(),
+    }
+}
+
 /// When something will happen. Always a day and a time, because people plan with it.
 pub fn until(moment: Timestamp) -> String {
     moment.to_zoned_datetime(TimeZone::system()).strftime("%A %-d %B at %H:%M").to_string()
@@ -162,6 +177,11 @@ mod tests {
         assert_eq!(ago("2026-12-21T23:59"), "yesterday at 23:59");
         assert_eq!(ago("2026-12-05T09:00"), "5 December at 09:00");
         assert_eq!(ago("2025-06-01T09:00"), "1 June 2025");
+        let at =
+            |then: &str| at_from(format!("{then}[Europe/Oslo]").parse::<ZonedDateTime>().unwrap().timestamp(), &now);
+        assert_eq!(at("2026-12-22T21:35"), "at 21:35");
+        assert_eq!(at("2026-12-21T23:59"), "on 21 December at 23:59");
+        assert_eq!(at("2025-06-01T09:00"), "on 1 June 2025");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Finds out where somebody stands, before showing them anything.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, pin::pin, sync::Arc, time::Duration};
 
+use futures::future::{Either, select};
 use hub_client::{
     Error, Hub, SavedSession, Session,
     passkey::Authenticator,
@@ -75,6 +76,31 @@ pub async fn try_again(again: Again) -> Start {
         Again::Hub(known) => match Hub::find_again(&known.person.hub, known.saved.as_ref()).await {
             Ok(hub) => Start::SignIn(hub),
             Err(error) => Start::Unreachable(again, error),
+        },
+    }
+}
+
+/// How long the hub gets to answer until somebody can go on with what this computer kept.
+const PATIENCE: Duration = Duration::from_secs(4);
+
+/// Somebody who stays signed in comes back. While the hub cannot be reached, they come in to the copies in this folder.
+pub async fn come_back(saved: SavedSession, copies: Option<PathBuf>) -> Start {
+    let offline = async || {
+        // Whoever has the hub on this very computer can start it, which helps them more.
+        if hub_setup::sleeps() {
+            return None;
+        }
+        let session = Session::restore_offline(saved.clone(), copies?)?;
+        let me = session.me().await.ok()?;
+        Some(Start::Inside(session, me))
+    };
+    let answer = pin!(try_again(Again::Session(saved.clone().into())));
+    match select(answer, pin!(tokio::time::sleep(PATIENCE))).await {
+        Either::Left((gone @ Start::Unreachable(_, Error::Unreachable), _)) => offline().await.unwrap_or(gone),
+        Either::Left((start, _)) => start,
+        Either::Right(((), answer)) => match offline().await {
+            Some(start) => start,
+            None => answer.await,
         },
     }
 }

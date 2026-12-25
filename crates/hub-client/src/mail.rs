@@ -62,7 +62,7 @@ impl Session {
     }
 
     pub async fn mail_threads(&self, find: &FindThreads) -> Result<Threads, Error> {
-        self.post("/mail/threads/find", find).await
+        self.ask("/mail/threads/find", find).await
     }
 
     pub async fn mail_news(&self, find: &FindNews) -> Result<MailNews, Error> {
