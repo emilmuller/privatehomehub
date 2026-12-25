@@ -37,6 +37,11 @@ impl Held {
     pub(super) fn thing(&self) -> HomeThing {
         self.placed.thing.clone()
     }
+
+    /// Where the middle of it is when the pointer is there.
+    pub(super) fn middle(&self, pointer: Point<Pixels>) -> Point<Pixels> {
+        pointer - self.at.get() + gpui_kit::point(self.room.width / 2., self.room.height / 2.)
+    }
 }
 
 impl Render for Held {
@@ -147,9 +152,9 @@ impl Home {
             .into_any_element()
     }
 
-    /// The others make room where the pointer is.
-    pub(super) fn hold_over(&mut self, thing: HomeThing, pointer: Point<Pixels>, cx: &mut Context<Self>) {
-        let goes_to = self.laid.goes_to(&self.spread, &name(&thing), pointer);
+    /// The others make room where somebody holds it.
+    pub(super) fn hold_over(&mut self, thing: HomeThing, middle: Point<Pixels>, cx: &mut Context<Self>) {
+        let goes_to = self.laid.goes_to(&self.spread, &name(&thing), middle);
         self.front.update(cx, |front, cx| {
             let place = || front.things().iter().position(|placed| placed.thing == thing);
             // Until it goes somewhere else, its own place is there for it.

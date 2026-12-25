@@ -280,7 +280,7 @@ impl Home {
         let grid = grid(size(room.width, height), columns);
         let rows = (height / (grid.cell.height + GAP)).floor().max(2.) as usize;
         let shapes = tiles.iter().map(|(_, placed)| (things::name(&placed.thing), self.shapes(placed, cx)));
-        let filled = self.laid.lay(self.front.read(cx).turn(), (columns, rows), shapes.collect());
+        let filled = self.laid.lay((columns, rows), shapes.collect());
         if !self.laid.has_hole() {
             self.closes = None;
         } else if self.closes.is_none() {
@@ -367,8 +367,9 @@ impl Home {
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
             .right_click_menu(move |window, cx| by_hand::page_menu(&hands, window, cx))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Held>, _, cx| {
-                let (thing, pointer) = (event.drag(cx).thing(), event.event.position);
-                this.hold_over(thing, pointer, cx);
+                let held = event.drag(cx);
+                let (thing, middle) = (held.thing(), held.middle(event.event.position));
+                this.hold_over(thing, middle, cx);
             }))
             .on_drop(cx.listener(|this, held: &Held, window, cx| this.drop_it(held, window, cx)))
             .relative()
