@@ -2546,7 +2546,7 @@ async fn it_does_what_people_do_in_the_app_and_no_more() {
     let (said, failed) = does(&emil, "people.rename", json!({ "id": id, "name": "Mum" })).await;
     assert!(failed && said.contains("Only Anna can change this"), "{said}");
     let (said, failed) = does(&anna, "backups.list", json!({})).await;
-    assert!(failed && said.contains("Only the hub's owner"), "{said}");
+    assert!(failed && said.contains("Only administrators"), "{said}");
 
     // What cannot be taken back needs a yes, and what somebody reads there comes from the hub.
     let (ai, id) = start(&emil, "calendars.delete", json!({ "id": football })).await;
@@ -3530,7 +3530,7 @@ async fn it_uses_the_house_and_connects_it_with_something_new() {
     let (guide, failed) = does(&emil, "look_at_plugins", json!({})).await;
     assert!(!failed && guide.contains("Home Assistant") && guide.contains("function keep_up"), "{guide}");
     let (no, failed) = does(&anna, "look_at_plugins", json!({})).await;
-    assert!(failed && no.contains("Only the hub's owner"), "{no}");
+    assert!(failed && no.contains("Only administrators"), "{no}");
     let (no, failed) = does(&emil, "save_plugin", json!({ "code": "const plugin = {", "why": "New" })).await;
     assert!(failed && no.contains("plugin:1"), "nobody is asked about something broken: {no}");
 

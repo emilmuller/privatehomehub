@@ -84,6 +84,7 @@ impl From<VaultError> for ApiError {
             VaultError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This link is no longer valid"),
             VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is already taken"),
             VaultError::NotFound => Self::not_found(),
+            VaultError::StaysOwner => Self::refused("A hub always has one owner, so this can't be changed"),
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),
         }
     }

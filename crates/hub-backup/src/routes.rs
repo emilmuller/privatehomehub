@@ -5,7 +5,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use hub_protocol::{Backup, BackupOverview, Disk, MoveFiles, NewBackup, Offer, RecoveryKey, Secret};
-use hub_web::{ApiError, Body, Gate, Owner};
+use hub_web::{Administrator, ApiError, Body, Gate, Owner};
 use uuid::Uuid;
 
 use crate::Backups;
@@ -30,18 +30,18 @@ where
         .route("/backups/recovery-key", get(recovery_key))
 }
 
-async fn overview(State(backups): State<Backups>, _: Owner) -> Reply<BackupOverview> {
+async fn overview(State(backups): State<Backups>, _: Administrator) -> Reply<BackupOverview> {
     backups.overview().await.map(Json).map_err(ApiError::internal)
 }
 
-async fn add(State(backups): State<Backups>, _: Owner, Body(new): Body<NewBackup>) -> Reply<Backup> {
+async fn add(State(backups): State<Backups>, _: Administrator, Body(new): Body<NewBackup>) -> Reply<Backup> {
     // Whatever goes wrong here is about the place, and the owner has to know what it is.
     backups.add(new).await.map(Json).map_err(|error| ApiError::bad_request(format!("{error:#}")))
 }
 
 async fn move_files(
     State(backups): State<Backups>,
-    _: Owner,
+    _: Administrator,
     Body(to): Body<MoveFiles>,
 ) -> Result<StatusCode, ApiError> {
     // As above.
@@ -49,7 +49,7 @@ async fn move_files(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn turn_around(State(backups): State<Backups>, _: Owner) -> Result<StatusCode, ApiError> {
+async fn turn_around(State(backups): State<Backups>, _: Administrator) -> Result<StatusCode, ApiError> {
     backups.turn_around().await.map_err(|error| ApiError::bad_request(format!("{error:#}")))?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -58,15 +58,23 @@ fn found(found: anyhow::Result<bool>) -> Result<StatusCode, ApiError> {
     if found.map_err(ApiError::internal)? { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found()) }
 }
 
-async fn remove(State(backups): State<Backups>, _: Owner, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+async fn remove(
+    State(backups): State<Backups>,
+    _: Administrator,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
     found(backups.remove(id))
 }
 
-async fn bring_back(State(backups): State<Backups>, _: Owner, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+async fn bring_back(
+    State(backups): State<Backups>,
+    _: Administrator,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
     found(backups.bring_back(id))
 }
 
-async fn run(State(backups): State<Backups>, _: Owner) -> StatusCode {
+async fn run(State(backups): State<Backups>, _: Administrator) -> StatusCode {
     backups.run_now();
     StatusCode::ACCEPTED
 }
@@ -77,11 +85,11 @@ struct Amount {
     bytes: Option<u64>,
 }
 
-async fn offers(State(backups): State<Backups>, _: Owner, Query(amount): Query<Amount>) -> Reply<Vec<Offer>> {
+async fn offers(State(backups): State<Backups>, _: Administrator, Query(amount): Query<Amount>) -> Reply<Vec<Offer>> {
     backups.offers(amount.bytes).await.map(Json).map_err(ApiError::internal)
 }
 
-async fn disks(State(backups): State<Backups>, _: Owner) -> Reply<Vec<Disk>> {
+async fn disks(State(backups): State<Backups>, _: Administrator) -> Reply<Vec<Disk>> {
     // A disk that sleeps can take seconds to answer.
     tokio::task::spawn_blocking(move || crate::disks::disks(&backups.0.data))
         .await

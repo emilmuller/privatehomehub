@@ -346,7 +346,7 @@ impl Decide {
             .when(only_here, |this| {
                 this.child(
                     Notice::new(Tone::Info, "Only works on the hub's computer")
-                        .text("Other devices need an HTTPS address. The hub's owner can add one."),
+                        .text("Other devices need an HTTPS address. An administrator can add one."),
                 )
             })
             .child(div().flex().justify_end().child(close))

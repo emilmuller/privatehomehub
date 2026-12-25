@@ -1,5 +1,5 @@
 //! What can be changed about somebody by whoever decides that, behind the three dots beside their name: everybody for
-//! themselves, and for a child whoever looks after it.
+//! themselves, and for a child whoever looks after it. The owner of the hub says here who the administrators are.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
@@ -20,8 +20,14 @@ use super::{
 /// Whether the one who uses this app decides for somebody.
 pub fn decides_for(person: &PersonSummary, cx: &App) -> bool {
     let me = &cx.global::<Account>().me;
-    let looks_after = me.role == Role::Owner || person.carers.contains(&me.person.id);
+    let looks_after = me.role.is_in_charge() || person.carers.contains(&me.person.id);
     person.person.id == me.person.id || (person.account.is_none() && looks_after)
+}
+
+/// Whether the one who uses this app says what somebody may do on the hub.
+pub fn decides_role_of(person: &PersonSummary, cx: &App) -> bool {
+    let me = &cx.global::<Account>().me;
+    me.role == Role::Owner && person.person.id != me.person.id && person.account.is_some()
 }
 
 /// Such as “Looked after by you and Alice”.
@@ -74,6 +80,8 @@ enum Change {
     Name,
     Birthday,
     Carers,
+    /// Becomes this from now on.
+    Role(Role),
     Remove,
 }
 
@@ -106,7 +114,7 @@ impl Care {
         match change {
             Change::Name => self.name.update(cx, |line, cx| line.start(name, window, cx)),
             Change::Birthday => self.birthday.update(cx, |line, cx| line.start("", window, cx)),
-            Change::Carers | Change::Remove => {}
+            Change::Carers | Change::Role(_) | Change::Remove => {}
         }
         cx.notify();
     }
@@ -118,18 +126,30 @@ impl Care {
             None => carers.push(carer),
         }
         let (session, person) = (Account::session(cx), self.person);
-        self.tell(async move { session.look_after(person, carers).await }, |_| {}, window, cx);
+        self.tell(async move { session.look_after(person, carers).await }, |_, _| {}, window, cx);
+    }
+
+    fn change_role(&mut self, role: Role, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, person, this) = (Account::session(cx), self.person, cx.weak_entity());
+        let close = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                this.is_open = false;
+                cx.notify();
+            });
+        };
+        self.tell(async move { session.change_role(person, role).await }, close, window, cx);
     }
 
     fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, person) = (Account::session(cx), self.person);
-        self.tell(async move { session.remove_person(person).await }, Window::remove_window, window, cx);
+        let close = |window: &mut Window, _: &mut App| window.remove_window();
+        self.tell(async move { session.remove_person(person).await }, close, window, cx);
     }
 
     fn tell(
         &mut self,
         call: impl Future<Output = Result<(), Error>> + Send + 'static,
-        then: impl FnOnce(&mut Window) + 'static,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -143,7 +163,8 @@ impl Care {
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match answer {
-                    Ok(()) => then(window),
+                    // It may change this very sheet.
+                    Ok(()) => window.defer(cx, then),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
@@ -177,9 +198,45 @@ impl Care {
             .child(div().text_strong(&style).child(format!("Who manages {name}?")))
             .child(options(&rows, turn, cx))
             .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(format!(
-                "They can change the name, picture and birthday until {name} has an account. The hub's owner always \
-                 can."
+                "They can change the name, picture and birthday until {name} has an account. Administrators \
+                 always can."
             )))
+    }
+
+    fn ask_role(this: &Entity<Self>, person: &PersonSummary, to: Role, busy: bool, cx: &App) -> impl IntoElement {
+        let style = cx.style();
+        let name = first_name(&person.person.name);
+        let (title, words, yes) = match to {
+            Role::Administrator => (
+                format!("Make {name} an administrator?"),
+                "Administrators can invite people and change the hub's settings, backups, updates and connections. \
+                 They can't see private data of others.",
+                "Make administrator",
+            ),
+            _ => (
+                format!("Remove {name} as administrator?"),
+                "The account and everything in it stays. Only the settings of the hub can't be changed any more.",
+                "Remove as administrator",
+            ),
+        };
+        let (keep, change) = (this.clone(), this.clone());
+        let keep = Button::new("keep", "Cancel").on_click(move |_, _, cx| {
+            keep.update(cx, |this, cx| {
+                this.is_open = false;
+                cx.notify();
+            });
+        });
+        let change = Button::new("change-role", yes)
+            .primary()
+            .busy(busy)
+            .on_click(move |_, window, cx| change.update(cx, |this, cx| this.change_role(to, window, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(div().text_strong(&style).child(title))
+            .child(div().text_body(&style).child(words))
+            .child(div().flex().gap(px(8.)).child(change).child(keep))
     }
 
     fn ask_remove(this: &Entity<Self>, person: &PersonSummary, busy: bool, cx: &App) -> impl IntoElement {
@@ -218,12 +275,17 @@ impl Care {
     ) -> impl IntoElement + use<> {
         let is_me = person.person.id == cx.global::<Account>().me.person.id;
         let name = first_name(&person.person.name).to_owned();
-        let whose = |mine: &str, theirs: String| if is_me { mine.to_owned() } else { theirs };
+        let decides = decides_for(&person, cx);
+        let role = match person.account.as_ref().map(|account| account.role) {
+            Some(Role::Administrator) => (Role::Member, "Remove as administrator"),
+            _ => (Role::Administrator, "Make administrator"),
+        };
         let can = [
-            (true, Change::Name, Icon::Edit, whose("Edit name", "Edit name".into())),
-            (has_birthday, Change::Birthday, Icon::Named("birthday"), whose("Edit birthday", "Edit birthday".into())),
-            (!is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
-            (!is_me, Change::Remove, Icon::Delete, format!("Remove {name}")),
+            (decides, Change::Name, Icon::Edit, "Edit name".to_owned()),
+            (decides && has_birthday, Change::Birthday, Icon::Named("birthday"), "Edit birthday".to_owned()),
+            (decides && !is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
+            (decides_role_of(&person, cx), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
+            (decides && !is_me, Change::Remove, Icon::Delete, format!("Remove {name}")),
         ];
         let can: Vec<_> = can.into_iter().filter(|(can, ..)| *can).collect();
         let rows: Vec<_> = can
@@ -248,6 +310,7 @@ impl Care {
                 Some(Change::Name) => sheet.read(cx).name.clone().into_any_element(),
                 Some(Change::Birthday) => sheet.read(cx).birthday.clone().into_any_element(),
                 Some(Change::Carers) => Self::ask_carers(&sheet, &person, &people, cx).into_any_element(),
+                Some(Change::Role(to)) => Self::ask_role(&sheet, &person, *to, *busy, cx).into_any_element(),
                 Some(Change::Remove) => Self::ask_remove(&sheet, &person, *busy, cx).into_any_element(),
             };
             let trouble = trouble.clone().map(|words| Notice::new(Tone::Critical, words));

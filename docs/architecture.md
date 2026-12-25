@@ -262,7 +262,7 @@ flowchart LR
 | `hub-weather-ui` | The window with the weather: the sky, the days and hours in front of it, and the table |
 | `hub-astronomy-ui` | A picture of the night sky that shows where to look |
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
-| `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
+| `hub-house-ui` | The page with the house, devices anywhere else, and the page where administrators add plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
 | `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
@@ -280,7 +280,7 @@ flowchart LR
 
 ### Adding a feature
 
-Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Owner` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
+Give it a server crate and, if it has screens, a user interface crate. The server crate exports a function that takes its state and returns an axum `Router`. It uses the `SignedIn` and `Administrator` extractors and `ApiError` of `hub-web`, and never depends on `hub-server`. If it keeps books of its own, it gets its own database through `hub_postgres::Database`, like the vault does. What people see and link to goes into `home` as entities. Add a question that shows that its tables work to `FIRST_QUESTIONS` in `trial.rs` of `hub-server`: a new version of the hub asks all of them before it lets anybody in, see [Updates](#updates).
 
 ### Making something findable
 
@@ -480,6 +480,8 @@ The same line of news tells the app whether the hub is there. The hub says somet
 **It locks by itself** when somebody with a code or a passkey has not used the app for a while (`lock.rs`). `hub-app/src/in_use.rs` notices keys and the pointer in our own windows, because on a shared computer somebody else may be busy in another app. Whatever people look at or listen to without touching anything, such as a film or a call, holds `stay_on`: then the app stays open, and the computer stays awake.
 
 **Where home is.** The owner says it once. It is kept in `home`, where the AI can read it, and `HomeLocation` has it for the app. To find an address, the hub asks Photon, which searches OpenStreetMap, and only while the owner is looking for it. If Photon doesn't answer, coordinates alone are enough.
+
+**Who takes care of the hub.** Whoever sets the hub up is its owner, and there is always exactly one. The owner can make others administrators under **People** (`Role` in `hub-protocol`). Administrators invite people, look after those without an account, and change everything that belongs to the hub: settings, updates, backups, plugins and connections. Routes for that take `hub_web::Administrator`, and the app asks `me.role.is_in_charge()`. Only two things are for the owner alone and take `hub_web::Owner`: saying who the administrators are, so that none of them can shut out the others, and the recovery key, because a backup and that key together open everybody's private data. No role lets anybody see what is private to somebody else, and nothing in the hub may make an exception from that. Where this document says that the owner does something, administrators can do it too.
 
 **What people look like.** Everybody chooses their own picture, and the owner chooses for those without an account. The hub cuts it to a square of 512 pixels without anything else that was in the file, and keeps it in the vault: the AI cannot change it, and going back to a restore point does not bring back an old one. `hub-app/src/faces.rs` holds the pictures of everybody in memory and hears at once when one changes. Only those of the people who use this computer are also in a folder, for the page to sign in. A page writes `Avatar::new(name).of(person)` and gets the picture, or the initials when there is none. It asks by id and never by name, because somebody in another home may have the same name. `hub_files_ui::choose_picture` is the window to choose one.
 
@@ -806,7 +808,7 @@ A plugin connects the hub with something else (`hub-plugins`). It is one program
 - It reaches the addresses that the owner entered, and what it named in `reaches`, which has to be on the public internet. The owner sees that before agreeing (`outside.rs`).
 - It never sees a password or a key. What it gets is a mark that becomes the real one on its way out, and only on the way to where the plugin may go. Secrets are in the safe, not in the home.
 - Time and memory are limited. If it breaks, the hub says so, tries again more and more rarely, and the AI can repair it with its log.
-- Only the owner adds, changes and removes plugins. Everybody at home sees what they bring.
+- Only administrators add, change and remove plugins. Everybody at home sees what they bring.
 
 **Devices** (`hub_protocol::house`) have a kind, a state and a list of commands that they understand, and the apps make their controls out of that list. Commands that open the house, such as `unlock`, are marked as careful: a person says yes every time, in the app and to the AI. A schedule of the AI and a screen it built cannot give them at all.
 

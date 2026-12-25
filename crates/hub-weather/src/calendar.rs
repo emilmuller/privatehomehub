@@ -68,7 +68,7 @@ impl Provider for WeatherService {
                 return Err(if self.is_allowed().await {
                     "Yr isn't responding right now. The hub will try again".into()
                 } else {
-                    "Weather is turned off. The owner can turn it on under Settings, Your home".into()
+                    "Weather is turned off. An administrator can turn it on under Settings, Your home".into()
                 });
             }
             let zone = self.zone(place.latitude, place.longitude).await;
@@ -105,7 +105,7 @@ impl WeatherService {
             return Ok(place);
         }
         let home = self.0.home.location().await.map_err(|_| "The hub can't look up your home's location".to_owned())?;
-        home.ok_or("Your home's location isn't set. The owner can set it under Settings, Your home".into())
+        home.ok_or("Your home's location isn't set. An administrator can set it under Settings, Your home".into())
     }
 }
 

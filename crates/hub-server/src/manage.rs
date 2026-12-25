@@ -11,11 +11,11 @@ use axum::{
 use hub_home::{ASSISTANT, Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Carers, Device, HubLink, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture,
-    PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, clean_name,
+    Carers, ChangeRole, Device, HubLink, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture,
+    PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role, clean_name,
 };
 use hub_vault::{Vault, VaultError};
-use hub_web::{ApiError, Owner, SignedIn};
+use hub_web::{Administrator, ApiError, Owner, SignedIn};
 use uuid::Uuid;
 
 use crate::{
@@ -37,6 +37,7 @@ pub fn router() -> Router<App> {
         .route("/people/{id}", delete(remove_person))
         .route("/people/{id}/name", put(rename_person))
         .route("/people/{id}/carers", put(look_after))
+        .route("/people/{id}/role", put(change_role))
         .route("/people/{id}/invite", post(invite))
         .route("/people/pictures", get(pictures))
         .route(
@@ -65,7 +66,7 @@ async fn sign_out_device(
 async fn rename_hub(
     State(vault): State<Vault>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Json(new): Json<NewHubName>,
 ) -> Result<StatusCode, ApiError> {
     vault.rename_hub(&clean_name(&new.name)?).await?;
@@ -157,9 +158,30 @@ async fn look_after(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn invite(
+/// Only the owner says who the administrators are, so that none of them can shut the others out.
+async fn change_role(
     State(app): State<App>,
     me: Owner,
+    Path(person): Path<Uuid>,
+    Json(change): Json<ChangeRole>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.change_role(&me, person, change.role).await?;
+    if let Some(user) = user.filter(|_| change.role == Role::Administrator) {
+        let by = app.home.person(me.person_id).await?.map_or_else(|| me.username.clone(), |person| person.name);
+        let words = format!(
+            "{by} made you an administrator. You can now invite people under “People”, and change the hub's settings, \
+             backups and connections under “Settings”."
+        );
+        if let Err(error) = app.agents.tell(user, person, "You're an administrator now", &words).await {
+            tracing::warn!("Somebody was not told that they are an administrator: {error:#}");
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn invite(
+    State(app): State<App>,
+    me: Administrator,
     Path(person): Path<Uuid>,
 ) -> Result<(StatusCode, Json<InviteCreated>), ApiError> {
     app.home.person(person).await?.ok_or(VaultError::NotFound)?;
@@ -237,14 +259,17 @@ async fn may_look_after(app: &App, me: &SignedIn, person: Uuid) -> Result<(), Ap
     may_decide_for(app, me, person).await
 }
 
-async fn restore_points(State(points): State<RestorePoints>, _: Owner) -> Result<Json<Vec<RestorePoint>>, ApiError> {
+async fn restore_points(
+    State(points): State<RestorePoints>,
+    _: Administrator,
+) -> Result<Json<Vec<RestorePoint>>, ApiError> {
     Ok(Json(points.list().await?))
 }
 
 async fn create_restore_point(
     State(points): State<RestorePoints>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Json(new): Json<NewRestorePoint>,
 ) -> Result<(StatusCode, Json<RestorePoint>), ApiError> {
     let label = clean_name(&new.label)?;
@@ -259,7 +284,7 @@ async fn create_restore_point(
 async fn restore(
     State(points): State<RestorePoints>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RestorePoint>, ApiError> {
     let replaced = tokio::spawn(async move { points.restore(id).await }).await.map_err(ApiError::internal)??;

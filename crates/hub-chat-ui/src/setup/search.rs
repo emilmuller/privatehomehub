@@ -18,7 +18,7 @@ use crate::offers::{is_for_meaning, is_reranker};
 /// In the window with the settings.
 pub const SEARCH: Section =
     Section::new("search-models", "Search", Icon::Search, |window, cx| cx.new(|cx| Search::new(window, cx)).into())
-        .for_owners()
+        .for_administrators()
         .setting();
 
 /// How often to look how far it is, while it is on its way and otherwise.

@@ -59,7 +59,7 @@ Copy both programs from `target/aarch64-unknown-linux-gnu/release` to a folder o
 cargo test-home
 ```
 
-This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob is the owner. The test home is only available on this computer. It has its own data and port (7444), so it can run next to a real hub.
+This runs a hub with a sample family. Sign in as `bob`, `alice`, `emma` or `rose` with the password `123`. Bob is the owner, and Alice is an administrator. The test home is only available on this computer. It has its own data and port (7444), so it can run next to a real hub.
 
 - `--fresh` starts again with new data.
 - `--friends` adds a second home that is connected to the first. Sign in there as `kari` or `nils`, for example with `HOMEHUB_SIGN_IN=kari:123@127.0.0.1:7446`.

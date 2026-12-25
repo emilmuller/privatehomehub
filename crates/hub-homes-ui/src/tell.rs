@@ -2,10 +2,7 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::Context;
 use hub_app::{About, Account, Loaded, Nudge, Says, go_to, line, nudge};
-use hub_client::protocol::{
-    Role,
-    homes::{HomeState, Homes},
-};
+use hub_client::protocol::homes::{HomeState, Homes};
 use uuid::Uuid;
 
 use crate::{OTHER_HOMES, TOPICS};
@@ -30,7 +27,7 @@ impl Tell {
         let has_ended = |state: &HomeState| matches!(state, HomeState::Ended { .. });
         let now: HashMap<_, _> = homes.homes.iter().map(|home| (home.id, has_ended(&home.state))).collect();
         let Some(before) = self.known.replace(now) else { return };
-        if cx.global::<Account>().me.role != Role::Owner {
+        if !cx.global::<Account>().me.role.is_in_charge() {
             return;
         }
         let news = homes.homes.iter().filter_map(|home| {
