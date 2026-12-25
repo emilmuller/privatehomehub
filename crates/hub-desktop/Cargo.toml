@@ -30,6 +30,7 @@ hub-client.workspace = true
 hub-day-ui.workspace = true
 hub-elements-ui.workspace = true
 hub-export-ui.workspace = true
+hub-extras.workspace = true
 hub-files-ui.workspace = true
 hub-find-ui.workspace = true
 hub-homes-ui.workspace = true

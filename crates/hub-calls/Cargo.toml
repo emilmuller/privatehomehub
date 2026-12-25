@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 hub-audio.workspace = true
 hub-call.workspace = true
+hub-extras.workspace = true
 hub-line.workspace = true
 hub-looks.workspace = true
 hub-sockets.workspace = true

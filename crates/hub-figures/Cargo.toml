@@ -7,11 +7,11 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-merman.workspace = true
 ratex-layout.workspace = true
 ratex-parser.workspace = true
 ratex-svg.workspace = true
 ratex-types.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [lints]

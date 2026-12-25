@@ -2,7 +2,7 @@
 
 ## The model that finds people
 
-`models/*.bin` are the trained models of [Longpipe](https://github.com/sb2702/longpipe), as their author publishes them. `src/people.rs` describes the same network, and the first three shaders for it (`mix`, `each` and `resize`) are written anew. The code and the models have this license:
+`background-effects*/*.bin` in `hub-extras/files` are the trained models of [Longpipe](https://github.com/sb2702/longpipe), as their author publishes them. `src/people.rs` describes the same network, and the first three shaders for it (`mix`, `each` and `resize`) are written anew. The code and the models have this license:
 
 > MIT License
 >

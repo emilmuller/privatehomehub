@@ -77,6 +77,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # First of all, because the app knows their fingerprints.
+      - name: Pack what the app downloads only when somebody needs it
+        if: runner.os == 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --release --locked --bin homehub-diagrams --bin homehub-release
+          target/release/homehub-release extras --programs target/release --target "$TARGET" --to out
+          export HOMEHUB_EXTRAS="$(cygpath -m "$PWD/out")"
+          echo "HOMEHUB_EXTRAS=$HOMEHUB_EXTRAS" >> "$GITHUB_ENV"
+          ls -l out
+          cargo test --release --locked -p hub-extras
+
       # Without a cache, so that nothing but this version gets into it.
       - name: Build
         env:

@@ -263,6 +263,7 @@ flowchart LR
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
 | `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
+| `hub-extras` | What the app downloads only when somebody needs it, such as the pictures of a background. The files are in there as well. |
 | `hub-installer` | `PrivateHomeHubSetup.exe`, the packed app and what unpacks it |
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |
@@ -297,7 +298,8 @@ flowchart LR
 | `hub-chat-ui` | The screens for talking to the AI, for projects, and for choosing the AI |
 | `hub-messages-ui` | The screens for chats between people, and those who share where they are, for the page with the map. `rows` works out what stands where and draws nothing. |
 | `hub-elements-ui` | Draws what the AI makes, in a conversation or as a screen, and keeps it up to date. Events, photos, files and devices come from the crates they belong to. Also puts diagrams and formulas into any text. |
-| `hub-figures` | Draws diagrams from Mermaid and formulas from LaTeX as SVG, without a browser and in the colours it is given. Knows nothing of the desktop, so that phones can use it. |
+| `hub-figures` | Draws formulas from LaTeX as SVG, without a browser and in the colours it is given, and has `hub-diagrams` draw diagrams. Knows nothing of the desktop, so that phones can use it. |
+| `hub-diagrams` | Draws diagrams from Mermaid as SVG, in the app or as `homehub-diagrams`, a program of its own |
 | `hub-format` | Bold text, lists, quotes and links in what somebody writes: which parts look how, what a button does to the text, and the page and the plain text that go out. Knows nothing of the desktop either. |
 | `hub-screens-ui` | The pages of the screens that the AI builds |
 | `hub-apps-ui` | The screen for connected apps |
@@ -690,6 +692,8 @@ Once a version has let people in, nothing brings old data back by itself, becaus
 The keeper is the one that watches, so it is never the one that is new. Its file is replaced once the new hub works, and the new keeper takes over the next time that somebody starts the hub.
 
 **The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
+
+**What only some people need** isn't in the app but in packages of its own (`hub-extras`): the pictures of all moving backgrounds except for the earth, the models that take out noise and find people in calls, and the program that draws diagrams. That is a sixth of what everybody would have to download with every version otherwise. The app knows the fingerprint of each one since it was built, so the packages need no signature and always fit. It asks its hub for one when somebody needs it, and the hub gets it once for everybody (`/v1/app/extra`). If the hub can't be reached or has another version, the app gets it from where the releases are. Then it stays on the computer, next to the programs, also for later versions as long as nothing changes about it. Until it is there, everything goes on without it: a background is a small picture that stands still, others hear the noise in a call, a camera that has to hide a room stays off, and a diagram shows its source. People read what is being downloaded where they need it, and in the ring on Home (`awaited` in `hub-app`). An app that somebody builds from source has all of it inside, so nothing about this gets in the way of development. To try it, run `homehub-release extras` and build the app with `HOMEHUB_EXTRAS` set to where the packages are. A new extra is a folder in `crates/hub-extras/files`.
 
 **Publishing one.** Write what is new into `NEWS.md` and start the workflow Release on GitHub with the version, such as `0.2.0`. It builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Without a version, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very commit, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only then does GitHub add the tag, such as `v0.2.0`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
 

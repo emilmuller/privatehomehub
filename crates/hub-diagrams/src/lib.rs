@@ -1,3 +1,12 @@
+//! Draws diagrams from their source, which is Mermaid. Everything around them is in `hub-figures`.
+//!
+//! What draws them is about as large as a tenth of the app, and most people never see one. So in a release it is a
+//! program of its own, `homehub-diagrams`, which the app downloads when there is a diagram to draw (`hub-extras`). An app
+//! that somebody builds from source has it inside and calls [`diagram`].
+
+mod serve;
+
+use hub_figures::{Figure, Look, Words};
 use merman::{
     OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
     svg::{SvgEnvironment, SvgPipeline},
@@ -5,89 +14,47 @@ use merman::{
 };
 use serde_json::json;
 
-use crate::Figure;
+pub use serve::serve;
 
-/// The colours and letters of the app that shows a diagram. Colours are written such as `#1a1a1a`, without holes.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Look {
-    pub is_dark: bool,
-    /// The first of these that there is.
-    pub fonts: Vec<String>,
-    pub mono_font: String,
-    /// In pixels.
-    pub size: u16,
-    /// What it lies on. It is not painted.
-    pub ground: String,
-    pub text: String,
-    pub quiet_text: String,
-    pub box_fill: String,
-    pub group_fill: String,
-    /// For what stands out, such as a question that somebody has to answer.
-    pub strong_fill: String,
-    pub edge: String,
-    pub arrow: String,
-    pub guide: String,
-    /// For things that have to be told apart.
-    pub series: Vec<Series>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Series {
-    pub line: String,
-    pub fill: String,
-}
-
-impl Look {
-    fn theme(&self) -> Result<ThemeSelection, String> {
-        let lines: Vec<&str> = self.series.iter().map(|one| one.line.as_str()).collect();
-        let fills: Vec<&str> = self.series.iter().map(|one| one.fill.as_str()).collect();
-        let document = json!({
-            "schema_version": 2,
-            "extends": "studio",
-            "typography": {
-                "sans": self.fonts.iter().map(String::as_str).chain(["sans-serif"]).collect::<Vec<_>>(),
-                "mono": [self.mono_font, "monospace"],
-                "body_family": "sans",
-                "title_family": "sans",
-                "code_family": "sans",
-                "base_size_px": self.size,
-                "title_weight": 600,
-                "label_weight": 400,
-            },
-            "form": { "radius": 8 },
-            "roles": {
-                "canvas": self.ground,
-                "surface.node": self.box_fill,
-                "surface.container": self.group_fill,
-                "surface.callout": self.group_fill,
-                "surface.emphasis": self.strong_fill,
-                "stroke.border": self.edge,
-                "stroke.connector": self.arrow,
-                "stroke.guide": self.guide,
-                "text.primary": self.text,
-                "text.muted": self.quiet_text,
-                "text.title": self.text,
-                "text.callout": self.text,
-                "text.on_emphasis": self.text,
-            },
-            "appearances": { if self.is_dark { "dark" } else { "light" }: { "data": { "ink": lines, "fill": fills } } },
-        });
-        let appearance = if self.is_dark { Appearance::Dark } else { Appearance::Light };
-        let theme = ThemeCompiler::new()
-            .compile_json(document.to_string().as_bytes(), Some(appearance))
-            .map_err(|error| error.to_string())?;
-        Ok(ThemeSelection::compiled(theme))
-    }
-}
-
-/// Words of a diagram, as an SVG would name how they look.
-#[derive(Debug, Clone, Copy)]
-pub struct Words<'a> {
-    pub text: &'a str,
-    pub family: &'a str,
-    pub size: f32,
-    pub weight: &'a str,
-    pub style: &'a str,
+fn theme(look: &Look) -> Result<ThemeSelection, String> {
+    let lines: Vec<&str> = look.series.iter().map(|one| one.line.as_str()).collect();
+    let fills: Vec<&str> = look.series.iter().map(|one| one.fill.as_str()).collect();
+    let document = json!({
+        "schema_version": 2,
+        "extends": "studio",
+        "typography": {
+            "sans": look.fonts.iter().map(String::as_str).chain(["sans-serif"]).collect::<Vec<_>>(),
+            "mono": [look.mono_font, "monospace"],
+            "body_family": "sans",
+            "title_family": "sans",
+            "code_family": "sans",
+            "base_size_px": look.size,
+            "title_weight": 600,
+            "label_weight": 400,
+        },
+        "form": { "radius": 8 },
+        "roles": {
+            "canvas": look.ground,
+            "surface.node": look.box_fill,
+            "surface.container": look.group_fill,
+            "surface.callout": look.group_fill,
+            "surface.emphasis": look.strong_fill,
+            "stroke.border": look.edge,
+            "stroke.connector": look.arrow,
+            "stroke.guide": look.guide,
+            "text.primary": look.text,
+            "text.muted": look.quiet_text,
+            "text.title": look.text,
+            "text.callout": look.text,
+            "text.on_emphasis": look.text,
+        },
+        "appearances": { if look.is_dark { "dark" } else { "light" }: { "data": { "ink": lines, "fill": fills } } },
+    });
+    let appearance = if look.is_dark { Appearance::Dark } else { Appearance::Light };
+    let theme = ThemeCompiler::new()
+        .compile_json(document.to_string().as_bytes(), Some(appearance))
+        .map_err(|error| error.to_string())?;
+    Ok(ThemeSelection::compiled(theme))
 }
 
 /// Draws a diagram. `width` measures words the way the app will draw them, so that they fit into their boxes.
@@ -99,17 +66,17 @@ pub fn diagram(
     let usual = look.fonts.join(", ");
     let environment = SvgEnvironment::deterministic().with_line_width_measurer(move |text, style| {
         let words = Words {
-            text,
-            family: style.font_family.as_deref().unwrap_or(&usual),
+            text: text.into(),
+            family: style.font_family.as_deref().unwrap_or(&usual).into(),
             size: style.font_size as f32,
-            weight: style.font_weight.as_deref().unwrap_or("normal"),
-            style: style.font_style.as_deref().unwrap_or("normal"),
+            weight: style.font_weight.as_deref().unwrap_or("normal").into(),
+            style: style.font_style.as_deref().unwrap_or("normal").into(),
         };
         width(words).map(f64::from)
     });
     let request = SvgRequest::default()
         .with_environment(environment)
-        .with_native_theme(look.theme()?)
+        .with_native_theme(theme(look)?)
         .with_auto_output_profile()
         .with_export_fallback_pipeline(SvgPipeline::resvg_safe());
     let drawn = Renderer::new().render(RenderRequest::svg(source, OperationControl::new(), request));
@@ -154,6 +121,8 @@ fn attribute<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use hub_figures::Series;
+
     use super::*;
 
     fn look() -> Look {

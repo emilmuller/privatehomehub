@@ -6969,6 +6969,8 @@ dependencies = [
  "futures",
  "gpui-kit",
  "hub-client",
+ "hub-extras",
+ "hub-release",
  "hub-themes",
  "hub-ui",
  "jiff 1.1.1",
@@ -7087,6 +7089,7 @@ name = "hub-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "hub-extras",
  "hub-sound",
  "rtrb",
  "rubato",
@@ -7320,6 +7323,7 @@ version = "0.1.0"
 dependencies = [
  "hub-audio",
  "hub-call",
+ "hub-extras",
  "hub-line",
  "hub-looks",
  "hub-protocol",
@@ -7596,6 +7600,7 @@ dependencies = [
  "hub-day-ui",
  "hub-elements-ui",
  "hub-export-ui",
+ "hub-extras",
  "hub-files-ui",
  "hub-find-ui",
  "hub-homes-ui",
@@ -7631,6 +7636,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-diagrams"
+version = "0.1.0"
+dependencies = [
+ "hub-figures",
+ "hub-stamp",
+ "merman",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hub-earth"
 version = "0.1.0"
 dependencies = [
@@ -7653,6 +7669,8 @@ dependencies = [
  "hub-app",
  "hub-client",
  "hub-dates",
+ "hub-diagrams",
+ "hub-extras",
  "hub-figures",
  "hub-repeat-ui",
  "hub-ui",
@@ -7735,6 +7753,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-extras"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "hub-release",
+ "pollster 1.0.3",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "hub-facts"
 version = "0.1.0"
 dependencies = [
@@ -7754,11 +7786,11 @@ dependencies = [
 name = "hub-figures"
 version = "0.1.0"
 dependencies = [
- "merman",
  "ratex-layout",
  "ratex-parser",
  "ratex-svg",
  "ratex-types",
+ "serde",
  "serde_json",
 ]
 
@@ -8187,6 +8219,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "half",
+ "hub-extras",
  "image",
  "pollster 1.0.3",
  "serde",
@@ -8751,6 +8784,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hub-blobs",
+ "hub-figures",
  "hub-keeper",
  "hub-release",
  "jiff 1.1.1",
@@ -8869,6 +8903,7 @@ dependencies = [
  "bytemuck",
  "glam",
  "hub-earth",
+ "hub-extras",
  "hub-gpu",
  "hub-themes",
  "image",
@@ -9124,6 +9159,7 @@ name = "hub-sound"
 version = "0.1.0"
 dependencies = [
  "hound",
+ "hub-extras",
  "realfft",
  "rten",
  "rten-tensor",
@@ -9300,6 +9336,7 @@ dependencies = [
  "gpui-kit",
  "hub-earth",
  "hub-emoji",
+ "hub-extras",
  "hub-gpu",
  "hub-icons",
  "hub-scenes",

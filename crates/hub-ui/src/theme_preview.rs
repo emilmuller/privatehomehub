@@ -13,13 +13,14 @@ use image::Frame;
 use crate::{
     ActiveStyle, Style,
     live::{Began, Live},
-    scene::{Down, show},
+    scene::{Down, is_here, show},
 };
 
 /// Somebody who only passes by does not want to see all of them move.
 const LINGER: Duration = Duration::from_millis(140);
 
-/// A small window in front of the scene of a theme. The scene moves while the pointer is over it.
+/// A small window in front of the scene of a theme. The scene moves while the pointer is over it, unless this computer
+/// would have to download it for that.
 pub struct ThemePreview {
     theme: &'static Theme,
     still: Option<Arc<RenderImage>>,
@@ -56,7 +57,7 @@ impl ThemePreview {
             self.waking = Task::ready(());
             (self.live, self.is_live) = (None, false);
             cx.notify();
-        } else if self.live.is_none() && self.theme.scene != Scene::None {
+        } else if self.live.is_none() && self.theme.scene != Scene::None && is_here(&self.theme.scene) {
             self.waking = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(LINGER).await;
                 this.update_in(cx, |this, window, cx| {

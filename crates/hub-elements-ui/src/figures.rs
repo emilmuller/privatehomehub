@@ -16,9 +16,11 @@ use gpui_kit::{
     AnyElement, App, Context, Global, Hsla, ObjectFit, Pixels, RenderImage, Rgba, SharedString, SvgTextFont, Task,
     Window, canvas, div, img, px,
 };
+use hub_app::{Awaited, For, awaited, on_awaited};
 use hub_client::protocol::screens::Color;
+use hub_extras::{APART, Extra};
 pub use hub_figures::ready;
-use hub_figures::{Figure, Look, Series, diagram, formula, is_formula};
+use hub_figures::{DRAWER, Figure, Look, Series, Words, drawn_by, formula, is_formula};
 use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText};
 use markdown::mdast;
 
@@ -150,11 +152,14 @@ impl MarkdownPlugin for Diagrams {
     fn render(&self, node: &MarkdownNode, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(written) = node.data::<Written>() else { return div().into_any_element() };
         let at = node.source_range().map_or(0, |range| range.start);
-        let state = window.use_keyed_state(("diagram", at), cx, |_, _| Diagram::default());
+        let state = window.use_keyed_state(("diagram", at), cx, |_, cx| {
+            on_awaited(cx);
+            Diagram::default()
+        });
         let look = look(&cx.style());
         let scale = window.scale_factor();
         state.update(cx, |this, cx| this.tell(written, look, scale, cx));
-        let drawn = state.read(cx).draw(at, &cx.style());
+        let drawn = state.read(cx).draw(at, awaited(For::Diagrams, cx), &cx.style());
         let measure = canvas(
             move |bounds, window, cx| {
                 window.defer(cx, move |_, cx| {
@@ -250,16 +255,24 @@ impl Diagram {
         let drawn = cx.background_spawn(async move {
             match known {
                 Some(figure) => Ok(figure),
-                None => diagram(&source, &look, move |words| {
-                    let face = SvgTextFont {
-                        family: words.family,
-                        size: words.size,
-                        weight: words.weight,
-                        style: words.style,
+                None => {
+                    let width = move |words: Words<'_>| {
+                        let face = SvgTextFont {
+                            family: &words.family,
+                            size: words.size,
+                            weight: &words.weight,
+                            style: &words.style,
+                        };
+                        letters.measure_text_width(&words.text, &face).ok()
                     };
-                    letters.measure_text_width(words.text, &face).ok()
-                })
-                .map(Arc::new),
+                    let figure = if APART {
+                        let program = Extra::DIAGRAMS.get_sometime().await.program(DRAWER);
+                        program.map_err(|error| error.to_string()).and_then(|it| drawn_by(&it, &source, &look, width))
+                    } else {
+                        hub_diagrams::diagram(&source, &look, width)
+                    };
+                    figure.map(Arc::new)
+                }
             }
         });
         self._task = Some(cx.spawn(async move |this, cx| {
@@ -305,7 +318,7 @@ impl Diagram {
         }));
     }
 
-    fn draw(&self, at: usize, style: &Style) -> AnyElement {
+    fn draw(&self, at: usize, awaited: Option<Awaited>, style: &Style) -> AnyElement {
         match &self.shown {
             Some(Shown { figure, picture, .. }) => {
                 let larger = Larger {
@@ -317,6 +330,12 @@ impl Diagram {
                 framed(("diagram-frame", at).into(), larger, Some(picture.clone()), style).py(px(8.)).into_any_element()
             }
             None if self.is_lost => plain(&self.source, style).into_any_element(),
+            // It can still be read.
+            None if awaited.as_ref().is_some_and(|awaited| awaited.failed) => {
+                let words = awaited.map(|awaited| div().text_caption(style).child(awaited.words));
+                let source = plain(&self.source, style);
+                div().w_full().flex().flex_col().gap(px(6.)).child(source).children(words).into_any_element()
+            }
             None => div()
                 .w_full()
                 .h(px(120.))
@@ -326,7 +345,12 @@ impl Diagram {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(div().text_caption(style).text_color(style.colors.text_tertiary).child("Drawing a diagram…"))
+                .child(
+                    div()
+                        .text_caption(style)
+                        .text_color(style.colors.text_tertiary)
+                        .child(awaited.map_or("Drawing a diagram…".into(), |awaited| awaited.words)),
+                )
                 .into_any_element(),
         }
     }
