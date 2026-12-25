@@ -336,6 +336,10 @@ async fn words_files_and_restore_points() {
     assert_eq!(before.len(), 4);
     let file = emil.export_events(family).await.unwrap();
     assert!(file.contains("RRULE:FREQ=WEEKLY"), "{file}");
+    let looked = emil.look_into_events(&file).await.unwrap();
+    assert_eq!((looked.count, looked.events.len(), looked.skipped), (1, 1, 0));
+    assert!(looked.events[0].repeat.is_some());
+    assert!(emil.look_into_events("Hello").await.is_err());
     let copy = emil.add_calendar(&calendar("Copy", Audience::Private, CalendarContent::Events)).await.unwrap().id;
     for _ in 0..2 {
         let imported = emil.import_events(copy, &file).await.unwrap();

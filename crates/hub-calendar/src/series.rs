@@ -56,6 +56,17 @@ impl Series {
         }
     }
 
+    /// One occurrence as people see it, or the event itself.
+    pub fn shown(&self, original: Option<DateTime>, zone: &TimeZone) -> Result<EventDetails> {
+        let (Some(original), true) = (original, self.event.repeat.is_some()) else { return Ok(self.event.details()) };
+        if let Some(changed) = self.exceptions.iter().find(|row| row.original == Some(original)) {
+            return Ok(EventDetails { repeat: self.event.repeat.clone(), ..changed.details() });
+        }
+        self.check(original, zone)?;
+        let details = self.event.details();
+        Ok(EventDetails { when: at(&details.when, original), ..details })
+    }
+
     pub fn delete(mut self, scope: Scope, original: Option<DateTime>, zone: &TimeZone) -> Result<Vec<Change>> {
         let (Some(original), Some(repeat)) = (original, &self.event.repeat) else {
             return Ok(vec![Change::Delete(self.event.id)]);

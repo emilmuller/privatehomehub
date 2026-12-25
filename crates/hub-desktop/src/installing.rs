@@ -6,7 +6,7 @@ use std::{io, path::Path, process::Command};
 
 use hub_setup::{Answer, ask, tell};
 
-use crate::{NAME, drives, single, welcome};
+use crate::{NAME, drives, handing, single, welcome};
 
 /// Says which folder the app is or was installed from.
 const FROM: &str = "--from";
@@ -39,7 +39,7 @@ fn install(from: Option<&Path>) {
             Some(app) => app,
             None => {
                 single::quit_other();
-                hub_setup::install_app(hub_app::app_id())?
+                hub_setup::install_app(hub_app::app_id(), &handing::all_opens())?
             }
         };
         let mut open = Command::new(app);

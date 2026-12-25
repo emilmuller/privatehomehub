@@ -5,6 +5,7 @@ mod care;
 mod child;
 mod contacts;
 mod facts;
+mod file;
 mod groups;
 mod one_line;
 mod person;
@@ -47,6 +48,7 @@ pub const PEOPLE: Section = Section::new("people", "People", Icon::People, |wind
         People::of(window, cx).update(cx, |this, cx| this.go(Here::Contacts, cx));
     })])
     .size(1080., 780.)
+    .handles(file::HANDLES)
     .things(|key, cx| Some(person::thing(key.parse().ok()?, cx)))
     .opens(|thing, _| {
         if let Some(contact) = thing.is("home", "contact") {

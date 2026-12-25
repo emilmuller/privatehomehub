@@ -151,6 +151,8 @@ aws-lc-rs = "1"
 auto-launch = "0.6.1"
 axum = { version = "0.8.9", features = ["macros"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
+# Only to say what the app was busy with, see `watch` in hub-ui.
+backtrace = "0.3.77"
 base64 = "0.23.1"
 # Draws what others designed in HTML, without a browser.
 blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["floats", "system-fonts", "text-transform-icu"] }
@@ -182,7 +184,7 @@ eventsource-stream = "0.2.3"
 gethostname = "1.1.0"
 glam = "0.34.4"
 # Brings the matching gpui with it. Never add gpui on its own: two copies do not mix.
-gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11"] }
+gpui-kit = { version = "1.1.0", default-features = false, features = ["gpui-fast", "component", "syntect", "x11", "profiler"] }
 # What gpui draws windows with on Windows. The same version as the one that gpui-kit brings along, see [patch.crates-io].
 gpui-fast-d3d11 = "0.1.24"
 half = "2.7.1"

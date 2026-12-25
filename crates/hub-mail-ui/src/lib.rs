@@ -43,7 +43,7 @@ pub use email::Email;
 use std::rc::Rc;
 
 use gpui_kit::{App, prelude::*};
-use hub_app::{Section, Taker, go_to_and, offer_access};
+use hub_app::{Handed, HandedKind, Handles, Section, Taker, go_to_and, offer_access};
 use hub_client::protocol::mail::Party;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -70,6 +70,7 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
         let write = |files, cx: &mut App| write_mail(Email { files, ..Email::default() }, cx);
         vec![Taker::new(ENVELOPE, "New email", "As attachments", write)]
     })
+    .handles(HANDLES)
     .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
     });
@@ -89,6 +90,17 @@ pub fn write_mail_to(to: Party, cx: &mut App) {
     }
     write_mail(Email { to: vec![to], ..Email::default() }, cx);
 }
+
+const HANDLES: &[Handles] = &[Handles {
+    kinds: &[HandedKind::Link("mailto")],
+    icon: ENVELOPE,
+    name: "Email links",
+    about: "Starts a new email in Mail",
+    open: |handed, cx| {
+        let Handed::Link(link) = handed else { return };
+        write_mail(Email::from_link(&link).unwrap_or_default(), cx);
+    },
+}];
 
 /// Begins an email with whatever is known of it, from anywhere in the app. Whoever writes reads it over and sends it.
 pub fn write_mail(email: Email, cx: &mut App) {

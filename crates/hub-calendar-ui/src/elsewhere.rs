@@ -198,6 +198,12 @@ impl Elsewhere {
         }
     }
 
+    /// Goes on with a link that somebody opened somewhere else.
+    pub fn find_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.typed.update(cx, |field, cx| field.set_value(link, window, cx));
+        self.find(window, cx);
+    }
+
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.typed.read(cx).value().trim().to_owned();
         if text.is_empty() {
