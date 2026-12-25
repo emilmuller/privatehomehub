@@ -7,8 +7,9 @@ use std::{
 
 use anyhow::bail;
 use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Inventory, Options, Speed, Store, Trouble};
+use hub_home::Entry;
 use hub_live::To;
-use hub_protocol::{Era, PlaceConfig, Returning, notices::NOTICES};
+use hub_protocol::{BackupState, Era, PlaceConfig, Returning, notices::NOTICES};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use tempfile::TempPath;
 
@@ -76,6 +77,8 @@ struct Home<'a> {
     asked: bool,
     /// What the inventory was like before the snapshot.
     revision: String,
+    /// How many files went to the place whose turn it is.
+    copied: u64,
     /// Made for the first place that needs it.
     snapshot: Option<anyhow::Result<(Name, TempPath)>>,
 }
@@ -101,8 +104,16 @@ impl Backups {
         // What is deleted during this run is dealt with in the next one.
         let inventory = self.inventory().await?;
         let revision = inventory.revision();
-        let mut home =
-            Home { store: files.store(), inventory, broken: BTreeSet::new(), due, asked, revision, snapshot: None };
+        let mut home = Home {
+            store: files.store(),
+            inventory,
+            broken: BTreeSet::new(),
+            due,
+            asked,
+            revision,
+            copied: 0,
+            snapshot: None,
+        };
         let present: HashSet<BlobId> = home.store.list().await?.into_iter().map(|(id, _)| id).collect();
         // Its disk was not connected when it was deleted.
         for id in home.inventory.deleted.iter().filter(|id| present.contains(id)) {
@@ -122,6 +133,8 @@ impl Backups {
         let mut is_done = true;
         for mut target in targets {
             let is_asked_for = target.bring_back;
+            let before = target.state.clone();
+            home.copied = 0;
             target.state.problem = match self.copy_to(&mut target, &mut home).await {
                 Ok(is_all) => {
                     is_done &= is_all;
@@ -132,6 +145,7 @@ impl Backups {
                     Some(problem(&error, &target.place))
                 }
             };
+            self.write_down(&target, &before, home.copied).await;
             let mut settings = self.settings();
             // The owner may have changed or removed it in the meantime.
             if let Some(kept) = settings.targets.iter_mut().find(|kept| kept.id == target.id) {
@@ -164,9 +178,55 @@ impl Backups {
             settings.save(&self.0.data)?;
             self.0.live.tell(To::Everyone, TOPIC);
         }
+        if is_checked && home.due.is_some() {
+            self.write_down_check(&home).await;
+        }
         files.redo_previews(&present).await?;
         files.store().tidy_cache(CACHE).await?;
         Ok(is_done)
+    }
+
+    /// Says on the page Activity what came of it, if there was something to do.
+    async fn write_down(&self, target: &Target, before: &BackupState, copied: u64) {
+        let (key, name) = (format!("backup:{}", target.id), &target.name);
+        let is_new = copied > 0 || target.state.databases_at != before.databases_at;
+        let said = match &target.state.problem {
+            None if is_new || before.problem.is_some() => Entry::hub(key, format!("Backed up to {name}")),
+            // A disk can be away for weeks.
+            Some(problem) if target.ensure_connected().is_err() => {
+                if before.problem.as_ref() == Some(problem) {
+                    return;
+                }
+                Entry::hub(key, format!("Backup to {name}")).waiting(problem)
+            }
+            Some(problem) => {
+                let next = Timestamp::now().saturating_add(SignedDuration::from_hours(1)).unwrap_or(Timestamp::MAX);
+                Entry::hub(key, format!("Couldn't back up to {name}")).failed(problem).next(next)
+            }
+            None => return,
+        };
+        let said = said.because("The hub checks every hour for changes").counting(copied, "file", "files");
+        let said = match target.place {
+            PlaceConfig::Folder(_) => said,
+            _ => said.sent(name, "Encrypted files and databases"),
+        };
+        self.0.journal.write(None, said).await;
+    }
+
+    async fn write_down_check(&self, home: &Home<'_>) {
+        let checked = home.inventory.blobs.iter().filter(|blob| home.is_due(&blob.id)).count() as u64;
+        if checked == 0 {
+            return;
+        }
+        let said = Entry::hub("check-files", "Checked files for damage")
+            .because("Every file is checked once a month")
+            .counting(checked, "file", "files");
+        let said = match home.broken.len() {
+            0 => said,
+            1 => said.failed("A file is damaged or missing, and no connected backup has it"),
+            lost => said.failed(format!("{lost} files are damaged or missing, and no connected backup has them")),
+        };
+        self.0.journal.write(None, said).await;
     }
 
     /// Whether it is time for the next run, for somebody who has copied files since then.
@@ -314,8 +374,13 @@ impl Backups {
             }
         }
         self.0.files.are_back(&back).await?;
-        if home.broken.len() < missing {
-            tracing::info!("Restored {} files from {}", missing - home.broken.len(), target.name);
+        let restored = missing - home.broken.len();
+        if restored > 0 {
+            tracing::info!("Restored {restored} files from {}", target.name);
+            let said = Entry::hub(format!("repair:{}", target.id), format!("Restored files from {}", target.name))
+                .because("They were damaged or missing on the hub")
+                .counting(restored as u64, "file", "files");
+            self.0.journal.write(None, said).await;
         }
         Ok(is_all)
     }
@@ -365,6 +430,7 @@ impl Backups {
                 Ok(len) => {
                     copies.insert(*id, len);
                     room -= len;
+                    home.copied += 1;
                 }
                 // Deleted a moment ago, or damaged, which the next check at home finds.
                 Err(Error::NotFound(_) | Error::Mismatch { .. }) => {}
@@ -422,11 +488,12 @@ impl Backups {
         let good: Vec<Candidate> =
             home.inventory.blobs.iter().filter(|blob| !home.broken.contains(&blob.id)).copied().collect();
         let now = Timestamp::now().as_second() as u64;
-        let began = Instant::now();
+        let (began, before) = (Instant::now(), archive.files());
         let report = archive.run(home.store, &good, now, || !self.takes_a_break(began)).await?;
         if !report.is_cut_short {
             archive.tidy(home.store, |id| !home.inventory.deleted.contains(id), now).await?;
         }
+        home.copied += archive.files().saturating_sub(before) as u64;
         (target.state.files, target.state.bytes, target.state.waiting) =
             (archive.files() as u64, archive.bytes(), report.waiting as u64);
         Ok(!report.is_cut_short)

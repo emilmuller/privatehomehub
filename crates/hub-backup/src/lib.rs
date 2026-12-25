@@ -35,6 +35,7 @@ use std::{
 use anyhow::ensure;
 use hub_blobs::{Catalogue, Error, Inventory, Key, Ledger, Store, cost};
 use hub_files::Files;
+use hub_home::Journal;
 use hub_live::{Live, To};
 use hub_postgres::Snapshots;
 use hub_protocol::{Backup, BackupOverview, Era, FoundBackup, NewBackup, Offer, PlaceConfig, Returning, clean_name};
@@ -77,6 +78,7 @@ struct Inner {
     asked: AtomicBool,
     returning: Mutex<Option<Returning>>,
     live: Live,
+    journal: Journal,
 }
 
 /// Said whenever the owner's page about backups would look different.
@@ -100,6 +102,7 @@ impl Backups {
         key: Key,
         era: Era,
         live: Live,
+        journal: Journal,
     ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
         let main = MainPlace::open(&data)?;
@@ -119,6 +122,7 @@ impl Backups {
             asked,
             returning,
             live,
+            journal,
         })))
     }
 

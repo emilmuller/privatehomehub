@@ -38,7 +38,7 @@ async fn changes_can_be_undone_next_to_those_of_others() {
     let administrator = PgPool::connect_with(admin.clone()).await.unwrap();
     database.ensure(&administrator).await.unwrap();
     administrator.close().await;
-    let restore_points = RestorePoints::new(admin.clone(), &database);
+    let restore_points = RestorePoints::new(admin.clone(), &database, &Live::default(), To::Everyone);
     let pool = database.pool(&admin);
     let home = Home::open(pool.clone(), &restore_points, &Live::default(), To::Everyone).await.unwrap();
 

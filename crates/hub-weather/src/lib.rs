@@ -31,7 +31,7 @@ use std::{
     time::Duration,
 };
 
-use hub_home::Home;
+use hub_home::{Home, Journal};
 use hub_live::{Live, To};
 use hub_protocol::weather::{Forecast, LaterDay, More, WeatherDay, WeatherHour};
 use hub_vault::Vault;
@@ -101,12 +101,19 @@ struct Kept {
 }
 
 impl WeatherService {
-    pub fn open(folder: PathBuf, services: Services, home: Home, vault: Vault, live: Live) -> anyhow::Result<Self> {
+    pub fn open(
+        folder: PathBuf,
+        services: Services,
+        home: Home,
+        vault: Vault,
+        live: Live,
+        journal: Journal,
+    ) -> anyhow::Result<Self> {
         std::fs::create_dir_all(&folder)?;
         let places = std::fs::read_dir(&folder)?.flatten().filter_map(|file| place(&file.path())).collect();
         let alerts = read(&folder.join(ALERTS)).unwrap_or_default();
         Ok(Self(Arc::new(Inner {
-            met: Met::new(services)?,
+            met: Met::new(services, journal)?,
             home,
             vault,
             live,
