@@ -2,7 +2,7 @@ use std::{collections::HashSet, rc::Rc, sync::OnceLock};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString, Size,
+    AnyElement, App, Bounds, FontWeight, Global, Hsla, MouseButton, Pixels, PlatformDisplay, Role, SharedString, Size,
     TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowDecorations, WindowId,
     WindowOptions, div, point, px, rgb,
 };
@@ -34,6 +34,125 @@ pub fn remove_system_shadow(window: &Window) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = window;
+}
+
+/// Lets clicks outside of `bounds` go to whatever is below the window, for one that is larger than what is drawn in it.
+pub fn take_clicks_in(bounds: Bounds<Pixels>, window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+
+        let Some(handle) = native(window) else { return };
+        let scale = window.scale_factor();
+        let [left, top] = [bounds.left(), bounds.top()].map(|edge| (f32::from(edge) * scale).floor() as i32);
+        let [right, bottom] = [bounds.right(), bounds.bottom()].map(|edge| (f32::from(edge) * scale).ceil() as i32);
+        // SAFETY: the window is open for as long as it is borrowed, and from here on the region belongs to Windows.
+        #[allow(unsafe_code)]
+        let done = unsafe { SetWindowRgn(handle, Some(CreateRectRgn(left, top, right, bottom)), false) };
+        if done == 0 {
+            tracing::warn!("a window takes the clicks around it");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(error) = shape_on_x11(bounds, window) {
+        tracing::warn!(%error, "a window takes the clicks around it");
+    }
+    // Clicks on a Mac go through whatever is empty in any case.
+    #[cfg(target_os = "macos")]
+    let _ = (bounds, window);
+}
+
+/// gpui only does this with Wayland.
+#[cfg(target_os = "linux")]
+fn shape_on_x11(bounds: Bounds<Pixels>, window: &Window) -> Result<(), Box<dyn std::error::Error>> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use x11rb::{
+        connection::Connection,
+        protocol::{
+            shape::{ConnectionExt, SK, SO},
+            xproto::{ClipOrdering, Rectangle},
+        },
+        rust_connection::RustConnection,
+    };
+
+    thread_local! {
+        static SCREEN: std::cell::OnceCell<RustConnection> = const { std::cell::OnceCell::new() };
+    }
+
+    let RawWindowHandle::Xcb(handle) = HasWindowHandle::window_handle(window)?.as_raw() else { return Ok(()) };
+    let scale = window.scale_factor();
+    let pixels = |length: Pixels| f32::from(length) * scale;
+    let takes = Rectangle {
+        x: pixels(bounds.left()).floor() as i16,
+        y: pixels(bounds.top()).floor() as i16,
+        width: pixels(bounds.size.width).ceil() as u16,
+        height: pixels(bounds.size.height).ceil() as u16,
+    };
+    SCREEN.with(|screen| {
+        if screen.get().is_none() {
+            let _ = screen.set(x11rb::connect(None)?.0);
+        }
+        let Some(screen) = screen.get() else { return Ok(()) };
+        let window = handle.window.get();
+        screen.shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, window, 0, 0, &[takes])?;
+        screen.flush()?;
+        Ok(())
+    })
+}
+
+/// Leaves the keys with the program that somebody uses, also when they click something in this window.
+pub fn never_take_keys(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE,
+        };
+        let Some(handle) = native(window) else { return };
+        // SAFETY: the window is open for as long as it is borrowed, and one bit of its style changes.
+        #[allow(unsafe_code)]
+        unsafe {
+            let style = GetWindowLongPtrW(handle, GWL_EXSTYLE);
+            SetWindowLongPtrW(handle, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+/// Leaves a window out of screenshots and of what others see of a shared screen, whichever program takes them.
+pub fn hide_from_captures(window: &Window) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
+        let Some(handle) = native(window) else { return };
+        // SAFETY: the window is open for as long as it is borrowed.
+        #[allow(unsafe_code)]
+        let done = unsafe { SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE) };
+        if let Err(error) = done {
+            tracing::warn!(%error, "others may see a window that is only for whoever sits here");
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = window;
+}
+
+/// Whether something fills the screen that nothing should come in front of, such as a film, a game or a presentation, or
+/// nobody can see it because it is locked.
+pub fn is_screen_taken() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Shell::{
+            QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+            SHQueryUserNotificationState,
+        };
+        // SAFETY: only asks.
+        #[allow(unsafe_code)]
+        let state = unsafe { SHQueryUserNotificationState() };
+        let taken = [QUNS_NOT_PRESENT, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE];
+        state.is_ok_and(|state| taken.contains(&state))
+    }
+    #[cfg(not(target_os = "windows"))]
+    false
 }
 
 /// Whether [`keep_on_top`] does something on this system.

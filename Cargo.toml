@@ -240,6 +240,7 @@ openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-cip
 openmls_memory_storage = "0.7.0"
 openmls_traits = "0.7.0"
 parquet = { version = "60.2.0", default-features = false, features = ["json", "zstd"] }
+notify = "9.0.1"
 percent-encoding = "2.3"
 psl = "2.1.283"
 pollster = "1.0.3"
@@ -314,6 +315,8 @@ windows-collections = "0.3.2"
 # What `windows` needs to let us be asked by it.
 windows-core = "0.62.2"
 windows-registry = "0.101.0"
+# The version that gpui brings along.
+x11rb = { version = "0.13.2", default-features = false, features = ["shape"] }
 zeroize = { version = "1.9.2", features = ["zeroize_derive"] }
 zxcvbn = "3.1.2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }

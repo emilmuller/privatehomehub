@@ -13,7 +13,7 @@ use futures::{Stream, StreamExt, stream};
 use gpui_kit::{App, Context, Entity, SharedString};
 use hub_app::{
     About, Account, Nudge, Says, follow, keep, nudge, nudge_all, online, own_folder, run_with, set_badge, shown_in,
-    take_back,
+    take_back, window_used_last,
 };
 use hub_calls_ui::Calls;
 use hub_client::{
@@ -256,7 +256,7 @@ impl Chats {
     /// together.
     fn tell_missed(&mut self, cx: &mut Context<Self>) {
         let missed = std::mem::take(&mut self.missed);
-        if !cx.windows().is_empty() {
+        if window_used_last(cx).is_some() {
             return;
         }
         let chats = self.view.chats.iter().filter(|chat| missed.contains(&chat.id) && chat.unread > 0);

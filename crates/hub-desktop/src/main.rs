@@ -17,10 +17,13 @@ mod look;
 mod menus;
 mod pages;
 mod passkeys;
+mod pill;
 mod quick_add;
 mod remember;
+mod screenshots;
 mod search;
 mod sections;
+mod send_to;
 mod settings;
 mod share;
 mod shortcuts;
@@ -65,6 +68,7 @@ fn main() {
         [menus::NEW, section, ..] => Some(Ask::New(section.into())),
         [menus::SEARCH, ..] => Some(Ask::Search),
         [menus::QUICK_ADD, ..] => Some(Ask::QuickAdd),
+        [send_to::SEND_TO, ref files @ ..] => Some(Ask::SendTo(files.iter().map(Into::into).collect())),
         // Only to be there, without a window.
         [start_by_itself::QUIET, ..] => None,
         _ => Some(Ask::Home),
@@ -100,6 +104,8 @@ fn main() {
         menus::init(cx);
         search::init(cx);
         quick_add::init(cx);
+        pill::init(cx);
+        send_to::init(cx);
         anywhere::init(cx);
         window_menu::init(cx);
         tray::init(cx);
