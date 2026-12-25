@@ -16,6 +16,7 @@ mod deeds;
 mod finds;
 mod folder;
 mod groups;
+mod guides;
 mod happenings;
 mod hidden;
 mod ideas;
@@ -32,6 +33,7 @@ mod routes;
 mod secrecy;
 mod settings;
 mod show;
+mod simple;
 mod skills;
 mod spending;
 mod standins;
@@ -236,7 +238,7 @@ impl Shared {
     ) -> hub_ai::Result<Reply> {
         let began = Instant::now();
         let reply = self.reply(who, request, |_| {}).await?;
-        let made = journal::made(who, reply.usage, began.elapsed().as_millis() as u64, None);
+        let made = journal::made(who, request, reply.usage, began.elapsed().as_millis() as u64);
         self.note_request(occasion, request, &reply, made).await;
         Ok(reply)
     }
