@@ -25,8 +25,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, motion::Rise, page, progress_ring,
-    row, smooth,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, motion::Rise, page, place,
+    progress_ring, row, smooth,
 };
 
 use adding::Adding;
@@ -81,7 +81,9 @@ fn explain(error: &Error, cx: &mut App) -> SharedString {
 fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
     let style = cx.style();
     div()
+        .relative()
         .pt(px(12.))
+        .child(place(title.into()))
         .child(div().text_subtitle(&style).child(title))
         .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
 }
@@ -343,7 +345,7 @@ impl Setup {
                 .child(self.services(settings, cx))
                 .child(heading("Add a model", "From a provider or your own computer.", cx))
                 .child(self.sources(0, cx))
-                .child(heading("Usage and limits", "Set a monthly limit to control costs.", cx))
+                .child(heading("Usage and limits", "Costs this month, and limits for everyone at home.", cx))
                 .children(self.limit(settings, cx))
                 .child(self.allowance(settings, cx))
                 .child(self.advanced(cx)),

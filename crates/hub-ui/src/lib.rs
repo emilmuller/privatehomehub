@@ -133,7 +133,7 @@ pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_s
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
-pub use scroll::{Scrolls, with_bar};
+pub use scroll::{Scrolls, place, scroll_to_place, with_bar};
 pub use search::search_key;
 pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;

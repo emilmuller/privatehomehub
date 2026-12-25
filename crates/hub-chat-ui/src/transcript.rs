@@ -19,13 +19,13 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
     Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
+use hub_app::{Account, Loaded, failure, go_to_part, go_to_screen_called, online};
 use hub_client::{
     Session,
     protocol::{
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
         projects::Project,
@@ -1681,10 +1681,15 @@ impl Transcript {
             return aside(Icon::Clock, problem, cx).into_any_element();
         }
         let (others, leaves) = self.others(cx);
+        let is_limit = problem == LIMIT_REACHED;
+        let may_raise = cx.global::<Account>().me.role.is_in_charge();
         let words = match leaves {
+            _ if is_limit && !may_raise => format!("{problem}. An administrator can raise the limit."),
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
+        let raise = Button::new("raise", "Raise the limit")
+            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
         let others = others.into_iter().enumerate().map(|(place, name)| {
             Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
@@ -1697,6 +1702,7 @@ impl Transcript {
                     .flex_wrap()
                     .gap(px(8.))
                     .pt(px(8.))
+                    .children((is_limit && may_raise).then_some(raise))
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )
