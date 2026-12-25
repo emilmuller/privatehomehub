@@ -60,7 +60,7 @@ pub fn who_is_found(
             // One below the other, whatever they say.
             div().w(px(144.)).child(switch).into_any_element()
         } else {
-            let words = if on { "Visible" } else { "Chose to be hidden" };
+            let words = if on { "Visible" } else { "Hidden" };
             div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
         };
         Some(

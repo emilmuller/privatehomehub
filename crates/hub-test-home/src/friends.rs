@@ -137,7 +137,7 @@ async fn move_in(link: &HubLink, bob: &Session, data: &Path) -> anyhow::Result<(
     let hub = Known::from_link(link).await?;
     let first = SignUp { hub_name: Some("The Hansens".into()), ..form("kari", "Kari Hansen") };
     let kari = hub.sign_up(link, first).await?;
-    let nils = invite(&hub, &kari, "nils", "Nils Hansen").await?;
+    let nils = invite(&hub, &kari, "nils", "Nils Hansen", false).await?;
     let ida = kari.add_person("Ida Hansen").await?;
     let (kari_is, nils_is) = (kari.me().await?.person.id, nils.me().await?.person.id);
     for (session, person, picture) in [(&kari, kari_is, "IMG_4236.jpg"), (&nils, nils_is, "IMG_4241.jpg")] {
