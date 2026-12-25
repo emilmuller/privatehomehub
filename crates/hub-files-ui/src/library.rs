@@ -156,6 +156,7 @@ mod tests {
             alike: 0,
             away: false,
             within: None,
+            focus: None,
         }
     }
 

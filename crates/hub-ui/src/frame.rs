@@ -10,16 +10,17 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, DragMoveEvent, ElementId, Empty, FontWeight,
-    Global, MouseButton, Pixels, Point, Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point,
-    px, relative, size,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, MouseButton, Pixels, Point, Role,
+    SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px, relative, size,
 };
 
 use crate::{
     ActiveStyle, Icon, Platform, Sign, StyledText,
-    button::OnClick,
+    arranged::{self, WithBeside, called_here, width_beside},
+    button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
     logo,
+    pull::pull_edge,
     window::window_buttons,
 };
 
@@ -72,6 +73,7 @@ pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
 pub fn forget_window(window: WindowId, cx: &mut App) {
     cx.default_global::<Windows>().0.remove(&window);
     cx.default_global::<Corners>().0.remove(&window);
+    arranged::forget(window, cx);
     drawer::forget(window, cx);
 }
 
@@ -85,9 +87,22 @@ pub fn show_window_menu(window: &Window, cx: &mut App) {
     change_around(window, cx, |around| around.has_menu = true);
 }
 
-/// The button with the menu of the app, for the corner of a window that has one.
-pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
+fn open_window_menu(window: &Window, cx: &App) -> Option<impl Fn(&ClickEvent, &mut Window, &mut App) + use<>> {
     let menu = cx.try_global::<WindowMenu>().filter(|_| around(window, cx).has_menu)?.0;
+    Some(move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+        menu(event.position() + point(px(-12.), px(16.)), window, cx);
+    })
+}
+
+/// The button with the menu of the app, for a window with tabs. Those have their icons at the left, where the one of the
+/// window would be, so the menu is behind an arrow after them.
+pub fn window_menu_arrow(window: &Window, cx: &App) -> Option<Button> {
+    Some(Button::icon_only("window-menu", Icon::ChevronDown, "Menu").on_click(open_window_menu(window, cx)?))
+}
+
+/// The button with the menu of the app, for the corner of a window without tabs.
+pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
+    let open = open_window_menu(window, cx)?;
     let corner = cx.try_global::<Corners>().and_then(|corners| corners.0.get(&window.window_handle().window_id()));
     let style = cx.style();
     let c = &style.colors;
@@ -104,7 +119,7 @@ pub fn window_menu_button(window: &Window, cx: &App) -> Option<AnyElement> {
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))
         .active(|this| this.bg(c.subtle_pressed))
-        .on_click(move |event, window, cx| menu(event.position() + point(px(-12.), px(16.)), window, cx))
+        .on_click(open)
         .child(match corner {
             Some(sign) => sign.size(px(20.)),
             None => logo(px(20.)).into_any_element(),
@@ -124,6 +139,12 @@ pub(crate) fn is_at_top(window: &Window, cx: &App) -> bool {
 
 /// The room that a page has from left to right.
 pub fn page_width(window: &Window, cx: &App) -> Pixels {
+    let whole = whole_page_width(window, cx);
+    whole - width_beside(whole, window, cx)
+}
+
+/// The same with what is beside it, see [`Arranged`](crate::Arranged).
+pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
     window.viewport_size().width - around(window, cx).rail
 }
 
@@ -231,7 +252,9 @@ impl Toolbar {
 }
 
 impl RenderOnce for Toolbar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.title = called_here(self.title, window, cx);
+        self.places = self.places.map(|places| called_here(places, window, cx));
         let style = cx.style();
         let c = &style.colors;
         let active = window.is_window_active();
@@ -452,9 +475,10 @@ fn edge(window: &Window, cx: &App) -> Pixels {
 /// The top of a list that reaches up to the top of the window. It moves the window like the rest of the title bar.
 pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, window: &Window, cx: &App) -> Div {
     let style = cx.style();
+    let title = called_here(title.into(), window, cx);
     // The list hangs under its name then, which is on the title bar.
     if list_folds(window, cx) {
-        let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title.into());
+        let title = div().flex_1().min_w_0().truncate().text_caption(&style).child(title);
         let title = title.text_color(style.colors.text_tertiary);
         return div().flex().flex_none().items_center().h(px(40.)).pl(px(18.)).pr(px(8.)).child(title).child(tools);
     }
@@ -471,7 +495,7 @@ pub fn side_title(title: impl Into<SharedString>, tools: impl IntoElement, windo
         .pr(px(8.))
         .child(drag_area())
         .children(menu)
-        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title.into()))
+        .child(div().relative().flex_1().min_w_0().truncate().text_subtitle(&style).child(title))
         .child(div().relative().flex_none().occlude().child(tools))
 }
 
@@ -503,7 +527,7 @@ pub fn screen(toolbar: Toolbar, body: impl IntoElement, cx: &App) -> Div {
         .flex_col()
         .bg(style.colors.pane)
         .child(toolbar)
-        .child(div().flex().flex_1().min_h_0().w_full().child(body))
+        .child(div().flex().flex_1().min_h_0().w_full().child(WithBeside(body.into_any_element())))
 }
 
 /// A line at the bottom that says how much there is, or what just happened.
@@ -537,8 +561,6 @@ struct Sides(HashMap<&'static str, f32>);
 
 impl Global for Sides {}
 
-struct SideDrag(&'static str);
-
 /// How wide the lists are, to remember it.
 pub fn side_widths(cx: &App) -> HashMap<String, f32> {
     let sides = cx.try_global::<Sides>().map(|sides| &sides.0);
@@ -556,7 +578,7 @@ pub fn side_width(name: &'static str, usual: f32, cx: &App) -> f32 {
     now.or_else(|| cx.try_global::<KnownSides>()?.0.get(name).copied()).unwrap_or(usual)
 }
 
-/// A list beside a page. People can drag its edge.
+/// A list beside a page. People can pull its edge, see [`Side::lay`].
 pub fn side(name: &'static str, edge: Edge, usual: f32, content: impl IntoElement, _: &App) -> Side {
     Side { name, edge, usual, content: content.into_any_element() }
 }
@@ -569,49 +591,38 @@ pub struct Side {
     content: AnyElement,
 }
 
+impl Side {
+    /// Puts it beside `page`, which gets the rest of the room.
+    pub fn lay(self, page: impl IntoElement, cx: &App) -> Div {
+        let Self { name, edge, usual, .. } = self;
+        let width = side_width(name, usual, cx);
+        let on_pull = move |wanted: Option<f32>, _: &mut Window, cx: &mut App| {
+            let wanted = wanted.map_or(usual, |wanted| wanted.clamp(usual * 0.7, usual * 1.9));
+            cx.default_global::<Sides>().0.insert(name, wanted);
+        };
+        // On the line between the two, and over both of them.
+        let line = div().absolute().top_0().bottom_0().w_0().child(pull_edge(name, edge, width, on_pull, cx));
+        let whole = div().relative().size_full().flex();
+        let page = div().flex_1().min_w_0().h_full().child(page);
+        match edge {
+            Edge::Left => whole.child(self).child(page).child(line.left(px(width - 1.))),
+            Edge::Right => whole.child(page).child(self).child(line.right(px(width - 1.))),
+        }
+    }
+}
+
 impl RenderOnce for Side {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self { name, edge, usual, content } = self;
         let style = cx.style();
         let c = &style.colors;
         let width = side_width(name, usual, cx);
-        let (least, most) = (usual * 0.7, usual * 1.9);
         // It hangs under its name then, as high as what is in it, see `with_list`.
         if edge == Edge::Left && list_folds(window, cx) {
             let width = px(width.max(LEAST_UNDER_NAME));
             return div().flex().flex_col().min_h_0().w(width).max_w_full().child(content);
         }
-        let handle = div()
-            .id(name)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(7.))
-            .map(|this| if edge == Edge::Left { this.right(px(-3.)) } else { this.left(px(-3.)) })
-            .cursor(CursorStyle::ResizeLeftRight)
-            .occlude()
-            .child(div().h_full().w(px(1.)).mx(px(3.)))
-            .hover(|this| this.bg(c.accent.opacity(0.35)))
-            .on_drag(SideDrag(name), |_, _, _, cx| cx.new(|_| Empty))
-            .on_drag_move(move |event: &DragMoveEvent<SideDrag>, window, cx| {
-                if event.drag(cx).0 != name {
-                    return;
-                }
-                // The handle stays under the pointer, so what counts is how far away from its middle that is.
-                let away = event.event.position.x - event.bounds.center().x;
-                let away = if edge == Edge::Left { away } else { -away };
-                let wanted = (side_width(name, usual, cx) + away.as_f32()).clamp(least, most);
-                cx.default_global::<Sides>().0.insert(name, wanted);
-                window.refresh();
-            })
-            .on_click(move |event, window, cx| {
-                if event.click_count() == 2 {
-                    cx.default_global::<Sides>().0.insert(name, usual);
-                    window.refresh();
-                }
-            });
         div()
-            .relative()
             .flex_none()
             .w(px(width))
             .h_full()
@@ -619,13 +630,5 @@ impl RenderOnce for Side {
             .border_color(c.divider)
             .map(|this| if edge == Edge::Left { this.border_r_1() } else { this.border_l_1() })
             .child(content)
-            .child(handle)
-    }
-}
-
-/// So that views can be shown while something is dragged.
-impl Render for SideDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
     }
 }

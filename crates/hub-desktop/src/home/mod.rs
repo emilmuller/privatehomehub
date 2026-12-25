@@ -19,7 +19,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Pixels, Point, ScrollHandle, Task,
     Window, canvas, div, px,
 };
-use hub_app::{Account, Badges, keep_clear, on_doing, on_windows_change};
+use hub_app::{Account, Badges, keep_clear, on_arrangement, on_doing, on_windows_change};
 use hub_chat_ui::AtHand;
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize};
 use hub_day_ui::{Folded, Today, Whole};
@@ -31,7 +31,6 @@ use hub_ui::{ActiveStyle, Backdrop, RightClickMenu, flow, has_scene, melt, over_
 use crate::{
     apps,
     desktop::Going,
-    dock::Dock,
     remember::{self, Person},
     updates,
 };
@@ -115,8 +114,7 @@ impl Home {
         hub_house_ui::follow_house(cx);
         let screens = Screens::all(cx);
         cx.observe(&screens, |_, _, cx| cx.notify()).detach();
-        let dock = Dock::of(cx);
-        cx.observe(&dock, |_, _, cx| cx.notify()).detach();
+        on_arrangement(cx, |_, cx| cx.notify());
         let front = Front::of(cx);
         cx.observe_in(&front, window, |this, _, window, cx| this.set_the_scene(window, cx)).detach();
         let photo = cx.new(PhotoOfTheDay::new);

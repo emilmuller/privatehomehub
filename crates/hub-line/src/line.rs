@@ -188,6 +188,8 @@ const REPEATS_FROM: u32 = 800_000;
 const REPEAT: Duration = Duration::from_millis(30);
 /// After so long it is clear whether less gets lost when less is sent.
 const TRIAL: Duration = Duration::from_millis(1300);
+/// If more gets lost again so soon after a trial, and less in the next one, then it was no chance.
+const DOUBTS: Duration = Duration::from_secs(5);
 
 /// Whether two addresses look like the same network. A wrong answer only makes the beginning of a call a little worse.
 fn is_near(one: SocketAddr, other: SocketAddr) -> bool {
@@ -265,10 +267,28 @@ struct Sent {
 struct Losses {
     /// The share that gets lost at the moment. Rises quickly and falls slowly.
     now: f64,
-    /// The share that gets lost all the time.
+    /// The share that gets lost on average.
     usual: f64,
+    /// The same before it became much.
+    before: f64,
     were_much: bool,
     trial: Option<Trial>,
+    /// When less got lost with less. That can be chance.
+    helped: Option<Instant>,
+    /// Trials are in vain where things get lost all the time, so there are fewer and fewer of them.
+    pause: Option<(Instant, Duration)>,
+    climb: Option<Climb>,
+}
+
+/// After less got lost with less, there is a little more every now and then, until something gets lost again. What looks
+/// for more room otherwise sends many packets at once, and on such a line they get lost.
+struct Climb {
+    next: Instant,
+    pause: Duration,
+    /// What was fine.
+    good: u32,
+    /// What was too much.
+    top: u32,
 }
 
 struct Trial {
@@ -276,6 +296,8 @@ struct Trial {
     lost: f64,
     /// How much was sent before.
     room: u32,
+    /// What got lost since, and how often somebody said so.
+    now: (f64, u32),
 }
 
 struct Jammed {
@@ -745,40 +767,83 @@ impl Line {
         // Once is chance.
         let is_much = lost > LOSES + losses.usual * LOSES_MORE;
         let was_much = std::mem::replace(&mut losses.were_much, is_much);
-        let room = match &losses.trial {
-            Some(trial) if now < trial.since + TRIAL => return,
-            Some(trial) => {
-                let helped = lost < trial.lost / 2.;
-                let before = trial.room;
-                losses.trial = None;
-                if helped {
-                    let fits = (f64::from(self.room) / SPARE) as u32;
-                    self.careful = Some(Careful::new(now, fits, PAUSES.0));
-                    return;
-                }
-                losses.usual = losses.usual.max(lost);
-                before
+        let room = if let Some(trial) = &mut losses.trial {
+            if now >= trial.since + CALM {
+                trial.now = (trial.now.0 + lost, trial.now.1 + 1);
             }
-            None if is_much && !was_much => return,
-            None if is_much => {
-                let sent = sent.min(f64::from(self.room));
-                if sent < f64::from(VOICE_ONLY) {
-                    return;
-                }
-                losses.trial = Some(Trial { since: now, lost, room: self.room });
-                ((sent * (1. - lost) * SPARE) as u32).max(VOICE_ONLY)
-            }
-            None => {
-                losses.usual += (lost - losses.usual) / 10.;
+            if now < trial.since + TRIAL {
                 return;
             }
+            let (before, much, less) = (trial.room, trial.lost, trial.now.0 / f64::from(trial.now.1));
+            tracing::debug!("With less, {:.0} % instead of {:.0} % got lost", less * 100., much * 100.);
+            losses.trial = None;
+            let helped = less < much / 2.;
+            // Where hardly anything got lost before, it is clear. Elsewhere it has to happen twice.
+            let is_sure = losses.before < LOSES_SOME || losses.helped.is_some_and(|at| now < at + DOUBTS);
+            if helped && is_sure {
+                (losses.helped, losses.pause) = (None, None);
+                losses.climb = Some(Climb { next: now, pause: PAUSES.0, good: self.room, top: before });
+                self.climb(now, false);
+                return;
+            }
+            losses.helped = helped.then_some(now);
+            if !helped {
+                let pause = losses.pause.map_or(PAUSES.0, |(_, pause)| (pause * 2).min(PAUSES.1));
+                losses.pause = Some((now + pause, pause));
+                losses.usual = losses.usual.max(less);
+            }
+            before
+        } else {
+            if !is_much {
+                losses.before = losses.usual;
+            }
+            losses.usual += (lost - losses.usual) / 10.;
+            if losses.climb.is_some() {
+                self.climb(now, is_much && was_much);
+                return;
+            }
+            let sent = sent.min(f64::from(self.room));
+            let rests = losses.pause.is_some_and(|(until, _)| now < until);
+            if !is_much || !was_much || rests || sent < f64::from(VOICE_ONLY) {
+                return;
+            }
+            tracing::debug!("{:.0} % get lost, so now there is less for a moment", lost * 100.);
+            losses.trial = Some(Trial { since: now, lost, room: self.room, now: (0., 0) });
+            ((sent * (1. - lost) * SPARE) as u32).max(VOICE_ONLY)
         };
         self.room = room;
         self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
         self.steps.push_back(Step::Room(self.fits()));
     }
 
+    fn climb(&mut self, now: Instant, is_too_high: bool) {
+        let Some(climb) = &mut self.losses.climb else { return };
+        let room = if is_too_high {
+            climb.next = now + climb.pause;
+            climb.pause = (climb.pause * 2).min(PAUSES.1);
+            climb.good
+        } else if now < climb.next {
+            return;
+        } else {
+            climb.good = self.room;
+            climb.next = now + CLEAR;
+            (self.room / 5 * 7).min(climb.top)
+        };
+        tracing::debug!("Now there are {} kbit/s", room / 1000);
+        // If as much as before does fit now, this is an ordinary line again.
+        let is_done = room >= climb.top;
+        self.careful = (!is_done).then(|| Careful::new(now, (f64::from(room) / SPARE) as u32, PAUSES.1));
+        if is_done {
+            self.losses.climb = None;
+        }
+        self.room = room;
+        self.rtc.bwe().reset(Bitrate::from(u64::from(room)));
+        self.look();
+        self.steps.push_back(Step::Room(self.fits()));
+    }
+
     fn jam(&mut self, now: Instant, waits: Duration, all: u32) {
+        self.losses.climb = None;
         self.calm = None;
         let fits = (f64::from(all) * SPARE) as u32;
         let jammed = self.jam_begins(now);

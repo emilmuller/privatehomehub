@@ -2,7 +2,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Window, div, px};
 use hub_app::Section;
 use hub_client::protocol::front::{HomeKind, HomeThing, Wish};
+use hub_screens_ui::Screens;
 use hub_ui::{ActiveStyle, Card, Icon, Segmented, StyledText, page, row, switch};
+
+use uuid::Uuid;
 
 use crate::home::front::Front;
 
@@ -12,7 +15,10 @@ pub const HOME_SCREEN: Section = Section::new("home-screen", "Home screen", Icon
 .setting();
 
 /// What is on Home: whether it is chosen automatically, and what of it somebody always or never wants there.
-struct HomeScreenPage(Entity<Front>);
+struct HomeScreenPage {
+    front: Entity<Front>,
+    screens: Entity<Screens>,
+}
 
 /// Something that can be on Home, whether it is there right now or not.
 struct Known {
@@ -25,27 +31,29 @@ impl HomeScreenPage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let front = Front::of(cx);
         cx.observe(&front, |_, _, cx| cx.notify()).detach();
-        Self(front)
+        let screens = Screens::all(cx);
+        cx.observe(&screens, |_, _, cx| cx.notify()).detach();
+        Self { front, screens }
     }
 
     fn automatic(&self, cx: &mut Context<Self>) -> Card {
-        let is_on = self.0.read(cx).page().is_none_or(|page| page.automatic);
+        let is_on = self.front.read(cx).page().is_none_or(|page| page.automatic);
         let words = match is_on {
             true => "Home shows what matters at the moment. It doesn't change while you're looking at it.",
             false => "Home stays the same. Urgent items still show up.",
         };
-        let front = self.0.clone();
+        let front = self.front.clone();
         let turn = switch("automatic", if is_on { "On" } else { "Off" }, is_on, cx, move |is_on, _, cx| {
             front.update(cx, |front, cx| front.set_automatic(is_on, cx));
         });
-        let icon = Icon::Sparkle.size(px(24.)).text_color(cx.style().colors.text_secondary);
+        let icon = Icon::Assistant.size(px(24.)).text_color(cx.style().colors.text_secondary);
         let title = "Update automatically";
         Card::new().flush().child(row(icon, title, words, vec![turn.into_any_element()], true, cx))
     }
 
     /// By name, so that nothing moves when something else is chosen.
     fn known(&self, cx: &App) -> Vec<Known> {
-        let Some(page) = self.0.read(cx).page() else { return vec![] };
+        let Some(page) = self.front.read(cx).page() else { return vec![] };
         let is_passing = |thing: &HomeThing| matches!(thing.kind, HomeKind::Notice | HomeKind::Private);
         let placed = page.things.iter().filter(|placed| !is_passing(&placed.thing)).map(|placed| Known {
             thing: placed.thing.clone(),
@@ -62,6 +70,12 @@ impl HomeScreenPage {
         known
     }
 
+    fn icon_of_screen(&self, thing: &HomeThing, cx: &App) -> Option<Icon> {
+        let id = Uuid::parse_str(&thing.id).ok().filter(|_| thing.kind == HomeKind::Screen)?;
+        let screen = self.screens.read(cx).get(id)?;
+        Some(hub_screens_ui::icon(&screen.icon))
+    }
+
     fn things(&self, cx: &App) -> Card {
         const CHOICES: [Option<bool>; 3] = [None, Some(true), Some(false)];
         let color = cx.style().colors.text_secondary;
@@ -69,7 +83,8 @@ impl HomeScreenPage {
             let selected = CHOICES.iter().position(|choice| *choice == wish.show).unwrap_or(0);
             let id = SharedString::from(format!("show-{:?}-{}", thing.kind, thing.id));
             let (icon, words) = looks(thing.kind);
-            let front = self.0.clone();
+            let icon = self.icon_of_screen(&thing, cx).unwrap_or(icon);
+            let front = self.front.clone();
             let names = ["Automatic", "Always", "Never"].map(SharedString::from).to_vec();
             let pick = Segmented::of(id, names, selected, move |index, _, cx| {
                 front.update(cx, |front, cx| front.want(thing.clone(), |wish| wish.show = CHOICES[index], cx));
@@ -93,8 +108,8 @@ fn looks(kind: HomeKind) -> (Icon, &'static str) {
         HomeKind::Photo => (Icon::Photos, "One of your best photos, in the background or as a picture"),
         HomeKind::Theme => (Icon::Named("art"), "The background of your theme"),
         HomeKind::SetUp => (Icon::Settings, "Suggestions for setting up your hub"),
-        HomeKind::Screen => (Icon::Sparkle, "Made by the assistant"),
-        HomeKind::Notice | HomeKind::Private | HomeKind::Other => (Icon::Sparkle, ""),
+        HomeKind::Screen => (Icon::Assistant, "Made by the assistant"),
+        HomeKind::Notice | HomeKind::Private | HomeKind::Other => (Icon::Assistant, ""),
     }
 }
 

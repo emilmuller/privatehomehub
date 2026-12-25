@@ -21,7 +21,7 @@ mod store;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::{Duration, Instant},
@@ -29,7 +29,7 @@ use std::{
 
 use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
-use hub_notice::Asked;
+use hub_notice::{Answer, Asked};
 use hub_protocol::front::{ChosenBy, HomePage, HomePlaced, HomeThing, HomeWish, Wish};
 use jiff::{SignedDuration, Timestamp, civil::Weekday, tz::TimeZone};
 use uuid::Uuid;
@@ -75,7 +75,11 @@ pub struct Setup {
     pub private_homes: PrivateHomes,
     pub has_ai: Box<dyn Fn() -> bool + Send + Sync>,
     pub ask: Box<Ask>,
+    pub left_out: Box<LeftOut>,
 }
+
+/// The keys of the pages that somebody has hidden, or that something else stands in for. They have nothing on Home.
+pub type LeftOut = dyn Fn(Uuid, Uuid) -> Answer<'static, HashSet<String>> + Send + Sync;
 
 /// Cheap to clone.
 #[derive(Clone)]
@@ -131,7 +135,12 @@ impl Fronts {
     /// Everything that the parts of the hub have for Home right now.
     async fn offers(&self, asked: &Asked) -> Vec<Offer> {
         let parts = self.0.parts.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let answers = join_all(parts.iter().map(|part| tokio::time::timeout(PATIENCE, part.offers(asked)))).await;
+        let answers = join_all(parts.iter().map(|part| tokio::time::timeout(PATIENCE, part.offers(asked))));
+        let (answers, left_out) = futures::join!(answers, (self.0.setup.left_out)(asked.user, asked.person));
+        let left_out = left_out.unwrap_or_else(|error| {
+            tracing::warn!("Nobody knows which pages are hidden: {error}");
+            HashSet::new()
+        });
         let mut said = self.0.said.lock().unwrap_or_else(PoisonError::into_inner);
         let mut offers = Vec::new();
         for (part, answer) in parts.iter().zip(answers) {
@@ -149,6 +158,7 @@ impl Fronts {
                 }
             }
         }
+        offers.retain(|offer| offer.thing.page().is_none_or(|page| !left_out.contains(&*page)));
         offers
     }
 

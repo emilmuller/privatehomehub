@@ -321,26 +321,9 @@ pub fn why(placed: &HomePlaced) -> String {
 
 /// Tells the hub what somebody opened, which helps it to choose.
 pub fn opened(key: &str, cx: &App) {
-    let Some(thing) = thing_of(key) else { return };
+    let Some(thing) = HomeThing::of_page(key) else { return };
     let session = Account::session(cx);
     online(cx, async move { session.opened_on_home(&thing).await }).detach();
-}
-
-/// What a section or a screen is on Home, by the key of what somebody opened.
-fn thing_of(key: &str) -> Option<HomeThing> {
-    if let Some((hub_screens_ui::SCREEN, screen)) = key.split_once(':') {
-        return Some(HomeThing::new(HomeKind::Screen, screen));
-    }
-    Some(
-        match key {
-            "calendar" => HomeKind::Upcoming,
-            "weather" => HomeKind::Weather,
-            "house" => HomeKind::House,
-            "photos" => HomeKind::Photo,
-            _ => return None,
-        }
-        .into(),
-    )
 }
 
 #[cfg(test)]

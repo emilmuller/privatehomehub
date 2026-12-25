@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, Window, div, px};
 use hub_ui::{ActiveStyle, StyledText, dialog_content, open_dialog};
 
-use crate::{commands::keys, desk, dock::pinned};
+use crate::{commands::keys, desk, dock::pinned, sections::creates};
 
 type Lines = Vec<(SharedString, String)>;
 
@@ -14,7 +14,7 @@ struct Shortcuts {
 
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut groups = Vec::new();
-    if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
+    if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {
         groups.push(("This page", vec![(create.name.into(), "Ctrl+N".to_owned())]));
     }
     let line = |what: &'static str, keys: &str| (what.into(), keys.to_owned());

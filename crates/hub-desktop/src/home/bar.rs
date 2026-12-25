@@ -6,7 +6,7 @@ use gpui_kit::{Anchor, App, Context, SharedString, Window, div, px};
 use hub_app::{Account, all_doing};
 use hub_client::protocol::front::{HomeKind, HomeSize};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
-use hub_ui::{ActiveStyle, Busy, Button, Icon, Kind, Light, Picked, Profile, StyledText, Toolbar, menu, pane};
+use hub_ui::{ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, menu, pane};
 
 use super::{Home, NARROW, Up};
 use crate::{
@@ -128,7 +128,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
                 .hover(move |this| this.bg(over))
                 .active(move |this| this.bg(pressed)),
         )
-        .child(Light::new("ask-light-itself", px(15.)))
+        .child(AssistantIcon::new("ask-light-itself", px(15.)))
         .child(
             div()
                 .flex_1()
@@ -147,7 +147,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
 fn update(cx: &App) -> Option<impl IntoElement + use<>> {
     let NewVersion::Here { news, .. } = cx.global::<NewVersion>() else { return None };
     let hint = news.first().cloned().unwrap_or_else(|| "Your open windows will be restored".into());
-    let button = Button::new("new-version", "Update the app").small().icon(Icon::Sparkle).folds().hint(hint);
+    let button = Button::new("new-version", "Update the app").small().icon(Icon::Refresh).folds().hint(hint);
     Some(button.on_click(|_, _, cx| updates::use_it(cx)))
 }
 

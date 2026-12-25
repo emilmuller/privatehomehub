@@ -859,6 +859,14 @@ pub fn on_off(
     Switch { id: id.into(), name: name.into(), label, on, on_change: Rc::new(on_change) }
 }
 
+/// How wide that is, for a line in a list that has none.
+pub const ON_OFF: Pixels = px(TRACK + BETWEEN + WORD);
+
+const TRACK: f32 = 38.;
+const BETWEEN: f32 = 12.;
+/// "On" takes as much room as "Off", so that nothing moves.
+const WORD: f32 = 24.;
+
 #[derive(IntoElement)]
 struct Switch {
     id: ElementId,
@@ -870,10 +878,7 @@ struct Switch {
 
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const TRACK: f32 = 38.;
         const THUMB: f32 = 14.;
-        /// "On" takes as much room as "Off", so that nothing moves.
-        const WORD: f32 = 24.;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
@@ -908,7 +913,7 @@ impl RenderOnce for Switch {
             .flex_none()
             .max_w_full()
             .items_center()
-            .gap(px(12.))
+            .gap(px(BETWEEN))
             .text_body(&style)
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| on_change(!on, window, cx))

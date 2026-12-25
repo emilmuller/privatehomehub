@@ -244,7 +244,7 @@ fn wishes(hands: &Hands, placed: &HomePlaced) -> Offers {
         want(|wish| *wish = Wish { show: Some(false), ..Default::default() }),
     ));
     if !placed.wish.is_empty() {
-        let reset = Picked::from("Choose automatically").icon(Icon::Sparkle);
+        let reset = Picked::from("Choose automatically").icon(Icon::Assistant);
         offers.push((reset, want(|wish| *wish = Default::default())));
     }
     offers

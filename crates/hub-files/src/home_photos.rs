@@ -250,12 +250,12 @@ impl Files {
                 }
                 Err(FilesError::Picture(error)) => {
                     tracing::warn!("A preview cannot be read: {error}");
-                    hub_media::Looks { sharp: 0., unrest: 1., light: 1., print: Vec::new() }
+                    hub_media::Looks { sharp: 0., unrest: 1., light: 1., focus: (0.5, 0.5), print: Vec::new() }
                 }
                 Err(error) => return Err(error),
             };
             sqlx::query(
-                "insert into looks (source, sharp, unrest, light, print, traits) select id, $2, $3, $4, $5, $6 from blobs where id = $1
+                "insert into looks (source, sharp, unrest, light, print, traits, focus_x, focus_y) select id, $2, $3, $4, $5, $6, $7, $8 from blobs where id = $1
                  on conflict do nothing",
             )
             .bind(source)
@@ -264,6 +264,8 @@ impl Files {
             .bind(seen.light)
             .bind(&seen.print)
             .bind(traits(&seen.print))
+            .bind(seen.focus.0)
+            .bind(seen.focus.1)
             .execute(&self.0.pool)
             .await?;
         }
@@ -369,6 +371,7 @@ impl Candidate {
             alike: 0,
             away: false,
             within: None,
+            focus: None,
         };
         let faces = row.face_top.zip(row.face_bottom).map(|(top, bottom)| (top + bottom) / 2.);
         HomePhoto { photo, reason: self.reason, faces }

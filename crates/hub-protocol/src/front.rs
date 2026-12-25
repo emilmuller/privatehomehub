@@ -6,7 +6,11 @@
 //!
 //! Anybody in the room can look at it, so nothing private is ever offered.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
+
+use crate::customize::SCREEN;
 
 /// What changes when something else was chosen for Home. What is on it has topics of its own.
 pub const HOME_PAGE: &str = "home_pages";
@@ -23,6 +27,27 @@ pub struct HomeThing {
 impl HomeThing {
     pub fn new(kind: HomeKind, id: impl ToString) -> Self {
         Self { kind, id: id.to_string() }
+    }
+
+    /// The page that it is a part of, by its key in [`customize`](crate::customize).
+    pub fn page(&self) -> Option<Cow<'static, str>> {
+        Some(match self.kind {
+            HomeKind::Upcoming | HomeKind::Schedule => "calendar".into(),
+            HomeKind::Weather => "weather".into(),
+            HomeKind::House => "house".into(),
+            HomeKind::Photo => "photos".into(),
+            HomeKind::Screen => format!("{SCREEN}{}", self.id).into(),
+            _ => return None,
+        })
+    }
+
+    /// What a page has on Home, if it has anything there.
+    pub fn of_page(key: &str) -> Option<Self> {
+        if let Some(screen) = key.strip_prefix(SCREEN) {
+            return Some(Self::new(HomeKind::Screen, screen));
+        }
+        let kinds = [HomeKind::Upcoming, HomeKind::Weather, HomeKind::House, HomeKind::Photo];
+        kinds.into_iter().map(Self::from).find(|thing| thing.page().is_some_and(|page| page == key))
     }
 }
 

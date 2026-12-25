@@ -994,6 +994,17 @@ async fn photos_in_the_calendar() {
     assert_eq!(his.iter().map(|(day, _, count)| (*day, *count)).collect::<Vec<_>>(), [(10, 3), (12, 1), (21, 1)]);
     assert_eq!((his[0].1.last(), &his[1].1), (Some(&screenshot), &vec![private]));
 
+    // Where a photo is cut, the faces in it stay in view.
+    let me = emil.me().await.unwrap().person.id;
+    let face = Some(Face { x: 0.6, y: 0.1, width: 0.2, height: 0.2 });
+    emil.add_tag(one, &NewTag { person: me, home: None, name: String::new(), face }).await.unwrap();
+    let request =
+        AgendaRequest { from: march, to: april, time_zone: "Europe/Copenhagen".into(), calendars: vec![calendar.id] };
+    let agenda = anna.agenda(&request).await.unwrap();
+    let Look::Photos { photos: march_10, .. } = &agenda.occurrences[0].look else { panic!() };
+    let (x, y) = march_10.iter().find(|photo| photo.id == one).unwrap().focus.unwrap();
+    assert!((x - 0.7).abs() < 0.001 && (y - 0.2).abs() < 0.001, "{x} {y}");
+
     // An album that only one of them has is empty for the others, also in a calendar for everybody.
     let album = emil.create_album(&NewAlbum { space: Space::Private, name: "Mine".into() }).await.unwrap();
     for photo in [secret, private] {

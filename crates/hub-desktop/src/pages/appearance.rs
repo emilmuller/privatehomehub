@@ -1,6 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
-use hub_app::{HomeLocation, HomeThemes, Section};
+use hub_app::{HomeLocation, HomeThemes, Part, Section};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
@@ -13,7 +13,12 @@ use crate::look;
 pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::Named("art"), |window, cx| {
     cx.new(|cx| AppearancePage::new(window, cx)).into()
 })
-.setting();
+.setting()
+.parts(&[
+    Part::of("Dark mode", Icon::Named("art")),
+    Part::of("Seasonal themes", Icon::Named("art")),
+    Part::of("Holiday themes", Icon::Named("art")),
+]);
 
 /// How the app looks: a theme, and light or dark.
 struct AppearancePage {

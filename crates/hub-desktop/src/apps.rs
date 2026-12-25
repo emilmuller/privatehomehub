@@ -7,7 +7,7 @@ use gpui_kit::{
     AnimationExt, AnyElement, App, Context, Div, KeyDownEvent, MouseButton, Pixels, SharedString, SpringAnimation,
     Window, div, px,
 };
-use hub_app::{go_to_and, open_window};
+use hub_app::{arrangement, go_to, go_to_and, hide_page, is_arranged, open_window};
 use hub_ui::{
     ActiveStyle, Button, Icon, Launcher, Picked, RightClickMenu, Tile, badge, front, head,
     motion::{GLIDE, TOUCH},
@@ -16,7 +16,8 @@ use hub_ui::{
 
 use crate::{
     desk,
-    dock::{Dock, Entry, all, pinned},
+    dock::{Entry, all, pin, pinned, place},
+    pages::CUSTOMIZE,
     sections::{SETTINGS, thing},
 };
 
@@ -41,7 +42,7 @@ type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 ///
 /// `toggle` shows and hides "All apps", and `is_up` is whether they are there.
 pub fn dock(room: Pixels, is_up: bool, toggle: Then, cx: &mut App) -> (Div, f32) {
-    let is_here = Dock::of(cx).read(cx).is_here();
+    let is_here = is_arranged(cx);
     let pinned = pinned(cx);
     let is_in = |entry: &Entry| pinned.iter().any(|other| other.key == entry.key);
     let others: Vec<Entry> = all(cx).into_iter().filter(|entry| !is_in(entry)).collect();
@@ -66,7 +67,7 @@ pub fn dock(room: Pixels, is_up: bool, toggle: Then, cx: &mut App) -> (Div, f32)
         let color = cx.style().colors.text.opacity(0.16);
         div().flex_none().w(LINE - GAP).flex().justify_center().child(div().w(px(1.)).my(px(14.)).bg(color))
     });
-    let place = pinned.len();
+    let after = pinned.len();
     let first = pinned.into_iter().enumerate().map(|(at, entry)| {
         let (key, name) = (entry.key.clone(), SharedString::from(format!("pinned-{}", entry.key)));
         let radius = cx.style().metrics.card_radius;
@@ -79,14 +80,14 @@ pub fn dock(room: Pixels, is_up: bool, toggle: Then, cx: &mut App) -> (Div, f32)
             .on_drop(move |carried: &Carried, _, cx| {
                 cx.stop_propagation();
                 let from = carried.0.key.clone();
-                Dock::of(cx).update(cx, |dock, cx| dock.place(&from, &key, cx));
+                place(&from, &key, cx);
             })
             .child(launcher(entry.clone(), true, width));
         glides.put(at, &entry.key, it)
     });
     let first: Vec<_> = first.collect();
-    let last = place + open.len();
-    let then = open.into_iter().zip(place..).map(|(entry, at)| {
+    let last = after + open.len();
+    let then = open.into_iter().zip(after..).map(|(entry, at)| {
         let key = entry.key.clone();
         glides.put(at, &key, launcher(entry, false, width))
     });
@@ -123,10 +124,7 @@ pub fn dock(room: Pixels, is_up: bool, toggle: Then, cx: &mut App) -> (Div, f32)
         .p(AROUND)
         .on_key_down(goes)
         // Beside the others it goes to the end.
-        .on_drop(|carried: &Carried, _, cx| {
-            let key = carried.0.key.clone();
-            Dock::of(cx).update(cx, |dock, cx| dock.pin(&key, true, cx));
-        })
+        .on_drop(|carried: &Carried, _, cx| pin(&carried.0.key, true, cx))
         .child(glides.sheet(pane(cx.style().metrics.card_radius + AROUND)))
         .child(all);
     (div().flex().justify_center().child(sheet), rows)
@@ -207,11 +205,9 @@ pub fn all_apps(room: Pixels, fold: Then, cx: &mut App) -> Div {
     let whole = room + INNER * 2.;
     let columns = ((whole + GAP) / (TILE + GAP)).floor().clamp(1., 4.);
     let width = ((whole + GAP) / columns - GAP).floor();
-    let mut all = all(cx);
-    all.sort_by_key(|entry| entry.name.to_lowercase());
-    let dock = Dock::of(cx);
+    let all = all(cx);
     let tiles = all.into_iter().map(|entry| {
-        let is_pinned = dock.read(cx).has(&entry.key);
+        let is_pinned = arrangement(cx).is_pinned(&entry.key);
         tile(entry, is_pinned, fold.clone(), cx).w(width)
     });
     let tiles: Vec<_> = tiles.collect();
@@ -233,26 +229,26 @@ fn tile(entry: Entry, is_pinned: bool, fold: Then, cx: &App) -> gpui_kit::Statef
     let style = cx.style();
     let key = entry.key.clone();
     let group = SharedString::from(format!("app-{key}"));
-    let pin = {
+    let button = {
         let key = key.clone();
         let name = if is_pinned { "Unpin from Home" } else { "Pin to Home" };
         Button::icon_only(SharedString::from(format!("pin-{key}")), Icon::Named("pin"), name).small().on_click(
             move |_, _, cx| {
                 cx.stop_propagation();
-                Dock::of(cx).update(cx, |dock, cx| dock.pin(&key, !is_pinned, cx));
+                pin(&key, !is_pinned, cx);
             },
         )
     };
-    let pin = div()
+    let button = div()
         .flex_none()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         // Quieter where nothing is pinned yet, so that the two are not taken for each other.
         .when(!is_pinned, |this| this.opacity(0.6).invisible().group_hover(group.clone(), |this| this.visible()))
-        .child(pin);
+        .child(button);
     let words =
         two_lines(front(entry.icon.size(px(32.)).painted()), entry.name.clone(), entry.about.clone(), false, cx)
             .when(entry.waiting > 0, |this| this.child(badge(entry.waiting, &style)))
-            .child(pin);
+            .child(button);
     let label = format!("{}. {}", entry.name, entry.about);
     let open = {
         let (key, is_whole) = (key.clone(), entry.is_whole);
@@ -285,6 +281,8 @@ fn choices(
         Apart,
         Make(&'static str, hub_app::Create),
         Pin,
+        Hide,
+        Customize,
     }
     let entry = all(cx).into_iter().find(|entry| entry.key == *key);
     let icon = entry.as_ref().map_or(Icon::Window, |entry| entry.icon);
@@ -293,18 +291,25 @@ fn choices(
     if entry.as_ref().is_some_and(|entry| entry.is_whole) && key != SETTINGS {
         all.push((Picked::from("Open in new window").icon(Icon::Window), Act::Apart));
     }
-    if let Some((section, create)) = entry.and_then(|entry| entry.create) {
+    if let Some((section, create)) = entry.as_ref().and_then(|entry| entry.create) {
         all.push((Picked::from(create.name).icon(Icon::Add).divided(), Act::Make(section, create)));
     }
     let name = if is_pinned { "Unpin from Home" } else { "Pin to Home" };
     all.push((Picked::from(name).icon(Icon::Named("pin")).divided(), Act::Pin));
+    if key != SETTINGS {
+        all.push((Picked::from("Hide").icon(Icon::Named("eye-off")), Act::Hide));
+        all.push((Picked::from("Customize").icon(CUSTOMIZE.icon), Act::Customize));
+    }
+    let name = entry.map(|entry| entry.name).unwrap_or_default();
     let (options, acts): (Vec<_>, Vec<_>) = all.into_iter().unzip();
     let key = key.clone();
     let pick = move |index: usize, _: &mut Window, cx: &mut App| match acts[index] {
         Act::Open => desk::open(&key, cx),
         Act::Apart => open_apart(&key, cx),
         Act::Make(section, create) => go_to_and(section, move |window, cx| (create.make)(window, cx), cx),
-        Act::Pin => Dock::of(cx).update(cx, |dock, cx| dock.pin(&key, !is_pinned, cx)),
+        Act::Pin => pin(&key, !is_pinned, cx),
+        Act::Hide => hide_page(key.clone(), name.clone(), cx),
+        Act::Customize => go_to(CUSTOMIZE.id, cx),
     };
     (options, pick)
 }

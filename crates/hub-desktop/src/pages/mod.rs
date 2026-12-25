@@ -1,4 +1,5 @@
 mod appearance;
+mod customize;
 mod devices;
 mod files;
 mod home_screen;
@@ -10,6 +11,7 @@ mod updates;
 mod your_home;
 
 pub use appearance::APPEARANCE;
+pub use customize::CUSTOMIZE;
 pub use devices::DEVICES;
 pub use files::FILES_HERE;
 pub use home_screen::HOME_SCREEN;

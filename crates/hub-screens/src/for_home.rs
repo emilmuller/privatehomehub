@@ -1,8 +1,14 @@
 //! What screens have for Home. Every screen of the family with a `glance()`, such as the chores, is offered there.
 
+use std::collections::HashSet;
+
 use hub_front::{Offer, Offers, Worth};
 use hub_notice::{Answer, Asked};
-use hub_protocol::front::{HomeKind, HomeSize, HomeThing};
+use hub_protocol::{
+    customize::SCREEN,
+    front::{HomeKind, HomeSize, HomeThing},
+};
+use uuid::Uuid;
 
 use crate::{Asking, ScreenError, Screens, list};
 
@@ -17,6 +23,21 @@ impl Offers for Screens {
 }
 
 impl Screens {
+    /// The pages that have nothing on Home, because somebody has hidden them or a screen of the family stands in for them.
+    pub async fn left_out(&self, user: Uuid, person: Uuid) -> Result<HashSet<String>, ScreenError> {
+        let asking = Asking { user, person };
+        let (arrangement, screens) = tokio::try_join!(self.arrangement(asking), self.list(asking))?;
+        let mut left_out: HashSet<String> = arrangement.hidden().map(str::to_owned).collect();
+        for screen in screens.into_iter().filter(|screen| !screen.private) {
+            let Some(page) = screen.replaces else { continue };
+            // It is hidden together with the page that it stands in for.
+            if !left_out.insert(page) {
+                left_out.insert(format!("{SCREEN}{}", screen.id));
+            }
+        }
+        Ok(left_out)
+    }
+
     async fn for_home(&self, asked: &Asked) -> Result<Vec<Offer>, ScreenError> {
         let asking = Asking { user: asked.user, person: asked.person };
         let mut glances = self.glances(asking, asked.zone.iana_name()).await?;

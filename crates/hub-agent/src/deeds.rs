@@ -119,6 +119,47 @@ pub static DEEDS: &[Deed] = &[
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
+    // The app itself
+    deed(
+        "app.pages",
+        "GET",
+        "/arrangement/pages",
+        Looks,
+        "",
+        "All pages of the app with their keys. Those pinned to Home come first, in their order, and the others by name.",
+    ),
+    deed(
+        "app.change",
+        "POST",
+        "/customizations",
+        Shared,
+        "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
+        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only the owner can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+    ),
+    deed(
+        "app.changes",
+        "GET",
+        "/customizations",
+        Looks,
+        "",
+        "Everything that was changed about the app, the newest first: pages, screens, additions and rules, with who did it and why.",
+    ),
+    deed(
+        "app.undo",
+        "POST",
+        "/customizations/{id}/undo",
+        Shared,
+        "{ id }",
+        "Undoes one change of app.changes. Take it back with app.restore.",
+    ),
+    deed(
+        "app.restore",
+        "POST",
+        "/customizations/{id}/restore",
+        Shared,
+        "{ id }",
+        "Does an undone change again, or brings back this version of a screen.",
+    ),
     // Projects
     deed(
         "projects.remove",
@@ -271,7 +312,7 @@ pub static DEEDS: &[Deed] = &[
         "letters.accept",
         "POST",
         "/papers/{id}/accept",
-        Mine,
+        Shared,
         "{ id, body: { proposal: id }[] }",
         "Adds what a letter leads to. Undo it with letters.take_back.",
     ),

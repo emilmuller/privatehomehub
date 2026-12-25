@@ -107,6 +107,7 @@ pub struct Hub {
     outside_calendar_work: JoinHandle<()>,
     meeting_work: JoinHandle<()>,
     weather_work: JoinHandle<()>,
+    rule_work: JoinHandle<()>,
     file_work: JoinHandle<()>,
     agents: Agents,
     ai_work: JoinHandle<()>,
@@ -405,6 +406,13 @@ impl Hub {
                     Box::pin(async move { agents.ask_briefly_for(user, person, system, facts).await })
                 }
             }),
+            left_out: Box::new({
+                let screens = screens.clone();
+                move |user, person| {
+                    let screens = screens.clone();
+                    Box::pin(async move { screens.left_out(user, person).await.map_err(|error| error.to_string()) })
+                }
+            }),
         });
         fronts.add(days.clone());
         fronts.add(notices.clone());
@@ -529,6 +537,7 @@ impl Hub {
                 live.clone(),
             )),
             weather_work: tokio::spawn(weather.keep_up()),
+            rule_work: tokio::spawn(screens.keep_rules(live.clone(), databases.vault.clone())),
             calendars,
             file_work: tokio::spawn(files.work()),
             ai_work: tokio::spawn(agents.clone().resume(accounts)),
@@ -594,6 +603,7 @@ impl Hub {
         self.outside_calendar_work.abort();
         self.meeting_work.abort();
         self.weather_work.abort();
+        self.rule_work.abort();
         self.file_work.abort();
         self.ai_work.abort();
         self.ai_care.abort();

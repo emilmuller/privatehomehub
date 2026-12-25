@@ -782,7 +782,7 @@ impl Reading {
                 .child(words)
         };
         let changed = edited(card.changed_by.as_deref(), card.changed_at);
-        let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Sparkle };
+        let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Assistant };
         div()
             .flex()
             .flex_col()
@@ -966,7 +966,7 @@ impl Reading {
                                     .gap(px(5.))
                                     .text_caption(&style)
                                     .child(
-                                        if edit.by.is_some() { Icon::Person } else { Icon::Sparkle }
+                                        if edit.by.is_some() { Icon::Person } else { Icon::Assistant }
                                             .size(px(12.))
                                             .flex_none(),
                                     )

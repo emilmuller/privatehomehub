@@ -295,7 +295,7 @@ impl Render for Quick {
                     .child(if self.saving {
                         progress_ring("saving", px(14.), cx).into_any_element()
                     } else {
-                        Icon::Sparkle.size(px(14.)).text_color(c.accent_text).into_any_element()
+                        Icon::Assistant.size(px(14.)).text_color(c.accent_text).into_any_element()
                     })
                     .child(
                         div().flex_1().min_w_0().child(

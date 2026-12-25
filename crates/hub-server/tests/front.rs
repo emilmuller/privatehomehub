@@ -61,6 +61,19 @@ async fn everybody_decides_what_is_on_their_own_home() {
     assert_eq!(emil.want_on_home(&before).await.unwrap(), never);
     assert_eq!(page(&emil).await, plain);
 
+    // A page that somebody has hidden has nothing there either.
+    let hide = serde_json::from_value(json!({ "pages": { "calendar": { "hidden": true } } })).unwrap();
+    let has_events = |page: &HomePage| {
+        let others = page.others.iter().map(|other| other.thing.kind);
+        others.chain(kinds(page)).any(|kind| kind == HomeKind::Upcoming)
+    };
+    assert!(has_events(&plain));
+    let hidden = emil.customize(&hide).await.unwrap();
+    assert!(!has_events(&page(&emil).await));
+    assert!(has_events(&page(&anna).await));
+    emil.undo_customization(hidden.id).await.unwrap();
+    assert_eq!(page(&emil).await, plain);
+
     // It stays as it is, although there is something else to show.
     emil.set_home_automatic(false).await.unwrap();
     let at = hub_client::protocol::Location {

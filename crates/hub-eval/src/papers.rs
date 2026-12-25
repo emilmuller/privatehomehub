@@ -6,7 +6,7 @@ use crate::{tasks::says, world::World};
 
 const RECEIPT: &[u8] = include_bytes!("../../hub-test-home/papers/dishwasher-receipt.jpg");
 const BOILER: &[u8] = include_bytes!("../../hub-test-home/papers/boiler-manual.pdf");
-const INSURANCE: &[u8] = include_bytes!("../../hub-test-home/papers/insurance.pdf");
+pub const INSURANCE: &[u8] = include_bytes!("../../hub-test-home/papers/insurance.pdf");
 const PAINT: &[u8] = include_bytes!("../../hub-test-home/papers/paint-colours.md");
 
 tasks! {

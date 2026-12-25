@@ -75,11 +75,13 @@ comment: message message-circle message-square speech
   blue shape 2,3~4 22,3~4 22,17~4 11.5,17 6.5,21.5~0.8 6.5,17 2,17~4
   white w1.5 line 7,8 17,8
   white w1.5 line 7,12 13,12
-assistant: sparkle sparkles ai magic bot wand-sparkles wand brain
-  *ink spark 10.5,13.5 8.5
-  !accent spark 19,5.5 3.7
-  blue spark 10.5,13 9.5
-  sky spark 19,5 4
+assistant: ai bot brain
+  !ink blob 20.48,7.1 23.18,11.79 21.58,17.78 16.89,20.48 12.21,23.18 6.22,21.58 3.52,16.89 2.79,15.62 3.22,13.98 4.5,13.25 5.78,12.51 7.41,12.95 8.15,14.22 10.11,17.63 14.47,18.8 17.87,16.83 21.27,14.87 22.45,10.51 20.48,7.1
+  !ink blob 3.52,16.89 0.82,12.21 2.42,6.22 7.1,3.52 11.79,0.82 17.78,2.42 20.48,7.1 21.21,8.38 20.78,10.02 19.5,10.75 18.22,11.49 16.59,11.05 15.85,9.78 13.89,6.37 9.53,5.2 6.13,7.17 2.73,9.13 1.55,13.49 3.52,16.89
+  !accent circle 12,12 2.8
+  blue blob 21.53,6.5 24.56,11.76 22.76,18.49 17.5,21.53 12.24,24.56 5.51,22.76 2.47,17.5 1.65,16.07 2.14,14.23 3.57,13.4 5.01,12.57 6.84,13.07 7.67,14.5 9.88,18.33 14.77,19.64 18.6,17.43 22.42,15.22 23.74,10.33 21.53,6.5
+  sky blob 2.47,17.5 -0.56,12.24 1.24,5.51 6.5,2.47 11.76,-0.56 18.49,1.24 21.53,6.5 22.35,7.93 21.86,9.77 20.43,10.6 18.99,11.43 17.16,10.93 16.33,9.5 14.12,5.67 9.23,4.36 5.4,6.57 1.58,8.78 0.26,13.67 2.47,17.5
+  amber circle 12,12 3.1
 calendar: calendar-days calendar-check calendar-clock event date
   *ink rect 3.5,4.5 20.5,20.5 2.5
   ink line 8,2.5 8,6
@@ -2096,7 +2098,7 @@ bookmark: read-later
 flag-it: report
   accent line 5,3 5,21
   *ink line 5,4 19,4~0.8 16,9~0.6 19,14~0.8 5,14
-magic-edit: ai-edit wand-2
+magic-edit: ai-edit sparkle sparkles magic wand wand-2 wand-sparkles
   ink line 4,20 14,10
   !accent spark 17,6.5 4.5
   !accent spark 7,6 2.8

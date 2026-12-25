@@ -310,7 +310,7 @@ impl Overview {
                 if !edit.why.is_empty() {
                     about.insert(1, edit.why.clone());
                 }
-                let front = if edit.by.is_some() { Icon::Person } else { Icon::Sparkle };
+                let front = if edit.by.is_some() { Icon::Person } else { Icon::Assistant };
                 // Only the last change of a removed page offers it.
                 let is_last = !edits[..at].iter().any(|later| later.page == page);
                 let actions = (edit.is_gone && is_last).then(|| {
