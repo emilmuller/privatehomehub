@@ -43,6 +43,10 @@ impl Pick {
     fn by_rules(offer: &Offer, size: HomeSize) -> Self {
         Self { key: offer.key(), size, why: String::new(), by: ChosenBy::Rules }
     }
+
+    fn is_behind(&self) -> bool {
+        self.size == HomeSize::Background
+    }
 }
 
 /// What somebody wants of each thing right now. `wishes` is what they said about Home, and when. They can choose something
@@ -124,9 +128,7 @@ impl Table {
             Worth::Usual => 4,
             Worth::Little => 5,
         };
-        // Whatever takes the whole width would part those above it from those below.
-        let is_across = |offer: &Offer| offer.thing.kind != HomeKind::Day && offer.sizes[0] == HomeSize::Large;
-        offers.sort_by_key(|offer| (is_across(offer), worth(offer), before(offer)));
+        offers.sort_by_key(|offer| (is_across(&offer.key(), offer.sizes[0]), worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
         let mut behind: Vec<&Offer> = self.offers.iter().filter(|offer| offer.is_behind()).filter(is_wanted).collect();
         behind.sort_by_key(|offer| (std::cmp::Reverse(offer.worth), before(offer)));
@@ -178,6 +180,35 @@ impl Table {
         let at = after_the_day(picks.first().map(|pick| pick.key.as_str()));
         picks.splice(at..at, first.into_iter().map(news));
         picks.extend(last.into_iter().map(news));
+        picks
+    }
+
+    /// Takes back what a new choice changes for no reason. What was there a while ago and is worth the same keeps its size,
+    /// and those stay in the same order. The same goes for what is behind them.
+    pub fn steady(&self, mut picks: Vec<Pick>) -> Vec<Pick> {
+        let is_same = |key: &str| {
+            let offer = self.offers.iter().find(|offer| offer.key() == key);
+            let offer = offer.filter(|offer| self.wish(offer).show != Some(false));
+            offer.is_some_and(|offer| self.last.worth.get(key) == Some(&offer.worth))
+        };
+        let last: Vec<&Pick> = self.last.picks.iter().filter(|pick| self.last.is_now && is_same(&pick.key)).collect();
+        let before = |pick: &Pick| last.iter().position(|last| last.key == pick.key && !last.is_behind());
+        if let Some(behind) = last.iter().find(|pick| pick.is_behind()) {
+            match picks.iter_mut().find(|pick| pick.is_behind()) {
+                Some(pick) if pick.key == behind.key => {}
+                Some(pick) => *pick = (*behind).clone(),
+                None => picks.push((*behind).clone()),
+            }
+        }
+        let places: Vec<usize> =
+            (0..picks.len()).filter(|at| !picks[*at].is_behind() && before(&picks[*at]).is_some()).collect();
+        let mut known: Vec<Pick> = places.iter().map(|at| picks[*at].clone()).collect();
+        known.sort_by_key(before);
+        for (at, mut pick) in places.into_iter().zip(known) {
+            pick.size = before(&pick).map_or(pick.size, |before| last[before].size);
+            picks[at] = pick;
+        }
+        picks.sort_by_key(|pick| (pick.is_behind(), is_across(&pick.key, pick.size)));
         picks
     }
 
@@ -254,6 +285,12 @@ impl Table {
         let others = others.collect();
         (front, others)
     }
+}
+
+/// Whether something takes the whole width. It comes last, because it would part what is above it from what is below. Only
+/// the day begins the page.
+fn is_across(key: &str, size: HomeSize) -> bool {
+    size == HomeSize::Large && key != kind_name(HomeKind::Day)
 }
 
 /// Where something goes that has to be seen first.

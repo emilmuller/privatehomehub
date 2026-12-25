@@ -1,8 +1,13 @@
 //! What the system shows for a window: in its title bar, with Alt+Tab and on the taskbar.
 
-use std::io::Cursor;
+use std::{
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{self, Cursor},
+    path::Path,
+};
 
-use gpui_kit::{App, Hsla, RenderImage, Rgba, Window};
+use gpui_kit::{App, Hsla, RenderImage, Rgba, SvgRenderer, Window};
 use hub_icons::{Layer, Lead};
 use image::{ImageFormat, RgbaImage};
 
@@ -11,10 +16,7 @@ use crate::{Icon, people};
 /// Gives a window the icon of what it shows, painted for the sizes the system uses. Call it again when that changes. Only
 /// Windows lets a window that is open change its icon.
 pub fn set_window_icon(icon: Icon, window: &mut Window, cx: &mut App) {
-    set(window, cx, |pixels, cx| {
-        let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors(Lead::default()))?;
-        paint(&svg, pixels, cx)
-    });
+    set(window, cx, |pixels, cx| paint(&drawing(icon.name(), pixels)?, pixels, &cx.svg_renderer()));
 }
 
 /// Gives the window of a chat the face of the person or group. `picture` gets a number of pixels and returns a round
@@ -25,20 +27,46 @@ pub fn set_window_face(
     window: &mut Window,
     cx: &mut App,
 ) {
-    set(window, cx, |pixels, cx| picture(pixels, cx).or_else(|| paint(&initials(name, pixels), pixels, cx)));
+    set(window, cx, |pixels, cx| {
+        picture(pixels, cx).or_else(|| paint(&initials(name, pixels), pixels, &cx.svg_renderer()))
+    });
 }
 
-/// An icon as an `.ico` file, for the places where Windows only takes a file.
-pub fn icon_file(icon: Icon, cx: &App) -> Option<Vec<u8>> {
-    const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 96, 128];
-    let bitmaps: Option<Vec<_>> = SIZES
-        .iter()
-        .map(|&pixels| {
-            let svg = hub_icons::svg(icon.name(), pixels, Layer::Colors(Lead::default()))?;
-            Some(hub_icons::windows_bitmap(pixels, paint(&svg, pixels, cx)?.as_raw()))
-        })
-        .collect();
-    let bitmaps = bitmaps?;
+/// How large the pictures in an `.ico` file are.
+const SIZES: [u32; 9] = [16, 20, 24, 32, 40, 48, 64, 96, 128];
+
+/// Keeps an icon as an `.ico` file, for the places where Windows only takes a file. Says whether there was one before with
+/// another picture. It paints only what has changed, but that takes a moment, so nobody should wait for it.
+pub fn keep_icon_file(icon: Icon, path: &Path, painter: &SvgRenderer) -> io::Result<bool> {
+    let no_picture = || io::Error::other("the icon cannot be painted");
+    let drawings: Option<Vec<_>> = SIZES.iter().map(|&pixels| drawing(icon.name(), pixels)).collect();
+    let drawings = drawings.ok_or_else(no_picture)?;
+    // Behind the pictures, where nobody else looks, stands what they were painted from.
+    let mark = mark_of(&drawings);
+    let before = fs::read(path).ok();
+    if before.as_ref().is_some_and(|file| file.ends_with(&mark)) {
+        return Ok(false);
+    }
+    let mut file = icon_file(&drawings, painter).ok_or_else(no_picture)?;
+    file.extend(mark);
+    fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+    fs::write(path, file)?;
+    Ok(before.is_some())
+}
+
+/// The same for the same drawings.
+fn mark_of(drawings: &[String]) -> [u8; 8] {
+    let mut hasher = DefaultHasher::new();
+    drawings.hash(&mut hasher);
+    hasher.finish().to_le_bytes()
+}
+
+/// `drawings` has one for each of the [`SIZES`].
+fn icon_file(drawings: &[String], painter: &SvgRenderer) -> Option<Vec<u8>> {
+    let paint = |(svg, &pixels): (&String, &u32)| {
+        Some(hub_icons::windows_bitmap(pixels, paint(svg, pixels, painter)?.as_raw()))
+    };
+    let bitmaps: Vec<_> = drawings.iter().zip(&SIZES).map(paint).collect::<Option<_>>()?;
     // A list of them, and then the bitmaps themselves.
     let mut file: Vec<u8> = [0_u16, 1, SIZES.len() as u16].iter().flat_map(|part| part.to_le_bytes()).collect();
     let mut start = file.len() + 16 * SIZES.len();
@@ -53,11 +81,16 @@ pub fn icon_file(icon: Icon, cx: &App) -> Option<Vec<u8>> {
 }
 
 /// The icon with this name as a `.png` file.
-pub fn icon_png(name: &str, pixels: u32, cx: &App) -> Option<Vec<u8>> {
-    let picture = paint(&hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))?, pixels, cx)?;
+pub fn icon_png(name: &str, pixels: u32, painter: &SvgRenderer) -> Option<Vec<u8>> {
+    let picture = paint(&drawing(name, pixels)?, pixels, painter)?;
     let mut file = Cursor::new(Vec::new());
     picture.write_to(&mut file, ImageFormat::Png).ok()?;
     Some(file.into_inner())
+}
+
+/// The icon with this name as an SVG in its own colors.
+pub(crate) fn drawing(name: &str, pixels: u32) -> Option<String> {
+    hub_icons::svg(name, pixels, Layer::Colors(Lead::default()))
 }
 
 /// A color as SVG writes it.
@@ -81,8 +114,8 @@ fn initials(name: &str, pixels: u32) -> String {
     )
 }
 
-pub(crate) fn paint(svg: &str, pixels: u32, cx: &App) -> Option<RgbaImage> {
-    let image = cx.svg_renderer().render_single_frame(svg.as_bytes(), 1.);
+pub(crate) fn paint(svg: &str, pixels: u32, painter: &SvgRenderer) -> Option<RgbaImage> {
+    let image = painter.render_single_frame(svg.as_bytes(), 1.);
     let image = image.inspect_err(|error| tracing::warn!(%error, "the icon of a window cannot be painted")).ok()?;
     halve(&image, pixels)
 }
@@ -154,13 +187,27 @@ fn set(_: &mut Window, _: &mut App, _: impl Fn(u32, &mut App) -> Option<RgbaImag
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::SvgRenderer;
-
     use super::*;
 
     #[test]
+    fn paints_a_file_only_when_the_drawing_changes() {
+        let painter = SvgRenderer::new(Arc::new(()));
+        let folder = std::env::temp_dir().join(format!("hub-icons-{}", std::process::id()));
+        let path = folder.join("calendar.ico");
+        let keep = |icon| keep_icon_file(icon, &path, &painter).unwrap();
+        assert!(!keep(Icon::Calendar), "there was none before");
+        let first = fs::read(&path).unwrap();
+        // The first picture begins right after the list.
+        assert_eq!((&first[..6], first[18] as usize), (&[0, 0, 1, 0, SIZES.len() as u8, 0][..], 6 + 16 * SIZES.len()));
+        assert!(!keep(Icon::Calendar), "it is right already");
+        assert!(keep(Icon::Settings), "another drawing");
+        assert_ne!(fs::read(&path).unwrap(), first);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn paints_exactly_as_many_pixels() {
-        let svg = hub_icons::svg("calendar", 24, Layer::Colors(Lead::default())).unwrap();
+        let svg = drawing("calendar", 24).unwrap();
         let image = SvgRenderer::new(Arc::new(())).render_single_frame(svg.as_bytes(), 1.).unwrap();
         let picture = halve(&image, 24).unwrap();
         assert_eq!(picture.dimensions(), (24, 24));

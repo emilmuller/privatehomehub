@@ -106,7 +106,7 @@ async fn each_day_is_put_together_from_what_its_person_can_see() {
 
     let (his, hers) = tokio::join!(day(&emil), day(&anna));
     let clash = find(&his, "nobody-free").expect("both are busy");
-    assert_eq!(clash.text, "Dentist tomorrow. You have a private event, and Anna has Quarterly review.");
+    assert_eq!(clash.text, "Tomorrow at 14:00. You have a private event, and Anna has Quarterly review.");
     assert!(find(&hers, "nobody-free").is_none(), "as far as Anna knows, Emil is free");
     assert!(!his.brief.text().contains("Surprise"), "Home shows it to whoever is in the room: {}", his.brief.text());
     let open = find(&hers, "who-goes").expect("nobody has said that they take Leo");

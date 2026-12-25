@@ -429,16 +429,19 @@ async fn used(
     connection: &mut PgConnection,
     before: &HashMap<Oid, i64>,
 ) -> std::result::Result<BTreeSet<String>, Trouble> {
-    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. And
-    // whatever changes a row looks up what the search leaves out.
+    // Those of PostgreSQL itself at the end say how tables look, and not what is in them. This query needs some. Whatever
+    // changes a row looks up what the search and the list of changes leave out, and adds to that list. Only a look at the
+    // list says what is in other tables.
     const USED: &str = "
         select distinct case when c.relnamespace <> 'public'::regnamespace then c.oid::regclass::text
             else coalesce(root.relname, c.relname)::text end
         from pg_class c left join pg_class root on root.oid = pg_partition_root(c.oid)
         where c.relkind in ('r', 'p', 'f', 'm') and (
             c.oid = any($1)
-            or c.oid in (select l.relation from pg_locks l where l.pid = pg_backend_pid() and l.locktype = 'relation')
-        ) and c.relnamespace <> 'pg_toast'::regnamespace and c.oid is distinct from to_regclass('hub.unsearched')
+            or c.oid is distinct from to_regclass('hub.changes')
+                and c.oid in (select l.relation from pg_locks l where l.pid = pg_backend_pid() and l.locktype = 'relation')
+        ) and c.relnamespace <> 'pg_toast'::regnamespace
+        and c.oid is distinct from to_regclass('hub.unsearched') and c.oid is distinct from to_regclass('hub.unkept')
         and not (c.relnamespace = 'pg_catalog'::regnamespace and c.relname in (
             'pg_class', 'pg_namespace', 'pg_index', 'pg_attribute', 'pg_type', 'pg_enum', 'pg_range', 'pg_database'))";
     let now = looks_at_tables(connection).await?;
