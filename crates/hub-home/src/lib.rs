@@ -9,6 +9,7 @@ pub mod changes;
 mod circles;
 mod doer;
 mod place;
+mod preview;
 mod private;
 pub mod reads;
 mod restore;
@@ -20,6 +21,7 @@ pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
 pub use circles::Circles;
 pub use doer::Doer;
 pub use place::time_zone_at;
+pub use preview::{Applied, Draft, Preview};
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
 pub use tables::Tables;
@@ -173,14 +175,19 @@ impl Home {
 
     /// A connection to the database.
     ///
-    /// Whatever it changes is written down in the name of the current [`Doer`].
+    /// Whatever it changes is written down in the name of the current [`Doer`]. While a [`Preview`] is shown, it cannot
+    /// change anything, and it sees the changes of the preview.
     ///
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
     pub async fn connection(&self) -> Result<HomeConnection> {
         let _in_use = self.in_use.clone().read_owned().await;
         let mut connection = self.connect().await?;
         changes::tell_who(&mut connection, Doer::now()).await?;
-        Ok(HomeConnection { connection, _in_use })
+        let mut connection = HomeConnection { connection, _in_use };
+        if let Some(preview) = Preview::shown() {
+            preview.show(self, &mut connection).await?;
+        }
+        Ok(connection)
     }
 
     async fn connect(&self) -> Result<PoolConnection<Postgres>> {

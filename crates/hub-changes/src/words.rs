@@ -69,7 +69,7 @@ const UNSAID: &[&str] = &["followed_calendars", "imported_events", "connected_ca
 /// The page for documents has its own way to delete them, and does so with what came out of them.
 const ELSEWHERE: &str = "paper";
 
-/// What says most about something that is new or gone.
+/// What says most about something, in this order. When it is new or gone, nothing else is said about it.
 const TELLING: &[&str] = &["starts", "due", "birthday", "phones", "calendar_id", "list", "who"];
 
 /// How people call what is in these columns. Others are called what they are called.
@@ -119,6 +119,15 @@ impl Row {
     /// Whatever may have a name.
     pub fn mentions(&self) -> impl Iterator<Item = Uuid> + '_ {
         [&self.was, &self.became].into_iter().flatten().flat_map(Map::values).filter_map(id)
+    }
+
+    /// All days that it says something about, before and after.
+    pub fn days(&self, zone: &TimeZone) -> impl Iterator<Item = Date> {
+        let columns = [&self.was, &self.became].into_iter().flatten().flatten();
+        columns.filter(|(column, _)| !HIDDEN.contains(&column.as_str())).filter_map(|(_, value)| {
+            let text = value.as_str()?;
+            text.parse().ok().filter(|_| text.len() == 10).or_else(|| Some(moment(text, zone)?.date()))
+        })
     }
 
     fn about(&self, names: &Names) -> About {
@@ -269,6 +278,8 @@ fn fields(about: Option<Uuid>, rows: &[&Row], how: How, names: &Names, zone: &Ti
             let is_itself = [was, became].into_iter().filter_map(id).any(|id| Some(id) == about);
             !is_hidden && counts && !is_itself && was != became && !(is_empty(was) && is_empty(became))
         });
+        // What says most comes first.
+        columns.sort_by_key(|column| TELLING.iter().position(|one| one == column).unwrap_or(TELLING.len()));
         for column in columns {
             let say = |columns: &Columns| columns.get(column).and_then(|value| said(column, value, names, zone));
             let field = Field { name: label(column), was: say(was), became: say(became) };
@@ -417,7 +428,7 @@ mod tests {
         ];
         assert_eq!(
             told(&added, &names),
-            ["added event Dentist, Calendar: >Family, Start: >2027-01-06T14:15:00, People: >Leo"]
+            ["added event Dentist, Start: >2027-01-06T14:15:00, Calendar: >Family, People: >Leo"]
         );
 
         let mut later = event.clone();

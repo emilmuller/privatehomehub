@@ -323,6 +323,7 @@ What people would want to know before they ask, such as a letter that waits for 
 - `Weight::Matters` is for what goes wrong if nobody does anything. Everything else is a `Note`.
 - Set `private` if it comes from something that only this person can see.
 - `look` runs often, so it reads what is there and asks no AI. If an AI has to judge, do that when the thing itself changes, and keep what it said.
+- `look_ahead` is for what is only the matter on a later day, such as two appointments at the same time. Previews ask for it.
 - An error from `look` means that nobody knows, and an empty list that nothing is the matter. After an error, people go on seeing what the feature said last, for a few minutes at most.
 - Tables of `home` and the private databases tell by themselves that something changed. Everything else calls `Notices::changed`.
 
@@ -414,6 +415,18 @@ Restore points are for emergencies: going back takes everything along. For every
 - **Undo** puts back only what nobody has changed since, and says how many rows stayed. It is written down as well, so it can be redone. People undo what they or their assistant did, administrators also what others did where everyone sees it, and in a group all grown-ups who are in it.
 
 It keeps 30 days. A restore point brings back the list of its own time.
+
+### Previews
+
+A preview shows what a change leads to before anybody makes it: move the dentist to Thursday, and nobody can fetch the children. No feature has to do anything for it.
+
+- **The databases as they would be.** The changes of a preview are a `Draft`, the same rows that undoing works with. Everything that runs in `Preview::shows` sees them on top of the database as it is now, because `Home::connection()` hides each table with changes behind a temporary view of the same name (`hub-home/src/preview.rs`). Nothing is copied and nobody has to wait. Nothing can be written there, and nobody else sees any of it.
+- **What it leads to** is the difference between what the hub notices with the changes and without them (`Notices::difference`). It looks at today and at the days that the changes are about. A feature that works something out ahead of time says so in `Lookout::look_ahead`.
+- **For the AI,** `change_data` has three modes. With `try` it finds out by itself what an idea leads to, as often as it wants. With `preview` the person sees a card with the changes and what follows from them, and chooses Apply or Discard. The third one makes the change, and says afterwards what it led to.
+- **Always up to date.** The card asks again whenever something changes, so a warning goes away when somebody else moves their appointment. If somebody changes the same columns of the same rows, the preview cannot be applied any more, and the AI prepares a new one.
+- **Private things.** A preview is worked out for one person, from what that person may see. A warning that comes from something private is marked, and the AI does not hear of it in a place where others read along. The same card says who else will see the change, whenever the AI would have to ask before it makes one at once.
+
+What to keep in mind: whoever keeps in memory what they have worked out from a database adds `Preview::now()` to the key, and does not write in passing while one is shown. A task that is started on the way (`tokio::spawn`) sees the real database.
 
 ### Restore points
 

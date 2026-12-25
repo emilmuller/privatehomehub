@@ -56,11 +56,23 @@ pub async fn event_at(
     notes: &str,
     when: calendar::When,
 ) -> anyhow::Result<()> {
+    who.add_event(&event_details(who, audience, title, notes, when).await?).await?;
+    Ok(())
+}
+
+/// An event in the first calendar that this audience sees, which nobody has added yet.
+pub async fn event_details(
+    who: &Session,
+    audience: Audience,
+    title: &str,
+    notes: &str,
+    when: calendar::When,
+) -> anyhow::Result<EventDetails> {
     let calendars = who.calendars().await?;
     let fits = |calendar: &&calendar::Calendar| {
         calendar.audience == audience && calendar.details.content == CalendarContent::Events
     };
-    let details = EventDetails {
+    Ok(EventDetails {
         calendar: calendars.iter().find(fits).context("no such calendar")?.id,
         title: title.into(),
         when,
@@ -75,9 +87,7 @@ pub async fn event_at(
         people: vec![],
         about: vec![],
         meeting: None,
-    };
-    who.add_event(&details).await?;
-    Ok(())
+    })
 }
 
 /// The first day after so many days on which nothing is on yet, not even a holiday.

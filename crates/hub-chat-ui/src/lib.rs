@@ -42,6 +42,7 @@ mod news;
 pub mod offers;
 mod page;
 mod places;
+mod planned;
 mod preview;
 mod project;
 mod setup;
