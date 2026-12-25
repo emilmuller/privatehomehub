@@ -688,6 +688,7 @@ impl Explorer {
             let folder = std::env::temp_dir().join(format!("homehub-paste-{}", Uuid::new_v4()));
             let path = folder.join(format!("Image {now}.{ending}"));
             let kept = async {
+                #[cfg_attr(not(unix), expect(unused_mut))]
                 let mut private = tokio::fs::DirBuilder::new();
                 #[cfg(unix)]
                 private.mode(0o700);

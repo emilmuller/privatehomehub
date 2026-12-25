@@ -8,7 +8,7 @@ use hub_calendar_ui::{board::faces, show_family};
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing};
 use hub_day_ui::{day_line, in_words, private_tile};
 use hub_files_ui::PhotoOfTheDay;
-use hub_ui::{ActiveStyle, Icon, Outlook, StyledText, Tile, front, outlook, two_lines};
+use hub_ui::{ActiveStyle, Icon, Outlook, StyledText, Tile, front, outlook, tile_words};
 use jiff::ZonedDateTime;
 
 use super::{Home, INNER, NARROW, SLIM, Up, WIDE};
@@ -209,6 +209,6 @@ fn line(
 ) -> AnyElement {
     let (big, small) = (big.into(), small.into());
     Tile::new(id, format!("{big}. {small}"), on_click)
-        .child(two_lines(front(icon.size(px(32.)).painted()), big, small, false, cx))
+        .child(tile_words(front(icon.size(px(32.)).painted()), big, small, cx))
         .into_any_element()
 }

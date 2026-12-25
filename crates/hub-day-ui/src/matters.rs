@@ -10,7 +10,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, over_photo, pane, plate,
-    smooth, two_lines,
+    smooth, tile_words,
 };
 
 use crate::{Today, open};
@@ -85,9 +85,22 @@ fn tile(notice: &Notice, cx: &App) -> AnyElement {
             open(thing, window, cx);
         }
     };
-    let words = two_lines(sign(notice, cx), notice.title.clone(), notice.text.clone(), false, cx);
+    let words = tile_words(sign(notice, cx), notice.title.clone(), in_short(&notice.text).to_owned(), cx);
     let id = SharedString::from(format!("notice-{}", notice.id));
     Tile::new(id, format!("{}. {}", notice.title, notice.text), go).child(words).into_any_element()
+}
+
+/// The first sentence of a text that has more to say than there is room for.
+fn in_short(text: &str) -> &str {
+    /// What fits on two lines.
+    const FITS: usize = 64;
+    /// Shorter than this it is an abbreviation, or says too little.
+    const LEAST: usize = 12;
+    if text.chars().count() <= FITS {
+        return text;
+    }
+    let mut ends = text.match_indices(". ").map(|(at, _)| at + 1);
+    ends.find(|end| *end >= LEAST).map_or(text, |end| &text[..end])
 }
 
 /// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.
@@ -107,7 +120,7 @@ pub fn private_tile(
     let small = "Open to show details";
     let sign = plate(Icon::Named("lock").size(px(20.)), cx.style().colors.text.opacity(0.13));
     let line = Tile::new("private-notices", format!("{big}. {small}"), move |_, window, cx| show(window, cx));
-    Some(line.child(two_lines(sign, big, small, false, cx)).into_any_element())
+    Some(line.child(tile_words(sign, big, small, cx)).into_any_element())
 }
 
 /// Its picture, on a plate like everything else that has no face.
@@ -305,6 +318,19 @@ fn with_menu(content: Div, today: &Entity<Today>, notice: &Notice) -> gpui_kit::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_becomes_its_first_sentence() {
+        assert_eq!(in_short("Until 20:00."), "Until 20:00.");
+        assert_eq!(
+            in_short("Sunday at 15:00. Rose asks if you are coming."),
+            "Sunday at 15:00. Rose asks if you are coming."
+        );
+        let long = "10 GB of 271 GB left. When it's full, nothing new can be saved. Delete what you don't need.";
+        assert_eq!(in_short(long), "10 GB of 271 GB left.");
+        let long = "Dr. Holm has time on Monday, on Tuesday and on Friday. Which of these days is best for all of you?";
+        assert_eq!(in_short(long), "Dr. Holm has time on Monday, on Tuesday and on Friday.");
+    }
 
     fn notices(names: &str) -> Vec<Notice> {
         let notice = |name: char| Notice {
