@@ -142,6 +142,8 @@ pub struct AiSettings {
     pub standins: Vec<String>,
     /// Names of the models that the owner chose for some kinds of work. The hub chooses for the others.
     pub uses: BTreeMap<AiUse, String>,
+    /// Who searches the web when no model can, or none of those that can answers.
+    pub web_search: WebSearch,
     /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
     /// never cut off.
     pub daily_tokens: Option<u64>,
@@ -149,6 +151,39 @@ pub struct AiSettings {
     pub monthly_dollars: Option<u32>,
     /// Changed on its own, and not together with the rest.
     pub household: HouseholdAutonomy,
+}
+
+/// A search on the web that works with every model. Claude and OpenAI have one of their own, which comes first.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebSearch {
+    pub engine: SearchEngine,
+    /// Only for one that runs at home, such as `http://192.168.1.20:8080`.
+    pub address: Option<String>,
+    /// Only ever sent to the hub, like the key of an [`AiProvider`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub has_key: bool,
+}
+
+impl std::fmt::Debug for WebSearch {
+    /// Leaves out the key, so that it cannot end up in a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebSearch")
+            .field("engine", &self.engine)
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchEngine {
+    /// Needs no account.
+    #[default]
+    Parallel,
+    Brave,
+    Searxng,
 }
 
 /// What the AI has cost since the beginning of the month.

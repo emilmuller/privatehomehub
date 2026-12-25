@@ -641,7 +641,6 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     let is_calendar = tool.name() == <calendar::LookAtAgenda as Job>::NAME;
     let is_reading = OF_THE_FILES.contains(&tool.name());
     let is_notice = tool.name() == <ask::Notify as Job>::NAME;
-    let is_search = tool.name() == <web::SearchWeb as Job>::NAME;
     let is_piece = tool.name() == <piece::Show as Job>::NAME;
     let is_detail = tool.name() == <detail::SaveDetail as Job>::NAME;
     let is_for_one = [
@@ -663,7 +662,6 @@ pub fn is_offered(tool: &dyn Tool, account: &Account, talk: &Talk) -> bool {
     tool.is_offered(talk)
         && (!is_report || account.autonomy() >= Autonomy::HelpsOut)
         && (!is_mail || has_mail(account))
-        && (!is_search || !account.hub.settings.searching_line().is_empty())
         && (!is_tidying || FOR_TIDYING.contains(&tool.name()))
         && (!is_in_a_folder || tool.is_on_the_computer() || IN_A_FOLDER.contains(&tool.name()))
         && (!matches!(account.works_for, WorksFor::Home | WorksFor::Group(_))
