@@ -11,6 +11,8 @@ pub const FACTS: &str = "facts";
 /// One thing to know about somebody. Whoever is not in the audience cannot tell that it exists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fact {
+    /// The hub gives a new one its own.
+    #[serde(default)]
     pub id: Uuid,
     #[serde(default)]
     pub audience: Audience,

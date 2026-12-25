@@ -73,6 +73,7 @@ impl Shareable for Calendars {
                 true => format!("{:?}", shelf.store(&calendar)?.state_of(id).await?),
                 false => hub_dav::tag(shelf.items(&calendar).await?.iter().map(Item::tag)),
             };
+            let shows = shelf.shown_by(id).await?;
             Ok(Some(Thing {
                 ways: ways(&calendar.details.content),
                 audience: calendar.audience,
@@ -80,7 +81,7 @@ impl Shareable for Calendars {
                 name: calendar.details.name,
                 icon: calendar.details.icon,
                 state,
-                shows: vec![],
+                shows,
             }))
         })
     }

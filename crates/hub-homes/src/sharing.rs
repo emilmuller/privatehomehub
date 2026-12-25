@@ -17,7 +17,9 @@ use std::{
 use futures::future::BoxFuture;
 use hub_live::Changed;
 use hub_protocol::{
-    Audience, clean_name,
+    Audience,
+    about::FACTS,
+    clean_name,
     homes::{Access, HOMES, PEOPLE, SharedWith, Sharing},
 };
 use jiff::Timestamp;
@@ -96,9 +98,29 @@ pub struct Given {
 }
 
 impl Given {
-    /// Whether whoever shared it knew that it shows all of this.
+    /// Whether whoever shared it knew that it shows all of this, and could agree to it.
     pub fn knows(&self, shows: &[String]) -> bool {
-        is_known(&self.shows, shows)
+        is_known(&self.shows, shows) && !stays_here(shows)
+    }
+}
+
+/// What nobody can share with another home, whatever shows it: details about people, such as a personal number or an
+/// illness. Whoever wants to tell somebody there has to do it themselves.
+const STAYS_HERE: &[&str] = &[FACTS];
+
+/// Whether something with these [`Thing::shows`] has to stay in this home.
+pub fn stays_here(shows: &[String]) -> bool {
+    shows.iter().any(|one| STAYS_HERE.contains(&one.as_str()))
+}
+
+impl Thing {
+    /// Why no other home can see it, if that is so.
+    fn why_not(&self) -> Option<&'static str> {
+        match self.ways.is_empty() {
+            _ if stays_here(&self.shows) => Some("Details about people can't be shared with other homes"),
+            true => Some("Only the home it belongs to can share this"),
+            false => None,
+        }
     }
 }
 
@@ -223,8 +245,10 @@ impl Homes {
             since: share.since.to_jiff(),
             shows_more: !is_known(&share.shows, &thing.shows),
         });
+        let why_not = thing.why_not().map(str::to_owned);
         let Thing { name, ways, audience, can_move, .. } = thing;
-        Ok(Sharing { name, audience, can_move, ways, with: with.collect() })
+        let ways = if why_not.is_some() { vec![] } else { ways };
+        Ok(Sharing { name, audience, can_move, ways, why_not, with: with.collect() })
     }
 
     /// Lets these people at home see something from now on, and nobody else. Other homes that see it go on doing so, as long
@@ -247,12 +271,11 @@ impl Homes {
     /// Lets a home see something, or changes what it can do with it.
     pub async fn share_thing(&self, account: Uuid, home: Uuid, area: &str, item: &str, access: Access) -> Result<()> {
         let thing = self.thing(account, area, item).await?;
-        if !thing.ways.contains(&access) {
-            let why = match thing.ways.is_empty() {
-                true => "Only the home it belongs to can share this",
-                false => "This can't be shared that way",
-            };
+        if let Some(why) = thing.why_not() {
             return Err(HomesError::Refused(why.into()));
+        }
+        if !thing.ways.contains(&access) {
+            return Err(HomesError::Refused("This can't be shared that way".into()));
         }
         let (label, shows) = (&thing.name, &thing.shows);
         self.share(home, Share { area, item, label, by: account, audience: thing.audience, access, shows }).await
@@ -388,7 +411,7 @@ impl Homes {
                 };
                 known.insert(of.clone(), thing);
             }
-            let Some(thing) = known[&of].as_ref().filter(|thing| !thing.ways.is_empty()) else {
+            let Some(thing) = known[&of].as_ref().filter(|thing| thing.why_not().is_none()) else {
                 self.stop_sharing(share.home, area, &share.item).await?;
                 continue;
             };

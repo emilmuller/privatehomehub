@@ -52,6 +52,8 @@ pub struct Deed {
     pub effect: Effect,
     /// Whether the answer is only for this person.
     pub private: bool,
+    /// Each thing in the answer says who sees it, and nothing in it is for fewer people than that.
+    pub says_who: bool,
     /// Leaves out what the AI does not need.
     pub shorten: Option<fn(Value) -> Value>,
     /// It changes nothing that anybody would want to undo, so the AI may also do it without being asked.
@@ -67,13 +69,17 @@ const fn deed(
     about: &'static str,
 ) -> Deed {
     let is_harmless = matches!(effect, Effect::Looks);
-    Deed { name, method, path, about, input, effect, private: true, shorten: None, is_harmless }
+    Deed { name, method, path, about, input, effect, private: true, says_who: false, shorten: None, is_harmless }
 }
 
 impl Deed {
     /// Everybody at home gets the same answer.
     const fn open(self) -> Self {
         Self { private: false, ..self }
+    }
+
+    const fn says_who(self) -> Self {
+        Self { says_who: true, ..self }
     }
 
     const fn shortened(self, by: fn(Value) -> Value) -> Self {
@@ -118,6 +124,34 @@ pub static DEEDS: &[Deed] = &[
     )
     .open(),
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
+    deed(
+        "facts.list",
+        "GET",
+        "/facts?person",
+        Looks,
+        "{ person: id }",
+        "What is good to know about someone at home, such as numbers, sizes and allergies, and who can see each.",
+    )
+    .says_who(),
+    deed(
+        "facts.add",
+        "POST",
+        "/facts",
+        Shared,
+        "{ audience: \"home\" | \"private\" | names of the others, about: id of the person, name: \"Shoe size\", value: \"34\", category?: \"Sizes\" }",
+        "Puts one on the page of that person. Only whoever may see it can tell that it exists. Undo it with facts.delete.",
+    )
+    .says_who(),
+    deed(
+        "facts.change",
+        "PUT",
+        "/facts/{id}",
+        Shared,
+        "{ id, and everything facts.add takes }",
+        "Give all of it as facts.list shows it, with what should be different, such as who can see it.",
+    )
+    .says_who(),
+    deed("facts.delete", "DELETE", "/facts/{id}", Shared, "{ id }", "Undo it with changes.undo."),
     deed(
         "groups.list",
         "GET",
@@ -222,7 +256,8 @@ pub static DEEDS: &[Deed] = &[
         Looks,
         "",
         "All calendars with their ids and versions, and where their events come from.",
-    ),
+    )
+    .says_who(),
     deed(
         "calendars.find",
         "POST",
@@ -246,7 +281,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars",
         Shared,
-        "{ audience: \"home\" | \"private\" | id of a group from groups.list, name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+        "{ audience: \"home\" | \"private\" | names of the others, name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
@@ -264,7 +299,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars/{id}/share",
         Shared,
-        "{ id, audience: \"home\" | \"private\" | id of a group from groups.list }",
+        "{ id, audience: \"home\" | \"private\" | names of the others }",
         "Shows a calendar with all its events to the family or to a group, or keeps it to the person again.",
     ),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
@@ -390,7 +425,7 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/photos/order/spaces",
         Shared,
-        "{ space: \"home\" | \"private\" | id of a group from groups.list, on: boolean }",
+        "{ space: \"home\" | \"private\" | names of the others, on: boolean }",
         "Turns on or off that the hub makes albums, finds the best of nearly equal photos, and sets screenshots and \
          papers apart. What it did stays.",
     ),

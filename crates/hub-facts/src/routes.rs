@@ -17,7 +17,7 @@ where
     Gate: FromRef<S>,
     Facts: FromRef<S>,
 {
-    Router::new().route("/facts", get(about)).route("/facts/{id}", get(one).put(save).delete(remove))
+    Router::new().route("/facts", get(about).post(add)).route("/facts/{id}", get(one).put(save).delete(remove))
 }
 
 impl From<FactsError> for ApiError {
@@ -44,6 +44,10 @@ async fn about(State(facts): State<Facts>, me: SignedIn, Query(of): Query<About>
 
 async fn one(State(facts): State<Facts>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Json<Fact>> {
     Ok(Json(facts.one((&me).into(), id).await?))
+}
+
+async fn add(State(facts): State<Facts>, me: SignedIn, Body(fact): Body<Fact>) -> Reply<Json<Fact>> {
+    Ok(Json(facts.save((&me).into(), Fact { id: Uuid::now_v7(), ..fact }).await?))
 }
 
 async fn save(

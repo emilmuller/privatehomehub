@@ -356,7 +356,7 @@ impl Share {
     /// Which other homes see it.
     fn elsewhere(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let words = |words: &'static str| {
+        let words = |words: SharedString| {
             div().flex_1().min_w_0().text_caption(&style).text_color(style.colors.text_secondary).child(words)
         };
         let homes = self.homes.ready().map(|all| all.homes.clone());
@@ -372,20 +372,26 @@ impl Share {
                         go_to("homes", cx);
                     }
                 });
-                let words = words("Friends and family with their own hub can see it, too.");
+                let words = words("Friends and family with their own hub can see it, too.".into());
                 div().flex().items_center().gap(px(12.)).child(words).child(connect).into_any_element()
             }
             _ if self.thing.only().is_none() => match &*self.thing.area {
-                FILES => words("To share these with another home, share an album or a folder.").into_any_element(),
-                _ => words("Share them one at a time with another home.").into_any_element(),
+                FILES => {
+                    words("To share these with another home, share an album or a folder.".into()).into_any_element()
+                }
+                _ => words("Share them one at a time with another home.".into()).into_any_element(),
             },
-            (Some(_), Some(sharing)) if sharing.ways.is_empty() => {
-                words("Only the home it belongs to can share this.").into_any_element()
-            }
+            (Some(_), Some(Sharing { why_not: Some(why), .. })) => words(format!("{why}.").into()).into_any_element(),
             (Some(homes), Some(sharing)) => {
                 let lines: Vec<_> = homes.iter().map(|home| self.line(home, &sharing, cx)).collect();
                 let lines = div().flex().flex_col().children(lines);
-                div().flex().flex_col().gap(px(6.)).child(lines).child(words(self.thing.note())).into_any_element()
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(lines)
+                    .child(words(self.thing.note().into()))
+                    .into_any_element()
             }
             // Whichever of the two is missing says so.
             (None, _) => self.homes.show(cx, |_| div().into_any_element()),

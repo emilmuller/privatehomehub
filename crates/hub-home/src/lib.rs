@@ -10,6 +10,7 @@ mod circles;
 mod doer;
 mod place;
 mod private;
+pub mod reads;
 mod restore;
 pub mod sql;
 mod tables;

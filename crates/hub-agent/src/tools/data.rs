@@ -7,11 +7,12 @@ use std::{collections::BTreeSet, time::Duration};
 
 use hub_home::{
     Home,
+    reads::tables_in,
     sql::{self, Done, Trouble, check, is_disconnect, is_hard_to_undo, readable, starts_with},
     undo::{self, Recorded},
 };
 use hub_protocol::{Audience, ai::Area};
-use hub_screens::{Reach, ScreenError, Viewer, Watch, tables_named_in};
+use hub_screens::{Reach, ScreenError, Viewer, Watch};
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
@@ -286,8 +287,7 @@ async fn rehearse(home: &Home, statements: &[String], elsewhere: &Elsewhere) -> 
     // What changes the shape of a table changes everything in it.
     let mut reshaped = BTreeSet::new();
     for statement in statements.iter().filter(|statement| !undo::can_undo(statement)) {
-        let named = tables_named_in(home, statement).await.map_err(unclear)?;
-        reshaped.extend(named);
+        reshaped.extend(tables_in(home, statement).await.map_err(Trouble::Home)?);
     }
     let mut connection = sql::connect(home, LONGEST_STATEMENT).await?;
     let mut tx = connection.begin().await?;

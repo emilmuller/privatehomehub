@@ -143,6 +143,9 @@ pub struct Sharing {
     pub can_move: bool,
     /// What another home can be allowed to do with it, from the least to the most.
     pub ways: Vec<Access>,
+    /// If that is nothing, why.
+    #[serde(default)]
+    pub why_not: Option<String>,
     pub with: Vec<SharedWith>,
 }
 
