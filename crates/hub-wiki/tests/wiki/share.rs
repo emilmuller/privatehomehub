@@ -133,7 +133,7 @@ async fn a_page_goes_to_those_who_may_see_it_and_back() {
     kit.show(anna(), id, Home).await.unwrap();
     let home = kit.of(Home, LEO).await;
     as_first_texts(&page(&home, "Customers").await, &first);
-    refused(kit.show(anna(), id, Private).await, "Only the person who added this page");
+    refused(kit.show(anna(), id, Private).await, "Only the person who added or shared “Customers”");
     let more = |text: String| format!("{text}\nThey have a dog");
     let with_dog = home.save(&anna(), &changed(&page(&home, "Customers").await, more)).await.unwrap().page;
     refused(kit.show(emil(), id, Private).await, "Someone else added lines");
@@ -173,7 +173,7 @@ async fn what_the_keeper_of_the_family_wrote_is_theirs() {
     let nuts = kit.remember(&[Audience::Home], "Leo is allergic to nuts", "Leo can't eat nuts", false).await;
     let page_of_leo = new_page("Leo", vec![add("Allergic to nuts", from(Evidence::Source(nuts), "nuts"))]);
     let leo = home.write(page_of_leo).await.unwrap().page;
-    refused(kit.show(emil(), leo, group).await, "Only the person who added this page");
+    refused(kit.show(emil(), leo, group).await, "Only the person who added or shared “Leo”");
 
     // Two pages with the same name in one wiki would leave open where a link leads.
     let own = SaveWikiPage { of: Private, ..by_hand("Leo", "Gets a bike") };

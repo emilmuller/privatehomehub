@@ -471,6 +471,12 @@ impl Pen<'_> {
                     return self.say_again(draft, at, &there.clone(), cites, *check_on).await;
                 }
                 let place = self.place(draft, at).await?;
+                if is_table_rule(text)
+                    && let Some(end) = self.table_before(draft, &place)
+                {
+                    self.behind.insert(at.clone(), end);
+                    return Ok(None);
+                }
                 self.behind.insert(at.clone(), place.clone());
                 let against = against.map(|number| self.line(draft, number)).transpose()?.map(|line| line.id);
                 let line = self.new_line(draft, text, cites, None)?;
@@ -591,6 +597,27 @@ impl Pen<'_> {
         lines.find(|line| known(&line.text) == known(text))
     }
 
+    /// Where the table ends that stands before this place, if its header has its rule already. A header that was only added
+    /// now still needs one.
+    fn table_before(&self, draft: &Draft, place: &str) -> Option<String> {
+        let is_seen = |line: &&Line| !line.about && line.place.as_str() < place && self.is_visible(line);
+        let mut before: Vec<&Line> = draft.lines.iter().filter(is_seen).collect();
+        before.sort_by(|a, b| b.place.cmp(&a.place));
+        let last = before.first().filter(|line| is_table_row(&line.text) && !draft.is_new(line))?;
+        // Where there is space before a row, another table begins.
+        let begins = before.iter().position(|line| line.gap || !is_table_row(&line.text)).unwrap_or(before.len() - 1);
+        before[..=begins].iter().any(|line| is_table_rule(&line.text)).then(|| last.place.clone())
+    }
+
+    /// Where the table ends that this row is in.
+    fn end_of_table(&self, draft: &Draft, row: &Line) -> Option<String> {
+        let is_seen = |line: &&Line| !line.about && line.place > row.place && self.is_visible(line);
+        let mut behind: Vec<&Line> = draft.lines.iter().filter(is_seen).collect();
+        behind.sort_by(|a, b| a.place.cmp(&b.place));
+        let rest = behind.into_iter().take_while(|line| is_table_row(&line.text) && !line.gap);
+        is_table_row(&row.text).then(|| rest.last().unwrap_or(row).place.clone())
+    }
+
     /// Somebody wants to add a line that is there. If they know it from somewhere else, the line rests on that, too.
     async fn say_again(
         &mut self,
@@ -607,6 +634,10 @@ impl Pen<'_> {
                 self.behind.insert(at.clone(), end);
             }
             return Ok(None);
+        }
+        // Rows that come next belong into the same table.
+        if let Some(end) = self.end_of_table(draft, line) {
+            self.behind.insert(at.clone(), end);
         }
         let number = line.number;
         let mut all = line.cites.0.clone();
@@ -773,6 +804,15 @@ fn apart<'a>(path: &'a str, folder: Option<&'a str>, folders: &'a BTreeSet<Strin
 /// Enough of a line to know which one it is.
 fn begin(text: &str) -> &str {
     text.char_indices().nth(40).map_or(text, |(at, _)| &text[..at])
+}
+
+fn is_table_row(line: &str) -> bool {
+    line.starts_with('|')
+}
+
+/// The row under the header of a table, such as `|---|:-:|`.
+fn is_table_rule(line: &str) -> bool {
+    is_table_row(line) && line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
 }
 
 /// What a heading says, without the signs before it.
