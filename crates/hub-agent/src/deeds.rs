@@ -271,7 +271,7 @@ pub static DEEDS: &[Deed] = &[
         "letters.accept",
         "POST",
         "/papers/{id}/accept",
-        Mine,
+        Shared,
         "{ id, body: { proposal: id }[] }",
         "Adds what a letter leads to. Undo it with letters.take_back.",
     ),

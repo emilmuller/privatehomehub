@@ -5,7 +5,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, Section, failure, on_change, online,
+    Account, Loaded, Part, Section, failure, on_change, online,
     words::{ago, capital},
 };
 use hub_client::{
@@ -28,7 +28,12 @@ use crate::{
 
 pub const MIND: Section =
     Section::new("assistant-mind", "Assistant", Icon::Sparkle, |window, cx| cx.new(|cx| Mind::new(window, cx)).into())
-        .setting();
+        .setting()
+        .parts(&[
+            Part::of("Memories", Icon::Sparkle),
+            Part::of("Skills", Icon::Sparkle),
+            Part::of("Permissions", Icon::Sparkle),
+        ]);
 
 pub struct Mind {
     part: usize,

@@ -1,0 +1,23 @@
+[package]
+name = "versus-chrome"
+description = "Compares our calls with those of Chrome over the same bad network"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Not a part of the hub, so nobody has to build it.
+[workspace]
+
+[dependencies]
+fastrand = "2"
+hound = "3"
+hub-call = { path = "../../crates/hub-call" }
+hub-sound = { path = "../../crates/hub-sound" }
+hub-video = { path = "../../crates/hub-video" }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+debug = 1
