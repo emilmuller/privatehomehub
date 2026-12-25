@@ -880,8 +880,8 @@ async fn it_waits_until_something_happens_and_goes_on_by_itself() {
     .expect("nobody compared");
     tokio::time::sleep(Duration::from_secs(1)).await;
     let mut kept = noted(&mut books).await;
-    // The first lists of the page To-do may only just have been found.
-    kept.retain(|text| !text.starts_with("New (list "));
+    // The first lists of the page To-do and the first calendars may only just have been found.
+    kept.retain(|text| !text.starts_with("New (list ") && !text.starts_with("New (calendar "));
     assert!(kept.len() == 1 && kept[0].starts_with("New (event ") && kept[0].contains("): Swimming"), "{kept:?}");
     assert_eq!(answers(&until_idle(&ai, id).await), ["I will tell you."]);
 

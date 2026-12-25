@@ -38,10 +38,10 @@ pub fn set_up(question: &str, turn: usize) -> Say {
     let is_about_mail = words.contains("mail");
     if turn > 0 {
         let text = match is_about_mail {
-            true => "From now on I look at every new email.",
+            true => "I'll check every new email from now on.",
             false => {
-                "From now on I look at everything new on the family calendar and note what to bring. I ask before I sign you \
-                 up for anything."
+                "I'll check every new event on the family calendar from now on and note what to bring. I'll ask before I \
+                 sign you up for anything."
             }
         };
         return Say { text, ..Say::default() };
@@ -61,11 +61,7 @@ pub fn set_up(question: &str, turn: usize) -> Say {
         "about": [if is_about_mail { "mail" } else { "event" }],
         "routine": true
     });
-    Say {
-        thinking: "I work out when I have to do something.",
-        calls: vec![("change_schedule", input)],
-        ..Say::default()
-    }
+    Say { thinking: "When does this task have to run?", calls: vec![("change_schedule", input)], ..Say::default() }
 }
 
 /// One of the times that it does its work. None if this is about something else.

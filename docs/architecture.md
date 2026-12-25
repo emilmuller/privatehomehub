@@ -678,7 +678,7 @@ What is written in documents, scans and photos is read once in the background (`
 
 ## The files as a folder of the computer
 
-With **Settings**, then **Files in Explorer**, everything from Files is a folder in Windows Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
+With **Settings**, then **File Explorer**, everything from Files is a folder in File Explorer. It is not a network drive: every file is listed with its size and date, but its content only comes when somebody opens it (the Cloud Files API of Windows, which OneDrive uses too). What is here also opens without the hub. `hub-sync` does it.
 
 - `Tree` (`GET /files/tree`) tells a computer what has changed since a cursor. Changes, uploads and deletions say what the computer had seen last, and the hub refuses them if somebody else was faster.
 - `plan.rs` compares three things: the hub, the disk, and what both had the last time (`books.rs`). It is pure, and says what to do. `engine.rs` does it, and may stop at any point: every step can be done again.

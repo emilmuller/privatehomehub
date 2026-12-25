@@ -73,10 +73,10 @@ fn refusal(host: &str, said: &str) -> Trouble {
         )
     } else if says(&["web browser", "webalert", "web login"]) {
         Trouble::SignIn(
-            "The provider wants to be sure that it's you. Sign in there once in your browser, then try again".into(),
+            "The provider wants to verify that it's you. Sign in on its website once, then try again".into(),
         )
     } else if says(&["[unavailable]", "[inuse]", "[limit]", "[serverbug]", "too many", "temporar", "try again later"]) {
-        Trouble::Later(format!("{host} isn't letting anyone in right now. It says: {}", readable(said)))
+        Trouble::Later(format!("{host} isn't accepting sign-ins right now: {}", readable(said)))
     } else if says(&[
         "authenticationfailed",
         "credential",
@@ -87,7 +87,7 @@ fn refusal(host: &str, said: &str) -> Trouble {
     ]) {
         Trouble::Wrong
     } else {
-        Trouble::SignIn(format!("{host} refused the sign-in. It says: {}", readable(said)))
+        Trouble::SignIn(format!("{host} rejected the sign-in: {}", readable(said)))
     }
 }
 

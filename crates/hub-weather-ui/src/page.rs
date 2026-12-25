@@ -392,7 +392,7 @@ impl WeatherPage {
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
                 (true, true) => remove.note("Also from the shared calendar"),
-                (true, false) => remove.note("For everyone who sees the calendar"),
+                (true, false) => remove.note("For everyone with access to the calendar"),
                 (false, true) => remove.note("Also from your calendar"),
                 (false, false) => remove,
             });

@@ -236,10 +236,7 @@ impl MapPage {
             .into_any_element();
         }
         let button = Button::new("save-place", "Save").icon(Icon::Named("bookmark")).opens_menu();
-        let who = vec![
-            Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
-            Picked::from("Only me").icon(Icon::Lock).note("Private"),
-        ];
+        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
         menu("save-menu", button, Anchor::TopLeft, who, move |index, _, cx| {
             let audience = if index == 0 { Audience::Home } else { Audience::Private };
             let _ = this.update(cx, |this, cx| this.save(audience, cx));

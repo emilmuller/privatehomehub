@@ -10,9 +10,9 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, Kind, Notice, StyledText, Tone, on
 use crate::drives::{self, Drives};
 
 pub const FILES_HERE: Section =
-    Section::new("files-here", "Files in Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
+    Section::new("files-here", "File Explorer", Icon::Folder, |_, cx| cx.new(FilesHere::new).into())
         .setting()
-        .parts(&[Part::of("Show in Explorer", Icon::Folder), Part::of("Available offline", Icon::Folder)])
+        .parts(&[Part::of("Show in File Explorer", Icon::Folder), Part::of("Available offline", Icon::Folder)])
         .if_possible(Drive::IS_POSSIBLE);
 
 /// The folder in which somebody finds the files of the hub next to everything else on their computer.
@@ -47,7 +47,7 @@ impl FilesHere {
         let style = cx.style();
         let on = mine.is_some();
         let words: SharedString = match mine {
-            None => "Access your files from any program, in Windows Explorer.".into(),
+            None => "Open and save your files from any program on this computer.".into(),
             Some((_, now)) => how_it_does(now),
         };
         let mut actions = Vec::new();
@@ -56,23 +56,25 @@ impl FilesHere {
             let open = Button::new("open", "Open").on_click(move |_, _, _| drives::open_folder(&path));
             actions.push(open.into_any_element());
         }
-        let turn =
-            on_off(
-                "folder",
-                "Show in Explorer",
-                on,
-                cx,
-                |on, _, cx| {
-                    if on { drives::turn_on(cx) } else { drives::turn_off(cx) }
-                },
-            );
+        let turn = on_off("folder", "Show in File Explorer", on, cx, |on, _, cx| {
+            if on { drives::turn_on(cx) } else { drives::turn_off(cx) }
+        });
         actions.push(turn.into_any_element());
-        Card::new().flush().child(row(Icon::Folder.size(px(24.)), "Show in Explorer", words, actions, true, cx)).child(
-            div().px(px(16.)).py(px(12.)).border_t_1().border_color(style.colors.divider).text_caption(&style).child(
-                "While this is on, the app opens without your password on this computer, and anyone using \
+        Card::new()
+            .flush()
+            .child(row(Icon::Folder.size(px(24.)), "Show in File Explorer", words, actions, true, cx))
+            .child(
+                div()
+                    .px(px(16.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(style.colors.divider)
+                    .text_caption(&style)
+                    .child(
+                        "While this is on, the app opens without your password on this computer, and anyone using \
                          your Windows account can open your files. The app starts with Windows.",
-            ),
-        )
+                    ),
+            )
     }
 
     fn notices(now: &Now) -> Vec<Notice> {
@@ -158,7 +160,7 @@ impl Render for FilesHere {
         }
         page(
             "files-here",
-            "Files in Explorer",
+            "File Explorer",
             "Your hub's files as a folder in Windows Explorer.",
             div()
                 .flex()

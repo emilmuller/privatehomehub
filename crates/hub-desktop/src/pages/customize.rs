@@ -487,7 +487,7 @@ impl Customizing {
             });
             Segmented::new(
                 "whose-pages",
-                &["Only me", "Everyone at home"],
+                &["Private", "Everyone at home"],
                 self.for_everyone.into(),
                 move |index, window, cx| {
                     choose(&index, window, cx);

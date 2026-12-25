@@ -149,7 +149,7 @@ impl BackupsPage {
         }
         if let Some(returning) = &overview.returning {
             let text = format!(
-                "{} of {} are back. You can keep using the hub.",
+                "{} of {} restored. You can keep using the hub.",
                 words::count(returning.done),
                 files(returning.total)
             );

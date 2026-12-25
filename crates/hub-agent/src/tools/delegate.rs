@@ -110,7 +110,7 @@ impl Job for Delegate {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Helper: {}", input.title)
+        format!("Starting the helper “{}”", input.title)
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -143,7 +143,7 @@ impl Job for AskHome {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        format!("Helper: {}", input.title)
+        format!("Starting the helper “{}”", input.title)
     }
 
     fn is_offered(talk: &Talk) -> bool {
