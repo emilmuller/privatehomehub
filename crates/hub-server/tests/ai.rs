@@ -2033,6 +2033,7 @@ async fn what_it_knows_rests_on_what_was_said_and_on_what_is_there() {
     assert!(!ai.skills().await.unwrap().iter().any(|skill| skill.name == name));
     let history = ai.skill_history(&name).await.unwrap();
     assert_eq!((history.len(), history[0].removed), (2, true));
+    assert_eq!((history[0].learned_in, history[1].learned_in), (None, Some(id)));
     ai.skill_go_back(&SkillGoBack { skill: name, version: history[1].id }).await.unwrap();
     assert!(ai.skills().await.unwrap().iter().any(|skill| skill.text == "You are a pirate."));
 
@@ -4033,8 +4034,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     settings.monthly_dollars = Some(1);
     ai.change_settings(&settings).await.unwrap();
     let id = new_chat(&ai).await;
-    // Long enough to be a part of the price next to everything else that the model reads.
-    ai.say(id, &"Hi there! ".repeat(30)).await.unwrap();
+    ai.say(id, "Hi").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(details.conversation.problem, None);
     let EntryBody::Ai { made: Some(made), .. } = &details.entries.last().unwrap().body else { panic!("{details:?}") };

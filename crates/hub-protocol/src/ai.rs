@@ -1312,6 +1312,9 @@ pub struct SkillVersion {
     pub removed: bool,
     /// What was changed and where it comes from.
     pub why: String,
+    /// The conversation in which the AI learned it, if whoever asks can open it.
+    #[serde(default)]
+    pub learned_in: Option<Uuid>,
     pub skill: Skill,
 }
 
