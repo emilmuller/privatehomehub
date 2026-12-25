@@ -1,0 +1,39 @@
+{
+  "version": "0.3.0",
+  "made": "2026-12-25T22:17:46.959280061Z",
+  "news": [
+    "The first release: calendar, to-do lists, messages, calls, photos, files, mail, posts, map, weather, wiki and the assistant.",
+    "Meeting links, so that people without an account can join a call in their browser.",
+    "Automatic updates for the hub and the app."
+  ],
+  "packages": [
+    {
+      "part": "app",
+      "target": "x86_64-pc-windows-msvc",
+      "file": "private-home-hub-app-x86_64-pc-windows-msvc.tar.zst",
+      "size": 127572626,
+      "fingerprint": "3f601e311ace0791328a3daa6c584ceb7391035244f2f283c219672502092cd6"
+    },
+    {
+      "part": "hub",
+      "target": "aarch64-unknown-linux-gnu",
+      "file": "private-home-hub-hub-aarch64-unknown-linux-gnu.tar.zst",
+      "size": 54845638,
+      "fingerprint": "a2b63c027e844e776407606f44cb8fdadf3cb555dbbc6230361e69743d32bcf0"
+    },
+    {
+      "part": "hub",
+      "target": "x86_64-pc-windows-msvc",
+      "file": "private-home-hub-hub-x86_64-pc-windows-msvc.tar.zst",
+      "size": 60946125,
+      "fingerprint": "1104cdaa8f11528250ceae654989f875d26ae4caefe64e9779365ec050b77bb6"
+    },
+    {
+      "part": "hub",
+      "target": "x86_64-unknown-linux-gnu",
+      "file": "private-home-hub-hub-x86_64-unknown-linux-gnu.tar.zst",
+      "size": 57988134,
+      "fingerprint": "389cf4c74a56364b89ccf5332dd2e6e299810c706786d27176bd3e87b949755d"
+    }
+  ]
+}
