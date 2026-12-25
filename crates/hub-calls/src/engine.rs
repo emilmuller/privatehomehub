@@ -17,7 +17,7 @@ use hub_call::{
 };
 use hub_sockets::{Punctual, Sockets};
 use hub_sound::{Frame, SILENCE, Stereo, Wanted};
-use hub_video::Coding;
+use hub_video::{Coding, Offer};
 use uuid::Uuid;
 
 use crate::{
@@ -60,7 +60,7 @@ pub enum Input {
     OutOfTouch,
     Speak(bool),
     Film(bool),
-    ShareScreen(Option<String>),
+    Share(Option<Offer>),
     Use(Devices),
     /// The person wants to see themselves, or does not any more, or looks different now.
     Preview,
@@ -90,7 +90,8 @@ pub enum Input {
     Shown(Uuid, Kind, Picture),
     /// How many bits a second a camera or screen would use if it could.
     Wants(Uuid, Kind, u32),
-    NoPictures(Uuid, Kind, Trouble),
+    /// A camera, a screen or its sound is off now. Without a trouble, the person knows why.
+    NoPictures(Uuid, Kind, Option<Trouble>),
     /// A picture that arrived does not open.
     Broken(Uuid, u16, Kind),
 }
@@ -139,10 +140,10 @@ struct Going {
     theirs: Vec<Coding>,
     camera: Option<Sending>,
     screen: Option<Sending>,
-    /// What the computer plays while the screen is shared.
-    along: Option<Along>,
+    /// What others hear along with the screen.
+    along: Option<(Plays, Along)>,
     wants_camera: bool,
-    wants_screen: Option<String>,
+    wants_screen: Option<Offer>,
     showing: Showing,
     /// In a group, who had a seat last.
     sitting: Vec<(u16, Part)>,
@@ -189,6 +190,18 @@ impl Going {
     /// What the person wants to give, which they see on the buttons.
     fn meant(&self) -> Giving {
         Giving { voice: self.speaks, camera: self.wants_camera, screen: self.wants_screen.is_some() }
+    }
+
+    /// Begins to share something, or stops. Something else than before begins anew.
+    fn share(&mut self, offer: Option<Offer>) {
+        (self.screen, self.showing.screen, self.wants_screen) = (None, 0, offer);
+    }
+
+    /// The sound that belongs to what others see: that of the whole computer, or only that of one app.
+    fn plays(&self) -> Option<Plays> {
+        self.screen.as_ref()?;
+        let shared = self.wants_screen.as_ref()?;
+        if shared.is_window { shared.program.map(Plays::Program) } else { Some(Plays::AllOthers) }
     }
 
     fn sending(&mut self, kind: Kind) -> Option<&mut Option<Sending>> {
@@ -345,7 +358,7 @@ impl Engine {
                 }
             }
             Input::NoPictures(call, _, trouble) if call.is_nil() => {
-                self.views.preview_trouble.send_replace(self.preview.is_some().then_some(trouble));
+                self.views.preview_trouble.send_replace(trouble.filter(|_| self.preview.is_some()));
             }
             Input::Connected(pair) => self.follow_devices(&pair),
             Input::Close => {}
@@ -864,17 +877,18 @@ impl Engine {
             going.camera = Some(start(Kind::Camera, camera));
         }
         if going.screen.is_none()
-            && let Some(screen) = going.wants_screen.clone()
+            && let Some(offer) = &going.wants_screen
         {
+            let screen = source(Source::Screen(offer.id.clone()), Source::Pretend(None));
             going.note(&[Trouble::NoScreen], None);
-            going.screen = Some(start(Kind::Screen, source(Source::Screen(screen), Source::Pretend(None))));
+            going.screen = Some(start(Kind::Screen, screen));
         }
-        let plays = going.screen.is_some() && !self.setup.devices.mute_screen;
-        if plays != going.showing.sound {
-            going.showing.sound = plays;
+        let plays = going.plays().filter(|_| !self.setup.devices.mute_screen);
+        if plays != going.along.as_ref().map(|(plays, _)| *plays) {
+            going.showing.sound = plays.is_some();
             going.talk.show(going.showing);
             going.note(&[Trouble::NoScreenSound], None);
-            going.along = plays.then(|| Along::start(call, Plays::AllOthers, self.setup.pretend, &self.inputs));
+            going.along = plays.map(|plays| (plays, Along::start(call, plays, self.setup.pretend, &self.inputs)));
         }
         for sending in going.camera.iter().chain(&going.screen) {
             sending.show_to(&going.theirs);
@@ -1097,6 +1111,7 @@ impl Engine {
                 stage: call.stage,
                 interrupted: going.is_some_and(|going| going.interrupted.is_some()),
                 giving: going.map(Going::meant).unwrap_or_default(),
+                sharing: going.and_then(|going| going.wants_screen.clone()),
                 group: call.group && (self.chats.is_group(call.chat) || call.is_open || has_guests),
                 is_open: call.is_open,
                 others: others.collect(),
@@ -1133,13 +1148,13 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
         }
         Input::NoPictures(call, kind, trouble) if call == going.token => {
             match kind {
-                Kind::Screen => (going.screen, going.wants_screen, going.showing.screen) = (None, None, 0),
+                Kind::Screen => going.share(None),
                 // The screen itself goes on.
                 Kind::ScreenSound => {}
                 _ => (going.camera, going.wants_camera, going.showing.camera) = (None, false, 0),
             }
             going.talk.show(going.showing);
-            going.note(&[], Some(trouble));
+            going.note(&[], trouble);
         }
         Input::Broken(call, seat, kind) if call == going.token => going.talk.broken(seat, kind),
         Input::Speak(on) => going.speaks = on,
@@ -1153,9 +1168,8 @@ fn take_part(going: &mut Going, now: Instant, input: Input) -> hub_call::Result<
                 going.talk.show(going.showing);
             }
         }
-        Input::ShareScreen(screen) => {
-            // Another screen than before begins anew.
-            (going.screen, going.showing.screen, going.wants_screen) = (None, 0, screen);
+        Input::Share(offer) => {
+            going.share(offer);
             going.talk.show(going.showing);
         }
         _ => {}
