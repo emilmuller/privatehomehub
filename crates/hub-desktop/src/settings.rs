@@ -1,15 +1,16 @@
 //! The settings, in a window of their own: what there is to set on the left, and the one that is open next to it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, Context, Pixels, Window, div, px};
+use gpui_kit::{AnyView, Context, Window, div, px};
 use hub_app::{InTab, Section};
 use hub_ui::{
-    ActiveStyle, Icon, Platform, Scrolls, StyledText, page_bounds, side_heading, side_item, turns, window_menu_button,
+    ActiveStyle, Icon, Platform, Scrolls, StyledText, page_bounds, side_heading, side_item, turns, wide,
+    window_menu_button,
 };
 
 use crate::sections::{SETTINGS, SETTINGS_FOR};
 
-pub const LIST: Pixels = px(212.);
+pub const LIST: f32 = 212.;
 
 pub struct Settings {
     section: &'static Section,
@@ -60,7 +61,7 @@ impl Render for Settings {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .w(LIST)
+                    .w(wide(LIST))
                     .h_full()
                     .bg(c.side)
                     .border_r_1()

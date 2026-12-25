@@ -15,7 +15,7 @@ use hub_app::{
 use hub_client::protocol::{Audience, File, FileKind, homes::FILES};
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Picked, StyledText, begin_lasso, choose_button,
-    home_sign, lasso, open_menu, progress_ring, pull_edge, pulled, with_bar,
+    high, home_sign, lasso, open_menu, progress_ring, pull_edge, pulled, with_bar,
 };
 use uuid::Uuid;
 
@@ -36,7 +36,6 @@ use crate::{
     uploads::Target,
 };
 
-const HEAD: f32 = 28.;
 const EDGE: &str = "edge-of-column";
 /// What the name keeps, however wide the columns after it are.
 const LEAST_FOR_NAME: f32 = 220.;
@@ -539,7 +538,7 @@ impl Explorer {
         div()
             .flex()
             .flex_none()
-            .h(px(HEAD))
+            .h(high(28.))
             .px(px(16.))
             .border_b_1()
             .border_color(c.divider)

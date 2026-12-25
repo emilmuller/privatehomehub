@@ -7,13 +7,13 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, FocusHandle, Global, KeyBinding, Pixels, Point, Role, SharedString,
-    Subscription, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas,
-    div, point, px, size,
+    TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, actions, canvas, div, point,
+    px, size,
 };
 
 use crate::{
     ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, choose::menu_layer, frame::drag_area,
-    glide::glides, smooth::take_to_come, style::wide, system::has_material, window::close_button,
+    glide::glides, smooth::take_to_come, style::Follows, style::wide, system::has_material, window::close_button,
 };
 
 actions!(dialog, [CloseDialog]);
@@ -181,7 +181,7 @@ struct DialogWindow {
     here: FocusHandle,
     /// Whether it was measured and can be seen.
     is_shown: Rc<Cell<bool>>,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl DialogWindow {

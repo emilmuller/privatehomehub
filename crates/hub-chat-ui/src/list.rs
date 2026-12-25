@@ -20,7 +20,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Edge, Field, Icon, Picked, Scrolls, Side, StyledText, Sure, high,
-    name_and_time, open_menu, pt, side, side_heading, side_item, side_title, to_go_to,
+    name_and_time, open_menu, side, side_heading, side_item, side_title, to_go_to,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
@@ -402,7 +402,7 @@ impl Page {
         };
         let time = mark.is_none().then(|| {
             let at = short_time(chat.updated_at, &ZonedDateTime::now());
-            div().text_size(pt(11.)).text_color(c.text_tertiary).child(at).into_any_element()
+            div().text_caption(&style).text_color(c.text_tertiary).child(at).into_any_element()
         });
         let group = SharedString::from(format!("line-{id}"));
         let more = Button::icon_only(("more", number), Icon::More, "More").small().on_click(cx.listener(
@@ -444,7 +444,7 @@ impl Page {
                 }),
             )
             .children(task)
-            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time))).flex_1())
+            .child(name_and_time(name, time.map(|time| at_rest(group.clone(), time)), &style).flex_1())
             .children(mark.map(|mark| at_rest(group.clone(), mark)))
             .child(tools(group, [more], cx))
             .into_any_element()

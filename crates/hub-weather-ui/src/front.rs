@@ -23,7 +23,7 @@ pub fn weather(when: String, hour: &WeatherHour, about: String, size: f32, cx: &
             div()
                 .heading(&style, px(size))
                 // Figures have nothing below the line.
-                .line_height(px(size * 1.12))
+                .text_as_sign(1. / 1.12, px(size * 1.12))
                 .child(region().temperature(hour.temperature)),
         )
         .child(div().text_title(&style).child(hour.sky.words()))

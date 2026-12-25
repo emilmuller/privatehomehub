@@ -518,8 +518,8 @@ impl Reading {
             })
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
+            .max_w(style.metrics.measure)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(ink.opacity(0.75)))
             .into_any_element()
@@ -614,7 +614,7 @@ impl Reading {
         if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
             return None;
         }
-        let large = || div().text_body(&style).text_size(look::text_size(&style));
+        let large = || div().text_reading(&style).max_w(style.metrics.measure);
         // The points say the same as the one sentence, and more.
         let points = thread.points.iter().map(|point| {
             div()
@@ -685,11 +685,14 @@ impl Reading {
             let (said, urgency) = words::due(due, ZonedDateTime::now().date());
             div().flex_none().text_caption(&style).text_color(urgency.color(c)).child(said)
         });
-        div()
+        // The day goes below the words where both don't fit beside each other.
+        let words = div()
+            .flex_1()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(12.))
-            .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
+            .gap_x(px(12.))
             .child(
                 div()
                     .min_w_0()
@@ -697,7 +700,13 @@ impl Reading {
                     .when(is_done, |this| this.line_through().text_color(c.text_tertiary))
                     .child(to_do.text.clone()),
             )
-            .children(due)
+            .children(due);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
+            .child(words)
             .into_any_element()
     }
 

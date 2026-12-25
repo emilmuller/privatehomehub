@@ -2,20 +2,23 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, HighlightStyle, SharedString, StrikethroughStyle, StyledText as Marked, Window,
-    div, px,
+    AnyElement, App, ClickEvent, Div, HighlightStyle, Pixels, SharedString, StrikethroughStyle, StyledText as Marked,
+    Window, div, px,
 };
 use hub_client::{
     Error, Session,
     protocol::changes::{Change, ChangedThing, Field, How, Said},
 };
-use hub_ui::{ActiveStyle, Button, Colors, Icon, Kind, Region, StyledText, region};
+use hub_ui::{ActiveStyle, Button, Colors, Icon, Kind, Region, StyledText, pt, region};
 use uuid::Uuid;
 
 use crate::{Account, icon_of_kind, words::capital};
 
 /// Wide enough for the names that most fields have, so that what they say begins at the same place.
-const NAMES: f32 = 76.;
+fn names_wide() -> Pixels {
+    pt(76.)
+}
+
 /// How much is taken from the color of what is no longer true.
 const FADED: f32 = 0.4;
 
@@ -35,7 +38,7 @@ pub fn changed_things(things: &[ChangedThing], more: usize, cx: &App) -> Div {
                 .flex()
                 .gap(px(10.))
                 .text_caption(&style)
-                .child(div().flex_none().min_w(px(NAMES)).text_color(c.text_tertiary).child(field.name.clone()))
+                .child(div().flex_none().min_w(names_wide()).text_color(c.text_tertiary).child(field.name.clone()))
                 .child(div().flex_1().min_w_0().text_color(c.text).child(marked(field, region(), c)))
         });
         div()

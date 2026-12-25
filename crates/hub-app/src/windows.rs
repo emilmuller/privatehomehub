@@ -21,7 +21,7 @@ use gpui_kit::{
     size,
 };
 use hub_ui::{
-    ActiveStyle, Arranged, Arrival, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
+    ActiveStyle, Arranged, Arrival, Button, Faces, Follows, Icon, Picked, Sign, Style, StyledText, app_window_options,
     drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
     progress_ring, set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon,
     show_window_menu, smooth, turns, window_buttons, window_menu_arrow,
@@ -78,7 +78,7 @@ pub struct Thing {
     /// See [`Thing::comes_back`].
     comes_back: bool,
     /// What a list takes on its left that is not part of the page, see [`set_rail`].
-    rail: Pixels,
+    rail: f32,
     how_arranged: Option<HowArranged>,
     make: Make,
 }
@@ -101,7 +101,7 @@ impl Thing {
             tabbed: false,
             whole: false,
             comes_back: false,
-            rail: px(0.),
+            rail: 0.,
             how_arranged: None,
             make: Rc::new(move |window, cx| make(window, cx).into()),
         }
@@ -117,8 +117,8 @@ impl Thing {
         self
     }
 
-    pub fn rail(mut self, width: Pixels) -> Self {
-        self.rail = width;
+    pub fn rail(mut self, usual: f32) -> Self {
+        self.rail = usual;
         self
     }
 
@@ -992,7 +992,7 @@ struct HubWindow {
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
     signed: Option<(Sign, SharedString, f32)>,
-    _follows: [Subscription; 6],
+    _follows: Follows,
     _others: [Subscription; 4],
 }
 

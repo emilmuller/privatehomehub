@@ -263,6 +263,7 @@ flowchart LR
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
 | `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
+| `hub-installer` | `PrivateHomeHubSetup.exe`, the packed app and what unpacks it |
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |
 | `hub-server` | Puts the server together |
@@ -353,7 +354,8 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
-- Everyone can choose how large text is (`TextSize`), so a size of text or a line in the code goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
+- Text has a name from the type ramp, such as `text_body`, and never a size of its own. What people read from beginning to end is `text_reading`, in a column no wider than `metrics.measure`. [reading.md](reading.md) has the rules and the research behind them, and `cargo test -p hub-wording` checks them.
+- Everyone can choose how large text is (`TextSize`) and in which font they read (`ReadingFont`), so the size of an icon beside text goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
@@ -644,7 +646,7 @@ Only one hub can use a data folder. If the last one was killed, the next one fin
 
 Everything that is installed belongs to the user who installs it, so nothing asks for an administrator, and the programs can replace themselves later. They are in `%LOCALAPPDATA%\Programs\PrivateHomeHub` on Windows and in `~/.local/lib/private-home-hub` on Linux. The data is elsewhere, and nothing that installs, updates or removes programs touches it.
 
-- **The app.** `PrivateHomeHubSetup.exe` is the app itself under another name. When somebody opens it, it puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
+- **The app.** `PrivateHomeHubSetup.exe` (`hub-installer`) holds the packed app, unpacks it into a temporary folder and starts it with `--install`. The app then puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
 - **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
 - **The rest of the family** gets an invitation, which the owner copies under People. It says where to get the app and has the link in it that works once. People paste all of it into the app, which finds the link in there. A build that trusts no release key leaves out where to get the app, because there is nothing to get.
 - **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.

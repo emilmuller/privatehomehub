@@ -31,7 +31,6 @@ use uuid::Uuid;
 use crate::{
     attached::{self, Attached, AttachedFile, Found},
     hands::{self, name},
-    look,
     mention::{self, Mention},
     motion::quick,
     transcript::WIDTH,
@@ -636,7 +635,7 @@ impl Composer {
             .px(px(11.))
             .rounded_full()
             .bg(c.selected)
-            .text_size(style.metrics.body - px(1.))
+            .letters(style.metrics.caption)
             .child(Icon::Folder.size(px(14.)).flex_none().text_color(c.accent_text))
             .child(div().truncate().text_color(c.text).child(name(&computer.folder)))
             .child(div().flex_none().text_color(c.text_secondary).child(place))
@@ -799,8 +798,7 @@ impl Render for Composer {
             .token(mention::chip)
             .px(px(0.))
             .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style));
+            .text_reading(&style);
 
         div()
             .id("composer")
