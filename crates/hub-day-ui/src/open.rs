@@ -37,6 +37,7 @@ fn open_window(thing: &Thing, cx: &mut App) {
         (ThingKind::Weather, _) => go_to(WEATHER.id, cx),
         (ThingKind::House, _) => go_to("house", cx),
         (ThingKind::Backups, _) => go_to(BACKUPS.id, cx),
+        (ThingKind::EmergencyAccess, _) => go_to("security", cx),
         (ThingKind::File, _) => show_key(&format!("photos:{id}"), cx),
         (ThingKind::Person, _) => show_key(&format!("people:{id}"), cx),
         (ThingKind::Chat, _) => show_key(&format!("{}:{id}", hub_chat_ui::ASSISTANT.id), cx),

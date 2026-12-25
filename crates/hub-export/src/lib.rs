@@ -18,6 +18,7 @@ use std::{path::PathBuf, sync::Arc};
 use hub_client::{Error, Session, messenger::ChatView};
 
 use names::Names;
+use uuid::Uuid;
 
 /// What to copy, and where to.
 #[derive(Debug, Clone)]
@@ -73,9 +74,31 @@ pub async fn export(
     tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
     export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
-    export.wiki(&wanted.folder.join(tops.folder("Wiki"))).await?;
+    let wiki = wanted.folder.join(tops.folder("Wiki"));
+    export.wiki(&wiki).await?;
+    export.memos(&wiki).await?;
     export.assistant(&wanted.folder.join(tops.folder("Assistant"))).await?;
     export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;
+    export.files(&wanted.folder).await?;
+    Ok(export.outcome)
+}
+
+/// Copies what is private to `person`, who has chosen whoever is signed in for emergencies. That is everything except for
+/// what they said to somebody: messages, chats with the assistant, and what it noted down from them.
+pub async fn export_in_an_emergency(
+    session: &Session,
+    person: Uuid,
+    folder: PathBuf,
+    tell: impl Fn(Progress) + Send + Sync,
+) -> Result<Outcome, Error> {
+    let session = session.in_an_emergency(person);
+    let wanted = Wanted { folder, shared: false };
+    let mut export = Export { session: &session, wanted: &wanted, tell: &tell, outcome: Outcome::default() };
+    let mut tops = Names::default();
+    tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
+    export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
+    export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
+    export.wiki(&wanted.folder.join(tops.folder("Wiki"))).await?;
     export.files(&wanted.folder).await?;
     Ok(export.outcome)
 }

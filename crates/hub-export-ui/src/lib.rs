@@ -3,6 +3,7 @@
 mod exporter;
 mod page;
 
+pub use exporter::ask_for;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;

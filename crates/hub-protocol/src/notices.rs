@@ -98,6 +98,8 @@ pub enum ThingKind {
     House,
     /// Where the files of the hub are, and the copies of everything. It has no id.
     Backups,
+    /// Who can get a copy of what is private to somebody. It has no id.
+    EmergencyAccess,
     /// Something that a later hub knows about.
     #[serde(other)]
     Other,
