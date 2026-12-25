@@ -9,8 +9,8 @@ use hub_client::protocol::{
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, list_folds, open_menu, region,
-    side, side_item, side_title, side_width,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, high, list_folds, open_menu,
+    pt, region, side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
@@ -136,7 +136,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
             let day = words::days_after(start, week * 7 + day);
             small_day(page, day, highlights && from <= day && day < to, circle, cx)
         });
-        div().flex().h(px(26.)).children(days.collect::<Vec<_>>())
+        div().flex().h(high(26.)).children(days.collect::<Vec<_>>())
     });
     let weeks: Vec<_> = weeks.collect();
     let month = page.small.strftime(if room < ROOM_FOR_MONTH { "%b %Y" } else { "%B %Y" }).to_string();
@@ -159,7 +159,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
                 .flex()
                 .pb(px(2.))
                 .text_caption(&style)
-                .text_size(px(11.))
+                .text_size(pt(11.))
                 .text_color(c.text_tertiary)
                 .children(names.collect::<Vec<_>>()),
         )
@@ -186,7 +186,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
                 .justify_center()
                 .size(px(circle))
                 .rounded_full()
-                .text_size(px(11.5))
+                .text_size(pt(11.5))
                 .text_color(match (is_today, outside) {
                     (true, _) => c.on_accent,
                     (_, true) => c.text_disabled,
@@ -243,7 +243,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
             Picked::from("Edit calendar").icon(Icon::Edit),
             match is_theirs {
                 true => Picked::from("Hide calendar").icon(Icon::Named("eye-off")).divided(),
-                false => Picked::from("Share with other homes").icon(Icon::Named("homes")),
+                false => Picked::from("Share").icon(Icon::Named("share")),
             },
         ]
     };
@@ -283,7 +283,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
         .flex()
         .items_center()
         .gap(px(10.))
-        .h(px(28.))
+        .h(high(28.))
         .pl(px(8.))
         .pr(px(2.))
         .rounded(style.metrics.control_radius)

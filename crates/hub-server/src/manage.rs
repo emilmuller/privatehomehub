@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::{
     app::App,
+    erase,
     live::{ACCOUNTS, DEVICES},
 };
 
@@ -47,6 +48,7 @@ pub fn router() -> Router<App> {
         .route("/people/{id}/devices/{device}", delete(sign_out_device_of))
         .route("/people/{id}/account", delete(remove_account))
         .route("/people/{id}/account/restore", post(restore_account))
+        .route("/people/{id}/account/permanently", delete(delete_account))
         .route("/people/pictures", get(pictures))
         .route(
             "/people/{id}/picture",
@@ -180,7 +182,7 @@ async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<
     // Nobody could ever get to what is in these again.
     for circle in circles.forget(person).await? {
         circles.remove(circle).await?;
-        app.private_homes.remove(circle).await?;
+        erase::belongings(&app, circle).await?;
     }
     app.home.remove_person(person).await?;
     app.vault.forget_person(person).await?;
@@ -312,6 +314,19 @@ async fn restore_account(
     app.mail.take_up(user).await;
     app.sources.set_resting(user, false);
     app.agents.clone().resume(vec![(user, person)]).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Everything that only this account could see goes with it.
+async fn delete_account(
+    State(app): State<App>,
+    me: Administrator,
+    Path(person): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.begin_deleting(&me, person).await?;
+    // Goes on if whoever asked for it closes the app in the meantime.
+    let deleting = tokio::spawn(async move { erase::account(&app, user).await });
+    deleting.await.map_err(anyhow::Error::from)??;
     Ok(StatusCode::NO_CONTENT)
 }
 

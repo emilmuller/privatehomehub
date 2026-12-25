@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px};
 use hub_app::go_to;
 use hub_client::protocol::{calendar::*, front::HomeSize};
-use hub_ui::{ActiveStyle, StyledText, Tile, region, sign, tile_words};
+use hub_ui::{ActiveStyle, StyledText, Tile, high, region, sign, tile_words};
 use jiff::{Timestamp, ZonedDateTime, civil::Date};
 
 use crate::{
@@ -150,7 +150,7 @@ fn row(date: Date, index: usize, found: Found, now: &ZonedDateTime, cx: &App) ->
         .flex()
         .items_center()
         .gap(px(8.))
-        .h(px(30.))
+        .h(high(30.))
         .px(px(12.))
         .rounded(style.metrics.control_radius)
         .hover(|this| this.bg(c.subtle_hover))

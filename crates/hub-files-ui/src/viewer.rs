@@ -13,7 +13,10 @@ use gpui_kit::{
     KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas,
     deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_app::{Account, Loaded, OtherHomes, Thing, close_tab, failure, now_showing, on_change, online, show, words};
+use hub_app::{
+    Account, Loaded, OtherHomes, Thing, ToShare, close_tab, failure, now_showing, on_change, online, seen_by, share,
+    show, words,
+};
 use hub_client::{
     Error, Session, Topic,
     protocol::{
@@ -24,7 +27,7 @@ use hub_client::{
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, menu_at,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, high, menu_at,
     on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
@@ -658,7 +661,7 @@ impl Viewer {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(44.))
+            .h(high(44.))
             .pl(px(16.))
             .pr(px(6.))
             .rounded(px(12.))
@@ -1197,7 +1200,7 @@ impl Viewer {
             .items_center()
             .justify_center()
             .gap(px(7.))
-            .h(px(32.))
+            .h(high(32.))
             .min_w(px(32.))
             .px(px(8.))
             .rounded(px(7.))
@@ -1431,7 +1434,6 @@ impl Viewer {
         let me = cx.global::<Account>().me.person.clone();
         let shown = self.details.show(cx, |details| {
             let file = &details.file;
-            let private = file.space == Audience::Private;
             let part = |title: &'static str| {
                 div().text_caption(&style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(10.)).child(title)
             };
@@ -1486,12 +1488,14 @@ impl Viewer {
                 },
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
-            let mut visible_to = vec![SharedString::from(if private { "Only you" } else { "Everyone at home" })];
+            let mut visible_to = vec![seen_by(file.space, cx)];
             let albums_of_it = details.albums.iter().map(|album| (ALBUMS, *album));
             for (area, id) in albums_of_it.chain([(FILES, file.id)]).chain(file.parent.map(|folder| (FILES, folder))) {
                 let homes = OtherHomes::who_see(area, id, cx);
                 visible_to.extend(homes.into_iter().filter(|home| !visible_to.contains(home)).collect::<Vec<_>>());
             }
+            let what = if self.photos[self.index].video { "video" } else { "photo" };
+            let to_share = ToShare::all(FILES, [(file.id, file.space)], what);
             let facts = [
                 ("Name", file.name.clone()),
                 ("Size", size_of(file)),
@@ -1550,12 +1554,24 @@ impl Viewer {
                                 .map(|(name, value)| details_row(name, value, false, &style)),
                         )
                         .child(
-                            div().ml(px(-10.)).flex().child(
-                                Button::new("when-and-where", "Edit date and location")
-                                    .icon(Icon::Calendar)
-                                    .kind(Kind::Subtle)
-                                    .on_click(cx.listener(|this, _, window, cx| this.ask_when_and_where(window, cx))),
-                            ),
+                            div()
+                                .ml(px(-10.))
+                                .flex()
+                                .flex_wrap()
+                                .child(
+                                    Button::new("share", "Share")
+                                        .icon(Icon::Named("share"))
+                                        .kind(Kind::Subtle)
+                                        .on_click(move |_, window, cx| share(to_share.clone(), window, cx)),
+                                )
+                                .child(
+                                    Button::new("when-and-where", "Edit date and location")
+                                        .icon(Icon::Calendar)
+                                        .kind(Kind::Subtle)
+                                        .on_click(
+                                            cx.listener(|this, _, window, cx| this.ask_when_and_where(window, cx)),
+                                        ),
+                                ),
                         ),
                 )
                 .into_any_element()
@@ -1609,7 +1625,7 @@ impl Viewer {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(36.))
+            .h(high(36.))
             .pl(px(4.))
             .pr(px(6.))
             .rounded_full()

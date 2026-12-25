@@ -1,0 +1,20 @@
+[package]
+name = "hub-facts"
+description = "What is good to know about each person, and who may know it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+hub-home.workspace = true
+hub-protocol.workspace = true
+hub-web.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

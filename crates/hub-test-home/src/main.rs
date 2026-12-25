@@ -10,6 +10,7 @@ mod chats;
 mod coding;
 mod contacts;
 mod day;
+mod facts;
 mod family;
 mod files;
 mod friends;
@@ -117,7 +118,7 @@ async fn start() -> anyhow::Result<()> {
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
     }
-    // With a password that everybody knows, no other home may come here.
+    // With a password that everybody knows, no other home may come here. Guests of a meeting have no use for it.
     config.homes_only_here = true;
     let data = config.data()?;
     prepare(&data, fresh)?;
@@ -213,6 +214,7 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     calendar::fill(family).await?;
     places::save(&family.alice).await?;
     contacts::save(family).await?;
+    facts::save(family).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
         Ok(()) => family.choose_pictures(&samples).await?,

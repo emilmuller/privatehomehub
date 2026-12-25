@@ -21,7 +21,7 @@ use hub_client::{
 use hub_files_ui::{choose_photos, open_by_id, upload_into};
 use hub_ui::{
     ActiveStyle, Asked, Button, FileIcon, Icon, IconChoice, IconChosen, LongField, Picked, StyledText, close_dialog,
-    dialog_buttons, open_dialog, open_menu, progress_ring, smooth,
+    dialog_buttons, high, open_dialog, open_menu, progress_ring, pt, smooth,
 };
 use uuid::Uuid;
 
@@ -217,7 +217,7 @@ impl Details {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(40.))
+                    .h(high(40.))
                     .pl(px(14.))
                     .pr(px(6.))
                     .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(name.into()))
@@ -248,7 +248,7 @@ impl Details {
                 .px(px(14.))
                 .pb(px(12.))
                 .text_body(&style)
-                .line_height(px(20.))
+                .line_height(pt(20.))
                 .text_color(c.text_secondary)
                 .line_clamp(7)
                 .on_click(open)
@@ -357,7 +357,7 @@ impl Details {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(32.))
+            .h(high(32.))
             .px(px(8.))
             .rounded(style.metrics.control_radius)
             .hover(|this| this.bg(c.subtle_hover))

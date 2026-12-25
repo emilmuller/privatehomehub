@@ -9,7 +9,7 @@ use hub_app::{
 use hub_client::protocol::{Audience, calendar::*, colors, homes::CALENDARS};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
-    dialog_buttons, dialog_content, open_dialog, region, smooth,
+    dialog_buttons, dialog_content, high, open_dialog, region, smooth,
 };
 use jiff::civil::Date;
 use serde_json::Value;
@@ -443,7 +443,7 @@ impl CalendarEditor {
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .h(px(38.))
+                        .h(high(38.))
                         .px(px(10.))
                         .rounded(style.metrics.control_radius)
                         .hover(|this| this.bg(c.subtle_hover))
@@ -750,7 +750,7 @@ impl Render for CalendarEditor {
                         .children(self.existing.as_ref().map(|calendar| {
                             let thing = ToShare::new(CALENDARS, calendar.id, calendar.details.name.clone());
                             Button::new("share", "Share with other homes")
-                                .icon(Icon::Named("homes"))
+                                .icon(Icon::Named("share"))
                                 .on_click(move |_, window, cx| share(thing.clone(), window, cx))
                         }))
                         .when(files, |this| {

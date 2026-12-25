@@ -136,6 +136,9 @@ pub struct Request<'a> {
     pub titles: bool,
     /// Less than the longest answer of the model, for jobs that need few words.
     pub max_output: Option<u32>,
+    /// The most tokens to think before the answer, and 0 for none. Only models at home get to know it, because small ones
+    /// may not find an end by themselves. The others go by the effort.
+    pub max_thinking: Option<u32>,
 }
 
 impl Request<'_> {

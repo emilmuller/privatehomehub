@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, SharedString, UniformListScrollHandle, Window, div, px, uniform_list};
 use hub_client::protocol::weather::{Forecast, WeatherHour};
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, high, region};
 use jiff::{Timestamp, tz::TimeZone};
 
 use crate::{front::arrow, strip::span, words};
@@ -61,7 +61,7 @@ pub fn draw(
     });
     let columns = columns.count();
     let head = line()
-        .h(px(32.))
+        .h(high(32.))
         .border_b_1()
         .border_color(c.divider)
         .child(div().flex_none().w(px(TIME)).text_caption(&style).child("Time"))
@@ -95,7 +95,7 @@ fn row(at: usize, row: &Row, zone: &TimeZone, columns: usize, on_pick: OnPick, c
     let (hour, is_now) = match row {
         Row::Day(name) => {
             let name = div().text_strong(&style).child(name.clone());
-            return line().id(at).h(px(ROW)).items_end().pb(px(5.)).child(name).into_any_element();
+            return line().id(at).h(high(ROW)).items_end().pb(px(5.)).child(name).into_any_element();
         }
         Row::Hour(hour, is_now) => (hour, *is_now),
     };
@@ -130,7 +130,7 @@ fn row(at: usize, row: &Row, zone: &TimeZone, columns: usize, on_pick: OnPick, c
     let from = hour.from;
     line()
         .id(at)
-        .h(px(ROW))
+        .h(high(ROW))
         .border_t_1()
         .border_color(c.divider)
         .hover(|this| this.bg(c.subtle_hover))

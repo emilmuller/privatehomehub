@@ -46,6 +46,7 @@ impl Account {
             WorksFor::Person { .. } => false,
             WorksFor::Chat(chat) => chat.is_whole_home() && !chat.has_guests(),
             WorksFor::Home => true,
+            WorksFor::Group(_) => false,
         }
     }
 
@@ -70,6 +71,14 @@ impl Account {
                 whose: "of this chat".into(),
             },
             WorksFor::Home => home_shelf(wikis.home()),
+            // It has no other, so for it, this is not one of several groups.
+            WorksFor::Group(group) => Shelf {
+                wiki: wikis.circle(group.id()).await?,
+                sight: Sight::All,
+                is_private: false,
+                audience: Audience::Private,
+                whose: "of this group".into(),
+            },
         })
     }
 
@@ -126,6 +135,7 @@ impl Account {
             WorksFor::Person { user, person } => Reader::who_lives_here(*user, *person),
             WorksFor::Chat(chat) => Reader::chat(chat.memory(), !chat.has_guests()),
             WorksFor::Home => Reader::home(),
+            WorksFor::Group(group) => Reader::circle(group.id()),
         }
     }
 
@@ -143,6 +153,7 @@ impl Account {
                 std::iter::once(For { whose: Kept::Own(room.memory), private: false }).chain(people).collect()
             }
             WorksFor::Home => vec![FOR_THE_HOME],
+            WorksFor::Group(group) => vec![For { whose: Kept::Own(group.id()), private: false }],
         }
     }
 
@@ -226,7 +237,7 @@ pub async fn who_said(account: &Account, talk: Uuid, is_private: bool, quote: &s
                 also_from: Vec::new(),
             }))
         }
-        WorksFor::Home => Ok(None),
+        WorksFor::Home | WorksFor::Group(_) => Ok(None),
     }
 }
 

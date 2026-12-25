@@ -1,7 +1,7 @@
 //! Calendars the way other programs keep them: every event is a small file, together with everything that was done to
 //! single occurrences of it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hub_dates::{Happening, expand};
 use hub_protocol::{
@@ -144,6 +144,19 @@ impl Shelf<'_> {
             }
         }
         Ok(items)
+    }
+
+    /// The tables behind a calendar that have to stay in this home. Anything with a date can appear in a calendar.
+    pub async fn shown_by(&self, calendar: Uuid) -> Result<Vec<String>> {
+        let all = self.stores.calendars().await?.into_iter().map(|calendar| (calendar.id, calendar)).collect();
+        let mut tables = BTreeSet::new();
+        for part in agenda::real_calendars(&all, vec![calendar]) {
+            if let CalendarContent::Live { view } = &part.details.content {
+                tables.extend(self.stores.of(part.audience)?.tables_behind(view).await?);
+            }
+        }
+        tables.retain(|table| hub_homes::stays_here(std::slice::from_ref(table)));
+        Ok(tables.into_iter().collect())
     }
 
     async fn all_items(&self, calendar: &Calendar) -> Result<Vec<Item>> {

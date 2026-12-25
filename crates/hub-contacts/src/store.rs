@@ -1,34 +1,35 @@
 use std::collections::HashMap;
 
-use hub_home::{Home, Part};
+use hub_home::{Home, Tables};
 use hub_protocol::{
     Audience,
     contacts::{Contact, ImportedContacts, PersonWays, Way, Ways},
 };
 use jiff::civil::Date;
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, FromRow, PgConnection, migrate::Migrator, types::Json};
-use tokio::sync::Mutex;
+use sqlx::{Connection, FromRow, PgConnection, types::Json};
 use uuid::Uuid;
 
 use crate::Result;
 
-fn migrations() -> Migrator {
-    sqlx::migrate!()
-}
+static TABLES: Tables = Tables::new(
+    || sqlx::migrate!(),
+    "_contacts_migrations",
+    &[
+        ("contacts", "id", "uuid"),
+        ("contacts", "about", "text"),
+        ("contacts", "birthday", "date"),
+        ("contacts", "phones", "jsonb"),
+        ("contacts", "emails", "jsonb"),
+        ("contacts", "addresses", "jsonb"),
+        ("contacts", "links", "jsonb"),
+    ],
+);
 
-/// The feature has a list of its own of what was done, because others keep theirs in the same database.
-const DONE: &str = "_contacts_migrations";
-/// What the queries below use.
-const NEEDED: &[Part] = &[
-    ("contacts", "id", "uuid"),
-    ("contacts", "about", "text"),
-    ("contacts", "birthday", "date"),
-    ("contacts", "phones", "jsonb"),
-    ("contacts", "emails", "jsonb"),
-    ("contacts", "addresses", "jsonb"),
-    ("contacts", "links", "jsonb"),
-];
+/// Puts the table into a database if it needs it.
+pub async fn furnish(home: &Home) -> Result<()> {
+    Ok(TABLES.furnish(home).await?)
+}
 
 /// The contacts in one database.
 pub struct Store {
@@ -93,40 +94,13 @@ fn ways(list: &Value) -> Vec<Way> {
 }
 
 impl Store {
-    /// Creates or updates the table if it needs it. Cheap after the first time, so it is done for every request: going
-    /// back to an old restore point can take it away while the hub runs.
     pub async fn open(home: Home, audience: Audience) -> Result<Self> {
-        Self::prepare(&home).await?;
+        furnish(&home).await?;
         Ok(Self { home, audience })
     }
 
     pub fn audience(&self) -> Audience {
         self.audience
-    }
-
-    pub async fn prepare(home: &Home) -> Result<()> {
-        /// Only one at a time, so that nobody sees half of it.
-        static PREPARING: Mutex<()> = Mutex::const_new(());
-        home.needs(NEEDED);
-        if !Self::is_ready(home).await? {
-            let _one = PREPARING.lock().await;
-            if !Self::is_ready(home).await? {
-                home.update(migrations(), DONE).await?;
-            }
-        }
-        Ok(())
-    }
-
-    async fn is_ready(home: &Home) -> Result<bool> {
-        let mut connection = home.connection().await?;
-        let there: bool =
-            sqlx::query_scalar("select to_regclass($1) is not null").bind(DONE).fetch_one(&mut *connection).await?;
-        if !there {
-            return Ok(false);
-        }
-        let done = format!("select max(version) from {DONE} where success");
-        let done: Option<i64> = sqlx::query_scalar(AssertSqlSafe(done)).fetch_one(&mut *connection).await?;
-        Ok(done >= migrations().iter().map(|migration| migration.version).max())
     }
 
     /// Those outside the home, or those who live here.

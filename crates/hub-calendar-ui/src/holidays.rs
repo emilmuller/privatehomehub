@@ -9,7 +9,7 @@ use hub_client::protocol::{
     Location,
     calendar::{Country, ReadyMade, WorldPlace},
 };
-use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, StyledText, search_key};
+use hub_ui::{ActiveStyle, Choice, Field, Icon, Picture, StyledText, high, search_key};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Picked {
@@ -131,7 +131,7 @@ impl HolidayPicker {
                     .flex_none()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(34.))
+                    .h(high(34.))
                     .px(px(10.))
                     .rounded(style.metrics.control_radius)
                     .when(is_picked, |this| this.bg(c.selected))

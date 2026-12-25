@@ -21,7 +21,7 @@ use hub_client::protocol::{
     ai::{Computer, Content, Freedom},
 };
 use hub_ui::{
-    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, menu, progress_ring, smooth, well,
+    ActiveStyle, Button, FileIcon, Icon, Kind, Picked, StyledText, go_on_with, high, menu, progress_ring, smooth, well,
 };
 
 use uuid::Uuid;
@@ -603,7 +603,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap(px(9.))
-                    .h(px(40.))
+                    .h(high(40.))
                     .max_w(px(280.))
                     .pl(px(12.))
                     .pr(px(9.))
@@ -630,7 +630,7 @@ impl Composer {
             .items_center()
             .max_w_full()
             .gap(px(8.))
-            .h(px(30.))
+            .h(high(30.))
             .px(px(11.))
             .rounded_full()
             .bg(c.selected)
@@ -674,7 +674,9 @@ impl Composer {
             .relative()
             .flex_none()
             .size(px(38.))
-            .m(px(1.))
+            .mx(px(1.))
+            // In the middle of a single line, however large the text is.
+            .my((high(40.) - px(38.)) / 2.)
             .rounded_full()
             .bg(style.colors.subtle_hover)
             .when(is_ready, |this| {
@@ -823,7 +825,7 @@ impl Render for Composer {
                 div()
                     .flex()
                     .items_end()
-                    .child(div().flex().items_center().h(px(40.)).pl(px(2.)).text_color(c.text_secondary).child(more))
+                    .child(div().flex().items_center().h(high(40.)).pl(px(2.)).text_color(c.text_secondary).child(more))
                     .child(div().flex_1().min_w_0().child(text))
                     .child(self.button(is_empty, window, cx)),
             )

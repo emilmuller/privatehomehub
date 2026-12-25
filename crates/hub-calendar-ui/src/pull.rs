@@ -4,7 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, MouseButton, MouseMoveEvent, Pixels, Stateful, Window, div, px, relative};
 use hub_client::protocol::calendar::{Occurrence, When};
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, pt, region};
 use jiff::{
     SpanRelativeTo, ToSpan, Unit,
     civil::{Date, DateTime, Time},
@@ -122,7 +122,7 @@ impl Landing {
                 .text_caption(&style)
                 .text_color(c.accent_text)
                 .children(self.title.clone().map(|title| {
-                    div().truncate().text_size(px(12.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title)
+                    div().truncate().text_size(pt(12.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).child(title)
                 }))
                 .when(!self.lasts_days, |this| this.child(format!("{} to {}", time(self.from), time(self.to))))
                 .into_any_element(),

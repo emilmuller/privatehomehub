@@ -12,7 +12,7 @@ use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tile, Tone, code_colors,
     motion::{GLIDE, Rise},
-    paper,
+    paper, pt,
 };
 use serde_json::Map;
 
@@ -83,7 +83,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     .selectable(true)
                     .style(look)
                     .text_size(style.metrics.body)
-                    .line_height(px(22.));
+                    .line_height(pt(22.));
                 div().w_full().child(text).into_any_element()
             }
             Part::Row { parts } => {
@@ -131,7 +131,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                                     .child(label.clone()),
                             ),
                     )
-                    .child(div().heading(&style, px(34.)).truncate().child(value.clone()))
+                    .child(div().heading(&style, pt(34.)).truncate().child(value.clone()))
                     .children(note.as_ref().map(|note| div().text_caption(&style).child(note.clone())));
                 self.surface(inside, path)
             }
@@ -412,7 +412,7 @@ fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
     let text = text.to_owned();
     let drawn = match size {
         Size::Small => div().text_caption(style),
-        Size::Normal => div().text_body(style).line_height(px(22.)),
+        Size::Normal => div().text_body(style).line_height(pt(22.)),
         Size::Heading => div().pt(px(10.)).text_subtitle(style),
         Size::Big => div().text_title(style),
     };

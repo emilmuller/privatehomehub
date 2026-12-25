@@ -34,7 +34,8 @@ impl Job for Remember {
     const NAME: &'static str = "remember";
     const ABOUT: &'static str = "Keeps something that a person said for all later conversations, with their words as the \
         source: facts, wishes, habits, plans and decisions that will matter again. Do that right away and without being \
-        asked. One fact for each call. It is not for lists, appointments and other data, which belong in a database, nor \
+        asked. One fact for each call. It is not for lists, appointments and other data, which belong in a database, not for \
+        what belongs on the page of someone at home, such as a personal number or a shoe size (facts.add in use_hub), nor \
         for what you found out or think yourself.";
     const CHANGES: bool = true;
 

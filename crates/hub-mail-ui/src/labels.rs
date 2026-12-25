@@ -15,7 +15,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Asked, Button, Field, Icon, Notice, StyledText, Sure, Tone, close_dialog, dialog_buttons, open_dialog,
-    smooth,
+    pt, smooth,
 };
 use uuid::Uuid;
 
@@ -31,8 +31,8 @@ pub fn chip(label: &Label, cx: &App) -> gpui_kit::Div {
         .rounded(px(5.))
         .bg(tint.soft)
         .text_color(tint.text)
-        .text_size(px(11.))
-        .line_height(px(17.))
+        .text_size(pt(11.))
+        .line_height(pt(17.))
         .truncate()
         .child(label.name.clone())
 }

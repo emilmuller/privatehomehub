@@ -461,7 +461,7 @@ impl ChatAi {
             }
             before => {
                 if let Some(before) = &before {
-                    self.0.agents.forget_room(before.memory).await?;
+                    self.0.agents.forget_all_of(before.memory).await?;
                 }
                 let came = chat.messages.iter().rfind(|m| matches!(m.body, Body::Event(Event::Added { .. })));
                 let heard = before.map_or(0, |before| before.heard);
@@ -484,7 +484,7 @@ impl ChatAi {
     async fn forget(&self, chat: Uuid) {
         let Some(room) = self.0.rooms.lock().await.remove(&chat) else { return };
         let forgotten = async {
-            self.0.agents.forget_room(room.memory).await?;
+            self.0.agents.forget_all_of(room.memory).await?;
             anyhow::Ok(self.0.messages.forget_ai_room(chat).await?)
         };
         if let Err(error) = forgotten.await {

@@ -71,7 +71,7 @@ use uuid::Uuid;
 pub use door::{FromHome, between_homes};
 pub use hub_bridge::{Flow, FlowSender, Reach as HowFar, Relays};
 pub use routes::router;
-pub use sharing::{Given, Got, Shareable, Shared, Sharer, Thing};
+pub use sharing::{Given, Got, Shareable, Shared, Sharer, Thing, stays_here};
 
 use door::{Card, Meet, Resident};
 use sharing::SHARED;

@@ -10,8 +10,10 @@ mod circles;
 mod doer;
 mod place;
 mod private;
+pub mod reads;
 mod restore;
 pub mod sql;
+mod tables;
 pub mod undo;
 
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
@@ -20,6 +22,7 @@ pub use doer::Doer;
 pub use place::time_zone_at;
 pub use private::{Asking, Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
+pub use tables::Tables;
 
 use std::{
     collections::HashMap,

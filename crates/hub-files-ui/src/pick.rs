@@ -4,40 +4,29 @@ use std::{path::PathBuf, pin::Pin, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
-use hub_app::{Account, ask_files, ask_folders, failure, online};
+use hub_app::{Account, ask_files, ask_folders, ask_for_whom, failure, for_whom, online};
 use hub_client::protocol::{Album, Audience, NewAlbum, Person};
-use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu, open_menu};
+use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu};
 pub use hub_ui::{NameForm, ask_name};
 use uuid::Uuid;
 
 use crate::uploads::{PHOTOS, Target, Uploads};
 
 /// Asks for files and who may see them.
-pub fn upload_button(uploads: Entity<Uploads>) -> impl IntoElement {
+pub fn upload_button(uploads: Entity<Uploads>, cx: &App) -> impl IntoElement + use<> {
     let trigger = Button::new("upload", "Upload photos").icon(Icon::Upload).primary().folds();
-    menu("upload-menu", trigger, Anchor::TopRight, for_whom(), move |index, window, cx| {
-        photos_for(index, uploads.clone(), window, cx);
-    })
+    for_whom("upload-menu", trigger, cx, move |space, window, cx| photos_for(space, uploads.clone(), window, cx))
 }
 
 /// The same from the keyboard and from other places in the app.
 pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut App) {
     // Under the button, which is beside those of the window.
     let place = point(window.viewport_size().width - px(300.), px(44.));
-    open_menu(place, for_whom(), move |index, window, cx| photos_for(index, uploads.clone(), window, cx), window, cx);
+    ask_for_whom(place, None, move |space, window, cx| photos_for(space, uploads.clone(), window, cx), window, cx);
 }
 
-fn for_whom() -> Vec<Picked> {
-    vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)]
-}
-
-/// For an answer to [`for_whom`].
-fn space_of(index: usize) -> Audience {
-    if index == 0 { Audience::Home } else { Audience::Private }
-}
-
-fn photos_for(index: usize, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
-    ask_for(uploads, Target { space: space_of(index), folder: None }, Wanted::Photos, window, cx);
+fn photos_for(space: Audience, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
+    ask_for(uploads, Target { space, folder: None }, Wanted::Photos, window, cx);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,11 +92,11 @@ pub fn ask_for_album(
     cx: &mut App,
 ) {
     let on_made = Rc::new(on_made);
-    let pick = move |index: usize, window: &mut Window, cx: &mut App| {
+    let pick = move |space: Audience, window: &mut Window, cx: &mut App| {
         let on_made = on_made.clone();
-        new_album(space_of(index), move |album, window, cx| on_made(album, window, cx), window, cx);
+        new_album(space, move |album, window, cx| on_made(album, window, cx), window, cx);
     };
-    open_menu(at, for_whom(), pick, window, cx);
+    ask_for_whom(at, None, pick, window, cx);
 }
 
 fn new_album(

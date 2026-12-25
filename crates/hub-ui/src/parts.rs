@@ -12,6 +12,7 @@ use crate::{
     focus::KeyboardFocus,
     glass::paper,
     motion::{Late, Warm, blend, hovered, moves_in_lists},
+    pt,
 };
 
 /// A surface that holds things that belong together.
@@ -157,7 +158,7 @@ pub fn words_below(
 /// there is no room for both, however narrow somebody makes the list.
 pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_kit::Div {
     // As high as the words of a body. What does not fit wraps to a second line, which nobody sees.
-    let line = px(20.);
+    let line = pt(20.);
     div()
         .min_w_0()
         .h(line)
@@ -187,7 +188,7 @@ pub fn head(
         .text_body(&style)
         .text_color(style.colors.text_secondary)
         .child(more.into());
-    let name = div().flex_none().heading(&style, px(21.)).child(name.into());
+    let name = div().flex_none().heading(&style, pt(21.)).child(name.into());
     let words = div().flex().flex_1().min_w_0().items_end().gap(px(10.)).child(name).child(more);
     div().flex().items_center().gap(px(12.)).child(words).child(tools)
 }
@@ -349,7 +350,7 @@ impl RenderOnce for Door {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(div().text_strong(&style).text_size(px(15.)).truncate().child(self.name.clone()))
+            .child(div().text_strong(&style).text_size(pt(15.)).truncate().child(self.name.clone()))
             .children((!self.note.is_empty()).then(|| div().text_caption(&style).child(self.note)));
         div()
             .id(self.id.clone())
@@ -534,8 +535,8 @@ fn number(count: usize, behind: Hsla, ink: Hsla) -> impl IntoElement + use<> {
         .px(px(4.))
         .rounded_full()
         .bg(behind)
-        .text_size(px(10.))
-        .line_height(px(16.))
+        .text_size(pt(10.))
+        .line_height(pt(16.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink)
         .child(count)

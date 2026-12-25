@@ -7,7 +7,8 @@ use hub_app::{Account, all_doing};
 use hub_client::protocol::front::{HomeKind, HomeSize};
 use hub_files_ui::{PhotoOfTheDay, choose_picture};
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, menu, pane, shortcut,
+    ActiveStyle, AssistantIcon, Busy, Button, Icon, Kind, Picked, Profile, StyledText, Toolbar, high, menu, pane,
+    shortcut,
 };
 
 use super::{Home, NARROW, Up};
@@ -114,7 +115,7 @@ fn ask_field(window: f32, cx: &App) -> impl IntoElement + use<> {
         .gap(px(10.))
         .w(px((window * 0.32).clamp(240., 440.)))
         .min_w_0()
-        .h(px(32.))
+        .h(high(32.))
         .px(px(10.))
         .rounded(radius)
         .on_click(|_, _, cx| search::open(cx))

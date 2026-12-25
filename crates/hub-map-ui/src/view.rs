@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring};
+use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, pt};
 use uuid::Uuid;
 
 use crate::{
@@ -628,8 +628,8 @@ impl MapView {
             .rounded(px(6.))
             .bg(style.colors.flyout.opacity(0.66))
             .text_caption(&style)
-            .text_size(px(10.5))
-            .line_height(px(14.))
+            .text_size(pt(10.5))
+            .line_height(pt(14.))
             .text_color(style.colors.text_secondary)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| {

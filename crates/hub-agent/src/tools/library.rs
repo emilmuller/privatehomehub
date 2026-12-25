@@ -25,7 +25,7 @@ const MOST: usize = 200;
 /// Where somebody means. Everything in a chat belongs to everybody at home.
 async fn space(work: &Work, place: &Place) -> Result<Spot, Failure> {
     match (place, &work.account.works_for) {
-        (Place::Private, WorksFor::Chat(_) | WorksFor::Home) => {
+        (Place::Private, WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_)) => {
             Err(Failure("A chat has no private files. Use home.".into()))
         }
         _ => place.find(&work.account).await,

@@ -8,9 +8,10 @@ use hub_app::{Account, failure, online, words::and};
 use hub_calendar_ui::set_birthday;
 use hub_client::{
     Error,
-    protocol::{PersonSummary, Role, clean_name},
+    protocol::{AccountRemoved, PersonSummary, Role, clean_name},
 };
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, Picked, StyledText, Tone, flyout, options, smooth};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Notice, Picked, StyledText, Tone, flyout, options, smooth, wide};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::{
@@ -46,9 +47,18 @@ fn removes_account_of(person: &PersonSummary, cx: &App) -> bool {
         }
 }
 
+/// Whether the one who uses this app can delete the removed account of somebody for good, which takes some time.
+fn deletes_account_of(person: &PersonSummary, cx: &App) -> bool {
+    let is_time = |removed: &AccountRemoved| removed.can_be_deleted_from() <= Timestamp::now();
+    cx.global::<Account>().me.role.is_in_charge() && person.removed.as_ref().is_some_and(is_time)
+}
+
 /// Whether there is something behind the three dots.
 pub fn is_offered(person: &PersonSummary, cx: &App) -> bool {
-    decides_for(person, cx) || decides_role_of(person, cx) || removes_account_of(person, cx)
+    decides_for(person, cx)
+        || decides_role_of(person, cx)
+        || removes_account_of(person, cx)
+        || deletes_account_of(person, cx)
 }
 
 /// Such as “Looked after by you and Alice”.
@@ -102,13 +112,14 @@ enum Change {
     Role(Role),
     RemoveAccount,
     RestoreAccount,
+    DeleteAccount,
     Remove,
 }
 
 impl Change {
     /// Those that take something away stand on their own.
     fn is_removal(self) -> bool {
-        matches!(self, Self::RemoveAccount | Self::Remove)
+        matches!(self, Self::RemoveAccount | Self::DeleteAccount | Self::Remove)
     }
 }
 
@@ -141,7 +152,12 @@ impl Care {
         match change {
             Change::Name => self.name.update(cx, |line, cx| line.start(name, window, cx)),
             Change::Birthday => self.birthday.update(cx, |line, cx| line.start("", window, cx)),
-            Change::Carers | Change::Role(_) | Change::RemoveAccount | Change::RestoreAccount | Change::Remove => {}
+            Change::Carers
+            | Change::Role(_)
+            | Change::RemoveAccount
+            | Change::RestoreAccount
+            | Change::DeleteAccount
+            | Change::Remove => {}
         }
         cx.notify();
     }
@@ -180,6 +196,11 @@ impl Care {
     fn restore_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, person) = (Account::session(cx), self.person);
         self.tell_and_close(async move { session.restore_account(person).await }, window, cx);
+    }
+
+    fn delete_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (session, person) = (Account::session(cx), self.person);
+        self.tell_and_close(async move { session.delete_account(person).await }, window, cx);
     }
 
     fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -316,7 +337,8 @@ impl Care {
         let name = first_name(&person.person.name);
         let words = format!(
             "{name} is signed out on every device and can't sign in again. Apps that {name} connected stop working. \
-             Nothing is deleted, and an administrator can restore the account."
+             Nothing is deleted. An administrator can restore the account at any time, or delete it permanently after 30 \
+             days."
         );
         let yes = Self::does(this, "Remove account", Self::remove_account, cx).kind(Kind::Danger);
         Self::question(this, format!("Remove the account of {name}?"), words, yes, cx)
@@ -328,6 +350,17 @@ impl Care {
         let words = format!("{name} can sign in again as “{username}” with the same password.");
         let yes = Self::does(this, "Restore account", Self::restore_account, cx).primary();
         Self::question(this, format!("Restore the account of {name}?"), words, yes, cx)
+    }
+
+    fn ask_delete_account(this: &Entity<Self>, person: &PersonSummary, cx: &App) -> impl IntoElement + use<> {
+        let name = first_name(&person.person.name);
+        let words = format!(
+            "This deletes everything that only {name} can see on this hub, such as private events, files, emails, chats and \
+             connected accounts. What {name} shared with others stays. Existing backups keep a copy for up to a year. You \
+             can't undo this."
+        );
+        let yes = Self::does(this, "Delete permanently", Self::delete_account, cx).kind(Kind::Danger);
+        Self::question(this, format!("Delete the account of {name} permanently?"), words, yes, cx)
     }
 
     fn ask_remove(this: &Entity<Self>, person: &PersonSummary, cx: &App) -> impl IntoElement + use<> {
@@ -361,6 +394,12 @@ impl Care {
             (decides && !is_me, Change::Carers, Icon::Heart, format!("Change who manages {name}")),
             (decides_role_of(&person, cx), Change::Role(role.0), Icon::Shield, role.1.to_owned()),
             (removes_account_of(&person, cx), Change::RemoveAccount, Icon::Delete, "Remove account".to_owned()),
+            (
+                deletes_account_of(&person, cx),
+                Change::DeleteAccount,
+                Icon::Delete,
+                "Delete account permanently".to_owned(),
+            ),
             // What is in an account is still theirs.
             (
                 decides && !is_me && person.account.is_none() && person.removed.is_none(),
@@ -395,11 +434,12 @@ impl Care {
                 Some(Change::Role(to)) => Self::ask_role(&sheet, &person, *to, cx).into_any_element(),
                 Some(Change::RemoveAccount) => Self::ask_remove_account(&sheet, &person, cx).into_any_element(),
                 Some(Change::RestoreAccount) => Self::ask_restore_account(&sheet, &person, cx).into_any_element(),
+                Some(Change::DeleteAccount) => Self::ask_delete_account(&sheet, &person, cx).into_any_element(),
                 Some(Change::Remove) => Self::ask_remove(&sheet, &person, cx).into_any_element(),
             };
             let trouble = trouble.clone().map(|words| Notice::new(Tone::Critical, words));
             div()
-                .w(px(if change.is_some() { 320. } else { 200. }))
+                .w(wide(if change.is_some() { 320. } else { 240. }))
                 .flex()
                 .flex_col()
                 .gap(px(12.))

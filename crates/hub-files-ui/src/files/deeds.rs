@@ -11,7 +11,7 @@ use gpui_kit::{
 use hub_app::{Account, DraggedFiles, ToShare, ask_folder, can_undo, failure, gone, hide_shared, online, open, share};
 use hub_client::{
     Error, Session,
-    protocol::{Audience, ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
+    protocol::{ChangeFile, Destination, File, FileKind, NewFolder, homes::FILES},
 };
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, StyledText, close_dialog, dialog_buttons, is_text, open_dialog};
 use uuid::Uuid;
@@ -39,10 +39,8 @@ pub enum Deed {
     Pin,
     Unpin,
     Rename,
+    /// Asks who can see it, at home and in other homes.
     Share,
-    Hide,
-    /// Lets other homes see it.
-    Lend,
     /// Takes what another home shares off the pages here.
     Dismiss,
     OnHome,
@@ -71,9 +69,7 @@ impl Deed {
             Self::Pin => (Icon::Named("pin"), "Pin to sidebar", ""),
             Self::Unpin => (Icon::Named("pin"), "Unpin from sidebar", ""),
             Self::Rename => (Icon::Named("rename"), "Rename", "F2"),
-            Self::Share => (Icon::People, "Share with everyone at home", ""),
-            Self::Hide => (Icon::Lock, "Make private", ""),
-            Self::Lend => (Icon::Named("homes"), "Share with other homes", ""),
+            Self::Share => (Icon::Named("share"), "Share", ""),
             Self::Dismiss => (Icon::Named("eye-off"), "Hide", "Delete"),
             Self::OnHome => (Icon::Home, "Use on Home", ""),
             Self::OutOfPhotos => (Icon::Named("eye-off"), "Hide from Photos", ""),
@@ -219,15 +215,8 @@ impl Explorer {
         if files.iter().any(|file| file.home.is_some()) {
             return self.deeds_elsewhere(files, cx);
         }
-        // Only who added something can take it away from the others.
-        let me = cx.global::<Account>().me.user_id;
-        let share = match files.iter().any(|file| file.space == Audience::Home) {
-            false => Some(Deed::Share),
-            true => files.iter().all(|file| file.uploaded_by == me).then_some(Deed::Hide),
-        };
         let [file] = files else {
-            let many = [Some(Deed::Save), Some(Deed::Cut), Some(Deed::Copy), share, Some(Deed::Trash)];
-            return many.into_iter().flatten().collect();
+            return vec![Deed::Save, Deed::Cut, Deed::Copy, Deed::Share, Deed::Trash];
         };
         let mut deeds = match file.kind {
             _ if !open::can_open(&file.name) && file.kind == FileKind::File => vec![],
@@ -248,9 +237,7 @@ impl Explorer {
         if file.kind == FileKind::Folder && self.can_paste(cx) {
             deeds.push(Deed::Paste);
         }
-        deeds.push(Deed::Rename);
-        deeds.extend(share);
-        deeds.push(Deed::Lend);
+        deeds.extend([Deed::Rename, Deed::Share]);
         match file.kind {
             FileKind::Photo => deeds.push(Deed::OnHome),
             FileKind::Folder => deeds.push(if file.keep_out_of_photos { Deed::IntoPhotos } else { Deed::OutOfPhotos }),
@@ -350,9 +337,11 @@ impl Explorer {
             (Deed::About, _) => self.habits.update(cx, |habits, cx| habits.set_aside(true, cx)),
             (Deed::Save, _) => self.save(files.to_vec(), window, cx),
             (Deed::Cut | Deed::Copy, _) => self.hold(files, deed == Deed::Cut, cx),
-            (Deed::Share, _) => self.put(files, Target { space: Audience::Home, folder: None }, false, cx),
-            (Deed::Hide, _) => self.put(files, Target { space: Audience::Private, folder: None }, false, cx),
-            (Deed::Lend, [file, ..]) => share(ToShare::new(FILES, file.id, file.name.clone()), window, cx),
+            (Deed::Share, [file]) => share(ToShare::new(FILES, file.id, file.name.clone()), window, cx),
+            (Deed::Share, _) => {
+                let all = files.iter().map(|file| (file.id, file.space));
+                share(ToShare::all(FILES, all, things(files.len())), window, cx);
+            }
             (Deed::Dismiss, _) => {
                 self.choose_next(files, cx);
                 hide_shared(files.iter().map(|file| file.id).collect(), named(files), cx);

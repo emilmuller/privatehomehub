@@ -35,8 +35,8 @@ use hub_client::{
 use hub_elements_ui::{Live, Program, Room, ready, with_figures};
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, Style, StyledText, Tone, dialog_content, open_beside,
-    paper, smooth,
+    ActiveStyle, AssistantIcon, Button, Icon, Kind, Notice, Style, StyledText, Tone, dialog_content, high, open_beside,
+    paper, pt, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -626,7 +626,7 @@ impl Transcript {
         all.extend(reactions);
         if self.is_working() {
             // The place of the last line, so that nothing moves when the answer is there.
-            all.push(div().h(px(26.)).into_any_element());
+            all.push(div().h(high(26.)).into_any_element());
         }
         div().w_full().flex().flex_col().children(all).into_any_element()
     }
@@ -946,7 +946,7 @@ impl Transcript {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .h(px(24.))
+                .h(high(24.))
                 .px(px(8.))
                 .rounded(px(6.))
                 .text_caption(&style)
@@ -1047,7 +1047,7 @@ impl Transcript {
             .max_w_full()
             .ml(px(-10.))
             .px(px(10.))
-            .h(px(34.))
+            .h(high(34.))
             .rounded(px(10.))
             .hover(|this| this.bg(c.subtle_hover))
             .text_color(c.text_secondary)
@@ -1359,7 +1359,7 @@ impl Transcript {
                 .flex()
                 .gap(px(12.))
                 .child(icon.size(px(16.)).mt(px(2.)).text_color(c.accent_text))
-                .child(div().flex_1().min_w_0().text_strong(&style).line_height(px(22.)).child(question))
+                .child(div().flex_1().min_w_0().text_strong(&style).line_height(pt(22.)).child(question))
         };
         let radius = style.metrics.card_radius;
         let card =
@@ -1433,7 +1433,7 @@ impl Transcript {
                     .collect();
                 let hint = if choices.is_empty() { "Type your reply below" } else { "Or type a reply below" };
                 let details = (!details.is_empty())
-                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(px(21.)).child(details));
+                    .then(|| div().text_body(&style).text_color(c.text_secondary).line_height(pt(21.)).child(details));
                 card.child(head(Icon::Assistant, question))
                     .children(details)
                     .when(!choices.is_empty(), |this| this.child(div().flex().flex_col().gap(px(8.)).children(choices)))
@@ -1507,7 +1507,7 @@ fn email(whole: &str, style: &Style) -> Div {
                 .px(px(14.))
                 .py(px(12.))
                 .text_body(style)
-                .line_height(px(21.))
+                .line_height(pt(21.))
                 .text_color(c.text)
                 .child(text.trim_end().to_owned()),
         )
@@ -1601,7 +1601,7 @@ pub fn under(words: impl IntoElement, cx: &App) -> AnyElement {
         .px(px(8.))
         .pt(px(5.))
         .text_caption(&style)
-        .text_size(px(11.5))
+        .text_size(pt(11.5))
         .text_color(style.colors.text_tertiary)
         .child(words)
         .into_any_element()
@@ -1623,7 +1623,7 @@ pub fn status(words: &'static str, cx: &App) -> impl IntoElement + use<> {
         .flex()
         .items_center()
         .gap(px(10.))
-        .h(px(34.))
+        .h(high(34.))
         .child(AssistantIcon::new("beginning", px(16.)).working(true))
         // Only the icon moves. A shimmer over the words would draw the whole chat again for every picture of it.
         .child(div().min_w_0().text_body(&style).text_color(style.colors.text_secondary).child(words))

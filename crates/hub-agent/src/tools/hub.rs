@@ -6,10 +6,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, cut};
+use super::{
+    Failure, Job, Output, Request, Work, cut,
+    place::{Place, Spot},
+};
 use crate::{
     account::{Account, WorksFor},
     deeds::{self, Deed, Effect},
+    secrecy::Secrecy,
 };
 
 const LONGEST_ANSWER: usize = 24_000;
@@ -59,18 +63,24 @@ impl Job for UseHub {
 
     async fn permission(work: &Work, input: &Self::Input) -> Result<Option<Request>, Failure> {
         let deed = deed(input)?;
-        let asks = match deed.effect {
-            Effect::Looks | Effect::Mine => false,
-            Effect::Shared => work.is_private(),
-            Effect::Final => true,
+        let to = audience(work, &input.input).await?.map(|(_, spot)| spot);
+        let asks = match (deed.effect, &to) {
+            (Effect::Looks | Effect::Mine, _) => false,
+            // Whoever gets to see it may know all that this conversation knows.
+            (Effect::Shared, Some(to)) => !to.may_know(&work.account, &work.secrecy()),
+            (Effect::Shared, None) => work.is_private(),
+            (Effect::Final, _) => true,
         };
         if !asks {
             return Ok(None);
         }
         // Whoever says yes to showing something to one person has not said yes to showing it to everyone.
-        let to = ["audience", "space"].iter().find_map(|name| input.input.get(*name)?.as_str());
+        let to = to.map(|to| match to {
+            Spot::There(audience) => audience.to_string(),
+            new @ Spot::New(_) => new.key(&work.account),
+        });
         Ok(Some(Request {
-            keys: vec![[Some("hub"), Some(deed.name), to].into_iter().flatten().collect::<Vec<_>>().join(":")],
+            keys: vec![["hub", deed.name].into_iter().chain(to.as_deref()).collect::<Vec<_>>().join(":")],
             question: format!("{}?", input.what.trim_end_matches(['.', '?', '!'])),
             details: details(&work.account, deed, &input.input).await?,
             can_always: false,
@@ -78,8 +88,11 @@ impl Job for UseHub {
         }))
     }
 
-    async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
+    async fn run(work: &Work, mut input: Self::Input) -> Result<Output, Failure> {
         let deed = deed(&input)?;
+        if let Some((name, spot)) = audience(work, &input.input).await? {
+            input.input.insert(name.into(), spot.made(&work.account).await?.to_string().into());
+        }
         let WorksFor::Person { user, .. } = &work.account.works_for else { return Err(Failure("Not here".into())) };
         let zone = work.account.time_zone().await?;
         let request = deed.request(input.input, &zone).map_err(Failure)?;
@@ -89,10 +102,35 @@ impl Job for UseHub {
             let why = answer["title"].as_str().map_or_else(|| answer.to_string(), str::to_owned);
             return Err(Failure(format!("That failed: {why}")));
         }
+        let secrecy = match deed.private {
+            true if deed.says_who => known_to(&answer),
+            private => private.into(),
+        };
         let answer = deed.shorten.map_or_else(|| answer.clone(), |shorten| shorten(answer.clone()));
         let text = if answer.is_null() && deed.effect != Effect::Looks { "Done.".into() } else { answer.to_string() };
-        Ok(Output::new(cut(&text, LONGEST_ANSWER), deed.private))
+        Ok(Output::new(cut(&text, LONGEST_ANSWER), secrecy))
     }
+}
+
+/// Who gets to see what a deed is about, if it says so. The AI can name people and groups here as everywhere else.
+async fn audience(work: &Work, input: &Map<String, Value>) -> Result<Option<(&'static str, Spot)>, Failure> {
+    for name in ["audience", "space"] {
+        if let Some(text) = input.get(name).and_then(Value::as_str) {
+            return Ok(Some((name, Place::from(text.to_owned()).find(&work.account).await?)));
+        }
+    }
+    Ok(None)
+}
+
+/// Who may know an answer in which each thing says who sees it.
+fn known_to(answer: &Value) -> Secrecy {
+    let all = match answer {
+        Value::Array(all) => all.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    let audience = |one: &Value| ["audience", "space"].iter().find_map(|name| one[*name].as_str()?.parse().ok());
+    let audiences: Option<Vec<Audience>> = all.iter().map(audience).collect();
+    audiences.map_or(Secrecy::Own, |all| all.into_iter().collect())
 }
 
 /// What exactly would happen, for whoever has to say yes. The AI wrote the question, and the hub writes this.

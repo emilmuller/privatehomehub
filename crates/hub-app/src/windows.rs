@@ -20,8 +20,9 @@ use gpui_kit::{
 };
 use hub_ui::{
     ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
-    drag_area, face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_arranged, set_corner,
-    set_rail, set_strip, set_window_face, set_window_icon, show_window_menu, smooth, window_buttons, window_menu_arrow,
+    drag_area, face_icon, forget_window, has_material, high, keep_on_top, menu_layer, open_menu, set_arranged,
+    set_corner, set_rail, set_strip, set_window_face, set_window_icon, show_window_menu, smooth, window_buttons,
+    window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -942,7 +943,7 @@ struct HubWindow {
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
     signed: Option<(Sign, SharedString, f32)>,
-    _follows: [Subscription; 5],
+    _follows: [Subscription; 6],
     _others: [Subscription; 4],
 }
 
@@ -964,7 +965,7 @@ impl Render for DraggedTab {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(32.))
+            .h(high(32.))
             .max_w(px(220.))
             .px(px(12.))
             .rounded(style.metrics.control_radius)
@@ -1260,7 +1261,7 @@ impl HubWindow {
             .flex_1()
             .min_w(px(64.))
             .max_w(px(220.))
-            .h(px(32.))
+            .h(high(32.))
             .items_center()
             .gap(px(8.))
             .pl(px(10.))
@@ -1350,7 +1351,7 @@ impl HubWindow {
             .on_drop(cx.listener(|this, _: &TabRef, window, cx| this.dropped(this.tabs.len(), window, cx)))
             .child(
                 div()
-                    .h(px(34.))
+                    .h(high(34.))
                     .flex()
                     .items_center()
                     .px(px(16.))
@@ -1533,7 +1534,7 @@ pub fn frame(content: impl IntoElement, window: &Window, cx: &App) -> gpui_kit::
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(28.))
+            .h(high(28.))
             .px(px(14.))
             .border_t_1()
             .border_color(c.divider)

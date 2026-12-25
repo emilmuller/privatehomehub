@@ -11,6 +11,7 @@ mod calls;
 mod chats;
 mod error;
 mod files;
+mod forget;
 mod guests;
 mod now;
 mod old_chats;

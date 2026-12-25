@@ -6,7 +6,7 @@ use gpui_kit::{
     linear_gradient, px, rgb, white,
 };
 use hub_client::protocol::accounts::Service;
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, colors_of};
+use hub_ui::{ActiveStyle, Button, Icon, StyledText, colors_of, pt};
 
 use crate::OTHER;
 
@@ -91,7 +91,7 @@ pub fn service_head(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_strong(&style).text_as_large_as(px(16.)).truncate().child(title.into()))
+                .child(div().text_strong(&style).text_as_large_as(pt(16.)).truncate().child(title.into()))
                 .child(div().text_caption(&style).child(caption.into())),
         )
         .into_any_element()

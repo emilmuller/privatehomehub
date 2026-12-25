@@ -1,4 +1,4 @@
-use jiff::{Timestamp, civil::Date};
+use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -213,6 +213,16 @@ pub struct PersonSummary {
 pub struct AccountRemoved {
     pub username: String,
     pub at: Timestamp,
+}
+
+impl AccountRemoved {
+    /// For so long, all that anybody can do is to restore it.
+    const DAYS: i64 = 30;
+
+    /// From then on, an administrator can delete it for good. It stays as long as nobody does.
+    pub fn can_be_deleted_from(&self) -> Timestamp {
+        self.at.saturating_add(SignedDuration::from_hours(Self::DAYS * 24)).unwrap_or(Timestamp::MAX)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

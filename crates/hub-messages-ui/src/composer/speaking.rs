@@ -9,7 +9,7 @@ use gpui_kit::{
 use hub_app::words::length;
 use hub_calls_ui::voice::{self, Recorder, Recording, VoiceMessage, system_settings, trouble_in_words};
 use hub_client::Source;
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, high};
 
 use super::Composer;
 
@@ -142,7 +142,7 @@ impl Composer {
             .flex()
             .items_center()
             .gap(px(10.))
-            .h(px(40.))
+            .h(high(40.))
             .pl(px(2.))
             .child(div().text_color(c.text_secondary).child(discard));
         if let Recording::Failed(trouble) = now {

@@ -8,7 +8,7 @@ use std::ops::Range;
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt, future::BoxFuture};
 use hub_blobs::ByteStream;
-use hub_homes::{FromHome, Shareable, Sharer};
+use hub_homes::{FromHome, HomesError, Result as HomesResult, Shareable, Sharer};
 use hub_media::{Blot, Ink};
 use hub_protocol::{
     Audience, ChangeFile, Destination, FileKind, NewFolder, NewUpload, Replaces,
@@ -53,14 +53,33 @@ impl Shareable for SharedAlbums {
                 icon: None,
                 ways: vec![Access::Read, Access::Edit],
                 audience: viewer.space(audience),
+                can_move: true,
                 state: album.version,
                 shows: vec![],
             }))
         })
     }
 
+    fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
+        Box::pin(async move {
+            let id = item.parse().map_err(|_| HomesError::NotFound)?;
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
+            self.0.show_album_to(&viewer, id, audience).await.map_err(refused)
+        })
+    }
+
     fn concerns(&self, topic: &str) -> bool {
         matches!(topic, "albums" | "files")
+    }
+}
+
+fn refused(error: FilesError) -> HomesError {
+    match error {
+        FilesError::NotFound => HomesError::NotFound,
+        FilesError::NotAllowed(why) => HomesError::Refused(why.into()),
+        FilesError::BadRequest(why) => HomesError::Refused(why),
+        FilesError::Homes(error) => error,
+        other => HomesError::Thing(other.into()),
     }
 }
 
@@ -97,9 +116,18 @@ impl Shareable for SharedFiles {
                 name: item.name,
                 ways: vec![Access::Read, Access::Edit],
                 audience: viewer.space(item.audience),
+                can_move: true,
                 state: format!("{state:?}"),
                 shows: vec![],
             }))
+        })
+    }
+
+    fn show_to<'a>(&'a self, sharer: Sharer, item: &'a str, audience: Audience) -> BoxFuture<'a, HomesResult<()>> {
+        Box::pin(async move {
+            let id = item.parse().map_err(|_| HomesError::NotFound)?;
+            let viewer = self.0.viewer(sharer.account, sharer.person, false).await.map_err(refused)?;
+            self.0.show_item_to(&viewer, id, audience).await.map_err(refused)
         })
     }
 

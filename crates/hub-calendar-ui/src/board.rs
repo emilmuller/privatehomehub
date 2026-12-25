@@ -15,7 +15,7 @@ use hub_client::protocol::{
     calendar::{Look, Occurrence},
     weather::Forecast,
 };
-use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, daylight::Daylight, region};
+use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, daylight::Daylight, pt, region};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -327,8 +327,8 @@ impl<'a> Board<'a> {
                 .items_center()
                 .gap(px(5.))
                 .min_w_0()
-                .text_size(px(12.5))
-                .line_height(px(BAR))
+                .text_size(pt(12.5))
+                .line_height(pt(BAR))
                 .text_color(color)
                 .children(plan.icon.as_ref().map(|icon| Picture::new(icon).size(px(15.))))
                 .children(self.time(plan).map(|time| div().flex_none().opacity(0.72).child(time)))
@@ -386,7 +386,7 @@ impl<'a> Board<'a> {
             .rounded_full()
             .border_1()
             .border_color(c.divider)
-            .text_size(px(12.5))
+            .text_size(pt(12.5))
             .text_color(if is_done { c.text_tertiary } else { c.text })
             .hover(|this| this.bg(c.subtle_hover))
             .child(self.circle(index, plan, is_done, cx))

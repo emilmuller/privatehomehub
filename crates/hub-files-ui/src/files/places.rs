@@ -301,7 +301,8 @@ mod tests {
             name: name.into(),
             home: None,
         };
-        let mut folders = Folders::default();
+        let top = |space: Audience| (space, space.label(Uuid::nil(), &[], &[]).into());
+        let mut folders = Folders { tops: vec![top(Audience::Home), top(Audience::Private)], ..Folders::default() };
         folders.set(vec![
             folder(1, 0, "Trips", Audience::Home),
             folder(2, 1, "Italy 10", Audience::Home),

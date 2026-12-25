@@ -191,7 +191,7 @@ impl Explorer {
             all.push((Picked::from(words).icon(Icon::Named("pin")).divided(), Act::Pin(id, !pinned)));
             if let Some(folder) = self.folders.read(cx).get(id).filter(|folder| folder.home.is_none()) {
                 let thing = ToShare::new(FILES, id, folder.name.clone());
-                all.push((Picked::from("Share with other homes").icon(Icon::Named("homes")), Act::Share(thing)));
+                all.push((Picked::from("Share").icon(Icon::Named("share")), Act::Share(thing)));
             }
         }
         let (options, acts): (Vec<Picked>, Vec<Act>) = all.into_iter().unzip();

@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_client::protocol::weather::{SunDay, WeatherDay};
 use hub_dates::sun_on;
-use hub_ui::{ActiveStyle, StyledText, region};
+use hub_ui::{ActiveStyle, StyledText, pt, region};
 use jiff::{civil::Date, tz::TimeZone};
 
 use crate::words;
@@ -62,7 +62,7 @@ pub fn draw(
                             .flex()
                             .flex_col()
                             .text_right()
-                            .child(div().text_strong(&style).line_height(px(16.)).child(region().temperature(day.high)))
+                            .child(div().text_strong(&style).line_height(pt(16.)).child(region().temperature(day.high)))
                             .child(div().text_caption(&style).child(region().temperature(day.low))),
                     ),
             )

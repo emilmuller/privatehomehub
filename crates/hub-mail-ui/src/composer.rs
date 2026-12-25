@@ -21,8 +21,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
-    progress_ring, shortcut, smooth,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, high,
+    menu, progress_ring, pt, shortcut, smooth,
 };
 use jiff::Timestamp;
 use uuid::Uuid;
@@ -580,7 +580,7 @@ impl Composer {
             .py(px(0.))
             .text_color(c.text)
             .text_size(style.metrics.subtitle)
-            .line_height(px(22.));
+            .line_height(pt(22.));
         let copies = self
             .shows_more
             .then(|| div().child(Self::line(self.cc.clone(), cx)).child(Self::line(self.bcc.clone(), cx)));
@@ -590,7 +590,7 @@ impl Composer {
             .children(from)
             .child(Self::line(self.to.clone(), cx).children(more))
             .child(smooth("copies").children(copies))
-            .child(Self::line(div().flex().flex_1().items_center().h(px(40.)).child(subject), cx))
+            .child(Self::line(div().flex().flex_1().items_center().h(high(40.)).child(subject), cx))
             .into_any_element()
     }
 
@@ -617,7 +617,7 @@ impl Composer {
             .py(px(0.))
             .text_color(c.text)
             .text_size(style.metrics.body)
-            .line_height(px(20.));
+            .line_height(pt(20.));
         let write = match has_text && !has_words {
             // What people want most often once something is there.
             true => {
@@ -677,7 +677,7 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .h(px(46.))
+                    .h(high(46.))
                     .child(AssistantIcon::new("helper", px(22.)).working(self.is_writing))
                     .child(line)
                     .when(!self.is_writing, |this| this.child(write)),
@@ -697,7 +697,7 @@ impl Composer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(34.))
+                .h(high(34.))
                 .max_w(px(300.))
                 .px(px(10.))
                 .rounded(style.metrics.control_radius)

@@ -4,8 +4,9 @@ use gpui_kit::{
     SpringAnimation, SpringConfig, Window, black, div, linear_color_stop, linear_gradient, px, transparent_black,
     white,
 };
+use hub_app::seen_by_icon;
 use hub_client::protocol::{Audience, WallPhoto};
-use hub_ui::{ActiveStyle, Icon};
+use hub_ui::{ActiveStyle, Icon, pt};
 
 use crate::{chosen::choose_button, cover, motion::mix, pictures::Pictures};
 
@@ -121,7 +122,7 @@ impl RenderOnce for Inside {
         };
         let with_words = |icon: Icon, words: String| {
             badge(icon).w_auto().pl(px(7.)).pr(px(9.)).gap(px(4.)).child(
-                div().text_size(px(11.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(white()).child(words),
+                div().text_size(pt(11.5)).font_weight(gpui_kit::FontWeight::SEMIBOLD).text_color(white()).child(words),
             )
         };
         div()
@@ -160,7 +161,7 @@ impl RenderOnce for Inside {
                             None => badge(Icon::Play),
                         })
                     })
-                    .when(self.photo.space == Audience::Private, |this| this.child(badge(Icon::Lock))),
+                    .when(self.photo.space != Audience::Home, |this| this.child(badge(seen_by_icon(self.photo.space)))),
             )
     }
 }

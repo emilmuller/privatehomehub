@@ -116,6 +116,12 @@ impl Files {
         Ok(Viewer::guest(household))
     }
 
+    /// Nobody in particular, who sees what is in this circle and what belongs to everybody at home. For whoever only works
+    /// for the circle, what is in there is the own.
+    pub async fn viewer_of_a_circle(&self, circle: Uuid) -> Result<Viewer> {
+        self.viewer(circle, Uuid::nil(), false).await
+    }
+
     /// `owner` is an account or a circle, or nobody for what everybody at home can see.
     async fn audience_of(&self, owner: Option<Uuid>) -> Result<Uuid> {
         const FIND: &str = "select id from audiences where owner is not distinct from $1";
@@ -129,6 +135,45 @@ impl Files {
             .execute(&self.0.pool)
             .await?;
         Ok(sqlx::query_scalar(FIND).bind(owner).fetch_one(&self.0.pool).await?)
+    }
+
+    /// Deletes everything that only this account, or this circle, could see. What an account shared with others stays.
+    /// Nothing brings the rest back, because the key it was sealed with is gone as well.
+    pub async fn forget_owner(&self, owner: Uuid) -> Result<()> {
+        let uploads: Vec<(Uuid, String)> = sqlx::query_as("select id, name_there from uploads where user_id = $1")
+            .bind(owner)
+            .fetch_all(&self.0.pool)
+            .await?;
+        for (id, name) in uploads {
+            self.0.store.cancel_upload(&name).await?;
+            sqlx::query("delete from uploads where id = $1").bind(id).execute(&self.0.pool).await?;
+        }
+        for wish in ["delete from home_photos where user_id = $1", "delete from never_on_home where user_id = $1"] {
+            sqlx::query(wish).bind(owner).execute(&self.0.pool).await?;
+        }
+        let audience: Option<Uuid> = sqlx::query_scalar("select id from audiences where owner = $1")
+            .bind(owner)
+            .fetch_optional(&self.0.pool)
+            .await?;
+        let Some(audience) = audience else { return Ok(()) };
+        for all in [
+            "delete from items where audience = $1",
+            "delete from albums where audience = $1",
+            "update blobs set keep_until = now() where audience = $1",
+        ] {
+            sqlx::query(all).bind(audience).execute(&self.0.pool).await?;
+        }
+        self.remove_unused_blobs().await?;
+        // These two still say what was there. The rest that is known about an audience goes with it.
+        let mut tx = self.0.pool.begin().await?;
+        for rest in [
+            "delete from gone where audience = $1",
+            "delete from home_rows where audience = $1",
+            "delete from audiences where id = $1",
+        ] {
+            sqlx::query(rest).bind(audience).execute(&mut *tx).await?;
+        }
+        Ok(tx.commit().await?)
     }
 
     pub(crate) async fn key(&self, audience: Uuid) -> Result<Key> {

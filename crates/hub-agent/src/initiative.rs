@@ -187,7 +187,7 @@ leave it out.";
 
 /// Runs for as long as the hub does.
 pub async fn run(account: Arc<Account>) {
-    if account.chat().is_some() {
+    if matches!(account.works_for, WorksFor::Chat(_) | WorksFor::Group(_)) {
         return;
     }
     loop {

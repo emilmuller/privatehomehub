@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Role, SharedString, Window, div, px};
-use hub_app::{Account, OtherHomes, access_words, online, words};
+use hub_app::{Account, OtherHomes, access_words, online, seen_by, words};
 use hub_client::protocol::{
-    Audience, File, FileKind, PreviewSize,
+    File, FileKind, PreviewSize,
     homes::{Access, FILES},
 };
-use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, side, side_width};
+use hub_ui::{ActiveStyle, Button, Edge, FileIcon, Kind, Side, StyledText, high, side, side_width};
 use jiff::{Timestamp, tz::TimeZone};
 
 use super::{ASIDE, Explorer, as_photo, order, places::Where, things};
@@ -139,7 +139,7 @@ impl Explorer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .h(px(34.))
+                .h(high(34.))
                 .px(px(6.))
                 .mx(px(-6.))
                 .rounded(px(6.))
@@ -271,8 +271,7 @@ impl Explorer {
                 facts.push(("Access", access_words(if home.can_edit { Access::Edit } else { Access::Read }).into()));
             }
             None => {
-                let home = if file.space == Audience::Private { "Private" } else { "Everyone at home" };
-                let mut seen = vec![SharedString::from(home)];
+                let mut seen = vec![seen_by(file.space, cx)];
                 seen.extend(OtherHomes::who_see(FILES, file.id, cx));
                 facts.push(("Visible to", seen.join(", ").into()));
             }

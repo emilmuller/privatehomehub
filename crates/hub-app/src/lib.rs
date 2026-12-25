@@ -26,7 +26,7 @@
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
 //! - [`Reference::way`] opens anything that the search found or the wiki names.
 //! - [`open`] shows a file in the program somebody likes to use for it.
-//! - [`PlaceSearch`] is a field for a place on the map.
+//! - [`PlaceSearch`] is a field for a place on the map, and [`SavedPlaces`] offers those that people saved there.
 //! - [`words`] says things the way the whole app says them.
 
 mod arranged;
@@ -47,6 +47,7 @@ pub mod open;
 mod own;
 mod place_search;
 mod reference;
+mod saved_places;
 mod section;
 mod share;
 mod taskbar;
@@ -60,7 +61,7 @@ pub mod words;
 
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
-pub use audience::{Circles, audiences, seen_by, seen_by_icon};
+pub use audience::{Circles, audiences, seen_by, seen_by_icon, seen_by_means};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;
@@ -79,6 +80,7 @@ pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
+pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
     go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,
@@ -87,7 +89,7 @@ pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
-pub use visible::{choose_people, visible_to};
+pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, visible_to};
 pub use who::who;
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,

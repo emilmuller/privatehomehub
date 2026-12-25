@@ -25,7 +25,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu, Segmented, Side,
-    StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_bounds, page_width, progress_ring,
+    StyledText, Tone, Toolbar, drag_area, high, menu, motion::Rise, open_menu, page_bounds, page_width, progress_ring,
     screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};

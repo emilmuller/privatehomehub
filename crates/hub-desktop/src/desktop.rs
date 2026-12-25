@@ -49,6 +49,10 @@ impl Desktop {
         subscriptions.push(cx.observe_global::<HubIs>(|_, cx| cx.notify()));
         let is_in = Account::is_in(cx);
         let backdrop = cx.new(|cx| Backdrop::new(window, cx));
+        // It would only be there for a moment.
+        if !look::is_scene_on_home(cx) {
+            backdrop.update(cx, |backdrop, cx| backdrop.wait_for_photo(window, cx));
+        }
         let stage = if is_in {
             Stage::Inside(Self::home(&backdrop, window, cx))
         } else {

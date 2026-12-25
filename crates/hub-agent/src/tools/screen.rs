@@ -37,7 +37,7 @@ pub async fn viewer(account: &Account) -> Result<Viewer, Failure> {
     let zone = clock::zone(&account.time_zone().await?);
     let person = match &account.works_for {
         WorksFor::Person { person: id, .. } => account.home.home.person(*id).await?,
-        WorksFor::Chat(_) | WorksFor::Home => None,
+        WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
     };
     Ok(match person {
         Some(person) => Viewer { id: person.id, name: person.name, zone },
@@ -337,7 +337,7 @@ const OF_OTHERS: &str = "This changes the app of others";
 pub fn maker(account: &Account) -> Maker {
     let person = match &account.works_for {
         WorksFor::Person { person, .. } => Some(*person),
-        WorksFor::Chat(_) | WorksFor::Home => None,
+        WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
     };
     Maker { person, assistant: true }
 }

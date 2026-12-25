@@ -76,8 +76,12 @@ impl Place {
             Self::Private => return Ok(Spot::There(Audience::Private)),
             Self::Group(name) => name,
         };
-        let WorksFor::Person { person: me, .. } = account.works_for else {
-            return Err(Failure("There are no groups here. Use home or private".into()));
+        let me = match &account.works_for {
+            WorksFor::Person { person, .. } => *person,
+            WorksFor::Group(_) => return Err(Failure("Leave out who can see it. It is for this group".into())),
+            WorksFor::Chat(_) | WorksFor::Home => {
+                return Err(Failure("There are no groups here. Use home or private".into()));
+            }
         };
         let groups = account.groups.all();
         let is_called = |other: &str| other.to_lowercase() == name.to_lowercase();
