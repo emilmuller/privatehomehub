@@ -1,9 +1,9 @@
 //! Pages the way somebody may see them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use hub_index::{Key, Thing};
-use hub_protocol::wiki::{WikiCard, WikiCite, WikiEdit, WikiLine, WikiPage, WikiSource};
+use hub_index::{Audience, Key, Thing};
+use hub_protocol::wiki::{WikiCard, WikiCite, WikiEdit, WikiLine, WikiLink, WikiPage, WikiSource};
 use jiff::{Timestamp, tz::TimeZone};
 use jiff_sqlx::{Date as SqlDate, Timestamp as SqlTimestamp};
 use serde::{Deserialize, Serialize};
@@ -42,8 +42,27 @@ impl PageRow {
     /// Whether a link to this name leads here.
     pub fn is_called(&self, name: &str) -> bool {
         let name = known_as(name);
-        self.known_as == name || self.former.contains(&name)
+        self.known_as == name || self.former.contains(&name) || self.is_at(&name)
     }
+
+    /// Whether this is its name behind that of its folder, as in `House/Kitchen/Oven`. Lists of pages show them so.
+    fn is_at(&self, path: &str) -> bool {
+        let folder = path.strip_suffix(&self.known_as).and_then(|before| before.trim_end().strip_suffix('/'));
+        folder.is_some_and(|folder| is_the_end_of(&self.folder, folder))
+    }
+}
+
+/// Whether these are the last steps on the way to a folder, or all of them.
+pub(crate) fn is_the_end_of(folder: &str, steps: &str) -> bool {
+    let known = |folder: &str| folder.split('/').map(known_as).filter(|step| !step.is_empty()).collect::<Vec<_>>();
+    let steps = known(steps);
+    !steps.is_empty() && known(folder).ends_with(&steps)
+}
+
+/// The page that somebody means. What is called so now comes before what was called so once.
+pub(crate) fn named<'a>(rows: &'a [PageRow], name: &str) -> Option<&'a PageRow> {
+    let known_as = known_as(name);
+    rows.iter().find(|row| row.known_as == known_as).or_else(|| rows.iter().find(|row| row.is_called(name)))
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -270,15 +289,9 @@ impl Wiki {
         row.ok_or(WikiError::NotFound)
     }
 
-    /// The page with this name, whatever letters are large.
+    /// The page with this name, whatever letters are large and whether or not its folder stands before it.
     pub async fn page_called(&self, name: &str, sight: Sight) -> Result<WikiPage> {
-        let id: Option<Uuid> = sqlx::query_scalar(
-            "select id from pages where gone_at is null and (known_as = $1 or $1 = any(former))
-             order by known_as <> $1 limit 1",
-        )
-        .bind(known_as(name))
-        .fetch_optional(&self.pool)
-        .await?;
+        let id = named(&self.rows().await?, name).map(|row| row.id);
         self.page(id.ok_or(WikiError::NotFound)?, None, sight).await
     }
 
@@ -329,11 +342,13 @@ impl Wiki {
         let named: Vec<&Source> = order.iter().filter_map(|id| seen.sources.get(id)).collect();
         let written: Vec<Written> = shown.iter().map(written).collect();
         let linked_from = self.linking_to(&row, &cards, sight).await?;
+        let links = self.leading_to(&shown, &cards, sight).await?;
         Ok(WikiPage {
             version: version.unwrap_or(row.version as u32),
             text: text::write(&written, &named.iter().map(|source| source.in_words(&zone)).collect::<Vec<_>>()),
             sources: named.iter().map(|source| source.shown()).collect(),
             lines: shown,
+            links,
             linked_from,
             card,
         })
@@ -352,6 +367,33 @@ impl Wiki {
             lines: 0,
             open: 0,
         }
+    }
+
+    /// Where the links in these lines lead: to a page beside this one, or else to one of the family.
+    async fn leading_to(&self, lines: &[WikiLine], cards: &[WikiCard], sight: Sight) -> Result<Vec<WikiLink>> {
+        let mut names: BTreeSet<String> = lines.iter().flat_map(|line| links(&line.text)).collect();
+        let mut found = self.pages_called(&mut names, cards).await?;
+        if !names.is_empty() && self.sees_home && self.audience != Audience::Home {
+            let home = self.all.home();
+            found.extend(home.pages_called(&mut names, &home.cards(sight).await?).await?);
+        }
+        Ok(found)
+    }
+
+    /// Takes out of `names` what is found.
+    async fn pages_called(&self, names: &mut BTreeSet<String>, cards: &[WikiCard]) -> Result<Vec<WikiLink>> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = self.rows().await?;
+        rows.retain(|row| cards.iter().any(|card| card.id == row.id));
+        let link =
+            |name: &String| named(&rows, name).map(|row| WikiLink { name: name.clone(), of: self.of(), page: row.id });
+        let found: Vec<WikiLink> = names.iter().filter_map(link).collect();
+        for link in &found {
+            names.remove(&link.name);
+        }
+        Ok(found)
     }
 
     async fn linking_to(&self, page: &PageRow, cards: &[WikiCard], sight: Sight) -> Result<Vec<WikiCard>> {
@@ -415,9 +457,9 @@ impl Wiki {
 
     /// What was done to a page, or to all of them, the last first.
     pub async fn history(&self, page: Option<Uuid>, most: u32, sight: Sight) -> Result<Vec<WikiEdit>> {
-        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp);
+        type Row = (Uuid, String, i32, Option<Uuid>, String, String, SqlTimestamp, bool);
         let rows: Vec<Row> = sqlx::query_as(
-            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at
+            "select e.page, p.name, e.version, e.by_person, e.by_name, e.why, e.at, p.gone_at is not null
              from edits e join pages p on p.id = e.page
              where ($1::uuid is null or e.page = $1) and ($3 or not e.private)
              order by e.at desc, e.version desc limit $2",
@@ -427,7 +469,7 @@ impl Wiki {
         .bind(sight == Sight::All)
         .fetch_all(&self.pool)
         .await?;
-        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at)| WikiEdit {
+        let edits = rows.into_iter().map(|(page, name, version, by, by_name, why, at, is_gone)| WikiEdit {
             of: self.of(),
             page,
             name,
@@ -435,6 +477,7 @@ impl Wiki {
             by: by.map(|_| by_name),
             why,
             at: at.to_jiff(),
+            is_gone,
         });
         Ok(edits.collect())
     }

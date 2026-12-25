@@ -29,7 +29,7 @@ impl Session {
 
     /// Has the hub read files that belong together, such as photos of the pages of one letter.
     pub async fn hand_in(&self, files: &[Uuid]) -> Result<Paper, Error> {
-        self.post("/papers", &NewPaper { files: files.to_vec() }).await
+        self.post("/papers", &NewPaper { files: files.to_vec(), place: None }).await
     }
 
     pub async fn read_paper_again(&self, id: Uuid) -> Result<Paper, Error> {

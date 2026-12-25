@@ -4,7 +4,7 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, Space, calendar::EventDetails};
+use crate::{Audience, Bytes, calendar::EventDetails, notices::Thing};
 
 /// Something that somebody handed to the hub to sort. It belongs to that person alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,9 @@ pub struct Paper {
     pub originals: Vec<Original>,
     /// In the order they come up in it.
     pub proposals: Vec<Proposal>,
+    /// Where somebody finds it with its proposals, such as the conversation with the assistant that it came up in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Thing>,
 }
 
 impl Paper {
@@ -41,7 +44,7 @@ impl Paper {
 
     /// Whether everybody at home can open the originals.
     pub fn is_shared(&self) -> bool {
-        !self.originals.is_empty() && self.originals.iter().all(|original| original.space == Space::Household)
+        !self.originals.is_empty() && self.originals.iter().all(|original| original.space == Audience::Home)
     }
 }
 
@@ -63,7 +66,7 @@ pub struct Original {
     pub file: Uuid,
     pub name: String,
     pub mime: String,
-    pub space: Space,
+    pub space: Audience,
 }
 
 /// What the hub looks at when it reads a paper, whatever kind of file it is.
@@ -143,6 +146,8 @@ pub enum ProposalState {
 pub struct NewPaper {
     /// Files that belong together, in order. They are in the place that the hub names for them.
     pub files: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Thing>,
 }
 
 /// Says yes to a proposal.

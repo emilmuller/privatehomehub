@@ -213,7 +213,9 @@ mod tests {
             fs::write(built.join(program), program).unwrap();
         }
         assert!(pack(Part::Hub, "x86_64-pc-windows-msvc", &built, &out).is_err(), "the libraries are missing");
-        hub_keeper::LIBRARIES.map(|library| fs::write(built.join(library), library).unwrap());
+        for library in hub_keeper::LIBRARIES {
+            fs::write(built.join(library), library).unwrap();
+        }
         let windows = "x86_64-pc-windows-msvc";
         pack(Part::Hub, windows, &built, &out).unwrap();
         pack(Part::App, windows, &built, &out).unwrap();

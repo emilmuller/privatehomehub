@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use common::{TestHub, family, owner, refusal};
-use hub_client::protocol::Location;
+use hub_client::protocol::{Audience, Location};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -22,7 +22,7 @@ use hub_client::{
 };
 use jiff::civil::{Date, date};
 use serde_json::{Value, json};
-use sqlx::Connection;
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 const HOME: &str = "Europe/Copenhagen";
@@ -144,7 +144,7 @@ async fn private_stays_private() {
     let (emil, anna) = family(&hub).await;
     let family = named(&emil, "Family").await.id;
     let private = named(&emil, "Personal").await;
-    assert_eq!(private.audience, Audience::OnlyMe);
+    assert_eq!(private.audience, Audience::Private);
     let (from, to) = (date(2027, 3, 1), date(2027, 4, 1));
 
     let surprise = event(private.id, "Buy the surprise", times(date(2027, 3, 8), 12, 13), weekly("FREQ=WEEKLY"));
@@ -164,7 +164,7 @@ async fn private_stays_private() {
     let sneaky = event(private.id, "Hello", days(from, from), None);
     assert_eq!(refusal(anna.add_event(&sneaky).await.unwrap_err()), ProblemCode::NotFound);
     let content = CalendarContent::Combined { calendars: vec![private.id, family] };
-    let combined = anna.add_calendar(&calendar("All of it", Audience::Family, content)).await;
+    let combined = anna.add_calendar(&calendar("All of it", Audience::Home, content)).await;
     if let Ok(combined) = combined {
         let request = AgendaRequest { from, to, time_zone: HOME.into(), calendars: vec![combined.id] };
         let agenda = anna.agenda(&request).await.unwrap();
@@ -231,7 +231,7 @@ async fn calendars_that_fill_themselves() {
         CREATE VIEW calendar_plants AS SELECT id, 'Water the ' || name AS title, water_on AS day FROM plants";
     sqlx::raw_sql(plants).execute(&mut home).await.unwrap();
     let content = CalendarContent::Live { view: "calendar_plants".into() };
-    let plants = emil.add_calendar(&calendar("Plants", Audience::Family, content)).await.unwrap().id;
+    let plants = emil.add_calendar(&calendar("Plants", Audience::Home, content)).await.unwrap().id;
     let shown = agenda(&anna, date(2027, 2, 1), date(2027, 3, 1), &[plants]).await;
     assert_eq!(list(&shown), ["Water the Fern 02-03T00"]);
 
@@ -243,7 +243,7 @@ async fn calendars_that_fill_themselves() {
     emil.set_location(&serde_json::from_value(place).unwrap()).await.unwrap();
     assert_eq!(easter().await, 4);
     let content = CalendarContent::Holidays { country: Some("DK".into()), region: None, kind: None };
-    let holidays = emil.add_calendar(&calendar("Holidays", Audience::Family, content)).await.unwrap().id;
+    let holidays = emil.add_calendar(&calendar("Holidays", Audience::Home, content)).await.unwrap().id;
     let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[holidays]).await;
     assert_eq!(
         shown.iter().map(|o| o.when.start().date()).collect::<Vec<_>>(),
@@ -255,21 +255,21 @@ async fn calendars_that_fill_themselves() {
         region: None,
         kind: kind.map(Into::into),
     };
-    let emirates = emil.add_calendar(&calendar("Dubai", Audience::Family, content(None))).await.unwrap().id;
+    let emirates = emil.add_calendar(&calendar("Dubai", Audience::Home, content(None))).await.unwrap().id;
     let shown = agenda(&emil, date(2031, 1, 1), date(2032, 1, 1), &[emirates]).await;
     let eid = shown.iter().find(|o| o.title == "Eid al-Fitr").unwrap();
     assert!(eid.location.contains("عيد الفطر · May be a day off"), "{}", eid.location);
-    assert!(emil.add_calendar(&calendar("Flags", Audience::Family, content(Some("flag-days")))).await.is_err());
+    assert!(emil.add_calendar(&calendar("Flags", Audience::Home, content(Some("flag-days")))).await.is_err());
 
     let content = CalendarContent::SpecialDays { days: vec!["full-moon".into(), "easter-sunday".into()] };
-    let sky = emil.add_calendar(&calendar("Sky", Audience::OnlyMe, content)).await.unwrap().id;
+    let sky = emil.add_calendar(&calendar("Sky", Audience::Private, content)).await.unwrap().id;
     let shown = agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[sky]).await;
     assert_eq!(shown.iter().map(|o| o.when.start().date()).collect::<Vec<_>>(), [date(2027, 3, 22), date(2027, 3, 28)]);
     assert!(shown[0].moment.is_some());
 
     // All of it in one, without showing anything twice, also if it contains itself.
     let content = CalendarContent::Combined { calendars: vec![holidays, sky, plants, holidays] };
-    let all = emil.add_calendar(&calendar("Everything", Audience::OnlyMe, content)).await.unwrap();
+    let all = emil.add_calendar(&calendar("Everything", Audience::Private, content)).await.unwrap();
     assert_eq!(agenda(&emil, date(2027, 3, 1), date(2027, 4, 1), &[all.id]).await.len(), 6);
     let mut details = all.details.clone();
     details.content = CalendarContent::Combined { calendars: vec![holidays, all.id] };
@@ -336,7 +336,7 @@ async fn words_files_and_restore_points() {
     assert_eq!(before.len(), 4);
     let file = emil.export_events(family).await.unwrap();
     assert!(file.contains("RRULE:FREQ=WEEKLY"), "{file}");
-    let copy = emil.add_calendar(&calendar("Copy", Audience::OnlyMe, CalendarContent::Events)).await.unwrap().id;
+    let copy = emil.add_calendar(&calendar("Copy", Audience::Private, CalendarContent::Events)).await.unwrap().id;
     for _ in 0..2 {
         let imported = emil.import_events(copy, &file).await.unwrap();
         assert_eq!((imported.events, imported.skipped.len()), (1, 0));
@@ -401,7 +401,7 @@ async fn follows_a_calendar_of_somebody_else() {
     let address = school.open().await;
     let followed = |path: &str| CalendarContent::Followed { address: format!("{address}{path}") };
     let refused = async |path: &str| {
-        let answer = emil.add_calendar(&calendar("", Audience::Family, followed(path))).await;
+        let answer = emil.add_calendar(&calendar("", Audience::Home, followed(path))).await;
         match answer {
             Err(Error::Refused(problem)) => problem.title,
             other => panic!("{other:?}"),
@@ -411,7 +411,7 @@ async fn follows_a_calendar_of_somebody_else() {
     assert!(refused("/nothing").await.contains("no calendar at this address"));
 
     // Without a name it gets its own.
-    let added = emil.add_calendar(&calendar("", Audience::Family, followed("/moved"))).await.unwrap();
+    let added = emil.add_calendar(&calendar("", Audience::Home, followed("/moved"))).await.unwrap();
     assert_eq!(added.details.name, "Hill School");
     let on = async || agenda(&emil, date(2027, 5, 1), date(2027, 6, 1), &[added.id]).await;
     let before = on().await;
@@ -506,7 +506,7 @@ async fn changes_can_be_taken_back() {
 async fn icons_of_calendars_and_events() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
-    let mut football = calendar("Football", Audience::Family, CalendarContent::Events);
+    let mut football = calendar("Football", Audience::Home, CalendarContent::Events);
     football.details.icon = Some("a football".into());
     assert_eq!(refusal(emil.add_calendar(&football).await.unwrap_err()), ProblemCode::BadRequest);
     // Without the mark for a picture, as some programs write it.
@@ -532,19 +532,20 @@ async fn icons_of_calendars_and_events() {
 
     // Days that everybody knows bring their own.
     let sky = CalendarContent::SpecialDays { days: vec!["christmas-eve".into()] };
-    let sky = emil.add_calendar(&calendar("Feasts", Audience::Family, sky)).await.unwrap();
+    let sky = emil.add_calendar(&calendar("Feasts", Audience::Home, sky)).await.unwrap();
     let shown = agenda(&emil, date(2027, 12, 24), date(2027, 12, 25), &[sky.id]).await;
     assert_eq!(shown[0].icon.as_deref(), Some("🎄"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn chores_are_in_a_calendar_of_their_own() {
+async fn what_there_is_to_do_is_in_a_calendar_of_its_own() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     // Every home has it from the first day, and nobody had to add it.
-    let chores = named(&emil, "Chores").await;
-    assert_eq!(chores.audience, Audience::Family);
-    let CalendarContent::Provided { by, .. } = &chores.details.content else { panic!("{:?}", chores.details) };
+    let all = emil.calendars().await.unwrap();
+    let mut both = all.into_iter().filter(|calendar| calendar.details.name == "To-do");
+    let to_do = both.find(|calendar| calendar.audience == Audience::Home).unwrap();
+    let CalendarContent::Provided { by, .. } = &to_do.details.content else { panic!("{:?}", to_do.details) };
     let screen = by.strip_prefix("screen:").unwrap().parse().unwrap();
 
     let act = |action: &str, values: Value| Touch {
@@ -555,35 +556,63 @@ async fn chores_are_in_a_calendar_of_their_own() {
         }),
         ..Touch::default()
     };
-    emil.screen(screen, &act("add", json!({ "name": "Take out the bins" }))).await.unwrap();
+    emil.screen(screen, &act("add", json!({ "name": "Clean the attic" }))).await.unwrap();
     let (day, next) = (date(2027, 5, 4), date(2027, 5, 5));
-    let only = [chores.id];
+    let only = [to_do.id];
     let seen = |from: Date, to: Date| agenda(&emil, from, to, &only);
     assert!(seen(date(2027, 1, 1), date(2028, 1, 1)).await.is_empty(), "without a day it stays in the list");
-    let look = emil.screen(screen, &Touch::default()).await.unwrap();
-    let id = serde_json::to_string(&look).unwrap();
-    let id = id.split(r#""id":""#).nth(1).unwrap().split('"').next().unwrap().to_owned();
-    let due = json!({ "id": id, "name": "Take out the bins", "who": "", "due": "2027-05-04" });
-    emil.screen(screen, &act("change", due)).await.unwrap();
+    let due = json!({ "name": "Take out the bins", "who": "", "due": "2027-05-04" });
+    emil.screen(screen, &act("add", due)).await.unwrap();
 
     let shown = seen(day, next).await;
     let [bins] = &shown[..] else { panic!("{shown:?}") };
     assert_eq!((bins.title.as_str(), &bins.look), ("Take out the bins", &Look::Task { done: false }));
     let touch = |with: &Option<Value>, when| TouchProvided {
         with: with.clone().unwrap(),
+        title: None,
         when,
         time_zone: "Europe/Copenhagen".into(),
     };
-    emil.touch_provided(chores.id, &touch(&bins.check, None)).await.unwrap();
+    emil.touch_provided(to_do.id, &touch(&bins.check, None)).await.unwrap();
     assert_eq!(seen(day, next).await[0].look, Look::Task { done: true });
     let moved = touch(&bins.to_move, Some(When::Days { first: next, last: next }));
-    emil.touch_provided(chores.id, &moved).await.unwrap();
+    emil.touch_provided(to_do.id, &moved).await.unwrap();
     assert!(seen(day, next).await.is_empty());
     assert_eq!(seen(next, date(2027, 5, 6)).await.len(), 1);
 
+    // A task can be added right there.
+    let new = TouchProvided {
+        title: Some("Call grandma".into()),
+        ..touch(&to_do.to_add, Some(When::Days { first: day, last: day }))
+    };
+    emil.touch_provided(to_do.id, &new).await.unwrap();
+    assert_eq!(seen(day, next).await[0].title, "Call grandma");
+    let nameless = TouchProvided { title: Some(" ".into()), ..new };
+    assert!(emil.touch_provided(to_do.id, &nameless).await.is_err());
+
+    // It goes by the name of the page, unless somebody has called it something else.
+    let mut home = hub.home().await;
+    let rename = async |home: &mut PgConnection, name: &str| {
+        sqlx::query("update screens set name = $1 where screen = $2")
+            .bind(name)
+            .bind(screen)
+            .execute(home)
+            .await
+            .unwrap()
+    };
+    let of_page = async || emil.calendars().await.unwrap().into_iter().find(|one| one.id == to_do.id).unwrap();
+    rename(&mut home, "Jobs").await;
+    assert_eq!(of_page().await.details.name, "Jobs");
+    let mut details = of_page().await.details;
+    details.name = "What we do".into();
+    let change = EditCalendar { version: of_page().await.version, details };
+    emil.change_calendar(to_do.id, &change).await.unwrap();
+    rename(&mut home, "Tasks").await;
+    assert_eq!(of_page().await.details.name, "What we do");
+
     // It is only offered once.
-    emil.delete_calendar(chores.id).await.unwrap();
-    assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.details.name != "Chores"));
+    emil.delete_calendar(to_do.id).await.unwrap();
+    assert!(emil.calendars().await.unwrap().iter().all(|calendar| calendar.id != to_do.id));
 }
 
 #[tokio::test]

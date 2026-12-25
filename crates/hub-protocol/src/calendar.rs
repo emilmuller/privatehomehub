@@ -7,21 +7,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    Location,
+    Audience, Location,
     accounts::{Account, Service},
+    homes::Access,
     sky::SkyScene,
 };
-
-/// Who can see a calendar and everything in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    /// Everyone with an account on this hub.
-    #[default]
-    Family,
-    /// Only the person who made it. Kept in a database nobody else can open, not even through the AI.
-    OnlyMe,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Calendar {
@@ -31,6 +21,10 @@ pub struct Calendar {
     pub version: i64,
     #[serde(flatten)]
     pub details: CalendarDetails,
+    /// Set if another part of the hub fills it and takes something new from here, such as a task for a day. Send it back
+    /// with [`TouchProvided`], a title and the day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_add: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +57,9 @@ pub enum CalendarContent {
     /// It is in an account that somebody has at another service, such as `iCloud`. Changes go both ways, unless the
     /// service only lets the hub look.
     Connected { service: String, can_write: bool },
+    /// Another home shares it with this one. It belongs to them, and only the hub makes one. `name` is what they call the
+    /// calendar.
+    Shared { home: Uuid, name: String, access: Access },
     /// A virtual calendar: everything in some other calendars, which can be virtual themselves.
     Combined { calendars: Vec<Uuid> },
     /// Moon phases, feasts and other days of the catalogue, by their ids.
@@ -93,12 +90,15 @@ pub enum CalendarContent {
 impl CalendarContent {
     /// Whether its events are stored, and not worked out when somebody looks.
     pub fn has_events(&self) -> bool {
-        matches!(self, Self::Events | Self::Followed { .. } | Self::Connected { .. })
+        matches!(self, Self::Events | Self::Followed { .. } | Self::Connected { .. } | Self::Shared { .. })
     }
 
     /// Whether people can put events into it and change the ones in there.
     pub fn can_change(&self) -> bool {
-        matches!(self, Self::Events | Self::Connected { can_write: true, .. })
+        matches!(
+            self,
+            Self::Events | Self::Connected { can_write: true, .. } | Self::Shared { access: Access::Edit, .. }
+        )
     }
 }
 
@@ -530,19 +530,22 @@ impl Occurrence {
         }
         match calendar {
             Some(calendar) if !calendar.details.people.is_empty() => calendar.details.people.clone(),
-            Some(calendar) if calendar.audience == Audience::OnlyMe && self.look.is_happening() => vec![me],
+            Some(calendar) if calendar.audience == Audience::Private && self.look.is_happening() => vec![me],
             _ => vec![],
         }
     }
 }
 
-/// Ticks off or moves something that another part of the hub put into a calendar. That part does it, so it is one and the
-/// same thing wherever people see it.
+/// Ticks off, moves or adds something in a calendar that another part of the hub fills. That part does it, so it is one
+/// and the same thing wherever people see it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TouchProvided {
-    /// [`Occurrence::check`] or [`Occurrence::to_move`].
+    /// [`Occurrence::check`], [`Occurrence::to_move`] or [`Calendar::to_add`].
     pub with: Value,
-    /// Where it was moved to.
+    /// What something new is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Where it was moved to, or where something new goes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<When>,
     /// Where whoever does it is.
@@ -605,6 +608,9 @@ pub struct ProviderAbout {
     /// away once somebody deletes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Audience>,
+    /// See [`Calendar::to_add`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_add: Option<Value>,
 }
 
 /// Something people can choose. Apps draw it by its kind, so that nobody has to write a form.

@@ -11,11 +11,13 @@ use axum::{
 use hub_home::{ASSISTANT, Home, RestorePoints};
 use hub_live::{Live, To};
 use hub_protocol::{
-    Carers, Device, HubLink, InviteCreated, NewHubName, NewPerson, NewRestorePoint, Person, PersonPicture,
-    PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, clean_name,
+    Carers, ChangeRole, Device, HubLink, InviteCreated, NewHubName, NewInvite, NewPerson, NewRestorePoint, Person,
+    PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role, clean_name,
+    contacts::Ways,
 };
-use hub_vault::{Vault, VaultError};
-use hub_web::{ApiError, Owner, SignedIn};
+use hub_vault::{SignedInDevice, Vault, VaultError};
+use hub_web::{Administrator, ApiError, Owner, SignedIn};
+use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::{
@@ -36,8 +38,15 @@ pub fn router() -> Router<App> {
         .route("/people", get(people).post(add_person))
         .route("/people/{id}", delete(remove_person))
         .route("/people/{id}/name", put(rename_person))
-        .route("/people/{id}/carers", put(look_after))
+        .route("/people/{id}/ways", put(save_ways))
+        .route("/people/{id}/carers", put(look_after).delete(hand_over))
+        .route("/people/{id}/role", put(change_role))
         .route("/people/{id}/invite", post(invite))
+        .route("/people/{id}/password-link", post(password_link))
+        .route("/people/{id}/devices", get(devices_of))
+        .route("/people/{id}/devices/{device}", delete(sign_out_device_of))
+        .route("/people/{id}/account", delete(remove_account))
+        .route("/people/{id}/account/restore", post(restore_account))
         .route("/people/pictures", get(pictures))
         .route(
             "/people/{id}/picture",
@@ -51,21 +60,16 @@ async fn devices(State(vault): State<Vault>, me: SignedIn) -> Result<Json<Vec<De
     Ok(Json(vault.devices(me.user_id, me.device_id).await?))
 }
 
-async fn sign_out_device(
-    State(vault): State<Vault>,
-    State(live): State<Live>,
-    me: SignedIn,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode, ApiError> {
-    vault.sign_out(&me, id).await?;
-    live.tell(To::User(me.user_id), DEVICES);
+async fn sign_out_device(State(app): State<App>, me: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    app.vault.sign_out(&me, id).await?;
+    app.devices_changed(me.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn rename_hub(
     State(vault): State<Vault>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Json(new): Json<NewHubName>,
 ) -> Result<StatusCode, ApiError> {
     vault.rename_hub(&clean_name(&new.name)?).await?;
@@ -95,15 +99,20 @@ async fn people(
 ) -> Result<Json<Vec<PersonSummary>>, ApiError> {
     let mut accounts: HashMap<_, _> = vault.accounts().await?.into_iter().collect();
     let mut carers = vault.carers().await?;
+    let mut removed: HashMap<_, _> = vault.removed_accounts().await?.into_iter().collect();
+    let mut birthdays = home.birthdays().await?;
     let summary = |person: Person| PersonSummary {
+        birthday: birthdays.remove(&person.id),
         account: accounts.remove(&person.id),
         carers: carers.remove(&person.id).unwrap_or_default(),
+        removed: removed.remove(&person.id),
         person,
     };
     Ok(Json(home.people().await?.into_iter().map(summary).collect()))
 }
 
-/// Whoever adds somebody looks after them, until somebody says otherwise or they have an account.
+/// Whoever adds somebody looks after them, until somebody says otherwise or they have an account. If a child does, it is
+/// whoever looks after that child.
 async fn add_person(
     State(home): State<Home>,
     State(vault): State<Vault>,
@@ -111,7 +120,11 @@ async fn add_person(
     Json(new): Json<NewPerson>,
 ) -> Result<(StatusCode, Json<Person>), ApiError> {
     let id = Uuid::now_v7();
-    vault.look_after(id, &[me.person_id]).await?;
+    let carers = match me.role {
+        Role::Child => vault.carers().await?.remove(&me.person_id).unwrap_or_default(),
+        _ => vec![me.person_id],
+    };
+    vault.look_after(id, &carers).await?;
     let person = home.ensure_person(id, &clean_name(&new.name)?).await?;
     Ok((StatusCode::CREATED, Json(person)))
 }
@@ -134,9 +147,25 @@ async fn rename_person(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// How to reach somebody who lives here. Everyone at home sees it.
+async fn save_ways(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    Json(ways): Json<Ways>,
+) -> Result<StatusCode, ApiError> {
+    may_decide_for(&app, &me, person).await?;
+    app.contacts.save_person(person, ways).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Only for those without an account. What others made about them stays, such as photos and events.
 async fn remove_person(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
     may_look_after(&app, &me, person).await?;
+    if app.vault.account_of(person).await?.is_some() {
+        return Err(ApiError::refused("Remove the account first"));
+    }
+    app.vault.has_no_removed_account(person).await?;
     app.files.forget_person(person).await?;
     for (user, _) in app.vault.owners().await? {
         app.private_homes.open(user).await?.home.remove_person(person).await?;
@@ -157,16 +186,138 @@ async fn look_after(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn invite(
+/// A child is old enough. The account is like any other from now on.
+async fn hand_over(State(app): State<App>, me: SignedIn, Path(person): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    may_look_after(&app, &me, person).await?;
+    let user = app.vault.hand_over(&me, person).await?;
+    let words = format!(
+        "{} handed your account over to you. From now on, nobody else can change your profile, reset your password or \
+         decide who can contact you.",
+        name_of(&app, &me).await?
+    );
+    say(&app, user, person, "You manage your account now", &words).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// For a child that has forgotten the password. Whoever has the link gets into the account, so the child hears of it.
+async fn password_link(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+) -> Result<(StatusCode, Json<InviteCreated>), ApiError> {
+    let child = child(&app, &me, person).await?;
+    let (secret, expires_at) = app.vault.recover_link(&child.username, Some(me.user_id)).await?;
+    let words = format!(
+        "{} created a link to choose a new password for your account. Whoever uses it can sign in as you.",
+        name_of(&app, &me).await?
+    );
+    say(&app, child.user_id, person, "Someone can reset your password", &words).await;
+    Ok((StatusCode::CREATED, Json(created(&app, secret, expires_at).await)))
+}
+
+/// Where a child is signed in.
+async fn devices_of(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+) -> Result<Json<Vec<Device>>, ApiError> {
+    let child = child(&app, &me, person).await?;
+    Ok(Json(app.vault.devices(child.user_id, child.device_id).await?))
+}
+
+/// Such as a tablet that was left on the bus.
+async fn sign_out_device_of(
+    State(app): State<App>,
+    me: SignedIn,
+    Path((person, device)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    let child = child(&app, &me, person).await?;
+    app.vault.sign_out(&child, device).await?;
+    app.devices_changed(child.user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The account of a child that whoever asks looks after.
+async fn child(app: &App, me: &SignedIn, person: Uuid) -> Result<SignedInDevice, ApiError> {
+    may_look_after(app, me, person).await?;
+    let account = app.vault.owners().await?.into_iter().find(|(_, owner)| *owner == person);
+    let (user, _) = account.ok_or(VaultError::NotFound)?;
+    Ok(app.vault.without_device(user).await?.ok_or(VaultError::NotFound)?)
+}
+
+async fn name_of(app: &App, me: &SignedInDevice) -> Result<String, ApiError> {
+    Ok(app.home.person(me.person_id).await?.map_or_else(|| me.username.clone(), |person| person.name))
+}
+
+/// Tells somebody what was done with their account. It is done either way.
+async fn say(app: &App, user: Uuid, person: Uuid, title: &str, words: &str) {
+    if let Err(error) = app.agents.tell(user, person, title, words).await {
+        tracing::warn!("Somebody was not told about their account: {error:#}");
+    }
+}
+
+/// Only the owner says who the administrators are, so that none of them can shut the others out.
+async fn change_role(
     State(app): State<App>,
     me: Owner,
     Path(person): Path<Uuid>,
+    Json(change): Json<ChangeRole>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.change_role(&me, person, change.role).await?;
+    if let Some(user) = user.filter(|_| change.role == Role::Administrator) {
+        let words = format!(
+            "{} made you an administrator. You can now invite people under “People”, and change the hub's settings, \
+             backups and connections under “Settings”.",
+            name_of(&app, &me).await?
+        );
+        say(&app, user, person, "You're an administrator now", &words).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// For somebody who moves out, or a device in the wrong hands. Everything of theirs waits for them, and the hub does
+/// nothing more for them until the account is restored.
+async fn remove_account(
+    State(app): State<App>,
+    me: Administrator,
+    Path(person): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.remove_account(&me, person).await?;
+    // Ends what their devices still listen to.
+    app.live.tell(To::User(user), DEVICES);
+    app.agents.let_go(user);
+    app.mail.let_go(user);
+    app.sources.set_resting(user, true);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn restore_account(
+    State(app): State<App>,
+    me: Administrator,
+    Path(person): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let user = app.vault.restore_account(&me, person).await?;
+    app.mail.take_up(user).await;
+    app.sources.set_resting(user, false);
+    app.agents.clone().resume(vec![(user, person)]).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn invite(
+    State(app): State<App>,
+    me: Administrator,
+    Path(person): Path<Uuid>,
+    Json(new): Json<NewInvite>,
 ) -> Result<(StatusCode, Json<InviteCreated>), ApiError> {
     app.home.person(person).await?.ok_or(VaultError::NotFound)?;
-    let (secret, expires_at) = app.vault.join_link(person, me.user_id).await?;
+    let (secret, expires_at) = app.vault.join_link(person, new.is_child, me.user_id).await?;
+    Ok((StatusCode::CREATED, Json(created(&app, secret, expires_at).await)))
+}
+
+async fn created(app: &App, secret: String, expires_at: Timestamp) -> InviteCreated {
     // They may live elsewhere.
     let link = HubLink { place: app.away.place().await.map(short), ..app.about.link(secret) };
-    Ok((StatusCode::CREATED, Json(InviteCreated { link: link.to_string(), expires_at })))
+    InviteCreated { link: link.to_string(), expires_at }
 }
 
 /// People send links to each other, so they should not get longer than they have to be. Whoever finds the hub at a relay
@@ -213,7 +364,8 @@ async fn remove_picture(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Everybody decides for themselves, and whoever looks after them for those who have no account.
+/// Everybody decides for themselves, and whoever looks after them for children and those who have no account. A child says
+/// as well what it is called and looks like.
 async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
     if person == me.person_id || person == ASSISTANT {
         return Ok(());
@@ -223,28 +375,34 @@ async fn may_decide_for(app: &App, me: &SignedIn, person: Uuid) -> Result<(), Ap
         return Ok(());
     }
     let words = match app.vault.account_of(person.id).await? {
-        Some(_) => format!("Only {} can change this", person.name),
-        None => format!("Only people who manage {} can change this", person.name),
+        Some(account) if account.role != Role::Child => format!("Only {} can change this", person.name),
+        _ => format!("Only people who manage {} can change this", person.name),
     };
     Err(ApiError::new(ProblemCode::NotAllowed, words))
 }
 
-/// For what makes no sense for somebody who has an account.
+/// For what is only up to those who look after somebody, so also not to a child itself.
 async fn may_look_after(app: &App, me: &SignedIn, person: Uuid) -> Result<(), ApiError> {
-    if app.vault.account_of(person).await?.is_some() {
-        return Err(ApiError::new(ProblemCode::NotAllowed, "People with an account manage themselves"));
+    if app.vault.account_of(person).await?.is_some_and(|account| account.role != Role::Child) {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "People with their own account manage themselves"));
+    }
+    if person == me.person_id {
+        return Err(ApiError::new(ProblemCode::NotAllowed, "Only people who manage you can change this"));
     }
     may_decide_for(app, me, person).await
 }
 
-async fn restore_points(State(points): State<RestorePoints>, _: Owner) -> Result<Json<Vec<RestorePoint>>, ApiError> {
+async fn restore_points(
+    State(points): State<RestorePoints>,
+    _: Administrator,
+) -> Result<Json<Vec<RestorePoint>>, ApiError> {
     Ok(Json(points.list().await?))
 }
 
 async fn create_restore_point(
     State(points): State<RestorePoints>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Json(new): Json<NewRestorePoint>,
 ) -> Result<(StatusCode, Json<RestorePoint>), ApiError> {
     let label = clean_name(&new.label)?;
@@ -259,7 +417,7 @@ async fn create_restore_point(
 async fn restore(
     State(points): State<RestorePoints>,
     State(live): State<Live>,
-    _: Owner,
+    _: Administrator,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RestorePoint>, ApiError> {
     let replaced = tokio::spawn(async move { points.restore(id).await }).await.map_err(ApiError::internal)??;

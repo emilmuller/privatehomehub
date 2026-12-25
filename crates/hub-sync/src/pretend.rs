@@ -2,7 +2,7 @@
 //! and computers that lose their power at the worst moment.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     io::{self, Seek, Write},
     panic::panic_any,
     sync::{
@@ -15,8 +15,8 @@ use std::{
 use hub_client::{
     Error, Session,
     protocol::{
-        ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, Problem, ProblemCode, Seen, Space, Tree,
-        TreeItem,
+        Audience, ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, Problem, ProblemCode, Seen, Tree,
+        TreeItem, TreeSpace,
     },
 };
 use jiff::Timestamp;
@@ -446,15 +446,26 @@ pub struct Kept {
     pub trashed: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Shelves {
     pub items: HashMap<Uuid, Kept>,
+    circles: BTreeMap<Uuid, Circle>,
+    /// The revision when somebody last came into a circle or went out of one.
+    circled: u64,
     gone: Vec<(u64, u32, Uuid)>,
     /// Every content that ever arrived.
     pub contents: HashMap<Print, Vec<u8>>,
     /// Another one after the hub was put back from a backup.
     pub era: u32,
+    /// The first revision of this era.
+    pub first: u64,
     last: u64,
+}
+
+#[derive(Default, Clone)]
+struct Circle {
+    name: String,
+    users: Vec<u32>,
 }
 
 /// The hub as one person sees it from one computer.
@@ -479,7 +490,28 @@ impl Shelves {
     }
 
     fn sees(&self, user: u32, kept: &Kept) -> bool {
-        kept.item.space == Space::Household || kept.owner == user
+        match kept.item.space {
+            Audience::Home => true,
+            Audience::Private => kept.owner == user,
+            Audience::Circle(id) => self.is_in(user, id),
+        }
+    }
+
+    fn is_in(&self, user: u32, circle: Uuid) -> bool {
+        self.circles.get(&circle).is_some_and(|circle| circle.users.contains(&user))
+    }
+
+    /// Says what a circle is called and who is in it.
+    pub fn circle(&mut self, id: Uuid, name: &str, users: &[u32]) {
+        self.circled = self.next();
+        self.circles.insert(id, Circle { name: name.into(), users: users.into() });
+    }
+
+    fn spaces(&self, user: u32) -> Vec<TreeSpace> {
+        let circles = self.circles.iter().filter(|(_, circle)| circle.users.contains(&user));
+        let circles = circles.map(|(id, circle)| (Audience::Circle(*id), circle.name.as_str()));
+        let own = [(Audience::Home, "Everyone at home"), (Audience::Private, "Private")];
+        own.into_iter().chain(circles).map(|(space, name)| TreeSpace { space, name: name.into() }).collect()
     }
 
     fn get(&self, user: u32, id: Uuid) -> Result<&Kept, Error> {
@@ -488,6 +520,9 @@ impl Shelves {
     }
 
     fn folder(&self, user: u32, to: Destination) -> Result<(), Error> {
+        if matches!(to.space, Audience::Circle(id) if !self.is_in(user, id)) {
+            return Err(refuse(ProblemCode::NotFound));
+        }
         let Some(parent) = to.parent else { return Ok(()) };
         let folder = self.get(user, parent)?;
         let fits = folder.item.kind == FileKind::Folder && !folder.trashed && folder.item.space == to.space;
@@ -580,6 +615,13 @@ impl PretendHub {
         lock(&self.shelves)
     }
 
+    /// The hub goes back to how it was.
+    pub fn restore(&self, backup: Shelves) {
+        let mut shelves = self.shelves();
+        let (era, first) = (shelves.era + 1, backup.last + 1);
+        *shelves = Shelves { era, first, ..backup };
+    }
+
     /// Something that happens on the way there and back.
     fn call<T>(&self, work: impl FnOnce(&mut Shelves) -> Result<T, Error>) -> Result<T, Error> {
         self.power.step();
@@ -639,8 +681,8 @@ fn change_item(shelves: &mut Shelves, user: u32, id: Uuid, change: ChangeFile) -
         if to.parent.is_some_and(|parent| all.contains(&parent)) {
             return Err(refuse(ProblemCode::BadRequest));
         }
-        if to.space == Space::Private
-            && old.space == Space::Household
+        if to.space == Audience::Private
+            && old.space == Audience::Home
             && all.iter().any(|id| shelves.items[id].owner != user)
         {
             return Err(refuse(ProblemCode::NotAllowed));
@@ -651,7 +693,7 @@ fn change_item(shelves: &mut Shelves, user: u32, id: Uuid, change: ChangeFile) -
                 let kept = shelves.items.get_mut(&id).expect("it is there");
                 kept.item.space = to.space;
                 kept.item.revision = revision;
-                if to.space == Space::Private {
+                if to.space == Audience::Private {
                     shelves.gone.push((revision, user, id));
                 }
             }
@@ -668,10 +710,14 @@ fn change_item(shelves: &mut Shelves, user: u32, id: Uuid, change: ChangeFile) -
 impl Remote for PretendHub {
     async fn tree(&self, since: Option<String>) -> Result<Tree, Error> {
         self.call(|shelves| {
+            let is_known_there = since.is_some();
             let since: Option<u64> = since.and_then(|since| {
                 let (era, since) = since.split_once('.')?;
                 since.parse().ok().filter(|_| era == shelves.era.to_string())
             });
+            let is_new_here = since.is_some_and(|since| since < shelves.circled);
+            let is_same_era = since.is_some();
+            let since = since.filter(|_| !is_new_here);
             let is_new = |revision: u64| since.is_none_or(|since| revision > since);
             let mine = || shelves.items.values().filter(|kept| is_new(kept.item.revision));
             let items = mine().filter(|kept| !kept.trashed && shelves.sees(self.user, kept));
@@ -683,8 +729,10 @@ impl Remote for PretendHub {
             Ok(Tree {
                 cursor: format!("{}.{}", shelves.era, shelves.last),
                 complete: since.is_none(),
+                spaces: shelves.spaces(self.user),
                 items: items.map(|kept| kept.item.clone()).collect(),
-                gone: if since.is_some() { gone.collect() } else { vec![] },
+                gone: if is_known_there { gone.collect() } else { vec![] },
+                lost_from: (is_known_there && !is_same_era).then_some(shelves.first),
             })
         })
     }

@@ -8,25 +8,36 @@ mod apps;
 mod calendar;
 mod chats;
 mod coding;
+mod contacts;
 mod day;
 mod family;
 mod files;
 mod friends;
 mod house;
 mod ideas;
+mod keepsakes;
 mod letters;
+mod look;
 mod mail;
 mod newer;
-mod packing;
 mod photos;
+mod places;
 mod posts;
+mod practice;
 mod pretend_ai;
 mod pretend_yr;
 mod projects;
 mod real_ai;
 mod story;
+mod tasks;
+mod to_do;
+mod wiki;
 
-use std::{fs, net::SocketAddr, path::Path};
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 use clap::Parser;
@@ -51,6 +62,18 @@ struct Arguments {
     /// Start a second home as well, with friends who are connected with this one: kari and nils, with the same password.
     #[arg(long)]
     friends: bool,
+    /// Write down what everybody sees in the home that is running, or say what is different from what was written down.
+    #[arg(long, value_name = "FILE")]
+    look: Option<PathBuf>,
+    /// Back up a new home, restore it as a new hub, and say what is different there. Fails if anything is.
+    #[arg(long, conflicts_with_all = ["practice_backup", "practice_restore_from"])]
+    practice_restore: bool,
+    /// The first half of that: back up a new home into this folder, which can then go to another computer.
+    #[arg(long, value_name = "FOLDER")]
+    practice_backup: Option<PathBuf>,
+    /// The second half: restore the home from such a folder on this computer.
+    #[arg(long, value_name = "FOLDER", conflicts_with = "practice_backup")]
+    practice_restore_from: Option<PathBuf>,
     #[command(flatten)]
     ai: real_ai::RealAi,
 }
@@ -69,7 +92,17 @@ async fn start() -> anyhow::Result<()> {
         .with_target(false)
         .with_writer(std::io::stderr)
         .init();
-    let Arguments { mut config, fresh, pretend_weather, friends, ai } = Arguments::parse();
+    let arguments = Arguments::parse();
+    let Arguments { mut config, look, practice_restore, practice_backup, practice_restore_from, ai, .. } = arguments;
+    let loses_home = practice_restore || practice_backup.is_some();
+    let fresh = arguments.fresh || loses_home;
+    // What changes by itself in the meantime would look like something that did not come back.
+    let is_practice = loses_home || practice_restore_from.is_some();
+    let pretend_weather = arguments.pretend_weather || is_practice;
+    // It takes long, and every photo that was looked at meanwhile would change which ones Home shows.
+    config.no_photo_search |= is_practice;
+    // They are only neighbors on the same computer.
+    let friends = arguments.friends || practice_restore;
     if config.data.is_none() {
         config.data =
             Some(dirs::data_local_dir().context("please set --data")?.join("PrivateHomeHub").join("test-home"));
@@ -77,6 +110,9 @@ async fn start() -> anyhow::Result<()> {
     // A real hub can run next to this one. And with such a password, nobody else on the network should be able to try.
     if config.listen.port() == DEFAULT_PORT {
         config.listen = SocketAddr::from(([127, 0, 0, 1], TEST_HOME_PORT));
+    }
+    if let Some(file) = look {
+        return write_down(config.listen, friends, &file).await;
     }
     if config.apps_listen.port() == APPS_PORT {
         config.apps_listen.set_port(APPS_PORT + 1);
@@ -91,8 +127,11 @@ async fn start() -> anyhow::Result<()> {
     if pretend_weather {
         config.weather_service = Some(pretend_yr::start().await?);
     }
-    let post = mail::open(&data).await?;
+    let post = mail::open(practice_restore_from.as_deref().unwrap_or(&data)).await?;
     config.mail_service = Some(post.address().to_owned());
+    if let Some(folder) = practice_restore_from {
+        return is_same(practice::restore(&config, false, &folder).await?);
+    }
     let hub = Hub::start(&config).await?;
     if let Some(link) = &hub.setup_link {
         tracing::info!("A family moves in");
@@ -104,10 +143,26 @@ async fn start() -> anyhow::Result<()> {
         tracing::warn!("What is new cannot be tried in this home: {error:#}");
     }
     let friends = if friends { Some(friends::start(&config, hub.address, &data).await?) } else { None };
+    if let Some(folder) = practice_backup {
+        return practice::lose(hub, &data, friends.is_some(), &folder).await;
+    }
+    if practice_restore {
+        let folder = data.with_added_extension("practice");
+        if folder.exists() {
+            remove(&folder)?;
+        }
+        practice::lose(hub, &data, friends.is_some(), &folder).await?;
+        let differences = practice::restore(&config, friends.is_some(), &folder).await?;
+        if let Some(friends) = friends {
+            friends.stop().await?;
+        }
+        return is_same(differences);
+    }
     chats::stay(hub.address, &data).await?;
     if hub.setup_link.is_some() || ai.is_wanted() {
         ai.take_over(hub.address).await?;
     }
+    pretend_ai::be_watched();
     tracing::info!(
         "The test home is ready on {}. Sign in as bob, alice, emma or rose with the password 123",
         hub.address
@@ -118,6 +173,28 @@ async fn start() -> anyhow::Result<()> {
         friends.stop().await?;
     }
     hub.stop().await
+}
+
+fn is_same(differences: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(differences == 0, "Not everything came back");
+    Ok(())
+}
+
+async fn write_down(hub: SocketAddr, friends: bool, file: &Path) -> anyhow::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let mut seen = look::look(hub, &["bob", "alice", "emma", "rose"], folder.path()).await?;
+    if friends {
+        seen.extend(look::look(friends::address(hub), &["kari", "nils"], folder.path()).await?);
+    }
+    if file.exists() {
+        let differences = look::differences(&serde_json::from_slice(&fs::read(file)?)?, &seen);
+        differences.iter().for_each(|difference| println!("{difference}"));
+        println!("{} things compared, {} differences", seen.len(), differences.len());
+    } else {
+        fs::write(file, serde_json::to_vec_pretty(&seen)?)?;
+        println!("{} things written down", seen.len());
+    }
+    Ok(())
 }
 
 /// What there is to see. Every feature adds its own.
@@ -134,7 +211,8 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     apps::connect(family).await?;
     house::build(&family.bob).await?;
     calendar::fill(family).await?;
-    packing::fill(family).await?;
+    places::save(&family.alice).await?;
+    contacts::save(family).await?;
     let samples = data.join("samples");
     match photos::add(family, &samples).await {
         Ok(()) => family.choose_pictures(&samples).await?,
@@ -147,7 +225,11 @@ async fn fill(family: &Family, hub: SocketAddr, data: &Path, post: &PretendMail)
     files::add(family, &data.join("papers")).await?;
     files::tell_story(&family.bob, data).await?;
     letters::hand_in(family, &data.join("letters")).await?;
-    mail::fill(family, post).await?;
+    keepsakes::keep(family, &data.join("papers")).await?;
+    mail::fill(family, post, &samples).await?;
+    if let Err(error) = wiki::fill(family).await {
+        tracing::warn!("The wiki is not complete: {error:#}");
+    }
     pretend_ai::move_in(&family.bob).await
 }
 
@@ -161,11 +243,15 @@ fn prepare(data: &Path, fresh: bool) -> anyhow::Result<()> {
     if fresh {
         empty(data, &[MARK, "secrets", "postgres", "models", "samples"])?;
         empty(&data.join("postgres"), &["programs"])?;
+        let backups = data.join("secrets/backups.json");
+        if backups.exists() {
+            remove(&backups)?;
+        }
     }
     Ok(())
 }
 
-/// Removes everything in a folder except what a new home keeps: who the hub is, and downloads.
+/// Removes everything in a folder except what a new home keeps.
 fn empty(folder: &Path, kept: &[&str]) -> anyhow::Result<()> {
     if folder.exists() {
         for entry in fs::read_dir(folder)? {

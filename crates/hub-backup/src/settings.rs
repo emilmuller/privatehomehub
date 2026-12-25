@@ -1,6 +1,7 @@
-use std::{fs, io::Write, path::Path};
+use std::{collections::HashMap, fs, io::Write, path::Path};
 
 use anyhow::{Context, ensure};
+use hub_blobs::BlobId;
 use hub_protocol::{Backup, BackupState, PlaceConfig};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
@@ -36,6 +37,9 @@ pub struct Target {
     /// The owner agreed to pay for getting lost files out of this frozen place.
     #[serde(default)]
     pub bring_back: bool,
+    /// The owner has just chosen this place for this hub. Whoever wrote there before has to stop.
+    #[serde(default)]
+    pub is_chosen: bool,
 }
 
 impl Settings {
@@ -49,10 +53,11 @@ impl Settings {
 }
 
 pub fn load<T: Default + DeserializeOwned>(data: &Path, file: &str) -> anyhow::Result<T> {
+    if data.join(file).exists() { read(data, file) } else { Ok(T::default()) }
+}
+
+pub fn read<T: DeserializeOwned>(data: &Path, file: &str) -> anyhow::Result<T> {
     let path = data.join(file);
-    if !path.exists() {
-        return Ok(T::default());
-    }
     serde_json::from_slice(&fs::read(&path)?).with_context(|| format!("{} is damaged", path.display()))
 }
 
@@ -77,6 +82,7 @@ impl Target {
             state: BackupState::default(),
             revision: String::new(),
             bring_back: false,
+            is_chosen: true,
         }
     }
 
@@ -90,6 +96,12 @@ impl Target {
             beside_the_hub: self.beside_the_hub,
             state: self.state.clone(),
         }
+    }
+
+    /// Says which files are there, with their sizes, and how many are not.
+    pub fn count(&mut self, copies: &HashMap<BlobId, u64>, waiting: u64) {
+        let state = &mut self.state;
+        (state.files, state.bytes, state.waiting) = (copies.len() as u64, copies.values().sum(), waiting);
     }
 
     /// Marks a folder as the place of this backup.
@@ -108,6 +120,21 @@ impl Target {
         }
         Ok(())
     }
+}
+
+/// What is stored is sealed before it is sent, but over plain HTTP anybody on the way could read the login.
+pub fn ensure_secure(place: &PlaceConfig) -> anyhow::Result<()> {
+    let address = match place {
+        PlaceConfig::Folder(_) => return Ok(()),
+        PlaceConfig::S3(s3) => s3.endpoint.as_deref().unwrap_or("https://amazonaws.com"),
+        PlaceConfig::WebDav(dav) => &dav.url,
+    };
+    let is_secure = address.trim_start().to_ascii_lowercase().starts_with("https://");
+    ensure!(
+        is_secure || hub_internet::is_at_home(address),
+        "This address isn't secure. Use one that starts with https://"
+    );
+    Ok(())
 }
 
 /// Which backup a folder belongs to.

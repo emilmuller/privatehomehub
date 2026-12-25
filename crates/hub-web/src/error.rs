@@ -35,7 +35,7 @@ impl ApiError {
             ProblemCode::NotFound => StatusCode::NOT_FOUND,
             ProblemCode::Refused => StatusCode::UNPROCESSABLE_ENTITY,
             ProblemCode::Away => StatusCode::SERVICE_UNAVAILABLE,
-            ProblemCode::BadRequest => StatusCode::BAD_REQUEST,
+            ProblemCode::BadRequest | ProblemCode::WrongKey => StatusCode::BAD_REQUEST,
             ProblemCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self { problem: Problem { status: status.as_u16(), code, title: title.into() }, missing: None }
@@ -84,6 +84,15 @@ impl From<VaultError> for ApiError {
             VaultError::LinkNotValid => Self::new(ProblemCode::LinkNotValid, "This link is no longer valid"),
             VaultError::UsernameTaken => Self::new(ProblemCode::UsernameTaken, "This username is already taken"),
             VaultError::NotFound => Self::not_found(),
+            VaultError::StaysOwner => Self::refused("A hub always has one owner, so this can't be changed"),
+            VaultError::OnlyOwner => {
+                Self::new(ProblemCode::NotAllowed, "Only the hub's owner can remove an administrator")
+            }
+            VaultError::Removed => {
+                Self::refused("This account was removed. An administrator can restore it under “People”")
+            }
+            VaultError::NeedsCarer => Self::refused("Someone has to manage a child account"),
+            VaultError::StaysChild => Self::refused("A child account can't be an administrator"),
             VaultError::Database(_) | VaultError::Migration(_) => Self::internal(error),
         }
     }
@@ -92,7 +101,8 @@ impl From<VaultError> for ApiError {
 impl From<HomeError> for ApiError {
     fn from(error: HomeError) -> Self {
         match error {
-            HomeError::NoSuchRestorePoint => Self::not_found(),
+            HomeError::NoSuchRestorePoint | HomeError::NoSuchCircle => Self::not_found(),
+            HomeError::Circle(words) => Self::refused(words),
             HomeError::Database(_) | HomeError::Migration(_) => Self::internal(error),
         }
     }

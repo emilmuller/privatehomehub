@@ -1,19 +1,23 @@
-//! The hub as a calendar program: reads and changes calendars at any service that speaks CalDAV (RFC 4791).
+//! The hub as a calendar program: reads and changes calendars at any service that speaks CalDAV (RFC 4791), and those
+//! that other homes share with this one.
 
 use std::collections::HashMap;
 
+use axum::body::to_bytes;
 use hub_dav::{
     APPLE, CALDAV, CALENDAR_SERVER, DAV, Element, encode, place, read_answers,
     roxmltree::{Document, Node},
     sync_token,
 };
+use hub_homes::{Homes, HomesError};
 use hub_internet::{
     Internet, Method, Problem, Request,
     reqwest::{
-        Response, StatusCode,
+        StatusCode,
         header::{CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue, IF_MATCH, IF_NONE_MATCH, RETRY_AFTER},
     },
 };
+use uuid::Uuid;
 
 /// How many events to get at once. Some services refuse more.
 const AT_ONCE: usize = 50;
@@ -91,10 +95,31 @@ pub enum Written {
     TooLate,
 }
 
-/// The way into one account.
-pub struct Client<'a> {
-    pub internet: &'a Internet,
-    pub key: HeaderValue,
+impl From<HomesError> for Trouble {
+    fn from(error: HomesError) -> Self {
+        match error {
+            HomesError::NotFound => Self::Gone,
+            _ => Self::Later("The other home isn't online right now".into()),
+        }
+    }
+}
+
+/// Speaks with one account, or with the hub of another home.
+pub enum Client<'a> {
+    Internet { internet: &'a Internet, key: HeaderValue },
+    Home { homes: &'a Homes, home: Uuid },
+}
+
+struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    /// Empty if it did not work.
+    body: Vec<u8>,
+}
+
+/// Where the calendars of another home are. Only a [`Client`] of that home knows what to do with it.
+pub fn address_there(home: Uuid, calendar: &str) -> String {
+    format!("home://{home}/calendars/{}/", encode(calendar))
 }
 
 fn prop(names: &[(&'static str, &'static str)]) -> Element {
@@ -114,10 +139,28 @@ fn parse(text: &str) -> Result<Document<'_>> {
 }
 
 impl Client<'_> {
-    async fn send(&self, method: Method, address: &str, headers: HeaderMap, body: String) -> Result<Response> {
-        let request = Request { method, address, headers, body: body.into(), key: Some(&self.key) };
-        let response = self.internet.send(request).await?;
-        let status = response.status();
+    async fn send(&self, method: Method, address: &str, headers: HeaderMap, body: String) -> Result<Answer> {
+        let response = match self {
+            Self::Internet { internet, key } => {
+                let request = Request { method, address, headers, body: body.into(), key: Some(key) };
+                let answer = internet.send(request).await?;
+                let (status, headers) = (answer.status(), answer.headers().clone());
+                let body = if status.is_success() { hub_internet::read(answer, LARGEST).await? } else { vec![] };
+                Answer { status, headers, body }
+            }
+            Self::Home { homes, home } => {
+                let mut request = axum::extract::Request::new(body.into());
+                *request.method_mut() = method;
+                *request.uri_mut() = path(address).and_then(|path| path.parse().ok()).ok_or(Trouble::Gone)?;
+                *request.headers_mut() = headers;
+                let (parts, body) = homes.ask(*home, request).await?.into_parts();
+                let body =
+                    if parts.status.is_success() { to_bytes(body, LARGEST).await } else { Ok(Default::default()) };
+                let body = body.map_err(|_| Trouble::Later("The connection to the other home was lost".into()))?;
+                Answer { status: parts.status, headers: parts.headers, body: body.into() }
+            }
+        };
+        let status = response.status;
         let refused = |what: &str| Err(Trouble::Refused(what.into()));
         match status {
             StatusCode::UNAUTHORIZED => Err(Trouble::SignIn("The username or password is incorrect".into())),
@@ -125,7 +168,7 @@ impl Client<'_> {
             // Passed on, because it means something else for every question.
             StatusCode::FORBIDDEN | StatusCode::CONFLICT | StatusCode::PRECONDITION_FAILED => Ok(response),
             StatusCode::TOO_MANY_REQUESTS | StatusCode::REQUEST_TIMEOUT => {
-                let wait = response.headers().get(RETRY_AFTER).and_then(|wait| wait.to_str().ok()).unwrap_or("a while");
+                let wait = response.headers.get(RETRY_AFTER).and_then(|wait| wait.to_str().ok()).unwrap_or("a while");
                 tracing::debug!("A calendar service wants the hub to wait: {wait}");
                 Err(Trouble::Later("The hub sent too many requests".into()))
             }
@@ -141,15 +184,14 @@ impl Client<'_> {
         headers.insert(HeaderName::from_static("depth"), HeaderValue::from_static(depth));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/xml; charset=utf-8"));
         let response = self.send(method(name), address, headers, body.document()).await?;
-        match response.status() {
+        match response.status {
             StatusCode::MULTI_STATUS => {}
             StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
                 return Err(Trouble::Refused("It denied access to the hub".into()));
             }
             _ => return Err(Trouble::Refused("There are no calendars at this address".into())),
         }
-        let body = hub_internet::read(response, LARGEST).await?;
-        String::from_utf8(body).map_err(|_| Trouble::Refused("There are no calendars at this address".into()))
+        String::from_utf8(response.body).map_err(|_| Trouble::Refused("There are no calendars at this address".into()))
     }
 
     /// Finds all calendars of an account, beginning at any address of the service.
@@ -348,13 +390,13 @@ impl Client<'_> {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/calendar; charset=utf-8"));
         only_if(&mut headers, tag);
         let response = self.send(Method::PUT, address, headers, text.to_owned()).await?;
-        match response.status() {
+        match response.status {
             StatusCode::PRECONDITION_FAILED => Ok(Written::TooLate),
             StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
                 Err(Trouble::Refused("The hub has no permission to change this event".into()))
             }
             _ => {
-                let tag = response.headers().get(ETAG).and_then(|tag| tag.to_str().ok());
+                let tag = response.headers.get(ETAG).and_then(|tag| tag.to_str().ok());
                 // A weak one means that it may not be quite the same.
                 Ok(Written::Done(tag.filter(|tag| !tag.starts_with("W/")).map(str::to_owned)))
             }
@@ -370,7 +412,7 @@ impl Client<'_> {
             // Somebody else had the same idea.
             Err(Trouble::Gone) => Ok(Written::Done(None)),
             Err(trouble) => Err(trouble),
-            Ok(response) => match response.status() {
+            Ok(response) => match response.status {
                 StatusCode::PRECONDITION_FAILED => Ok(Written::TooLate),
                 StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
                     Err(Trouble::Refused("The hub has no permission to delete this event".into()))

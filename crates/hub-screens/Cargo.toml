@@ -7,15 +7,21 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 axum.workspace = true
+futures.workspace = true
 hub-calendar.workspace = true
 hub-dates.workspace = true
 hub-emoji = { workspace = true, features = ["pictures"] }
+hub-front.workspace = true
 hub-home.workspace = true
+hub-homes.workspace = true
 hub-icons.workspace = true
+hub-live.workspace = true
 hub-notice.workspace = true
 hub-plugins.workspace = true
 hub-protocol.workspace = true
+hub-vault.workspace = true
 hub-web.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

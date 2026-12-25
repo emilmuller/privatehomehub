@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, FromRow, PgConnection};
+use uuid::Uuid;
 
 use crate::sql::starts_with;
 
@@ -24,6 +25,41 @@ pub struct Recorded {
     /// In the order in which it happened.
     pub rows: Vec<Change>,
 }
+
+impl Recorded {
+    /// The first thing that was there before and is now gone or different, for whoever may only add. Rows that were made
+    /// here or in `earlier` do not count, and filling in what was empty replaces nothing.
+    pub fn replaces(&self, earlier: &[Self]) -> Option<String> {
+        let mut made: HashSet<&str> = HashSet::new();
+        let mut first = None;
+        for (change, is_here) in earlier
+            .iter()
+            .flat_map(|one| &one.rows)
+            .map(|row| (row, false))
+            .chain(self.rows.iter().map(|row| (row, true)))
+        {
+            let is_ours = change.was.as_deref().is_none_or(|was| made.remove(was));
+            if is_ours {
+                made.extend(change.became.as_deref());
+            } else if is_here && first.is_none() {
+                first = change.replaced();
+            }
+        }
+        first
+    }
+
+    /// The ids of the things that it is about.
+    pub fn things(&self) -> impl Iterator<Item = Uuid> {
+        let id = |row: &Change| -> Option<Uuid> {
+            let row: Value = serde_json::from_str(row.became.as_ref().or(row.was.as_ref())?).ok()?;
+            row["id"].as_str()?.parse().ok()
+        };
+        self.rows.iter().filter_map(id)
+    }
+}
+
+/// Columns that only say when a row was changed.
+pub(crate) const STAMPS: &[&str] = &["updated_at", "changed_at", "edited_at", "modified_at"];
 
 /// One row, in the JSON of the database, which knows best how exact a number is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, FromRow)]
@@ -283,11 +319,60 @@ pub(crate) async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, 
 }
 
 impl Change {
+    /// What stood in this row and does not any more.
+    fn replaced(&self) -> Option<String> {
+        let row = |text: &Option<String>| serde_json::from_str::<Value>(text.as_deref()?).ok();
+        let (was, became) = (row(&self.was)?, row(&self.became));
+        let is_empty = |value: &Value| match value {
+            Value::Null => true,
+            Value::String(text) => text.trim().is_empty(),
+            Value::Array(all) => all.is_empty(),
+            Value::Object(all) => all.is_empty(),
+            Value::Bool(_) | Value::Number(_) => false,
+        };
+        let Some(became) = became else { return Some(format!("a row of {}", self.table)) };
+        let is_replaced = |(column, value): &(&String, &Value)| {
+            !is_empty(value) && became[column.as_str()] != **value && !STAMPS.contains(&column.as_str())
+        };
+        was.as_object()?.iter().find(is_replaced).map(|(column, _)| format!("{column} in {}", self.table))
+    }
+
     /// The same for every change of one row, unless it has no key.
     fn key(&self, columns: Option<&Vec<String>>) -> String {
         let row = self.became.as_ref().or(self.was.as_ref()).map_or("", String::as_str);
         let Some(columns) = columns else { return row.into() };
         let row: Value = serde_json::from_str(row).unwrap_or_default();
         columns.iter().map(|column| format!("{} ", row[column])).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(was: Option<&str>, became: Option<&str>) -> Change {
+        Change { table: "events".into(), was: was.map(Into::into), became: became.map(Into::into) }
+    }
+
+    fn recorded(rows: impl IntoIterator<Item = Change>) -> Recorded {
+        Recorded { tables: Vec::new(), rows: rows.into_iter().collect() }
+    }
+
+    #[test]
+    fn it_knows_what_was_there_before() {
+        let dinner = r#"{"id": 1, "notes": "Pesto", "place": null, "tags": [], "done": false, "updated_at": "1"}"#;
+        let replaces = |became: Option<&str>| recorded([change(Some(dinner), became)]).replaces(&[]);
+        let filled = r#"{"id": 1, "notes": "Pesto", "place": "Oslo", "tags": ["a"], "done": false, "updated_at": "2"}"#;
+        assert_eq!(replaces(Some(filled)), None);
+        assert_eq!(replaces(Some(&dinner.replace("Pesto", "Pesto, without nuts"))).unwrap(), "notes in events");
+        assert_eq!(replaces(Some(&dinner.replace("false", "true"))).unwrap(), "done in events");
+        assert_eq!(replaces(None).unwrap(), "a row of events");
+
+        // What it made itself, it can also change, also in a later step.
+        let [first, second] = [r#"{"id": 2, "notes": "a"}"#, r#"{"id": 2, "notes": "b"}"#];
+        let made = recorded([change(None, Some(first))]);
+        let corrected = recorded([change(Some(first), Some(second)), change(Some(second), None)]);
+        assert_eq!(corrected.replaces(&[made]), None);
+        assert_eq!(corrected.replaces(&[]).unwrap(), "notes in events");
     }
 }

@@ -8,7 +8,7 @@
 //! - [`Spot`] and [`Tile`] are about where things are.
 //! - [`Pack`] is a piece on its way from the hub to an app.
 //! - `read` finds out what is in a tile, and `draw` makes a picture of it, in our own colours and as sharp as the
-//!   screen is. `labels` puts the names, the numbers of the houses and the [`Sight`]s on top.
+//!   screen is. `route` finds the way from one place to another. `labels` puts the names, the numbers of the houses and the [`Sight`]s on top.
 
 mod pack;
 mod place;
@@ -18,7 +18,9 @@ mod town;
 mod draw;
 #[cfg(feature = "draw")]
 mod labels;
-#[cfg(feature = "draw")]
+#[cfg(feature = "read")]
+mod landmarks;
+#[cfg(feature = "read")]
 mod lines;
 #[cfg(feature = "draw")]
 mod names;
@@ -26,6 +28,8 @@ mod names;
 mod nearby;
 #[cfg(feature = "read")]
 mod read;
+#[cfg(feature = "read")]
+mod route;
 #[cfg(feature = "draw")]
 mod sights;
 
@@ -37,10 +41,12 @@ pub use town::{Business, Exact, House, Street, Town};
 pub use {
     draw::{Palette, Picture, draw},
     labels::{Frame, Labels, Lettering, labels},
-    sights::{Group, Sight},
+    sights::{Group, Sight, symbol},
 };
 #[cfg(feature = "read")]
 pub use {
+    landmarks::{DISTRICTS, Landmark, landmarks},
     nearby::{SURE, describe},
     read::{Map, Shapes},
+    route::{Route, Step, Turn, Way, needed, route},
 };

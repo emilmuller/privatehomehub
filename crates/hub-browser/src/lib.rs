@@ -92,7 +92,7 @@ impl Browsers {
 
     /// Whether there is a program to browse with.
     pub fn is_there() -> bool {
-        program::find().is_some()
+        program::find().next().is_some()
     }
 
     /// The page a conversation is looking at, if it is looking at any.

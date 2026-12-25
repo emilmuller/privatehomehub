@@ -12,6 +12,7 @@ axum.workspace = true
 futures.workspace = true
 hub-calendar.workspace = true
 hub-dates.workspace = true
+hub-front.workspace = true
 hub-home.workspace = true
 hub-live.workspace = true
 hub-notice.workspace = true
@@ -28,14 +29,6 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
-
-[dev-dependencies]
-hub-accounts.workspace = true
-hub-blobs.workspace = true
-hub-internet.workspace = true
-hub-postgres.workspace = true
-hub-safe.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -13,8 +13,9 @@
 //!   in earlier versions too.
 //! - **Many can write at once.** A change says which lines somebody saw and what they made of them. It is worked into the
 //!   page as it is by then. If two change the same line, both stay until somebody takes one away.
-//! - **Each has their own.** There is a wiki for the family, one for each account and one for each chat that the AI is in,
-//!   each in a database of its own. What is private to a person never gets into the one of the family.
+//! - **Each has their own.** There is a wiki for the family, one for each account, one for each circle of people at home and
+//!   one for each chat that the AI is in, each in a database of its own. What is private to a person never gets into the
+//!   one of the family.
 //!
 //! The search finds the pages and what was kept from talks. Who may change what is up to [`Wikis`], and who asks is up to
 //! whoever calls it.
@@ -41,17 +42,18 @@ use std::{
     time::Duration,
 };
 
+use hub_home::Circles;
 use hub_index::{Audience, Index, Reader};
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
-use hub_protocol::wiki::WikiOf;
+use hub_protocol as protocol;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 pub use check::says;
 pub use finds::{MEMOS, PAGES, add_to};
-pub use keeper::{Cite, Due, Evidence, Step, Write, Written};
+pub use keeper::{Cite, Due, Evidence, Place, Step, Write, Written};
 pub use mind::{InMind, Open};
 pub use page::Sight;
 pub use person::Person;
@@ -93,6 +95,7 @@ pub struct Wikis(Arc<Inner>);
 struct Inner {
     home: PgPool,
     own: PerAccount<Own>,
+    circles: Circles,
     index: Index,
     live: Live,
     /// The chats and conversations from which something else is kept now than before.
@@ -107,9 +110,10 @@ pub struct Wiki {
     audience: Audience,
     /// Whoever it belongs to. What they may not see is not there for the pages either.
     reader: Reader,
+    sees_home: bool,
 }
 
-/// The database of an account or a chat.
+/// The database of an account, a circle or a chat.
 #[derive(Clone)]
 struct Own {
     whose: Uuid,
@@ -129,9 +133,16 @@ impl Own {
 
 impl Wikis {
     /// `home` is the database for the wiki of the family.
-    pub async fn open(home: PgPool, databases: &AccountDatabases, index: Index, live: Live) -> Result<Self> {
+    pub async fn open(
+        home: PgPool,
+        databases: &AccountDatabases,
+        circles: Circles,
+        index: Index,
+        live: Live,
+    ) -> Result<Self> {
         sqlx::migrate!().run(&home).await?;
-        Ok(Self(Arc::new(Inner { home, own: databases.each("wiki"), index, live, kept: broadcast::channel(256).0 })))
+        let (own, kept) = (databases.each("wiki"), broadcast::channel(256).0);
+        Ok(Self(Arc::new(Inner { home, own, circles, index, live, kept })))
     }
 
     /// The chats and conversations from which something is kept, or not any more. See [`Wikis::kept_from`].
@@ -141,7 +152,7 @@ impl Wikis {
 
     /// The one of the family. Only for who lives here, and for work that rests on nothing but what everybody may see.
     pub fn home(&self) -> Wiki {
-        self.wiki(self.0.home.clone(), Audience::Home, Reader::home())
+        self.wiki(self.0.home.clone(), Audience::Home, Reader::home(), true)
     }
 
     /// The one of a person, by their account.
@@ -160,14 +171,35 @@ impl Wikis {
         Ok(self.wiki_of(own))
     }
 
-    pub async fn of(&self, of: WikiOf, user: Uuid) -> Result<Wiki> {
-        match of {
-            WikiOf::Home => Ok(self.home()),
-            WikiOf::Mine => self.mine(user).await,
+    /// The one that this person means by it.
+    pub async fn of(&self, of: protocol::Audience, user: Uuid, person: Uuid) -> Result<Wiki> {
+        match self.whose(of, user, person)? {
+            Audience::Home => Ok(self.home()),
+            Audience::Own(whose) => Ok(self.wiki_of(self.own(whose).await?)),
         }
     }
 
-    /// Deletes the wiki of an account or a chat with everything in it.
+    pub(crate) fn whose(&self, of: protocol::Audience, user: Uuid, person: Uuid) -> Result<Audience> {
+        match of {
+            protocol::Audience::Home => Ok(Audience::Home),
+            protocol::Audience::Private => Ok(Audience::Own(user)),
+            // Whoever is not in it does not hear that it exists.
+            protocol::Audience::Circle(id) => {
+                self.0.circles.for_person(id, person).map(|circle| Audience::Own(circle.id)).ok_or(WikiError::NotFound)
+            }
+        }
+    }
+
+    /// All that somebody may read, the one of the family first. The one of a circle is only there once something is in it.
+    pub async fn all_of(&self, user: Uuid, person: Uuid) -> Result<Vec<Wiki>> {
+        let mut all = vec![self.home(), self.mine(user).await?];
+        for circle in self.0.circles.of(person) {
+            all.extend(self.if_there(Audience::Own(circle.id)).await?);
+        }
+        Ok(all)
+    }
+
+    /// Deletes the wiki of an account, a circle or a chat with everything in it.
     pub async fn remove(&self, whose: Uuid) -> Result<()> {
         let talks = sqlx::query_scalar("delete from kept where whose = $1 returning talk");
         let talks: Vec<Option<Uuid>> = talks.bind(whose).fetch_all(&self.0.home).await?;
@@ -193,11 +225,12 @@ impl Wikis {
 
     fn wiki_of(&self, Own { whose, pool, sees_home }: Own) -> Wiki {
         // Somebody who lives here has the same shelves as a chat of people who all do.
-        self.wiki(pool, Audience::Own(whose), Reader::chat(whose, sees_home.load(Ordering::SeqCst)))
+        let sees_home = sees_home.load(Ordering::SeqCst);
+        self.wiki(pool, Audience::Own(whose), Reader::chat(whose, sees_home), sees_home)
     }
 
-    fn wiki(&self, pool: PgPool, audience: Audience, reader: Reader) -> Wiki {
-        Wiki { all: self.clone(), pool, audience, reader }
+    fn wiki(&self, pool: PgPool, audience: Audience, reader: Reader, sees_home: bool) -> Wiki {
+        Wiki { all: self.clone(), pool, audience, reader, sees_home }
     }
 
     /// Lets go of what nobody has any more, every night.
@@ -238,8 +271,12 @@ impl Wikis {
 
 impl Wiki {
     /// How whoever reads it calls it.
-    fn of(&self) -> WikiOf {
-        if self.audience == Audience::Home { WikiOf::Home } else { WikiOf::Mine }
+    fn of(&self) -> protocol::Audience {
+        match self.audience {
+            Audience::Home => protocol::Audience::Home,
+            Audience::Own(id) if self.all.0.circles.is_there(id) => protocol::Audience::Circle(id),
+            Audience::Own(_) => protocol::Audience::Private,
+        }
     }
 
     fn index(&self) -> &Index {

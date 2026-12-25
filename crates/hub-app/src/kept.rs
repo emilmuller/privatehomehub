@@ -46,6 +46,11 @@ pub fn keep_in<T: 'static>(
     keep_for(Some((window_id, tab)), cx, |cx| make(window, cx))
 }
 
+/// The same as [`keep`], if it is there already.
+pub fn kept<T: 'static>(cx: &App) -> Option<Entity<T>> {
+    cx.try_global::<Kept>()?.0.get(&(None, TypeId::of::<T>()))?.downcast_ref::<Entity<T>>().cloned()
+}
+
 /// Lets go of what belonged to a window.
 pub(crate) fn window_closed(window: WindowId, cx: &mut App) {
     cx.default_global::<Front>().0.remove(&window);
@@ -84,4 +89,5 @@ pub fn let_go(cx: &mut App) {
     drop(kept);
     cx.set_global(Badges::default());
     crate::doing::forget(cx);
+    crate::arranged::forget(cx);
 }

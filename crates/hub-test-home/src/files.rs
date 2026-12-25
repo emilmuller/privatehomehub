@@ -9,7 +9,7 @@ use std::{
 use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{ChangeFile, Destination, FileKind, NewFolder, Space},
+    protocol::{Audience, ChangeFile, Destination, FileKind, NewFolder},
 };
 use uuid::Uuid;
 
@@ -31,13 +31,12 @@ pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
     fs::create_dir_all(scratch)?;
     for (n, (name, papers)) in PAPERS.iter().enumerate() {
         let who = if n % 2 == 0 { &family.alice } else { &family.bob };
-        let folder =
-            NewFolder { space: Space::Household, parent: None, name: (*name).into(), keep_out_of_photos: false };
+        let folder = NewFolder { space: Audience::Home, parent: None, name: (*name).into(), keep_out_of_photos: false };
         let folder = who.create_folder(&folder).await?.id;
-        upload(who, scratch, papers, Space::Household, Some(folder)).await?;
+        upload(who, scratch, papers, Audience::Home, Some(folder)).await?;
     }
-    upload(&family.alice, scratch, LOOSE, Space::Household, None).await?;
-    upload(&family.bob, scratch, BOBS, Space::Private, None).await?;
+    upload(&family.alice, scratch, LOOSE, Audience::Home, None).await?;
+    upload(&family.bob, scratch, BOBS, Audience::Private, None).await?;
     photograph_receipt(&family.bob, scratch).await?;
     collect_garden(&family.alice).await
 }
@@ -45,12 +44,12 @@ pub async fn add(family: &Family, scratch: &Path) -> anyhow::Result<()> {
 /// A document with pictures, in the folder for holidays.
 pub async fn tell_story(bob: &Session, data: &Path) -> anyhow::Result<()> {
     let Some(story) = story::write(&data.join("samples"))? else { return Ok(()) };
-    let folders = bob.files(Space::Household, None, 0).await?;
+    let folders = bob.files(Audience::Home, None, 0).await?;
     let holidays = folders.iter().find(|file| file.kind == FileKind::Folder && file.name == "Holidays");
     let path = data.join("papers").join(story::NAME);
     fs::create_dir_all(data.join("papers"))?;
     fs::write(&path, story)?;
-    bob.upload(&path, Space::Household, holidays.map(|folder| folder.id), |_| {}).await?;
+    bob.upload(&path, Audience::Home, holidays.map(|folder| folder.id), |_| {}).await?;
     Ok(fs::remove_file(&path)?)
 }
 
@@ -61,7 +60,7 @@ async fn photograph_receipt(bob: &Session, scratch: &Path) -> anyhow::Result<()>
     // The evening of 14 March 2025.
     let bought = SystemTime::UNIX_EPOCH + Duration::from_secs(1_741_974_300);
     fs::File::options().write(true).open(&path)?.set_modified(bought)?;
-    bob.upload(&path, Space::Household, None, |_| {}).await?;
+    bob.upload(&path, Audience::Home, None, |_| {}).await?;
     Ok(fs::remove_file(&path)?)
 }
 
@@ -71,9 +70,9 @@ async fn collect_garden(alice: &Session) -> anyhow::Result<()> {
     // Without the internet there are no photos.
     let Some(garden) = albums.iter().find(|album| album.name == "Our garden") else { return Ok(()) };
     let folder =
-        NewFolder { space: Space::Household, parent: None, name: "Garden plans".into(), keep_out_of_photos: false };
+        NewFolder { space: Audience::Home, parent: None, name: "Garden plans".into(), keep_out_of_photos: false };
     let parent = Some(alice.create_folder(&folder).await?.id);
-    let move_to = Some(Destination { space: Space::Household, parent });
+    let move_to = Some(Destination { space: Audience::Home, parent });
     for photo in alice.album(garden.id, 0).await?.iter().filter(|file| file.kind == FileKind::Photo).take(6) {
         alice.change_file(photo.id, &ChangeFile { move_to, ..Default::default() }).await?;
     }
@@ -84,7 +83,7 @@ async fn upload(
     who: &Session,
     scratch: &Path,
     names: &[&str],
-    space: Space,
+    space: Audience,
     parent: Option<Uuid>,
 ) -> anyhow::Result<()> {
     for name in names {

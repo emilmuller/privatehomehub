@@ -51,7 +51,7 @@ async fn pretend_yr() -> (String, Asked) {
 
 async fn add(session: &Session, name: &str, options: serde_json::Value) -> uuid::Uuid {
     let content = CalendarContent::Provided { by: "weather".into(), options };
-    let details = json!({ "audience": "only_me", "name": name, "color": "#3F7AE0", "content": content });
+    let details = json!({ "audience": "private", "name": name, "color": "#3F7AE0", "content": content });
     session.add_calendar(&serde_json::from_value(details).unwrap()).await.unwrap().id
 }
 

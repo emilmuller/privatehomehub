@@ -2,8 +2,9 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        Change, ChangeThreads, Counts, Draft, DraftContent, FindNews, FindThreads, FoundService, MailNews, MailPage,
-        Mailbox, MailboxDetails, NewDraft, NewMailbox, Party, Thread, Threads, Wish,
+        Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Label,
+        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Party, Rule, RuleDetails,
+        SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -39,6 +40,11 @@ impl Session {
 
     pub async fn change_mailbox(&self, id: Uuid, details: &MailboxDetails) -> Result<Mailbox, Error> {
         self.put(&format!("/mail/mailboxes/{id}"), details).await
+    }
+
+    /// Turns automatic replies on or off.
+    pub async fn set_mail_away(&self, id: Uuid, away: Option<&Away>) -> Result<Mailbox, Error> {
+        self.put(&format!("/mail/mailboxes/{id}/away"), &away).await
     }
 
     /// The mail stays at the service.
@@ -83,9 +89,33 @@ impl Session {
     }
 
     /// The mail as its sender designed it.
-    pub async fn mail_page(&self, mail: Uuid) -> Result<Vec<u8>, Error> {
-        let page: MailPage = self.get(&format!("/mail/mails/{mail}/page")).await?;
-        Ok(page.html.0)
+    pub async fn mail_page(&self, mail: Uuid) -> Result<MailPage, Error> {
+        self.get(&format!("/mail/mails/{mail}/page")).await
+    }
+
+    /// One of the pictures of its page.
+    pub async fn mail_picture(&self, mail: Uuid, number: u32) -> Result<Vec<u8>, Error> {
+        let path = format!("/mail/mails/{mail}/pictures/{number}");
+        let response = self.send(Method::GET, &path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// Has the hub get the pictures of a mail that it holds back.
+    pub async fn show_mail_pictures(&self, mail: Uuid) -> Result<(), Error> {
+        self.send(Method::POST, &format!("/mail/mails/{mail}/pictures"), |request| request).await.map(drop)
+    }
+
+    /// What a file of a mail looks like. Ask [`MailFile::has_look`] first.
+    pub async fn mail_file_look(&self, mail: Uuid, index: u32) -> Result<FileLook, Error> {
+        self.get(&format!("/mail/mails/{mail}/files/{index}/look")).await
+    }
+
+    /// A JPEG of one of its pages, small for a list or large for a whole window.
+    pub async fn mail_file_page(&self, mail: Uuid, index: u32, page: u32, large: bool) -> Result<Vec<u8>, Error> {
+        let size = if large { "large" } else { "small" };
+        let path = format!("/mail/mails/{mail}/files/{index}/look/{page}/{size}");
+        let response = self.send(Method::GET, &path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     pub async fn mail_file(&self, mail: Uuid, index: u32) -> Result<Vec<u8>, Error> {
@@ -96,6 +126,70 @@ impl Session {
     /// Puts a file of a mail among the files of the hub.
     pub async fn keep_mail_file(&self, mail: Uuid, index: u32, to: &Destination) -> Result<File, Error> {
         self.post(&format!("/mail/mails/{mail}/files/{index}/keep"), to).await
+    }
+
+    pub async fn mail_labels(&self) -> Result<Vec<Label>, Error> {
+        self.get("/mail/labels").await
+    }
+
+    pub async fn add_mail_label(&self, new: &NewLabel) -> Result<Label, Error> {
+        self.post("/mail/labels", new).await
+    }
+
+    pub async fn change_mail_label(&self, id: Uuid, new: &NewLabel) -> Result<Label, Error> {
+        self.put(&format!("/mail/labels/{id}"), new).await
+    }
+
+    /// The mail stays where it is.
+    pub async fn remove_mail_label(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/mail/labels/{id}"), |request| request).await.map(drop)
+    }
+
+    /// What happens with mail that comes in.
+    pub async fn mail_rules(&self) -> Result<Vec<Rule>, Error> {
+        self.get("/mail/rules").await
+    }
+
+    pub async fn add_mail_rule(&self, new: &NewRule) -> Result<Rule, Error> {
+        self.post("/mail/rules", new).await
+    }
+
+    /// Which mail a rule would be for.
+    pub async fn try_mail_rule(&self, details: &RuleDetails) -> Result<TriedRule, Error> {
+        self.post("/mail/rules/try", details).await
+    }
+
+    pub async fn change_mail_rule(&self, id: Uuid, details: &RuleDetails) -> Result<Rule, Error> {
+        self.put(&format!("/mail/rules/{id}"), details).await
+    }
+
+    pub async fn remove_mail_rule(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/mail/rules/{id}"), |request| request).await.map(drop)
+    }
+
+    /// Everybody who sends newsletters and the like.
+    pub async fn mail_subscriptions(&self) -> Result<Vec<Subscription>, Error> {
+        self.get("/mail/subscriptions").await
+    }
+
+    pub async fn stop_mail_subscription(&self, stop: &StopSubscription) -> Result<(), Error> {
+        self.send(Method::POST, "/mail/subscriptions/stop", |request| request.json(stop)).await.map(drop)
+    }
+
+    pub async fn mail_templates(&self) -> Result<Vec<Template>, Error> {
+        self.get("/mail/templates").await
+    }
+
+    pub async fn add_mail_template(&self, content: &TemplateContent) -> Result<Template, Error> {
+        self.post("/mail/templates", content).await
+    }
+
+    pub async fn change_mail_template(&self, id: Uuid, content: &TemplateContent) -> Result<Template, Error> {
+        self.put(&format!("/mail/templates/{id}"), content).await
+    }
+
+    pub async fn remove_mail_template(&self, id: Uuid) -> Result<(), Error> {
+        self.send(Method::DELETE, &format!("/mail/templates/{id}"), |request| request).await.map(drop)
     }
 
     /// Whom the person may mean, while they type.
@@ -130,9 +224,9 @@ impl Session {
         self.post(&format!("/mail/drafts/{id}/write"), wish).await
     }
 
-    /// Sends it in a moment. Until then [`stop_mail`](Self::stop_mail) can stop it.
-    pub async fn send_mail(&self, id: Uuid) -> Result<Draft, Error> {
-        self.post(&format!("/mail/drafts/{id}/send"), &()).await
+    /// Sends it in a moment, or later. Until then [`stop_mail`](Self::stop_mail) can stop it.
+    pub async fn send_mail(&self, id: Uuid, how: &SendDraft) -> Result<Draft, Error> {
+        self.post(&format!("/mail/drafts/{id}/send"), how).await
     }
 
     pub async fn stop_mail(&self, id: Uuid) -> Result<Draft, Error> {

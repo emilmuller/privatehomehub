@@ -14,18 +14,24 @@
 //! - [`HubIs`] says whether the hub answers.
 //! - [`HomeLocation`] is where the family lives, and [`HomeWeather`] what it is like outside.
 //! - [`HomeThemes`] is the theme that somebody chose, and when another one takes its place.
+//! - [`OtherHomes`] are the homes of friends, and what each of them sees.
 //! - [`HomePeople`] finds somebody by their name, and `hub_ui::Avatar` shows their picture.
+//! - [`share`] asks who can see something, whatever it is.
 //! - [`Section`] is a place to go in the app. Every feature exports one, and [`set_badge`] says that something new is
 //!   there.
+//! - [`arrangement`] is what somebody has changed about the pages: their names, their order, and which ones are hidden.
 //! - [`nudge`] gets somebody's attention, also when they are busy with something else. Whatever comes up by itself asks
 //!   [`reveals`] how much of it may be on the screen.
 //! - [`now_doing`] shows quietly how far something is that takes long, while people do other things.
 //! - [`stay_on`] keeps the screen on, and the app open, while people only look or talk.
+//! - [`Reference::way`] opens anything that the search found or the wiki names.
 //! - [`open`] shows a file in the program somebody likes to use for it.
 //! - [`PlaceSearch`] is a field for a place on the map.
 //! - [`words`] says things the way the whole app says them.
 
+mod arranged;
 mod ask_files;
+mod audience;
 mod doing;
 mod dragged;
 mod faces;
@@ -40,24 +46,31 @@ mod online;
 pub mod open;
 mod own;
 mod place_search;
+mod reference;
 mod section;
+mod share;
 mod taskbar;
 mod themes;
+pub mod tint;
 mod undo;
+mod visible;
+mod who;
 mod windows;
 pub mod words;
 
+pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
+pub use audience::{Circles, audiences, seen_by, seen_by_icon};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
-pub use dragged::DraggedFiles;
+pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;
-pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, weather_icon};
+pub use facts::{HomeAssistant, HomeLocation, HomePeople, HomeWeather, OtherHomes, weather_icon};
 pub use half_written::{half_written, keep_half_written};
 pub use hub_ui::Sign;
 pub use in_use::{StaysOn, begin_to_use, longest_pause, stay_on};
-pub use kept::{keep, keep_in, let_go};
+pub use kept::{keep, keep_in, kept, let_go};
 pub use loaded::Loaded;
-pub use news::{HubIs, on_any_change, on_change};
+pub use news::{HubIs, every_minute, on_any_change, on_change};
 pub use nudge::{
     About, Line, Nudge, Reveals, Says, Watched, choose_to_reveal, chosen_to_reveal, line, nudge, nudge_all, nudges,
     others_watch, reveals, take_back, tell_about, tells_about,
@@ -65,13 +78,17 @@ pub use nudge::{
 pub use online::{Online, follow, online, run_with, runtime};
 pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
+pub use reference::{Go, Reference, Ways, icon_of_kind};
 pub use section::{
-    BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and, go_to_screen,
-    go_to_screen_called, offer_access, set_badge, when_badges,
+    ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
+    go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,
 };
+pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
-pub use undo::{can_undo, did_not_work, gone, is_anything_done, undo};
+pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
+pub use visible::{choose_people, visible_to};
+pub use who::who;
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,
@@ -122,6 +139,8 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeLocation::default());
     cx.set_global(HomeWeather::default());
     cx.set_global(HomePeople::default());
+    cx.set_global(OtherHomes::default());
+    cx.set_global(Circles::default());
     cx.set_global(HomeAssistant::default());
     news::init(cx);
     nudge::init(cx);

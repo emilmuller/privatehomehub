@@ -13,7 +13,7 @@ use cpal::{
     BufferSize, Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, StreamTrait},
 };
-use hub_sound::{Clean, Cleaner, Frame, SILENCE, Wanted};
+use hub_sound::{Clean, Cleaner, FRAME, Frame, RATE, Timeline, Wanted};
 
 use crate::{AudioError, Pair, Result, device, pieces::Pieces};
 
@@ -29,9 +29,13 @@ pub struct Microphone {
 /// More pieces than this never wait. If the computer is that busy, old sound is worth nothing.
 const MOST: usize = 20;
 
-/// How far what is played may run ahead of what is recorded, in pieces. It only has to come first, and how much later
-/// the microphone hears it is found out by the part that removes the echo.
-const AHEAD: usize = 4;
+/// 10 ms of sound from a device, with when it began and when the system handed it over. In seconds, by a clock that is
+/// the same for all devices.
+struct Piece {
+    sound: Frame,
+    began: f64,
+    came: f64,
+}
 
 impl Microphone {
     /// Opens the microphone with this id, or the usual one. `speakers` are those whose sound must not come back as an
@@ -75,28 +79,24 @@ impl Microphone {
 
 fn clean(
     mut cleaner: Cleaner,
-    to_clean: &Receiver<Frame>,
-    to_remove: &Receiver<Frame>,
+    to_clean: &Receiver<Piece>,
+    to_remove: &Receiver<Piece>,
     wanted: &mpsc::Receiver<Wanted>,
     mut hear: impl FnMut(Clean),
 ) {
+    let mut timeline = Timeline::default();
     // Ends when the microphone is dropped.
     while let Ok(said) = to_clean.recv() {
         if let Some(wanted) = wanted.try_iter().last() {
             cleaner.wanted = wanted;
         }
-        // The system says nothing at all while nothing plays.
-        let mut played: Vec<Frame> = to_remove.try_iter().collect();
-        if played.is_empty() {
-            played.push(SILENCE);
+        for played in to_remove.try_iter() {
+            timeline.played(&played.sound, played.began, played.came);
         }
-        let skip = played.len().saturating_sub(AHEAD);
-        for played in &played[skip..] {
-            if let Err(error) = cleaner.played(played) {
-                tracing::debug!("The echo could not be learned: {error}");
-            }
+        if let Err(error) = cleaner.played(&timeline.during(said.began, said.came)) {
+            tracing::debug!("The echo could not be learned: {error}");
         }
-        match cleaner.clean(&said) {
+        match cleaner.clean(&said.sound) {
             Ok(clean) => hear(clean),
             Err(error) => tracing::warn!("Sound could not be cleaned: {error}"),
         }
@@ -104,7 +104,7 @@ fn clean(
 }
 
 /// Records from a device, or what it plays if it is one that plays.
-fn record(device: &Device, to: SyncSender<Frame>, broken: &Arc<AtomicBool>, input: bool) -> Result<Stream> {
+fn record(device: &Device, to: SyncSender<Piece>, broken: &Arc<AtomicBool>, input: bool) -> Result<Stream> {
     let config = if input { device.default_input_config() } else { device.default_output_config() }?;
     let format = config.sample_format();
     let config = StreamConfig { buffer_size: BufferSize::Default, ..config.config() };
@@ -120,20 +120,30 @@ fn record(device: &Device, to: SyncSender<Frame>, broken: &Arc<AtomicBool>, inpu
 fn record_as<T: SizedSample + Send + 'static>(
     device: &Device,
     config: StreamConfig,
-    to: SyncSender<Frame>,
+    to: SyncSender<Piece>,
     broken: &Arc<AtomicBool>,
 ) -> Result<Stream>
 where
     f32: FromSample<T>,
 {
     let mut pieces = Pieces::new(config.sample_rate, config.channels)?;
+    let samples_a_second = f64::from(config.sample_rate) * f64::from(config.channels);
     let mut sound = Vec::new();
     let broken = broken.clone();
-    let hear = move |recorded: &[T], _: &cpal::InputCallbackInfo| {
+    let hear = move |recorded: &[T], info: &cpal::InputCallbackInfo| {
         sound.clear();
         sound.extend(recorded.iter().map(|x| f32::from_sample_(*x)));
-        // When nobody is quick enough to take it, it is lost.
-        pieces.push(&sound, |piece| _ = to.try_send(piece));
+        let [recorded, came] =
+            [info.timestamp().capture, info.timestamp().callback].map(|at| at.as_nanos() as f64 / 1e9);
+        // Windows hands over what the speakers play 10 ms before they do. And not every device knows the time.
+        let knows = (-0.1..1.).contains(&(came - recorded));
+        let recorded = if knows { recorded } else { came - sound.len() as f64 / samples_a_second };
+        let mut began = recorded - pieces.waiting();
+        pieces.push(&sound, |sound| {
+            // When nobody is quick enough to take it, it is lost.
+            _ = to.try_send(Piece { sound, began, came });
+            began += FRAME as f64 / RATE as f64;
+        });
     };
     Ok(device.build_input_stream(config, hear, move |error| crate::failed(&broken, &error), None)?)
 }

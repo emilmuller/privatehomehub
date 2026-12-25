@@ -3,15 +3,18 @@
 //! - [`Cleaner`] takes what the microphone hears and what the speakers play, and gives back two versions: one without
 //!   echo for computers that listen, and one without echo and noise and with even volume for people.
 //! - [`Noise`] is the part that tells a voice from everything else.
+//! - [`Timeline`] finds out what the speakers played at the moment when the microphone heard something.
 //!
 //! Sound travels through the hub's programs in pieces of 10 ms, 48 000 numbers a second, one channel for a microphone and
 //! two for what the computer plays.
 
 mod cleaner;
 mod noise;
+mod timeline;
 
 pub use cleaner::{Clean, Cleaner, Wanted};
 pub use noise::Noise;
+pub use timeline::Timeline;
 
 /// Numbers per second. Enough for everything a person can hear.
 pub const RATE: usize = 48_000;

@@ -1,10 +1,10 @@
 use std::{path::Path, sync::Arc};
 
 use anyhow::Context;
-use hub_home::{Furnish, Home, PrivateHomes, RestorePoints};
+use hub_home::{Circles, Furnish, Home, PrivateHomes, RestorePoints};
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabases, Database, Engine, Snapshots, close_shared_databases};
-use hub_protocol::calendar::Audience;
+use hub_protocol::Audience;
 use hub_vault::Vault;
 use sqlx::{
     PgPool,
@@ -43,17 +43,19 @@ fn features(family: &Home) -> Vec<Furnish> {
     let family = family.clone();
     vec![
         // Somebody may have another name by now.
-        Arc::new(move |home| {
+        Arc::new(move |home, _| {
             let family = family.clone();
             Box::pin(async move { Ok(home.rename_people(&family.people().await?).await?) })
         }),
-        Arc::new(|home| Box::pin(async { Ok(hub_calendar::furnish(home, Audience::OnlyMe).await?) })),
-        Arc::new(|home| Box::pin(async move { Ok(hub_screens::move_in(&home, Audience::OnlyMe).await?) })),
-        Arc::new(|home| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
-        Arc::new(|home| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
-        Arc::new(|home| Box::pin(async { Ok(hub_look::furnish(home).await?) })),
-        Arc::new(|home| Box::pin(hub_day::furnish(home, Audience::OnlyMe))),
-        Arc::new(|home| Box::pin(async { Ok(hub_projects::furnish(home).await?) })),
+        Arc::new(|home, audience| Box::pin(async move { Ok(hub_calendar::furnish(home, audience).await?) })),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_contacts::furnish(home).await?) })),
+        Arc::new(|home, audience| Box::pin(async move { Ok(hub_screens::move_in(&home, audience).await?) })),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_papers::furnish(home).await?) })),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_notice::furnish(home).await?) })),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_look::furnish(home).await?) })),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_front::furnish(home).await?) })),
+        Arc::new(|home, audience| Box::pin(hub_day::furnish(home, audience))),
+        Arc::new(|home, _| Box::pin(async { Ok(hub_projects::furnish(home).await?) })),
     ]
 }
 
@@ -70,12 +72,12 @@ impl Databases {
             }
         };
         match Self::prepare(&admin, secrets, live).await {
-            Ok((vault, home, restore_points, [files, messages, sources, homes, posts, plugins, wiki])) => {
+            Ok((vault, home, restore_points, circles, [files, messages, sources, homes, posts, plugins, wiki])) => {
                 let secrets = secrets.clone();
                 let accounts = AccountDatabases::new(admin, move |role| {
                     secrets.database_password(role).map_err(|error| sqlx::Error::Configuration(error.into()))
                 });
-                let private_homes = PrivateHomes::new(&accounts, features(&home), live.clone());
+                let private_homes = PrivateHomes::new(&accounts, features(&home), live.clone(), circles);
                 Ok(Self {
                     engine,
                     vault,
@@ -105,7 +107,7 @@ impl Databases {
         admin: &PgConnectOptions,
         secrets: &Secrets,
         live: &Live,
-    ) -> anyhow::Result<(Vault, Home, RestorePoints, [PgPool; 7])> {
+    ) -> anyhow::Result<(Vault, Home, RestorePoints, Circles, [PgPool; 7])> {
         let password = secrets.database_password("vault")?;
         let vault = Database { name: "vault", role: "hub_vault", password: &password, max_connections: 20 };
         let password = secrets.database_password("home")?;
@@ -124,6 +126,8 @@ impl Databases {
         let plugins = Database { name: "plugins", role: "hub_plugins", password: &password, max_connections: 5 };
         let password = secrets.database_password("wiki")?;
         let wiki = Database { name: "wiki", role: "hub_wiki", password: &password, max_connections: 20 };
+        let password = secrets.database_password("circles")?;
+        let circles = Database { name: "circles", role: "hub_circles", password: &password, max_connections: 5 };
 
         // Not the settings for the pools below: this role is only for creating databases and copying them.
         let administrator = PgPoolOptions::new()
@@ -141,6 +145,7 @@ impl Databases {
         posts.ensure(&administrator).await?;
         plugins.ensure(&administrator).await?;
         wiki.ensure(&administrator).await?;
+        circles.ensure(&administrator).await?;
         administrator.close().await;
 
         let restore_points = RestorePoints::new(admin.clone(), &home);
@@ -148,12 +153,14 @@ impl Databases {
         let vault = Vault::open(vault.pool(admin), &default_hub_name(), live.clone()).await?;
         let home = Home::open(home.pool(admin), &restore_points, live, To::Everyone).await?;
         home.ensure_assistant().await?;
-        hub_calendar::furnish(home.clone(), Audience::Family).await?;
+        hub_calendar::furnish(home.clone(), Audience::Home).await?;
+        hub_contacts::furnish(home.clone()).await?;
         hub_screens::furnish(&home).await?;
-        hub_day::furnish(home.clone(), Audience::Family).await?;
+        hub_day::furnish(home.clone(), Audience::Home).await?;
         hub_projects::furnish(home.clone()).await?;
+        let circles = Circles::open(circles.pool(admin), live.clone()).await?;
         let pools = [files, messages, sources, homes, posts, plugins, wiki].map(|database| database.pool(admin));
-        Ok((vault, home, restore_points, pools))
+        Ok((vault, home, restore_points, circles, pools))
     }
 
     /// `None` if they are in a PostgreSQL that is not the hub's own.

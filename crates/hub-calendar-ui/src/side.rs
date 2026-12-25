@@ -1,14 +1,19 @@
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
-use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
+use hub_app::{OtherHomes, ToShare, audiences, hide_shared, seen_by, seen_by_icon, share};
+use hub_client::protocol::{
+    calendar::{Calendar, CalendarContent},
+    homes::CALENDARS,
+};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, StyledText, open_menu, region, side, side_item,
-    side_title,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, list_folds, open_menu, region,
+    side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
+use uuid::Uuid;
 
 use crate::{
     layout,
@@ -21,19 +26,34 @@ use crate::{
 /// For [`hub_ui::side_width`].
 pub const NAME: &str = "calendar-panel";
 pub const WIDTH: f32 = 236.;
+/// Left and right of what is in it.
+const PADDING: f32 = 8.;
+/// September with its year goes next to the two buttons from here on.
+const ROOM_FOR_MONTH: f32 = 184.;
 
 /// The panel on the left: a small month to get around quickly, and the calendars.
-pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
     let style = cx.style();
-    let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
+    let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
-    let family: Vec<_> = of(|calendar| calendar.audience == Audience::Family).filter(|c| !is_combined(c)).collect();
-    let mine: Vec<_> = of(|calendar| calendar.audience == Audience::OnlyMe).filter(|c| !is_combined(c)).collect();
-    let combined: Vec<_> = of(|_| true).filter(|c| is_combined(c)).collect();
     let mut groups: Vec<AnyElement> = Vec::new();
-    for (name, icon, list) in
-        [("Family", Icon::People, family), ("Private", Icon::Lock, mine), ("Combined", Icon::Eye, combined)]
-    {
+    let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = Vec::new();
+    for audience in audiences(cx) {
+        let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
+        let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
+        kinds.push((seen_by(audience, cx), seen_by_icon(audience), seen));
+    }
+    let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
+    kinds.push(("Combined".into(), Icon::Eye, combined));
+    // After our own, those of each home that shares some.
+    let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
+    for calendar in page.calendars.iter() {
+        if let CalendarContent::Shared { home, .. } = calendar.details.content {
+            theirs.entry((OtherHomes::name(home, cx), home)).or_default().push(calendar);
+        }
+    }
+    kinds.extend(theirs.into_iter().map(|((name, _), list)| (name, Icon::Named("homes"), list)));
+    for (name, icon, list) in kinds {
         if list.is_empty() {
             continue;
         }
@@ -52,7 +72,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                         .pb(px(4.))
                         .text_caption(&style)
                         .child(icon.size(px(12.)))
-                        .child(name),
+                        .child(div().min_w_0().truncate().child(name)),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -60,6 +80,10 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     }
     let add = side_item("add-calendar", Icon::Add, "Add calendar", None, false, cx)
         .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
+    // Where it hangs under its name, it is never narrower than usual.
+    let width = side_width(NAME, WIDTH, cx);
+    let width = if list_folds(window, cx) { width.max(WIDTH) } else { width };
+    let room = width - 2. * PADDING - 1.;
     let content = div()
         .size_full()
         .flex()
@@ -72,20 +96,21 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .px(px(8.))
+                .px(px(PADDING))
                 .pt(px(2.))
                 .pb(px(12.))
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .child(small_month(page, cx))
+                .child(small_month(page, room, cx))
                 .children(groups)
                 .child(add),
         );
-    side(NAME, Edge::Left, WIDTH, content, cx).into_any_element()
+    side(NAME, Edge::Left, WIDTH, content, cx)
 }
 
-fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+/// `room` is how wide it can be.
+fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let first = region().first_weekday;
@@ -104,15 +129,17 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
         let name = words::days_after(start, day).strftime("%a").to_string();
         div().flex_1().text_center().child(name.chars().take(2).collect::<String>())
     });
+    let circle = (room / 7.).floor().min(24.);
     // Always six weeks, so that nothing below it jumps.
     let weeks = (0..6).map(|week| {
         let days = (0..7).map(|day| {
             let day = words::days_after(start, week * 7 + day);
-            small_day(page, day, highlights && from <= day && day < to, cx)
+            small_day(page, day, highlights && from <= day && day < to, circle, cx)
         });
         div().flex().h(px(26.)).children(days.collect::<Vec<_>>())
     });
     let weeks: Vec<_> = weeks.collect();
+    let month = page.small.strftime(if room < ROOM_FOR_MONTH { "%b %Y" } else { "%B %Y" }).to_string();
     div()
         .flex()
         .flex_none()
@@ -123,7 +150,7 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
                 .items_center()
                 .pl(px(8.))
                 .pb(px(6.))
-                .child(div().flex_1().text_strong(&style).child(page.small.strftime("%B %Y").to_string()))
+                .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(month))
                 .child(back)
                 .child(on),
         )
@@ -140,7 +167,7 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
         .into_any_element()
 }
 
-fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<CalendarPage>) -> AnyElement {
+fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let (is_today, picked) = (day == page.today, day == page.day);
@@ -157,7 +184,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<Cale
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(24.))
+                .size(px(circle))
                 .rounded_full()
                 .text_size(px(11.5))
                 .text_color(match (is_today, outside) {
@@ -181,6 +208,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
     let id = calendar.id;
     let tint = Tint::of(&calendar.details.color, &style);
     let combined = matches!(calendar.details.content, CalendarContent::Combined { .. });
+    let is_theirs = matches!(calendar.details.content, CalendarContent::Shared { .. });
     let on = if combined { page.only == Some(id) } else { page.shown().contains(&id) };
     let group = SharedString::from(format!("calendar-{id}"));
     let mark = div()
@@ -202,15 +230,53 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 this.keep(cx);
                 cx.notify();
             }
-            _ => CalendarEditor::open(Some(edited.clone()), this.known(), window, cx),
+            1 => CalendarEditor::open(Some(edited.clone()), this.known(), window, cx),
+            _ if is_theirs => hide_shared(vec![id], format!("“{}”", edited.details.name), cx),
+            _ => share(ToShare::new(CALENDARS, id, edited.details.name.clone()), window, cx),
         });
     });
     let is_only = page.only == Some(id);
     let options = move || {
         let only = if is_only { "Show all calendars" } else { "Show only this calendar" };
-        vec![Picked::from(only).icon(Icon::Eye), Picked::from("Edit calendar").icon(Icon::Edit)]
+        vec![
+            Picked::from(only).icon(Icon::Eye),
+            Picked::from("Edit calendar").icon(Icon::Edit),
+            match is_theirs {
+                true => Picked::from("Hide calendar").icon(Icon::Named("eye-off")).divided(),
+                false => Picked::from("Share with other homes").icon(Icon::Named("homes")),
+            },
+        ]
     };
+    let seen = OtherHomes::who_see(CALENDARS, id, cx);
+    let seen = (!seen.is_empty()).then(|| {
+        let words = SharedString::from(format!("Shared with {}", seen.join(", ")));
+        div()
+            .id("seen")
+            .flex_none()
+            .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
+            .child(Icon::Named("homes").size(px(14.)).text_color(c.text_tertiary))
+    });
+    let icon = calendar.details.icon.as_ref();
+    let icon = icon.map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45)));
     let from_button = deeds.clone();
+    // In the place of the icon while somebody points at the row, so that the name has all the room that is left.
+    let more = Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "More").on_click(
+        move |event, window, cx| {
+            cx.stop_propagation();
+            let deeds = from_button.clone();
+            let run = move |index, window: &mut Window, cx: &mut App| deeds(index, window, cx);
+            open_menu(event.position(), options(), run, window, cx);
+        },
+    );
+    let more = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .invisible()
+        .group_hover(group.clone(), |this| this.visible())
+        .child(more);
     div()
         .id(SharedString::from(format!("row-{id}")))
         .group(group.clone())
@@ -245,6 +311,7 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .when(!on, |this| this.text_color(c.text_secondary))
                 .child(calendar.details.name.clone()),
         )
+        .children(seen)
         .children(page.problems.get(&id).filter(|_| on).cloned().map(|reason| {
             div()
                 .id("problem")
@@ -252,22 +319,16 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
                 .child(Icon::Warning.size(px(14.)).text_color(c.waiting_text))
         }))
-        .children(
-            calendar
-                .details
-                .icon
-                .as_ref()
-                .map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45))),
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .children(icon.map(|icon| div().group_hover(group.clone(), |this| this.invisible()).child(icon)))
+                .child(more),
         )
-        .child(div().invisible().group_hover(group, |this| this.visible()).child(
-            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "More").on_click(
-                move |event, window, cx| {
-                    cx.stop_propagation();
-                    let deeds = from_button.clone();
-                    let run = move |index, window: &mut Window, cx: &mut App| deeds(index, window, cx);
-                    open_menu(event.position(), options(), run, window, cx);
-                },
-            ),
-        ))
         .into_any_element()
 }

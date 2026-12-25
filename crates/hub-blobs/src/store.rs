@@ -16,7 +16,7 @@ use crate::{
     BlobId, ByteStream, Error, Folder, Key, PlaceConfig, Result,
     key::random_name,
     place::{Place, Use, publish},
-    seal,
+    seal::{self, Purpose},
 };
 
 /// What came out of storing a file.
@@ -73,6 +73,8 @@ impl From<Place> for Spot {
     }
 }
 
+/// What the files here are sealed for.
+const FILE: Purpose = "file";
 /// Previews are smaller than this, and so are most documents.
 const SMALL: u64 = 4 * 1024 * 1024;
 
@@ -368,13 +370,13 @@ impl Store {
                 let _ = sender.send((actual, hasher.count()));
             }
         };
-        let mut sealed = seal::seal(key, counted.boxed())?;
+        let mut sealed = seal::seal(key, FILE, counted.boxed())?;
 
         let main = self.main();
         // The name is only known once everything is sealed, so it goes to a file first.
         let folder = match &main.place {
             Place::Disk(root) => root.join(crate::place::PARTIAL),
-            Place::Remote(_) => self.0.scratch.clone(),
+            Place::Remote(..) => self.0.scratch.clone(),
         };
         let partial = folder.join(format!("{}.sealed", random_name()?));
         let result = async {
@@ -391,7 +393,7 @@ impl Store {
             let id = BlobId::from(hasher.finalize());
             match &main.place {
                 Place::Disk(root) => publish(root, &partial, &path(&id)).await?,
-                Place::Remote(_) => {
+                Place::Remote(..) => {
                     let open = async || -> Result<ByteStream> {
                         let file = tokio::fs::File::open(&partial).await?;
                         Ok(ReaderStream::with_capacity(file, 1024 * 1024).map_err(Error::from).boxed())
@@ -407,21 +409,16 @@ impl Store {
             Ok(Stored { id, content, len })
         }
         .await;
-        if result.is_err() || matches!(main.place, Place::Remote(_)) {
+        if result.is_err() || matches!(main.place, Place::Remote(..)) {
             let _ = tokio::fs::remove_file(&partial).await;
         }
         result
     }
 
-    /// The size of the original content.
-    pub async fn len(&self, id: &BlobId) -> Result<u64> {
-        seal::plain_len(self.sealed_len(id).await?).ok_or(Error::Unsealable)
-    }
-
     /// Reads part of a file, for example to play a video from the middle.
     pub async fn read(&self, id: &BlobId, key: &Key, range: Range<u64>) -> Result<ByteStream> {
-        let (place, len) = self.find_near(id).await?;
-        read_sealed(&place, &path(id), key, seal::plain_len(len).ok_or(Error::Unsealable)?, range).await
+        let (place, size) = self.find_near(id).await?;
+        read_sealed(&place, &path(id), size, key, FILE, range).await
     }
 
     pub async fn contains(&self, id: &BlobId) -> Result<bool> {
@@ -548,22 +545,33 @@ async fn list(place: &Place) -> Result<Vec<(BlobId, u64)>> {
     Ok(files.into_iter().filter_map(|(name, len)| Some((name.parse().ok()?, len))).collect())
 }
 
-/// Opens part of a sealed file that has `len` bytes without the seal.
+/// Opens part of a sealed file that is `size` bytes large.
 pub(crate) async fn read_sealed(
     place: &Place,
     path: &str,
+    size: u64,
     key: &Key,
-    len: u64,
+    purpose: Purpose<'_>,
     range: Range<u64>,
 ) -> Result<ByteStream> {
-    let range = range.start.min(len)..range.end.min(len);
+    let within = |len: u64| range.start.min(len)..range.end.min(len);
+    // One request instead of three.
+    if size <= seal::CHUNK {
+        let content = Bytes::from(seal::open_small(key, purpose, &place.read_all(path).await?)?);
+        let Range { start, end } = within(content.len() as u64);
+        return Ok(futures::stream::iter([Ok(content.slice(start as usize..end.max(start) as usize))]).boxed());
+    }
+    let part = async |range| -> Result<Vec<u8>> {
+        place.read(path, range).await?.map_ok(|bytes| bytes.to_vec()).try_concat().await
+    };
+    let (start, end) = tokio::try_join!(part(0..seal::HEADER), part(size - seal::LENGTH..size))?;
+    let opener = seal::Opener::new(key, purpose, size, &start, &end)?;
+    let range = within(opener.len);
     if range.is_empty() {
         return Ok(futures::stream::empty().boxed());
     }
-    let header = place.read(path, 0..seal::HEADER).await?;
-    let header: Vec<u8> = header.map_ok(|bytes| bytes.to_vec()).try_concat().await?;
-    let sealed = place.read(path, seal::sealed_range(len, &range)).await?;
-    seal::unseal(key, &header, len, range, sealed)
+    let sealed = place.read(path, opener.sealed_range(&range)).await?;
+    Ok(opener.open(range, sealed))
 }
 
 fn verified(mut stream: ByteStream, expected: BlobId) -> ByteStream {

@@ -8,7 +8,7 @@ use hub_calendar_ui::{Everybody, next_for_everybody};
 use hub_client::protocol::{
     Person,
     day::{Brief, Day},
-    notices::{Does, Notice, Press, PressNotice, TakeBack, WantNotices, Weight, in_front},
+    notices::{Does, Notice, Press, PressNotice, TakeBack, WantNotices, Weight},
     weather::Forecast,
 };
 use hub_ui::{
@@ -35,8 +35,6 @@ pub struct Today {
     light: Days,
     /// What somebody has just settled or waved off, and from which answer on the hub knows it.
     settled: HashMap<String, Option<u64>>,
-    /// The one under the pointer. It stays where it is until the pointer leaves it.
-    looked_at: Option<String>,
     /// What went wrong with a notice.
     trouble: Option<(String, SharedString)>,
     asked: u64,
@@ -92,7 +90,6 @@ impl Today {
             forecast: Loaded::Loading,
             light: Days::default(),
             settled: HashMap::new(),
-            looked_at: None,
             trouble: None,
             asked: 0,
             answered: 0,
@@ -142,6 +139,11 @@ impl Today {
         }
     }
 
+    /// Whether the hub has said what is on today.
+    pub fn has_day(&self) -> bool {
+        self.day.is_some()
+    }
+
     pub fn brief(&self) -> &Brief {
         &self.brief
     }
@@ -151,6 +153,11 @@ impl Today {
         let today = ZonedDateTime::now().date();
         // A tablet on the wall can stay on for weeks, and the answer may be from yesterday.
         self.day.as_ref().map_or(today, |day| day.date.max(today))
+    }
+
+    /// What is on for them.
+    pub fn everybody(&self) -> &Entity<Everybody> {
+        &self.everybody
     }
 
     /// Everybody at home, whoever is signed in first.
@@ -185,22 +192,6 @@ impl Today {
     /// Whether one of them is worth more than a look.
     pub fn is_private_urgent(&self) -> bool {
         self.notices().iter().any(|notice| notice.private && notice.weight > Weight::Note)
-    }
-
-    /// What is worth a place on Home, the most important first.
-    pub fn in_front(&self) -> Vec<Notice> {
-        let mut front = in_front(&self.for_all_eyes()).to_vec();
-        // Something new must not slip under a button that somebody is about to press.
-        front.sort_by_key(|notice| self.looked_at.as_ref() != Some(&notice.id));
-        front
-    }
-
-    pub(crate) fn look_at(&mut self, notice: &str, is_over: bool, cx: &mut Context<Self>) {
-        let now = is_over.then(|| notice.to_owned());
-        if is_over || self.looked_at.as_deref() == Some(notice) {
-            self.looked_at = now;
-            cx.notify();
-        }
     }
 
     pub fn trouble(&self, notice: &str) -> Option<SharedString> {

@@ -134,12 +134,23 @@ pub struct Request<'a> {
     pub key: Option<&'a HeaderValue>,
 }
 
+/// The part of a host that somebody owns, such as `example.com` in `caldav.example.com`.
+fn owned(host: &str) -> Option<&str> {
+    // The list knows that `co.uk` is not a name somebody has. It takes numbers for names, though.
+    psl::domain_str(host).filter(|_| host.parse::<IpAddr>().is_err())
+}
+
 /// Whether two addresses belong to the same service, such as `caldav.example.com` and `p42-caldav.example.com`.
 pub fn are_together(one: &Url, other: &Url) -> bool {
     let (Some(one), Some(other)) = (one.host_str(), other.host_str()) else { return false };
-    // The list knows that `co.uk` is not a name somebody has. It takes numbers for names, though.
-    let owner = |host| psl::domain_str(host).filter(|_| host.parse::<IpAddr>().is_err());
-    one == other || owner(one).is_some_and(|name| owner(other) == Some(name))
+    one == other || owned(one).is_some_and(|name| owned(other) == Some(name))
+}
+
+/// Whose site an address leads to, such as `example.com` for `https://news.example.com/today`.
+pub fn owner_of(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    let host = url.host_str()?;
+    Some(owned(host).unwrap_or(host).to_owned())
 }
 
 /// Everything in an answer, unless that is more than `most` bytes.
@@ -230,9 +241,31 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     (0x2000..0x4000).contains(&a) && !(a == 0x2001 && b == 0xdb8) && wrapped.is_none_or(is_public_v4)
 }
 
+/// Whether this address belongs to a computer at home. Names that only a home network knows count, and so do the
+/// addresses that Tailscale gives to somebody's own devices.
+pub fn is_at_home(address: &str) -> bool {
+    let Ok(url) = Url::parse(address) else { return false };
+    let is_own = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    };
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+    match host.parse() {
+        Ok(ip) => is_own(ip),
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".lan", ".home", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{are_together, is_public};
+    use super::{are_together, is_at_home, is_public};
 
     #[test]
     fn passwords_stay_with_the_service_they_are_for() {
@@ -248,5 +281,22 @@ mod tests {
     fn addresses_at_home_are_not_public() {
         assert!(is_public("93.184.216.34".parse().unwrap()) && is_public("2606:4700::1111".parse().unwrap()));
         assert!(!is_public("fd7a:115c::1".parse().unwrap()) && !is_public("2002:c0a8:0101::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn addresses_at_home() {
+        for address in [
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8080",
+            "http://[::1]:1234/v1",
+            "http://basement:11434/v1",
+            "http://basement.local/v1",
+            "http://100.101.2.3:11434/v1",
+        ] {
+            assert!(is_at_home(address), "{address}");
+        }
+        for address in ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://100.200.1.1", "nonsense"] {
+            assert!(!is_at_home(address), "{address}");
+        }
     }
 }

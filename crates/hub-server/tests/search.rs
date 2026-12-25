@@ -4,14 +4,14 @@ mod common;
 
 use std::{io::Cursor, path::Path, time::Duration};
 
-use common::{TestHub, family};
+use common::{TestHub, family, refusal};
 use data_encoding::BASE64;
 use hub_client::{
     Session, Topic,
     protocol::{
-        ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, RestorePointReason, Space,
+        Audience, ChangeFile, Destination, File, NewAlbum, NewFolder, NewTag, ProblemCode, RestorePointReason,
         calendar::*,
-        search::{Find, Finds, Found},
+        search::{EmbeddingModel, Find, Finds, Found, ModelServer, SearchModels, SearchStage},
     },
 };
 use hub_home::PrivateHome;
@@ -98,7 +98,7 @@ fn jpeg(seed: u32) -> Vec<u8> {
 async fn upload(session: &Session, folder: &Path, name: &str, content: &[u8], parent: Option<Uuid>) -> File {
     let path = folder.join(name);
     std::fs::write(&path, content).unwrap();
-    session.upload(&path, Space::Private, parent, |_| ()).await.unwrap()
+    session.upload(&path, Audience::Private, parent, |_| ()).await.unwrap()
 }
 
 async fn private_home(hub: &TestHub, session: &Session) -> PrivateHome {
@@ -109,8 +109,8 @@ async fn private_home(hub: &TestHub, session: &Session) -> PrivateHome {
 async fn everybody_finds_what_they_may_see() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let ours = emil.add_calendar(&calendar("Football", Audience::Family)).await.unwrap();
-    let hers = anna.add_calendar(&calendar("Appointments", Audience::OnlyMe)).await.unwrap();
+    let ours = emil.add_calendar(&calendar("Football", Audience::Home)).await.unwrap();
+    let hers = anna.add_calendar(&calendar("Appointments", Audience::Private)).await.unwrap();
     let training = emil.add_event(&event(ours.id, "Training with Oskar", "Bring the blue shirt")).await.unwrap();
     anna.add_event(&event(hers.id, "Therapist", "About the blue period")).await.unwrap();
 
@@ -148,15 +148,15 @@ async fn everybody_finds_what_they_may_see() {
 async fn what_moves_changes_or_goes_is_found_accordingly() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let shared = anna.add_calendar(&calendar("Surprises", Audience::Family)).await.unwrap();
+    let shared = anna.add_calendar(&calendar("Surprises", Audience::Home)).await.unwrap();
     let party = anna.add_event(&event(shared.id, "Party for Emil", "Cake from the bakery")).await.unwrap();
     soon(&emil, "bakery", &["Party for Emil"]).await;
 
     // She takes it back. From the moment on when that is done, nobody else finds it.
-    let shared = anna.share_calendar(shared.id, Audience::OnlyMe).await.unwrap();
+    let shared = anna.share_calendar(shared.id, Audience::Private).await.unwrap();
     assert_eq!(find(&emil, "bakery").await, Finds::default());
     soon(&anna, "bakery", &["Party for Emil"]).await;
-    let shared = anna.share_calendar(shared.id, Audience::Family).await.unwrap();
+    let shared = anna.share_calendar(shared.id, Audience::Home).await.unwrap();
     soon(&emil, "bakery", &["Party for Emil"]).await;
     assert!(!find(&anna, "bakery").await.finds[0].private);
 
@@ -238,7 +238,7 @@ async fn tables_that_nobody_knew_of_are_found_too() {
 async fn the_index_can_be_lost_and_is_made_again() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
-    let ours = emil.add_calendar(&calendar("Football", Audience::Family)).await.unwrap();
+    let ours = emil.add_calendar(&calendar("Football", Audience::Home)).await.unwrap();
     emil.add_event(&event(ours.id, "Training", "Bring the blue shirt")).await.unwrap();
     soon(&anna, "shirt", &["Training"]).await;
     let nobody = format!("index/{}", Uuid::now_v7().simple());
@@ -263,7 +263,8 @@ async fn files_and_what_is_in_them_are_found_too() {
         "<h1>Heating</h1><p>Turn the radiator down in summer.</p>
          <img src='data:image/jpeg;base64,{picture}'><p>Figure 1: The pipes of the boiler</p>"
     );
-    let folder = NewFolder { space: Space::Private, parent: None, name: "Basement".into(), keep_out_of_photos: false };
+    let folder =
+        NewFolder { space: Audience::Private, parent: None, name: "Basement".into(), keep_out_of_photos: false };
     let folder = anna.create_folder(&folder).await.unwrap();
     let manual = upload(&anna, device.path(), "Manual.html", manual.as_bytes(), Some(folder.id)).await;
 
@@ -281,14 +282,14 @@ async fn files_and_what_is_in_them_are_found_too() {
 
     // It all moves with its folder, and is called after it.
     let to = |space| ChangeFile { move_to: Some(Destination { space, parent: None }), ..Default::default() };
-    anna.change_file(folder.id, &to(Space::Household)).await.unwrap();
+    anna.change_file(folder.id, &to(Audience::Home)).await.unwrap();
     soon_all(&emil, "boiler", &[caption, "Manual.html"]).await;
     assert!(find(&anna, "boiler").await.finds.iter().all(|found| !found.private));
     let rename = ChangeFile { name: Some("Cellar".into()), ..Default::default() };
     anna.change_file(folder.id, &rename).await.unwrap();
     soon_all(&emil, "cellar", &["Cellar", "Manual.html"]).await;
     assert_eq!(find(&emil, "basement").await, Finds::default());
-    anna.change_file(folder.id, &to(Space::Private)).await.unwrap();
+    anna.change_file(folder.id, &to(Audience::Private)).await.unwrap();
     assert_eq!(find(&emil, "boiler").await, Finds::default());
     soon_all(&anna, "boiler", &[caption, "Manual.html"]).await;
     anna.move_to_trash(folder.id).await.unwrap();
@@ -303,13 +304,13 @@ async fn photos_are_found_by_what_people_say_about_them() {
     let device = tempfile::tempdir().unwrap();
     let photo = upload(&anna, device.path(), "IMG_4211.jpg", &jpeg(5), None).await;
     let album = |name: &str, space| NewAlbum { name: name.into(), space };
-    let hers = anna.create_album(&album("Presents", Space::Private)).await.unwrap();
+    let hers = anna.create_album(&album("Presents", Audience::Private)).await.unwrap();
     anna.add_to_album(hers.id, photo.id).await.unwrap();
     let finds = soon_all(&anna, "presents", &["Photo", "Presents"]).await;
     assert_eq!((finds[0].within.as_str(), finds[1].kind.as_str()), ("Presents", "album"));
 
     // What an album is called that only she can see is nobody else's business.
-    let share = Destination { space: Space::Household, parent: None };
+    let share = Destination { space: Audience::Home, parent: None };
     anna.change_file(photo.id, &ChangeFile { move_to: Some(share), ..Default::default() }).await.unwrap();
     soon(&anna, "presents", &["Presents"]).await;
     assert_eq!(find(&emil, "presents").await, Finds::default());
@@ -328,7 +329,7 @@ async fn photos_are_found_by_what_people_say_about_them() {
     emil.remove_tag(photo.id, tag.id).await.unwrap();
     soon(&emil, "anna", &["Anna"]).await;
 
-    let ours = emil.create_album(&album("Lofoten", Space::Household)).await.unwrap();
+    let ours = emil.create_album(&album("Lofoten", Audience::Home)).await.unwrap();
     emil.add_to_album(ours.id, photo.id).await.unwrap();
     let finds = soon_all(&emil, "lofoten", &["Lofoten", "Photo"]).await;
     assert_eq!((finds[0].kind.as_str(), finds[1].within.as_str()), ("album", "Lofoten"));
@@ -344,10 +345,11 @@ async fn what_others_wrote_says_so() {
     let hub = TestHub::start().await;
     let (_, anna) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
-    let user = anna.me().await.unwrap().user_id;
+    let me = anna.me().await.unwrap();
     let is_from_outside = async |id: Uuid| {
         let key = Key::new("files", id);
-        let things = hub.running.index().things(&Reader::who_lives_here(user), &[key]).await.unwrap();
+        let things =
+            hub.running.index().things(&Reader::who_lives_here(me.user_id, me.person.id), &[key]).await.unwrap();
         things[0].1.labels.iter().any(|label| label == OUTSIDE)
     };
     let picture = BASE64.encode(&jpeg(3));
@@ -363,7 +365,7 @@ async fn what_others_wrote_says_so() {
     // It becomes a letter from somebody, with all that is in it, and so do copies.
     anna.hand_in(&[letter.id]).await.unwrap();
     assert!(is_from_outside(letter.id).await && is_from_outside(way).await && !is_from_outside(own.id).await);
-    let to = Destination { space: Space::Household, parent: None };
+    let to = Destination { space: Audience::Home, parent: None };
     let copy = anna.copy_file(letter.id, to).await.unwrap();
     assert!(is_from_outside(copy.id).await);
     // Mails always are.
@@ -371,4 +373,182 @@ async fn what_others_wrote_says_so() {
     let mail = upload(&anna, device.path(), "Trip.eml", mail, None).await;
     assert!(is_from_outside(mail.id).await);
     hub.running.stop().await.unwrap();
+}
+
+/// A program at home that runs models, and knows only what it has to for this.
+mod pretend {
+    use axum::{
+        Json, Router,
+        http::{HeaderMap, StatusCode},
+        routing::{get, post},
+    };
+    use serde_json::{Value, json};
+
+    pub const KEY: &str = "very-secret";
+    const WIDTH: usize = 1000;
+
+    /// What the hub tries models with, and which of them belongs to this one.
+    fn known(text: &str) -> Option<usize> {
+        let pairs: Value = serde_json::from_str(include_str!("../../hub-search-models/src/pairs.json")).unwrap();
+        pairs.as_array().unwrap().iter().position(|pair| pair["question"] == text || pair["text"] == text)
+    }
+
+    /// Everything about cats goes one way, and everything else another one each.
+    fn meaning(text: &str) -> Vec<f32> {
+        let letters = text.bytes().fold(7usize, |all, letter| (all * 31 + letter as usize) % 950);
+        let is_about_cats = ["cat", "feline"].iter().any(|word| text.to_lowercase().contains(word));
+        let place = known(text).unwrap_or(if is_about_cats { 30 } else { 40 + letters });
+        (0..WIDTH).map(|n| if n == place { 1.0 } else { 0.001 }).collect()
+    }
+
+    fn is_allowed(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
+        let given = headers.get("authorization").and_then(|given| given.to_str().ok());
+        let refusal = (StatusCode::UNAUTHORIZED, Json(json!({ "error": { "message": "wrong key" } })));
+        if given == Some(&format!("Bearer {KEY}")) { Ok(()) } else { Err(refusal) }
+    }
+
+    async fn embeddings(
+        headers: HeaderMap,
+        Json(asked): Json<Value>,
+    ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        is_allowed(&headers)?;
+        let texts = asked["input"].as_array().unwrap().iter().enumerate();
+        // One of the models was made for something else.
+        let read =
+            |text: &Value| if asked["model"] == "chatty" { vec![1.0; WIDTH] } else { meaning(text.as_str().unwrap()) };
+        let data: Vec<Value> = texts.map(|(n, text)| json!({ "index": n, "embedding": read(text) })).collect();
+        Ok(Json(json!({ "data": data })))
+    }
+
+    /// Likes what is best.
+    async fn rerank(headers: HeaderMap, Json(asked): Json<Value>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        is_allowed(&headers)?;
+        let wanted = known(asked["query"].as_str().unwrap());
+        let score = |text: &str| match wanted {
+            Some(pair) => known(text) == Some(pair),
+            None => text.to_lowercase().contains("best"),
+        };
+        let texts = asked["documents"].as_array().unwrap().iter().enumerate();
+        let mut results: Vec<Value> = texts
+            .map(|(n, text)| json!({ "index": n, "relevance_score": if score(text.as_str().unwrap()) { 4.2 } else { -3.0 } }))
+            .collect();
+        results.reverse();
+        Ok(Json(json!({ "results": results })))
+    }
+
+    /// Its address, and what ends it.
+    pub async fn start() -> (String, tokio::task::JoinHandle<()>) {
+        let models = Json(json!({ "data": [{ "id": "all-about-cats" }, { "id": "chatty" }, { "id": "best-first" }] }));
+        let router = Router::new()
+            .route("/v1/models", get(async move || models))
+            .route("/v1/embeddings", post(embeddings))
+            .route("/v1/rerank", post(rerank));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        (address, tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owner_chooses_models_that_run_at_home() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let shared = emil.add_calendar(&calendar("Family", Audience::Home)).await.unwrap().id;
+    for (title, notes) in
+        [("Cat to the vet", ""), ("Swimming", "lesson one"), ("Swimming lesson", ""), ("Badminton", "")]
+    {
+        emil.add_event(&event(shared, title, notes)).await.unwrap();
+    }
+    soon(&anna, "vet", &["Cat to the vet"]).await;
+    assert!(titles(&anna, "feline").await.is_empty());
+    assert_eq!(emil.search_models().await.unwrap().stage, SearchStage::Off);
+    assert_eq!(refusal(anna.search_models().await.unwrap_err()), ProblemCode::NotAllowed);
+
+    // Only what runs at home, answers, takes the key and can do the job.
+    let (address, program) = pretend::start().await;
+    let server = |model: &str, key: Option<&str>| ModelServer {
+        address: address.clone(),
+        model: model.into(),
+        key: key.map(Into::into),
+        has_key: key.is_none(),
+    };
+    let embedding = |server| SearchModels { embedding: EmbeddingModel::Server(server), reranker: None };
+    let refused = async |models: SearchModels| match emil.change_search_models(&models).await.unwrap_err() {
+        hub_client::Error::Refused(problem) => problem.title,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    let elsewhere = ModelServer { address: "https://api.example.com/v1".into(), ..server("all-about-cats", None) };
+    assert!(refused(embedding(elsewhere)).await.contains("home network"));
+    let nobody = ModelServer { address: "127.0.0.1:9".into(), ..server("all-about-cats", None) };
+    assert!(refused(embedding(nobody)).await.contains("Can't connect to http://127.0.0.1:9/v1"));
+    assert!(refused(embedding(server("all-about-cats", Some("wrong")))).await.contains("API key"));
+    assert!(refused(embedding(server("chatty", Some(pretend::KEY)))).await.contains("doesn't work for search"));
+    let offers = emil.search_model_offers(&server("", Some(pretend::KEY))).await.unwrap();
+    assert_eq!(offers, ["all-about-cats", "chatty", "best-first"]);
+
+    let models = embedding(server("all-about-cats", Some(pretend::KEY)));
+    let status = emil.change_search_models(&models).await.unwrap();
+    let EmbeddingModel::Server(shown) = &status.models.embedding else { panic!("{status:?}") };
+    assert_eq!((shown.key.as_ref(), shown.has_key), (None, true));
+    soon(&anna, "feline", &["Cat to the vet"]).await;
+    let ready = async |session: &Session| {
+        for _ in 0..100 {
+            if session.search_models().await.unwrap().stage == SearchStage::Ready {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{:?}", session.search_models().await);
+    };
+    ready(&emil).await;
+
+    // The reranker likes what is best, and does not get to see what is not found.
+    emil.add_event(&event(shared, "Water", "The best swimming lesson")).await.unwrap();
+    soon(&anna, "best", &["Water"]).await;
+    let before = titles(&anna, "swimming lesson").await;
+    assert_eq!((before.len(), before[2].as_str()), (3, "Water"));
+    let both = SearchModels { reranker: Some(server("best-first", None)), ..status.models.clone() };
+    emil.change_search_models(&both).await.unwrap();
+    let mut finds = Finds::default();
+    for _ in 0..50 {
+        finds = find(&anna, "swimming lesson").await;
+        if finds.finds[0].title == "Water" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let order: Vec<&str> = finds.finds.iter().map(|found| found.title.as_str()).collect();
+    assert_eq!(order, ["Water", &before[0], &before[1]]);
+    // The pages fit together.
+    let page = Find { text: "swimming lesson".into(), skip: 1, most: 1, ..Find::default() };
+    let page = anna.find(&page).await.unwrap();
+    assert_eq!((page.finds.len(), page.finds[0].title.as_str(), page.total), (1, before[0].as_str(), 3));
+
+    // It is all still there after a restart, and nothing of the key is written down where somebody could read it.
+    let settings = std::fs::read_to_string(hub.folder.path().join("secrets/search.json")).unwrap();
+    assert!(settings.contains("best-first") && !settings.contains(pretend::KEY));
+    let hub = hub.restart().await;
+    ready(&emil).await;
+    soon(&anna, "feline", &["Cat to the vet"]).await;
+
+    // Without the program, words are still found, and the owner sees what is wrong.
+    program.abort();
+    let _ = program.await;
+    for _ in 0..50 {
+        if titles(&anna, "swimming lesson").await == before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(titles(&anna, "swimming lesson").await, before);
+    let status = emil.search_models().await.unwrap();
+    assert!(status.problem.unwrap().contains("Can't connect"));
+    assert!(status.reranker_problem.unwrap().contains("Can't connect"));
+
+    // Off is off.
+    let off = SearchModels { embedding: EmbeddingModel::Off, reranker: None };
+    let status = emil.change_search_models(&off).await.unwrap();
+    assert_eq!((status.stage, status.models), (SearchStage::Off, off));
+    assert_eq!(titles(&anna, "vet").await, ["Cat to the vet"]);
+    drop(hub);
 }

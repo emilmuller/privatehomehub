@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::{PhotoSort, Photos, WallPhoto};
+use hub_protocol::{MapArea, PhotoSort, Photos, WallPhoto};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
-use crate::{Files, Result, Viewer, order::sorts};
+use crate::{Files, Result, Viewer, order::sorts, tree::Moment};
 
 /// With more changes than this, everything is sent again.
 const MANY: i64 = 20_000;
@@ -59,6 +59,7 @@ impl Row {
             alike: self.alike.max(0) as u32,
             away: false,
             within: None,
+            focus: None,
         }
     }
 }
@@ -71,6 +72,22 @@ impl Files {
             .fetch_all(&self.0.pool)
             .await?;
         Ok(rows.into_iter().map(|row| (row.id, row.show(viewer))).collect())
+    }
+
+    /// The newest photos from a part of the map, up to its very edges.
+    pub async fn photos_from(&self, viewer: &Viewer, area: MapArea) -> Result<Vec<WallPhoto>> {
+        let rows: Vec<Row> = sqlx::query_as(rows!(
+            "and i.latitude between $2 and $3 and i.longitude between $4 and $5
+             order by i.taken_at desc, i.id desc limit 500"
+        ))
+        .bind(viewer.audiences())
+        .bind(area.south)
+        .bind(area.north)
+        .bind(area.west)
+        .bind(area.east)
+        .fetch_all(&self.0.pool)
+        .await?;
+        Ok(rows.into_iter().map(|row| row.show(viewer)).collect())
     }
 
     /// Photos that were set apart.
@@ -98,7 +115,7 @@ impl Files {
     /// than that many, so that an app has something to show at once.
     pub async fn wall(&self, viewer: &Viewer, since: Option<&str>, newest: Option<u32>) -> Result<Photos> {
         self.0.eyes.wake();
-        let (mut tx, moment, mut since) = self.moment(since).await?;
+        let Moment { mut tx, cursor: moment, mut since, .. } = self.moment(viewer, since).await?;
         if let Some(from) = since {
             // What happens to a folder can concern everything in it.
             let too_much: bool = sqlx::query_scalar(

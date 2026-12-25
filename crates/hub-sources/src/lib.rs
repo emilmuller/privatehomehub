@@ -18,7 +18,10 @@ mod service;
 mod store;
 mod work;
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{Arc, PoisonError},
+};
 
 use hub_files::Files;
 use hub_live::{Live, To};
@@ -71,6 +74,8 @@ struct Inner {
     slots: Semaphore,
     /// Connections that somebody works on right now.
     busy: Mutex<HashSet<Uuid>>,
+    /// Those whose account was removed. Nothing comes over for them.
+    resting: std::sync::Mutex<HashSet<Uuid>>,
 }
 
 /// What the key is called in the safe.
@@ -90,7 +95,24 @@ impl Sources {
             changed: Notify::new(),
             slots: Semaphore::new(AT_ONCE),
             busy: Mutex::default(),
+            resting: Default::default(),
         })))
+    }
+
+    /// Whether the hub leaves the connections of this account alone, because it was removed.
+    pub fn set_resting(&self, user: Uuid, rests: bool) {
+        let mut resting = self.0.resting.lock().unwrap_or_else(PoisonError::into_inner);
+        if rests {
+            resting.insert(user)
+        } else {
+            resting.remove(&user)
+        };
+        drop(resting);
+        self.0.changed.notify_one();
+    }
+
+    fn rests(&self, user: Uuid) -> bool {
+        self.0.resting.lock().unwrap_or_else(PoisonError::into_inner).contains(&user)
     }
 
     fn tell(&self, user: Uuid) {

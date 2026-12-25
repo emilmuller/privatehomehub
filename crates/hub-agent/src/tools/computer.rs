@@ -56,7 +56,8 @@ fn to_change(work: &Work, path: &str, question: String, details: String) -> Aske
 }
 
 /// A page that only shows what lies on this computer is part of looking. Whatever it reaches on the internet could learn
-/// what is in the folder, so somebody has to allow each host. Fonts and libraries are left to `hub-local`.
+/// what is in the folder, so somebody has to allow each host, unless everything is allowed there and nothing else is
+/// known here that is private. Fonts and libraries are left to `hub-local`.
 fn to_see(work: &Work, input: &PageUse) -> Asked {
     let opened = input.open.as_deref().and_then(|open| Url::parse(open.trim()).ok());
     let opened = opened.filter(|url| matches!(url.scheme(), "http" | "https") && !is_this_computer(url));
@@ -64,7 +65,7 @@ fn to_see(work: &Work, input: &PageUse) -> Asked {
     let mut hosts: Vec<String> = opened.into_iter().chain(input.hosts.iter().map(|host| host.to_lowercase())).collect();
     hosts.sort();
     hosts.dedup();
-    if hosts.is_empty() || freedom(work) == Freedom::Everything {
+    if hosts.is_empty() || freedom(work) == Freedom::Everything && !work.is_private() {
         return Ok(None);
     }
     Ok(Some(Request {
@@ -103,22 +104,17 @@ fn to_run(work: &Work, input: &Program) -> Asked {
     if freedom(work) == Freedom::Look {
         return Err(Failure(format!("{ONLY_LOOKING}. Commands that only read work, such as `git log`")));
     }
-    let purpose = input.purpose.trim();
-    let question = match judged.reach {
-        Reach::Far => format!("Run this on {}? It affects more than this folder. {purpose}", place(work)),
-        _ => format!("Run this on {}? {purpose}", place(work)),
+    let purpose = match input.purpose.trim().trim_end_matches('.') {
+        "" => String::new(),
+        purpose => format!("{purpose}. "),
     };
+    let more = if judged.reach == Reach::Far { " It affects more than this folder." } else { "" };
+    let question = format!("{purpose}Allow this command on {}?{more}", place(work));
     let can_always = judged.reach != Reach::Far;
     let kinds = judged.kinds.unwrap_or_else(|| vec![input.command.clone()]);
     let always = can_always.then(|| kinds.iter().map(|kind| format!("“{kind}”")).collect::<Vec<_>>().join(", "));
     let what: Vec<_> = kinds.iter().map(|kind| format!("run:{kind}")).collect();
-    Ok(Some(Request {
-        keys: keys(work, &what),
-        question: question.trim_end().into(),
-        details: input.command.clone(),
-        can_always,
-        always,
-    }))
+    Ok(Some(Request { keys: keys(work, &what), question, details: input.command.clone(), can_always, always }))
 }
 
 macro_rules! on_the_computer {

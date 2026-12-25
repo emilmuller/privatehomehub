@@ -24,6 +24,7 @@ async fn site() -> String {
     let shop = SHOP.replace("FRAME", &format!("http://localhost:{port}/frame"));
     let app = Router::new()
         .route("/", get(async move || Html(shop)))
+        .route("/dance", get(async || Html("<h1 id=it>Dance</h1><button onclick=\"it.animate([{ marginLeft: 0 }, { marginLeft: '99px' }], 1000)\">Go</button>")))
         .route("/about", get(async || Html("<title>About</title><p>Since 1920")))
         .route("/frame", get(async || Html("<button onclick=\"this.textContent='Thanks'\">Accept cookies</button>")))
         .route("/order", get(async |RawQuery(query): RawQuery| Html(format!("<p>Got {}", query.unwrap()))));
@@ -224,4 +225,123 @@ async fn people_see_what_happens_and_the_ai_hears_what_goes_wrong() {
     drop(tab);
     browsers.stop().await;
     assert!(film.await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn a_page_that_is_loaded_again_is_never_the_old_one() {
+    if !Browsers::is_there() {
+        return;
+    }
+    // Pages like to hide the circles of the browser and draw their own.
+    const PAGE: &str = r#"<!doctype html><title>Recipes</title><h1>TITLE</h1>
+        <style>.ghost input { opacity: 0; position: absolute } .gone input { display: none } label { display: block }</style>
+        <div class="ghost"><input type="radio" name="dish" id="soup" checked><label for="soup">Soup</label>
+            <input type="radio" name="dish" id="waffles"><label for="waffles">Waffles</label></div>
+        <label class="gone"><input type="checkbox" onchange="said.textContent = 'Vegetarian: ' + this.checked"> No meat</label>
+        <p id="said"></p>"#;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let site = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+    let edits = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let now = edits.clone();
+    let page = async move || {
+        let edit = now.load(std::sync::atomic::Ordering::Relaxed);
+        // The first of them take the longest.
+        tokio::time::sleep(std::time::Duration::from_millis(if edit == 0 { 0 } else { 1200 - edit * 200 })).await;
+        Html(PAGE.replace("TITLE", &format!("Edit {edit}")))
+    };
+    let app = Router::new().route("/", get(page));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
+    let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
+    let mut tab = tab.lock().await;
+    tab.go_to(&site).await.unwrap();
+    assert!(tab.look().await.unwrap().text.contains("Edit 0"));
+    let view = tab.view();
+    let mut sights = view.sights();
+    let film = tokio::spawn(async move { view.film().await });
+    for edit in 1..=4 {
+        edits.store(edit, std::sync::atomic::Ordering::Relaxed);
+        tab.reload().await.unwrap();
+    }
+    let text = tab.look().await.unwrap().text;
+    assert!(text.contains("Edit 4"), "{text}");
+    assert!(text.contains("radio: Soup (on)]") && text.contains("radio: Waffles]"), "{text}");
+    tab.act(&[Step::Click(number(&text, "Waffles")), Step::Click(number(&text, "No meat"))]).await.unwrap();
+    let text = tab.look().await.unwrap().text;
+    assert!(text.contains("radio: Soup]") && text.contains("radio: Waffles (on)]"), "{text}");
+    assert!(text.contains("checkbox: No meat (on)]") && text.contains("Vegetarian: true"), "{text}");
+    // Whoever looks on still sees it.
+    while sights.try_recv().is_ok() {}
+    tab.act(&[Step::Click(number(&text, "No meat"))]).await.unwrap();
+    let frame = async { while !matches!(sights.recv().await.unwrap(), Sight::Frame(_)) {} };
+    tokio::time::timeout(std::time::Duration::from_secs(5), frame).await.unwrap();
+    assert!(!film.is_finished());
+    drop(tab);
+    browsers.stop().await;
+}
+
+#[tokio::test]
+async fn whoever_looks_on_sees_a_page_from_the_beginning() {
+    if !Browsers::is_there() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
+    let site = site().await;
+    let look = async || {
+        let me = Uuid::now_v7();
+        let tab = browsers.tab(me).await.unwrap();
+        let mut tab = tab.lock().await;
+        let (view, mut sights) = (tab.view(), tab.view().sights());
+        let film = tokio::spawn(async move { view.film().await });
+        // One page takes the place of another while it is filmed.
+        for address in [site.clone(), site.replace("127.0.0.1", "localhost"), format!("{site}about")] {
+            tab.go_to(&address).await.unwrap();
+        }
+        assert_eq!(tab.look().await.unwrap().text, "Since 1920");
+        let about =
+            async { while !matches!(sights.recv().await.unwrap(), Sight::Page { title, .. } if title == "About") {} };
+        tokio::time::timeout(std::time::Duration::from_secs(5), about).await.unwrap();
+        assert!(!film.is_finished());
+        drop(tab);
+        browsers.close(me).await;
+    };
+    futures::future::join_all((0..8).map(|_| look())).await;
+    browsers.stop().await;
+}
+
+#[tokio::test]
+async fn a_page_at_rest_is_sharp() {
+    if !Browsers::is_there() {
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let browsers = Browsers::new(folder.path().join("browser"), HERE);
+    let tab = browsers.tab(Uuid::now_v7()).await.unwrap();
+    let mut tab = tab.lock().await;
+    let (view, mut sights) = (tab.view(), tab.view().sights());
+    let _film = tokio::spawn(async move { view.film().await });
+    let mut frames = async |millis: u64| {
+        let mut frames = Vec::new();
+        let more = async {
+            while let Ok(sight) = sights.recv().await {
+                if let Sight::Frame(picture) = sight {
+                    frames.push(picture.starts_with(b"\x89PNG"));
+                }
+            }
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(millis), more).await;
+        frames
+    };
+    tab.go_to(&(site().await + "dance")).await.unwrap();
+    let go = number(&tab.look().await.unwrap().text, "Go");
+    assert_eq!(frames(1500).await.last(), Some(&true));
+    // Nothing has changed since then, so nothing comes any more.
+    assert_eq!(frames(1500).await.len(), 0);
+    tab.act(&[Step::Click(go)]).await.unwrap();
+    let moving = frames(2000).await;
+    assert!(moving.iter().filter(|is_sharp| !**is_sharp).count() > 5, "{moving:?}");
+    assert_eq!(moving.last(), Some(&true));
 }

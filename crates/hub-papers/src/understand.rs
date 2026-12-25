@@ -3,12 +3,14 @@
 use futures::future::BoxFuture;
 use hub_ai::{Content, Message, Reply, Stop, ToolDefinition};
 use hub_protocol::{
-    calendar::{
-        Audience, Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When,
-    },
+    Audience,
+    calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
     papers::{NewChore, Suggested},
 };
-use jiff::{ToSpan, civil::Date};
+use jiff::{
+    ToSpan,
+    civil::{Date, DateTime},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -32,6 +34,25 @@ pub struct Known {
     pub calendars: Vec<Calendar>,
     /// Whether there is a list of chores.
     pub has_chores: bool,
+    /// It came by email, which nobody else at home knows of. Whoever got it can still pick a shared calendar themselves.
+    pub is_email: bool,
+}
+
+impl Known {
+    /// The calendars that a proposal can go into. What is in an email only goes where others see it if its owner says so.
+    fn offered(&self) -> impl Iterator<Item = &Calendar> {
+        let only_own = self.is_email && !self.is_shared_email();
+        self.calendars.iter().filter(move |calendar| !only_own || calendar.audience == Audience::Private)
+    }
+
+    fn is_shared_email(&self) -> bool {
+        self.is_email && self.calendars.iter().all(|calendar| calendar.audience != Audience::Private)
+    }
+
+    /// Everyone at home sees the chores.
+    fn takes_chores(&self) -> bool {
+        self.has_chores && !self.is_email
+    }
 }
 
 #[derive(Debug)]
@@ -49,6 +70,16 @@ pub struct Found {
     pub what: Suggested,
     pub quote: String,
     pub doubt: Option<String>,
+}
+
+impl Found {
+    /// When it takes place or is due. A chore may have no day.
+    fn starts(&self) -> Option<DateTime> {
+        match &self.what {
+            Suggested::Event(details) | Suggested::Reminder(details) => Some(details.when.start()),
+            Suggested::Chore(chore) => chore.due.map(|due| due.at(0, 0, 0, 0)),
+        }
+    }
 }
 
 /// How often a model may try to fill in the form. Small ones sometimes get it wrong the first time.
@@ -121,29 +152,33 @@ pub async fn understand(ask: &Ask, letter: Letter, known: &Known) -> anyhow::Res
     if is_cut {
         summary += &format!(" (Only the first {MOST_PAGES} pages were read.)");
     }
+    let mut found: Vec<_> = form.things.iter().filter_map(|thing| found(thing, written, known)).collect();
+    // In the order in which they come up. A letter often says what to pay last, although that is due first.
+    found.sort_by_key(|found| (found.starts().is_none(), found.starts()));
     Ok(Understood {
         title: line(&form.title, 120),
         sender: line(&form.sender, 120),
         summary,
         text: if is_text { text } else { [text, form.text].join("\n\n").trim().to_owned() },
         written,
-        found: form.things.iter().filter_map(|thing| found(thing, written, known)).collect(),
+        found,
     })
 }
 
 fn about_home(known: &Known) -> String {
     let people: Vec<_> = known.people.iter().map(|(_, name)| name.as_str()).collect();
     let mut text = format!("Today is {}.\nPeople at home: {}.\nCalendars:", known.today, people.join(", "));
-    for calendar in &known.calendars {
+    for calendar in known.offered() {
         let who = match calendar.audience {
-            Audience::Family => "everyone at home sees it",
-            Audience::OnlyMe => "only the person who handed in the letter sees it",
+            Audience::Home => "everyone at home sees it",
+            Audience::Private => "only the person who handed in the letter sees it",
+            Audience::Circle(_) => "only some of the people at home see it",
         };
         text += &format!("\n- {}: {who}. {}", calendar.details.name, calendar.details.description);
     }
     text += "\nWhat is about someone's health, money or work goes into a calendar that only they see, unless it is about \
         a child or everyone.";
-    if !known.has_chores {
+    if !known.takes_chores() {
         text += "\nThere is no list of chores here, so write down none.";
     }
     text
@@ -165,7 +200,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
     let quote = line(&thing.quote, 400);
     if thing.kind == Kind::Chore {
         let what = NewChore { title, who: people.first().copied(), due: settled.map(|settled| settled.date) };
-        return known.has_chores.then_some(Found { what: Suggested::Chore(what), quote, doubt });
+        return known.takes_chores().then_some(Found { what: Suggested::Chore(what), quote, doubt });
     }
 
     let settled = match settled {
@@ -225,6 +260,10 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
             Suggested::Event(details)
         }
     };
+    if known.is_shared_email() {
+        doubt =
+            doubt.or_else(|| Some("Everyone at home will see this, because you don't have a private calendar".into()));
+    }
     if last < known.today && !matches!(&what, Suggested::Event(details) if details.repeat.is_some()) {
         doubt = doubt.or_else(|| Some("This date is in the past".into()));
     }
@@ -288,10 +327,11 @@ fn people(names: &[String], known: &Known) -> Vec<Uuid> {
 
 /// The one the model chose. Without a choice, one that nobody else sees.
 fn calendar(thing: &Thing, known: &Known) -> Option<Uuid> {
-    let chosen = thing.calendar.as_deref().and_then(|name| {
-        known.calendars.iter().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim()))
-    });
-    let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::OnlyMe);
+    let chosen = thing
+        .calendar
+        .as_deref()
+        .and_then(|name| known.offered().find(|calendar| calendar.details.name.eq_ignore_ascii_case(name.trim())));
+    let private = || known.calendars.iter().find(|calendar| calendar.audience == Audience::Private);
     chosen.or_else(private).or(known.calendars.first()).map(|calendar| calendar.id)
 }
 
@@ -324,6 +364,7 @@ mod tests {
             id: Uuid::new_v4(),
             audience,
             version: 1,
+            to_add: None,
             details: CalendarDetails {
                 name: name.into(),
                 description: String::new(),
@@ -337,8 +378,9 @@ mod tests {
             today: date(2027, 1, 6),
             time_zone: "Europe/Oslo".into(),
             people: vec![(Uuid::from_u128(1), "Emma Berg".into()), (Uuid::from_u128(2), "Leo Berg".into())],
-            calendars: vec![calendar("Family", Audience::Family), calendar("Personal", Audience::OnlyMe)],
+            calendars: vec![calendar("Family", Audience::Home), calendar("Personal", Audience::Private)],
             has_chores: true,
+            is_email: false,
         }
     }
 
@@ -377,6 +419,29 @@ mod tests {
         assert_eq!(details.when, When::Times { start, end, time_zone: "Europe/Oslo".into(), end_time_zone: None });
         assert_eq!(details.people[0].person, Uuid::from_u128(1));
         assert_eq!(details.calendar, known.calendars[0].id);
+    }
+
+    #[test]
+    fn what_came_by_email_stays_with_whoever_got_it() {
+        let mut known = Known { is_email: true, ..known() };
+        let thing = |kind: &str| {
+            json!({
+                "kind": kind, "title": "Blood test", "day": { "day": 14, "month": 1 }, "calendar": "Family",
+                "quote": "14 January",
+            })
+        };
+        let about = about_home(&known);
+        assert!(
+            !about.contains("Family") && about.contains("Personal") && about.contains("no list of chores"),
+            "{about}"
+        );
+        let Suggested::Event(details) = found_in(thing("event"), &known).unwrap().what else { panic!() };
+        assert_eq!(details.calendar, known.calendars[1].id, "whatever the model says");
+        assert!(found_in(thing("chore"), &known).is_none(), "everyone at home sees the chores");
+
+        known.calendars.pop();
+        let found = found_in(thing("event"), &known).unwrap();
+        assert!(found.doubt.unwrap().contains("Everyone at home"));
     }
 
     #[test]
@@ -445,5 +510,20 @@ mod tests {
         let (understood, asked) = read(vec![form(json!(null)), form(json!(null))]).await;
         assert_eq!(asked, 2);
         assert!(understood.found[0].doubt.is_some());
+    }
+
+    #[tokio::test]
+    async fn what_comes_first_is_first() {
+        let thing = |title: &str, day: serde_json::Value| json!({ "kind": "reminder", "title": title, "day": day, "quote": "" });
+        let things = [
+            thing("Cup", json!({ "month": 2, "day": 6 })),
+            thing("Pay", json!({ "month": 2, "day": 1 })),
+            thing("Training", json!({ "month": 1, "day": 12 })),
+        ];
+        let written = json!({ "year": 2027, "month": 1, "day": 2 });
+        let form = json!({ "title": "Football", "summary": "", "written": written, "things": things });
+        let (understood, _) = read(vec![form]).await;
+        let titles: Vec<_> = understood.found.iter().map(|found| found.what.title()).collect();
+        assert_eq!(titles, ["Training", "Pay", "Cup"]);
     }
 }

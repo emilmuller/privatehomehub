@@ -6,7 +6,7 @@ use hub_protocol::{
     ai::SkillName,
     wiki::{WikiPage, WikiSource},
 };
-use hub_wiki::{Ask, Cite, Evidence, Sight, Step, WikiError, Write};
+use hub_wiki::{Ask, Cite, Evidence, Place, Sight, Step, WikiError, Write};
 use jiff::{civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -28,7 +28,7 @@ const MOST_EDITS: u32 = 30;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadInput {
-    /// The name of a page of the wiki, or of a skill.
+    /// The name of a page of the wiki, with or without its folder, or of a skill.
     name: String,
     /// Also shows what comes from private conversations, which makes this conversation private.
     #[serde(default)]
@@ -239,13 +239,14 @@ pub struct WriteInput {
     /// True for the page that everybody at home reads. Otherwise it is only for whoever you work for.
     #[serde(default)]
     for_everybody: bool,
-    /// Where it belongs, such as "House/Kitchen". For a new page, or to move it.
+    /// Where it belongs, such as "People" or "House/Kitchen". Every new page needs one, and another one moves a page.
     #[serde(default)]
     folder: Option<String>,
     /// Another name for the page. Links to the earlier one still lead there.
     #[serde(default)]
     rename: Option<String>,
-    /// What the page is about, in one sentence. That is what you see before you decide to read it.
+    /// What someone finds on the page, such as "Emma's health, school and sizes". That is what you see before you decide to
+    /// read it. The facts themselves belong into steps, because they change.
     #[serde(default)]
     about: Option<About>,
     /// True to have it in mind in every conversation. Only for a short page that matters in most of them.
@@ -263,24 +264,31 @@ pub struct WriteInput {
 #[derive(Deserialize, JsonSchema)]
 pub struct About {
     text: String,
+    /// Only for what none of the steps says.
+    #[serde(default)]
     sources: Vec<SourceInput>,
 }
 
 /// One change to one line.
 #[derive(Deserialize, JsonSchema)]
 pub struct StepInput {
-    /// "replace" and "remove" are for the line with the number in line. "add" puts a new line behind it, at the end of the
-    /// page without a number, and at the top with 0.
+    /// "add" is for a new line, "replace" and "remove" for the line with the number in line.
     r#do: Do,
+    /// For "add": the heading that the new line stands under, such as "Health". The page gets it if it has none yet, so
+    /// headings need no step of their own.
+    #[serde(default)]
+    under: Option<String>,
+    /// The number of a line, as read_page shows it. "add" without under puts the new line behind it, at the top with 0, and
+    /// at the end when left out.
     #[serde(default)]
     line: Option<u32>,
-    /// One line of Markdown: one statement, a heading, or a row of a table. Link other pages, people and things as [[name]].
+    /// One line of Markdown: one statement, or a row of a table. Link other pages, people and things as [[name]].
     #[serde(default)]
     text: String,
     /// True to leave an empty line before it.
     #[serde(default)]
     space_before: bool,
-    /// Where the line is known from. Only headings do without.
+    /// Where the line is known from. No statement does without.
     #[serde(default)]
     sources: Vec<SourceInput>,
     /// The number of a line that says something else, if it is not clear which one is right.
@@ -346,18 +354,26 @@ impl Job for WritePage {
             true => account.shelf_of_the_home().ok_or_else(|| Failure("Someone here does not live here".into()))?,
             false => own,
         };
-        let known = match shelf.wiki.page_called(&input.name, shelf.sight).await {
-            Ok(page) => Some(page.card.id),
+        let page = match shelf.wiki.page_called(&input.name, shelf.sight).await {
+            Ok(page) => Some(page),
             Err(WikiError::NotFound) => None,
             Err(other) => return Err(other.into()),
         };
+        let known = page.as_ref().map(|page| page.card.id);
+        let listed = page.map(|page| page.sources).unwrap_or_default();
+        let folder = input.folder.filter(|folder| !folder.trim().is_empty());
         let mut steps = Vec::new();
-        for step in input.steps {
-            let cites = cites(work, &shelf, step.sources).await?;
+        for step in cleared(input.steps) {
+            let cites = cites(work, &shelf, step.sources, &listed).await?;
             let number = || step.line.ok_or_else(|| Failure("Say which line, by its number".into()));
             steps.push(match step.r#do {
                 Do::Add => Step::Add {
-                    after: step.line,
+                    at: match (step.under.filter(|heading| !heading.trim().is_empty()), step.line) {
+                        (Some(heading), _) => Place::Under(heading),
+                        (None, None) => Place::End,
+                        (None, Some(0)) => Place::Top,
+                        (None, Some(number)) => Place::Behind(number),
+                    },
                     text: step.text,
                     gap: step.space_before,
                     cites,
@@ -371,13 +387,15 @@ impl Job for WritePage {
             });
         }
         let about = match input.about {
-            Some(About { text, sources }) => Some((text, cites(work, &shelf, sources).await?)),
+            Some(About { text, sources }) => Some((text, cites(work, &shelf, sources, &listed).await?)),
             None => None,
         };
         let write = Write {
             page: known,
             name: input.rename.or(known.is_none().then_some(input.name)),
-            folder: input.folder,
+            folder,
+            // One that is always in mind is found without.
+            needs_folder: !input.always.unwrap_or(false) && account.chat().is_none(),
             always: input.always,
             about,
             steps,
@@ -390,22 +408,83 @@ impl Job for WritePage {
             let ask = Ask { question, page: Some(written.page), source: None, private: shelf.is_private };
             shelf.wiki.ask(&ask).await?;
         }
-        let mut text = format!("Written ({}).", shelf.whose());
+        let mut text = match written.has_changed {
+            true => format!("Written ({}).", shelf.whose()),
+            false => "Nothing is different, because the page says all of that already.".into(),
+        };
         if !written.lines.is_empty() {
             let lines: Vec<String> = written.lines.iter().map(u32::to_string).collect();
             let _ = write!(text, " New lines: {}.", lines.join(", "));
         }
         for note in written.notes {
-            let _ = write!(text, "\nLook at this once more: {note}.");
+            let _ = write!(text, "\n- {note}");
         }
         Ok(text.into())
     }
 }
 
-async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<Vec<Cite>, Failure> {
+/// The steps without what models put into them besides: empty lines, headings that have no step of their own, and the signs
+/// that [`shown`] adds to a line.
+fn cleared(steps: Vec<StepInput>) -> Vec<StepInput> {
+    let mut space_before = false;
+    let mut cleared = Vec::new();
+    for mut step in steps {
+        if matches!(step.r#do, Do::Add) && step.text.trim().is_empty() {
+            space_before = true;
+            continue;
+        }
+        step.space_before |= std::mem::take(&mut space_before);
+        let mut lines: Vec<&str> = step.text.lines().filter(|line| !line.trim().is_empty()).collect();
+        while matches!(step.r#do, Do::Add) && lines.len() > 1 && lines[0].starts_with('#') {
+            cleared.push(StepInput {
+                r#do: Do::Add,
+                under: step.under.clone(),
+                line: step.line,
+                text: lines.remove(0).to_owned(),
+                space_before: std::mem::take(&mut step.space_before),
+                sources: Vec::new(),
+                against: None,
+                look_again_on: None,
+            });
+        }
+        step.text = lines.join("\n");
+        if let Some(line) = step.line.filter(|_| matches!(step.r#do, Do::Replace)) {
+            step.text = step.text.strip_prefix(&format!("{line}: ")).map(str::to_owned).unwrap_or(step.text);
+        }
+        step.text.truncate(without_marks(&step.text).len());
+        cleared.push(step);
+    }
+    cleared
+}
+
+/// Without the numbers of sources at the end, as in `Allergic to nuts [1][2]`.
+fn without_marks(line: &str) -> &str {
+    let mut rest = line.trim_end();
+    while let Some((before, number)) = rest.strip_suffix(']').and_then(|rest| rest.rsplit_once('[')) {
+        let is_mark = (1..=3).contains(&number.len()) && number.bytes().all(|letter| letter.is_ascii_digit());
+        if !is_mark || before.trim().is_empty() {
+            break;
+        }
+        rest = before.trim_end();
+    }
+    rest
+}
+
+/// `listed` are the sources that the page has already. They have a number there, which may stand for the id.
+async fn cites(
+    work: &Work,
+    shelf: &Shelf,
+    sources: Vec<SourceInput>,
+    listed: &[WikiSource],
+) -> Result<Vec<Cite>, Failure> {
     let mut cites = Vec::new();
     for SourceInput { id, quote } in sources {
         let id = id.trim();
+        let number = id.trim_start_matches('[').trim_end_matches(']').parse::<usize>().ok();
+        if let Some(source) = number.and_then(|number| listed.get(number.checked_sub(1)?)) {
+            cites.push(Cite { evidence: Evidence::Source(source.id), quote });
+            continue;
+        }
         let evidence = match id.parse::<Uuid>() {
             Ok(id) => knowledge::evidence(&work.account, shelf, id).await?,
             Err(_) if id.starts_with("http") => {
@@ -413,13 +492,7 @@ async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<
             }
             Err(_) => None,
         };
-        let evidence = evidence.ok_or_else(|| {
-            Failure(format!(
-                "There is no source “{id}”. Use the id that search, read_page or remember shows, or the address of a \
-                 page that you opened with web_fetch in this conversation"
-            ))
-        })?;
-        cites.push(Cite { evidence, quote });
+        cites.push(Cite { evidence: evidence.unwrap_or_else(|| Evidence::Unknown(id.to_owned())), quote });
     }
     Ok(cites)
 }
@@ -427,6 +500,52 @@ async fn cites(work: &Work, shelf: &Shelf, sources: Vec<SourceInput>) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_model_copies_from_a_page_does_not_get_into_a_line() {
+        for (line, clean) in [
+            ("Allergic to nuts [1][2]", "Allergic to nuts"),
+            ("Allergic to nuts. [12] ", "Allergic to nuts."),
+            ("See [[Emma]]", "See [[Emma]]"),
+            ("See [[2027]]", "See [[2027]]"),
+            ("The list [a]", "The list [a]"),
+            ("[1]", "[1]"),
+        ] {
+            assert_eq!(without_marks(line), clean);
+        }
+        let step = |r#do, line, text: &str| StepInput {
+            r#do,
+            under: None,
+            line,
+            text: text.into(),
+            space_before: false,
+            sources: vec![],
+            against: None,
+            look_again_on: None,
+        };
+        let steps = cleared(vec![
+            step(Do::Add, None, "## Health\n"),
+            step(Do::Add, None, " "),
+            step(Do::Add, None, "Allergic to nuts [1]"),
+            step(Do::Add, None, "## Sizes\n\nWears size 38 [2]"),
+            step(Do::Replace, Some(4), "4: Wears size 38"),
+            step(Do::Replace, Some(4), "5: the bus that she takes"),
+            step(Do::Remove, Some(7), ""),
+        ]);
+        let steps: Vec<(&str, bool)> = steps.iter().map(|step| (step.text.as_str(), step.space_before)).collect();
+        assert_eq!(
+            steps,
+            [
+                ("## Health", false),
+                ("Allergic to nuts", true),
+                ("## Sizes", false),
+                ("Wears size 38", false),
+                ("Wears size 38", false),
+                ("5: the bus that she takes", false),
+                ("", false),
+            ]
+        );
+    }
 
     #[test]
     fn long_pages_come_in_parts() {

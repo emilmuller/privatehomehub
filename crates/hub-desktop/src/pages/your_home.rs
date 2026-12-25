@@ -1,10 +1,10 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Section, failure, online};
+use hub_app::{Account, HomeLocation, HomeWeather, Loaded, Part, Section, failure, online};
 use hub_client::{
     Error,
-    protocol::{AWAY, Role, StartByItself, clean_name},
+    protocol::{AWAY, StartByItself, clean_name},
 };
 use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Notice, StyledText, Tone, on_off, page, row, smooth};
 
@@ -12,15 +12,20 @@ use crate::locate;
 
 pub const YOUR_HOME: Section =
     Section::new("your-home", "Your home", Icon::Home, |window, cx| cx.new(|cx| YourHome::new(window, cx)).into())
-        .setting();
+        .setting()
+        .parts(&[
+            Part::of("Remote access", Icon::Home),
+            Part::of("Weather", Icon::Home),
+            Part::of("Start with the computer", Icon::Home),
+        ]);
 
 /// What the home is called, where it is, and what else is the same for everybody in it.
 pub struct YourHome {
     name: Entity<InputState>,
     saving: bool,
-    /// Whether the hub starts with its computer. The owner knows, if the hub can do that at all.
+    /// Whether the hub starts with its computer. Administrators know, if the hub can do that at all.
     starts: Loaded<Option<StartByItself>>,
-    /// Whether devices find the hub when they are not at home. The owner decides that.
+    /// Whether devices find the hub when they are not at home. Administrators decide that.
     from_anywhere: Loaded<bool>,
     trouble: Option<SharedString>,
 }
@@ -38,7 +43,7 @@ impl YourHome {
         cx.observe_global::<Account>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeWeather>(|_, cx| cx.notify()).detach();
-        if cx.global::<Account>().me.role == Role::Owner {
+        if cx.global::<Account>().me.role.is_in_charge() {
             Loaded::follow(
                 cx,
                 &["start-by-itself"],
@@ -78,13 +83,13 @@ impl YourHome {
         cx.notify();
     }
 
-    /// What only the owner can change, and everybody can see.
+    /// What only administrators can change, and everybody can see.
     fn home(&self, cx: &mut Context<Self>) -> Card {
         let style = cx.style();
         let me = cx.global::<Account>().me.clone();
-        let owner = me.role == Role::Owner;
+        let is_in_charge = me.role.is_in_charge();
         let front = |icon: Icon| icon.size(px(24.)).text_color(style.colors.text_secondary);
-        let name = if owner {
+        let name = if is_in_charge {
             let changed = self.new_name(cx).is_some() || self.saving;
             div()
                 .flex()
@@ -103,11 +108,11 @@ impl YourHome {
                     )
                 })
         } else {
-            row(front(Icon::Home), me.hub.name, "Only the owner can change this.", Vec::new(), true, cx)
+            row(front(Icon::Home), me.hub.name, "Only administrators can change this.", Vec::new(), true, cx)
         };
         let location = HomeLocation::get(cx).map(|location| location.address.clone());
         let action = if location.is_some() { "Change" } else { "Set location" };
-        let actions = owner.then(|| {
+        let actions = is_in_charge.then(|| {
             Button::new("locate", action).on_click(|_, window, cx| locate::ask(window, cx)).into_any_element()
         });
         let words = "Used for the calendar, weather, theme and assistant. Stored on your hub.";
@@ -123,7 +128,7 @@ impl YourHome {
                 false,
                 cx,
             ))
-            .when(owner && known, |this| this.child(self.weather(cx)))
+            .when(is_in_charge && known, |this| this.child(self.weather(cx)))
             .children(self.from_anywhere.ready().map(|on| self.away_from_home(*on, cx)))
             .children(self.starts.ready().copied().flatten().map(|starts| self.starts_by_itself(starts.on, cx)))
     }
@@ -180,7 +185,7 @@ impl YourHome {
         .detach();
     }
 
-    /// The hub asks somebody else for it, so it is up to the owner.
+    /// The hub asks somebody else for it, so it is up to administrators.
     fn weather(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let outside = cx.global::<HomeWeather>().get();

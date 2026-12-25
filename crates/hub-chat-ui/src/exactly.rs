@@ -7,7 +7,8 @@ use std::{
     rc::Rc,
 };
 
-use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position};
+use gpui_kit::component::Sizable;
+use gpui_kit::component::input::{Editor, EditorState, LineDecoration, LineDecorationProvider, Position, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_local::{CodeEditor, code_editor};
@@ -36,23 +37,29 @@ struct Exactly {
 }
 
 pub fn open(step: &Step, window: &mut Window, cx: &mut App) {
-    let given = Given::of(&step.given);
+    let given = Given::of(step);
     let mut parts = given.codes.clone();
     if let [(name, _)] = &mut parts[..] {
         *name = step.kind.input_name().into();
     }
+    // The longest one is why somebody wants to see everything, unless something went wrong.
+    let mut shown = (0..parts.len()).max_by_key(|at| parts[*at].1.text.len()).unwrap_or(0);
     if !step.output.trim().is_empty() {
-        parts.push((step.kind.output_name().into(), Code::output(&step.given, &step.output)));
+        let output = Code::output(&step.given, &step.output);
+        if step.has_failed() || parts.get(shown).is_none_or(|(_, longest)| longest.text.len() <= output.text.len()) {
+            shown = parts.len();
+        }
+        parts.push((step.kind.output_name().into(), output));
     }
     let make = move |window: &mut Window, cx: &mut App| {
         let parts = parts.into_iter().map(|(name, code)| {
             let state = editor(&code, window, cx);
             (name, code, state)
         });
-        let view = Exactly { given, parts: parts.collect(), ..Exactly::default() };
+        let view = Exactly { given, parts: parts.collect(), shown, ..Exactly::default() };
         cx.new(|_| view)
     };
-    open_beside(step.title.clone(), px(860.), make, window, cx);
+    open_beside(step.words(), px(860.), make, window, cx);
 }
 
 /// Shows a file, and marks these lines of it. What is not a text is only shown where it is.
@@ -116,6 +123,9 @@ fn editor(code: &Code, window: &mut Window, cx: &mut App) -> Entity<EditorState>
         // Other numbers than those of the file would be wrong.
         let state = state.line_number(code.language.is_some() && code.first_line == 1);
         let state = state.language(code.language.clone().unwrap_or_default());
+        let state = state.tab_size(TabSize { tab_size: code.indentation(), hard_tabs: false });
+        // Lines for each level of what a command prints would mean nothing.
+        let state = state.indent_guides(code.language.is_some());
         let mut state = state.default_value(code.text.clone());
         if code.is_json() {
             state.set_highlighter_factory(json::highlighter(), cx);
@@ -151,7 +161,7 @@ impl Render for Exactly {
             Button::new("folder", "Show in folder").icon(Icon::Folder).on_click(move |_, _, cx| cx.reveal_path(&file))
         });
         let program = self.program.zip(self.file.clone()).map(|(program, (file, line))| {
-            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Edit).on_click(move |_, _, cx| {
+            Button::new("program", format!("Open in {}", program.name)).icon(Icon::Apart).on_click(move |_, _, cx| {
                 if let Err(error) = program.open(&file, line) {
                     tracing::warn!("{} couldn't be started: {error}", program.name);
                     cx.reveal_path(&file);
@@ -166,10 +176,12 @@ impl Render for Exactly {
                 .readonly(true)
                 .appearance(false)
                 .bordered(false)
-                .h(px((lines as f32 + 2.) * 19.).clamp(px(120.), px(520.)))
+                // With as little around it as there can be, so that a marked line goes from edge to edge.
+                .xsmall()
+                .h(px((lines as f32 + 1.) * 19.).clamp(px(120.), px(520.)))
                 .font_family(style.mono_font.clone())
                 .text_size(px(12.5));
-            div().rounded(px(10.)).overflow_hidden().bg(c.subtle_hover).px(px(6.)).py(px(6.)).child(editor)
+            div().rounded(px(10.)).overflow_hidden().bg(c.code).py(px(12.)).child(editor)
         });
         div()
             .flex()

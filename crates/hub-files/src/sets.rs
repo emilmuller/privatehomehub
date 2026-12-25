@@ -5,19 +5,19 @@
 
 use std::collections::HashMap;
 
-use hub_protocol::{ChangeFile, Destination, HomeOf, Space, WallPhoto};
+use hub_protocol::{Audience, ChangeFile, Destination, HomeOf, WallPhoto};
 use sqlx::types::Json;
 use uuid::Uuid;
 
 use crate::{
     Files, FilesError, Result, Viewer,
-    elsewhere::{Lent, LentPhoto},
+    elsewhere::{LentPhoto, Theirs},
     items::{Item, items},
 };
 
 impl Files {
-    /// Makes a set of these photos and videos, in this order, or gives one others. Those that only the person sees are
-    /// shared with everybody at home.
+    /// Makes a set of these photos and videos, in this order, or gives one others. Those that not everybody at home sees
+    /// are shared with them.
     pub async fn put_together(&self, viewer: &Viewer, area: &str, set: Uuid, photos: &[Uuid]) -> Result<()> {
         let mut private = Vec::new();
         for id in photos {
@@ -28,12 +28,12 @@ impl Files {
             if !matches!(item.kind.as_str(), "photo" | "video") {
                 return Err(FilesError::BadRequest("Only photos and videos can be added here".into()));
             }
-            if viewer.space(item.audience) == Space::Private {
+            if viewer.space(item.audience) != Audience::Home {
                 private.push(item.id);
             }
         }
         for id in private {
-            let move_to = Some(Destination { space: Space::Household, parent: None });
+            let move_to = Some(Destination { space: Audience::Home, parent: None });
             self.change(viewer, id, ChangeFile { move_to, whole: true, ..ChangeFile::default() }).await?;
         }
         let mut tx = self.0.pool.begin().await?;
@@ -78,7 +78,7 @@ impl Files {
                 .fetch_all(&self.0.pool)
                 .await?;
         let ids: Vec<Uuid> = within.iter().map(|within| within.item).collect();
-        let household = self.viewer_of_the_home().await?.audience(Space::Household);
+        let household = self.viewer_of_the_home().await?.audience(Audience::Home)?;
         let query = items!("where i.id = any($1) and i.audience = $2 and i.trashed_at is null");
         let items: Vec<Item> = sqlx::query_as(query).bind(ids).bind(household).fetch_all(&self.0.pool).await?;
         let items: HashMap<Uuid, Item> = items.into_iter().map(|item| (item.id, item)).collect();
@@ -112,8 +112,8 @@ impl Files {
     /// Keeps the list of the photos in a set of another home, which calls it `theirs`. The photos stay over there.
     pub async fn keep_set(&self, area: &str, home: Uuid, theirs: Uuid, photos: Vec<LentPhoto>) -> Result<()> {
         let photos = photos.into_iter().map(LentPhoto::checked).collect();
-        let lent = Lent { id: theirs, name: String::new(), version: String::new() };
-        self.keep_album(home, area, &lent, "", photos).await
+        let share = Theirs { id: Uuid::now_v7(), home, area, theirs, name: "", can_edit: false };
+        self.keep_album(share, "", photos).await
     }
 
     /// Forgets all sets of another home but these.
@@ -146,7 +146,7 @@ impl Files {
         .await?;
         let mut photos: HashMap<(Uuid, Uuid), Vec<WallPhoto>> = HashMap::new();
         for (home, theirs, id, Json(photo)) in rows {
-            let file = photo.show(id, HomeOf { id: home, name: String::new() });
+            let file = photo.show(id, None, HomeOf { id: home, name: String::new(), can_edit: false });
             photos.entry((home, theirs)).or_default().extend(WallPhoto::of(&file));
         }
         Ok(photos)

@@ -6,6 +6,7 @@
 //! moment, what it said last stands in for it.
 
 mod asked;
+mod difference;
 mod memory;
 mod order;
 mod routes;
@@ -21,10 +22,12 @@ use futures::future::join_all;
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_live::{Live, To};
 use hub_protocol::notices::{Does, NOTICES, Notice, NoticeKind, PressNotice, Pressed, TakeBack, WantNotices};
+use jiff::civil::Date;
 use serde_json::Value;
 use uuid::Uuid;
 
 pub use asked::{Asked, Here};
+pub use difference::Difference;
 use memory::Memory;
 pub use routes::router;
 use store::Store;
@@ -47,6 +50,12 @@ pub trait Lookout: Send + Sync + 'static {
     ///
     /// [`Notice::id`] and [`Notice::kind`] are names of its own. The name of the part is put in front of them later.
     fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>>;
+
+    /// The same for days that [`look`](Self::look) does not reach, because somebody is about to change something then. Only
+    /// for a part whose notices belong to days.
+    fn look_ahead<'a>(&'a self, _: &'a Asked, _from: Date, _until: Date) -> Answer<'a, Vec<Notice>> {
+        Box::pin(async { Ok(vec![]) })
+    }
 
     /// Somebody pressed one of the buttons. It is always one that is on the notice at this moment.
     fn press<'a>(&'a self, _: &'a Asked, _: &'a Notice, _with: &'a Value) -> Answer<'a, Pressed> {
@@ -100,7 +109,8 @@ pub struct Notices {
 
 /// Puts the tables of this feature into a private database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home) -> Result<()> {
-    Store::open(home).await.map(drop)
+    Store::open(home.clone()).await?;
+    Ok(home.leave_out_of_changes(&["notices", "notice_kinds"]).await?)
 }
 
 impl Notices {
@@ -239,13 +249,15 @@ impl Notices {
 
 /// What one part found, with its name in front of the ids.
 async fn look(lookout: &dyn Lookout, asked: &Asked) -> Result<Vec<Notice>, String> {
-    let part = lookout.id();
-    let mut notices = in_time(lookout.look(asked)).await?;
+    Ok(named(lookout.id(), in_time(lookout.look(asked)).await?))
+}
+
+fn named(part: &str, mut notices: Vec<Notice>) -> Vec<Notice> {
     for notice in &mut notices {
         notice.id = format!("{part}:{}", notice.id);
         notice.kind = format!("{part}:{}", notice.kind);
     }
-    Ok(notices)
+    notices
 }
 
 /// A part that has trouble must not cost people the rest, and its own cards stay where they are for a while. The answer

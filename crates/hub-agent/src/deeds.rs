@@ -42,7 +42,8 @@ pub enum Effect {
 pub struct Deed {
     pub name: &'static str,
     pub method: &'static str,
-    /// Names in braces, and those after a question mark, are taken from what the AI gives. `time_zone` is known.
+    /// Names in braces, and those after a question mark, are taken from what the AI gives. The ones in braces are ids, or
+    /// a plain word if they say so, as in `{area:word}`. `time_zone` is known.
     pub path: &'static str,
     /// What it does and how to take it back, for the AI.
     pub about: &'static str,
@@ -119,6 +120,65 @@ pub static DEEDS: &[Deed] = &[
     deed("people.remove", "DELETE", "/people/{id}", Final, "{ id }", "Only for someone without an account.").open(),
     deed("assistant.rename", "PUT", "/assistant/name", Shared, "{ name: string }", "What the whole family calls you.")
         .open(),
+    // What everybody changed
+    deed(
+        "changes.list",
+        "GET",
+        "/changes?time_zone&before",
+        Looks,
+        "{ before?: string /* next of the last answer, for older ones */ }",
+        "Who changed what in the last 30 days, the newest first, whether it was a person or you: events, tasks, contacts, people, places, pages and everything else in the databases. Mail, files, photos, posts, messages and the wiki are not in it.",
+    ),
+    deed(
+        "changes.undo",
+        "POST",
+        "/changes/{id}/undo",
+        Shared,
+        "{ id }",
+        "Undoes everything of one change of changes.list. What someone has changed since stays, and stayed says how much that is. Take it back with changes.redo.",
+    ),
+    deed("changes.redo", "POST", "/changes/{id}/redo", Shared, "{ id }", "Does again what someone has undone."),
+    // The app itself
+    deed(
+        "app.pages",
+        "GET",
+        "/arrangement/pages",
+        Looks,
+        "",
+        "All pages of the app with their keys. Those pinned to Home come first, in their order, and the others by name.",
+    ),
+    deed(
+        "app.change",
+        "POST",
+        "/customizations",
+        Shared,
+        "{ pages?: { [key]: { pinned?: boolean /* to Home */, hidden?: boolean, name?: string /* empty for the usual one */, icon?: string } }, order?: string[] /* keys of everything pinned to Home; other pages are listed by name */, reset?: boolean /* back to how the app came */, for_everyone?: boolean, why: string }",
+        "Pins pages to Home, puts these in order, and hides or renames pages, for this person or for everyone, which only administrators can do. The keys are in app.pages. Every app follows at once. Take it back with app.undo and the id in the answer.",
+    ),
+    deed(
+        "app.changes",
+        "GET",
+        "/customizations",
+        Looks,
+        "",
+        "Everything that was changed about the app, the newest first: pages, screens, additions and rules, with who did it and why.",
+    ),
+    deed(
+        "app.undo",
+        "POST",
+        "/customizations/{id}/undo",
+        Shared,
+        "{ id }",
+        "Undoes one change of app.changes. Take it back with app.restore.",
+    ),
+    deed(
+        "app.restore",
+        "POST",
+        "/customizations/{id}/restore",
+        Shared,
+        "{ id }",
+        "Does an undone change again, or brings back this version of a screen.",
+    ),
     // Projects
     deed(
         "projects.remove",
@@ -160,7 +220,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars",
         Shared,
-        "{ audience: \"family\" | \"only_me\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
+        "{ audience: \"home\" | \"private\", name: string, description?: string, color: \"#3F7AE0\", icon?: one emoji, content?: \
          { type: \"events\" } | { type: \"followed\", address: string } | { type: \"combined\", calendars: id[] } | \
          { type: \"special_days\", days: id[] } | { type: \"holidays\", country?: \"NO\", region?: string } }",
         "Undo it with calendars.delete.",
@@ -178,7 +238,7 @@ pub static DEEDS: &[Deed] = &[
         "POST",
         "/calendars/{id}/share",
         Shared,
-        "{ id, audience: \"family\" | \"only_me\" }",
+        "{ id, audience: \"home\" | \"private\" }",
         "Shows a calendar with all its events to the family, or keeps it to the person again.",
     ),
     deed("calendars.delete", "DELETE", "/calendars/{id}", Final, "{ id }", "With all events in it."),
@@ -256,24 +316,8 @@ pub static DEEDS: &[Deed] = &[
         "/papers",
         Looks,
         "",
-        "Letters, invoices and invitations that someone handed in, and what the hub proposes to add because of them.",
-    ),
-    deed(
-        "letters.hand_in",
-        "POST",
-        "/papers",
-        Mine,
-        "{ files: id[] }",
-        "Has the hub read a letter that is among the files. It then proposes events, reminders and chores.",
-    )
-    .harmless(),
-    deed(
-        "letters.accept",
-        "POST",
-        "/papers/{id}/accept",
-        Mine,
-        "{ id, body: { proposal: id }[] }",
-        "Adds what a letter leads to. Undo it with letters.take_back.",
+        "Letters, invoices and invitations that the hub has read for the person, and what it proposes to add because of \
+         them. read_letter shows one with its buttons.",
     ),
     deed(
         "letters.dismiss",
@@ -281,7 +325,7 @@ pub static DEEDS: &[Deed] = &[
         "/papers/{id}/{proposal}/dismiss",
         Mine,
         "{ id, proposal: id }",
-        "Turns a proposal down. It can still be accepted later.",
+        "Turns a proposal down. The person can still accept it later.",
     ),
     deed(
         "letters.take_back",
@@ -308,18 +352,10 @@ pub static DEEDS: &[Deed] = &[
         "/mail/threads/{id}/remember",
         Mine,
         "{ id }",
-        "Has the hub read a conversation like a letter, and propose events, reminders and bills because of it. For the \
-         rest, see letters.list.",
+        "Has the hub read a conversation like a letter, and propose events, reminders and bills because of it. The \
+         person finds them above the conversation, under Mail.",
     )
     .harmless(),
-    deed(
-        "mail.unsubscribe",
-        "POST",
-        "/mail/threads/{id}/unsubscribe",
-        Final,
-        "{ id }",
-        "Tells whoever sends a newsletter to stop.",
-    ),
     deed("letters.share", "POST", "/papers/{id}/share", Final, "{ id }", "Shows a letter to everyone at home."),
     // Photos and files, for which there are also tools that take many at once
     deed("photos.order", "GET", "/photos/order/spaces", Looks, "", "Whether the hub organizes photos automatically."),
@@ -400,9 +436,40 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/photos/home",
         Mine,
-        "{ shows: \"mix\" | \"theme\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
-        "Which photos the person sees at the top of Home. Usually mix and daily. With `theme` it is the scene of their \
-         theme instead of a photo.",
+        "{ photo: id | null }",
+        "Keeps one photo on the person's Home. With null the hub chooses another one of the best every day, as usual. \
+         Whether there is a photo at all, or the scene of their theme, or neither, is decided with home.wish for the \
+         things `photo` and `theme`.",
+    ),
+    deed(
+        "home.page",
+        "GET",
+        "/home/page?time_zone",
+        Looks,
+        "",
+        "What is on the person's Home page now, the most important first, with why it is there, and in `others` what else \
+         could be there. You choose it for them ahead of time. What they decided by hand is in `wish`. Anyone in the \
+         room can see it, so there is nothing private on it.",
+    ),
+    deed(
+        "home.wish",
+        "PUT",
+        "/home/page/wish",
+        Mine,
+        "{ thing: { kind: string, id?: string } /* from home.page */, show?: boolean, size?: \"small\" | \"medium\" | \
+         \"large\" | \"background\", place?: number }",
+        "What the person wants of one thing on Home, in the place of what they wanted of it before: always there with show \
+         true, never with false, a size it can have, and how many things are before it. Whatever you leave out is \
+         chosen automatically. The answer is what they wanted before, which undoes it.",
+    ),
+    deed(
+        "home.automatic",
+        "PUT",
+        "/home/page/automatic?time_zone",
+        Mine,
+        "{ automatic: boolean }",
+        "Whether the person's Home page follows what is going on. With false it stays as it is now, except for what is \
+         urgent. Undo it with the other one.",
     ),
     // The home
     deed(
@@ -411,8 +478,8 @@ pub static DEEDS: &[Deed] = &[
         "/weather?latitude&longitude",
         Looks,
         "{ latitude?: number, longitude?: number }",
-        "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if the owner \
-         has not turned the weather on.",
+        "The weather in the coming hours and days, at home if you give no place. In °C, mm and m/s. null if \
+         the weather is turned off.",
     )
     .open()
     .shortened(weather),
@@ -432,7 +499,7 @@ pub static DEEDS: &[Deed] = &[
         "/home/location",
         Shared,
         "{ address: string, latitude: number, longitude: number, country?: \"NO\" }",
-        "Where the home is, for the weather, holidays and maps. Only the owner. Undo it with the old place.",
+        "Where the home is, for the weather, holidays and maps. Only for administrators. Undo it with the old place.",
     )
     .open(),
     deed(
@@ -459,7 +526,7 @@ pub static DEEDS: &[Deed] = &[
         "/plugins/{id}",
         Shared,
         "{ id, paused: boolean }",
-        "Stops a plugin for a while, or lets it go on. Only for the owner.",
+        "Stops a plugin for a while, or lets it go on. Only for administrators.",
     ),
     deed(
         "plugins.remove",
@@ -467,7 +534,7 @@ pub static DEEDS: &[Deed] = &[
         "/plugins/{id}",
         Final,
         "{ id }",
-        "Takes a plugin out, with its devices and everything it wrote. Only for the owner.",
+        "Takes a plugin out, with its devices and everything it wrote. Only for administrators.",
     ),
     // Safety
     deed(
@@ -476,9 +543,9 @@ pub static DEEDS: &[Deed] = &[
         "/backups",
         Looks,
         "",
-        "Where copies of the hub are, when the last one was made and whether something is wrong. Only for the owner.",
+        "Where copies of the hub are, when the last one was made and whether something is wrong. Only for administrators.",
     ),
-    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for the owner.")
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for administrators.")
         .harmless(),
     deed(
         "restore_points.list",
@@ -486,8 +553,8 @@ pub static DEEDS: &[Deed] = &[
         "/restore-points",
         Looks,
         "",
-        "Earlier states of everything the family shares that one can go back to. Going back is up to the owner, in the \
-         app.",
+        "Earlier states of everything the family shares that one can go back to. Going back is up to administrators, \
+         in the app.",
     ),
     deed(
         "restore_points.add",
@@ -495,7 +562,7 @@ pub static DEEDS: &[Deed] = &[
         "/restore-points",
         Mine,
         "{ label: string }",
-        "Keeps the state of this moment, before something risky. Only for the owner.",
+        "Keeps the state of this moment, before something risky. Only for administrators.",
     ),
     deed(
         "devices.list",
@@ -527,7 +594,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/invitations",
         Final,
         "{ find: string[] /* people of this home who can be found from there */ }",
-        "Makes an invitation for another home. The person sends the link to the friends. It works once, for a week. Only for the owner.",
+        "Makes an invitation for another home. The person sends the link to the friends. It works once, for a week. Only for administrators.",
     ),
     deed(
         "homes.connect",
@@ -535,7 +602,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes",
         Final,
         "{ link: string, find: string[] /* people of this home who can be found from there */ }",
-        "Accepts the invitation of another home. Only for the owner.",
+        "Accepts the invitation of another home. Only for administrators.",
     ),
     deed(
         "homes.let_find",
@@ -546,20 +613,20 @@ pub static DEEDS: &[Deed] = &[
         "Lets someone of this home be found from another one, with name and picture, or not any more.",
     ),
     deed(
-        "photos.share_album",
-        "PUT",
-        "/albums/{album}/homes/{home}",
-        Final,
-        "{ album: string, home: string }",
-        "Lets another home see an album, with everything that is added later, but not where photos were taken. homes.list knows the homes.",
+        "homes.shared_with",
+        "GET",
+        "/shares/{area:word}/{item}",
+        Looks,
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */ }",
+        "Which homes see something, and what they can be allowed to do with it (`ways`).",
     ),
     deed(
-        "photos.stop_sharing_album",
-        "DELETE",
-        "/albums/{album}/homes/{home}",
-        Shared,
-        "{ album: string, home: string }",
-        "Stops sharing an album with another home.",
+        "homes.share",
+        "PUT",
+        "/shares/{area:word}/{item}/homes/{home}",
+        Final,
+        "{ area: \"calendars\" | \"photos\" | \"files\" | \"screens\", item: string /* the id of a calendar, an album, a folder or file, or a screen */, home: string, access: \"busy\" | \"read\" | \"edit\" }",
+        "Lets another home see something, with everything that is added later, or changes what it may do. \"busy\" is for calendars and says only when there is something. \"edit\" lets everyone there change it too. Where photos were taken is never shared. A screen is shared with what it shows, but without events, photos, files and devices on it. homes.list knows the homes.",
     ),
     deed(
         "homes.stop_sharing",
@@ -575,7 +642,7 @@ pub static DEEDS: &[Deed] = &[
         "/homes/{home}",
         Final,
         "{ home: string }",
-        "Ends the connection with another home. Everything shared with it is unshared. Only for the owner.",
+        "Ends the connection with another home. Everything shared with it is unshared. Only for administrators.",
     ),
 ];
 
@@ -600,6 +667,14 @@ impl Deed {
         for part in path.split('/').skip(1) {
             whole.push('/');
             match part.strip_prefix('{').and_then(|part| part.strip_suffix('}')) {
+                Some(part) if part.ends_with(":word") => {
+                    let name = part.trim_end_matches(":word");
+                    let is_word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
+                    match input.remove(name) {
+                        Some(Value::String(word)) if is_word(&word) => whole.push_str(&word),
+                        _ => return Err(format!("{} needs {name}, which is a word", self.name)),
+                    }
+                }
                 Some(name) => {
                     let given = input.remove(name).and_then(|given| given.as_str()?.trim().parse::<Uuid>().ok());
                     whole.push_str(
@@ -701,7 +776,13 @@ mod tests {
         assert_eq!((made.path.as_str(), made.body), ("/locations?search=%C3%85sgata%201", None));
         let made = find("calendars.find").unwrap().request(given(json!({ "text": "x" })), "Europe/Oslo").unwrap();
         assert_eq!(made.path, "/calendar/find?time_zone=Europe%2FOslo");
-        // Nothing but an id gets into the path.
+        let share = json!({ "area": "files", "item": id, "home": id, "access": "read" });
+        let made = find("homes.share").unwrap().request(given(share), "UTC").unwrap();
+        assert_eq!(made.path, format!("/shares/files/{id}/homes/{id}"));
+        assert_eq!(made.body, Some(json!({ "access": "read" })));
+        // Nothing but an id or a word gets into the path.
+        let wrong = find("homes.shared_with").unwrap().request(given(json!({ "area": "../x", "item": id })), "UTC");
+        assert!(wrong.unwrap_err().contains("needs area"));
         let wrong = find("people.remove").unwrap().request(given(json!({ "id": "../devices" })), "UTC");
         assert!(wrong.unwrap_err().contains("needs id"));
     }

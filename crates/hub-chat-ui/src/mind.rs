@@ -3,37 +3,46 @@
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Entity, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Subscription, Window, div, px};
 use hub_app::{
-    Account, Loaded, Section, failure, on_change, online,
+    ASSISTANT_MAY, Account, Loaded, Part, Section, failure, keep_in, on_change, online,
     words::{ago, capital},
 };
 use hub_client::{
     Error,
     protocol::{
+        Audience,
         ai::{AiEvent, Permission, Skill, SkillGoBack, SkillName, SkillVersion},
-        wiki::{NewWikiMemo, WikiMemo, WikiOf},
+        wiki::{NewWikiMemo, WikiMemo},
     },
 };
 use hub_elements_ui::links::safe_links;
-use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, page, row};
+use hub_ui::{ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, heading, page, row};
 use uuid::Uuid;
 
 use crate::{
     assistant::Assistant,
+    autonomy::HowMuch,
     jobs::{edges, nothing},
     look,
     naming::Naming,
 };
 
 pub const MIND: Section =
-    Section::new("assistant-mind", "Assistant", Icon::Sparkle, |window, cx| cx.new(|cx| Mind::new(window, cx)).into())
-        .setting();
+    Section::new(ASSISTANT_MAY, "Assistant", Icon::Assistant, |window, cx| Mind::of(window, cx).into())
+        .setting()
+        .parts(&[
+            Part::of("Autonomy", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
+            Part::of("Permissions", Icon::Shield).entered(|window, cx| Mind::enter(PERMISSIONS, window, cx)),
+            Part::of("Memories", Icon::Notes).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
+            Part::of("Skills", Icon::Idea).entered(|window, cx| Mind::enter(MEMORY, window, cx)),
+        ]);
 
 pub struct Mind {
     part: usize,
     skills: Loaded<Vec<Skill>>,
     memos: Loaded<Vec<WikiMemo>>,
+    how_much: Entity<HowMuch>,
     permissions: Loaded<Vec<Permission>>,
     skill: Option<Open>,
     new_memo: Entity<InputState>,
@@ -49,9 +58,24 @@ struct Open {
     history: Loaded<Vec<SkillVersion>>,
 }
 
-const PARTS: [&str; 2] = ["Memory", "Permissions"];
+const PARTS: [&str; 2] = ["Permissions", "Memory"];
+const PERMISSIONS: usize = 0;
+const MEMORY: usize = 1;
 
 impl Mind {
+    fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, Self::new)
+    }
+
+    fn enter(part: usize, window: &mut Window, cx: &mut App) {
+        Self::of(window, cx).update(cx, |this, cx| this.show(part, cx));
+    }
+
+    fn show(&mut self, part: usize, cx: &mut Context<Self>) {
+        (self.part, self.skill, self.trouble) = (part, None, None);
+        cx.notify();
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let new_memo = cx.new(|cx| InputState::new(window, cx).placeholder("Add a memory"));
         let typing = cx.subscribe_in(&new_memo, window, |this, _, event, window, cx| {
@@ -60,9 +84,10 @@ impl Mind {
             }
         });
         let mut this = Self {
-            part: 0,
+            part: PERMISSIONS,
             skills: Loaded::Loading,
             memos: Loaded::Loading,
+            how_much: cx.new(|cx| HowMuch::new(true, cx)),
             permissions: Loaded::Loading,
             skill: None,
             new_memo,
@@ -91,7 +116,7 @@ impl Mind {
 
     fn load_memos(&mut self, cx: &mut Context<Self>) {
         let session = Account::session(cx);
-        let memos = async move { session.wiki_memos(WikiOf::Mine, 0).await };
+        let memos = async move { session.wiki_memos(Audience::Private, 0).await };
         Loaded::fetch(cx, |this: &mut Self| &mut this.memos, memos);
     }
 
@@ -148,7 +173,7 @@ impl Mind {
         }
         self.new_memo.update(cx, |state, cx| state.set_value("", window, cx));
         let session = Account::session(cx);
-        let memo = NewWikiMemo { of: WikiOf::Mine, text };
+        let memo = NewWikiMemo { of: Audience::Private, text };
         self.ask(async move { session.add_wiki_memo(&memo).await.map(drop) }, cx);
     }
 
@@ -157,7 +182,7 @@ impl Mind {
             all.retain(|memo| memo.id != id);
         }
         let session = Account::session(cx);
-        self.ask(async move { session.forget_wiki_memo(WikiOf::Mine, id).await }, cx);
+        self.ask(async move { session.forget_wiki_memo(Audience::Private, id).await }, cx);
     }
 
     fn take(&mut self, key: String, cx: &mut Context<Self>) {
@@ -293,7 +318,7 @@ impl Mind {
         let style = cx.style();
         let c = &style.colors;
         let skill = self.find(&open.name)?;
-        let whose = if skill.name.shared { "Shared with everyone at home" } else { "Only you" };
+        let whose = if skill.name.shared { "Everyone at home" } else { "Private" };
         let about = format!("{whose} · Edited {}", ago(skill.changed_at));
         let text = safe_links(TextView::new(&open.text))
             .selectable(true)
@@ -354,17 +379,32 @@ impl Mind {
         Some(page.into_any_element())
     }
 
+    /// Everything it may do.
+    fn may(&self, cx: &Context<Self>) -> AnyElement {
+        let autonomy = "How much your assistant does without being asked. Even at the highest level, it asks before \
+                        writing to people outside your home, paying for something, unlocking a door or deleting \
+                        something permanently.";
+        let always = "Your assistant asks before it shares anything private. Permissions you choose to always allow are \
+                      listed here.";
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(heading("Autonomy", autonomy, cx))
+            .child(self.how_much.clone())
+            .child(div().h(px(10.)))
+            .child(heading("Always allowed", always, cx))
+            .child(self.allowed(cx))
+            .into_any_element()
+    }
+
     fn allowed(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         self.permissions.show(cx, |all| {
             if all.is_empty() {
-                return nothing(
-                    Icon::Shield,
-                    "No saved permissions",
-                    "Your assistant asks before it shares anything private. Permissions you choose to always allow \
-                     are listed here.",
-                    cx,
-                );
+                let none =
+                    div().text_body(&style).text_color(style.colors.text_secondary).child("No saved permissions");
+                return Card::new().child(none).into_any_element();
             }
             let rows = all.iter().enumerate().map(|(index, permission)| {
                 let key = permission.key.clone();
@@ -388,19 +428,14 @@ impl Render for Mind {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.weak_entity();
         let parts = Segmented::new("parts", &PARTS, self.part, move |part, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.part = part;
-                this.skill = None;
-                this.trouble = None;
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.show(part, cx));
         });
         let shown = match self.part {
-            0 => {
+            PERMISSIONS => self.may(cx),
+            _ => {
                 let open = self.skill.as_ref().and_then(|open| self.open_skill(open, cx));
                 open.unwrap_or_else(|| self.knowledge(cx))
             }
-            _ => self.allowed(cx),
         };
         let body = div()
             .flex()
@@ -410,13 +445,8 @@ impl Render for Mind {
             .child(div().flex().child(parts))
             .children(self.trouble())
             .child(shown);
-        page("mind", "Assistant", "Name, memory and permissions.", body, cx)
+        page("mind", "Assistant", "Name, permissions and memory.", body, cx)
     }
-}
-
-fn heading(title: &'static str, text: &'static str, cx: &Context<Mind>) -> impl IntoElement + use<> {
-    let style = cx.style();
-    div().child(div().text_strong(&style).child(title)).child(div().text_caption(&style).child(text))
 }
 
 /// `[[name]]` and `[[name|words]]` as emphasised words.

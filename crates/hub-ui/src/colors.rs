@@ -50,6 +50,8 @@ pub struct Colors {
 
     pub critical: Hsla,
     pub critical_background: Hsla,
+    /// Behind a warning that somebody may get hurt, solid and the same everywhere. White words read well on it.
+    pub danger: Hsla,
     /// What is new in a text that was changed. What is gone has the critical color.
     pub added: Hsla,
     /// Lines of a text have these very lightly behind them.
@@ -64,6 +66,9 @@ pub struct Colors {
     pub field: Hsla,
     pub field_focused: Hsla,
     pub field_edge: Hsla,
+
+    /// Behind a file, solid, because its line numbers cover what is under them.
+    pub code: Hsla,
 
     pub subtle_hover: Hsla,
     pub subtle_pressed: Hsla,
@@ -135,6 +140,11 @@ impl Greys {
 }
 
 impl Colors {
+    /// How a see-through color looks on a page. For parts of a text, whose colors would otherwise lie on each other.
+    pub fn on_pane(&self, color: Hsla) -> Hsla {
+        over(color, Hsla { a: 1., ..self.pane })
+    }
+
     /// `accent` is the one of the system. The tones of a theme bring another one.
     pub(crate) fn new(platform: Platform, dark: bool, accent: Accent, tones: Option<&Tones>) -> Self {
         let (greys, accent) = match tones {
@@ -170,6 +180,7 @@ impl Colors {
             waiting_text: either(rgb(0x8f4e00), rgb(0xffc766)),
             waiting_background: either(clear(0xffb02e, 0.2), clear(0xffb02e, 0.13)),
             critical: either(rgb(0xb3261e), rgb(CRITICAL_BY_NIGHT)),
+            danger: rgb(0xb3261e),
             critical_background: either(clear(0xc42b1c, 0.08), clear(0xff5f6d, 0.15)),
             added: either(rgb(0x12733a), rgb(0x6fdc95)),
             added_line: either(rgb(0x14a44d), rgb(0x4fd183)),
@@ -182,6 +193,7 @@ impl Colors {
             field: either(clear(WHITE, 0.8), ink(0.062)),
             field_focused: either(rgb(WHITE), tones.map_or(clear(0x1e1e1e, 0.7), |_| greys.window.opacity(0.7))),
             field_edge: ink(either_f(dark, 0.15, 0.12)),
+            code: over(ink(either_f(dark, 0.045, 0.065)), greys.flyout),
             subtle_hover: ink(either_f(dark, 0.045, 0.065)),
             subtle_pressed: ink(either_f(dark, 0.03, 0.045)),
             divider: ink(either_f(dark, 0.08, 0.085)),

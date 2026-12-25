@@ -7,9 +7,12 @@ use hub_dates::{
     holidays::{self, Holiday},
     rule_days, time_zone,
 };
-use hub_protocol::calendar::{
-    Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
-    Reply, When,
+use hub_protocol::{
+    Audience,
+    calendar::{
+        Agenda, AgendaRequest, Calendar, CalendarContent, CalendarProblem, EventStatus, Look, Occurrence, Participant,
+        Reply, When,
+    },
 };
 use jiff::{
     Timestamp, ToSpan,
@@ -83,17 +86,15 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
     let wanted = if request.calendars.is_empty() { all.keys().copied().collect() } else { request.calendars.clone() };
 
     let mut agenda = Agenda::default();
-    let (mut family, mut private) = (vec![], vec![]);
+    let mut events: HashMap<Audience, Vec<Uuid>> = HashMap::new();
     for calendar in real_calendars(&all, wanted) {
         let id = calendar.id;
         match &calendar.details.content {
             CalendarContent::Combined { .. } => {}
-            CalendarContent::Events | CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
-                match calendar.audience {
-                    hub_protocol::calendar::Audience::Family => family.push(id),
-                    hub_protocol::calendar::Audience::OnlyMe => private.push(id),
-                }
-            }
+            CalendarContent::Events
+            | CalendarContent::Followed { .. }
+            | CalendarContent::Connected { .. }
+            | CalendarContent::Shared { .. } => events.entry(calendar.audience).or_default().push(id),
             CalendarContent::SpecialDays { days } => agenda.occurrences.extend(special_days(id, days, &window)),
             CalendarContent::Holidays { country, region, kind } => {
                 let home = stores.family.country().await?;
@@ -121,7 +122,7 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
                     Err(reason) => agenda.problems.push(CalendarProblem { calendar: id, reason }),
                 }
             }
-            CalendarContent::Live { view } => match stores.of(calendar.audience).live_days(view).await {
+            CalendarContent::Live { view } => match stores.of(calendar.audience)?.live_days(view).await {
                 Ok(days) => agenda.occurrences.extend(days.iter().flat_map(|day| live_day(id, day, &window))),
                 // Somebody reshaped what is behind it. The rest of the calendar still works.
                 Err(error) => {
@@ -131,14 +132,15 @@ pub(crate) async fn agenda(stores: &Stores, viewer: Option<Viewer>, request: &Ag
             },
         }
     }
-    for (store, calendars) in [(&stores.family, family), (&stores.private, private)] {
-        if !calendars.is_empty() {
-            events(store, &calendars, &window, &mut agenda).await?;
-            agenda.problems.extend(store.out_of_date(&calendars).await?);
-        }
+    for (audience, calendars) in events {
+        let store = stores.of(audience)?;
+        stored_events(store, &calendars, &window, &mut agenda).await?;
+        agenda.problems.extend(store.out_of_date(&calendars).await?);
     }
     // Marks stay in the order their calendar gave them, so that they stand in the same place on every day.
-    let name = |of: &Occurrence| (of.look == Look::Mark, (of.look != Look::Mark).then(|| of.title.clone()), of.event);
+    let name = |of: &Occurrence| {
+        (of.look == Look::Mark, (of.look != Look::Mark).then(|| of.title.clone()), of.calendar, of.event)
+    };
     agenda.occurrences.sort_by(|a, b| {
         a.starts_at.cmp(&b.starts_at).then(b.ends_at.cmp(&a.ends_at)).then_with(|| name(a).cmp(&name(b)))
     });
@@ -153,7 +155,7 @@ fn in_words(error: &CalendarError) -> String {
 }
 
 /// Looks through combined calendars at the ones behind them. Each comes only once, however often it is included.
-fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
+pub(crate) fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Calendar> {
     let (mut seen, mut queue, mut found) = (HashSet::new(), wanted, vec![]);
     while let Some(id) = queue.pop() {
         // One that was deleted, or that belongs to somebody else, is simply not there.
@@ -166,7 +168,7 @@ fn real_calendars(all: &HashMap<Uuid, Calendar>, wanted: Vec<Uuid>) -> Vec<&Cale
     found
 }
 
-async fn events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut Agenda) -> Result<()> {
+async fn stored_events(store: &Store, calendars: &[Uuid], window: &Window, agenda: &mut Agenda) -> Result<()> {
     // Time zones move an event by up to a day.
     let (from, to) = (window.from.saturating_sub(1.day()), window.to.saturating_add(1.day()));
     let rows = store.events_between(calendars, from, to).await?;

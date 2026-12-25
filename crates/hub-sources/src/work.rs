@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use futures::{StreamExt, TryStreamExt, stream};
 use hub_files::{FilesError, Viewer};
-use hub_protocol::{History, NewUpload, Space};
+use hub_protocol::{Audience, History, NewUpload};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -35,7 +35,7 @@ impl Sources {
             }
             match self.0.store.due().await {
                 Ok(jobs) => {
-                    for job in jobs {
+                    for job in jobs.into_iter().filter(|job| !self.rests(job.user_id)) {
                         if self.0.busy.lock().await.insert(job.id) {
                             running.spawn(self.clone().run(job));
                         }
@@ -103,7 +103,7 @@ impl Sources {
             }
             drop(all);
             self.tell(job.user_id);
-            if stopped.is_some() || !self.0.store.is_wanted(job.id).await? {
+            if stopped.is_some() || self.rests(job.user_id) || !self.0.store.is_wanted(job.id).await? {
                 return Ok(stopped);
             }
         }
@@ -118,7 +118,7 @@ impl Sources {
         one: Waiting,
     ) -> Result<Option<Trouble>> {
         let _slot = self.0.slots.acquire().await;
-        if !self.0.store.is_wanted(job.id).await? {
+        if self.rests(job.user_id) || !self.0.store.is_wanted(job.id).await? {
             return Ok(None);
         }
         let item = match self.bring(service, viewer, &one).await {
@@ -164,7 +164,7 @@ impl Sources {
     ) -> Result<Option<Uuid>, Trouble> {
         let content = service.content(file).await?;
         let new = NewUpload {
-            space: Space::Private,
+            space: Audience::Private,
             parent: None,
             name: name.into(),
             mime: content.mime,

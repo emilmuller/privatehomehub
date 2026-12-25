@@ -4,14 +4,15 @@
 use std::collections::{HashMap, HashSet};
 
 use hub_accounts::Account;
+use hub_homes::Got;
 use hub_protocol::calendar::CalendarContent;
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
 use super::{
     book::{Group, Known, grouped, mark},
-    caldav::{Client, Entry, Trouble, Written, new_address},
-    merge::merge,
+    caldav::{Client, Entry, Trouble, Written, address_there, new_address},
+    merge::{Ways, merge},
 };
 use crate::{
     CalendarError, Calendars, ics,
@@ -65,11 +66,10 @@ impl Calendars {
         look: bool,
     ) -> Result<()> {
         let Some(found) = store.calendar(calendar).await? else { return Ok(()) };
-        let CalendarContent::Connected { can_write, .. } = found.details.content else { return Ok(()) };
-        let zone = TimeZone::system();
-        let zone_name = zone.iana_name().unwrap_or("UTC").to_owned();
-        let known: HashMap<_, _> =
-            store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
+        if !matches!(found.details.content, CalendarContent::Connected { .. }) {
+            return Ok(());
+        }
+        let can_write = found.details.content.can_change();
         let mut account = account.clone();
         let mut is_again = false;
         let (pair, went) = loop {
@@ -81,19 +81,8 @@ impl Calendars {
                     return Err(trouble.into());
                 }
             };
-            let client = Client { internet: &self.internet, key };
-            let mut pair = Pair {
-                client,
-                store: store.clone(),
-                calendar,
-                address,
-                can_write,
-                zone: zone.clone(),
-                zone_name: zone_name.clone(),
-                known: HashMap::clone(&known),
-                again: false,
-                has_new: false,
-            };
+            let client = Client::Internet { internet: &self.internet, key };
+            let mut pair = Pair::new(client, store.clone(), calendar, address, can_write).await?;
             let went = pair.run(look).await;
             // A key can end before its time. The next one may still work.
             let is_refused = matches!(went, Err(Failed::There(Trouble::SignIn(_))));
@@ -115,9 +104,69 @@ impl Calendars {
         }
         went.map(drop)
     }
+
+    /// The same for a calendar that another home shares with this one.
+    pub(super) async fn bring_home(&self, got: &Got, store: Store, look: bool) -> Result<()> {
+        let Some(found) = store.calendar(got.id).await? else { return Ok(()) };
+        if !matches!(found.details.content, CalendarContent::Shared { .. }) {
+            return Ok(());
+        }
+        let client = Client::Home { homes: &self.homes, home: got.home };
+        let address = address_there(got.home, &got.item);
+        let can_write = found.details.content.can_change();
+        let mut pair = Pair::new(client, store, got.id, &address, can_write).await?;
+        match pair.run(look).await {
+            Ok(token) if look => pair.store.went(got.id, token.as_deref(), None).await?,
+            Ok(_) => {}
+            // They do not share it any more. The list of what they do is on its way.
+            Err(Failed::There(Trouble::Gone)) => {}
+            Err(why) => {
+                if let Failed::There(trouble) = &why {
+                    pair.store.went(got.id, None, Some(trouble)).await?;
+                }
+                return Err(why);
+            }
+        }
+        Ok(())
+    }
 }
 
-impl Pair<'_> {
+impl<'a> Pair<'a> {
+    async fn new(client: Client<'a>, store: Store, calendar: Uuid, address: &'a str, can_write: bool) -> Result<Self> {
+        let zone = TimeZone::system();
+        let known = store.known(calendar).await?.into_iter().map(|known| (known.address.clone(), known)).collect();
+        Ok(Self {
+            client,
+            store,
+            calendar,
+            address,
+            can_write,
+            zone_name: zone.iana_name().unwrap_or("UTC").to_owned(),
+            zone,
+            known,
+            again: false,
+            has_new: false,
+        })
+    }
+
+    /// Everybody has reminders of their own for what another home shares, so nobody hears of those of the others.
+    fn keeps_reminders(&self) -> bool {
+        matches!(self.client, Client::Home { .. })
+    }
+
+    fn ways(&self, can_write: bool) -> Ways {
+        Ways { can_write, keeps_reminders: self.keeps_reminders() }
+    }
+
+    /// Rows as the other side may see them.
+    fn told(&self, rows: &[Row]) -> Vec<Row> {
+        let mut rows = rows.to_vec();
+        if self.keeps_reminders() {
+            rows.iter_mut().for_each(|row| row.reminders.clear());
+        }
+        rows
+    }
+
     async fn run(&mut self, look: bool) -> Result<Option<String>> {
         if self.can_write {
             self.tell().await?;
@@ -194,7 +243,7 @@ impl Pair<'_> {
                         &[],
                         (&entry.address, entry.tag.as_deref(), &entry.text),
                         &self.zone_name,
-                        true,
+                        self.ways(true),
                     )?;
                     if news.changes.is_empty() {
                         self.client.delete(&known.address, entry.tag.as_deref()).await?;
@@ -223,7 +272,8 @@ impl Pair<'_> {
                 let Some(group) = grouped(rows).into_values().next() else { return Ok(()) };
                 return self.add(group).await;
             }
-            let revised = ics::revise(&known.file, &known.events, &rows, &self.zone_name, &self.zone)?;
+            let told = self.told(&rows);
+            let revised = ics::revise(&known.file, &known.events, &told, &self.zone_name, &self.zone)?;
             let is_left = |row: &&Row| revised.events.contains(&row.series_id.unwrap_or(row.id));
             let next = Known {
                 events: revised.events.clone(),
@@ -260,7 +310,7 @@ impl Pair<'_> {
                 continue;
             };
             let place = (entry.address.as_str(), entry.tag.as_deref(), entry.text.as_str());
-            let merged = merge(self.calendar, Some(&known), &rows, place, &self.zone_name, true)?;
+            let merged = merge(self.calendar, Some(&known), &rows, place, &self.zone_name, self.ways(true))?;
             known = merged.known.clone();
             self.save(merged.changes, vec![merged.known]).await?;
             let groups = self.groups().await?;
@@ -279,7 +329,7 @@ impl Pair<'_> {
         let is_plain = name.len() < 100 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@".contains(c));
         let address = new_address(self.address, if is_plain { name } else { id.to_string() }.as_str());
         let rows: Vec<Row> = group.rows().cloned().collect();
-        let text = ics::write("", &rows, &self.zone)?;
+        let text = ics::write("", &self.told(&rows), &self.zone)?;
         let mut known = Known { address, tag: None, file: text, events: vec![id], mark: mark(&rows), problem: None };
         match self.client.put(&known.address, None, &known.file).await {
             Ok(Written::Done(tag)) => {
@@ -360,7 +410,8 @@ impl Pair<'_> {
             self.has_new |= known.is_none();
             let rows: Vec<Row> = known.iter().flat_map(|known| rows_of(known, &groups)).cloned().collect();
             let place = (entry.address.as_str(), entry.tag.as_deref(), entry.text.as_str());
-            match merge(self.calendar, known.as_ref(), &rows, place, &self.zone_name, self.can_write) {
+            let ways = self.ways(self.can_write);
+            match merge(self.calendar, known.as_ref(), &rows, place, &self.zone_name, ways) {
                 Ok(merged) => {
                     changes.push(merged.changes);
                     all.push(merged.known);

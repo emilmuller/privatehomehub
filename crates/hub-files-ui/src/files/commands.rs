@@ -4,7 +4,7 @@
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Window, div, px};
-use hub_client::protocol::Space;
+use hub_client::protocol::Audience;
 use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, menu, page_width};
 
 use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, places::Where, spans};
@@ -67,7 +67,7 @@ impl Explorer {
         let files = if self.lasso.is_some() { Vec::new() } else { self.all_chosen() };
         let able = if files.is_empty() { Vec::new() } else { self.deeds(&files, cx) };
         let target = self.folders.read(cx).target(&self.here);
-        let is_shared = files.iter().any(|file| file.space == Space::Household);
+        let is_shared = files.iter().any(|file| file.space == Audience::Home);
         let deeds: &[Deed] = match (&self.here, room < ROOM_FOR_ALL) {
             (Where::Trash, _) => &[Deed::BringBack, Deed::Erase],
             (_, true) => &[Deed::Rename, Deed::Share, Deed::Save, Deed::Trash],
@@ -116,12 +116,14 @@ impl Explorer {
         let (uploads, page) = (self.uploads.clone(), cx.weak_entity());
         let options = vec![
             Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
+            Picked::from("New note").icon(Icon::Notes),
             Picked::from("Upload files").icon(Icon::File).divided(),
             Picked::from("Upload folder").icon(Icon::Upload),
         ];
         let pick = move |index: usize, window: &mut Window, cx: &mut App| match index {
             0 => drop(page.update(cx, |page, cx| page.make_folder(cx))),
-            1 => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
+            1 => drop(page.update(cx, |page, cx| page.make_note(cx))),
+            2 => pick::ask_for(uploads.clone(), target, Wanted::Files, window, cx),
             _ => pick::ask_for(uploads.clone(), target, Wanted::Folder, window, cx),
         };
         menu("add-menu", button, Anchor::TopLeft, options, pick).into_any_element()

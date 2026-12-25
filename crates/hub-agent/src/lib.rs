@@ -9,6 +9,7 @@ mod answer;
 mod begun;
 mod books;
 mod chat;
+mod children;
 mod clock;
 mod context;
 mod deeds;
@@ -29,6 +30,7 @@ mod show;
 mod skills;
 mod spending;
 mod standins;
+mod tasks;
 mod tidy;
 mod timer;
 mod tools;
@@ -55,18 +57,24 @@ use std::{
     },
 };
 
-use hub_ai::{Effort, Message, Model, Piece, Reply, Request, ToolDefinition};
+use futures::future::BoxFuture;
+use hub_ai::{Effort, Message, Model, Piece, Reply, Request, Stop, ToolDefinition};
 use hub_atlas::Atlas;
 use hub_browser::{Browsers, Reach};
 use hub_files::Files;
 use hub_home::{Home, PrivateHomes, RestorePoints};
+use hub_homes::Homes;
 use hub_index::Index;
 use hub_live::Live;
 use hub_notice::Notices;
 use hub_plugins::Plugins;
 use hub_postgres::{AccountDatabases, PerAccount};
-use hub_protocol::ai::{Absence, AiTrouble};
+use hub_protocol::{
+    Era,
+    ai::{Absence, AiTrouble},
+};
 use hub_safe::Safe;
+use hub_screens::Screens;
 use hub_wiki::Wikis;
 use tokio::sync::{OnceCell, broadcast, watch};
 use uuid::Uuid;
@@ -84,6 +92,7 @@ use whereabouts::Whereabouts;
 pub struct Setup {
     /// Where the choice of models is kept.
     pub settings_file: PathBuf,
+    pub era: Era,
     /// Where the keys of the providers are kept.
     pub safe: Safe,
     pub home: Home,
@@ -104,8 +113,14 @@ pub struct Setup {
     pub atlas: Atlas,
     /// Whether an account has a mailbox on the hub.
     pub has_mail: HasMail,
+    /// Who looks after somebody, if the account is a child's.
+    pub carers: Carers,
     /// The devices of the house, and whatever else plugins can do.
     pub plugins: Plugins,
+    /// The homes that are connected with this one, and what they see here.
+    pub homes: Homes,
+    /// The pages that people and the AI made.
+    pub screens: Screens,
     /// Everything that can be found.
     pub index: Index,
     /// What everybody knows. The AI writes it, and asks it before every conversation.
@@ -119,8 +134,12 @@ const FAMILY: Uuid = Uuid::from_bytes(*b"the family's hub");
 
 pub type HasMail = Box<dyn Fn(Uuid) -> bool + Send + Sync>;
 
+/// Asked with a person. `None` for everybody who is not a child with an account.
+pub type Carers = Box<dyn Fn(Uuid) -> BoxFuture<'static, anyhow::Result<Option<Vec<Uuid>>>> + Send + Sync>;
+
 /// What the work for all accounts has in common.
 pub struct Shared {
+    era: Era,
     settings: Settings,
     spending: Spending,
     standins: Standins,
@@ -130,8 +149,11 @@ pub struct Shared {
     calendar_providers: hub_calendar::Providers,
     files: Files,
     has_mail: HasMail,
+    carers: Carers,
     atlas: Atlas,
     plugins: Plugins,
+    homes: Homes,
+    screens: Screens,
     index: Index,
     wikis: Wikis,
     notices: Notices,
@@ -186,6 +208,30 @@ impl Shared {
         }
     }
 
+    /// One short answer. A model that thinks for so long that nothing comes of it has not answered, and that must never pass
+    /// for “no” or for “nothing”.
+    async fn few_words(
+        &self,
+        line: &[Candidate],
+        job: &'static str,
+        system: &str,
+        question: String,
+    ) -> Result<String, AskError> {
+        // Small models at home think for thousands of words before they say a single one. Others stop long before that.
+        const MOST: u32 = 8000;
+        let messages = [Message::user(question)];
+        let request =
+            Request { system, tools: &[], messages: &messages, job, max_output: Some(MOST), ..Request::default() };
+        let ((model, _), reply) = self.reply_in_turn(line, &request).await?;
+        match reply.stop {
+            Stop::Length => {
+                tracing::warn!(model = model.name, job, "The answer was cut off, because the model wrote too much");
+                Err(AskError::CutOff)
+            }
+            _ => Ok(reply.text().trim().to_owned()),
+        }
+    }
+
     /// None until the hub has started.
     fn hands(&self) -> Option<Arc<dyn Hands>> {
         self.hands.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -199,10 +245,12 @@ impl Shared {
 /// Why [`Agents::ask`] has no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
-    #[error("the owner of the hub has not chosen an AI yet")]
+    #[error("no administrator has chosen an AI yet")]
     NoModel,
     #[error(transparent)]
     Ai(#[from] hub_ai::Error),
+    #[error("the model wrote too much, so its answer was cut off")]
+    CutOff,
 }
 
 /// The AI of the hub, for everybody. Cheap to clone.
@@ -224,6 +272,7 @@ struct Inner {
 impl Agents {
     pub fn new(setup: Setup) -> anyhow::Result<Self> {
         let shared = Shared {
+            era: setup.era,
             spending: Spending::open(setup.settings_file.with_file_name("ai-spending.json")),
             settings: Settings::open(setup.settings_file, setup.safe)?,
             standins: Standins::default(),
@@ -238,7 +287,10 @@ impl Agents {
             files: setup.files,
             atlas: setup.atlas,
             has_mail: setup.has_mail,
+            carers: setup.carers,
             plugins: setup.plugins,
+            homes: setup.homes,
+            screens: setup.screens,
             index: setup.index,
             wikis: setup.wikis,
             notices: setup.notices,
@@ -277,6 +329,15 @@ impl Agents {
             }
         }
         self.start_keeper().await;
+    }
+
+    /// Stops working for an account that was removed. What is not finished goes on when it is restored.
+    pub fn let_go(&self, user: Uuid) {
+        let account = lock(&self.0.accounts).remove(&user).and_then(|cell| cell.get().cloned());
+        if let Some(account) = account {
+            // Tools that are running get a moment.
+            tokio::spawn(async move { account.stop().await });
+        }
     }
 
     /// Lets the AI look after the wiki of the family, as soon as there is an AI.
@@ -355,15 +416,7 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let request = Request {
-            system,
-            tools,
-            messages,
-            job: "part of the hub",
-            conversation: None,
-            titles: false,
-            max_output: None,
-        };
+        let request = Request { system, tools, messages, job: "part of the hub", ..Request::default() };
         Ok(self.0.shared.reply_in_turn(&line, &request).await?.1)
     }
 
@@ -384,19 +437,8 @@ impl Agents {
         // Searching the web would tell others what is in the request.
         let alone = |(model, choice)| (Model { web_search: false, ..model }, choice);
         let line: Vec<_> = line.into_iter().map(alone).collect();
-        let messages = [Message::user(facts)];
-        let request = Request {
-            system,
-            tools: &[],
-            messages: &messages,
-            job: "few words",
-            conversation: None,
-            titles: false,
-            // Some models think before they say those few words.
-            max_output: Some(2000),
-        };
-        let (_, reply) = self.0.shared.reply_in_turn(&line, &request).await.ok()?;
-        Some(reply.text().trim().to_owned()).filter(|text| !text.is_empty())
+        let answer = self.0.shared.few_words(&line, "few words", system, facts).await;
+        answer.ok().filter(|text| !text.is_empty())
     }
 
     async fn account(&self, user: Uuid, person: Uuid) -> anyhow::Result<Arc<Account>> {
@@ -419,7 +461,12 @@ impl Agents {
             WorksFor::Home => self.0.shared.home.clone(),
             _ => self.0.private_homes.open(id).await?.into(),
         };
-        let account = Account::new(works_for, self.0.shared.clone(), books, private, self.0.live.listen(id));
+        let person = match works_for {
+            WorksFor::Person { person, .. } => Some(person),
+            WorksFor::Chat(_) | WorksFor::Home => None,
+        };
+        let news = self.0.live.listen(id, person);
+        let account = Account::new(works_for, self.0.shared.clone(), books, private, news);
         account.load_autonomy().await?;
         account.resume().await?;
         Ok(account)

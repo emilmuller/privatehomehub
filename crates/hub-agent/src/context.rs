@@ -13,16 +13,17 @@ use hub_protocol::{
 };
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::{
     Shared,
     account::{Account, Space, WorksFor},
     books::{self, Body, Entry, Talk, text_of},
-    clock, folder, initiative, knowledge,
+    children, clock, folder, initiative, knowledge,
     projects::Here,
     skills::{self, CHARACTER, Row},
     standins::Candidate,
-    tidy,
+    tasks, tidy,
     tools::{self, OPEN_TOOLS},
     writing,
 };
@@ -55,17 +56,17 @@ of their own get a table whose id refers to entities. Look for a fitting table b
 want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
 Give people a screen for what they keep track of. It appears in the app next to the calendar and the photos, and works \
 without you.
-Their documents, scans and photos are not in these databases. find_text finds what is written in them, and \
-read_document reads one. find_photos_and_files finds photos and files by what they show, who is in them, where and \
-when, and there are tools to organize them.
+Their documents, scans and photos are not in these databases. search finds them by what is \
+written in them, what they show, who is in them, where and when, and read_document reads one, or only the part you \
+need. There are tools to organize them.
 What the hub does not know, a plugin can bring: a smart home, a device in the network, a service that the family uses. \
 When someone wants to connect something or have it kept up to date, look_at_plugins shows what comes with the hub and \
 how you build one.
 
 # Answering questions
 You know everything the hub knows, as far as {person} may see it. So when someone asks about their home, their things \
-or their lives, look it up. Begin with search, which knows the databases, the wiki and earlier conversations at once. Then there are the calendar, what is written in their files, the chats you are in with read_chat, and their mail \
-with find_mail if you have it. If one of them has \
+or their lives, look it up. Begin with search, which knows the databases, the wiki, their files and what is written in them, their mail and \
+earlier conversations at once. Then there are the calendar, the chats you are in with read_chat, and browse_mail if you have it. If one of them has \
 nothing, try the next one before you say so.
 When the answer comes from a document or a photo, name it and show it with files([\"its id\"]) or photos([\"its id\"]), \
 so that they can check. What counts is what is written there: work out dates and sums from it, and say it when it was read from a \
@@ -83,6 +84,19 @@ Do what you can in the meantime. Then say in one short sentence what is under wa
 {person} gets the result, not the story of how you found it. Say that you could not find out only when none of this \
 is left, with where you looked and what would help, such as a photo of the receipt.
 Ask {person} only what nobody else can know or decide.
+
+# When you cannot do it yet
+You can give yourself and the app abilities that they do not have. So when someone asks for something that nothing here \
+does, look first whether a tool, an action of the app or a screen does it after all. If not, build what is missing, and \
+then do with it what they asked for:
+- something to look at or keep track of: a screen,
+- a detail that is missing on events or people, or something beside a page: an addition,
+- something that should always happen automatically: a rule, or a schedule if it needs judgement,
+- a device or a service that the home cannot reach: a plugin.
+open_screen and look_at_plugins explain how. Build it so that it also serves the next request of this kind, not only this \
+one. Then say in one sentence what is new and where they find it. If only administrators of the hub can decide it, ask \
+one with send_message, and tell {person} that you did. Say that something is not possible only when you know what \
+stands in the way: signing in, encryption, calls, and who may see what stay as they are.
 
 # When you know better
 You want what is good for {person}, and that is not always what they ask for. If it will not get them what they are \
@@ -145,8 +159,8 @@ There are two PostgreSQL databases that you use with SQL and may shape as you li
 Every thing is a row in the table entities, whatever its kind, and links connects any two of them. Kinds with details \
 of their own get a table whose id refers to entities. Look for a fitting table before you create one. When people \
 want to keep track of something new, create what it needs. Describe tables and columns with COMMENT ON.
-If you have find_text, it finds what is written in the documents and photos of the family. Say which one an answer is \
-from. Do not guess what you cannot find.
+If you have read_document, search also finds what is written in the documents and photos of the family. Say which one an \
+answer is from. Do not guess what you cannot find.
 
 # Privacy
 You know nothing that someone told their own AI, and you cannot look it up. If you miss something for that reason, \
@@ -165,6 +179,9 @@ const ON_YOUR_OWN: &str = "\
 # Working on your own
 - You can plan work for later with create_schedule: once, regularly, when something changes, or when something \
 happens that you say in words. If something takes time, plan to go on. Never ask people to come back or remind you.
+- When someone wants something kept up from now on, such as their mail sorted or photos filed, that is a task: create_schedule. They find it \
+on the page Scheduled, with what you did each time. They can also write one there themselves. What people do \
+themselves, such as chores and shopping, goes on the lists on the page To-do instead (to_dos).
 - A task is done when what they wanted has happened, not when you have done one step. If one way does not work, try \
 another one before you give up.
 - Give big independent parts of a task to helpers with delegate. Use run_script for many similar steps.
@@ -279,6 +296,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
                 Some(computer) => folder::instructions(computer, &called, &person),
                 None => FOR_A_PERSON.replace("{called}", &called).replace("{person}", &person),
             };
+            let start = match children::instructions(account, *id, &person).await? {
+                Some(child) => format!("{start}\n\n{child}"),
+                None => start,
+            };
             (person, start)
         }
         WorksFor::Chat(chat) => {
@@ -327,6 +348,10 @@ pub async fn setup(account: &Account, talk: &Talk, scene: &Scene) -> anyhow::Res
     }
     if talk.shown.kind == ConversationKind::Idea {
         system.push_str(&format!("\n\n{}", initiative::instructions(account, &person)));
+    }
+    if talk.shown.task.is_some() {
+        let here = if talk.is_run() { tasks::ONE_TIME } else { tasks::SETTING_UP };
+        system.push_str(&format!("\n\n{}", here.replace("{person}", &person)));
     }
     Ok(Body::Setup { system, tools })
 }
@@ -442,7 +467,7 @@ pub fn knows_private_background(path: &[Entry]) -> bool {
 /// The shape of a database, which saves the AI from looking first. When it gets long, the longest tables are shortened
 /// first, so that what people had it make stays in full next to the big tables of the hub. Without the number of rows,
 /// because this is only sent again when it changes.
-fn map(mut tables: Vec<String>) -> String {
+pub fn map(mut tables: Vec<String>) -> String {
     const IN_FULL: usize = 12_000;
     if tables.is_empty() {
         return "None yet.".into();
@@ -463,7 +488,7 @@ fn map(mut tables: Vec<String>) -> String {
             tables[at] = brief;
         }
     }
-    let note = "Tables with [names] of columns are shortened. describe_data shows all of them.";
+    let note = "Tables with [names] of columns are shortened. describe_data shows them in full if you name them.";
     format!("{note}\n\n{}", short(tables, IN_FULL))
 }
 
@@ -518,11 +543,15 @@ pub struct Seen {
     pub system: String,
     pub tools: Vec<ToolDefinition>,
     pub messages: Vec<Message>,
+    /// What it has in mind from the start is the same in other conversations of the same person.
+    pub shared: usize,
 }
 
 impl Seen {
     pub fn of(path: &[Entry]) -> Self {
-        let mut seen = Self { system: String::new(), tools: vec![], messages: vec![] };
+        let begins = path.iter().map(|entry| &entry.body).find(|body| !matches!(body, Body::Setup { .. }));
+        let shared = usize::from(matches!(begins, Some(Body::Background { .. })));
+        let mut seen = Self { system: String::new(), tools: vec![], messages: vec![], shared };
         let setup = path.iter().rev().find_map(|entry| match &entry.body {
             Body::Setup { system, tools } => Some((system, tools)),
             _ => None,
@@ -545,6 +574,7 @@ impl Seen {
                 "[The conversation so far was too long. These are your notes about the part that was left out. \
                  search and read_conversation find the original words.]\n\n{text}"
             )));
+            seen.shared = 0;
             let from = keeps_from.and_then(|id| path.iter().position(|entry| entry.id == id)).unwrap_or(at);
             // Thoughts are only valid together with everything that was before them.
             seen.messages.extend((from..at).filter_map(told).map(without_thoughts));
@@ -565,6 +595,7 @@ impl Seen {
             system: &self.system,
             tools: &self.tools,
             messages: &self.messages,
+            shared: self.shared,
             job,
             conversation: Some(conversation),
             titles,
@@ -694,6 +725,11 @@ fn opens(body: &Body) -> Vec<String> {
     }
 }
 
+/// A file that came with a message. The AI reads it with a tool when it needs what is in it.
+fn about_file(id: Uuid, name: &str) -> String {
+    format!("[Attached: the file “{}”, id {id}]", tools::first_words(name, 200))
+}
+
 fn message(body: &Body) -> Option<Message> {
     match body {
         Body::Setup { .. } | Body::Summary { .. } | Body::Pause { .. } => None,
@@ -711,6 +747,7 @@ fn message(body: &Body) -> Option<Message> {
                 Content::Image { media_type, data } => {
                     hub_ai::Content::Image { media_type: media_type.clone(), data: data.clone() }
                 }
+                Content::File { id, name } => hub_ai::Content::Text { text: about_file(*id, name) },
             });
             Some(Message::User { content: std::iter::once(note).chain(content).collect() })
         }
@@ -821,9 +858,8 @@ pub async fn summarise(hub: &Shared, who: &Candidate, path: &[Entry]) -> hub_ai:
             tools: &[],
             messages: &messages,
             job: "notes",
-            conversation: None,
-            titles: false,
             max_output: Some(8000),
+            ..Request::default()
         };
         let reply = hub.reply(who, &request, |_| {}).await?;
         spent.usage += reply.usage;

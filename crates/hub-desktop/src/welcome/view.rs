@@ -5,13 +5,18 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
 };
-use hub_client::{Hub, protocol::LinkPurpose};
+use hub_client::{
+    Hub,
+    protocol::{LinkDetails, LinkPurpose},
+};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, CodeField, Door, Field, Icon, Kind, Light, Link, Notice, Portrait, StyledText,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
     TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
-    on_photo, progress_ring, sheet, smooth,
+    on_photo, progress_ring, sheet, smooth, switch,
 };
+
+use hub_app::words::and;
 
 use super::{Ask, Step, Strength, Welcome};
 use crate::{
@@ -52,7 +57,7 @@ impl Welcome {
         let page = self
             .page(cx)
             .px(px(36.))
-            .pt(if can_go_back { px(60.) } else { px(36.) })
+            .pt(if can_go_back { px(12.) } else { px(36.) })
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
@@ -81,6 +86,8 @@ impl Welcome {
                         .max_w(px(424.))
                         .mx_auto()
                         .child(sheet(RADIUS))
+                        // Whatever scrolls stays below the button.
+                        .children(can_go_back.then(|| div().flex_none().h(px(48.))))
                         .child(page)
                         .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
@@ -115,6 +122,9 @@ impl Welcome {
             Step::Prepare => "prepare",
             Step::Making(_) => "making",
             Step::SetUp { .. } => "set-up",
+            Step::Backups { .. } => "backups",
+            Step::Services { .. } => "services",
+            Step::Restore { .. } => "restore",
             Step::Account { .. } => "account",
             Step::SignIn { .. } => "sign-in",
             Step::Code { .. } => "code",
@@ -137,6 +147,9 @@ impl Welcome {
             Step::Prepare => self.prepare(cx),
             Step::Making(making) => self.making(making, cx),
             Step::SetUp { .. } => self.set_up(cx),
+            Step::Backups { found, .. } => self.backups(found.as_deref(), cx),
+            Step::Services { .. } => self.services(cx),
+            Step::Restore { source, .. } => self.restore(source, cx),
             Step::Account { hub, details, .. } => {
                 let (title, text) = match details.purpose {
                     LinkPurpose::Claim => {
@@ -156,7 +169,7 @@ impl Welcome {
                         ("Choose a new password".to_owned(), format!("For {who} at {}.", hub.info().name))
                     }
                 };
-                self.account(details.purpose, title, text, cx)
+                self.account(details, title, text, cx)
             }
             Step::SignIn { hub, who } => self.sign_in(hub.info().name.clone(), who.as_ref(), cx),
             Step::Code { hub, who } => self.ask_code(&hub.info().name, &who.person, cx),
@@ -276,7 +289,7 @@ impl Welcome {
             .gap(px(11.))
             .h(px(20.))
             .text_caption(&cx.style())
-            .child(Light::new("searching", px(12.)).working(true))
+            .child(AssistantIcon::new("searching", px(12.)).working(true))
             .child("Searching your network…");
         let page = column()
             .child(heading("Connect to your hub", "Choose a hub on your network.", cx))
@@ -323,18 +336,40 @@ impl Welcome {
             .child(self.field(Ask::HubName, "Name of your home").icon(Icon::Home).hint("Shown to everyone you invite."))
             .child(self.field(Ask::Name, "Your name").icon(Icon::Person).content_type(InputContentType::Name))
             .child(self.go_on("Next", cx))
-            .children((!self.has_made_hub).then(|| {
-                Link::new(
-                    "another",
-                    "Connect to an existing hub",
-                    cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
-                )
-            }))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(Link::new(
+                        "restore",
+                        "Restore from backup",
+                        cx.listener(|this, _, window, cx| this.choose_backup(window, cx)),
+                    ))
+                    .children((!self.has_made_hub).then(|| {
+                        Link::new(
+                            "another",
+                            "Connect to an existing hub",
+                            cx.listener(|this, _, window, cx| this.use_another_hub(window, cx)),
+                        )
+                    })),
+            )
     }
 
-    fn account(&self, purpose: LinkPurpose, title: String, text: String, cx: &mut Context<Self>) -> Div {
+    fn account(&self, details: &LinkDetails, title: String, text: String, cx: &mut Context<Self>) -> Div {
         let asks = self.asks();
-        let action = if purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
+        let action = if details.purpose == LinkPurpose::Recover { "Save and sign in" } else { "Create account" };
+        let first_names: Vec<_> = details.managed_by.iter().filter_map(|name| name.split_whitespace().next()).collect();
+        let managers = and(&first_names);
+        let (managed, lost) = match &managers {
+            None => (None, "Nobody can recover your password for you, so keep it safe.".to_owned()),
+            Some(managers) => (
+                Some(Notice::new(Tone::Info, format!("Managed by {managers}")).text(
+                    "They can change your profile, sign out your devices, reset your password, and decide who in \
+                     other homes can contact you.",
+                )),
+                format!("If you forget your password, ask {managers}."),
+            ),
+        };
         column()
             .child(heading(title, text, cx))
             .child(self.notice(cx))
@@ -362,19 +397,20 @@ impl Welcome {
                         self.strength.filter(|_| self.trouble.is_none()).map(|strength| meter(strength, cx)),
                     )),
             )
-            .children(self.next_time(cx))
+            .child(self.next_time(cx))
+            .children(managed)
             .child(self.go_on(action, cx))
-            .child(div().text_caption(&cx.style()).child("Nobody can recover your password for you, so keep it safe."))
+            .child(div().text_caption(&cx.style()).child(lost))
     }
 
     fn assistant(&self, cx: &mut Context<Self>) -> Div {
         let has_name = !self.form.is_empty(Ask::Assistant, cx);
         let text = "Your home has an AI assistant that answers questions and helps in your chats.";
         column()
-            .child(Light::new("assistant", px(56.)).working(has_name))
+            .child(AssistantIcon::new("assistant", px(56.)).working(has_name))
             .child(heading("Name your assistant", text, cx))
             .child(self.notice(cx))
-            .child(self.field(Ask::Assistant, "Name").icon(Icon::Sparkle).hint("You can change this later."))
+            .child(self.field(Ask::Assistant, "Name").icon(Icon::Assistant).hint("You can change this later."))
             .child(self.go_on("Finish", cx))
     }
 
@@ -396,6 +432,7 @@ impl Welcome {
         };
         column()
             .child(top)
+            .children(self.restored_notice())
             .child(self.notice(cx))
             .when(who.is_none(), |this| {
                 this.child(
@@ -408,7 +445,7 @@ impl Welcome {
                     .password()
                     .content_type(InputContentType::Password),
             )
-            .children(self.next_time(cx))
+            .child(self.next_time(cx))
             .child(div().flex().flex_col().gap(px(10.)).child(self.go_on("Sign in", cx)).children(
                 passkeys::are_possible().then(|| {
                     Button::new("passkey", "Sign in with a passkey")
@@ -436,7 +473,10 @@ impl Welcome {
             .child(smooth("help").in_gap(GAP).children(self.shows_help.then(|| {
                 let command = "homehub-server recover USERNAME";
                 Notice::new(Tone::Info, "You need a reset link")
-                    .text("The hub's owner can create one by running this command on the hub's computer:")
+                    .text(
+                        "If someone manages your account, they can create one under “People”. Otherwise, the hub's \
+                         owner can run this command on the hub's computer:",
+                    )
                     .child(
                         div()
                             .pt(px(6.))
@@ -507,22 +547,30 @@ impl Welcome {
         (!self.is_shared()).then(|| Link::new("somebody", "Use another account", go))
     }
 
-    /// A question that only comes up when somebody else uses this computer too.
-    fn next_time(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// Whoever has this computer to themselves only says whether they stay signed in. Those who share it have more to
+    /// choose from.
+    fn next_time(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
         let pick = cx.listener(|this, way_in: &WayIn, _, cx| {
             this.way_in = *way_in;
             cx.notify();
         });
-        let style = cx.style();
-        self.is_shared().then(|| {
+        let choice = if self.is_shared() {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_label(&style).child("Next time, sign in with"))
+                .child(div().text_label(&style).child("Next time on this computer"))
                 .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
-                .child(div().text_caption(&style).child(self.way_in.words()))
-        })
+        } else {
+            let before = self.who.as_ref().map(|known| known.person.way_in);
+            let otherwise = before.filter(|way_in| *way_in != WayIn::Open).unwrap_or(WayIn::Password);
+            let stays = self.way_in == WayIn::Open;
+            div().flex().child(switch("stay", "Stay signed in", stays, cx, move |stays, window, cx| {
+                pick(if stays { &WayIn::Open } else { &otherwise }, window, cx)
+            }))
+        };
+        div().flex().flex_col().gap(px(6.)).child(choice).child(div().text_caption(&style).child(self.way_in.words()))
     }
 
     pub(super) fn field(&self, ask: Ask, label: &'static str) -> Field {

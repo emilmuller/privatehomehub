@@ -4,15 +4,17 @@
 use std::collections::{HashMap, HashSet};
 
 use hub_dates::{Happening, expand};
-use hub_protocol::calendar::{
-    AgendaRequest, Audience, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence,
+use hub_protocol::{
+    Audience,
+    calendar::{AgendaRequest, Calendar, CalendarContent, EditCalendar, EventDetails, Look, Occurrence},
+    homes::Access,
 };
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    CalendarError, Calendars, Result, Stores, Viewer, agenda, check_event, ics, invalid,
-    store::{Change, Row},
+    CalendarError, Calendars, Result, Stores, Viewer, agenda, check_event, homes, ics, invalid,
+    store::{Change, Row, Store},
 };
 
 /// How much of a calendar that fills itself is written out, in days before and after today.
@@ -29,8 +31,17 @@ pub struct Shelf<'a> {
     viewer: Viewer,
     /// Whether that includes what only this person can see.
     private: bool,
+    /// The only calendar on it, and what can be done with that, if this is for another home. See [`homes`].
+    lent: Option<Lent>,
     /// Programs do not say where they are. The hub is at home, so its time zone is a good guess.
     zone: TimeZone,
+}
+
+struct Lent {
+    calendar: Uuid,
+    access: Access,
+    /// Who can see it here. What it shows from other calendars must be for the same people, or for everybody at home.
+    audience: Audience,
 }
 
 /// An event and the occurrences of it that are different.
@@ -39,12 +50,14 @@ pub struct Item {
     pub name: String,
     pub event: Row,
     pub changed: Vec<Row>,
+    /// What another home may do with it, if this is what they see.
+    pub seen_with: Option<Access>,
 }
 
 impl Item {
     fn new(event: Row) -> Self {
         let name = event.file.clone().unwrap_or_else(|| format!("{}.ics", event.id));
-        Self { name, event, changed: vec![] }
+        Self { name, event, changed: vec![], seen_with: None }
     }
 
     fn rows(&self) -> impl Iterator<Item = &Row> {
@@ -54,7 +67,9 @@ impl Item {
     /// Changes whenever anything in the file does.
     pub fn tag(&self) -> String {
         hub_dav::tag(
-            self.rows().flat_map(|row| [row.id.to_string(), row.version.to_string(), row.updated_at.to_string()]),
+            self.rows()
+                .flat_map(|row| [row.id.to_string(), row.version.to_string(), row.updated_at.to_string()])
+                .chain(self.seen_with.map(|access| format!("{access:?}"))),
         )
     }
 
@@ -73,17 +88,42 @@ impl Item {
 
 impl Calendars {
     pub async fn shelf(&self, viewer: Viewer, private: bool) -> Result<Shelf<'_>> {
-        Ok(Shelf { calendars: self, stores: self.stores(viewer).await?, viewer, private, zone: TimeZone::system() })
+        let stores = self.stores(viewer).await?;
+        Ok(Shelf { calendars: self, stores, viewer, private, lent: None, zone: TimeZone::system() })
     }
 }
 
 impl Shelf<'_> {
+    /// Leaves nothing on it but what another home may see of one calendar.
+    pub async fn lend(&mut self, calendar: Uuid, access: Access) -> Result<()> {
+        let audience = self.stores.calendar(calendar).await.map_or(Audience::Home, |found| found.audience);
+        self.private = audience == Audience::Private;
+        self.lent = Some(Lent { calendar, access, audience });
+        Ok(())
+    }
+
+    pub fn store(&self, calendar: &Calendar) -> Result<&Store> {
+        self.stores.of(calendar.audience)
+    }
+
+    /// Whether calendars for these people can be seen here.
+    fn shows(&self, audience: Audience) -> bool {
+        audience == Audience::Home
+            || match &self.lent {
+                Some(lent) => audience == lent.audience,
+                None => self.private,
+            }
+    }
+
     /// Combined calendars are left out, because programs would show everything in them twice.
     pub async fn calendars(&self) -> Result<Vec<Calendar>> {
         let mut all = self.stores.calendars().await?;
+        if let Some(lent) = &self.lent {
+            all.retain(|calendar| calendar.id == lent.calendar);
+            return Ok(all);
+        }
         all.retain(|calendar| {
-            (self.private || calendar.audience == Audience::Family)
-                && !matches!(calendar.details.content, CalendarContent::Combined { .. })
+            self.shows(calendar.audience) && !matches!(calendar.details.content, CalendarContent::Combined { .. })
         });
         Ok(all)
     }
@@ -93,10 +133,24 @@ impl Shelf<'_> {
     }
 
     pub async fn items(&self, calendar: &Calendar) -> Result<Vec<Item>> {
+        let Some(Lent { access, .. }) = self.lent else { return self.all_items(calendar).await };
+        let all = self.stores.calendars().await?.into_iter().map(|calendar| (calendar.id, calendar)).collect();
+        let mut items = vec![];
+        for part in agenda::real_calendars(&all, vec![calendar.id]) {
+            // What yet another home shares with this one is not ours to show.
+            let is_theirs = matches!(part.details.content, CalendarContent::Shared { .. });
+            if !is_theirs && self.shows(part.audience) {
+                items.extend(self.all_items(part).await?.into_iter().flat_map(|item| homes::shown(item, access)));
+            }
+        }
+        Ok(items)
+    }
+
+    async fn all_items(&self, calendar: &Calendar) -> Result<Vec<Item>> {
         if !calendar.details.content.has_events() {
             return self.found_days(calendar).await;
         }
-        let rows = self.stores.of(calendar.audience).events_of(calendar.id).await?;
+        let rows = self.stores.of(calendar.audience)?.events_of(calendar.id).await?;
         let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
         let mut items: Vec<_> = events.into_iter().map(Item::new).collect();
         let places: HashMap<Uuid, usize> =
@@ -177,8 +231,19 @@ impl Shelf<'_> {
     pub async fn put(&self, calendar: &Calendar, name: &str, text: &str, before: Option<Item>) -> Result<()> {
         let calendar = self.stores.writable(calendar.id).await?;
         let zone = self.zone.iana_name().unwrap_or("UTC");
+        let before = match before {
+            Some(shown) if self.lent.is_some() => Some(self.whole(&calendar, shown).await?),
+            before => before,
+        };
         let known = before.as_ref().and_then(|item| item.event.repeat.as_ref());
-        let read = ics::read_again(text, calendar.id, self.viewer.person, zone, known)?;
+        let mut read = ics::read_again(text, calendar.id, self.viewer.person, zone, known)?;
+        if self.lent.is_some() {
+            // Whoever let them do that did not write it. And when to remind whom is nothing that they decide.
+            for row in &mut read.rows {
+                row.created_by = None;
+                row.reminders.clear();
+            }
+        }
         if let Some(problem) = read.skipped.into_iter().next() {
             return invalid(problem);
         }
@@ -199,6 +264,9 @@ impl Shelf<'_> {
                 let gone = |old: &&Row| !changed.iter().any(|row| row.original == old.original);
                 changes.extend(before.changed.iter().filter(gone).map(|old| Change::Delete(old.id)));
                 keep(&mut event, &before.event);
+                if self.lent.is_some() {
+                    event.reminders.clone_from(&before.event.reminders);
+                }
                 changes.push(Change::Update(checked(event.clone())?));
                 stored = before.changed;
             }
@@ -210,21 +278,37 @@ impl Shelf<'_> {
             changes.push(match stored.iter().find(|old| old.original == row.original) {
                 Some(old) => {
                     keep(&mut row, old);
+                    if self.lent.is_some() {
+                        row.reminders.clone_from(&old.reminders);
+                    }
                     Change::Update(checked(row)?)
                 }
-                None => Change::Add(checked(like(row, &event))?),
+                None => {
+                    if self.lent.is_some() {
+                        row.reminders.clone_from(&event.reminders);
+                    }
+                    Change::Add(checked(like(row, &event))?)
+                }
             });
         }
         // A list of dates without a pattern. From now on these are events of their own.
         for row in events {
             changes.push(Change::Add(checked(Row { uid: None, ..like(row, &event) })?));
         }
-        self.calendars.save(self.stores.of(calendar.audience), changes).await.map(drop)
+        self.calendars.save(self.stores.of(calendar.audience)?, changes).await.map(drop)
+    }
+
+    /// An event that another home sees, with everything it does not see.
+    async fn whole(&self, calendar: &Calendar, shown: Item) -> Result<Item> {
+        let items = self.all_items(calendar).await?;
+        let item = items.into_iter().find(|item| item.name == shown.name).ok_or(CalendarError::NotFound)?;
+        let is_same = Item { seen_with: shown.seen_with, ..item };
+        if is_same.tag() == shown.tag() { Ok(is_same) } else { Err(CalendarError::Conflict) }
     }
 
     pub async fn delete(&self, calendar: &Calendar, item: Item) -> Result<()> {
         let calendar = self.stores.writable(calendar.id).await?;
-        self.stores.of(calendar.audience).apply(vec![Change::Delete(item.event.id)]).await
+        self.stores.of(calendar.audience)?.apply(vec![Change::Delete(item.event.id)]).await
     }
 
     /// Gives a calendar another name or color.
@@ -290,6 +374,8 @@ fn found_day(day: Occurrence) -> Row {
         None,
     );
     row.id = Uuid::new_v8(hub_dav::digest([&name]).to_be_bytes());
+    // The weather of a day has other notes every few hours.
+    row.version = i64::from(hub_dav::digest([&row.location, &row.notes]) as u32);
     row.updated_at = Timestamp::UNIX_EPOCH;
     row
 }

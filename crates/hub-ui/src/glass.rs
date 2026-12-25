@@ -12,7 +12,7 @@ use crate::{
     ActiveStyle, Style,
     colors::clear,
     has_scene,
-    motion::blend,
+    motion::{blend, settle},
     outside::{Foot, Frosted, Glazed, MELTS},
 };
 
@@ -74,12 +74,20 @@ pub fn melt(from: Rc<Cell<Pixels>>, window: &Window, cx: &App) -> impl IntoEleme
         )
     };
     let is_there = foot.is_some();
-    div()
+    // Both begin when the new one is there, which can be long after the picture.
+    let goes_as = if is_there { "melted" } else { "melts-soon" };
+    let all = div()
         .absolute()
         .inset_0()
         // Until there is a picture, words need something dark all the same.
-        .child(part(before, "melted", if is_there { goes } else { |_| 1. }))
-        .when(is_there, |this| this.child(part(foot, "melts", comes)))
+        .child(part(before, goes_as, if is_there { goes } else { |_| 1. }))
+        .when(is_there, |this| this.child(part(foot, "melts", comes)));
+    // A scene ends where it has melted, so that has to be there at once. Everything else comes softly.
+    if has_scene(cx) {
+        return all.into_any_element();
+    }
+    let comes = Animation::new(MELTS_IN).with_easing(settle);
+    all.with_animation("melting", comes, |this, t| this.opacity(t)).into_any_element()
 }
 
 /// All of what is below `from`.
@@ -118,8 +126,9 @@ pub fn pane(radius: Pixels) -> impl IntoElement {
         |_, _, _| {},
         move |bounds, (), window, cx| {
             let radii = Corners::all(radius);
-            if !has_scene(cx) {
-                let c = &cx.style().colors;
+            let style = cx.style();
+            if !style.on_photo {
+                let c = &style.colors;
                 return window.paint_quad(quad(bounds, radii, c.card, px(1.), c.card_border, BorderStyle::Solid));
             }
             let light = linear_gradient(

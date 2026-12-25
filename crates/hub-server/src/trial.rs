@@ -46,13 +46,15 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ),
     ("hub-apps", &["/apps"]),
     ("hub-calendar", &["/calendars", "/calendar/providers", "/calendar/accounts"]),
+    ("hub-changes", &["/changes?time_zone=UTC"]),
+    ("hub-contacts", &["/contacts"]),
     // Asking for the day makes the AI write about it. What it is made of comes from the others.
     ("hub-day", &[]),
     (
         "hub-files",
         &[
             "/folders",
-            "/files?space=household",
+            "/files?space=home",
             "/files?space=private",
             "/files/recent",
             "/files/tree",
@@ -64,6 +66,7 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
             "/albums",
         ],
     ),
+    ("hub-front", &["/home/page?time_zone=UTC&is_check=true"]),
     ("hub-home", &["/people", "/home/location", "/restore-points"]),
     ("hub-homes", &["/homes"]),
     ("hub-mail", &["/mail/mailboxes", "/mail/counts", "/mail/drafts"]),
@@ -73,11 +76,17 @@ const FIRST_QUESTIONS: &[(&str, &[&str])] = &[
     ("hub-papers", &["/papers"]),
     ("hub-plugins", &["/house", "/plugins"]),
     ("hub-posts", &["/posts"]),
-    ("hub-screens", &["/screens"]),
+    ("hub-projects", &["/ai/projects"]),
+    ("hub-screens", &["/screens", "/arrangement", "/customizations"]),
     ("hub-sources", &["/sources"]),
     ("hub-vault", &["/me", "/devices", "/people/pictures"]),
-    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=mine", "/wiki/questions"]),
+    ("hub-wiki", &["/wiki", "/wiki/history", "/wiki/memos?of=home", "/wiki/memos?of=private", "/wiki/questions"]),
 ];
+
+/// Paths that show something of every part of the home, to whoever asks.
+pub fn first_questions() -> impl Iterator<Item = &'static str> {
+    FIRST_QUESTIONS.iter().flat_map(|(_, questions)| *questions).copied()
+}
 
 /// Looks at everything once with the eyes of everybody who lives here.
 pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<Vec<Trouble>> {
@@ -92,8 +101,8 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
         lacks(Some(user), databases.private_homes.open(user).await?.home.missing_parts().await?);
     }
     for (user, _) in databases.vault.owners().await? {
-        for question in FIRST_QUESTIONS.iter().flat_map(|(_, questions)| *questions) {
-            let request = HubRequest { method: "GET", path: (*question).into(), body: None };
+        for question in first_questions() {
+            let request = HubRequest { method: "GET", path: question.into(), body: None };
             let what = match inside.ask(user, request).await {
                 // Some things are only for the owner, who is asked as well.
                 Ok((200 | 403, _)) => continue,
@@ -105,7 +114,7 @@ pub async fn troubles(inside: &Inside, databases: &Databases) -> anyhow::Result<
                 Ok((status, _)) => format!("Couldn't load {question}: error {status}"),
                 Err(error) => format!("Couldn't load {question}: {error:#}"),
             };
-            troubles.push(Trouble { user: Some(user), part: (*question).into(), what });
+            troubles.push(Trouble { user: Some(user), part: question.into(), what });
         }
     }
     Ok(troubles)

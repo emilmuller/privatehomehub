@@ -15,7 +15,7 @@ use hub_crypto::{device::DevicePublicKey, password::PendingLogin, secret::hash_s
 use hub_live::To;
 use hub_protocol::{
     CodeFinish, CodeLoginStarted, CodeStart, CodeStarted, InspectLink, LinkDetails, LinkPurpose, LoginFinish,
-    LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted,
+    LoginStart, LoginStarted, Me, NewDevice, ProblemCode, RegisterFinish, RegisterStart, RegisterStarted, Role,
     SignedIn as SignedInReply, clean_name, normalize_username,
 };
 use hub_vault::NewAccount;
@@ -25,7 +25,7 @@ use uuid::Uuid;
 use crate::{
     app::{App, LOGIN_TIMEOUT},
     away::endpoint,
-    live::{ACCOUNTS, DEVICES},
+    live::ACCOUNTS,
     throttle::Throttle,
 };
 
@@ -128,10 +128,17 @@ fn malformed() -> ApiError {
 
 async fn inspect_link(State(app): State<App>, Json(body): Json<InspectLink>) -> Result<Json<LinkDetails>, ApiError> {
     let link = app.vault.link(&body.secret).await?;
+    let carers = match link.role {
+        Role::Child => app.vault.carers().await?.remove(&link.person_id).unwrap_or_default(),
+        _ => vec![],
+    };
+    let people = app.home.people().await?;
+    let name = |id: Uuid| people.iter().find(|person| person.id == id).map(|person| person.name.clone());
     Ok(Json(LinkDetails {
         purpose: link.purpose,
         hub_name: app.vault.hub().await?.name,
-        person_name: app.home.person(link.person_id).await?.map(|person| person.name),
+        person_name: name(link.person_id),
+        managed_by: carers.into_iter().filter_map(name).collect(),
         username: app.vault.account_of(link.person_id).await?.map(|account| account.username),
     }))
 }
@@ -275,7 +282,7 @@ pub(crate) async fn signed_in(app: &App, token: String) -> Result<Json<SignedInR
         .device_for_token(&token)
         .await?
         .ok_or_else(|| ApiError::internal("a device that just signed in is missing"))?;
-    app.live.tell(To::User(device.user_id), DEVICES);
+    app.devices_changed(device.user_id).await?;
     Ok(Json(SignedInReply {
         token,
         wrapped_account_key: app.vault.wrapped_account_key(device.user_id).await?.into(),
@@ -296,6 +303,6 @@ async fn lock(State(app): State<App>, device: SignedIn) -> Result<StatusCode, Ap
 
 async fn sign_out(State(app): State<App>, device: SignedIn) -> Result<StatusCode, ApiError> {
     app.vault.sign_out(&device, device.device_id).await?;
-    app.live.tell(To::User(device.user_id), DEVICES);
+    app.devices_changed(device.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -5,7 +5,7 @@ use std::{path::PathBuf, pin::Pin, rc::Rc};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, ElementId, Entity, Pixels, Point, Window, point, px};
 use hub_app::{Account, ask_files, ask_folders, failure, online};
-use hub_client::protocol::{Album, NewAlbum, Person, Space};
+use hub_client::protocol::{Album, Audience, NewAlbum, Person};
 use hub_ui::{Button, Icon, Kind, Picked, close_dialog, menu, open_menu};
 pub use hub_ui::{NameForm, ask_name};
 use uuid::Uuid;
@@ -28,12 +28,12 @@ pub fn ask_for_photos(uploads: Entity<Uploads>, window: &mut Window, cx: &mut Ap
 }
 
 fn for_whom() -> Vec<Picked> {
-    vec![Picked::from("For everyone at home").icon(Icon::People), Picked::from("Only me").icon(Icon::Lock)]
+    vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)]
 }
 
 /// For an answer to [`for_whom`].
-fn space_of(index: usize) -> Space {
-    if index == 0 { Space::Household } else { Space::Private }
+fn space_of(index: usize) -> Audience {
+    if index == 0 { Audience::Home } else { Audience::Private }
 }
 
 fn photos_for(index: usize, uploads: Entity<Uploads>, window: &Window, cx: &mut App) {
@@ -67,14 +67,21 @@ pub fn album(
     id: impl Into<ElementId>,
     trigger: Button,
     albums: Vec<Album>,
-    space: Space,
+    space: Audience,
     on_pick: impl Fn(Uuid, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let albums: Vec<Album> = albums.into_iter().filter(|album| album.space == space && album.home.is_none()).collect();
+    // Into one of another home goes a copy, whoever can see the photo here.
+    let (mut albums, theirs): (Vec<Album>, Vec<Album>) = albums.into_iter().partition(|album| album.home.is_none());
+    albums.retain(|album| album.space == space);
+    let own = albums.len();
+    albums.extend(theirs.into_iter().filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)));
     let mut options = vec![Picked::from("New album…").icon(Icon::Add)];
     options.extend(albums.iter().enumerate().map(|(index, album)| {
-        let option = Picked::from(album.name.clone()).icon(Icon::Album);
-        if index == 0 { option.divided() } else { option }
+        let option = match &album.home {
+            Some(home) => Picked::from(format!("{} ({})", album.name, home.name)).icon(Icon::Named("homes")),
+            None => Picked::from(album.name.clone()).icon(Icon::Album),
+        };
+        if index == 0 || index == own { option.divided() } else { option }
     }));
     let on_pick = Rc::new(on_pick);
     menu(id, trigger, Anchor::BottomCenter, options, move |index, window, cx| {
@@ -103,7 +110,12 @@ pub fn ask_for_album(
     open_menu(at, for_whom(), pick, window, cx);
 }
 
-fn new_album(space: Space, on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+fn new_album(
+    space: Audience,
+    on_made: impl Fn(Uuid, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let on_made = Rc::new(on_made);
     let form = move |window: &mut Window, cx: &mut Context<NameForm>| {
         NameForm::new("Name", "Create", window, cx, move |name, window, cx| {

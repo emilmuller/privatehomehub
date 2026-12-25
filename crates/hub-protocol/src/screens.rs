@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{house::DeviceKind, notices::Weight};
+use crate::{Audience, HomeOf, house::DeviceKind, notices::Weight};
 
 /// A screen as it appears in the list of places to go.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,20 +23,48 @@ pub struct Screen {
     pub icon: String,
     /// What it is for, in one sentence.
     pub about: String,
-    /// Only for the person who asks. Everybody at home sees the others.
-    pub private: bool,
+    pub audience: Audience,
     /// The private one with the same name, if this person has one. The two are one place in the app, where people
     /// switch between what is for everybody and what only they see.
     #[serde(default)]
     pub mine: Option<Uuid>,
+    /// Whether it is a page of its own. Some only add to other pages, or work in the background.
+    #[serde(default = "yes")]
+    pub page: bool,
+    /// What it adds to other pages.
+    #[serde(default)]
+    pub adds: Vec<Addition>,
+    /// The page of the apps that it stands in for.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// Set if another home shares it. Its program and what it shows stay there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeOf>,
 }
 
-/// What somebody pinned to their Home.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Dock {
-    /// The ids of features, such as `mail`, and screens as `screen:` with their id. None as long as somebody has not
-    /// chosen, and then the app decides.
-    pub places: Option<Vec<String>>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Addition {
+    /// The page, or the place in it, see [`crate::customize::SPOTS`].
+    pub spot: String,
+    /// The program that does it, for [`Touch::on`]. That can be what only this person has.
+    pub from: Uuid,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What a program adds something to, when it is shown inside of a page of the apps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subject {
+    /// The page, or the place in it, such as `calendar.event`.
+    pub spot: String,
+    /// The thing it is about. Nothing for a whole page.
+    #[serde(default)]
+    pub id: Option<Uuid>,
+    /// Which one of those that repeat.
+    #[serde(default)]
+    pub day: Option<Date>,
 }
 
 /// What somebody does with a screen, or nothing at all to see it.
@@ -46,6 +74,8 @@ pub struct Touch {
     /// What the screen remembers while somebody looks at it, such as the tab they are on.
     pub state: Map<String, Value>,
     pub act: Option<Doing>,
+    /// Shows what it adds there instead of its own page.
+    pub on: Option<Subject>,
     /// Where this device is, such as `Europe/Copenhagen`.
     pub time_zone: Option<String>,
 }
@@ -460,6 +490,9 @@ pub struct Form {
     pub button: Option<String>,
     /// [`Act::Run`], or [`Act::Ask`] to give the answers to the AI.
     pub done: Act,
+    /// Has no button and is saved as soon as somebody changes something. For details of one thing.
+    #[serde(default)]
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

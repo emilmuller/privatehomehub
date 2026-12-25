@@ -43,6 +43,7 @@ fn thing(mail: MailRow, is_hidden: bool) -> Thing {
         parts: parts.into_iter().filter(|part: &Part| !part.text.is_empty()).collect(),
         at: Some(mail.at.to_jiff()),
         labels: labels.into_iter().filter(|(has, _)| *has).map(|(_, label)| label.into()).collect(),
+        with: vec![mail.mailbox],
     }
 }
 
@@ -93,7 +94,10 @@ impl Source for Mail {
             let Some(store) = self.shelf(audience).await? else { return Ok(vec![]) };
             let hidden = store.hidden(ids).await?;
             let mails = store.findable_mails(ids).await?.into_iter();
-            Ok(mails.map(|mail| (hidden.contains(&mail.id), mail)).map(|(is_hidden, mail)| thing(mail, is_hidden)).collect())
+            Ok(mails
+                .map(|mail| (hidden.contains(&mail.id), mail))
+                .map(|(is_hidden, mail)| thing(mail, is_hidden))
+                .collect())
         })
     }
 
@@ -138,10 +142,13 @@ mod tests {
             quoted: "Earlier".into(),
             files: Json(vec![file]),
             has_page: false,
+            is_designed: false,
             unsubscribe: None,
+            is_automatic: false,
             is_mine,
             seen: true,
             flagged: false,
+            thread: Uuid::nil(),
         };
         thing(mail, is_hidden)
     }

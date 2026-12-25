@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_protocol::calendar::Audience;
+use hub_protocol::Audience;
 use uuid::Uuid;
 
 use crate::{CalendarError, Calendars, Result, Viewer, store::Back};
@@ -59,7 +59,7 @@ impl Calendars {
         let stores = self.stores(viewer).await?;
         let steps = self.undos.take(viewer.user, id).ok_or(CalendarError::NotFound)?;
         for (audience, back) in steps.into_iter().rev() {
-            stores.of(audience).go_back(back).await?;
+            stores.of(audience)?.go_back(back).await?;
         }
         Ok(())
     }

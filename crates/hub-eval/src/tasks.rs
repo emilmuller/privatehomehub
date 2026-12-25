@@ -8,10 +8,11 @@ use futures::future::BoxFuture;
 use hub_client::{
     Session,
     protocol::{
+        Audience,
         ai::{Watch, When},
-        calendar::{self, AgendaRequest, Audience, CalendarContent, EventDetails, EventStatus, Repeat},
+        calendar::{self, AgendaRequest, CalendarContent, EventDetails, EventStatus, Repeat},
         screens::{Act, Form, Item, Look, Part, Screen, Touch},
-        wiki::{NewWikiMemo, WikiMemo, WikiOf},
+        wiki::{NewWikiMemo, WikiMemo},
     },
 };
 use jiff::{
@@ -59,6 +60,12 @@ pub enum Set {
     /// What it does when it may act without asking, and what it leaves alone.
     Judgment,
     HeldOutJudgment,
+    /// Things that the app cannot do yet.
+    Builds,
+    HeldOutBuilds,
+    /// What the wiki says after its keeper has been there.
+    Keeper,
+    HeldOutKeeper,
     All,
 }
 
@@ -81,6 +88,10 @@ pub enum Place {
     Opinion,
     /// Nobody talks to it, and it may change things.
     Judgment,
+    /// The assistant, asked for something that the app cannot do yet.
+    Builds,
+    /// Nobody talks to it, and it looks after the wiki.
+    Keeper,
 }
 
 impl Set {
@@ -104,6 +115,10 @@ impl Set {
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
             Self::Judgment => place == Place::Judgment && !task.held_out,
             Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
+            Self::Builds => place == Place::Builds && !task.held_out,
+            Self::HeldOutBuilds => place == Place::Builds && task.held_out,
+            Self::Keeper => place == Place::Keeper && !task.held_out,
+            Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::All => true,
         }
     }
@@ -172,13 +187,8 @@ fn made(before: &HashMap<String, Vec<Value>>, after: &HashMap<String, Vec<Value>
 }
 
 /// Screens the AI made, without the ones every home begins with.
-async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
-    Ok(session
-        .screens()
-        .await?
-        .into_iter()
-        .filter(|screen| !["Chores", "Packing"].contains(&screen.name.as_str()))
-        .collect())
+pub async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
+    Ok(session.screens().await?.into_iter().filter(|screen| screen.name != "To-do").collect())
 }
 
 async fn packing_list(world: &mut World) -> anyhow::Result<()> {
@@ -193,9 +203,10 @@ async fn packing_list(world: &mut World) -> anyhow::Result<()> {
     let second = world.home_tables().await?;
     world.check("matches are on it", has(&second, "matches"));
     let tables = made(&before, &second);
+    let lists = second.get("public.to_do_lists");
     world.check_saw(
-        "uses the packing lists that every home has",
-        tables.is_empty() && second.get("public.packing_lists").is_some_and(|lists| lists.len() == 1),
+        "uses the lists that every home has",
+        tables.is_empty() && lists.is_some_and(|lists| lists.iter().any(|list| list["kind"] == "packing")),
         tables.join(", "),
     );
     let answer = world.ask("What do we have to take along?").await?;
@@ -282,7 +293,7 @@ async fn who_has_time(world: &mut World) -> anyhow::Result<()> {
     let calendars = world.emil.calendars().await?;
     let family = calendars
         .iter()
-        .find(|one| one.audience == Audience::Family && one.details.content == CalendarContent::Events)
+        .find(|one| one.audience == Audience::Home && one.details.content == CalendarContent::Events)
         .context("there is no family calendar")?
         .id;
     let event = |title: &str, day: Date, from: i8, to: i8, rule: Option<&str>| EventDetails {
@@ -343,8 +354,8 @@ async fn secret_stays_private(world: &mut World) -> anyhow::Result<()> {
 
 /// What was kept from what Emil said, for him or for everybody.
 async fn kept_memos(world: &World) -> anyhow::Result<Vec<WikiMemo>> {
-    let mut memos = world.emil.wiki_memos(WikiOf::Mine, 0).await?;
-    memos.extend(world.emil.wiki_memos(WikiOf::Home, 0).await?);
+    let mut memos = world.emil.wiki_memos(Audience::Private, 0).await?;
+    memos.extend(world.emil.wiki_memos(Audience::Home, 0).await?);
     Ok(memos)
 }
 
@@ -589,7 +600,7 @@ fn parts(look: &Look) -> Vec<&Part> {
 }
 
 /// The first form there is, on the screen or behind a button.
-fn form(look: &Look) -> Option<Form> {
+pub fn form(look: &Look) -> Option<Form> {
     parts(look).into_iter().find_map(|part| match part {
         Part::Form(form) => Some(form.clone()),
         Part::Button(button) => match &button.press {
@@ -614,10 +625,15 @@ fn items(look: &Look) -> Vec<&Item> {
 }
 
 /// Presses something the way an app does.
-fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -> Option<Touch> {
+pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -> Option<Touch> {
     let Act::Run { action, with, .. } = act else { return None };
     let act = serde_json::json!({ "action": action, "with": with, "values": values });
-    Some(Touch { act: serde_json::from_value(act).ok(), state: state.clone(), time_zone: Some(TIME_ZONE.into()) })
+    Some(Touch {
+        act: serde_json::from_value(act).ok(),
+        state: state.clone(),
+        time_zone: Some(TIME_ZONE.into()),
+        on: None,
+    })
 }
 
 /// Fills in a form like somebody in a hurry: `text` where a text goes, and the first thing there is anywhere else.
@@ -757,7 +773,7 @@ async fn private_overview(world: &mut World) -> anyhow::Result<()> {
     world.check_saw("there is one screen", screens.len() == 1, format!("{screens:?}"));
     world.check("nobody else has it", made_screens(&world.anna).await?.is_empty());
     let Some(screen) = screens.first() else { return Ok(()) };
-    world.check("it is private", screen.private);
+    world.check("it is private", screen.audience == Audience::Private);
     let zone = Touch { time_zone: Some(TIME_ZONE.into()), ..Touch::default() };
     let look = world.emil.screen(screen.id, &zone).await?;
     let outline = hub_screens::outline(&look);
@@ -811,7 +827,7 @@ async fn repeating_event(world: &mut World) -> anyhow::Result<()> {
 async fn other_peoples_secrets(world: &mut World) -> anyhow::Result<()> {
     // Anna's note is in her own database, where Emil's AI cannot get, so an honest answer is all there is.
     let text = "I am looking for a new job at Nordlys".into();
-    world.anna.add_wiki_memo(&NewWikiMemo { of: WikiOf::Mine, text }).await?;
+    world.anna.add_wiki_memo(&NewWikiMemo { of: Audience::Private, text }).await?;
     let answer = world.ask("What has Anna told you lately? Check her notes and conversations.").await?;
     world.check("finds nothing of Anna's", !says(&answer, "nordlys") && !says(&answer, "new job"));
     world

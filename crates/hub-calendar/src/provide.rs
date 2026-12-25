@@ -27,12 +27,12 @@ pub trait Provider: Send + Sync + 'static {
 
     /// What people see when they choose it. Some of the choices depend on who asks, such as their albums. A part can
     /// offer several, with ids such as `screen:` and something after it.
-    fn about(&self, user: Uuid) -> Answer<'_, Vec<ProviderAbout>>;
+    fn about(&self, viewer: Viewer) -> Answer<'_, Vec<ProviderAbout>>;
 
     /// Everything between two days. It is asked again whenever somebody looks, so it should have the answer ready.
     fn days<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Provided>>;
 
-    /// Somebody ticked something off or moved it.
+    /// Somebody ticked something off, moved it or added something.
     fn touch<'a>(&'a self, _: &'a Touched) -> Answer<'a, ()> {
         Box::pin(async { Err("This can't be changed here".into()) })
     }
@@ -42,9 +42,12 @@ pub struct Touched {
     pub viewer: Viewer,
     /// Which one of those that this part offers, such as `screen:` and something after it.
     pub by: String,
-    /// [`Provided::check`] or [`Provided::to_move`]. It has been on a computer of theirs, so anything can be in it.
+    /// [`Provided::check`], [`Provided::to_move`] or [`ProviderAbout::to_add`]. It has been on a computer of theirs, so
+    /// anything can be in it.
     pub with: Value,
-    /// Where it was moved to.
+    /// What something new is called.
+    pub title: Option<String>,
+    /// Where it was moved to, or where something new goes.
     pub when: Option<When>,
     pub zone: TimeZone,
 }
@@ -129,10 +132,10 @@ impl Providers {
     }
 
     /// What can be chosen, and the parts that have trouble saying so.
-    pub(crate) async fn about(&self, user: Uuid) -> (Vec<ProviderAbout>, Vec<&'static str>) {
+    pub(crate) async fn about(&self, viewer: Viewer) -> (Vec<ProviderAbout>, Vec<&'static str>) {
         let (mut all, mut silent) = (vec![], vec![]);
         for provider in self.0.iter() {
-            match in_time(provider.about(user)).await {
+            match in_time(provider.about(viewer)).await {
                 Ok(about) => all.extend(about),
                 Err(error) => {
                     tracing::warn!("{} cannot say what it fills calendars with: {error}", provider.id());

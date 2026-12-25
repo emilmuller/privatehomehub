@@ -18,6 +18,7 @@ use axum::{
 };
 use data_encoding::BASE64URL_NOPAD;
 use hub_crypto::{device::Proof, secret::random_bytes};
+use hub_home::{Asking, Doer};
 use hub_protocol::{ProblemCode, Role};
 use hub_vault::{SignedInDevice, Vault};
 use uuid::Uuid;
@@ -67,6 +68,7 @@ impl Gate {
     async fn check(&self, parts: &Parts) -> Result<SignedIn, ApiError> {
         // Nothing that comes over the network can carry this.
         if let Some(FromWithin(who)) = parts.extensions.get() {
+            Doer::is(Some(who.person_id), true);
             return Ok(SignedIn { device: who.clone(), is_assistant: true });
         }
         let signed_out = || ApiError::new(ProblemCode::SignedOut, "Please sign in");
@@ -88,6 +90,7 @@ impl Gate {
         if device.key_thumbprint != proof.key.thumbprint() || !self.first_use(proof.id) {
             return Err(signed_out());
         }
+        Doer::is(Some(device.person_id), false);
         Ok(SignedIn { device, is_assistant: false })
     }
 
@@ -134,6 +137,12 @@ impl Deref for SignedIn {
     }
 }
 
+impl From<&SignedIn> for Asking {
+    fn from(who: &SignedIn) -> Self {
+        Self { user: who.user_id, person: who.person_id }
+    }
+}
+
 impl<S: Send + Sync> FromRequestParts<S> for SignedIn
 where
     Gate: FromRef<S>,
@@ -145,7 +154,34 @@ where
     }
 }
 
-/// Like [`SignedIn`], but only lets owners of the hub through.
+/// Like [`SignedIn`], but only lets through who takes care of the hub.
+pub struct Administrator(pub SignedInDevice);
+
+impl Deref for Administrator {
+    type Target = SignedInDevice;
+
+    fn deref(&self) -> &SignedInDevice {
+        &self.0
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Administrator
+where
+    Gate: FromRef<S>,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        let SignedIn { device, .. } = SignedIn::from_request_parts(parts, state).await?;
+        if device.role.is_in_charge() {
+            Ok(Self(device))
+        } else {
+            Err(ApiError::new(ProblemCode::NotAllowed, "Only administrators can do this"))
+        }
+    }
+}
+
+/// Only lets the owner of the hub through, for the few things that not even administrators should do.
 pub struct Owner(pub SignedInDevice);
 
 impl Deref for Owner {
@@ -170,6 +206,15 @@ where
             Err(ApiError::new(ProblemCode::NotAllowed, "Only the hub's owner can do this"))
         }
     }
+}
+
+/// Middleware that lets the databases write down who changes something, as soon as the request says who it is from.
+pub async fn remember_who(request: Request, next: Next) -> Response {
+    // Those only look.
+    if request.method().is_safe() {
+        return next.run(request).await;
+    }
+    Doer::turns_out(next.run(request)).await
 }
 
 /// Middleware that puts the current nonce on every reply, so apps rarely have to sign twice.

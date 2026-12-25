@@ -17,7 +17,7 @@ use gpui_kit::{
 use hub_app::{Account, Doing, Offer, done_doing, failure, go_to, now_doing, online};
 use hub_client::{
     Session,
-    protocol::{NewFolder, Space},
+    protocol::{Audience, NewFolder},
 };
 use hub_ui::{ActiveStyle, Button, Icon, StyledText, glass, progress_ring};
 use uuid::Uuid;
@@ -33,7 +33,7 @@ const AT_ONCE: usize = 2;
 /// Where files go.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Target {
-    pub space: Space,
+    pub space: Audience,
     pub folder: Option<Uuid>,
 }
 
@@ -459,16 +459,16 @@ pub fn drop_zone(
         Some(target) => vec![half(target, Icon::Upload, "Drop to upload".into(), "Files are added to this folder.")],
         None => vec![
             half(
-                Target { space: Space::Household, folder: None },
+                Target { space: Audience::Home, folder: None },
                 Icon::People,
-                "For everyone at home".into(),
-                "Everyone at home can see them.",
+                "Everyone at home".into(),
+                "Anyone at home can see them.",
             ),
             half(
-                Target { space: Space::Private, folder: None },
+                Target { space: Audience::Private, folder: None },
                 Icon::Lock,
-                "Only me".into(),
-                "Nobody else can see them, not even the hub's owner.",
+                "Private".into(),
+                "Nobody else can see them, not even administrators.",
             ),
         ],
     };

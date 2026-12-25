@@ -247,7 +247,7 @@ pub fn options(options: &[Picked], on_pick: impl Fn(usize, &mut Window, &mut App
     let on_pick = Rc::new(on_pick);
     let rows = options.iter().enumerate().map(|(index, option)| {
         let on_pick = on_pick.clone();
-        menu_row(("option", index), option, false, index > 0, &style)
+        menu_row(("option", index), option, false, index > 0 && option.divided, &style)
             .on_click(move |_, window, cx| on_pick(index, window, cx))
     });
     // The rows have room of their own around their words.
@@ -360,7 +360,9 @@ fn list_at(
     let rows = options.iter().enumerate().map(|(index, option)| {
         let (on_pick, on_close) = (on_pick.clone(), on_close.clone());
         // There is nothing above the first one to part it from.
-        let row = menu_row(("option", index), option, selected == Some(index), index > 0, &style)
+        let is_parted = index > 0 && option.divided;
+        let has_heading = option.heading.is_some();
+        let row = menu_row(("option", index), option, selected == Some(index), is_parted && !has_heading, &style)
             .when(at == Some(index), |this| this.bg(style.colors.subtle_hover))
             .on_click(move |_, window, cx| {
                 on_close(window, cx);
@@ -369,11 +371,13 @@ fn list_at(
         let heading = option.heading.clone().map(|heading| {
             div()
                 .px(px(10.))
-                .pt(px(if index > 0 { 10. } else { 5. }))
+                .pt(px(if index > 0 && !is_parted { 10. } else { 5. }))
                 .pb(px(3.))
                 .text_caption(&style)
                 .text_color(style.colors.text_tertiary)
                 .child(heading)
+                // It belongs to what is below it.
+                .when(is_parted, |this| this.relative().mt(px(9.)).child(parting(&style)))
         });
         div().flex().flex_col().flex_none().children(heading).child(row)
     });
@@ -530,15 +534,19 @@ pub fn menu_layer(window: &Window, cx: &App) -> Option<AnyElement> {
     Some(list_at(&open.place, &open.options, open.at, open.selected, pick, close, cx))
 }
 
+/// The line above what is parted from the rest.
+fn parting(style: &Style) -> Div {
+    div().absolute().top(px(-5.)).left_0().right_0().h(px(1.)).bg(style.colors.divider)
+}
+
 fn menu_row(
     id: impl Into<ElementId>,
     option: &Picked,
     selected: bool,
     parted: bool,
     style: &Style,
-) -> gpui_kit::Stateful<gpui_kit::Div> {
+) -> gpui_kit::Stateful<Div> {
     let c = &style.colors;
-    let parted = parted && option.divided;
     div()
         .id(id.into())
         .role(Role::MenuItem)
@@ -558,7 +566,7 @@ fn menu_row(
         .bg(if selected { c.selected } else { transparent_black() })
         .when(!selected, |this| this.hover(|this| this.bg(c.subtle_hover)))
         .active(|this| this.bg(c.subtle_pressed))
-        .when(parted, |this| this.child(div().absolute().top(px(-5.)).left_0().right_0().h(px(1.)).bg(c.divider)))
+        .when(parted, |this| this.child(parting(style)))
         .children(option.color.map(dot))
         .children(option.icon.map(|icon| icon.size(px(16.)).text_color(c.text_secondary)))
         .children(option.avatar.clone())
@@ -851,6 +859,14 @@ pub fn on_off(
     Switch { id: id.into(), name: name.into(), label, on, on_change: Rc::new(on_change) }
 }
 
+/// How wide that is, for a line in a list that has none.
+pub const ON_OFF: Pixels = px(TRACK + BETWEEN + WORD);
+
+const TRACK: f32 = 38.;
+const BETWEEN: f32 = 12.;
+/// "On" takes as much room as "Off", so that nothing moves.
+const WORD: f32 = 24.;
+
 #[derive(IntoElement)]
 struct Switch {
     id: ElementId,
@@ -862,10 +878,7 @@ struct Switch {
 
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const TRACK: f32 = 38.;
         const THUMB: f32 = 14.;
-        /// "On" takes as much room as "Off", so that nothing moves.
-        const WORD: f32 = 24.;
         let style = cx.style();
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let (on, on_change, colors) = (self.on, self.on_change, style.colors.clone());
@@ -900,7 +913,7 @@ impl RenderOnce for Switch {
             .flex_none()
             .max_w_full()
             .items_center()
-            .gap(px(12.))
+            .gap(px(BETWEEN))
             .text_body(&style)
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| on_change(!on, window, cx))

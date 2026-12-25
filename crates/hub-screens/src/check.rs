@@ -13,15 +13,27 @@ const LARGEST_DRAWING: usize = 200_000;
 pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError> {
     let mut looks = Vec::new();
     let mut doubts = Vec::new();
-    for value in seen.looks {
-        let mut look: Look = serde_json::from_value(value.clone()).map_err(|error| {
+    let mut one = |value: &Value| -> std::result::Result<Look, String> {
+        let look: Look = serde_json::from_value(value.clone()).map_err(|error| {
             let place = innermost(&value["parts"]).map(|(place, error)| format!("{place}: {error}"));
-            ScreenError::Broken(place.unwrap_or_else(|| error.to_string()))
+            place.unwrap_or_else(|| error.to_string())
         })?;
         if doubt {
             compare(&value["parts"], &serde_json::to_value(&look.parts).unwrap_or_default(), "", &mut doubts);
         }
         drawings(&look.parts)?;
+        Ok(look)
+    };
+    let mut additions = Vec::new();
+    for step in &seen.additions {
+        let looks = step.iter().map(|(words, value)| match one(value) {
+            Ok(look) => Ok((words.clone(), look)),
+            Err(problem) => Err(ScreenError::Broken(format!("What it adds to {words}: {problem}"))),
+        });
+        additions.push(looks.collect::<std::result::Result<Vec<_>, _>>()?);
+    }
+    for value in seen.looks {
+        let mut look = one(&value).map_err(ScreenError::Broken)?;
         look.say = look.say.or_else(|| seen.said.clone());
         looks.push(look);
     }
@@ -30,7 +42,7 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
             let place = innermost(&behind["parts"]).map(|(place, error)| format!("{place}: {error}"));
             ScreenError::Broken(format!("Behind a tab, {}", place.unwrap_or_else(|| error.to_string())))
         })?;
-        drawings(&look.parts)?;
+        drawings(&look.parts).map_err(ScreenError::Broken)?;
     }
     doubts.extend(seen.missing.iter().map(|id| format!("There is no event, photo, file or device {id} here")));
     doubts.sort();
@@ -42,12 +54,22 @@ pub fn read(seen: Seen, doubt: bool) -> std::result::Result<Result, ScreenError>
     let dated = dated.map_err(|error| ScreenError::Broken(format!("calendar: {error}")))?.unwrap_or_default();
     let noticed = seen.noticed.map(serde_json::from_value).transpose();
     let noticed = noticed.map_err(|error| ScreenError::Broken(format!("notices: {error}")))?.unwrap_or_default();
-    Ok(Result { looks, glance, dated, noticed, doubts })
+    Ok(Result {
+        looks,
+        glance,
+        dated,
+        noticed,
+        doubts,
+        additions,
+        brings: seen.brings,
+        has_changed: seen.has_changed,
+        used: seen.used,
+    })
 }
 
 /// A drawing is lines and shapes. Whatever would make an app fetch or run something is not one.
-fn drawings(parts: &[Part]) -> std::result::Result<(), ScreenError> {
-    let refused = |why: &str| Err(ScreenError::Broken(format!("drawing: {why}")));
+pub(crate) fn drawings(parts: &[Part]) -> std::result::Result<(), String> {
+    let refused = |why: &str| Err(format!("drawing: {why}"));
     for part in parts {
         match part {
             Part::Row { parts } | Part::Grid { parts, .. } | Part::Card { parts, .. } => drawings(parts)?,
@@ -166,8 +188,8 @@ mod tests {
         let (_, list) = GUIDE.split_once("\nIcons: ").expect("the guide has a line about icons");
         let list = list.lines().next().unwrap_or_default();
         let listed: Vec<_> = list.split([' ', ',', '.']).collect();
-        for name in hub_icons::names().filter(|name| hub_icons::is_thing(name) && *name != "homehub") {
-            assert!(listed.contains(&name), "the guide does not mention {name}");
-        }
+        let names = hub_icons::names().filter(|name| hub_icons::is_thing(name) && *name != "homehub");
+        let missing: Vec<_> = names.filter(|name| !listed.contains(name)).collect();
+        assert!(missing.is_empty(), "the guide does not mention {missing:?}");
     }
 }

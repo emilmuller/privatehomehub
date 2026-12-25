@@ -70,6 +70,45 @@ impl Device {
     pub fn needs_care(&self, command: &str) -> bool {
         self.careful.iter().any(|known| known == command)
     }
+
+    /// What it warns of right now. A device that does not answer says nothing, because nobody knows whether it is still so.
+    pub fn danger(&self) -> Option<Danger> {
+        if !self.reachable || self.is_on != Some(true) {
+            return None;
+        }
+        match (self.kind, self.what.as_deref()) {
+            (DeviceKind::Sensor, Some("smoke")) => Some(Danger::Smoke),
+            (DeviceKind::Sensor, Some("gas")) => Some(Danger::Gas),
+            (DeviceKind::Sensor, Some("carbon_monoxide")) => Some(Danger::CarbonMonoxide),
+            (DeviceKind::Sensor, Some("moisture")) => Some(Danger::Water),
+            (DeviceKind::Alarm, _) if self.state.as_deref() == Some("triggered") => Some(Danger::Alarm),
+            _ => None,
+        }
+    }
+}
+
+/// What everyone at home has to hear of at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Danger {
+    Smoke,
+    Gas,
+    CarbonMonoxide,
+    /// Where there should be none.
+    Water,
+    /// The one against burglars.
+    Alarm,
+}
+
+impl Danger {
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Smoke => "Smoke",
+            Self::Gas => "Gas",
+            Self::CarbonMonoxide => "Carbon monoxide",
+            Self::Water => "Water",
+            Self::Alarm => "Alarm",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

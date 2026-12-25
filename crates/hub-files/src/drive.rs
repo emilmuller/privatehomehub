@@ -1,7 +1,8 @@
 //! Files as a drive (WebDAV, RFC 4918), for Windows Explorer, Finder, file managers on phones, apps that upload new
 //! photos on their own, and everything else that can open a network drive.
 //!
-//! At the top are the files and the photos of everyone, and those of the person if the app may see what is private.
+//! At the top are the files and the photos of everyone, and if the app may see what is private, those of the person and
+//! those of each circle they are in.
 //! Photos that are in no folder are sorted by month. What is changed here is changed everywhere, and nothing is lost:
 //! deleted files and replaced versions go to the trash.
 
@@ -10,7 +11,7 @@ use std::{
     fmt,
     io::SeekFrom,
     pin::Pin,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, SystemTime},
 };
 
@@ -35,7 +36,7 @@ use dav_server::{
 };
 use futures::TryStreamExt;
 use hub_blobs::ByteStream;
-use hub_protocol::{Destination, FileKind, NewFolder, NewUpload, Space};
+use hub_protocol::{Audience, Destination, FileKind, NewFolder, NewUpload, photos_folder};
 use hub_web::{ApiError, Area, Gate, OutsideApp};
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::ToSqlx;
@@ -72,9 +73,10 @@ async fn serve(State(files): State<Files>, app: OutsideApp, request: Request) ->
     if !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS" | "PROPFIND") {
         app.may(AREA.write())?;
     }
-    let locks = Locks { everyones: files.0.drive.locks_of(None), mine: files.0.drive.locks_of(Some(me.user_id)) };
     let viewer = files.viewer(me.user_id, me.person_id, false).await?;
-    let mut drive = Drive { files, me: viewer, private: me.private, notes: false };
+    let tops = tops(&files, &viewer, me.private).await?;
+    let locks = Locks::of(&files, &tops);
+    let mut drive = Drive { files, me: viewer, tops, notes: false };
     drive.notes = match request.method().as_str() {
         "PROPPATCH" => true,
         "PROPFIND" => drive.has_notes().await?,
@@ -100,14 +102,14 @@ async fn serve(State(files): State<Files>, app: OutsideApp, request: Request) ->
 /// the hub.
 #[derive(Default)]
 pub(crate) struct Shared {
-    /// One for everybody's files and one for each person's own.
-    locks: Mutex<HashMap<Option<Uuid>, Box<MemLs>>>,
+    /// One for each audience.
+    locks: Mutex<HashMap<Uuid, Box<MemLs>>>,
     clutter: Mutex<HashMap<(Folder, String), Clutter>>,
 }
 
 impl Shared {
-    fn locks_of(&self, user: Option<Uuid>) -> Box<MemLs> {
-        self.locks.lock().unwrap_or_else(PoisonError::into_inner).entry(user).or_insert_with(MemLs::new).clone()
+    fn locks_of(&self, audience: Uuid) -> Box<MemLs> {
+        self.locks.lock().unwrap_or_else(PoisonError::into_inner).entry(audience).or_insert_with(MemLs::new).clone()
     }
 
     fn clutter(&self) -> std::sync::MutexGuard<'_, HashMap<(Folder, String), Clutter>> {
@@ -151,22 +153,26 @@ enum Inside {
     Folder(Uuid),
 }
 
-const TOPS: [(&str, Space, Inside); 4] = [
-    ("For everyone", Space::Household, Inside::Files),
-    ("Only me", Space::Private, Inside::Files),
-    ("Photos for everyone", Space::Household, Inside::Photos),
-    ("Photos only for me", Space::Private, Inside::Photos),
-];
+type Tops = Arc<[(String, Folder)]>;
+
+/// The folders at the top, as they are called for this person. The files come first, and then the photos.
+async fn tops(files: &Files, me: &Viewer, private: bool) -> Result<Tops> {
+    let mut spaces = files.spaces(me).await?;
+    spaces.retain(|(space, _)| private || *space == Audience::Home);
+    let mut tops = Vec::with_capacity(spaces.len() * 2);
+    for inside in [Inside::Files, Inside::Photos] {
+        for (space, name) in &spaces {
+            let name = if inside == Inside::Photos { photos_folder(name) } else { name.clone() };
+            tops.push((name, Folder { audience: me.audience(*space)?, inside }));
+        }
+    }
+    Ok(tops.into())
+}
 
 impl Inside {
     fn parent(self) -> Option<Uuid> {
         if let Self::Folder(id) = self { Some(id) } else { None }
     }
-}
-
-fn is_private(path: &DavPath) -> bool {
-    let first = path.as_bytes().split(|b| *b == b'/').find(|part| !part.is_empty()).unwrap_or_default();
-    TOPS.iter().any(|(name, space, _)| *space == Space::Private && name.as_bytes() == first)
 }
 
 /// What an address leads to.
@@ -215,24 +221,18 @@ fn unmarked(name: &str) -> Option<(String, &str)> {
 struct Drive {
     files: Files,
     me: Viewer,
-    private: bool,
+    tops: Tops,
     /// Whether the notes of programs matter in this request. Few programs make any, and looking for them once for
     /// every file in a folder takes a while.
     notes: bool,
 }
 
 impl Drive {
-    fn tops(&self) -> impl Iterator<Item = (&'static str, Folder)> + '_ {
-        TOPS.iter()
-            .filter(|(_, space, _)| self.private || *space == Space::Household)
-            .map(|(name, space, inside)| (*name, Folder { audience: self.me.audience(*space), inside: *inside }))
-    }
-
     async fn find(&self, path: &DavPath) -> Result<Place> {
         let path = std::str::from_utf8(path.as_bytes()).map_err(|_| FilesError::NotFound)?;
         let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
         let Some((top, names)) = names.split_first() else { return Ok(Place::Top) };
-        let (_, mut folder) = self.tops().find(|(name, _)| name == top).ok_or(FilesError::NotFound)?;
+        let (_, mut folder) = self.tops.iter().find(|(name, _)| name == top).cloned().ok_or(FilesError::NotFound)?;
         let mut since = SystemTime::now();
         for (index, name) in names.iter().enumerate() {
             if folder.inside == Inside::Photos
@@ -299,7 +299,7 @@ impl Drive {
     async fn entries(&self, path: &DavPath) -> Result<Vec<Entry>> {
         let folder = match self.find(path).await? {
             Place::Top => {
-                return Ok(self.tops().map(|(name, _)| Entry::folder(name.into(), SystemTime::now())).collect());
+                return Ok(self.tops.iter().map(|(name, _)| Entry::folder(name.clone(), SystemTime::now())).collect());
             }
             Place::Folder(folder, _) => folder,
             _ => return Err(FilesError::NotFound),
@@ -616,7 +616,7 @@ impl Drive {
 
     async fn used(&self) -> Result<u64> {
         let used: i64 = sqlx::query_scalar("select coalesce(sum(len), 0)::bigint from blobs where audience = any($1)")
-            .bind(self.tops().map(|(_, folder)| folder.audience).collect::<Vec<_>>())
+            .bind(self.tops.iter().map(|(_, folder)| folder.audience).collect::<Vec<_>>())
             .fetch_one(&self.files.0.pool)
             .await?;
         Ok(used as u64)
@@ -1117,17 +1117,26 @@ impl DavFile for WritingClutter {
 
 // Locks
 
-/// Programs lock a file while somebody edits it, so that two people do not save over each other. What is private has
-/// locks of its own, because the same address means another file for everyone.
+/// Programs lock a file while somebody edits it, so that two people do not save over each other. Each audience has locks of
+/// its own, because the same address means another file for everyone.
 #[derive(Clone, Debug)]
 struct Locks {
-    everyones: Box<MemLs>,
-    mine: Box<MemLs>,
+    /// By the folder at the top.
+    tops: Vec<(String, Box<MemLs>)>,
+    /// For what is in none of them, where nothing can be.
+    elsewhere: Box<MemLs>,
 }
 
 impl Locks {
+    fn of(files: &Files, tops: &Tops) -> Self {
+        let tops = tops.iter().map(|(name, folder)| (name.clone(), files.0.drive.locks_of(folder.audience))).collect();
+        Self { tops, elsewhere: MemLs::new() }
+    }
+
     fn at(&self, path: &DavPath) -> &MemLs {
-        if is_private(path) { &self.mine } else { &self.everyones }
+        let first = path.as_bytes().split(|b| *b == b'/').find(|part| !part.is_empty()).unwrap_or_default();
+        let top = self.tops.iter().find(|(name, _)| name.as_bytes() == first);
+        top.map_or(&self.elsewhere, |(_, locks)| locks)
     }
 }
 

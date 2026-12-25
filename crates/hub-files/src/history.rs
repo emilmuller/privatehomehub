@@ -7,7 +7,7 @@
 use bytes::Bytes;
 use futures::Stream;
 use hub_blobs::BlobId;
-use hub_protocol::{History, NewUpload, Space, UploadState, clean_name};
+use hub_protocol::{Audience, History, NewUpload, UploadState, clean_name};
 use jiff_sqlx::ToSqlx;
 use sqlx::{PgConnection, types::Json};
 use uuid::Uuid;
@@ -41,11 +41,11 @@ impl Files {
         content: BlobId,
     ) -> Result<Option<UploadState>> {
         let Some(history) = &new.history else { return Ok(None) };
-        if new.space != Space::Private {
+        if new.space != Audience::Private {
             // Sharing is a decision of its own.
             return Err(FilesError::BadRequest("Imported files have to be private at first".into()));
         }
-        let private = viewer.audience(Space::Private);
+        let private = viewer.audience(Audience::Private)?;
         let mark = self.content_mark(private, content).await?;
         let known: Option<(Option<Uuid>, bool, Vec<String>)> =
             sqlx::query_as("select item, complete, albums from brought where audience = $1 and mark = $2")
@@ -114,7 +114,7 @@ impl Files {
         if new.history.is_none() {
             return Ok(false);
         }
-        let private = viewer.audience(Space::Private);
+        let private = viewer.audience(Audience::Private)?;
         let mark = self.content_mark(private, blob_id(&new.content.0)?).await?;
         let lock = i64::from_le_bytes(std::array::from_fn(|at| mark[at]));
         sqlx::query("select pg_advisory_xact_lock($1)").bind(lock).execute(&mut *tx).await?;
@@ -134,7 +134,7 @@ impl Files {
         item: Uuid,
     ) -> Result<()> {
         let Some(history) = &new.history else { return Ok(()) };
-        let private = viewer.audience(Space::Private);
+        let private = viewer.audience(Audience::Private)?;
         let mark = self.content_mark(private, blob_id(&new.content.0)?).await?;
         let mut albums = Vec::new();
         if history.part_of.is_none() {
@@ -214,7 +214,7 @@ impl Files {
     /// Something changed about a photo in the service it came from. What did not change there says nothing, so that what
     /// somebody did here stays.
     pub async fn tell_more(&self, viewer: &Viewer, item: Uuid, before: &History, now: &History) -> Result<()> {
-        let private = viewer.audience(Space::Private);
+        let private = viewer.audience(Audience::Private)?;
         let item = self.item(viewer, item).await?;
         if item.audience != private || item.trashed_at.is_some() {
             return Ok(());
@@ -306,7 +306,7 @@ async fn put_into(
     albums: &[String],
     before: Vec<String>,
 ) -> Result<Vec<String>> {
-    let private = viewer.audience(Space::Private);
+    let private = viewer.audience(Audience::Private)?;
     let mut all = before;
     for name in albums {
         let Ok(name) = clean_name(&name.chars().take(60).collect::<String>()) else { continue };

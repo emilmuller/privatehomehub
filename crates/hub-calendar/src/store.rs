@@ -1,13 +1,16 @@
-//! Calendars and events in one database: the one of the family or the private one of a person.
+//! Calendars and events in one database: the one of the family, or the private one of a person or a circle.
 
 use std::collections::{HashMap, HashSet};
 
 use hub_dates::read::KnownPerson;
-use hub_home::{Home, HomeConnection, Part};
+use hub_home::{Home, HomeConnection, Part, Preview};
 use hub_postgres::quote_name;
-use hub_protocol::calendar::{
-    Audience, Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus,
-    Participant, Repeat, Reply, SeriesPart, When,
+use hub_protocol::{
+    Audience,
+    calendar::{
+        Calendar, CalendarContent, CalendarDetails, CalendarProblem, Event, EventDetails, EventStatus, Participant,
+        Repeat, Reply, SeriesPart, When,
+    },
 };
 use jiff::{
     Timestamp,
@@ -289,17 +292,20 @@ impl Store {
         static PREPARING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         home.needs(NEEDED);
         let store = Self { home, audience };
-        if !store.is_ready().await? {
-            let _one = PREPARING.lock().await;
+        Preview::none(async {
             if !store.is_ready().await? {
-                let is_new = !store.has_table("calendars").await?;
-                store.home.update(sqlx::migrate!(), DONE).await?;
-                if is_new {
-                    store.add_first_calendars().await?;
+                let _one = PREPARING.lock().await;
+                if !store.is_ready().await? {
+                    let is_new = !store.has_table("calendars").await?;
+                    store.home.update(sqlx::migrate!(), DONE).await?;
+                    if is_new {
+                        store.add_first_calendars().await?;
+                    }
                 }
             }
-        }
-        Ok(store)
+            Ok(store)
+        })
+        .await
     }
 
     pub async fn connection(&self) -> Result<HomeConnection> {
@@ -336,16 +342,18 @@ impl Store {
             content,
         };
         match self.audience {
-            Audience::Family => {
+            Audience::Home => {
                 let birthdays = CalendarContent::Live { view: "calendar_birthdays".into() };
                 self.add_calendar(calendar("Family", "#3F7AE0", None, CalendarContent::Events)).await?;
                 self.add_calendar(calendar("Birthdays", "#D9578C", Some("🎂"), birthdays)).await?;
                 let holidays = CalendarContent::Holidays { country: None, region: None, kind: None };
                 self.add_calendar(calendar("Holidays", "#E5534B", Some("🎉"), holidays)).await?;
             }
-            Audience::OnlyMe => {
+            Audience::Private => {
                 self.add_calendar(calendar("Personal", "#7B61D9", None, CalendarContent::Events)).await?;
             }
+            // Somebody puts one here when they need it.
+            Audience::Circle(_) => {}
         }
         Ok(())
     }
@@ -355,6 +363,7 @@ impl Store {
             id: row.id,
             audience: self.audience,
             version: row.version,
+            to_add: None,
             details: CalendarDetails {
                 name: row.name,
                 description: row.description,
@@ -381,11 +390,26 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next().map(|row| self.calendar_from(row)))
     }
 
-    /// Whether a calendar that fills itself has not been offered here before.
-    pub async fn is_first_offer(&self, by: &str) -> Result<bool> {
-        let query = "insert into offered_calendars (provider) values ($1) on conflict do nothing";
-        let done = sqlx::query(query).bind(by).execute(&mut *self.connection().await?).await?;
-        Ok(done.rows_affected() == 1)
+    /// Whether a calendar that fills itself has not been offered here before. One that is there already takes over a new
+    /// name of what fills it, unless somebody has called it something else.
+    pub async fn is_first_offer(&self, by: &str, name: &str) -> Result<bool> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let query = "insert into offered_calendars (provider, name) values ($1, $2)
+            on conflict (provider) do update set name = excluded.name
+            where offered_calendars.name is distinct from excluded.name
+            returning old.provider is null, old.name";
+        let changed: Option<(bool, Option<String>)> =
+            sqlx::query_as(query).bind(by).bind(name).fetch_optional(&mut *tx).await?;
+        if let Some((false, Some(before))) = &changed {
+            let query = "with renamed as (
+                    update entities e set name = $2, updated_at = now() from calendars c
+                    where e.id = c.id and e.name = $3 and c.content ->> 'by' = $1 returning e.id
+                ) update calendars set version = version + 1 where id in (select id from renamed)";
+            sqlx::query(query).bind(by).bind(name).bind(before).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(changed.is_some_and(|(is_first, _)| is_first))
     }
 
     pub async fn add_calendar(&self, details: CalendarDetails) -> Result<Calendar> {
@@ -409,7 +433,7 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: 1, details })
+        Ok(Calendar { id, audience: self.audience, version: 1, to_add: None, details })
     }
 
     pub async fn change_calendar(&self, id: Uuid, version: i64, details: CalendarDetails) -> Result<Calendar> {
@@ -433,7 +457,7 @@ impl Store {
         }
         rename(&mut tx, id, &details.name).await?;
         tx.commit().await?;
-        Ok(Calendar { id, audience: self.audience, version: version + 1, details })
+        Ok(Calendar { id, audience: self.audience, version: version + 1, to_add: None, details })
     }
 
     /// Deletes a calendar with all its events.
@@ -541,7 +565,7 @@ impl Store {
     pub async fn names_from_elsewhere(&self) -> Result<HashSet<String>> {
         let names: Vec<String> = sqlx::query_scalar(
             "select distinct coalesce(e.uid, e.id::text) from events e join calendars c on c.id = e.calendar_id
-             where c.content->>'type' in ('connected', 'followed') and e.series_id is null",
+             where c.content->>'type' in ('connected', 'followed', 'shared') and e.series_id is null",
         )
         .fetch_all(&mut *self.connection().await?)
         .await?;
@@ -707,7 +731,7 @@ impl Store {
 
     /// Makes sure people can be linked to in this database. Everyone lives in the one of the family.
     pub async fn know_people(&self, family: &Home, people: &[Uuid]) -> Result<()> {
-        if self.audience == Audience::Family {
+        if self.audience == Audience::Home {
             return Ok(());
         }
         for id in people {

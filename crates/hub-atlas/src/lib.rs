@@ -28,17 +28,19 @@ use axum::{
     extract::{FromRef, Path, Query, State},
     http::header::CONTENT_TYPE,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use bytes::Bytes;
-use hub_map::{Map, Pack, Piece, Spot, Tile, Town};
-use hub_protocol::MapPlace;
+use futures::{StreamExt, TryStreamExt, stream};
+use hub_map::{Map, Pack, Piece, Route, Spot, Tile, Town, Way};
+use hub_protocol::{FindPlaces, MapPlace};
 use hub_web::{ApiError, Gate, SignedIn};
 use serde::Deserialize;
 use tokio::sync::Mutex as Slow;
 
 use archive::Archive;
 use overture::Overture;
+use search::Around;
 
 /// Streets and houses change slowly. An older piece is still shown while a new one is fetched.
 const RENEW_AFTER: Duration = Duration::from_secs(120 * 24 * 60 * 60);
@@ -56,7 +58,7 @@ struct Inner {
     /// Several people often want the same part at the same time. It is fetched once.
     fetching: Mutex<HashMap<Part, Arc<Slow<()>>>>,
     /// The towns that were searched last, ready to be searched again.
-    towns: Mutex<Vec<(Tile, Arc<Town>)>>,
+    towns: Mutex<Vec<(Tile, Arc<Around>)>>,
 }
 
 /// Something that is fetched and kept as a whole.
@@ -132,6 +134,22 @@ impl Atlas {
         tokio::task::spawn_blocking(move || hub_map::describe(&map, spot, unsure)).await.ok()?
     }
 
+    /// The way from one place to another, found here on the map. `None` if there is none, or if it is too far.
+    pub async fn route(&self, from: Spot, to: Spot, way: Way) -> anyhow::Result<Option<Route>> {
+        let Some(needed) = hub_map::needed(from, to, way) else { return Ok(None) };
+        let pieces = stream::iter(needed).map(async |piece| {
+            let pack = Pack::open(self.piece(piece).await?)?;
+            anyhow::Ok((piece, pack))
+        });
+        let pieces: Vec<_> = pieces.buffer_unordered(4).try_collect().await?;
+        let find = move || {
+            let map = Map::default();
+            pieces.into_iter().for_each(|(piece, pack)| map.add(piece, pack, usize::MAX));
+            hub_map::route(&map, from, to, way)
+        };
+        Ok(tokio::task::spawn_blocking(find).await?)
+    }
+
     async fn fetch(&self, part: Part, again: bool) -> anyhow::Result<Bytes> {
         let turn = {
             let mut fetching = self.0.fetching.lock().unwrap_or_else(PoisonError::into_inner);
@@ -202,6 +220,9 @@ where
         .route("/map/{level}/{x}/{y}", get(piece))
         .route("/map/towns/{x}/{y}", get(town))
         .route("/map/search", get(search))
+        .route("/map/at", get(what_is_at))
+        .route("/map/find", post(find))
+        .route("/map/route", get(route))
 }
 
 async fn town(State(atlas): State<Atlas>, _: SignedIn, Path((x, y)): Path<(u32, u32)>) -> Result<Response, ApiError> {
@@ -225,10 +246,72 @@ async fn search(
     _: SignedIn,
     Query(Search { words, latitude, longitude }): Query<Search>,
 ) -> Result<Json<Vec<MapPlace>>, ApiError> {
-    if words.len() > 200 || !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
-        return Err(ApiError::bad_request("a search needs a few words and a place on Earth"));
+    if words.len() > 200 {
+        return Err(ApiError::bad_request("a search needs only a few words"));
     }
-    Ok(Json(atlas.search(&words, Spot { latitude, longitude }).await))
+    Ok(Json(atlas.search(&words, on_earth(latitude, longitude)?).await))
+}
+
+fn on_earth(latitude: f64, longitude: f64) -> Result<Spot, ApiError> {
+    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return Err(ApiError::bad_request("this is no place on Earth"));
+    }
+    Ok(Spot { latitude, longitude })
+}
+
+#[derive(Deserialize)]
+struct At {
+    latitude: f64,
+    longitude: f64,
+    /// Of what somebody clicked on. Empty for a place without one.
+    #[serde(default)]
+    name: String,
+}
+
+async fn what_is_at(
+    State(atlas): State<Atlas>,
+    _: SignedIn,
+    Query(At { latitude, longitude, name }): Query<At>,
+) -> Result<Json<MapPlace>, ApiError> {
+    Ok(Json(atlas.look(on_earth(latitude, longitude)?, &name).await))
+}
+
+/// Several at once, in the same order.
+async fn find(
+    State(atlas): State<Atlas>,
+    _: SignedIn,
+    Json(FindPlaces { places, latitude, longitude }): Json<FindPlaces>,
+) -> Result<Json<Vec<Option<MapPlace>>>, ApiError> {
+    let here = on_earth(latitude, longitude)?;
+    if places.len() > 100 {
+        return Err(ApiError::bad_request("these are too many places at once"));
+    }
+    let found = stream::iter(places).map(|words| {
+        let atlas = atlas.clone();
+        async move { atlas.find(&words, here).await }
+    });
+    Ok(Json(found.buffered(3).collect().await))
+}
+
+#[derive(Deserialize)]
+struct Directions {
+    /// Latitude and longitude.
+    from: String,
+    to: String,
+    way: Way,
+}
+
+async fn route(
+    State(atlas): State<Atlas>,
+    _: SignedIn,
+    Query(Directions { from, to, way }): Query<Directions>,
+) -> Result<Json<Option<Route>>, ApiError> {
+    let spot = |text: &str| {
+        let parts = text.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+        let (latitude, longitude) = parts.ok_or_else(|| ApiError::bad_request("a way needs two places"))?;
+        on_earth(latitude, longitude)
+    };
+    Ok(Json(atlas.route(spot(&from)?, spot(&to)?, way).await?))
 }
 
 async fn piece(

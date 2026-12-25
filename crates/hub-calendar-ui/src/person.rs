@@ -1,13 +1,13 @@
 //! What the calendar knows about one person: what is on with them, and their birthday.
 
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Task, Window, div, px};
-use hub_app::{Account, Loaded, online};
+use gpui_kit::{App, Context, Entity, Window, div, px};
+use hub_app::{Account, Loaded, every_minute, online};
 use hub_client::{
     Error, Session,
-    protocol::{Person, calendar::*},
+    protocol::{Audience, Person, calendar::*},
 };
 use hub_ui::{ActiveStyle, StyledText};
 use jiff::{
@@ -109,22 +109,13 @@ impl Render for With {
 /// What comes next for everybody, for a page that shows them side by side.
 pub struct Everybody {
     known: Loaded<next::Known>,
-    _clock: Task<()>,
 }
 
 pub fn next_for_everybody(cx: &mut App) -> Entity<Everybody> {
     cx.new(|cx| {
         follow(cx, |this: &mut Everybody| &mut this.known);
-        // Things are over at some time, without anybody changing them.
-        let clock = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        });
-        Everybody { known: Loaded::Loading, _clock: clock }
+        every_minute(cx);
+        Everybody { known: Loaded::Loading }
     })
 }
 
@@ -160,7 +151,7 @@ pub struct Plan {
     pub whose: Vec<Uuid>,
     /// Something about the day itself, such as a holiday or a birthday, that takes nobody's time.
     pub is_mark: bool,
-    /// Whether only the one who is signed in can see it.
+    /// Whether not everybody at home can see it.
     pub is_private: bool,
 }
 
@@ -206,7 +197,7 @@ pub(crate) fn plans_on(
             color,
             icon,
             is_mark,
-            is_private: calendar.is_some_and(|calendar| calendar.audience == Audience::OnlyMe),
+            is_private: calendar.is_some_and(|calendar| calendar.audience != Audience::Home),
         })
     };
     // Something without a length is on, too.
@@ -216,6 +207,11 @@ pub(crate) fn plans_on(
 }
 
 impl Everybody {
+    /// `None` until the hub has answered.
+    pub(crate) fn known(&self) -> Option<&next::Known> {
+        self.known.ready()
+    }
+
     /// All that is on during a day, the first thing first. `None` until the hub has answered.
     pub fn on(&self, day: Date, cx: &App) -> Option<Vec<Plan>> {
         let known = self.known.ready()?;

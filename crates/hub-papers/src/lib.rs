@@ -29,9 +29,10 @@ use hub_calendar::{CalendarError, Calendars, Viewer};
 use hub_files::{Files, FilesError};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_protocol::{
-    ChangeFile, Destination, FileKind, NewFolder, Space,
-    calendar::{Audience, DeleteEvent, EditEvent, EventDetails, Scope},
-    papers::{Accept, NewChore, Original, Page, Paper, Proposal, ProposalState, Suggested},
+    Audience, ChangeFile, Destination, FileKind, NewFolder,
+    calendar::{DeleteEvent, EditEvent, EventDetails, Scope},
+    notices::Thing,
+    papers::{Accept, NewChore, Original, Page, Paper, PaperState, Proposal, ProposalState, Suggested},
 };
 use jiff::{Timestamp, tz::TimeZone};
 use sqlx::Connection;
@@ -54,7 +55,9 @@ const AT_ONCE: usize = 2;
 pub async fn furnish(home: Home) -> Result<()> {
     Store::open(home.clone()).await?;
     // What it proposes is said on the paper as well.
-    Ok(home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?)
+    home.leave_out_of_search(&[("papers", &["state", "problem"]), ("paper_proposals", &["*"])]).await?;
+    // What comes of a letter is a change of its own, such as the event it is about.
+    Ok(home.leave_out_of_changes(&["papers", "paper_proposals"]).await?)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -126,10 +129,10 @@ impl Papers {
 
     /// Where an app puts the originals before it hands them in.
     pub async fn place(&self, reader: Reader) -> Result<Destination> {
-        self.folder(reader, Space::Private).await
+        self.folder(reader, Audience::Private).await
     }
 
-    async fn folder(&self, reader: Reader, space: Space) -> Result<Destination> {
+    async fn folder(&self, reader: Reader, space: Audience) -> Result<Destination> {
         let files = &self.0.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
         let known = files.folders(&me).await?;
@@ -149,7 +152,9 @@ impl Papers {
         Ok(Destination { space, parent: Some(parent) })
     }
 
-    pub async fn hand_in(&self, reader: Reader, files: &[Uuid]) -> Result<Paper> {
+    /// Has files that belong together read. Handing in the same ones again only brings the paper to another `place`, with
+    /// everything that was decided about it.
+    pub async fn hand_in(&self, reader: Reader, files: &[Uuid], place: Option<Thing>) -> Result<Paper> {
         if files.is_empty() || files.len() > MOST_FILES {
             return Err(PapersError::Invalid(format!("A document can have up to {MOST_FILES} files")));
         }
@@ -171,7 +176,19 @@ impl Papers {
         }
         // What is in a letter is what somebody else says.
         self.0.files.come_from_outside(&me, files).await?;
-        let id = self.store(reader).await?.add(&title, files).await?;
+        let store = self.store(reader).await?;
+        if let Some(known) = store.made_of(files).await? {
+            if let Some(place) = place {
+                store.move_to(known, &place).await?;
+            }
+            let paper = self.paper(reader, known).await?;
+            return if matches!(paper.state, PaperState::Failed { .. }) {
+                self.read_again(reader, known).await
+            } else {
+                Ok(paper)
+            };
+        }
+        let id = store.add(&title, files, place.as_ref()).await?;
         self.do_later(Job::Read(reader, id));
         self.paper(reader, id).await
     }
@@ -234,6 +251,7 @@ impl Papers {
             people: self.0.home.people().await?.into_iter().map(|person| (person.id, person.name)).collect(),
             calendars: calendars.into_iter().filter(takes_events).collect(),
             has_chores: self.has_chores().await?,
+            is_email: sheets.iter().any(Sheet::is_email),
         };
         let mut pause = Duration::from_secs(5);
         loop {
@@ -331,6 +349,7 @@ impl Papers {
                 title: row.title,
                 sender: row.sender,
                 summary: row.summary,
+                place: row.place.map(|place| place.0),
             });
         }
         Ok(papers)
@@ -392,8 +411,8 @@ impl Papers {
         let calendars = self.0.calendars.calendars(reader.viewer()).await?;
         let calendar = calendars.iter().find(|calendar| calendar.id == details.calendar);
         let space = match calendar.map(|calendar| calendar.audience) {
-            Some(Audience::Family) => Space::Household,
-            _ => Space::Private,
+            Some(Audience::Home) => Audience::Home,
+            _ => Audience::Private,
         };
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         let before = details.about.len();
@@ -406,34 +425,51 @@ impl Papers {
         Ok(details.about.len() > before)
     }
 
-    /// The list of chores belongs to the home database. Until it has one, chores are not proposed.
+    /// The lists of what to do belong to the home database. Until it has some, chores are not proposed.
     async fn has_chores(&self) -> Result<bool> {
         let columns: i64 = sqlx::query_scalar(
-            "select count(*) from information_schema.columns
-             where table_schema = 'public' and table_name = 'chores' and column_name in ('id', 'who', 'due', 'done_at')",
+            "select count(*) from information_schema.columns where table_schema = 'public'
+             and (table_name, column_name) in (('to_dos', 'id'), ('to_dos', 'list'), ('to_dos', 'name'),
+                  ('to_dos', 'who'), ('to_dos', 'due'), ('to_do_lists', 'id'), ('to_do_lists', 'kind'))",
         )
         .fetch_one(&mut *self.0.home.connection().await?)
         .await?;
-        Ok(columns == 4)
+        Ok(columns == 7)
     }
 
+    /// It goes on the first list of the family. That is the one for chores, as long as they keep it.
     async fn add_chore(&self, chore: &NewChore) -> Result<Uuid> {
         let title = chore.title.trim();
         if title.is_empty() {
-            return Err(PapersError::Invalid("The chore needs a name".into()));
+            return Err(PapersError::Invalid("The task needs a name".into()));
         }
         let id = Uuid::now_v7();
         let mut connection = self.0.home.connection().await?;
         let mut tx = connection.begin().await?;
-        sqlx::query("insert into entities (id, kind, name) values ($1, 'chore', $2)")
-            .bind(id)
-            .bind(title)
-            .execute(&mut *tx)
-            .await?;
+        let list = "select l.id from to_do_lists l join entities e using (id) where l.kind = 'tasks'
+            order by e.created_at, l.id limit 1";
+        let list: Uuid = match sqlx::query_scalar(list).fetch_optional(&mut *tx).await? {
+            Some(list) => list,
+            None => {
+                let list = Uuid::now_v7();
+                sqlx::query("insert into entities (id, kind, name) values ($1, 'list', 'Tasks')")
+                    .bind(list)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query("insert into to_do_lists (id, kind) values ($1, 'tasks')")
+                    .bind(list)
+                    .execute(&mut *tx)
+                    .await?;
+                list
+            }
+        };
         sqlx::query(
-            "insert into chores (id, who, due) values ($1, (select id from people where id = $2), $3::text::date)",
+            "insert into to_dos (id, list, name, who, due)
+             values ($1, $2, $3, (select id from people where id = $4), $5::text::date)",
         )
         .bind(id)
+        .bind(list)
+        .bind(title)
         .bind(chore.who)
         .bind(chore.due.map(|due| due.to_string()))
         .execute(&mut *tx)
@@ -464,7 +500,7 @@ impl Papers {
                     }
                 }
                 Suggested::Chore(_) => {
-                    sqlx::query("delete from entities where id = $1 and kind = 'chore'")
+                    sqlx::query("delete from to_dos where id = $1")
                         .bind(thing)
                         .execute(&mut *self.0.home.connection().await?)
                         .await?;
@@ -478,11 +514,11 @@ impl Papers {
     /// Lets everybody at home open the originals, also from the events in the family's calendars.
     pub async fn share(&self, reader: Reader, paper: Uuid) -> Result<Paper> {
         let row = self.store(reader).await?.paper(paper).await?.ok_or(PapersError::NotFound)?;
-        let to = self.folder(reader, Space::Household).await?;
+        let to = self.folder(reader, Audience::Home).await?;
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
-                Ok(file) if file.space == Space::Private => {
+                Ok(file) if file.space == Audience::Private => {
                     self.0.files.change(&me, *id, ChangeFile { move_to: Some(to), ..Default::default() }).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}

@@ -1,0 +1,395 @@
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use anyrender::ImageRenderer;
+use anyrender_vello_cpu::VelloCpuImageRenderer;
+use blitz_dom::{DocumentConfig, NodeId, UserAgentStylesheet};
+use blitz_html::HtmlDocument;
+use blitz_traits::{
+    net::{NetHandler, NetProvider, Request},
+    shell::{ColorScheme, Viewport},
+};
+use bytes::Bytes;
+
+use crate::{Link, Look, Over, PIECE, Piece, Said, dark::Dark};
+
+/// Nobody writes an email with more than this in it, or with as much inside each other.
+const MOST_NODES: usize = 60_000;
+const DEEPEST: usize = 600;
+/// How high the window is that a page believes to be in, in points.
+const WINDOW: f32 = 800.;
+/// The highest page, in points.
+const HIGHEST: f32 = 60_000.;
+/// The most that a page may be made smaller to fit.
+const SMALLEST: f32 = 0.4;
+/// How much more than what somebody sees is drawn, in points, so that it is there before they scroll to it.
+const AHEAD: f32 = 700.;
+
+/// How far away a piece has to be to go, in pieces.
+const FAR: u32 = 6;
+
+/// What a page looks like if it does not say so.
+const PLAIN: &str = "
+    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 14px; line-height: 1.45; }
+    img { max-width: 100%; }
+    td, th { font-size: inherit; line-height: inherit; }
+    /* The engine leaves out the room around words within a line, and most buttons in mails are such words. */
+    a[style*='padding'], span[style*='padding'] { display: inline-block; }
+";
+
+/// Hands out the pictures that somebody gave to the page, now or later. There is no way from here into the internet.
+#[derive(Default)]
+struct Pictures(Mutex<HashMap<u32, Place>>);
+
+enum Place {
+    Here(Option<Bytes>),
+    Wanted(Vec<Box<dyn NetHandler>>),
+}
+
+fn number_of(address: &str) -> Option<u32> {
+    address.strip_prefix("picture:")?.parse().ok()
+}
+
+impl Pictures {
+    fn places(&self) -> MutexGuard<'_, HashMap<u32, Place>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn put(&self, number: u32, content: Option<Bytes>) {
+        let before = self.places().insert(number, Place::Here(content.clone()));
+        if let Some(Place::Wanted(wanted)) = before {
+            wanted.into_iter().for_each(|handler| hand_over(number, content.clone(), handler));
+        }
+    }
+}
+
+fn hand_over(number: u32, content: Option<Bytes>, handler: Box<dyn NetHandler>) {
+    let address = format!("picture:{number}");
+    match content {
+        Some(content) => handler.bytes(address, content),
+        None => handler.error(address, "there is nothing to see".into()),
+    }
+}
+
+impl NetProvider for Pictures {
+    fn fetch(&self, _: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let address = request.url.to_string();
+        let Some(number) = number_of(&address) else {
+            return handler.error(address, "pages reach nowhere".into());
+        };
+        let mut places = self.places();
+        match places.entry(number).or_insert_with(|| Place::Wanted(vec![])) {
+            Place::Wanted(wanted) => wanted.push(handler),
+            Place::Here(content) => {
+                let content = content.clone();
+                drop(places);
+                hand_over(number, content, handler);
+            }
+        }
+    }
+}
+
+/// A page, laid out for a width.
+pub struct Drawing {
+    document: HtmlDocument,
+    pictures: Arc<Pictures>,
+    look: Option<Look>,
+    /// How much smaller it is so that all of it fits.
+    zoom: f32,
+    height: f32,
+    /// Something changed that can make it look different.
+    is_old: bool,
+    /// The pieces that are there as the page looks now.
+    drawn: HashSet<u32>,
+    renderer: Option<(u32, u32, VelloCpuImageRenderer)>,
+    dark: Dark,
+}
+
+impl Drawing {
+    pub fn new(html: &str) -> Option<Self> {
+        let pictures = Arc::new(Pictures::default());
+        let config = DocumentConfig {
+            viewport: Some(Viewport::new(640, WINDOW as u32, 1., ColorScheme::Light)),
+            ua_stylesheets: vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(PLAIN)],
+            net_provider: Some(pictures.clone()),
+            ..Default::default()
+        };
+        let document = HtmlDocument::from_html(html, config);
+        is_sane(&document).then_some(Self {
+            document,
+            pictures,
+            look: None,
+            zoom: 1.,
+            height: 0.,
+            is_old: true,
+            drawn: HashSet::new(),
+            renderer: None,
+            dark: Dark::default(),
+        })
+    }
+
+    pub fn picture(&mut self, number: u32, content: Option<Bytes>) {
+        self.pictures.put(number, content);
+        self.is_old = true;
+    }
+
+    pub fn look(&mut self, look: Look) {
+        if self.look != Some(look) {
+            self.look = Some(look);
+            self.is_old = true;
+        }
+    }
+
+    fn set_width(&mut self, look: &Look) {
+        let size = |points: f32| (points * look.scale).round().max(1.) as u32;
+        let viewport =
+            Viewport::new(size(look.width), size(WINDOW * self.zoom), look.scale * self.zoom, ColorScheme::Light);
+        self.document.set_viewport(viewport);
+        // What was handed over is only taken in while it is laid out, and can change how it is.
+        self.document.resolve_frame(Default::default());
+        self.document.resolve_frame(Default::default());
+    }
+
+    /// How large everything is together, in points of the page.
+    fn extent(&self) -> (f32, f32) {
+        let root = self.document.root_element();
+        let size = root.final_layout().size;
+        (size.width.max(root.scroll_width()), size.height.max(root.scroll_height()))
+    }
+
+    /// Says how high it is if it looks different now. None if it makes no sense.
+    #[expect(clippy::option_option, reason = "nothing new is not a failure")]
+    pub fn lay_out(&mut self) -> Option<Option<f32>> {
+        let Some(look) = self.look.filter(|_| self.is_old) else { return Some(None) };
+        self.zoom = 1.;
+        self.set_width(&look);
+        // Many pages are made for one width, and nobody wants to scroll to the side.
+        let (width, _) = self.extent();
+        if width > look.width + 1. {
+            self.zoom = (look.width / width).max(SMALLEST);
+            self.set_width(&look);
+        }
+        let (_, height) = self.extent();
+        if !height.is_finite() {
+            return None;
+        }
+        self.height = (height * self.zoom).clamp(1., HIGHEST);
+        self.is_old = false;
+        self.drawn.clear();
+        self.dark.behind(look.dark);
+        Some(Some(self.height))
+    }
+
+    /// Draws what is missing of what somebody sees, and of what is close to it.
+    pub fn draw(&mut self, shown: &Range<f32>, say: &dyn Fn(Said)) {
+        let Some(look) = self.look.filter(|_| shown.end > shown.start) else { return };
+        let (width, height) = ((look.width * look.scale).round() as u32, (self.height * look.scale).ceil() as u32);
+        let pieces = height.div_ceil(PIECE);
+        let piece_at = |y: f32| ((y * look.scale).max(0.) as u32 / PIECE).min(pieces.saturating_sub(1));
+        let now = piece_at(shown.start)..=piece_at(shown.end);
+        let soon = piece_at(shown.start - AHEAD)..=piece_at(shown.end + AHEAD);
+        // What somebody sees comes first.
+        let wanted: Vec<u32> = now.clone().chain(soon.filter(|number| !now.contains(number))).collect();
+        for number in wanted {
+            if self.drawn.insert(number) {
+                let high = PIECE.min(height - number * PIECE);
+                let pixels = self.pixels(&look, number * PIECE, width, high);
+                say(Said::Piece(Piece { number, width, height: high, pixels }));
+            }
+        }
+        let far = |number: &u32| *number + FAR < *now.start() || *number > *now.end() + FAR;
+        for number in self.drawn.extract_if(|number| far(number)) {
+            say(Said::Gone(number));
+        }
+    }
+
+    fn pixels(&mut self, look: &Look, top: u32, width: u32, height: u32) -> Vec<u8> {
+        let mut pixels = vec![];
+        let scale = look.scale * self.zoom;
+        let renderer = match &mut self.renderer {
+            Some((w, h, renderer)) if (*w, *h) == (width, height) => renderer,
+            other => &mut other.insert((width, height, VelloCpuImageRenderer::new(width, height))).2,
+        };
+        let above = f64::from(top) / f64::from(scale);
+        self.document.set_viewport_scroll(blitz_dom::Point { x: 0., y: above });
+        let (document, dark) = (&mut self.document, &mut self.dark);
+        renderer.render_to_vec(
+            |scene| {
+                let mut paint = dark.over(scene, scale, (width, height));
+                paint.paper();
+                blitz_paint::paint_scene(&mut paint, document, 1., width, height, 0, 0);
+            },
+            &mut pixels,
+        );
+        self.document.set_viewport_scroll(blitz_dom::Point { x: 0., y: 0. });
+        pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+        pixels
+    }
+
+    // Pointing at it
+
+    pub fn at(&self, x: f32, y: f32) -> Over {
+        let (x, y) = (x / self.zoom, y / self.zoom);
+        let Some(hit) = self.document.hit(x, y) else { return Over::default() };
+        let mut over = Over { link: None, is_text: hit.is_text && self.document.find_text_position(x, y).is_some() };
+        let mut node = self.document.get_node(hit.node_id);
+        while let Some(this) = node {
+            let element = this.element_data().filter(|element| &*element.name.local == "a");
+            let href = element.and_then(|link| link.attrs().iter().find(|attribute| &*attribute.name.local == "href"));
+            if let Some(href) = href {
+                let words = this.text_content().split_whitespace().collect::<Vec<_>>().join(" ");
+                over.link = Some(Link { address: href.value.to_string(), words });
+                break;
+            }
+            node = this.parent.and_then(|parent| self.document.get_node(parent));
+        }
+        over
+    }
+
+    pub fn press(&mut self, x: f32, y: f32, clicks: usize) {
+        self.clear();
+        let Some((node, at)) = self.document.find_text_position(x / self.zoom, y / self.zoom) else { return };
+        let text = self.text_of(node);
+        let (from, to) = match clicks {
+            0 | 1 => (at, at),
+            2 => word_at(&text, at),
+            _ => (0, text.len()),
+        };
+        self.document.set_text_selection(node, from, node, to);
+        self.drawn.clear();
+    }
+
+    fn text_of(&self, node: NodeId) -> String {
+        let element = self.document.get_node(node).and_then(|node| node.element_data());
+        element
+            .and_then(|element| element.inline_layout_data.as_ref())
+            .map(|data| data.text.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn drag(&mut self, x: f32, y: f32) {
+        if self.document.extend_text_selection_to_point(x / self.zoom, y / self.zoom) {
+            self.drawn.clear();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if self.document.has_text_selection() {
+            self.drawn.clear();
+        }
+        self.document.clear_text_selection();
+    }
+
+    pub fn selected(&self) -> String {
+        self.document.get_selected_text().unwrap_or_default()
+    }
+}
+
+/// The word around a place.
+fn word_at(text: &str, at: usize) -> (usize, usize) {
+    let at = text.floor_char_boundary(at);
+    let is_in_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '\'' | '’');
+    let from = text[..at].char_indices().rev().take_while(|(_, c)| is_in_word(*c)).last().map_or(at, |(at, _)| at);
+    let to = text[at..].find(|c| !is_in_word(c)).map_or(text.len(), |rest| at + rest);
+    (from, to)
+}
+
+/// Whether it is no larger and no deeper than anything that somebody would send in earnest.
+fn is_sane(document: &HtmlDocument) -> bool {
+    let mut count = 0;
+    let mut left = vec![(document.root_element().id, 0)];
+    while let Some((id, depth)) = left.pop() {
+        count += 1;
+        if count > MOST_NODES || depth > DEEPEST {
+            return false;
+        }
+        let Some(node) = document.get_node(id) else { continue };
+        left.extend(node.children.iter().map(|child| (*child, depth + 1)));
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOOK: Look = Look { width: 600., scale: 1., dark: None };
+
+    fn open(html: &str) -> Drawing {
+        let mut drawing = Drawing::new(html).unwrap();
+        drawing.look(LOOK);
+        drawing.lay_out().unwrap().unwrap();
+        drawing
+    }
+
+    /// The colour at a place, as red, green and blue.
+    fn colour(drawing: &mut Drawing, look: &Look, x: usize, y: usize) -> [u8; 3] {
+        let pixels = drawing.pixels(look, 0, 600, 200);
+        let at = (y * 600 + x) * 4;
+        [pixels[at + 2], pixels[at + 1], pixels[at]]
+    }
+
+    #[test]
+    fn links_and_words_are_found() {
+        let mut page = open(
+            "<body style='margin:0'><p style='margin:0; font-size:20px'><a href='https://a.example/'>Buy it now</a></p>",
+        );
+        let over = page.at(12., 12.);
+        assert_eq!(over.link, Some(Link { address: "https://a.example/".into(), words: "Buy it now".into() }));
+        assert!(over.is_text && page.at(500., 150.).link.is_none());
+        page.press(12., 12., 2);
+        assert_eq!(page.selected(), "Buy");
+        page.press(2., 12., 1);
+        page.drag(400., 12.);
+        assert_eq!(page.selected(), "Buy it now");
+        page.clear();
+        assert_eq!(page.selected(), "");
+    }
+
+    #[test]
+    fn a_wide_page_is_made_smaller_until_it_fits() {
+        let page =
+            open("<body style='margin:0'><table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table>");
+        assert!((page.zoom - 0.6).abs() < 0.01 && (page.height - 300.).abs() < 2., "{} {}", page.zoom, page.height);
+    }
+
+    #[test]
+    fn dark_paper_keeps_what_has_a_colour() {
+        let html = "<body style='margin:0; background:#ffffff'><div style='height:50px; background:#f4f4f4'></div>
+            <div style='height:50px; background:#3366cc'></div>";
+        let mut page = open(html);
+        assert_eq!(colour(&mut page, &LOOK, 300, 180), [255, 255, 255]);
+        let look = Look { dark: Some([32, 33, 36]), ..LOOK };
+        page.look(look);
+        page.lay_out().unwrap().unwrap();
+        assert_eq!(colour(&mut page, &look, 300, 180), [32, 33, 36]);
+        assert_eq!(colour(&mut page, &look, 300, 75), [0x33, 0x66, 0xcc]);
+        let [grey, ..] = colour(&mut page, &look, 300, 25);
+        assert!((34..70).contains(&grey), "{grey}");
+    }
+
+    #[test]
+    fn a_link_that_looks_like_a_button_has_room_around_its_words() {
+        let html =
+            "<body style='margin:0'><a href='https://a.example/' style='background:#cc0000; padding:12px 20px'>Buy</a>";
+        assert_eq!(colour(&mut open(html), &LOOK, 5, 5), [0xcc, 0, 0]);
+    }
+
+    #[test]
+    fn what_nobody_would_send_is_not_drawn() {
+        assert!(Drawing::new(&"<div>".repeat(5000)).is_none());
+        assert!(Drawing::new(&"<b>x</b>".repeat(MOST_NODES)).is_none());
+    }
+
+    #[test]
+    fn a_page_that_is_as_deep_as_it_may_be_has_enough_room() {
+        let html = "<table><tr><td>".repeat(DEEPEST / 4 - 2);
+        let drawn = std::thread::Builder::new().stack_size(crate::STACK).spawn(move || {
+            colour(&mut open(&html), &LOOK, 1, 1);
+        });
+        drawn.unwrap().join().unwrap();
+    }
+}

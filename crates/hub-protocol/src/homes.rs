@@ -15,6 +15,14 @@ pub const HOMES: &str = "homes";
 /// The area of what homes share that says who can be found, see [`HomeShare::area`].
 pub const PEOPLE: &str = "people";
 
+/// What the list of shares calls calendars, albums, folders and files, and pages. Homes tell each other of changes by the same
+/// words.
+pub const CALENDARS: &str = "calendars";
+pub const ALBUMS: &str = "photos";
+pub const FILES: &str = "files";
+/// Pages that the assistant builds.
+pub const SCREENS: &str = "screens";
+
 /// How long an invitation can be used.
 pub const INVITATION_DAYS: i64 = 7;
 
@@ -43,6 +51,9 @@ pub struct OtherHome {
     pub people: Vec<PersonElsewhere>,
     /// What this home shares with it. What others share privately is left out.
     pub shares: Vec<HomeShare>,
+    /// What it shares with this home.
+    #[serde(default)]
+    pub received: Vec<Received>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +81,18 @@ pub struct PersonElsewhere {
     pub picture: Option<String>,
 }
 
+/// What another home can do with something, from the least to the most.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Only see when somebody is busy, and not with what.
+    Busy,
+    #[default]
+    Read,
+    /// Change it, and add to it.
+    Edit,
+}
+
 /// Something of this home that another one may see.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomeShare {
@@ -80,11 +103,63 @@ pub struct HomeShare {
     pub item: String,
     /// What people call it.
     pub label: String,
+    #[serde(default)]
+    pub access: Access,
     /// The person who shared it.
     pub by: Option<Uuid>,
     pub since: Timestamp,
     /// Whether whoever asks can take it back.
     pub is_mine: bool,
+}
+
+/// Something of another home that this one may see. Everybody at home does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Received {
+    /// What this hub knows it by. It never collides with anything here, whatever the other hub says.
+    pub id: Uuid,
+    /// Which part of the hub it belongs to, as in [`HomeShare::area`].
+    pub area: String,
+    pub name: String,
+    /// One emoji, or the name of an icon.
+    #[serde(default)]
+    pub icon: Option<String>,
+    pub access: Access,
+    /// Who shared it, if they can be found from here, see [`OtherHome::people`].
+    #[serde(default)]
+    pub by: Option<Uuid>,
+    pub since: Timestamp,
+    /// Somebody here took it off their pages. The other home does not hear of that.
+    #[serde(default)]
+    pub is_hidden: bool,
+}
+
+/// Something that can be shared, and the homes that see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sharing {
+    pub name: String,
+    /// What another home can be allowed to do with it, from the least to the most.
+    pub ways: Vec<Access>,
+    pub with: Vec<SharedWith>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedWith {
+    pub home: Uuid,
+    pub access: Access,
+    /// The person who shared it.
+    pub by: Option<Uuid>,
+    pub since: Timestamp,
+    /// Whether it shows more now than when it was shared, such as a page that reads something else too. The other home
+    /// does not see it until somebody shares it again.
+    #[serde(default)]
+    pub shows_more: bool,
+}
+
+/// Lets another home see something, or changes what it can do with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ShareWith {
+    #[serde(default)]
+    pub access: Access,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

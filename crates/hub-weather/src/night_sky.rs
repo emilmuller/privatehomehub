@@ -6,14 +6,14 @@ use std::{
 };
 
 use hub_astronomy::{Kind, Place, SkyEvent};
-use hub_calendar::{Answer, Asked, Provided, Provider};
+use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
 use hub_protocol::{
-    calendar::{Audience, Look, OptionKind, ProviderAbout, ProviderOption, When},
+    Audience,
+    calendar::{Look, OptionKind, ProviderAbout, ProviderOption, When},
     weather::Forecast,
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::{WeatherService, area::Area, calendar::PLACE};
 
@@ -65,7 +65,7 @@ impl Provider for NightSky {
         "sky"
     }
 
-    fn about(&self, _: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
+    fn about(&self, _: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
         let option = |id: &str, name: &str, about: &str, kind| ProviderOption {
             id: id.into(),
             name: name.into(),
@@ -85,7 +85,8 @@ impl Provider for NightSky {
             about: "Eclipses, meteor showers and planets visible from your home".into(),
             icon: "🔭".into(),
             options,
-            offer: Some(Audience::Family),
+            offer: Some(Audience::Home),
+            to_add: None,
         };
         Box::pin(async move { Ok(vec![about]) })
     }
@@ -195,6 +196,7 @@ mod tests {
                 gusts: None,
                 wind_from: None,
                 clouds: clouds(ahead),
+                layers: None,
                 humidity: None,
                 uv: None,
                 range: None,

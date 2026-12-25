@@ -116,7 +116,9 @@ impl Files {
     pub async fn recognise(&self, viewer: &Viewer, person: Uuid, yes: bool) -> Result<()> {
         self.0.home.person(person).await?.ok_or(FilesError::NotFound)?;
         if self.0.vault.decides_for(viewer.user, &[person]).await?.is_empty() {
-            return Err(FilesError::NotAllowed("Only this person can change that"));
+            return Err(FilesError::NotAllowed(
+                "Only this person, or someone who manages their account, can change this",
+            ));
         }
         if yes {
             sqlx::query("insert into recognised (person, said_by) values ($1, $2) on conflict do nothing")
@@ -222,7 +224,11 @@ impl Files {
         .fetch_all(&self.0.pool)
         .await?;
         for (tag, person, item, preview, audience) in new {
-            let picture = self.picture(&preview, audience).await?;
+            let picture = match self.picture(&preview, audience).await {
+                // Tried again the next time, for example because the hub is still getting its files back from a backup.
+                Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => continue,
+                picture => picture?,
+            };
             let seen = faces.find(picture.clone()).await?;
             let there = self.there(item).await?;
             let marked = there.iter().find(|it| it.id == tag).and_then(|it| it.at.face());

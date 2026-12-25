@@ -75,11 +75,13 @@ comment: message message-circle message-square speech
   blue shape 2,3~4 22,3~4 22,17~4 11.5,17 6.5,21.5~0.8 6.5,17 2,17~4
   white w1.5 line 7,8 17,8
   white w1.5 line 7,12 13,12
-assistant: sparkle sparkles ai magic bot wand-sparkles wand brain
-  *ink spark 10.5,13.5 8.5
-  !accent spark 19,5.5 3.7
-  blue spark 10.5,13 9.5
-  sky spark 19,5 4
+assistant: ai bot brain
+  !ink blob 20.48,7.1 23.18,11.79 21.58,17.78 16.89,20.48 12.21,23.18 6.22,21.58 3.52,16.89 2.79,15.62 3.22,13.98 4.5,13.25 5.78,12.51 7.41,12.95 8.15,14.22 10.11,17.63 14.47,18.8 17.87,16.83 21.27,14.87 22.45,10.51 20.48,7.1
+  !ink blob 3.52,16.89 0.82,12.21 2.42,6.22 7.1,3.52 11.79,0.82 17.78,2.42 20.48,7.1 21.21,8.38 20.78,10.02 19.5,10.75 18.22,11.49 16.59,11.05 15.85,9.78 13.89,6.37 9.53,5.2 6.13,7.17 2.73,9.13 1.55,13.49 3.52,16.89
+  !accent circle 12,12 2.8
+  blue blob 21.53,6.5 24.56,11.76 22.76,18.49 17.5,21.53 12.24,24.56 5.51,22.76 2.47,17.5 1.65,16.07 2.14,14.23 3.57,13.4 5.01,12.57 6.84,13.07 7.67,14.5 9.88,18.33 14.77,19.64 18.6,17.43 22.42,15.22 23.74,10.33 21.53,6.5
+  sky blob 2.47,17.5 -0.56,12.24 1.24,5.51 6.5,2.47 11.76,-0.56 18.49,1.24 21.53,6.5 22.35,7.93 21.86,9.77 20.43,10.6 18.99,11.43 17.16,10.93 16.33,9.5 14.12,5.67 9.23,4.36 5.4,6.57 1.58,8.78 0.26,13.67 2.47,17.5
+  amber circle 12,12 3.1
 calendar: calendar-days calendar-check calendar-clock event date
   *ink rect 3.5,4.5 20.5,20.5 2.5
   ink line 8,2.5 8,6
@@ -146,7 +148,7 @@ folder: folder-closed
   accent line 3,11.5 21,11.5
   deep shape 2,4~1.44 8.5,4~0.86 11,6.5~0.86 22,6.5~1.44 22,20~1.8 2,20~1.8
   ^blue shape 2,9~1.44 22,9~1.44 22,20~1.8 2,20~1.8
-people: users family group contacts users-round
+people: users family contacts users-round
   ink circle 9,7.5 3.8
   *ink shape 2.5,20.5~1 2.5,14.5~5 15.5,14.5~5 15.5,20.5~1
   accent arc 16.3,7.5 3.5 -85 85
@@ -155,6 +157,19 @@ people: users family group contacts users-round
   sky shape 11,20~1 11,12.5~6 23,12.5~6 23,20~1
   ^blue circle 8.5,7 4
   ^blue shape 1,21~1 1,12.5~7.5 16,12.5~7.5 16,21~1
+group: friends chosen-people
+  ink arc 12,12.8 8.2 -58 0
+  ink arc 12,12.8 8.2 60 120
+  ink arc 12,12.8 8.2 180 238
+  !accent circle 12,4.6 2.7
+  !ink circle 19.1,16.9 2.7
+  !ink circle 4.9,16.9 2.7
+  sky w2.2 arc 12,12.8 8.2 -58 0
+  sky w2.2 arc 12,12.8 8.2 60 120
+  sky w2.2 arc 12,12.8 8.2 180 238
+  blue circle 12,4.6 3.4
+  blue circle 19.1,16.9 3.4
+  blue circle 4.9,16.9 3.4
 person: user user-round circle-user contact
   *accent circle 12,7.5 4.3
   *ink shape 4,21~1.2 4,15~5.5 20,15~5.5 20,21~1.2
@@ -958,7 +973,7 @@ clothes: shirt t-shirt wardrobe laundry-shirt fashion
   accent curve 8.5,3.5 9,7.3 15,7.3 15.5,3.5
   blue shape 8,2.5~0.43 1,6~0.86 3,11.5~0.72 6,10.7 6,21.5~1.3 18,21.5~1.3 18,10.7 21,11.5~0.72 23,6~0.86 16,2.5~0.43
   white blob 8.5,2.5 9,6 15,6 15.5,2.5 13,2.5 11,2.5 8.5,2.5
-shoes: footprints shoe sneakers walk running
+shoes: footprints shoe sneakers running
   *ink blob 3,8 4.5,9 6.5,9 8.5,7 11,10.5 15,12.5 19,13 20.8,13.2 21.5,14.2 21.5,16.3 15.5,16.3 9,16.3 2.5,16.3 2.5,13.5 2.5,10.5 3,8
   accent line 2.5,20 21.5,20
   blue blob 2,8 4,9.5 7,9.5 9,6 12,10.5 16,12.5 20,13 22,13.3 22.5,15 22.5,18 16,18 8,18 1.5,18 1.5,14 1.5,11 2,8
@@ -1192,7 +1207,7 @@ place: map-pin location address navigation
   accent circle 12,9.7 2.6
   blue blob 12,23 7.5,18.5 3.5,14.5 3.5,9.5 3.5,4.8 7.3,1 12,1 16.7,1 20.5,4.8 20.5,9.5 20.5,14.5 16.5,18.5 12,23
   white circle 12,9.5 3.5
-map: route atlas directions
+map: atlas
   *ink shape 3,6~0.8 9,3.5 15,6 21,3.5~0.8 21,18~0.8 15,20.5 9,18 3,20.5~0.8
   accent line 9,3.5 9,18
   accent line 15,6 15,20.5
@@ -1247,6 +1262,15 @@ train: train-front tram metro subway
   white rect 6.5,5 17.5,11.5 1.08
   white circle 8,15.3 1.4
   white circle 16,15.3 1.4
+walk: walking pedestrian on-foot
+  !accent circle 13.5,4 1.9
+  ink line 13,8.5 11.5,14 15,17.5 16,21.5
+  ink line 11.5,14 10,18 7.5,21.5
+  ink line 8,12.5 9.5,9 13,8.5 15.5,11.5 18.5,12
+directions: route waypoints
+  !accent circle 5.5,18.5 2.4
+  ink line 9,18.5 18,18.5~3 18,12~3 6,12~3 6,5.5~3 14.5,5.5
+  ink circle 18.5,5.5 2.4
 bike: bicycle cycling motorbike
   ink circle 6,16 3.7
   ink circle 18,16 3.7
@@ -1831,13 +1855,37 @@ small-icons: grid-3x3 tiles
   !ink rect 3.5,16.5 7.5,20.5 1
   !ink rect 10,16.5 14,20.5 1
   !ink rect 16.5,16.5 20.5,20.5 1
-list: list-ordered rows
+list: rows bullets
   !accent circle 4.5,6 1.6
   !accent circle 4.5,12 1.6
   !accent circle 4.5,18 1.6
   ink line 9,6 20,6
   ink line 9,12 20,12
   ink line 9,18 20,18
+list-numbered: list-ordered numbers
+  accent line 3.8,4.6 5.8,3.6 5.8,10
+  accent line 3.9,15.2 3.9,13.8~1.6 7.3,13.8~1.6 7.3,16.2~1.2 4,20.2 7.6,20.2
+  ink line 11.5,7 20,7
+  ink line 11.5,17 20,17
+quote: text-quote blockquote
+  accent line 4.5,5 4.5,19
+  ink line 9.5,6.5 20,6.5
+  ink line 9.5,12 20,12
+  ink line 9.5,17.5 15.5,17.5
+format: type font formatting
+  ink line 6,16 12,3.5~0.6 18,16
+  ink line 8.2,11.8 15.8,11.8
+  accent line 5,20.5 19,20.5
+bold:
+  ink line 7.5,12 7.5,4.5~0.8 15.5,4.5~3.7 15.5,12~3.7 7.5,12~0.4 7.5,19.5~0.8 17,19.5~3.7 17,12~3.7 13,12
+italic:
+  ink line 11,4.5 17.5,4.5
+  ink line 6.5,19.5 13,19.5
+  accent line 14.2,4.5 9.8,19.5
+strikethrough:
+  ink line 16.8,7.4 16.8,4.5~2.8 7.2,4.5~3.8 7.2,9.5~2 8.2,9.5
+  ink line 7.2,16.6 7.2,19.5~2.8 16.8,19.5~3.8 16.8,14.6~2 15.8,14.6
+  accent line 3.5,12 20.5,12
 details: table-properties
   accent line 4,6 8,6
   ink line 12,6 20,6
@@ -2096,7 +2144,7 @@ bookmark: read-later
 flag-it: report
   accent line 5,3 5,21
   *ink line 5,4 19,4~0.8 16,9~0.6 19,14~0.8 5,14
-magic-edit: ai-edit wand-2
+magic-edit: ai-edit sparkle sparkles magic wand wand-2 wand-sparkles
   ink line 4,20 14,10
   !accent spark 17,6.5 4.5
   !accent spark 7,6 2.8

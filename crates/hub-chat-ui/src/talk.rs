@@ -3,10 +3,12 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    io::Cursor,
     sync::Arc,
 };
 
-use gpui_kit::SharedString;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use gpui_kit::{Image, ImageFormat, SharedString};
 use hub_client::protocol::{
     ai::{
         self as protocol, AiEvent, AiPart, AnswerPart, Call, ChatAnswer, ChatStep, Content, Conversation,
@@ -37,6 +39,11 @@ pub enum Row {
     },
     /// Something to look at and use, in the middle of the answer.
     Piece(Shown),
+    /// A letter that the AI has read, with what the hub would add because of it. `call` is where it did so.
+    Letter {
+        call: SharedString,
+        paper: Uuid,
+    },
     /// The files on somebody's computer that are different now.
     Changed {
         number: usize,
@@ -184,19 +191,38 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Said {
     pub text: SharedString,
-    pub images: usize,
+    pub pictures: Arc<[Shot]>,
+    /// What came with it, by id and name.
+    pub files: Arc<[(Uuid, SharedString)]>,
     /// Set while the AI has not seen it, to take it back.
     pub queued: Option<Uuid>,
     /// Still on its way to the hub.
     pub is_sending: bool,
 }
 
+/// A picture that somebody sent, and its width divided by its height, so that it has its place before it is drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shot {
+    pub picture: Arc<Image>,
+    pub shape: f32,
+}
+
+impl Shot {
+    fn read(media_type: &str, data: &str) -> Option<Self> {
+        let bytes = STANDARD.decode(data).ok()?;
+        let reader = image::ImageReader::new(Cursor::new(&bytes)).with_guessed_format().ok()?;
+        let (width, height) = reader.into_dimensions().ok()?;
+        let picture = Arc::new(Image::from_bytes(ImageFormat::from_mime_type(media_type)?, bytes));
+        Some(Self { picture, shape: width.max(1) as f32 / height.max(1) as f32 })
+    }
+}
+
 impl Said {
     pub fn is_same(&self, other: &Self) -> bool {
-        self.text == other.text && self.images == other.images
+        self.text == other.text && self.pictures.len() == other.pictures.len() && self.files == other.files
     }
 }
 
@@ -250,6 +276,10 @@ impl Step {
     }
 
     /// What it does, or did once it is over.
+    pub fn has_failed(&self) -> bool {
+        self.state == StepState::Failed
+    }
+
     pub fn words(&self) -> SharedString {
         match self.state {
             StepState::Running => self.title.clone(),
@@ -258,72 +288,111 @@ impl Step {
     }
 }
 
-/// The hub says what a step does while it does it: “Reading the news” is “Read the news” afterwards. The AI words some
-/// of them itself, and what is not known here stays as it is.
+/// What the hub and the AI call a step while it runs, and what it is called afterwards.
+const VERBS: [(&str, &str); 97] = [
+    ("Adding", "Added"),
+    ("Analyzing", "Analyzed"),
+    ("Applying", "Applied"),
+    ("Archiving", "Archived"),
+    ("Asking", "Asked"),
+    ("Blowing", "Blew"),
+    ("Browsing", "Browsed"),
+    ("Building", "Built"),
+    ("Calculating", "Calculated"),
+    ("Changing", "Changed"),
+    ("Checking", "Checked"),
+    ("Choosing", "Chose"),
+    ("Cleaning", "Cleaned"),
+    ("Clicking", "Clicked"),
+    ("Closing", "Closed"),
+    ("Collecting", "Collected"),
+    ("Committing", "Committed"),
+    ("Comparing", "Compared"),
+    ("Compiling", "Compiled"),
+    ("Confirming", "Confirmed"),
+    ("Converting", "Converted"),
+    ("Copying", "Copied"),
+    ("Counting", "Counted"),
+    ("Creating", "Created"),
+    ("Deleting", "Deleted"),
+    ("Downloading", "Downloaded"),
+    ("Drawing", "Drew"),
+    ("Editing", "Edited"),
+    ("Exporting", "Exported"),
+    ("Extracting", "Extracted"),
+    ("Fetching", "Fetched"),
+    ("Filling", "Filled"),
+    ("Finding", "Found"),
+    ("Fixing", "Fixed"),
+    ("Flagging", "Flagged"),
+    ("Forgetting", "Forgot"),
+    ("Formatting", "Formatted"),
+    ("Generating", "Generated"),
+    ("Getting", "Got"),
+    ("Going", "Went"),
+    ("Importing", "Imported"),
+    ("Installing", "Installed"),
+    ("Launching", "Launched"),
+    ("Letting", "Let"),
+    ("Listing", "Listed"),
+    ("Loading", "Loaded"),
+    ("Looking", "Looked"),
+    ("Making", "Made"),
+    ("Marking", "Marked"),
+    ("Measuring", "Measured"),
+    ("Moving", "Moved"),
+    ("Notifying", "Notified"),
+    ("Opening", "Opened"),
+    ("Organizing", "Organized"),
+    ("Packing", "Packed"),
+    ("Pausing", "Paused"),
+    ("Planning", "Planned"),
+    ("Playing", "Played"),
+    ("Preparing", "Prepared"),
+    ("Pressing", "Pressed"),
+    ("Printing", "Printed"),
+    ("Pushing", "Pushed"),
+    ("Querying", "Queried"),
+    ("Reading", "Read"),
+    ("Reloading", "Reloaded"),
+    ("Remembering", "Remembered"),
+    ("Removing", "Removed"),
+    ("Renaming", "Renamed"),
+    ("Replacing", "Replaced"),
+    ("Resizing", "Resized"),
+    ("Restoring", "Restored"),
+    ("Running", "Ran"),
+    ("Saving", "Saved"),
+    ("Scrolling", "Scrolled"),
+    ("Searching", "Searched"),
+    ("Seeing", "Saw"),
+    ("Sending", "Sent"),
+    ("Setting", "Set"),
+    ("Showing", "Showed"),
+    ("Sorting", "Sorted"),
+    ("Starting", "Started"),
+    ("Stopping", "Stopped"),
+    ("Switching", "Switched"),
+    ("Tagging", "Tagged"),
+    ("Taking", "Took"),
+    ("Testing", "Tested"),
+    ("Trying", "Tried"),
+    ("Typing", "Typed"),
+    ("Unflagging", "Unflagged"),
+    ("Unpacking", "Unpacked"),
+    ("Updating", "Updated"),
+    ("Using", "Used"),
+    ("Verifying", "Verified"),
+    ("Viewing", "Viewed"),
+    ("Watching", "Watched"),
+    ("Working", "Worked"),
+    ("Writing", "Wrote"),
+];
+
+/// “Reading the news” is “Read the news” afterwards. What is not known here stays as it is.
 fn in_the_past(title: &str) -> Option<String> {
     let (first, rest) = title.split_once(' ')?;
-    let did = match first {
-        "Adding" => "Added",
-        "Archiving" => "Archived",
-        "Asking" => "Asked",
-        "Browsing" => "Browsed",
-        "Building" => "Built",
-        "Calculating" => "Calculated",
-        "Changing" => "Changed",
-        "Checking" => "Checked",
-        "Choosing" => "Chose",
-        "Clicking" => "Clicked",
-        "Comparing" => "Compared",
-        "Copying" => "Copied",
-        "Counting" => "Counted",
-        "Creating" => "Created",
-        "Deleting" => "Deleted",
-        "Drawing" => "Drew",
-        "Editing" => "Edited",
-        "Filling" => "Filled",
-        "Finding" => "Found",
-        "Flagging" => "Flagged",
-        "Forgetting" => "Forgot",
-        "Getting" => "Got",
-        "Going" => "Went",
-        "Letting" => "Let",
-        "Listing" => "Listed",
-        "Loading" => "Loaded",
-        "Looking" => "Looked",
-        "Making" => "Made",
-        "Marking" => "Marked",
-        "Moving" => "Moved",
-        "Notifying" => "Notified",
-        "Opening" => "Opened",
-        "Organizing" => "Organized",
-        "Pausing" => "Paused",
-        "Planning" => "Planned",
-        "Querying" => "Queried",
-        "Reading" => "Read",
-        "Remembering" => "Remembered",
-        "Removing" => "Removed",
-        "Renaming" => "Renamed",
-        "Restoring" => "Restored",
-        "Running" => "Ran",
-        "Saving" => "Saved",
-        "Scrolling" => "Scrolled",
-        "Searching" => "Searched",
-        "Sending" => "Sent",
-        "Setting" => "Set",
-        "Showing" => "Showed",
-        "Sorting" => "Sorted",
-        "Stopping" => "Stopped",
-        "Switching" => "Switched",
-        "Tagging" => "Tagged",
-        "Trying" => "Tried",
-        "Typing" => "Typed",
-        "Unflagging" => "Unflagged",
-        "Updating" => "Updated",
-        "Using" => "Used",
-        "Working" => "Worked",
-        "Writing" => "Wrote",
-        _ => return None,
-    };
+    let (_, did) = VERBS[VERBS.binary_search_by_key(&first, |(does, _)| does).ok()?];
     Some(format!("{did} {rest}"))
 }
 
@@ -359,6 +428,8 @@ pub struct Talk {
     commands: HashMap<String, Arc<RunningCommand>>,
     calls: Vec<Call>,
     queued: Vec<Queued>,
+    /// How those look. Their pictures are only unpacked once.
+    waiting: HashMap<Uuid, Said>,
     /// The message that the AI starts with now. It does not have to wait, so nobody is told that it does.
     next: Option<Uuid>,
     /// Written here, but the hub has not confirmed it.
@@ -373,6 +444,7 @@ struct Came {
     has_failed: bool,
     pictures: Arc<[Picture]>,
     changes: Arc<[FileChange]>,
+    paper: Option<Uuid>,
 }
 
 /// What an event did to a conversation.
@@ -395,6 +467,7 @@ impl Talk {
             commands: details.commands.into_iter().map(|one| (one.call.clone(), Arc::new(one))).collect(),
             calls: details.calls,
             queued: Vec::new(),
+            waiting: HashMap::new(),
             next: None,
             sending: Vec::new(),
             draft: details.draft.unwrap_or_default(),
@@ -418,6 +491,7 @@ impl Talk {
             model: None,
             project: None,
             computer: None,
+            task: None,
             archived: false,
             created_at: at,
             updated_at: at,
@@ -535,6 +609,10 @@ impl Talk {
         if self.queued.is_empty() && !is_busy {
             self.next = queued.first().map(|queued| queued.id);
         }
+        let mut before = std::mem::take(&mut self.waiting);
+        let looks =
+            queued.iter().map(|one| (one.id, before.remove(&one.id).unwrap_or_else(|| said(&one.content, None))));
+        self.waiting = looks.collect();
         self.queued = queued;
     }
 
@@ -591,10 +669,11 @@ impl Talk {
                     self.pieces.push(Piece::Interrupted);
                 }
             }
-            EntryBody::Result { call, output, failed, pictures, changes } => {
+            EntryBody::Result { call, output, failed, pictures, changes, paper } => {
                 self.commands.retain(|started_by, command| *started_by != call || command.in_background);
                 let (pictures, changes) = (pictures.into(), changes.into());
-                self.results.insert(call, Came { output: output.into(), has_failed: failed, pictures, changes });
+                let came = Came { output: output.into(), has_failed: failed, pictures, changes, paper };
+                self.results.insert(call, came);
             }
             EntryBody::Summary { .. } => self.pieces.push(Piece::Shortened),
         }
@@ -652,6 +731,11 @@ impl Talk {
                         rows.push(Row::Piece(shown.clone()));
                         continue;
                     }
+                    if let Some(paper) = came.paper {
+                        rows.turn.steps.push(step);
+                        rows.push(Row::Letter { call: id.clone().into(), paper });
+                        continue;
+                    }
                     if state == StepState::Done
                         && let Some(built) = built
                     {
@@ -662,13 +746,15 @@ impl Talk {
                 Piece::Made(made) => rows.turn.made.push(made.clone()),
                 Piece::Notice(text, Some(report)) => {
                     rows.finish();
-                    rows.step(Step {
-                        // The rest of what happens by itself are commands on somebody's computer.
-                        kind: if text.starts_with("Helper “") { StepKind::Helper } else { StepKind::Computer },
-                        title: text.clone(),
-                        output: report.clone(),
-                        ..Step::default()
-                    });
+                    // The rest of what happens by itself are commands on somebody's computer.
+                    let kind = match () {
+                        () if text.starts_with("Task “") => StepKind::Time,
+                        () if text.starts_with("Helper “") => StepKind::Helper,
+                        () => StepKind::Computer,
+                    };
+                    rows.step(Step { kind, title: text.clone(), output: report.clone(), ..Step::default() });
+                    // Why it does something is not a part of what it does.
+                    rows.has_begun = kind == StepKind::Time;
                 }
                 Piece::Notice(text, None) => {
                     rows.finish();
@@ -704,7 +790,9 @@ impl Talk {
         }
         for queued in &self.queued {
             rows.at = made_at(queued.id).unwrap_or(rows.at);
-            rows.push(Row::Person(said(&queued.content, Some(queued.id).filter(|id| self.next != Some(*id)))));
+            let waits = Some(queued.id).filter(|id| self.next != Some(*id));
+            let said = self.waiting.get(&queued.id).cloned();
+            rows.push(Row::Person(Said { queued: waits, ..said.unwrap_or_default() }));
             rows.date();
         }
         for sending in &self.sending {
@@ -717,7 +805,7 @@ impl Talk {
             match rows.all.last() {
                 Some(Row::Work { .. }) => rows.step(thought(SharedString::default(), StepState::Running)),
                 // It is probably done, and the hub says so in a moment.
-                Some(Row::Answer { .. } | Row::Piece(_)) if self.draft == Draft::default() => {}
+                Some(Row::Answer { .. } | Row::Piece(_) | Row::Letter { .. }) if self.draft == Draft::default() => {}
                 _ => rows.push(Row::Beginning),
             }
         }
@@ -765,6 +853,8 @@ struct Rows {
     all: Vec<Row>,
     answers: usize,
     works: usize,
+    /// The next step gets a row of its own.
+    has_begun: bool,
     /// They wait for the end of the answer, which is where people look for what they got.
     built: Vec<Built>,
     /// What the AI did since somebody said something, and how often that happened.
@@ -824,7 +914,9 @@ impl Rows {
         if !step.changes.is_empty() {
             self.did.push(step.clone());
         }
-        if let Some(Row::Work { steps, .. }) = self.all.last_mut() {
+        if !std::mem::take(&mut self.has_begun)
+            && let Some(Row::Work { steps, .. }) = self.all.last_mut()
+        {
             steps.push(step);
             return;
         }
@@ -849,8 +941,16 @@ pub fn said(content: &[Content], queued: Option<Uuid>) -> Said {
         .iter()
         .filter_map(|c| if let Content::Text { text } = c { Some(text.as_str()) } else { None })
         .collect();
-    let images = content.len() - texts.len();
-    Said { text: texts.join("\n\n").into(), images, queued, is_sending: false }
+    let files = content.iter().filter_map(|content| match content {
+        Content::File { id, name } => Some((*id, name.clone().into())),
+        _ => None,
+    });
+    let files: Arc<[_]> = files.collect();
+    let pictures = content.iter().filter_map(|content| match content {
+        Content::Image { media_type, data } => Shot::read(media_type, data),
+        _ => None,
+    });
+    Said { text: texts.join("\n\n").into(), pictures: pictures.collect(), files, queued, is_sending: false }
 }
 
 fn piece(part: AiPart) -> Option<Piece> {
@@ -948,7 +1048,7 @@ impl StepKind {
             Self::Screen => Icon::Named("layout-grid"),
             Self::Helper => Icon::People,
             Self::Showing => Icon::Named("chart"),
-            Self::Other => Icon::Sparkle,
+            Self::Other => Icon::Named("tools"),
         }
     }
 }

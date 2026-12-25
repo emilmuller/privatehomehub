@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use hub_calendar::{Overview, Own, Viewer, overview, special_days};
-use hub_protocol::calendar::{AgendaRequest, Audience, EventStatus, Occurrence, When};
+use hub_protocol::{
+    Audience,
+    calendar::{AgendaRequest, EventStatus, Occurrence, When},
+};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -108,7 +111,11 @@ async fn look_into(
         WorksFor::Chat(_) | WorksFor::Home => None,
     };
     let providers = account.hub.calendar_providers.clone();
-    let own = Own { home: account.private.home.clone(), is_shown: database == Place::Private, viewer };
+    let homes = match database {
+        Place::Home => vec![],
+        Place::Private => vec![(Audience::Private, account.private.home.clone())],
+    };
+    let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
     Ok((overview(account.home.home.clone(), own, providers, request).await?, zone))
 }
 
@@ -143,7 +150,7 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
     };
     let all: Vec<&Occurrence> = found.agenda.occurrences.iter().filter(shown).collect();
     let is_own =
-        |id: Uuid| found.calendars.iter().any(|calendar| calendar.id == id && calendar.audience == Audience::OnlyMe);
+        |id: Uuid| found.calendars.iter().any(|calendar| calendar.id == id && calendar.audience == Audience::Private);
     let private = all.iter().any(|occurrence| is_own(occurrence.calendar));
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
@@ -158,8 +165,8 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
     }
     text.push_str("\nCalendars:\n");
     // The names of the person's own ones are only told together with what is in them.
-    for calendar in found.calendars.iter().filter(|calendar| private || calendar.audience == Audience::Family) {
-        let whose = if calendar.audience == Audience::Family { "home" } else { "private" };
+    for calendar in found.calendars.iter().filter(|calendar| private || calendar.audience == Audience::Home) {
+        let whose = if calendar.audience == Audience::Home { "home" } else { "private" };
         let kind = if calendar.details.content.can_change() { "takes events" } else { "fills itself" };
         text.push_str(&format!("- {} “{}” in {whose}, {kind}\n", calendar.id, calendar.details.name));
     }

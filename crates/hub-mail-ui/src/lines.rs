@@ -1,21 +1,45 @@
 //! What one conversation looks like in the list.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, FontWeight, Role, SharedString, Stateful, div, px};
-use hub_app::HomePeople;
+use gpui_kit::{
+    App, ClickEvent, Context, Div, ElementId, FontWeight, Pixels, Point, Role, SharedString, Stateful, Toggled, Window,
+    div, px,
+};
+use hub_app::{HomePeople, drag_label};
 use hub_chat_ui::days::short_time;
-use hub_client::protocol::mail::ThreadLine;
+use hub_client::protocol::mail::{Label, ThreadLine};
 use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, to_go_to};
 use jiff::ZonedDateTime;
+use uuid::Uuid;
 
-use crate::words;
+use crate::{ENVELOPE, labels, when, words};
 
 /// Every line is as high as the others, so that a list of thousands scrolls as easily as a short one.
 pub const HEIGHT: f32 = 84.;
+/// How much of the words the tools take.
+const TOOLS: f32 = 134.;
+
+/// Conversations that somebody drags to another place.
+#[derive(Clone)]
+pub struct DraggedMail {
+    pub threads: Vec<Uuid>,
+    /// What stands next to the pointer.
+    pub name: SharedString,
+    /// Where the pointer took hold of them.
+    pub held: Point<Pixels>,
+}
+
+impl Render for DraggedMail {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        drag_label(ENVELOPE, self.name.clone(), self.threads.len(), self.held, cx)
+    }
+}
 
 pub struct Look<'a> {
     /// The addresses of whoever looks at it.
     pub mine: &'a [String],
+    /// Those that say something here.
+    pub labels: &'a [&'a Label],
     pub is_open: bool,
     /// One of several that somebody picked.
     pub is_chosen: bool,
@@ -23,7 +47,15 @@ pub struct Look<'a> {
     pub says_to_answer: bool,
 }
 
-pub fn draw(line: &ThreadLine, look: &Look, now: &ZonedDateTime, tools: impl IntoElement, cx: &App) -> Stateful<Div> {
+/// `choose` picks it as one of several, with a click on its picture.
+pub fn draw(
+    line: &ThreadLine,
+    look: &Look,
+    now: &ZonedDateTime,
+    tools: impl IntoElement,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let who = words::people(&line.people, look.mine);
@@ -46,6 +78,52 @@ pub fn draw(line: &ThreadLine, look: &Look, now: &ZonedDateTime, tools: impl Int
             .into_any_element(),
         false => Avatar::new(face.clone()).of(HomePeople::called(&face, cx)).size(px(36.)).into_any_element(),
     };
+    // When it comes back says more than when it came.
+    let caption = || div().flex_none().text_caption(&style);
+    let time = match line.snoozed_until {
+        Some(until) => caption().text_color(c.accent_text).child(when::said_of(until)),
+        None => caption().child(short_time(line.at, now)),
+    };
+    let state = |words: &'static str| {
+        div()
+            .flex_none()
+            .px(px(7.))
+            .rounded_full()
+            .bg(c.waiting_background)
+            .text_size(px(11.))
+            .line_height(px(17.))
+            .text_color(c.waiting_text)
+            .child(words)
+    };
+    let state = match line {
+        _ if line.is_back && line.is_answered => Some(state("No reply yet")),
+        _ if line.is_back => Some(state("Snoozed")),
+        _ if line.to_answer && look.says_to_answer => Some(state("Needs reply")),
+        _ => None,
+    };
+    let chips: Vec<_> = look.labels.iter().take(2).map(|label| labels::chip(label, cx)).collect();
+    let subject_line =
+        || div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject.clone());
+    let about_line = || div().truncate().text_body(&style).text_color(c.text_secondary).child(about.clone());
+    let below = div()
+        .relative()
+        .child(
+            div()
+                .group_hover(group.clone(), |this| this.invisible())
+                .child(div().flex().items_center().gap(px(6.)).child(subject_line()).children(chips).children(state))
+                .child(about_line()),
+        )
+        // While the pointer is over it, the tools stand there, and the words end before them.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .pr(px(TOOLS))
+                .invisible()
+                .group_hover(group.clone(), |this| this.visible())
+                .child(div().flex().child(subject_line()))
+                .child(about_line()),
+        );
     let row = div()
         .id(ElementId::Uuid(line.id))
         .group(group.clone())
@@ -66,7 +144,33 @@ pub fn draw(line: &ThreadLine, look: &Look, now: &ZonedDateTime, tools: impl Int
         .when(line.unread, |this| {
             this.child(div().absolute().left(px(4.)).top(px(24.)).size(px(7.)).rounded_full().bg(c.waiting))
         })
-        .child(div().flex_none().pt(px(1.)).child(avatar))
+        .child(
+            div()
+                .id("choose")
+                .role(Role::CheckBox)
+                .aria_label("Select")
+                .aria_toggled(if look.is_chosen { Toggled::True } else { Toggled::False })
+                .flex_none()
+                .pt(px(1.))
+                .relative()
+                .on_click(choose)
+                .child(avatar)
+                .when(!look.is_chosen, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .top(px(1.))
+                            .left_0()
+                            .size(px(36.))
+                            .rounded_full()
+                            .bg(c.flyout)
+                            .border_2()
+                            .border_color(c.accent)
+                            .invisible()
+                            .hover(|this| this.visible()),
+                    )
+                }),
+        )
         .child(
             div()
                 .flex_1()
@@ -88,34 +192,12 @@ pub fn draw(line: &ThreadLine, look: &Look, now: &ZonedDateTime, tools: impl Int
                         })
                         .when(line.has_files, |this| this.child(sign(Icon::Attach).text_color(c.text_tertiary)))
                         .when(line.to_remember, |this| this.child(sign(Icon::Calendar)))
+                        .when(line.muted, |this| this.child(sign(Icon::Named("mute")).text_color(c.text_tertiary)))
                         .when(line.flagged, |this| this.child(sign(Icon::Named("flag"))))
-                        .child(div().flex_none().text_caption(&style).child(short_time(line.at, now))),
+                        .child(time),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(div().flex_1().min_w_0().truncate().text_body(&style).font_weight(weight).child(subject))
-                        .when(line.to_answer && look.says_to_answer, |this| {
-                            this.child(
-                                div()
-                                    .flex_none()
-                                    .px(px(7.))
-                                    .rounded_full()
-                                    .bg(c.waiting_background)
-                                    .text_size(px(11.))
-                                    .line_height(px(17.))
-                                    .text_color(c.waiting_text)
-                                    // The tools need the place.
-                                    .group_hover(group.clone(), |this| this.invisible())
-                                    .child("Needs reply"),
-                            )
-                        }),
-                )
-                .child(div().truncate().text_body(&style).text_color(c.text_secondary).child(about)),
+                .child(below),
         )
-        // Only while the pointer is over it, and over the words.
         .child(
             div()
                 .absolute()

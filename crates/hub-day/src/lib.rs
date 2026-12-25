@@ -6,6 +6,7 @@
 //! background, so nobody ever waits for a model.
 
 mod brief;
+mod for_home;
 mod known;
 mod nature;
 mod noticing;
@@ -16,17 +17,18 @@ mod store;
 mod tests;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use hub_calendar::{Calendars, Viewer};
-use hub_home::{Home, PrivateHomes};
+use hub_home::{Home, Preview, PrivateHomes};
 use hub_notice::{Answer, Asked, Lookout, NoticeError, Notices};
 use hub_protocol::{
-    calendar::{AgendaRequest, Audience, Calendar, CalendarContent, EditEvent, Look, Participant, Reply, Scope},
+    Audience,
+    calendar::{AgendaRequest, Calendar, CalendarContent, EditEvent, Look, Participant, Reply, Scope},
     day::Day,
     notices::{Notice, Pressed},
 };
@@ -34,6 +36,7 @@ use hub_vault::Vault;
 use hub_weather::WeatherService;
 use jiff::{Timestamp, ToSpan, civil::Date};
 use serde_json::{Value, json};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 pub use routes::router;
@@ -54,6 +57,8 @@ const TRY_AGAIN: Duration = Duration::from_secs(60 * 60);
 const ROUND: Duration = Duration::from_secs(10 * 60);
 /// So many plans at once are put to the small model.
 const MOST_PLANS: usize = 40;
+/// So many questions are answered at the same time without finding out the same things again.
+const AT_ONCE: usize = 8;
 
 type Result<T> = anyhow::Result<T>;
 
@@ -80,16 +85,26 @@ struct Inner {
     setup: Setup,
     /// Questions that a model has now, or could not answer a while ago.
     asked: Mutex<HashMap<(Uuid, String), Instant>>,
+    /// Home and the notices ask for the same day several times to answer one question. This is what was found out for
+    /// the last ones, by the account and the exact moment of the question, so it is never older than that.
+    known: Mutex<VecDeque<(Question, Shared)>>,
 }
+
+/// The account, the moment, and the changes that are previewed.
+type Question = (Uuid, Timestamp, Option<Uuid>);
+
+/// What everybody waits for who asked the same question.
+type Shared = Arc<OnceCell<Arc<Known>>>;
 
 /// Puts the tables of this feature into a database. Whoever opens one does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
-    Store::open(home, audience).await.map(drop)
+    Store::open(home.clone(), audience).await?;
+    Ok(home.leave_out_of_changes(&["day_words", "plan_natures"]).await?)
 }
 
 impl Days {
     pub fn new(setup: Setup) -> Self {
-        Self(Arc::new(Inner { setup, asked: Mutex::default() }))
+        Self(Arc::new(Inner { setup, asked: Mutex::default(), known: Mutex::default() }))
     }
 
     /// The day of somebody, from what they can see.
@@ -110,15 +125,34 @@ impl Days {
     }
 
     async fn private(&self, user: Uuid) -> Result<Store> {
-        Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::OnlyMe).await
+        Store::open(self.0.setup.private_homes.open(user).await?.home, Audience::Private).await
     }
 
     async fn family(&self) -> Result<Store> {
-        Store::open(self.0.setup.home.clone(), Audience::Family).await
+        Store::open(self.0.setup.home.clone(), Audience::Home).await
     }
 
-    /// Collects everything about the days ahead that somebody can see.
-    async fn known(&self, asked: &Asked) -> Result<Known> {
+    /// Everything about the days ahead that somebody can see.
+    async fn known(&self, asked: &Asked) -> Result<Arc<Known>> {
+        let question = (asked.user, asked.now, Preview::now());
+        let shared = {
+            let mut known = self.0.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let shared = known.iter().find(|(other, _)| *other == question).map(|(_, shared)| shared.clone());
+            shared.unwrap_or_else(|| {
+                let shared = Shared::default();
+                known.push_front((question, shared.clone()));
+                known.truncate(AT_ONCE);
+                shared
+            })
+        };
+        let today = asked.today();
+        // Something that began yesterday can still be on.
+        let ahead = (today, today.saturating_add(noticing::AHEAD.days()));
+        shared.get_or_try_init(|| async { self.find_out(asked, ahead).await.map(Arc::new) }).await.cloned()
+    }
+
+    /// Collects it from all over the hub, for the days from the first until the last.
+    async fn find_out(&self, asked: &Asked, (from, to): (Date, Date)) -> Result<Known> {
         let setup = &self.0.setup;
         let viewer = Viewer { user: asked.user, person: asked.person };
         let (calendars, people, carers, accounts, location) = futures::join!(
@@ -144,11 +178,9 @@ impl Days {
             .filter(|calendar| calendar.details.content.has_events() || is_special(calendar, country.as_deref()))
             .map(|calendar| (calendar.id, calendar))
             .collect();
-        let today = asked.today();
         let request = AgendaRequest {
-            // Something that began yesterday can still be on.
-            from: today,
-            to: today.saturating_add(noticing::AHEAD.days()),
+            from,
+            to,
             time_zone: asked.zone.iana_name().unwrap_or("UTC").into(),
             calendars: wanted.keys().copied().collect(),
         };
@@ -214,7 +246,8 @@ impl Days {
             }
             words.retain(|words| !known.contains_key(words));
             words.truncate(MOST_PLANS);
-            if !words.is_empty() && (self.0.setup.has_ai)() {
+            // Nothing stays of a preview, so nobody reads what is in it either.
+            if !words.is_empty() && (self.0.setup.has_ai)() && Preview::now().is_none() {
                 self.learn_natures(viewer, store, words);
             }
         }
@@ -298,13 +331,18 @@ impl Days {
     }
 
     /// Finds the words for the next day before somebody gets up, for everybody who has looked at theirs lately. Never
-    /// ends. Takes the account and the person of everybody with a private database.
-    pub async fn work(self, everybody: Vec<(Uuid, Uuid)>) {
+    /// ends.
+    pub async fn work(self) {
         let mut rounds = tokio::time::interval(ROUND);
         loop {
             rounds.tick().await;
-            for (user, person) in &everybody {
-                if let Err(error) = self.prepare(*user, *person).await {
+            // People come and go while the hub runs.
+            let everybody = self.0.setup.vault.owners().await.unwrap_or_else(|error| {
+                tracing::warn!("Nobody's day could be prepared: {error}");
+                Vec::new()
+            });
+            for (user, person) in everybody {
+                if let Err(error) = self.prepare(user, person).await {
                     tracing::warn!("A day could not be prepared: {error:#}");
                 }
             }
@@ -312,7 +350,8 @@ impl Days {
     }
 
     async fn prepare(&self, user: Uuid, person: Uuid) -> Result<()> {
-        if !(self.0.setup.has_ai)() {
+        // Whoever has no database of their own has not looked at a day either.
+        if !(self.0.setup.has_ai)() || !self.0.setup.private_homes.is_there(user).await? {
             return Ok(());
         }
         let Some(look) = self.private(user).await?.last_look().await? else { return Ok(()) };
@@ -377,6 +416,18 @@ impl Lookout for Days {
     fn look<'a>(&'a self, asked: &'a Asked) -> Answer<'a, Vec<Notice>> {
         Box::pin(async {
             let known = self.known(asked).await.map_err(|error| format!("{error:#}"))?;
+            Ok(noticing::all(&known))
+        })
+    }
+
+    fn look_ahead<'a>(&'a self, asked: &'a Asked, from: Date, until: Date) -> Answer<'a, Vec<Notice>> {
+        Box::pin(async move {
+            if until < asked.today().saturating_add(noticing::AHEAD.days()) {
+                return Ok(vec![]);
+            }
+            // The last day of a question to the calendar is not a part of the answer.
+            let days = (from, until.saturating_add(1.day()));
+            let known = self.find_out(asked, days).await.map_err(|error| format!("{error:#}"))?;
             Ok(noticing::all(&known))
         })
     }

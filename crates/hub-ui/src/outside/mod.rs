@@ -10,8 +10,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, App, Context, Entity, Global, ObjectFit, Pixels, RenderImage, Size, Subscription, Task,
-    Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt, App, Context, Entity, Global, Hsla, ObjectFit, Pixels, RenderImage, Size, Subscription,
+    Task, Window, WindowId, black, div, ease_in_out, img, linear_color_stop, linear_gradient, px,
 };
 use hub_scenes::Stage;
 use uuid::Uuid;
@@ -23,9 +23,9 @@ use crate::{
     ActiveStyle,
     live::{Live, NewStill},
     scene::{Down, show},
-    style::{Outside, Worn, worn},
+    style::{Outside, Worn, has_scene, worn},
 };
-use frost::{Cover, Frost, Lie, frost};
+use frost::{Cover, Frost, Lie, TITLE_BAR, frost};
 pub(crate) use frost::{Foot, MELTS};
 
 /// A photo for a [`Backdrop`].
@@ -38,7 +38,8 @@ pub struct Scene {
     pub people: Option<f32>,
 }
 
-/// The picture that a window is about: a photo of the family, or as long as there is none, the scene of the theme.
+/// The picture that a window is about: a photo of the family, or as long as there is none, the scene of the theme. It can
+/// also be [clear](Self::clear), and then the window looks like all others.
 pub struct Backdrop {
     window: WindowId,
     photo: Option<Scene>,
@@ -46,6 +47,10 @@ pub struct Backdrop {
     scene: Option<Shown>,
     /// The one of the theme before, until the new one covers it.
     last_scene: Option<Shown>,
+    /// Whether nothing is behind the page.
+    is_clear: bool,
+    /// Whether it is about the scene and not about a photo. The theme may have none, until somebody chooses another.
+    wants_scene: bool,
     /// Whether somebody is in, so that the scene is close.
     is_home: bool,
     /// The photo that was shown before.
@@ -60,7 +65,8 @@ pub struct Backdrop {
     wait: Duration,
     /// How far down the picture begins to melt, if it does not fill the window.
     melts: Option<Pixels>,
-    brightness: f32,
+    /// Lies over the top of the picture, so that the words in the title bar read well.
+    shade: Hsla,
     size: Size<Pixels>,
     painting: Task<()>,
     turning: Task<()>,
@@ -141,7 +147,7 @@ impl Backdrop {
                 }
             }),
             cx.observe_global_in::<Worn>(window, |this, window, cx| {
-                if this.scene.is_some() {
+                if this.scene.is_some() || this.wants_scene {
                     this.show_scene(window, cx);
                 }
             }),
@@ -156,7 +162,7 @@ impl Backdrop {
         let turning = cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(PATIENCE).await;
             this.update_in(cx, |this, window, cx| {
-                if this.photo.is_none() {
+                if this.photo.is_none() && !this.is_clear {
                     this.show_scene(window, cx);
                 }
             })
@@ -167,6 +173,8 @@ impl Backdrop {
             photo: None,
             scene: None,
             last_scene: None,
+            is_clear: false,
+            wants_scene: false,
             is_home: false,
             before: None,
             turn: 0,
@@ -174,7 +182,7 @@ impl Backdrop {
             count: 0,
             wait: Duration::ZERO,
             melts: None,
-            brightness: 0.,
+            shade: black().opacity(0.14),
             size: Size::default(),
             painting: Task::ready(()),
             turning,
@@ -189,7 +197,7 @@ impl Backdrop {
             (None, None) => true,
             _ => false,
         };
-        if is_same {
+        if is_same && !std::mem::take(&mut self.is_clear) {
             return;
         }
         let is_sharper = self.photo.as_ref().zip(photo.as_ref()).is_some_and(|(now, new)| now.photo == new.photo);
@@ -202,6 +210,7 @@ impl Backdrop {
         self.turn += 1;
         self.wait = Duration::ZERO;
         if self.photo.is_some() {
+            self.wants_scene = false;
             if let Some(shown) = &self.scene {
                 shown.come_down(cx);
                 self.wait = shown.until_close(cx);
@@ -230,9 +239,40 @@ impl Backdrop {
         cx.notify();
     }
 
+    /// A photo is about to come, so nobody needs a scene until then.
+    pub fn wait_for_photo(&mut self) {
+        if self.scene.is_none() {
+            self.turning = Task::ready(());
+        }
+    }
+
+    /// Takes everything away, so that the window looks like all others.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_clear, true) {
+            return;
+        }
+        self.wants_scene = false;
+        self.before = self.photo.take();
+        self.turn += 1;
+        if let Some(old) = cx.default_global::<Frosted>().0.remove(&self.window) {
+            old.gone(cx);
+        }
+        self.turning = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARRIVE).await;
+            this.update(cx, |this, cx| {
+                (this.before, this.scene, this.last_scene) = (None, None, None);
+                cx.notify();
+            })
+            .ok();
+        });
+        cx.notify();
+    }
+
     /// Shows the scene of the theme at once, until there is a photo.
     pub fn show_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_clear = false;
         self.turning = Task::ready(());
+        self.wants_scene = true;
         let scene = &worn(cx).scene;
         let is_right = |shown: &Shown| shown.scene == scene && shown.down.is_down() == self.is_home;
         if self.scene.as_ref().is_some_and(is_right) {
@@ -308,11 +348,6 @@ impl Backdrop {
         Lie { width, height, end, melts: self.melts.map(Pixels::as_f32), people }
     }
 
-    /// How dark it has to be under words to read them, from 0 to 1.
-    fn veil(&self) -> f32 {
-        (0.16 + 0.5 * self.brightness).min(0.62)
-    }
-
     /// Prepares the glass for what there is to see.
     fn refocus(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
         self.painting = cx.spawn_in(window, async move |this, cx| {
@@ -326,9 +361,9 @@ impl Backdrop {
             });
             let Ok(Some((picture, lie, size, turn))) = asked else { return };
             let painted = cx.background_executor().spawn(async move { frost(&picture, lie) });
-            let Frost { picture: glazed, foot, brightness } = painted.await;
+            let Frost { picture: glazed, foot, shade } = painted.await;
             this.update(cx, |this, cx| {
-                this.brightness = brightness;
+                this.shade = shade;
                 let mut old = cx.default_global::<Frosted>().0.remove(&this.window);
                 // Another picture melts softly into the place of the one before. The same one at another size is there.
                 let before =
@@ -348,13 +383,20 @@ impl Backdrop {
 impl Render for Backdrop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.size = window.viewport_size();
+        let end = self.end();
+        let above = move || match end {
+            Some(end) => div().absolute().top_0().left_0().right_0().h(end).overflow_hidden(),
+            None => div().absolute().inset_0().overflow_hidden(),
+        };
+        let night = cx.style().by_night(cx).colors.window;
         let fill = |Scene { picture, people, .. }: Scene| {
             let size = picture.size(0);
             let (wide, high) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
             let Cover { zoom, left, top } = self.lie(people).cover((wide, high));
             let picture = img(picture).object_fit(ObjectFit::Fill);
             let picture = picture.absolute().left(px(-left)).top(px(-top)).w(px(wide * zoom)).h(px(high * zoom));
-            div().absolute().inset_0().overflow_hidden().child(picture)
+            // What is below it is dark, whether the app is light or not.
+            div().absolute().inset_0().bg(night).child(above().child(picture))
         };
         let (whole, wait) = (self.wait + ARRIVE, self.wait.as_secs_f32() / (self.wait + ARRIVE).as_secs_f32());
         let comes = move |t: f32| ease_in_out(((t - wait) / (1. - wait)).max(0.));
@@ -381,27 +423,31 @@ impl Render for Backdrop {
                 false => layer.opacity(0.).into_any_element(),
             }
         });
-        let veil = self.veil();
+        if self.is_clear {
+            let goes = move |this: gpui_kit::Div, t: f32| this.opacity(1. - t);
+            let last = div().absolute().inset_0().overflow_hidden().children(scenes).children(before);
+            return last.with_animation(("clear", self.turn), Animation::new(ARRIVE), goes).into_any_element();
+        }
+        if !has_photo && !has_scene(cx) {
+            return div().into_any_element();
+        }
         // So that the words in the title bar read well.
-        let shade = div().absolute().top_0().left_0().right_0().h(px(130.)).bg(linear_gradient(
+        const SHADE: f32 = 128.;
+        let shade = div().absolute().top_0().left_0().right_0().h(px(SHADE)).bg(linear_gradient(
             180.,
-            linear_color_stop(black().opacity(veil * 0.85), 0.),
-            linear_color_stop(black().opacity(0.), 1.),
+            linear_color_stop(self.shade, TITLE_BAR / SHADE * 0.6),
+            linear_color_stop(self.shade.opacity(0.), 1.),
         ));
         div()
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .map(|this| match self.end() {
-                Some(end) => this.h(end),
-                None => this.bottom_0(),
-            })
+            .inset_0()
             .overflow_hidden()
-            .bg(cx.style().by_night(cx).colors.window)
-            .children(scenes)
+            // A scene takes a moment. A photo without one behind it fades in over the page.
+            .when(has_scene(cx), |this| this.bg(night))
+            .child(above().children(scenes))
             .children(before)
             .children(photo)
             .child(shade)
+            .into_any_element()
     }
 }

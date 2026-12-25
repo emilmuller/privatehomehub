@@ -54,7 +54,6 @@ impl Layer {
         self.values.get(*value as usize)
     }
 
-    #[cfg(feature = "draw")]
     pub fn number(&self, feature: &Feature, key: &str) -> Option<f64> {
         match self.value(feature, key)? {
             Value::Number(number) => Some(*number),
@@ -65,6 +64,14 @@ impl Layer {
     #[cfg(feature = "draw")]
     pub fn has(&self, feature: &Feature, key: &str) -> bool {
         self.value(feature, key).is_some()
+    }
+
+    pub fn is_true(&self, feature: &Feature, key: &str) -> bool {
+        match self.value(feature, key) {
+            Some(Value::Number(number)) => *number != 0.,
+            Some(Value::Text(text)) => text == "yes" || text == "true",
+            _ => false,
+        }
     }
 
     pub fn kind<'a>(&'a self, feature: &Feature) -> &'a str {
@@ -197,7 +204,7 @@ fn value(bytes: &[u8]) -> Value {
         Some((1, Field::Bytes(text))) => Value::Text(String::from_utf8_lossy(text).into()),
         Some((2, Field::Four(bytes))) => Value::Number(f32::from_le_bytes(bytes).into()),
         Some((3, Field::Eight(bytes))) => Value::Number(f64::from_le_bytes(bytes)),
-        Some((4 | 5, Field::Number(number))) => Value::Number(number as f64),
+        Some((4 | 5 | 7, Field::Number(number))) => Value::Number(number as f64),
         Some((6, Field::Number(number))) => Value::Number(zigzag(number) as f64),
         _ => Value::Other,
     }

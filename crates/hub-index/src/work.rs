@@ -164,20 +164,25 @@ impl Index {
 
     /// Before an answer: what somebody has just changed, as long as it does not take long.
     pub(crate) async fn catch_up_quickly(&self, audiences: &[Audience]) {
+        self.catch_up(audiences, PATIENCE).await;
+    }
+
+    /// Waits until everything that has changed before can be found, or until this much time has passed.
+    pub async fn catch_up(&self, audiences: &[Audience], patience: Duration) {
         let (this, audiences) = (self.clone(), audiences.to_vec());
         // It goes on if the answer does not wait for it, because what is noted down must not get lost.
         let caught_up = tokio::spawn(async move {
-            this.hear_everything(&audiences).await;
+            this.hear_everything(&audiences, patience).await;
             for audience in audiences {
                 let has_news = || lock(&this.0.pending).get(&audience).is_some_and(Pending::has_news);
                 while has_news() && this.step(audience, true).await.unwrap_or(false) {}
             }
         });
-        let _ = tokio::time::timeout(PATIENCE, caught_up).await;
+        let _ = tokio::time::timeout(patience, caught_up).await;
     }
 
     /// Waits for the news that is still on its way.
-    async fn hear_everything(&self, audiences: &[Audience]) {
+    async fn hear_everything(&self, audiences: &[Audience], patience: Duration) {
         let sources = self.sources();
         let all = sources.iter().flat_map(|source| audiences.iter().map(move |audience| (source, *audience)));
         let heard = all.map(|(source, audience)| async move {
@@ -191,7 +196,7 @@ impl Index {
                 anyhow::Ok(())
             };
             // Without it, the answer is only a moment behind.
-            if let Ok(Err(error)) = tokio::time::timeout(PATIENCE, heard).await {
+            if let Ok(Err(error)) = tokio::time::timeout(patience, heard).await {
                 tracing::debug!("Not waiting for news from {}: {error:#}", source.name());
             }
             lock(&self.0.marks).remove(&mark);
@@ -334,7 +339,7 @@ impl Index {
             let places: Vec<Arc<Place>> = lock(&self.0.places).values().cloned().collect();
             let mut left = false;
             let mut error = None;
-            if let Some(model) = self.models().last().cloned() {
+            if let Some(model) = self.reading() {
                 for place in places {
                     let model = model.clone();
                     let began = Instant::now();

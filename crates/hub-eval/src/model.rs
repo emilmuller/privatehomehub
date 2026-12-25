@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use hub_ai::{Effort, Endpoint, Model, Price, Protocol};
-use hub_client::protocol::ai::{AiEffort, AiEmbeddings, AiModel, AiProtocol, AiProvider, AiSettings};
+use hub_client::protocol::ai::{AiEffort, AiModel, AiProtocol, AiProvider, AiSettings};
 
 #[derive(clap::Args)]
 pub struct ModelArgs {
@@ -45,14 +45,14 @@ pub struct ModelArgs {
     #[arg(long, default_value_t = 64_000)]
     max_output: u32,
 
-    /// A model at the same address that turns texts into vectors.
-    #[arg(long)]
-    embeddings: Option<String>,
-
     /// Dollars per million tokens: read, read again from the provider's memory, written. Known for current Claude
     /// models, free for models at an address of your own.
     #[arg(long, num_args = 3, value_names = ["INPUT", "CACHED", "OUTPUT"])]
     price: Option<Vec<f64>>,
+
+    /// The search only finds words. For a computer that cannot download the embedding model.
+    #[arg(long)]
+    no_search_model: bool,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -78,6 +78,7 @@ pub struct Models {
     pub judge_price: Price,
     /// Folder for the models that run on the hub itself.
     pub at_home: PathBuf,
+    pub no_search_model: bool,
 }
 
 impl ModelArgs {
@@ -125,13 +126,13 @@ impl ModelArgs {
                 })
                 .collect(),
             small_model: self.small.is_some().then(|| "Small".into()),
-            embeddings: self.embeddings.clone().map(|model| AiEmbeddings { provider, model }),
             ..AiSettings::default()
         };
         let judge = self.judge.as_ref().unwrap_or(&self.model);
         Ok(Models {
             settings,
             at_home,
+            no_search_model: self.no_search_model,
             price: self.price(&self.model)?,
             judge_price: self.price(judge)?,
             judge: Model {

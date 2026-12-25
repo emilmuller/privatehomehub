@@ -6,8 +6,9 @@ use hub_wiki::MEMOS;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use uuid::Uuid;
 
-use super::{Failure, Job, Output, Work, first_words};
+use super::{Failure, Job, Output, Work, first_words, mail, reading};
 use crate::{
     account::WorksFor,
     clock,
@@ -16,17 +17,26 @@ use crate::{
 };
 
 /// What fits on one page. More of them would hide the good ones.
-const AT_ONCE: u32 = 8;
+const USUALLY: u32 = 8;
+const MOST: u32 = 200;
+/// With more of them, a line about each has to do.
+const LONG: u32 = 20;
+/// What the index calls a mail.
+const MAIL: &str = "mail";
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SearchInput {
     /// What you look for, as somebody would say or write it, such as: warranty of the dishwasher.
     query: String,
-    /// Only these kinds, such as event, person, conversation, memo, page, file, photo, or any other kind or table.
-    /// Usually left out.
+    /// Only these kinds, such as event, person, conversation, memo, wiki, mail, file, photo, video, album, picture for one
+    /// in a document, or any other kind or table. Usually left out.
     #[serde(default)]
     kinds: Vec<String>,
-    /// Only what is from this day or later, such as 2026-12-24.
+    /// Ids of people, projects, albums, folders, calendars or anything else that it has to do with, all of them. Two people find the
+    /// photos with both.
+    #[serde(default)]
+    with: Vec<Uuid>,
+    /// Only what is from this day or later, such as 2026-12-24. Photos count from when they were taken.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     from: Option<Date>,
@@ -34,6 +44,12 @@ pub struct SearchInput {
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     until: Option<Date>,
+    /// The newest first, instead of the best.
+    #[serde(default)]
+    newest_first: bool,
+    /// How many to show, up to 200. Usually 8. More are for photos and files that you want to do something with.
+    #[serde(default)]
+    most: Option<u32>,
     /// How many hits of this search you have seen, to get the next ones.
     #[serde(default)]
     after: u32,
@@ -45,11 +61,12 @@ impl Job for Search {
     type Input = SearchInput;
     const NAME: &'static str = "search";
     const ABOUT: &'static str = "Finds anything you may know, by its words and by what it means: data in both databases, \
-        the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, files with \
-        what is written in them, photos with who is in them and what they show, and pictures in documents. The best \
-        comes first, each with the passage that fits and its id. If nothing fits, nothing comes back, so try other words \
-        before you say that there is nothing. An empty query with kinds or days shows the newest. read_conversation, \
-        read_page and read_document show the whole of it, and query the data.";
+        the pages of the wiki, what was kept from talks, what was said in earlier conversations, your skills, mail, posts, \
+        everything that is written in files, scans and photos, who is in photos and what they show, and pictures in \
+        documents. The best comes first, each with the passage that fits and its id. If nothing fits, nothing comes \
+        back, so try other words before you say that there is nothing. What a photo shows is a guess, so the last \
+        ones may be wrong. An empty query with any of the other fields shows the newest. read_conversation, read_page \
+        and read_document show more of it, and query the data.";
 
     fn title(input: &Self::Input) -> String {
         match input.query.trim() {
@@ -62,14 +79,19 @@ impl Job for Search {
         let account = &work.account;
         let zone = account.zone().await?;
         let midnight = |day: Date| Ok::<_, Failure>(zone.to_zoned_datetime(day.at(0, 0, 0, 0))?.timestamp());
+        let most = input.most.unwrap_or(USUALLY).clamp(1, MOST);
+        let is_for_mail = input.kinds.is_empty() || input.kinds.iter().any(|kind| kind == MAIL);
         let find = Find {
             text: input.query,
             kinds: input.kinds,
+            with: input.with,
             from: input.from.map(midnight).transpose()?,
             until: input.until.map(|day| midnight(day.checked_add(1.day())?)).transpose()?,
             skip: input.after,
-            most: AT_ONCE,
+            most,
+            is_long: most <= LONG,
             is_typing: false,
+            is_newest_first: input.newest_first,
         };
         let finds = account.hub.index.search(&reader(work).await?, &find).await?;
 
@@ -87,8 +109,24 @@ impl Job for Search {
         } else if finds.total > seen {
             text += &format!("\n[{} more. Use after: {seen} to see them.]", finds.total - seen);
         }
+        let unread = match reading::viewer(work).await {
+            Ok(viewer) if input.after == 0 && !work.is_outside => account.hub.files.count_unread(&viewer).await?,
+            _ => 0,
+        };
+        if unread > 0 {
+            text += &format!("\n[{unread} new files are still being read, so what is in them is not found yet.]");
+        }
         if finds.finds.iter().any(|found| found.source == CONVERSATIONS) {
             text += FORGOTTEN;
+        }
+        // Whoever has no mail does not have to hear of it.
+        if finds.finds.iter().any(|found| found.kind == MAIL) {
+            text += &format!("\n[{} shows all of a mail.]", <mail::ReadMail as Job>::NAME);
+        }
+        if is_for_mail && input.after == 0 && !work.is_outside {
+            for closed in mail::not_searched(work).await? {
+                text += &format!("\n[{closed}]");
+            }
         }
         Ok(Output { text, private: finds.finds.iter().any(|found| found.private) })
     }
@@ -99,7 +137,7 @@ const FORGOTTEN: &str = "\n[If you said in a conversation that you would remembe
     more, it was removed since. That may have been the person, so do not remember it again by yourself.]";
 
 /// What is within reach of this piece of work.
-async fn reader(work: &Work) -> Result<Reader, Failure> {
+pub(super) async fn reader(work: &Work) -> Result<Reader, Failure> {
     let account = &work.account;
     if work.is_outside {
         return Ok(Reader::home());

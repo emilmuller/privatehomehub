@@ -4,13 +4,15 @@ use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Div, Role as Aria, SharedString, WeakEntity, Window, div, px};
-use hub_app::{HomePeople, words::ago};
-use hub_client::protocol::homes::{HomeState, Homes, OtherHome, PEOPLE};
-use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, menu};
+use hub_app::{HomePeople, ToShare, access_words, hide_shared, words::ago};
+use hub_client::protocol::homes::{ALBUMS, Access, CALENDARS, FILES, HomeState, Homes, OtherHome, PEOPLE};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Card, Icon, Kind, Picked, StyledText, Sure, Toolbar, heading, home_sign, menu,
+};
 use uuid::Uuid;
 
 use crate::{
-    look::{COMPARE, area, heading, index_of, numbers, sign, who_is_found},
+    look::{COMPARE, area, index_of, numbers, who_is_found},
     page::{HomesPage, Wish},
 };
 
@@ -47,7 +49,7 @@ pub fn card(home: &OtherHome, is_owner: bool, cx: &mut Context<HomesPage>) -> im
         .gap(px(14.))
         .p(px(16.))
         .rounded(style.metrics.card_radius)
-        .child(sign(&home.name, px(42.)))
+        .child(home_sign(&home.name, px(42.)))
         .child(words)
         .child(div().flex().flex_none().pl(px(8.)).children(faces));
     // There is nothing more to know about one that is gone.
@@ -118,7 +120,7 @@ fn ask_to_end(home: Uuid, name: &str, page: WeakEntity<HomesPage>, window: &mut 
 /// Everything about one of them.
 pub fn page(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<HomesPage>) -> Div {
     let style = cx.style();
-    let head = div().flex().items_center().gap(px(20.)).child(sign(&home.name, px(72.))).child(
+    let head = div().flex().items_center().gap(px(20.)).child(home_sign(&home.name, px(72.))).child(
         div()
             .flex()
             .flex_col()
@@ -135,8 +137,31 @@ pub fn page(home: &OtherHome, all: &Homes, is_owner: bool, cx: &mut Context<Home
     }
 }
 
+/// The areas in which a home can see things, or change them too.
+const SHARED_ANY_WAY: [&str; 3] = [CALENDARS, ALBUMS, FILES];
+
+/// What a home can do, for the middle of a sentence.
+fn quietly(access: Access) -> String {
+    access_words(access).to_lowercase()
+}
+
+/// Something that one home shares with another.
+fn line(icon: Icon, name: String, words: String, is_hidden: bool, cx: &App) -> Div {
+    let style = cx.style();
+    let c = &style.colors;
+    let words = div().text_caption(&style).text_color(c.text_secondary).truncate().child(words);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .min_h(px(44.))
+        .child(div().flex().flex_none().w(px(30.)).justify_center().child(icon.size(px(20.))))
+        .child(div().flex().flex_col().flex_1().min_w_0().child(div().truncate().child(name)).child(words))
+        .when(is_hidden, |this| this.text_color(c.text_secondary))
+}
+
 /// What there is to know about it, each on a card of its own.
-fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 4] {
+fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 5] {
     let style = cx.style();
     let c = &style.colors;
     let quiet = |words: &'static str| div().text_body(&style).text_color(c.text_secondary).child(words);
@@ -177,32 +202,25 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 4
     let lines = others.map(|share| {
         let (icon, kind) = area(&share.area);
         let by = share.by.and_then(|by| HomePeople::name(by, cx)).map(|name| format!(", shared by {name}"));
-        let words = format!("{kind}{}, {}", by.unwrap_or_default(), ago(share.since));
+        // What can be shared in more than one way says how.
+        let is_general = SHARED_ANY_WAY.contains(&share.area.as_str());
+        let how = if is_general { format!(", {}", quietly(share.access)) } else { String::new() };
+        let words = format!("{kind}{how}{}, {}", by.unwrap_or_default(), ago(share.since));
         let share_id = share.id;
-        let take_back = share.is_mine.then(|| {
+        let change = share.is_mine.then(|| {
+            if is_general {
+                let thing = ToShare::new(share.area.clone(), &share.item, share.label.clone());
+                return Button::new(("share", index_of(share_id)), "Change")
+                    .kind(Kind::Subtle)
+                    .on_click(move |_, window, cx| hub_app::share(thing.clone(), window, cx));
+            }
             Button::new(("share", index_of(share_id)), "Stop sharing").kind(Kind::Subtle).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.run(cx, |session| async move { session.stop_sharing_with_home(id, share_id).await });
                 },
             ))
         });
-        let words = div().text_caption(&style).text_color(c.text_secondary).child(words);
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .min_h(px(44.))
-            .child(div().flex().flex_none().w(px(30.)).justify_center().child(icon.size(px(20.))))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(share.label.clone()))
-                    .child(words),
-            )
-            .children(take_back)
+        line(icon, share.label.clone(), words, false, cx).children(change)
     });
     let lines: Vec<_> = lines.collect();
     let sees = match lines.is_empty() {
@@ -211,8 +229,28 @@ fn parts(home: &OtherHome, all: &Homes, cx: &mut Context<HomesPage>) -> [Card; 4
     };
     let sees = part("Shared with them", "Shared by people in your home.".into(), sees);
 
+    let received = home.received.iter().map(|got| {
+        let (icon, kind) = area(&got.area);
+        let by = home.people.iter().find(|person| Some(person.id) == got.by);
+        let by = by.map(|by| format!(", shared by {}", by.name)).unwrap_or_default();
+        let words = format!("{kind}, {}{by}, {}", quietly(got.access), ago(got.since));
+        let (id, hidden, name) = (got.id, got.is_hidden, SharedString::from(got.name.clone()));
+        let show = Button::new(("received", index_of(id)), if hidden { "Show" } else { "Hide" }).kind(Kind::Subtle);
+        let show = show.on_click(cx.listener(move |this, _, _, cx| match hidden {
+            true => this.run(cx, |session| async move { session.hide_received(id, false).await }),
+            false => hide_shared(vec![id], format!("“{name}”"), cx),
+        }));
+        line(icon, got.name.clone(), words, hidden, cx).child(show)
+    });
+    let received: Vec<_> = received.collect();
+    let received = match received.is_empty() {
+        true => quiet("Nothing shared yet."),
+        false => div().flex().flex_col().children(received),
+    };
+    let received = part("Shared with you", "Visible to everyone at home.".into(), received);
+
     let since = div().pt(px(6.)).text_caption(&style).text_color(c.text_secondary);
     let since = since.child(format!("Connected since {}", ago(home.since)));
     let numbers = div().child(numbers(&home.name, &home.number, &all.number, cx)).child(since);
-    [who, finds, sees, part("Verify connection", COMPARE.into(), numbers)]
+    [who, received, sees, finds, part("Verify connection", COMPARE.into(), numbers)]
 }

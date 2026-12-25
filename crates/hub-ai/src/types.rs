@@ -40,6 +40,11 @@ impl Endpoint {
     pub fn is_original(&self) -> bool {
         self.base_url.is_none()
     }
+
+    /// Whether it runs on a computer at home, so that nothing it reads leaves the house.
+    pub fn is_at_home(&self) -> bool {
+        self.base_url.as_deref().is_some_and(hub_internet::is_at_home)
+    }
 }
 
 /// How much the model should think before it answers.
@@ -115,11 +120,14 @@ impl ToolDefinition {
 ///
 /// Providers remember the beginning of a conversation and charge far less for it, and Claude ties its reasoning to it.
 /// So between two requests of a conversation only ever add to the end.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Request<'a> {
     pub system: &'a str,
     pub tools: &'a [ToolDefinition],
     pub messages: &'a [Message],
+    /// So many messages at the beginning are the same in other conversations, so that it is worth to remember them by
+    /// themselves.
+    pub shared: usize,
     /// What it is for, for the log. The model does not see it.
     pub job: &'static str,
     /// Stays the same for all requests of a conversation. Helps providers to find the remembered beginning.

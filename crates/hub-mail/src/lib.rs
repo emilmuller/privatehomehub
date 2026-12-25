@@ -13,10 +13,16 @@
 //! What a mail says comes from outside and could try to talk the AI into something. So the models that look at mails by
 //! themselves can do nothing but fill in a form.
 
+mod asked;
+mod care;
 mod content;
 mod finding;
+mod looks;
 mod noticing;
+mod page;
+mod pictures;
 mod routes;
+mod rules;
 mod server;
 mod sort;
 mod store;
@@ -34,32 +40,37 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::{StreamExt, TryStreamExt, stream};
+use futures::{StreamExt, TryStreamExt};
 use hub_accounts::{Account, Accounts, OTHER, Part, typed_name, typed_passwords};
 use hub_ai::{Message, Reply, ToolDefinition};
+use hub_contacts::{Contacts, ContactsError};
 use hub_files::{Files, FilesError};
-use hub_home::{Home, HomeError};
+use hub_home::{Asking, Home, HomeError};
 use hub_index::{Audience, Index};
 use hub_internet::Internet;
 use hub_live::{Live, To};
 use hub_papers::{Papers, PapersError};
 use hub_postgres::{AccountDatabases, PerAccount};
 use hub_protocol::{
-    Destination, NewUpload, UploadState,
+    Destination, Era,
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
+    ai::Schedule,
     mail::{
-        ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailAccess, MailFile, MailNews, Mailbox,
-        MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
+        Away, Change, ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailAccess, MailFile, MailNews,
+        Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
     },
+    notices::{Thing, ThingKind},
     papers::Paper,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc;
+use tokio::sync::{OnceCell, Semaphore, mpsc};
 use uuid::Uuid;
 
+use asked::Asked;
 use content::Stop;
 use server::{IMAP_PORT, Leads, Lines, SMTP_PORT, Server, Servers, Trouble};
-use store::{MailboxRow, Store};
+use store::{MailRow, MailboxRow, Store};
 use sync::{Stopped, Visit};
 use work::{Job, Worker};
 
@@ -69,6 +80,8 @@ const PART: &str = "mail";
 const PURPOSE: &str = "mail";
 /// How many whole mails are remembered, for somebody who opens one file after the other.
 const RAWS: usize = 4;
+/// How many mails of an old conversation are read again when somebody opens it.
+const READ_AGAIN: i64 = 5;
 
 /// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
 pub type Ask = dyn for<'a> Fn(
@@ -100,6 +113,8 @@ pub enum MailError {
     #[error(transparent)]
     Papers(#[from] PapersError),
     #[error(transparent)]
+    Contacts(#[from] ContactsError),
+    #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -120,6 +135,10 @@ impl From<Stopped> for MailError {
     }
 }
 
+/// Asks about a task of somebody, by their id and that of the task.
+pub type AskTask =
+    dyn Fn(Uuid, Uuid) -> futures::future::BoxFuture<'static, anyhow::Result<Option<Schedule>>> + Send + Sync;
+
 pub type Result<T, E = MailError> = std::result::Result<T, E>;
 
 fn invalid<T>(why: impl Into<String>) -> Result<T> {
@@ -137,6 +156,7 @@ pub struct Reader {
 
 /// What the hub needs to have mail.
 pub struct Setup {
+    pub era: Era,
     pub databases: AccountDatabases,
     pub accounts: Accounts,
     pub internet: Internet,
@@ -145,9 +165,13 @@ pub struct Setup {
     pub papers: Papers,
     pub index: Index,
     pub live: Live,
+    /// Whoever writes to somebody may have their address there.
+    pub contacts: Contacts,
     /// A small model is enough to sort mail.
     pub sorter: Box<Ask>,
     pub writer: Box<Ask>,
+    /// None if the task is gone.
+    pub tasks: Box<AskTask>,
     /// Only to try things out: `host:port/host:port` of servers on this computer that have the mail of made-up addresses,
     /// such as `me@post.example`.
     pub pretend: Option<String>,
@@ -166,7 +190,9 @@ struct Inner {
     waiting: tokio::sync::Mutex<mpsc::UnboundedReceiver<Job>>,
     unsorted: mpsc::UnboundedSender<Uuid>,
     to_sort: tokio::sync::Mutex<mpsc::UnboundedReceiver<Uuid>>,
-    raws: Mutex<VecDeque<(Uuid, Arc<Vec<u8>>)>>,
+    raws: Mutex<VecDeque<(Uuid, Arc<OnceCell<Arc<Vec<u8>>>>)>>,
+    /// Whoever draws what a file looks like. Only a few at once, because that takes a lot of memory.
+    drawing: Semaphore,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -211,6 +237,7 @@ impl Mail {
             unsorted,
             to_sort: to_sort.into(),
             raws: Default::default(),
+            drawing: Semaphore::new(2),
         })))
     }
 
@@ -436,7 +463,13 @@ impl Mail {
                 id: row.id,
                 service: self.accounts().about(account, Part::Mail).service,
                 address: row.address,
-                details: MailboxDetails { name: row.name, signature: row.signature, access },
+                details: MailboxDetails {
+                    name: row.name,
+                    signature: row.signature,
+                    access,
+                    loads_pictures: row.loads_pictures,
+                },
+                away: row.away.map(|away| away.0),
                 state: state.unwrap_or(MailboxState::Fetching { done: 0, all: 0 }),
                 folders: if is_closed { vec![] } else { store.show_folders(row.id).await? },
             });
@@ -460,6 +493,18 @@ impl Mail {
             self.0.setup.index.look_again(finding::SOURCE, Audience::Own(reader.user));
         }
         self.sort_soon(reader.user);
+        self.tell(reader.user, MAIL);
+        self.mailbox(reader, id).await
+    }
+
+    /// Turns automatic replies on or off. They go out in the name of the person, so the assistant needs to be allowed that.
+    pub async fn set_away(&self, reader: Reader, id: Uuid, away: Option<&Away>) -> Result<Mailbox> {
+        if away.is_some_and(|away| away.text.trim().is_empty()) {
+            return invalid("Enter a text for the automatic reply");
+        }
+        let store = self.open(reader).await?;
+        self.allow(reader, &store, &[id], MailAccess::Send).await?;
+        store.set_away(id, away).await?;
         self.tell(reader.user, MAIL);
         self.mailbox(reader, id).await
     }
@@ -491,7 +536,9 @@ impl Mail {
         if !self.is_used_by(reader.user) {
             return Ok(Threads { threads: vec![], has_more: false });
         }
-        self.open(reader).await?.find(find).await
+        let store = self.open(reader).await?;
+        let asked = Asked::of(&find.words, Timestamp::now(), &self.zone().await);
+        store.find(find, &asked).await
     }
 
     pub async fn news(&self, reader: Reader, find: &FindNews) -> Result<MailNews> {
@@ -499,26 +546,72 @@ impl Mail {
     }
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
-        self.open(reader).await?.thread(id).await
+        let store = self.open(reader).await?;
+        let thread = store.thread(id).await?;
+        let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
+        if !old.is_empty() {
+            let mail = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = mail.read_again(reader, old).await {
+                    tracing::info!("An old email could not be read again: {error}");
+                }
+            });
+        }
+        Ok(thread)
+    }
+
+    /// Takes over what the hub sees in old mails now. It did not see as much when they came.
+    async fn read_again(&self, reader: Reader, mails: Vec<Uuid>) -> Result<()> {
+        let store = self.open(reader).await?;
+        let mut is_other = false;
+        for mail in mails {
+            let raw = self.raw(reader, mail).await?;
+            let content = tokio::task::spawn_blocking(move || content::read(&raw)).await.ok().flatten();
+            is_other |= store.read_again(mail, content).await?;
+        }
+        if is_other {
+            self.tell(reader.user, MAIL);
+        }
+        Ok(())
     }
 
     pub async fn change(&self, reader: Reader, change: &ChangeThreads) -> Result<()> {
         let store = self.open(reader).await?;
+        let threads = store.threads_of(&change.threads).await?;
         // Asked before, because an empty conversation has no mailbox.
-        let mailboxes = store.mailboxes_of(&change.threads).await?;
+        let mailboxes = store.mailboxes_of(&threads).await?;
         self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
-        store.change(&change.threads, change.change).await?;
+        if let Change::Snooze(Some(until)) = change.change {
+            if until <= Timestamp::now() {
+                return invalid("This time has passed");
+            }
+            self.wake_at(reader.user, until);
+        }
+        store.change(&threads, change.change).await?;
         self.wake(&mailboxes);
         self.tell(reader.user, MAIL);
         self.notices_changed(reader.user);
         Ok(())
     }
 
+    /// Whom somebody may mean who has begun to write this: their contacts first, then those they had mail with.
     pub async fn people(&self, reader: Reader, beginning: &str) -> Result<Vec<Party>> {
+        const MOST: usize = 8;
         if beginning.trim().is_empty() || !self.is_used_by(reader.user) {
             return Ok(vec![]);
         }
-        self.open(reader).await?.people(beginning).await
+        let asking = Asking { user: reader.user, person: reader.person };
+        let contacts = self.0.setup.contacts.emails(asking, beginning).await?;
+        let mut found: Vec<Party> = contacts.into_iter().map(|(name, address)| Party { name, address }).collect();
+        // Those that they write to stay in sight, whatever is in the contacts.
+        found.truncate(MOST - 3);
+        for other in self.open(reader).await?.people(beginning).await? {
+            if !found.iter().any(|party| party.address.eq_ignore_ascii_case(&other.address)) {
+                found.push(other);
+            }
+        }
+        found.truncate(MOST);
+        Ok(found)
     }
 
     /// Looks for new mail right away, whatever went wrong before.
@@ -536,19 +629,33 @@ impl Mail {
         // The database of the reader is asked first, so nobody gets something that others looked at before.
         let store = self.open(reader).await?;
         let mail = store.mail(id).await?;
-        if let Some((_, raw)) = lock(&self.0.raws).iter().find(|(known, _)| *known == id) {
-            return Ok(raw.clone());
-        }
-        let places = store.whereabouts(id).await?;
-        let mailbox = store.mailbox(mail.mailbox).await?;
-        let mut visit = self.visit(reader.user, store, mailbox).await?;
-        let raw = visit.raw(&places, &mail.message_id).await?;
-        let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
-        let raw = Arc::new(raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?);
-        let mut raws = lock(&self.0.raws);
-        raws.push_front((id, raw.clone()));
-        raws.truncate(RAWS);
-        Ok(raw)
+        self.whole(reader.user, &store, &mail).await
+    }
+
+    /// The same for a mail that somebody may see. Whoever asks for it while it is on its way waits for the same one.
+    async fn whole(&self, user: Uuid, store: &Store, mail: &MailRow) -> Result<Arc<Vec<u8>>> {
+        let place = {
+            let mut raws = lock(&self.0.raws);
+            match raws.iter().find(|(known, _)| *known == mail.id) {
+                Some((_, place)) => place.clone(),
+                None => {
+                    let place = Arc::new(OnceCell::new());
+                    raws.push_front((mail.id, place.clone()));
+                    raws.truncate(RAWS);
+                    place
+                }
+            }
+        };
+        let get = async || {
+            let places = store.whereabouts(mail.id).await?;
+            let mailbox = store.mailbox(mail.mailbox).await?;
+            let mut visit = self.visit(user, store.clone(), mailbox).await?;
+            let raw = visit.raw(&places, &mail.message_id).await?;
+            let _ = tokio::time::timeout(Duration::from_secs(2), visit.room.logout()).await;
+            let raw = raw.ok_or_else(|| MailError::Service("This message is no longer on the server".into()))?;
+            Ok::<_, MailError>(Arc::new(raw))
+        };
+        place.get_or_try_init(get).await.cloned()
     }
 
     /// Goes to the service of a mailbox.
@@ -579,13 +686,6 @@ impl Mail {
         found.ok().flatten().ok_or(MailError::NotFound)
     }
 
-    /// The mail as its sender designed it.
-    pub async fn page(&self, reader: Reader, mail: Uuid) -> Result<String> {
-        let raw = self.raw(reader, mail).await?;
-        let page = tokio::task::spawn_blocking(move || content::page(&raw)).await;
-        page.ok().flatten().ok_or(MailError::NotFound)
-    }
-
     /// Keeps something among the files of the person.
     pub async fn keep_file(
         &self,
@@ -611,26 +711,7 @@ impl Mail {
         let files = &self.0.setup.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
         let me = if is_mine { me } else { me.handing_on() };
-        let new = NewUpload {
-            space: to.space,
-            parent: to.parent,
-            name,
-            mime,
-            size: content.len() as u64,
-            content: hub_protocol::Bytes(blake3::hash(&content).as_bytes().to_vec()),
-            modified_at: None,
-            replaces: None,
-            history: None,
-        };
-        Ok(match files.begin_upload(&me, new).await? {
-            UploadState::Send { upload, offset } => {
-                let rest = Bytes::from(content).slice(offset as usize..);
-                files.receive(&me, upload, offset, stream::iter([Ok::<_, std::io::Error>(rest)])).await?;
-                files.finish_upload(&me, upload).await?
-            }
-            UploadState::Done(file) => *file,
-            UploadState::Deleted => return Err(MailError::NotFound),
-        })
+        Ok(files.add(&me, to, name, mime, content).await?)
     }
 
     /// The content of a file of the hub.
@@ -672,7 +753,8 @@ impl Mail {
         let name = if name.trim().is_empty() { "Mail" } else { name.trim() };
         let file =
             self.keep(reader, format!("{name}.eml"), "message/rfc822".into(), raw.to_vec(), to, mail.is_mine).await?;
-        let paper = papers.hand_in(reader_of_papers(reader), &[file.id]).await?;
+        let paper =
+            papers.hand_in(reader_of_papers(reader), &[file.id], Some(Thing::new(ThingKind::Mail, thread))).await?;
         store.remembered(thread).await?;
         self.tell(reader.user, MAIL);
         Ok(paper)
@@ -713,6 +795,8 @@ impl Mail {
             }
             Stop::Visit(_) => return invalid("You can only unsubscribe on their page"),
         }
+        store.unsubscribed(&mail.sender.address).await?;
+        self.tell(reader.user, MAIL);
         Ok(())
     }
 }

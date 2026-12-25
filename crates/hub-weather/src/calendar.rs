@@ -1,6 +1,6 @@
 //! Weather calendars. People can have any number of them, each for a place.
 
-use hub_calendar::{Answer, Asked, Provided, Provider};
+use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
 use hub_dates::sun_on;
 use hub_protocol::{
     Location,
@@ -9,7 +9,6 @@ use hub_protocol::{
 };
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use serde_json::{Map, Value};
-use uuid::Uuid;
 
 use crate::WeatherService;
 
@@ -23,7 +22,7 @@ impl Provider for WeatherService {
         "weather"
     }
 
-    fn about(&self, _: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
+    fn about(&self, _: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
         let option = |id: &str, name: &str, about: &str, kind| ProviderOption {
             id: id.into(),
             name: name.into(),
@@ -48,6 +47,7 @@ impl Provider for WeatherService {
             icon: "🌤".into(),
             options,
             offer: None,
+            to_add: None,
         };
         Box::pin(async move { Ok(vec![about]) })
     }
@@ -68,7 +68,7 @@ impl Provider for WeatherService {
                 return Err(if self.is_allowed().await {
                     "Yr isn't responding right now. The hub will try again".into()
                 } else {
-                    "Weather is turned off. The owner can turn it on under Settings, Your home".into()
+                    "Weather is turned off. An administrator can turn it on under Settings, Your home".into()
                 });
             }
             let zone = self.zone(place.latitude, place.longitude).await;
@@ -105,7 +105,7 @@ impl WeatherService {
             return Ok(place);
         }
         let home = self.0.home.location().await.map_err(|_| "The hub can't look up your home's location".to_owned())?;
-        home.ok_or("Your home's location isn't set. The owner can set it under Settings, Your home".into())
+        home.ok_or("Your home's location isn't set. An administrator can set it under Settings, Your home".into())
     }
 }
 

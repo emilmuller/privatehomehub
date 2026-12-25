@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 
+use hub_protocol::wiki::with_notes;
+
 /// A line of a page as somebody wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Written {
@@ -82,18 +84,6 @@ pub fn without_notes(line: &str) -> (String, Vec<u32>) {
     (text.trim_end().to_owned(), notes)
 }
 
-/// A line with its footnotes. The last bar of a table stays the last.
-pub fn with_notes(text: &str, notes: &[u32]) -> String {
-    if notes.is_empty() {
-        return text.to_owned();
-    }
-    let marks: String = notes.iter().map(|note| format!("[^{note}]")).collect();
-    match text.strip_suffix('|').filter(|_| text.trim_start().starts_with('|')) {
-        Some(row) => format!("{} {marks} |", row.trim_end()),
-        None => format!("{text} {marks}"),
-    }
-}
-
 /// The other way round. `definitions` are the texts of the footnotes, from the first one on.
 pub fn write<'a>(lines: impl IntoIterator<Item = &'a Written>, definitions: &[String]) -> String {
     let mut text = String::new();
@@ -101,7 +91,7 @@ pub fn write<'a>(lines: impl IntoIterator<Item = &'a Written>, definitions: &[St
         if line.gap && !text.is_empty() {
             text.push('\n');
         }
-        text += &with_notes(&line.text, &line.notes);
+        text += &with_notes(&line.text, line.notes.iter().copied());
         text.push('\n');
     }
     if !definitions.is_empty() {
@@ -233,6 +223,26 @@ pub fn links(text: &str) -> BTreeSet<String> {
     names.filter(|name| !name.is_empty() && name.len() <= 120 && !name.contains('\n')).map(str::to_owned).collect()
 }
 
+/// The text as somebody reads it, with the words of a link and not how it is written.
+pub fn without_links(text: &str) -> String {
+    let mut read = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("[[") {
+        read += before;
+        match after.split_once("]]").filter(|(inside, _)| !inside.contains('\n')) {
+            Some((inside, behind)) => {
+                read += inside.split_once('|').map_or(inside, |(_, words)| words);
+                rest = behind;
+            }
+            None => {
+                read += "[[";
+                rest = after;
+            }
+        }
+    }
+    read + rest
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +323,7 @@ Size 38 since the autumn. [^1][^2]
     fn links_are_found() {
         let text = "[[Emma]] plays with [[football club|the club]], see [[ ]] and [[unfinished\n and [single].";
         assert_eq!(links(text).into_iter().collect::<Vec<_>>(), ["Emma", "football club"]);
+        let read = without_links(text);
+        assert_eq!(read, "Emma plays with the club, see   and [[unfinished\n and [single].");
     }
 }

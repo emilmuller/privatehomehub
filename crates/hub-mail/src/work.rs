@@ -3,6 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_imap::extensions::idle::IdleResponse;
+use hub_accounts::Account;
 use hub_protocol::mail::{DRAFTS, DraftState, FolderRole, MAIL, MailboxState};
 use jiff::Timestamp;
 use tokio::{
@@ -36,6 +37,18 @@ pub enum Job {
     Keep(Uuid, Uuid),
     /// Send a draft of a person at some moment.
     Send(Uuid, Uuid, Timestamp),
+    /// Bring back what a person has snoozed until then.
+    BringBack(Uuid, Timestamp),
+}
+
+/// Waits until some moment. The clock of the computer can change meanwhile, for example because it slept.
+async fn until(at: Timestamp) {
+    const LONGEST: Duration = Duration::from_secs(60);
+    while let Ok(left) = Duration::try_from(at.duration_since(Timestamp::now())).map(|left| left.min(LONGEST))
+        && !left.is_zero()
+    {
+        tokio::time::sleep(left).await;
+    }
 }
 
 /// What the rest of the hub sees of the task for a mailbox. The task ends with it.
@@ -67,16 +80,38 @@ struct Signals {
 impl Mail {
     /// Has everything up to date, for as long as the hub runs.
     pub async fn work(self) {
-        for account in self.accounts().all().unwrap_or_default() {
-            if crate::servers_of(&account).is_some() {
-                let _ = self.0.jobs.send(Job::Keep(account.user, account.id));
-                self.sort_soon(account.user);
-                if let Err(error) = self.go_on_sending(account.user).await {
-                    tracing::error!("Mail that should have been sent has to wait: {error}");
-                }
+        self.begin(self.accounts().all().unwrap_or_default()).await;
+        tokio::join!(self.keep_all(), self.keep_sorting());
+    }
+
+    async fn begin(&self, mut accounts: Vec<Account>) {
+        accounts.retain(|account| crate::servers_of(account).is_some());
+        for account in &accounts {
+            let _ = self.0.jobs.send(Job::Keep(account.user, account.id));
+        }
+        let users: std::collections::BTreeSet<Uuid> = accounts.iter().map(|account| account.user).collect();
+        for user in users {
+            self.bring_back(user).await;
+            self.sort_soon(user);
+            if let Err(error) = self.go_on_sending(user).await {
+                tracing::error!("Mail that should have been sent has to wait: {error}");
             }
         }
-        tokio::join!(self.keep_all(), self.keep_sorting());
+    }
+
+    /// Leaves the mailboxes of somebody alone, because their account here was removed. Other connections with the same
+    /// services rest as well, such as calendars.
+    pub fn let_go(&self, user: Uuid) {
+        self.accounts().set_resting(user, true);
+        let theirs = self.accounts().of(user).unwrap_or_default();
+        let mut workers = lock(&self.0.workers);
+        theirs.iter().for_each(|account| drop(workers.remove(&account.id)));
+    }
+
+    /// Goes on for somebody whose account was restored.
+    pub async fn take_up(&self, user: Uuid) {
+        self.accounts().set_resting(user, false);
+        self.begin(self.accounts().of(user).unwrap_or_default()).await;
     }
 
     async fn keep_all(&self) {
@@ -97,12 +132,18 @@ impl Mail {
                 Job::Send(user, draft, at) => {
                     let mail = self.clone();
                     working.spawn(async move {
-                        let wait = at.duration_since(Timestamp::now());
-                        tokio::time::sleep(wait.try_into().unwrap_or_default()).await;
+                        until(at).await;
                         if let Err(error) = mail.deliver(user, draft).await {
                             tracing::error!("A mail could not be sent: {error}");
                         }
                         mail.tell(user, DRAFTS);
+                    });
+                }
+                Job::BringBack(user, at) => {
+                    let mail = self.clone();
+                    working.spawn(async move {
+                        until(at).await;
+                        mail.bring_back(user).await;
                     });
                 }
             }
@@ -114,6 +155,12 @@ impl Mail {
         let store = self.store(user).await?;
         for draft in store.drafts().await? {
             match draft.state {
+                DraftState::Waiting { until } if self.0.setup.era.has_lost(until) => {
+                    let reason = "The hub was restored from an older backup and may have sent this before. Check your \
+                                  Sent folder to see if it was sent";
+                    let failed = DraftState::Failed { reason: reason.into() };
+                    store.set_draft_state(draft.id, &["waiting"], &failed).await?;
+                }
                 DraftState::Waiting { until } => self.send_later(user, draft.id, until),
                 DraftState::Sending => {
                     let reason =
@@ -130,6 +177,10 @@ impl Mail {
     pub(crate) fn send_later(&self, user: Uuid, draft: Uuid, at: Timestamp) {
         // The receiver lives as long as this does.
         let _ = self.0.jobs.send(Job::Send(user, draft, at));
+    }
+
+    pub(crate) fn wake_at(&self, user: Uuid, at: Timestamp) {
+        let _ = self.0.jobs.send(Job::BringBack(user, at));
     }
 
     /// Something was done here.
@@ -248,6 +299,15 @@ impl Mail {
             }
             *failures = 0;
             self.set_state(user, signals, MailboxState::Current);
+
+            // While there is nothing else to do.
+            if let Some(is_other) = visit.read_again(&folders).await? {
+                if is_other {
+                    self.tell(user, MAIL);
+                }
+                looks_at_all = false;
+                continue;
+            }
 
             let inbox = folders.iter().find(|folder| folder.role() == Some(FolderRole::Inbox)).cloned();
             let (back, news) = visit.wait(inbox, &signals.errand).await?;

@@ -88,8 +88,10 @@ pub struct Report {
     pub packs: usize,
     /// Damaged or missing at the source. Repair them, then run again.
     pub skipped: Vec<BlobId>,
-    /// Not archived yet because they are new or their bundle is not full.
+    /// Not archived yet because they are new or their bundle is not full, or because the run had to end.
     pub waiting: usize,
+    /// It ended before everything was archived that is due.
+    pub is_cut_short: bool,
 }
 
 /// What [`Archive::tidy`] removed.
@@ -153,8 +155,8 @@ impl Archive {
             .map(|(name, _)| {
                 let (quick, key) = (&archive.quick, &archive.key);
                 async move {
-                    let sealed = quick.read_all(&format!("index/{name}")).await?;
-                    let plain = open_small(key, &sealed).map_err(|_| Error::WrongKey)?;
+                    let path = format!("index/{name}");
+                    let plain = open_small(key, &path, &quick.read_all(&path).await?).map_err(|_| Error::WrongKey)?;
                     Ok::<_, Error>((name, serde_json::from_slice(&plain)?))
                 }
             })
@@ -187,8 +189,14 @@ impl Archive {
 
     /// Archives everything that is due. `now` is in seconds since 1970.
     ///
-    /// A run can stop at any point. The next one continues where it left off.
-    pub async fn run(&mut self, source: &Store, candidates: &[Candidate], now: u64) -> Result<Report> {
+    /// A run can stop at any point. The next one continues where it left off. `goes_on` is asked before each bundle.
+    pub async fn run(
+        &mut self,
+        source: &Store,
+        candidates: &[Candidate],
+        now: u64,
+        goes_on: impl Fn() -> bool,
+    ) -> Result<Report> {
         let mut report = Report::default();
         let mut due = Vec::new();
         let mut seen = HashSet::new();
@@ -207,7 +215,14 @@ impl Archive {
 
         let mut pack = Vec::new();
         let mut size = 0;
+        let mut left = due.len();
         for c in due {
+            if pack.is_empty() && !goes_on() {
+                report.waiting += left;
+                report.is_cut_short = true;
+                return Ok(report);
+            }
+            left -= 1;
             let len = match source.sealed_len(&c.id).await {
                 Err(Error::NotFound(id)) => {
                     report.skipped.push(id);
@@ -270,7 +285,8 @@ impl Archive {
 
     async fn upload_pack(&self, source: &Store, index: &Index) -> Result<String> {
         let name = random_name()?;
-        let sealed_index = seal_small(&self.key, &serde_json::to_vec(index)?)?;
+        let index_path = format!("index/{name}");
+        let sealed_index = seal_small(&self.key, &index_path, &serde_json::to_vec(index)?)?;
         let mut trailer = sealed_index.clone();
         trailer.extend_from_slice(&(sealed_index.len() as u64).to_le_bytes());
 
@@ -287,7 +303,7 @@ impl Archive {
         }
         .boxed();
         self.cold.write(&format!("packs/{name}"), len, content).await?;
-        self.quick.write(&format!("index/{name}"), sealed_index.len() as u64, once(sealed_index)).await?;
+        self.quick.write(&index_path, sealed_index.len() as u64, once(sealed_index)).await?;
         Ok(name)
     }
 

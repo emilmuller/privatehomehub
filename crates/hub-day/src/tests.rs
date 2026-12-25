@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use hub_notice::Asked;
 use hub_protocol::{
+    Audience,
     calendar::*,
     notices::{Does, Notice, Weight},
     weather::{Conditions, Forecast, Sky, Strength, WeatherHour},
@@ -63,9 +64,9 @@ fn known(me: Uuid, now: &str) -> Known {
 
 fn calendar(id: Uuid) -> Calendar {
     let (name, audience, people) = match id {
-        WORK => ("Alice's work", Audience::Family, vec![ALICE]),
-        OWN => ("Personal", Audience::OnlyMe, vec![]),
-        _ => ("Family", Audience::Family, vec![]),
+        WORK => ("Alice's work", Audience::Home, vec![ALICE]),
+        OWN => ("Personal", Audience::Private, vec![]),
+        _ => ("Family", Audience::Home, vec![]),
     };
     let details = CalendarDetails {
         name: name.into(),
@@ -75,7 +76,7 @@ fn calendar(id: Uuid) -> Calendar {
         people,
         content: CalendarContent::Events,
     };
-    Calendar { id, audience, version: 1, details }
+    Calendar { id, audience, version: 1, details, to_add: None }
 }
 
 fn moment(day: Date, clock: &str, zone: &TimeZone) -> Timestamp {
@@ -355,6 +356,16 @@ fn a_day_fits_into_a_sentence() {
     let known =
         known.with(FAMILY, "Swimming", 1, "15:00-16:00", &[BOB]).with(FAMILY, "Movie night", 1, "19:30-22:00", &[]);
     assert_eq!(known.brief(), "Tomorrow: Saint Lucy's Day. Swimming at 15:00, then Movie night at 19:30.");
+}
+
+#[test]
+fn what_the_sentence_names_is_said() {
+    let named = |known: &Known| Facts::new(known, day_to_show(known)).named().len();
+    let one = known(BOB, "08:00").with(FAMILY, "Football with Leo", 0, "16:30-17:45", &[BOB, LEO]);
+    assert_eq!(named(&one), 1);
+    let many = one.with(OWN, "Run", 0, "09:00-09:45", &[]).with(FAMILY, "Movie night", 0, "19:30-22:00", &[]);
+    assert_eq!(named(&many), 0);
+    assert_eq!(named(&known(BOB, "08:00").with(FAMILY, "Swimming", 0, "15:00-16:00", &[LEO])), 1);
 }
 
 #[test]

@@ -1,7 +1,12 @@
 //! Screens that appear in the apps of the family. See `hub-screens`.
 
-use hub_protocol::{ai::ConversationKind, screens::Doing};
-use hub_screens::{Attempt, Change, GUIDE, Reach, Row, Task, Viewer, outline};
+use hub_protocol::{
+    ai::{Area, ConversationKind},
+    screens::Doing,
+};
+use hub_screens::{
+    Attempt, Brings, Change, GUIDE, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -11,6 +16,8 @@ use super::{Failure, Job, Output, Place, Request, Work, sharing, skill::Edit, sk
 use crate::{
     account::{Account, WorksFor},
     clock,
+    deeds::HubRequest,
+    unasked::Back,
 };
 
 pub fn reach(account: &Account, place: Place) -> Reach<'_> {
@@ -53,8 +60,9 @@ pub struct OpenScreen;
 impl Job for OpenScreen {
     type Input = OpenInput;
     const NAME: &'static str = "open_screen";
-    const ABOUT: &'static str = "Explains how to build screens for the apps, and shows the code, the current look and \
-        earlier versions of one that exists. Read it before save_screen, once per conversation.";
+    const ABOUT: &'static str = "Explains how to change the app: build screens, add something to the pages that are there, \
+        such as a field on events, replace a page, and make rules that run automatically. Shows the code, the current look \
+        and earlier versions of a screen that exists. Read it before save_screen, once per conversation.";
 
     fn title(input: &Self::Input) -> String {
         match &input.name {
@@ -65,25 +73,35 @@ impl Job for OpenScreen {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
-        let Some(name) = input.name.filter(|name| !name.trim().is_empty()) else { return Ok(GUIDE.into()) };
+        let Some(name) = input.name.filter(|name| !name.trim().is_empty()) else { return Ok(GUIDE.clone().into()) };
         let place = input.place.unwrap_or(Place::Home);
         let row = find(account, place, &name).await?;
         let row = row.ok_or_else(|| Failure(format!("There is no screen called “{name}” there")))?;
         let reach = reach(account, place);
-        let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Look).await;
-        let look = match look {
-            Ok(ran) => ran.looks.first().map(outline).unwrap_or_default(),
+        let look = hub_screens::run(reach, &row.code, &viewer(account).await?, Map::new(), Task::Try(vec![])).await;
+        let mut look = match look {
+            Ok(ran) => shown(&ran, 0),
             Err(problem) => format!("Error: {problem}"),
         };
+        if let Some(problem) = &row.broken {
+            look.push_str(&format!("\nIt went wrong while someone used it: {problem}\n"));
+        }
         let versions = hub_screens::history(reach.own, row.screen).await?;
         let versions = versions.iter().map(|version| {
             let at = clock::written(version.created_at.to_jiff(), &jiff::tz::TimeZone::UTC);
-            format!("- {} {at}: {}", version.id, version.why)
+            let broken = version.broken.as_ref().map(|problem| format!(" (does not work: {problem})"));
+            format!("- {} {at}: {}{}", version.id, version.why, broken.unwrap_or_default())
         });
+        let seen_by = match seen_elsewhere(account, row.screen).await? {
+            Some(homes) => format!("shared with other homes: {homes}\n"),
+            None => String::new(),
+        };
         let text = format!(
-            "{GUIDE}\n# The screen “{}”\nicon: {}\nabout: {}\n\n```js\n{}\n```\n\n## What it shows now\n{look}\n\
+            "{}\n# The screen “{}”\nid: {}\nicon: {}\nabout: {}\n{seen_by}\n```js\n{}\n```\n\n## What it shows now\n{look}\n\
              ## Versions\n{}",
+            *GUIDE,
             row.name,
+            row.screen,
             row.icon,
             row.about,
             row.code,
@@ -142,11 +160,19 @@ pub struct SaveScreen;
 impl Job for SaveScreen {
     type Input = SaveInput;
     const NAME: &'static str = "save_screen";
-    const ABOUT: &'static str = "Makes or changes a screen that appears at once in the apps of everyone it is for: \
-        lists, trackers, plans, overviews, whatever people want to look at and change by themselves. Offer one when \
+    const ABOUT: &'static str = "Makes or changes a small program that is at once in the apps of everyone it is for: a \
+        screen with a list, a tracker, a plan or an overview, whatever people want to look at and change. \
+        It can also add something to a page that is there, such as a field on every event, replace a page, or keep \
+        something right in the background, such as a chore for every letter that has to be answered. Offer a screen when \
         someone wants to keep track of something, and make it right away when they ask for something like that. First \
-        make the tables with change_data and read open_screen. Nothing is saved if the program does not work.";
+        make the tables with change_data and read open_screen. Nothing is saved if the program does not work, and \
+        people can undo what you did.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Plans);
+
+    fn cannot_undo(_: &Work, input: &Self::Input) -> Option<String> {
+        (input.place == Place::Home).then(|| OF_EVERYONE.into())
+    }
 
     fn title(input: &Self::Input) -> String {
         format!("Building the screen “{}”", input.rename_to.as_ref().unwrap_or(&input.name))
@@ -201,6 +227,25 @@ impl Job for SaveScreen {
         });
         let task = Task::Try(doings.collect());
         let ran = hub_screens::run(reach, &code, &viewer(account).await?, Map::new(), task).await?;
+        if input.place == Place::Home && ran.brings.replaces.is_some() && !is_administrator(account).await? {
+            return Err(Failure(format!(
+                "{ONLY_ADMINISTRATORS_REPLACE} Say so, and offer both: private for only this person, or asking an administrator."
+            )));
+        }
+        if !work.may_replace() {
+            // It may go on with what it has just made itself.
+            let is_theirs = match &before {
+                Some(row) => !work.has_made(row.id).await?,
+                None => ran.brings.replaces.is_some(),
+            };
+            if is_theirs {
+                return Err(Failure(
+                    "Nothing was changed. This is something that people use already, and nobody has asked for it. You can \
+                     make a new screen. Do without, or make it a part of what you suggest."
+                        .into(),
+                ));
+            }
+        }
         let change = Change {
             screen: before.map_or_else(Uuid::now_v7, |row| row.screen),
             name,
@@ -208,15 +253,21 @@ impl Job for SaveScreen {
             about: &about,
             code: &code,
             why: &input.why,
+            brings: Some(&ran.brings),
+            by: maker(account),
         };
-        hub_screens::save(reach.own, &change).await?;
+        let version = hub_screens::save(reach.own, &change).await?;
+        work.can_go_back(Back::Screen { place: input.place, version }).await?;
 
-        let mut text = String::from("Saved. It is in the app now, in the list on the left.\n\nWhat it shows:\n");
-        for (number, look) in ran.looks.iter().enumerate() {
+        let mut text = format!("Saved. {}\n\nWhat it shows:\n", whereabouts(&ran.brings));
+        for number in 0..ran.looks.len() {
             if let Some(trial) = number.checked_sub(1).and_then(|number| input.trials.get(number)) {
                 text.push_str(&format!("\nAfter trying {} (undone now):\n", trial.action));
             }
-            text.push_str(&outline(look));
+            text.push_str(&shown(&ran, number));
+        }
+        if let Some(homes) = seen_elsewhere(account, change.screen).await? {
+            text.push_str(&format!("\nShared with other homes: {homes}\n"));
         }
         if !ran.doubts.is_empty() {
             text.push_str(&format!("\nPlease correct:\n- {}", ran.doubts.join("\n- ")));
@@ -240,6 +291,14 @@ impl Job for RemoveScreen {
     const NAME: &'static str = "remove_screen";
     const ABOUT: &'static str = "Takes a screen out of the apps. What it showed stays in the database.";
     const CHANGES: bool = true;
+    const UNASKED: Option<Area> = Some(Area::Plans);
+
+    fn cannot_undo(work: &Work, input: &Self::Input) -> Option<String> {
+        match input.place {
+            Place::Home => Some(OF_EVERYONE.into()),
+            Place::Private => (!work.may_replace()).then(|| "This is a page that someone uses".into()),
+        }
+    }
 
     fn title(input: &Self::Input) -> String {
         format!("Removing the screen “{}”", input.name)
@@ -249,9 +308,77 @@ impl Job for RemoveScreen {
         let account = &work.account;
         let row = find(account, input.place, &input.name).await?;
         let row = row.ok_or_else(|| Failure(format!("There is no screen called “{}” there", input.name)))?;
-        hub_screens::remove(reach(account, input.place).own, row.screen, &input.why).await?;
+        let own = reach(account, input.place).own;
+        let version = hub_screens::remove(own, row.screen, &input.why, maker(account)).await?;
+        work.can_go_back(Back::Screen { place: input.place, version }).await?;
         Ok("Removed.".into())
     }
+}
+
+/// The other homes that see a screen, for the AI.
+async fn seen_elsewhere(account: &Account, screen: Uuid) -> Result<Option<String>, Failure> {
+    let seen_by = account.hub.screens.seen_by(screen).await?;
+    let about = |(home, shows_more): (String, bool)| match shows_more {
+        true => format!(
+            "{home} (can't see it now, because it shows data that nobody has shared with them. Whoever shared it can do \
+             that again)"
+        ),
+        false => home,
+    };
+    let homes: Vec<String> = seen_by.into_iter().map(about).collect();
+    Ok((!homes.is_empty()).then(|| homes.join(", ")))
+}
+
+/// Why it waits for a yes, also although it could be undone.
+const OF_EVERYONE: &str = "This changes the app of everyone";
+
+pub fn maker(account: &Account) -> Maker {
+    let person = match &account.works_for {
+        WorksFor::Person { person, .. } => Some(*person),
+        WorksFor::Chat(_) | WorksFor::Home => None,
+    };
+    Maker { person, assistant: true }
+}
+
+/// Whether the person may decide about the app of everyone. In a chat nobody does, because several people talk there.
+async fn is_administrator(account: &Account) -> Result<bool, Failure> {
+    let WorksFor::Person { user, .. } = &account.works_for else { return Ok(false) };
+    let hands = account.hub.hands().ok_or_else(|| Failure("The hub is still starting".into()))?;
+    let (_, me) = hands.ask(*user, HubRequest { method: "GET", path: "/me".into(), body: None }).await?;
+    Ok(me["role"] == "owner" || me["role"] == "administrator")
+}
+
+/// Where people find it now.
+fn whereabouts(brings: &Brings) -> String {
+    let mut words = Vec::new();
+    match &brings.replaces {
+        Some(page) => words.push(format!("It is what people see on the page {page} now.")),
+        None if brings.page => words.push("It is in the app now, in the menu.".into()),
+        None => {}
+    }
+    if !brings.adds.is_empty() {
+        words.push(format!("People see what it adds at {}.", brings.adds.join(", ")));
+    }
+    if brings.rules.is_some() {
+        words.push("Its rule runs from now on.".into());
+    }
+    words.join(" ")
+}
+
+/// What there is to see after so many trials, on its page and on the things it adds something to.
+fn shown(ran: &Ran, number: usize) -> String {
+    let mut text = String::new();
+    if ran.brings.page {
+        text.push_str(&ran.looks.get(number).map(outline).unwrap_or_default());
+    }
+    let additions = ran.additions.get(number).map(Vec::as_slice).unwrap_or_default();
+    for (words, look) in additions {
+        text.push_str(&format!("On {words}:\n{}", outline(look)));
+    }
+    if additions.is_empty() && !ran.brings.adds.is_empty() {
+        text.push_str("There is nothing yet to try the addition on.\n");
+    }
+    if text.is_empty() { "(nothing that people see)\n".into() } else { text }
 }
 
 /// Building is work for a conversation, not for helpers and not for tidying up. In a chat with guests there is no home

@@ -49,15 +49,13 @@ pub const AREA: Area = Area {
 };
 
 /// Those that work without one of the hub's own conversations, and whether they need access to private things.
-const OFFERED: [(&str, bool); 13] = [
+const OFFERED: [(&str, bool); 11] = [
     ("search", false),
     ("describe_data", false),
     ("query", false),
     ("change_data", false),
     ("agenda", false),
-    ("find_text", true),
     ("read_document", true),
-    ("find_photos_and_files", true),
     ("browse_files", true),
     ("read_page", true),
     ("remember", true),
@@ -170,7 +168,7 @@ impl Server {
         if name == USE_DEVICES && tool.permission(&work, &input).await?.is_some() {
             return Err(Failure("This needs the person's approval, which only works in the hub's own app".into()));
         }
-        let output = tool.run(&work, &input).await?;
+        let output = work.doer.does(tool.run(&work, &input)).await?;
         if output.private && !self.user.private {
             return Err(Failure("This app has no access to private things.".into()));
         }
@@ -191,12 +189,17 @@ impl Server {
             project: None,
             computer: None,
             call: None,
+            task: None,
             archived: false,
             created_at: now,
             updated_at: now,
         };
         // Whatever the app writes down may repeat something private it has seen.
-        let mut work = Work::new(self.account.clone(), Talk { shown, head: None, private: true }, Origin::Person);
+        let mut work = Work::new(
+            self.account.clone(),
+            Talk { shown, head: None, private: true, asks_first: false, about: vec![] },
+            Origin::Person,
+        );
         work.is_outside = !self.user.private;
         work
     }

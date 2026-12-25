@@ -10,7 +10,7 @@ use std::{
 };
 
 use data_encoding::HEXLOWER;
-use hub_client::protocol::{Destination, FileKind, Space, TreeItem};
+use hub_client::protocol::{Audience, Destination, FileKind, TreeItem, TreeSpace, photos_folder};
 use jiff::tz::TimeZone;
 use uuid::Uuid;
 
@@ -19,22 +19,24 @@ use uuid::Uuid;
 pub enum Node {
     /// The folder itself.
     Root,
-    Files(Space),
-    Photos(Space),
+    Files(Audience),
+    Photos(Audience),
     /// Photos that are in no folder, by the month they were taken in.
-    Month(Space, i16, i8),
+    Month(Audience, i16, i8),
     /// A file or folder on the hub.
     Item(Uuid),
 }
 
 impl Node {
     /// Where things go on the hub that people put here.
-    pub fn destination(self, items: &HashMap<Uuid, TreeItem>) -> Option<Destination> {
+    pub fn destination(self, items: &HashMap<Uuid, TreeItem>, spaces: &[TreeSpace]) -> Option<Destination> {
         match self {
             // Sharing something by mistake is worse than not sharing it.
-            Self::Root => Some(Destination { space: Space::Private, parent: None }),
+            Self::Root => Some(Destination { space: Audience::Private, parent: None }),
             Self::Files(space) | Self::Photos(space) | Self::Month(space, ..) => {
-                Some(Destination { space, parent: None })
+                let is_there = spaces.iter().any(|one| one.space == space);
+                // What somebody put there just before they were taken out of the circle is their own.
+                Some(Destination { space: if is_there { space } else { Audience::Private }, parent: None })
             }
             Self::Item(id) => {
                 let folder = items.get(&id).filter(|item| item.kind == FileKind::Folder)?;
@@ -51,15 +53,11 @@ impl Node {
 
 impl fmt::Display for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = |space: &Space| match space {
-            Space::Household => "household",
-            Space::Private => "private",
-        };
         match self {
             Self::Root => write!(f, "root"),
-            Self::Files(space) => write!(f, "files {}", name(space)),
-            Self::Photos(space) => write!(f, "photos {}", name(space)),
-            Self::Month(space, year, month) => write!(f, "month {} {year} {month}", name(space)),
+            Self::Files(space) => write!(f, "files {space}"),
+            Self::Photos(space) => write!(f, "photos {space}"),
+            Self::Month(space, year, month) => write!(f, "month {space} {year} {month}"),
             Self::Item(id) => write!(f, "item {id}"),
         }
     }
@@ -71,11 +69,7 @@ impl FromStr for Node {
     fn from_str(text: &str) -> Result<Self, ()> {
         let mut words = text.split(' ');
         let kind = words.next();
-        let mut space = || match words.next() {
-            Some("household") => Ok(Space::Household),
-            Some("private") => Ok(Space::Private),
-            _ => Err(()),
-        };
+        let mut space = || words.next().ok_or(())?.parse::<Audience>().map_err(drop);
         Ok(match kind {
             Some("root") => Self::Root,
             Some("files") => Self::Files(space()?),
@@ -151,13 +145,6 @@ pub struct Spot {
     pub name: String,
 }
 
-const TOPS: [(Node, &str); 4] = [
-    (Node::Files(Space::Household), "For everyone"),
-    (Node::Files(Space::Private), "Only me"),
-    (Node::Photos(Space::Household), "Photos for everyone"),
-    (Node::Photos(Space::Private), "Photos only for me"),
-];
-
 /// Where everything belongs.
 #[derive(Default, Debug)]
 pub struct Layout {
@@ -182,13 +169,15 @@ impl Layout {
     /// them, and `taken` the ones that belong to something the hub does not know yet, both in small letters.
     pub fn new<'a>(
         items: &HashMap<Uuid, TreeItem>,
+        spaces: &[TreeSpace],
         now: impl Fn(Node) -> Option<&'a Spot>,
         there: &HashMap<(Node, String), Option<Node>>,
         taken: &HashSet<(Node, String)>,
     ) -> Self {
         let mut layout = Self::default();
-        for (node, name) in TOPS {
-            layout.put(node, Spot { parent: Node::Root, name: name.into() });
+        for TreeSpace { space, name } in spaces {
+            layout.put(Node::Files(*space), Spot { parent: Node::Root, name: fitting(name) });
+            layout.put(Node::Photos(*space), Spot { parent: Node::Root, name: photos_folder(&fitting(name)) });
         }
         let mut inside: HashMap<Node, Vec<&TreeItem>> = HashMap::new();
         for item in items.values() {
@@ -314,9 +303,10 @@ mod tests {
     fn tags_can_be_read_back() {
         for node in [
             Node::Root,
-            Node::Files(Space::Household),
-            Node::Photos(Space::Private),
-            Node::Month(Space::Household, 2026, 12),
+            Node::Files(Audience::Home),
+            Node::Photos(Audience::Private),
+            Node::Month(Audience::Home, 2026, 12),
+            Node::Files(Audience::Circle(Uuid::from_u128(8))),
             Node::Item(Uuid::from_u128(7)),
         ] {
             for content in [None, Some(Print([9; 32]))] {

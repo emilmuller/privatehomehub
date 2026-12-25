@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn home_speaks_for_what_has_no_window() {
-        let badges = Badges::from([("messages", 3), ("paperwork", 2)]);
+        let badges = Badges::from([("messages", 3), ("mail", 2)]);
         let bringing = Doing {
             id: "bring",
             name: "Bringing things along".into(),

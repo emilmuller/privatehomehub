@@ -39,10 +39,12 @@ hub-posts-ui = { path = "crates/hub-posts-ui" }
 hub-places = { path = "crates/hub-places" }
 hub-projects = { path = "crates/hub-projects" }
 hub-postgres = { path = "crates/hub-postgres" }
+hub-contacts = { path = "crates/hub-contacts" }
 hub-look = { path = "crates/hub-look" }
 hub-mail = { path = "crates/hub-mail" }
 hub-mail-ui = { path = "crates/hub-mail-ui" }
 hub-pretend-mail = { path = "crates/hub-pretend-mail" }
+hub-pretend-storage = { path = "crates/hub-pretend-storage" }
 hub-weather = { path = "crates/hub-weather" }
 hub-weather-ui = { path = "crates/hub-weather-ui" }
 hub-vault = { path = "crates/hub-vault" }
@@ -61,11 +63,16 @@ hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
+hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
 hub-figures = { path = "crates/hub-figures" }
+hub-export = { path = "crates/hub-export" }
+hub-export-ui = { path = "crates/hub-export-ui" }
+hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
+hub-front = { path = "crates/hub-front" }
 hub-meet = { path = "crates/hub-meet" }
 hub-guests = { path = "crates/hub-guests" }
 hub-media = { path = "crates/hub-media" }
@@ -82,6 +89,7 @@ hub-ai = { path = "crates/hub-ai" }
 hub-agent = { path = "crates/hub-agent" }
 hub-apps-ui = { path = "crates/hub-apps-ui" }
 hub-apps = { path = "crates/hub-apps" }
+hub-changes = { path = "crates/hub-changes" }
 hub-chat-ai = { path = "crates/hub-chat-ai" }
 hub-notice = { path = "crates/hub-notice" }
 hub-messenger = { path = "crates/hub-messenger" }
@@ -94,9 +102,11 @@ hub-internet = { path = "crates/hub-internet" }
 hub-safe = { path = "crates/hub-safe" }
 hub-screens = { path = "crates/hub-screens" }
 hub-screens-ui = { path = "crates/hub-screens-ui" }
+hub-meaning = { path = "crates/hub-meaning" }
 hub-scenes = { path = "crates/hub-scenes" }
 hub-sky = { path = "crates/hub-sky" }
 hub-search = { path = "crates/hub-search" }
+hub-search-models = { path = "crates/hub-search-models" }
 hub-astronomy = { path = "crates/hub-astronomy" }
 hub-astronomy-ui = { path = "crates/hub-astronomy-ui" }
 hub-sync = { path = "crates/hub-sync" }
@@ -108,6 +118,8 @@ hub-player = { path = "crates/hub-player" }
 hub-soundtrack = { path = "crates/hub-soundtrack" }
 hub-ui = { path = "crates/hub-ui" }
 hub-papers-ui = { path = "crates/hub-papers-ui" }
+hub-wiki-ui = { path = "crates/hub-wiki-ui" }
+hub-page = { path = "crates/hub-page" }
 hub-papers = { path = "crates/hub-papers" }
 hub-passkey = { path = "crates/hub-passkey" }
 hub-reader = { path = "crates/hub-reader" }
@@ -134,7 +146,16 @@ auto-launch = "0.6.1"
 axum = "0.8.9"
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base64 = "0.23.1"
+# Draws what others designed in HTML, without a browser.
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["floats", "system-fonts", "text-transform-icu"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.8", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+anyrender = { version = "0.16.0", default-features = false }
+anyrender_vello_cpu = { version = "0.20.0", default-features = false, features = ["multithreading"] }
 blake3 = "1.8.9"
+peniko = "0.6.1"
+kurbo = "0.13.2"
 bytemuck = "1.25.2"
 bytes = "1.11"
 calcard = { version = "0.3.14", default-features = false }
@@ -147,6 +168,7 @@ dirs = "7.0.0"
 flate2 = "1.1.11"
 embed-resource = "3"
 emojis = "0.9.1"
+encoding_rs = "0.8.44"
 file_icon_provider = "1.0.3"
 futures = "0.3.34"
 http-body-util = "0.1.5"
@@ -180,6 +202,7 @@ nucleo-matcher = "0.3.1"
 noq-proto = { version = "1.7.0", default-features = false, features = ["rustls"] }
 ignore = "0.4.35"
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+imara-diff = "0.2.0"
 interprocess = { version = "2.4.11", features = ["tokio"] }
 tray-icon = "0.29.0"
 jiff = { version = "1.1.1", features = ["serde"] }
@@ -195,6 +218,7 @@ mail-parser = "1.0.6"
 mail-send = { version = "0.7.0", default-features = false, features = ["aws_lc_rs", "tls12"] }
 mdns-sd = "0.23.1"
 liblzma = { version = "0.4.9", features = ["static"] }
+mime_guess = "2.0.5"
 nom-exif = "3.8.0"
 occur = "0.2.1"
 occur-icu = "0.2.1"
@@ -310,6 +334,16 @@ opt-level = 3
 
 # Drawing the map has to keep up with the mouse.
 [profile.dev.package.hub-map]
+opt-level = 3
+
+# Emails that somebody designed are drawn while the window changes its size.
+[profile.dev.package.hub-page]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.stylo]
+opt-level = 2
+[profile.dev.package.taffy]
 opt-level = 3
 
 # The night sky of a whole year.

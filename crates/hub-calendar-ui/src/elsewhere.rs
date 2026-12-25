@@ -4,19 +4,19 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Window, div, px};
 use hub_accounts_ui::{OTHER, PlaceField, Purpose, SignInForm, Went, help, service_head, service_tile, service_tiles};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Loaded, failure, online, visible_to};
 use hub_client::{
     Error, Session, SignInFor,
     protocol::{
-        Role,
+        Audience,
         accounts::{FinishSignIn, NewAccount, Service, SignIn},
         calendar::*,
         colors,
     },
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons,
-    dialog_content, motion::Rise,
+    ActiveStyle, Button, Field, Icon, Kind, Notice, StyledText, Tone, close_dialog, dialog_buttons, dialog_content,
+    motion::Rise,
 };
 use uuid::Uuid;
 
@@ -128,7 +128,7 @@ impl Elsewhere {
             typed,
             name,
             // Somebody's own account is their own business until they say otherwise.
-            audience: Audience::OnlyMe,
+            audience: Audience::Private,
             leaving: None,
             busy: false,
             trouble: None,
@@ -411,28 +411,22 @@ impl Elsewhere {
     }
 
     fn who(&self, cx: &mut Context<Self>) -> AnyElement {
-        let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.audience = [Audience::OnlyMe, Audience::Family][*index];
+        let pick = cx.listener(|this, audience: &Audience, _, cx| {
+            this.audience = *audience;
             cx.notify();
         });
-        Choice::new(
-            "audience",
-            vec!["Only me".into(), "Family".into()],
-            Some(usize::from(self.audience == Audience::Family)),
-        )
-        .label("Visible to")
-        .width(px(190.))
-        .on_pick(move |index, window, cx| pick(&index, window, cx))
-        .into_any_element()
+        visible_to("audience", self.audience, cx, move |audience, window, cx| pick(&audience, window, cx))
+            .width(px(190.))
+            .into_any_element()
     }
 
     fn get_link(&self, service: &Service, cx: &mut Context<Self>) -> AnyElement {
         let SignIn::OnlyLink { about, link } = &service.sign_in else { return div().into_any_element() };
         let name = &service.name;
         let caption = "This calendar is read-only here.";
-        // Only the owner can make the hub known to a service.
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let set_up = service.setup.clone().filter(|_| is_owner).map(|_| {
+        // Only administrators can make the hub known to a service.
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        let set_up = service.setup.clone().filter(|_| is_in_charge).map(|_| {
             let service = service.clone();
             Button::new("set-up", format!("Let everyone at home sign in to {name}"))
                 .kind(Kind::Subtle)

@@ -205,9 +205,11 @@ impl Changes<'_> {
         let id = key(item);
         let sealed = self.seal(&id.2.to_be_bytes(), item);
         self.write.open_table(ITEMS).map_err(failed)?.insert(id, sealed.as_slice()).map_err(failed)?;
-        if !archived {
-            self.write.open_table(NOT_ARCHIVED).map_err(failed)?.insert(id, ()).map_err(failed)?;
-        }
+        if archived { Ok(()) } else { self.not_archived(item) }
+    }
+
+    pub fn not_archived(&mut self, item: &Item) -> Result<(), Error> {
+        self.write.open_table(NOT_ARCHIVED).map_err(failed)?.insert(key(item), ()).map_err(failed)?;
         Ok(())
     }
 

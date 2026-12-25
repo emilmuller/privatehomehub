@@ -13,12 +13,13 @@ use gpui_kit::{
     KeyDownEvent, MouseButton, Pixels, Point, Role, ScrollEvent, SharedString, Task, Window, anchored, black, canvas,
     deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
-use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change, online, show, words};
+use hub_app::{Account, Loaded, OtherHomes, Thing, close_tab, failure, now_showing, on_change, online, show, words};
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Destination, Face, File, FileDetails, HomeShows, Location, NewTag, Person, PreviewSize, Space, Tag,
-        WallPhoto, Within,
+        Album, Audience, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Tag, WallPhoto,
+        Within,
+        homes::{ALBUMS, FILES},
     },
 };
 use hub_talk_ui::Conversation;
@@ -39,7 +40,7 @@ use crate::{
     on_home::show_on_home,
     photos::out_of_the_trash,
     pick,
-    pictures::{Pictures, open_file},
+    pictures::{Pictures, open_elsewhere},
     portrait::choose_picture,
     slides::{Slides, can_show, is_ready},
     tile, when_where,
@@ -120,7 +121,7 @@ pub struct Viewer {
     /// Where the hub sees faces, and in which photo.
     faces: Option<(Uuid, Vec<Face>)>,
     /// Photos of another home that were copied from here, so that nobody does it twice.
-    kept: Vec<(Uuid, Space)>,
+    kept: Vec<(Uuid, Audience)>,
     /// The pointer is on the photo.
     over: bool,
     /// A face somebody clicked, and where.
@@ -882,7 +883,7 @@ impl Viewer {
     /// Opens a video in the player this person likes to use.
     fn play_elsewhere(&mut self, cx: &mut Context<Self>) {
         let Some(details) = self.details.ready().filter(|_| !self.stale && !self.leaving) else { return };
-        let opened = open_file(&details.file, cx);
+        let opened = open_elsewhere(&details.file, cx);
         self.leaving = true;
         cx.spawn(async move |this, cx| {
             let opened = opened.await;
@@ -948,12 +949,12 @@ impl Viewer {
         }
         if fixed {
             let keep = Picked::from("Save a copy for everyone at home").icon(Icon::People);
-            all.push((keep, |this, _, cx| this.keep(Space::Household, cx)));
+            all.push((keep, |this, _, cx| this.keep(Audience::Home, cx)));
             let mine = Picked::from("Save a private copy").icon(Icon::Lock);
-            all.push((mine, |this, _, cx| this.keep(Space::Private, cx)));
+            all.push((mine, |this, _, cx| this.keep(Audience::Private, cx)));
         }
         if !self.photos[self.index].video && !fixed {
-            let show: Does = |this, _, cx| show_on_home(HomeShows::Photo(this.current()), cx);
+            let show: Does = |this, _, cx| show_on_home(this.current(), cx);
             all.push((Picked::from("Use on Home").icon(Icon::Home), show));
         }
         if self.outside.is_none() && self.photos[self.index].alike > 0 {
@@ -1002,7 +1003,7 @@ impl Viewer {
         photo.away || photo.within.is_some()
     }
 
-    fn with_document(&self, cx: &mut Context<Self>, does: fn(Space, &Within, &mut App)) {
+    fn with_document(&self, cx: &mut Context<Self>, does: fn(Audience, &Within, &mut App)) {
         let photo = &self.photos[self.index];
         if let Some(within) = &photo.within {
             does(photo.space, within, cx);
@@ -1010,7 +1011,7 @@ impl Viewer {
     }
 
     /// Copies a photo of another home, or a picture in a document, to the photos of this home, where it stays.
-    fn keep(&mut self, space: Space, cx: &mut Context<Self>) {
+    fn keep(&mut self, space: Audience, cx: &mut Context<Self>) {
         if !self.kept.contains(&(self.current(), space)) {
             self.kept.push((self.current(), space));
             let to = Destination { space, parent: None };
@@ -1415,8 +1416,8 @@ impl Viewer {
                     div()
                         .mt(px(10.))
                         .ml(px(-10.))
-                        .child(keep("keep-home", "Save a shared copy", Space::Household, Icon::People))
-                        .child(keep("keep-mine", "Save a private copy", Space::Private, Icon::Lock)),
+                        .child(keep("keep-home", "Save a shared copy", Audience::Home, Icon::People))
+                        .child(keep("keep-mine", "Save a private copy", Audience::Private, Icon::Lock)),
                 ),
             )
             .into_any_element()
@@ -1430,7 +1431,7 @@ impl Viewer {
         let me = cx.global::<Account>().me.person.clone();
         let shown = self.details.show(cx, |details| {
             let file = &details.file;
-            let private = file.space == Space::Private;
+            let private = file.space == Audience::Private;
             let part = |title: &'static str| {
                 div().text_caption(&style).font_weight(gpui_kit::FontWeight::MEDIUM).pb(px(10.)).child(title)
             };
@@ -1485,12 +1486,18 @@ impl Viewer {
                 },
             );
             let albums = self.albums.ready().into_iter().flatten().filter(|album| details.albums.contains(&album.id));
+            let mut visible_to = vec![SharedString::from(if private { "Only you" } else { "Everyone at home" })];
+            let albums_of_it = details.albums.iter().map(|album| (ALBUMS, *album));
+            for (area, id) in albums_of_it.chain([(FILES, file.id)]).chain(file.parent.map(|folder| (FILES, folder))) {
+                let homes = OtherHomes::who_see(area, id, cx);
+                visible_to.extend(homes.into_iter().filter(|home| !visible_to.contains(home)).collect::<Vec<_>>());
+            }
             let facts = [
                 ("Name", file.name.clone()),
                 ("Size", size_of(file)),
                 ("Duration", file.seconds.map(words::length).unwrap_or_default()),
                 ("Location", file.location.clone()),
-                ("Visible to", if private { "Only you".into() } else { "Everyone at home".to_owned() }),
+                ("Visible to", visible_to.join(", ")),
             ];
             div()
                 .flex()
@@ -1813,6 +1820,7 @@ impl Render for Viewer {
         // How much of it may be behind what lies around it.
         let covered = ((zoom - 1.) * 5.).clamp(0., 1.);
         let current = self.photos[self.index].clone();
+        let absent = self.pictures.read(cx).absent(current.id);
         let fitted = Self::fit(&current, room);
         let large = size(fitted.size.width * zoom, fitted.size.height * zoom);
         // Its edges never come further in than the room they have.
@@ -2094,10 +2102,11 @@ impl Render for Viewer {
                             )
                         })
                     })
-                    .children(self.trouble.clone().filter(|_| sheet < 0.5).map(|words| {
-                        // Otherwise it stands in the sheet.
+                    // Otherwise it stands in the sheet.
+                    .children(self.trouble.clone().filter(|_| sheet < 0.5).or(absent).map(|words| {
                         let words = div().px(px(14.)).py(px(8.)).rounded(px(8.)).bg(style.colors.flyout).child(words);
-                        let words = words.text_body(&style).text_color(style.colors.critical);
+                        let color = if self.trouble.is_some() { style.colors.critical } else { style.colors.text };
+                        let words = words.text_body(&style).text_color(color);
                         div().absolute().bottom(px(STRIP + 14.)).left_0().right_0().flex().justify_center().child(words)
                     }))
                     .when(sheet > 0.01, |this| {

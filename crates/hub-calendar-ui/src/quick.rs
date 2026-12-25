@@ -3,21 +3,23 @@ use std::sync::Arc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, EventEmitter, SharedString, Window, anchored, deferred, div, px};
-use hub_app::{Account, failure, online};
-use hub_client::protocol::{Person, calendar::*};
+use hub_app::{Account, failure, online, seen_by_icon};
+use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Button, Icon, Picture, StyledText, fitting_icon, progress_ring, region};
-use jiff::ZonedDateTime;
+use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
 use crate::{motion::drop_in, tint::Tint, words};
 
 pub enum QuickEvent {
     Added(Box<Event>),
+    /// Something went to another part of the hub, for this day.
+    Planned(Date),
     /// Somebody wants to look at the rest before it is saved.
     Edit(Box<EventDetails>),
 }
 
-/// Adds an event from a sentence. What it understands is shown while you type.
+/// Adds an event from a sentence, or a task. What it understands is shown while you type.
 pub struct Quick {
     text: Entity<InputState>,
     calendars: Arc<Vec<Calendar>>,
@@ -34,7 +36,7 @@ impl EventEmitter<QuickEvent> for Quick {}
 
 impl Quick {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Type a new event"));
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Type a new event or task"));
         cx.subscribe_in(&text, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => this.read(cx),
             InputEvent::PressEnter { .. } => this.add(window, cx),
@@ -96,7 +98,21 @@ impl Quick {
         let mut own = self.calendars.iter().filter(|calendar| calendar.details.content.can_change());
         // What somebody picked goes first, then what the hub thinks.
         let wanted = self.calendar.or_else(|| self.draft.as_ref()?.calendar);
-        own.clone().find(|calendar| Some(calendar.id) == wanted).or_else(|| own.next())
+        let wanted = self.calendars.iter().find(|calendar| takes_new(calendar) && Some(calendar.id) == wanted);
+        wanted.or_else(|| own.next())
+    }
+
+    /// What goes to the part of the hub that fills the calendar, if one does. There it is for a day, not for a time.
+    fn plan(&self) -> Option<(Uuid, Date, TouchProvided)> {
+        let (draft, calendar) = (self.draft.as_ref()?, self.target()?);
+        let day = draft.when.start().date();
+        let touch = TouchProvided {
+            with: calendar.to_add.clone()?,
+            title: Some(draft.title.clone()),
+            when: Some(When::Days { first: day, last: day }),
+            time_zone: hub_client::time_zone(),
+        };
+        Some((calendar.id, day, touch))
     }
 
     fn details(&self) -> Option<EventDetails> {
@@ -130,15 +146,23 @@ impl Quick {
         }
         self.saving = true;
         let session = Account::session(cx);
-        let call = online(cx, async move { session.add_event(&details).await });
+        let plan = self.plan();
+        let call = online(cx, async move {
+            match plan {
+                Some((calendar, day, touch)) => {
+                    session.touch_provided(calendar, &touch).await.map(|()| QuickEvent::Planned(day))
+                }
+                None => session.add_event(&details).await.map(|event| QuickEvent::Added(Box::new(event))),
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = call.await;
             this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match answer {
-                    Ok(event) => {
+                    Ok(added) => {
                         this.clear(window, cx);
-                        cx.emit(QuickEvent::Added(Box::new(event)));
+                        cx.emit(added);
                     }
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
@@ -167,25 +191,27 @@ impl Quick {
                 .child(icon.size(px(14.)))
                 .child(text)
         };
-        let mut parts = vec![part(Icon::Clock, words::when(&draft.when, today)).into_any_element()];
-        parts.extend(draft.repeats.clone().map(|text| part(Icon::Repeat, text).into_any_element()));
-        if !draft.location.is_empty() {
+        let plan = self.plan();
+        let is_event = plan.is_none();
+        let when = plan.and_then(|(_, _, touch)| touch.when).unwrap_or_else(|| draft.when.clone());
+        let mut parts = vec![part(Icon::Clock, words::when(&when, today)).into_any_element()];
+        parts
+            .extend(draft.repeats.clone().filter(|_| is_event).map(|text| part(Icon::Repeat, text).into_any_element()));
+        if is_event && !draft.location.is_empty() {
             parts.push(part(Icon::Place, draft.location.clone()).into_any_element());
         }
-        if !draft.people.is_empty() {
+        if is_event && !draft.people.is_empty() {
             let count = draft.people.len();
             let words = if count == 1 { "1 person".to_owned() } else { format!("{count} people") };
             parts.push(part(Icon::Person, words).into_any_element());
         }
-        let own: Vec<(Uuid, String, Tint)> = self
-            .calendars
-            .iter()
-            .filter(|calendar| calendar.details.content.can_change())
-            .map(|calendar| (calendar.id, calendar.details.name.clone(), Tint::of(&calendar.details.color, &style)))
-            .collect();
+        let own: Vec<&Calendar> = self.calendars.iter().filter(|calendar| takes_new(calendar)).collect();
         let target = self.target().map(|calendar| calendar.id);
-        let calendars = own.into_iter().map(|(id, name, tint)| {
+        let calendars = own.into_iter().map(|calendar| {
+            let (id, tint) = (calendar.id, Tint::of(&calendar.details.color, &style));
             let picked = target == Some(id);
+            // Everyone at home and each person can have one with the same name, such as To-do.
+            let limited = (calendar.audience != Audience::Home).then(|| seen_by_icon(calendar.audience));
             div()
                 .id(SharedString::from(format!("into-{id}")))
                 .flex()
@@ -205,7 +231,8 @@ impl Quick {
                     cx.notify();
                 }))
                 .child(div().size(px(8.)).rounded_full().bg(tint.solid))
-                .child(name)
+                .child(calendar.details.name.clone())
+                .children(limited.map(|icon| icon.size(px(12.)).text_color(c.text_tertiary)))
                 .into_any_element()
         });
         let calendars: Vec<_> = calendars.collect();
@@ -250,14 +277,16 @@ impl Quick {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
-                    .child(Button::new("more", "More options").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            if let Some(details) = this.details() {
-                                this.clear(window, cx);
-                                cx.emit(QuickEvent::Edit(Box::new(details)));
-                            }
-                        },
-                    )))
+                    .children(is_event.then(|| {
+                        Button::new("more", "More options").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                if let Some(details) = this.details() {
+                                    this.clear(window, cx);
+                                    cx.emit(QuickEvent::Edit(Box::new(details)));
+                                }
+                            },
+                        ))
+                    }))
                     .child(
                         Button::new("add", "Add")
                             .primary()
@@ -267,6 +296,11 @@ impl Quick {
             )
             .into_any_element()
     }
+}
+
+/// Whether something new can go there: an event, or something for the part of the hub that fills it.
+fn takes_new(calendar: &Calendar) -> bool {
+    calendar.details.content.can_change() || calendar.to_add.is_some()
 }
 
 impl Render for Quick {
@@ -295,7 +329,7 @@ impl Render for Quick {
                     .child(if self.saving {
                         progress_ring("saving", px(14.), cx).into_any_element()
                     } else {
-                        Icon::Sparkle.size(px(14.)).text_color(c.accent_text).into_any_element()
+                        Icon::Assistant.size(px(14.)).text_color(c.accent_text).into_any_element()
                     })
                     .child(
                         div().flex_1().min_w_0().child(
@@ -303,7 +337,7 @@ impl Render for Quick {
                                 .appearance(false)
                                 .bordered(false)
                                 .focus_bordered(false)
-                                .aria_label("Add event")
+                                .aria_label("Add an event or a task")
                                 .px(px(0.))
                                 .text_size(style.metrics.body),
                         ),

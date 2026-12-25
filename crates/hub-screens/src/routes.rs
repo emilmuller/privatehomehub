@@ -4,12 +4,15 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use hub_protocol::screens::{Dock, Glances, Look, Screen, Touch};
+use hub_protocol::{
+    customize::{ArrangedPage, Arrangement, Customization, Customize},
+    screens::{Glances, Look, Screen, Touch},
+};
 use hub_web::{ApiError, Body, Gate, SignedIn};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{Asking, Screens};
+use crate::{Maker, Screens};
 
 pub fn router<S>() -> Router<S>
 where
@@ -20,31 +23,16 @@ where
     Router::new()
         .route("/screens", get(list))
         .route("/screens/glances", get(glances))
-        .route("/dock", get(dock).put(keep_dock))
         .route("/screens/{id}", post(touch).delete(remove))
-}
-
-impl From<&SignedIn> for Asking {
-    fn from(who: &SignedIn) -> Self {
-        Self { user: who.user_id, person: who.person_id }
-    }
+        .route("/arrangement", get(arrangement))
+        .route("/arrangement/pages", get(pages))
+        .route("/customizations", get(customizations).post(customize))
+        .route("/customizations/{id}/undo", post(undo))
+        .route("/customizations/{id}/restore", post(restore))
 }
 
 async fn list(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Screen>>, ApiError> {
     Ok(Json(screens.list((&who).into()).await?))
-}
-
-async fn dock(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Dock>, ApiError> {
-    Ok(Json(screens.dock((&who).into()).await?))
-}
-
-async fn keep_dock(
-    State(screens): State<Screens>,
-    who: SignedIn,
-    Body(dock): Body<Dock>,
-) -> Result<StatusCode, ApiError> {
-    screens.keep_dock((&who).into(), dock).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -71,5 +59,58 @@ async fn touch(
 
 async fn remove(State(screens): State<Screens>, who: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
     screens.remove((&who).into(), id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct Whose {
+    /// Leaves out what this person has changed for themselves.
+    #[serde(default)]
+    for_everyone: bool,
+}
+
+async fn arrangement(
+    State(screens): State<Screens>,
+    who: SignedIn,
+    Query(whose): Query<Whose>,
+) -> Result<Json<Arrangement>, ApiError> {
+    let arrangement = match whose.for_everyone {
+        true => screens.arrangement_of_everyone().await?,
+        false => screens.arrangement((&who).into()).await?,
+    };
+    Ok(Json(arrangement))
+}
+
+async fn pages(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<ArrangedPage>>, ApiError> {
+    Ok(Json(screens.pages((&who).into()).await?))
+}
+
+fn maker(who: &SignedIn) -> Maker {
+    Maker { person: Some(who.person_id), assistant: who.is_assistant }
+}
+
+fn is_administrator(who: &SignedIn) -> bool {
+    who.role.is_in_charge()
+}
+
+async fn customizations(State(screens): State<Screens>, who: SignedIn) -> Result<Json<Vec<Customization>>, ApiError> {
+    Ok(Json(screens.customizations((&who).into()).await?))
+}
+
+async fn customize(
+    State(screens): State<Screens>,
+    who: SignedIn,
+    Body(wanted): Body<Customize>,
+) -> Result<Json<Customization>, ApiError> {
+    Ok(Json(screens.customize((&who).into(), maker(&who), is_administrator(&who), wanted).await?))
+}
+
+async fn undo(State(screens): State<Screens>, who: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    screens.settle((&who).into(), maker(&who), is_administrator(&who), id, true).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn restore(State(screens): State<Screens>, who: SignedIn, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    screens.settle((&who).into(), maker(&who), is_administrator(&who), id, false).await?;
     Ok(StatusCode::NO_CONTENT)
 }

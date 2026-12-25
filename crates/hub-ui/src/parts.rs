@@ -2,8 +2,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point,
-    Role, SharedString, Transformation, Window, div, percentage, px, svg,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, MouseButton, Pixels, Point, Role, SharedString,
+    TimedTransformation, Transformation, Window, div, px, svg,
 };
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     button::OnClick,
     focus::KeyboardFocus,
     glass::paper,
-    motion::{Late, Warm, blend, hovered},
+    motion::{Late, Warm, blend, hovered, moves_in_lists},
 };
 
 /// A surface that holds things that belong together.
@@ -107,25 +107,6 @@ impl RenderOnce for Tile {
     }
 }
 
-/// What Home shows of one part of the app: quiet words, and under them a few [`Tile`]s.
-pub fn glance(words: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
-    glance_with(words, None, cx)
-}
-
-/// The same with something at the other end of the quiet words, such as a small button that shows the rest.
-pub fn glance_with(words: impl Into<SharedString>, end: Option<AnyElement>, cx: &App) -> gpui_kit::Div {
-    let style = cx.style();
-    let words = div()
-        .min_w_0()
-        .truncate()
-        .text_caption(&style)
-        .text_color(style.colors.text_tertiary)
-        .font_weight(FontWeight::MEDIUM)
-        .child(words.into());
-    let heading = div().flex().items_center().justify_between().gap(px(8.)).h(px(24.)).pl(px(12.)).pr(px(4.));
-    div().flex().flex_col().w_full().child(heading.child(words).children(end))
-}
-
 /// What a [`Tile`] says: a picture as large as [`FRONT`], and two lines of words beside it. The first one stands out if it
 /// is new. More goes at the other end, such as a [`badge`].
 pub fn two_lines(
@@ -136,6 +117,24 @@ pub fn two_lines(
     cx: &App,
 ) -> gpui_kit::Div {
     div().flex().items_center().gap(px(12.)).child(front).child(words_below(big, small, is_new, cx).flex_1())
+}
+
+/// The same for something that can be higher than what is beside it: what does not fit on the second line goes on below
+/// it, instead of being cut off.
+pub fn tile_words(
+    front: impl IntoElement,
+    big: impl Into<SharedString>,
+    small: impl Into<SharedString>,
+    cx: &App,
+) -> gpui_kit::Div {
+    let style = cx.style();
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .text_body(&style)
+        .child(div().truncate().child(big.into()))
+        .child(div().text_color(style.colors.text_secondary).line_clamp(2).text_ellipsis().child(small.into()));
+    div().flex().items_start().gap(px(12.)).child(front).child(words)
 }
 
 /// Only the words of [`two_lines`], for where something stands right after them.
@@ -152,6 +151,24 @@ pub fn words_below(
         .text_body(&style)
         .child(div().truncate().font_weight(weight).child(big.into()))
         .child(div().truncate().text_color(style.colors.text_secondary).child(small.into()))
+}
+
+/// A line in a list: a name, and when something was at the end of it. The name matters more, so the time goes away where
+/// there is no room for both, however narrow somebody makes the list.
+pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_kit::Div {
+    // As high as the words of a body. What does not fit wraps to a second line, which nobody sees.
+    let line = px(20.);
+    div()
+        .min_w_0()
+        .h(line)
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .content_start()
+        .justify_between()
+        .gap_x(px(8.))
+        .child(name.flex_none().h(line).max_w_full().truncate())
+        .children(time.map(|time| time.flex_none().h(line).line_height(line)))
 }
 
 /// The name of what is pulled up over Home, with quiet words on the same line and `tools` at the end of it.
@@ -267,12 +284,14 @@ pub fn progress_ring(id: impl Into<ElementId>, size: Pixels, cx: &App) -> impl I
 
 pub fn progress_ring_on(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> impl IntoElement {
     let id = id.into();
-    let ring = svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_animation(
-        id.clone(),
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |ring, turn| ring.with_transformation(Transformation::rotate(percentage(turn))),
-    );
-    div().flex_none().size(size).child(ring).late(ElementId::from((id, "late")), |this, t| this.opacity(t))
+    let turns = TimedTransformation::rotation(Duration::from_millis(900), Transformation::default());
+    let ring = svg().path("icons/wait.svg").flex_none().size(size).text_color(color).with_timed_transformation(turns);
+    div()
+        .flex_none()
+        .size(size)
+        .child(ring)
+        .child(moves_in_lists())
+        .late(ElementId::from((id, "late")), |this, t| this.opacity(t))
 }
 
 /// A home to go into. Without `on_click` it is only there to be seen.
@@ -326,7 +345,7 @@ impl RenderOnce for Door {
             .flex_1()
             .min_w_0()
             .child(div().text_strong(&style).text_size(px(15.)).truncate().child(self.name.clone()))
-            .child(div().text_caption(&style).child(self.note));
+            .children((!self.note.is_empty()).then(|| div().text_caption(&style).child(self.note)));
         div()
             .id(self.id.clone())
             .aria_label(self.name)

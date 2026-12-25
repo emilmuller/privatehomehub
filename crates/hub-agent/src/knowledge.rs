@@ -94,7 +94,7 @@ impl Account {
     /// Everything within reach of this account.
     pub fn reader(&self) -> Reader {
         match &self.works_for {
-            WorksFor::Person { user, .. } => Reader::who_lives_here(*user),
+            WorksFor::Person { user, person } => Reader::who_lives_here(*user, *person),
             WorksFor::Chat(chat) => Reader::chat(chat.memory(), !chat.has_guests()),
             WorksFor::Home => Reader::home(),
         }

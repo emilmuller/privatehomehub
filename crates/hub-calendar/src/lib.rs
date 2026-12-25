@@ -1,4 +1,5 @@
-//! Calendars: the family's in the home database, everyone's own ones in their private database.
+//! Calendars: the family's in the home database, everyone's own ones in their private database, and those of a circle in
+//! the database of that.
 //!
 //! [`Calendars`] does everything the apps can do, always on behalf of one [`Viewer`]. The web interface and the AI
 //! both go through it, so there is a single place that decides who sees what.
@@ -6,6 +7,7 @@
 mod agenda;
 mod dav;
 mod follow;
+mod homes;
 mod ics;
 mod import;
 mod items;
@@ -19,19 +21,23 @@ mod suggest;
 mod undo;
 mod world;
 
+pub use homes::between_homes;
 pub use provide::{Answer, Asked, Provided, Provider, Providers, Touched};
 pub use routes::{AREA, outside_router, router};
 
+use futures::future::try_join_all;
 use hub_accounts::Accounts;
 use hub_dates::{DateError, catalogue, holidays, read::KnownPerson};
-use hub_home::{Home, HomeError, PrivateHomes};
+use hub_home::{Home, HomeError, Preview, PrivateHomes};
+use hub_homes::{Homes, HomesError};
 use hub_internet::Internet;
 use hub_live::Live;
 use hub_protocol::{
+    Audience,
     calendar::{
-        Agenda, AgendaRequest, Audience, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar,
-        EditEvent, Event, EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview,
-        SpecialDay, TouchProvided,
+        Agenda, AgendaRequest, Calendar, CalendarContent, CalendarDetails, DeleteEvent, EditCalendar, EditEvent, Event,
+        EventDetails, EventDraft, NewCalendar, PreviewRepeat, ProviderAbout, ReadText, RepeatPreview, SpecialDay,
+        TouchProvided,
     },
     colors,
 };
@@ -59,6 +65,8 @@ pub enum CalendarError {
     #[error(transparent)]
     Home(#[from] HomeError),
     #[error(transparent)]
+    Homes(#[from] HomesError),
+    #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
 
@@ -80,6 +88,7 @@ pub struct Viewer {
 pub struct Calendars {
     family: Home,
     private: PrivateHomes,
+    homes: Homes,
     internet: Internet,
     providers: Providers,
     undos: undo::Undos,
@@ -88,38 +97,40 @@ pub struct Calendars {
     worker: outside::Worker,
 }
 
-/// The two databases one person can see.
+/// The databases one person can see.
 struct Stores {
     family: Store,
-    private: Store,
+    /// Their own one and those of their circles.
+    own: Vec<Store>,
     providers: Providers,
 }
 
 impl Stores {
-    fn of(&self, audience: Audience) -> &Store {
-        match audience {
-            Audience::Family => &self.family,
-            Audience::OnlyMe => &self.private,
-        }
+    fn all(&self) -> impl Iterator<Item = &Store> {
+        std::iter::once(&self.family).chain(&self.own)
+    }
+
+    /// Whoever is not in a circle does not hear that there is one.
+    fn of(&self, audience: Audience) -> Result<&Store> {
+        self.all().find(|store| store.audience == audience).ok_or(CalendarError::NotFound)
+    }
+
+    fn private(&self) -> Result<&Store> {
+        self.of(Audience::Private)
     }
 
     async fn calendars(&self) -> Result<Vec<Calendar>> {
-        let mut all = self.family.calendars().await?;
-        all.extend(self.private.calendars().await?);
-        Ok(all)
+        Ok(try_join_all(self.all().map(Store::calendars)).await?.concat())
     }
 
     async fn calendar(&self, id: Uuid) -> Result<Calendar> {
-        match self.family.calendar(id).await? {
-            Some(found) => Ok(found),
-            None => self.private.calendar(id).await?.ok_or(CalendarError::NotFound),
-        }
+        let found = try_join_all(self.all().map(|store| store.calendar(id))).await?;
+        found.into_iter().flatten().next().ok_or(CalendarError::NotFound)
     }
 
     async fn names_from_elsewhere(&self) -> Result<std::collections::HashSet<String>> {
-        let mut names = self.family.names_from_elsewhere().await?;
-        names.extend(self.private.names_from_elsewhere().await?);
-        Ok(names)
+        let names = try_join_all(self.all().map(Store::names_from_elsewhere)).await?;
+        Ok(names.into_iter().flatten().collect())
     }
 
     /// A calendar that people can put events into.
@@ -130,6 +141,9 @@ impl Stores {
             CalendarContent::Connected { service, .. } => {
                 invalid(format!("You can only view this calendar from {service}"))
             }
+            CalendarContent::Shared { .. } => {
+                invalid("You can only view this calendar. The home it belongs to can let you edit it")
+            }
             CalendarContent::Followed { .. } => {
                 invalid("This calendar is managed by someone else. It can only be changed there")
             }
@@ -138,15 +152,16 @@ impl Stores {
     }
 
     async fn event(&self, id: Uuid) -> Result<(&Store, Row)> {
-        if let Some(row) = self.family.event(id).await? {
-            return Ok((&self.family, row));
+        for store in self.all() {
+            if let Some(row) = store.event(id).await? {
+                return Ok((store, row));
+            }
         }
-        let row = self.private.event(id).await?.ok_or(CalendarError::NotFound)?;
-        Ok((&self.private, row))
+        Err(CalendarError::NotFound)
     }
 }
 
-/// What is on, for whoever holds these two databases, such as the AI of the person they belong to.
+/// What is on, for whoever holds these databases, such as the AI of the person they belong to.
 pub struct Overview {
     /// All that were looked at, also those with nothing in them.
     pub calendars: Vec<Calendar>,
@@ -154,24 +169,21 @@ pub struct Overview {
     pub people: Vec<KnownPerson>,
 }
 
-/// The private side of whoever asks for an [`Overview`].
+/// What whoever asks for an [`Overview`] can see besides the calendars of the family.
+#[derive(Default)]
 pub struct Own {
-    pub home: Home,
-    /// Whether to look at it. Otherwise there is only what the whole family can see.
-    pub is_shown: bool,
-    /// Whom it belongs to, if it is one of a person.
+    /// Their own database and those of their circles. Without any, there is only what the whole family can see.
+    pub homes: Vec<(Audience, Home)>,
+    /// Whom they belong to, if it is a person.
     pub viewer: Option<Viewer>,
 }
 
-/// Looks through all calendars of the family, and the private ones too if they are to be shown.
+/// Looks through all calendars of the family, and the others that are to be shown.
 pub async fn overview(family: Home, own: Own, providers: Providers, mut request: AgendaRequest) -> Result<Overview> {
-    let stores = Stores {
-        family: Store::open(family, Audience::Family).await?,
-        private: Store::open(own.home, Audience::OnlyMe).await?,
-        providers,
-    };
-    let mut calendars = stores.calendars().await?;
-    calendars.retain(|calendar| own.is_shown || calendar.audience == Audience::Family);
+    let homes = own.homes.into_iter().map(|(audience, home)| Store::open(home, audience));
+    let family = Store::open(family, Audience::Home).await?;
+    let stores = Stores { family, own: try_join_all(homes).await?, providers };
+    let calendars = stores.calendars().await?;
     let is_there = |id: &Uuid| calendars.iter().any(|calendar| calendar.id == *id);
     if let Some(unknown) = request.calendars.iter().find(|id| !is_there(id)) {
         return invalid(format!("There is no calendar {unknown}"));
@@ -179,18 +191,17 @@ pub async fn overview(family: Home, own: Own, providers: Providers, mut request:
     if request.calendars.is_empty() {
         request.calendars = calendars.iter().map(|calendar| calendar.id).collect();
     }
-    let agenda = if calendars.is_empty() {
-        Agenda::default()
-    } else {
-        agenda::agenda(&stores, own.viewer.filter(|_| own.is_shown), &request).await?
-    };
+    let agenda =
+        if calendars.is_empty() { Agenda::default() } else { agenda::agenda(&stores, own.viewer, &request).await? };
     Ok(Overview { calendars, agenda, people: stores.family.known_people().await? })
 }
 
 /// Puts the tables of the calendar into a database. Whoever opens a database does this before the AI can use it.
 pub async fn furnish(home: Home, audience: Audience) -> Result<()> {
     Store::open(home.clone(), audience).await?;
-    Ok(home.leave_out_of_search(NOT_FOUND).await?)
+    home.leave_out_of_search(NOT_FOUND).await?;
+    // It looks these up again when it needs them.
+    Ok(home.leave_out_of_changes(&["offered_calendars", "world_places"]).await?)
 }
 
 /// What nobody looks for, or what only this program understands.
@@ -211,42 +222,30 @@ impl Calendars {
     pub fn new(
         family: Home,
         private: PrivateHomes,
+        homes: Homes,
         internet: Internet,
         providers: Providers,
         accounts: Accounts,
         live: Live,
     ) -> Self {
         let (undos, worker) = Default::default();
-        Self { family, private, internet, providers, undos, accounts, live, worker }
+        Self { family, private, homes, internet, providers, undos, accounts, live, worker }
     }
 
     async fn stores(&self, viewer: Viewer) -> Result<Stores> {
-        let private = self.private.open(viewer.user).await?.home;
+        let own = self.private.reach(viewer.user, viewer.person).await?.into_iter();
         Ok(Stores {
-            family: Store::open(self.family.clone(), Audience::Family).await?,
-            private: Store::open(private, Audience::OnlyMe).await?,
+            family: Store::open(self.family.clone(), Audience::Home).await?,
+            own: try_join_all(own.map(|(audience, own)| Store::open(own.home, audience))).await?,
             providers: self.providers.clone(),
         })
     }
 
     pub async fn calendars(&self, viewer: Viewer) -> Result<Vec<Calendar>> {
         let stores = self.stores(viewer).await?;
-        let (offers, silent) = self.providers.about(viewer.user).await;
-        for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
-            let store = stores.of(audience);
-            if store.is_first_offer(&offer.id).await? {
-                let there = stores.calendars().await?;
-                let details = CalendarDetails {
-                    name: offer.name.clone(),
-                    description: String::new(),
-                    color: colors::free(there.iter().map(|calendar| calendar.details.color.as_str())).into(),
-                    icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
-                    people: vec![],
-                    content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },
-                };
-                store.add_calendar(check_calendar(details)?).await?;
-            }
-        }
+        let (offers, silent) = self.providers.about(viewer).await;
+        // They are there from then on, whatever is shown to whoever asks first.
+        Preview::none(take_offers(&stores, &offers)).await?;
         let mut calendars = stores.calendars().await?;
         // What filled it is gone, such as a screen that somebody deleted. It comes back together with that.
         calendars.retain(|calendar| match &calendar.details.content {
@@ -255,29 +254,39 @@ impl Calendars {
             }
             _ => true,
         });
+        for calendar in &mut calendars {
+            if let CalendarContent::Provided { by, .. } = &calendar.details.content {
+                calendar.to_add = offers.iter().find(|about| about.id == *by).and_then(|about| about.to_add.clone());
+            }
+        }
         Ok(calendars)
     }
 
-    /// Ticks off or moves something that another part of the hub put into this calendar.
+    /// Ticks off, moves or adds something in a calendar that another part of the hub fills.
     pub async fn touch(&self, viewer: Viewer, calendar: Uuid, touch: TouchProvided) -> Result<()> {
         let calendar = self.stores(viewer).await?.calendar(calendar).await?;
         let CalendarContent::Provided { by, .. } = calendar.details.content else {
             return invalid("In this calendar, only events can be changed");
         };
         let zone = hub_dates::time_zone(&touch.time_zone)?;
-        self.providers.touch(&Touched { viewer, by, with: touch.with, when: touch.when, zone }).await
+        self.providers
+            .touch(&Touched { viewer, by, with: touch.with, title: touch.title, when: touch.when, zone })
+            .await
     }
 
     pub async fn add_calendar(&self, viewer: Viewer, new: NewCalendar) -> Result<Calendar> {
         if let CalendarContent::Connected { .. } = new.details.content {
             return invalid("Sign in to the calendar's account first");
         }
+        if let CalendarContent::Shared { .. } = new.details.content {
+            return invalid("Ask the other home to share this calendar");
+        }
         let stores = self.stores(viewer).await?;
-        let store = stores.of(new.audience);
+        let store = stores.of(new.audience)?;
         let (details, found) = self.read_first(None, new.details).await?;
         self.check_provider(&details.content)?;
         let mut details = check_calendar(details)?;
-        if new.audience == Audience::Family && details.people.is_empty() && details.content.has_events() {
+        if new.audience == Audience::Home && details.people.is_empty() && details.content.has_events() {
             details.people = named_in(&details.name, &store.known_people().await?);
         }
         let calendar = store.add_calendar(details).await?;
@@ -291,7 +300,7 @@ impl Calendars {
         follow::may_become(&calendar.details.content, &edit.details.content)?;
         let (details, found) = self.read_first(Some(&calendar), edit.details).await?;
         self.check_provider(&details.content)?;
-        let store = stores.of(calendar.audience);
+        let store = stores.of(calendar.audience)?;
         if matches!(calendar.details.content, CalendarContent::Connected { .. })
             && details.content != calendar.details.content
         {
@@ -311,7 +320,7 @@ impl Calendars {
 
     /// The parts of the hub that can fill a calendar.
     pub async fn providers(&self, viewer: Viewer) -> Vec<ProviderAbout> {
-        self.providers.about(viewer.user).await.0
+        self.providers.about(viewer).await.0
     }
 
     /// Reads a calendar from the internet before it is saved, so that a wrong address is noticed right away. Without a
@@ -349,7 +358,11 @@ impl Calendars {
         if let CalendarContent::Connected { .. } = calendar.details.content {
             self.disconnect(id).await?;
         }
-        stores.of(calendar.audience).delete_calendar(id).await
+        if let CalendarContent::Shared { .. } = calendar.details.content {
+            // They still share it, so it can come back.
+            self.homes.hide(id, true).await?;
+        }
+        stores.of(calendar.audience)?.delete_calendar(id).await
     }
 
     /// Everybody at home, and when they were born where the hub knows.
@@ -373,8 +386,7 @@ impl Calendars {
             return Ok(vec![]);
         }
         let stores = self.stores(viewer).await?;
-        let mut found = stores.family.search(text).await?;
-        found.extend(stores.private.search(text).await?);
+        let mut found = try_join_all(stores.all().map(|store| store.search(text))).await?.concat();
         found.sort_by_key(|row| std::cmp::Reverse(row.starts));
         Ok(found.iter().map(Row::event).collect())
     }
@@ -389,7 +401,7 @@ impl Calendars {
             row.set_when(when);
             row.repeat = Some(repeat);
         }
-        let (id, store) = (row.id, stores.of(calendar.audience));
+        let (id, store) = (row.id, stores.of(calendar.audience)?);
         self.save(store, vec![Change::Add(row)]).await?;
         store.event(id).await?.map(|row| row.event()).ok_or(CalendarError::NotFound)
     }
@@ -409,7 +421,7 @@ impl Calendars {
         let edit = Edit { scope: edit.scope, original, details };
         let (shown, changes) = series.edit(edit, zone)?;
 
-        let target = stores.of(calendar.audience);
+        let target = stores.of(calendar.audience)?;
         if target.audience == source.audience {
             let back = self.save(target, changes).await?;
             self.undos.keep(viewer.user, undo, vec![(target.audience, back)]);
@@ -453,10 +465,21 @@ impl Calendars {
         let people: Vec<KnownPerson> = stores.family.known_people().await?;
         let mut draft = hub_dates::read::read_event(typed, &people)?;
         let mut before = stores.family.latest().await?;
-        // What two of them do together goes where both can see it, even if one keeps such things private otherwise.
-        let together = draft.people.iter().any(|person| *person != viewer.person && household.contains(person));
-        if !together {
-            before.extend(stores.private.latest().await?);
+        // What several of them do together goes where all of them can see it, even if one keeps such things private
+        // otherwise.
+        let together = draft.people.iter().filter(|person| **person != viewer.person && household.contains(person));
+        for store in &stores.own {
+            let is_for_all = match store.audience {
+                Audience::Home => true,
+                Audience::Private => together.clone().next().is_none(),
+                Audience::Circle(id) => {
+                    let circle = self.private.circles().for_person(id, viewer.person);
+                    circle.is_some_and(|circle| together.clone().all(|person| circle.people.contains(person)))
+                }
+            };
+            if is_for_all {
+                before.extend(store.latest().await?);
+            }
         }
         draft.calendar = suggest::calendar(&draft.title, &draft.people, &before);
         Ok(draft)
@@ -474,7 +497,7 @@ impl Calendars {
         if !calendar.details.content.has_events() {
             return invalid("This calendar updates automatically, so it can't be exported");
         }
-        let rows = stores.of(calendar.audience).events_of(calendar.id).await?;
+        let rows = stores.of(calendar.audience)?.events_of(calendar.id).await?;
         ics::write(&calendar.details.name, &rows, zone)
     }
 }
@@ -550,6 +573,27 @@ fn move_between(before: Series, changes: Vec<Change>, target: Uuid) -> (Vec<Chan
         leave.push(Change::Update(series));
     }
     (arrive, leave)
+}
+
+/// Adds the calendars that fill themselves and have not been offered here before.
+async fn take_offers(stores: &Stores, offers: &[ProviderAbout]) -> Result<()> {
+    for (offer, audience) in offers.iter().filter_map(|about| Some((about, about.offer?))) {
+        // Somebody may have been taken out of a circle in this very moment.
+        let Ok(store) = stores.of(audience) else { continue };
+        if store.is_first_offer(&offer.id, &offer.name).await? {
+            let there = stores.calendars().await?;
+            let details = CalendarDetails {
+                name: offer.name.clone(),
+                description: String::new(),
+                color: colors::free(there.iter().map(|calendar| calendar.details.color.as_str())).into(),
+                icon: Some(offer.icon.clone()).filter(|icon| !icon.is_empty()),
+                people: vec![],
+                content: CalendarContent::Provided { by: offer.id.clone(), options: Value::Null },
+            };
+            store.add_calendar(check_calendar(details)?).await?;
+        }
+    }
+    Ok(())
 }
 
 fn check_color(color: &str) -> Result<()> {

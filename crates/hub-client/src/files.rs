@@ -3,9 +3,9 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomeChoice, HomePhotos,
-    InPhotos, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos, PreviewSize,
-    Rename, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, Audience, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
+    InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
+    PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -26,9 +26,9 @@ pub struct Progress {
 
 impl Session {
     /// What is in a folder. At the top, photos and videos are left out, because [`wall`](Self::wall) has them. Ask again with `after` set to the number of files so far until nothing more comes.
-    pub async fn files(&self, space: Space, parent: Option<Uuid>, after: usize) -> Result<Vec<File>, Error> {
+    pub async fn files(&self, space: Audience, parent: Option<Uuid>, after: usize) -> Result<Vec<File>, Error> {
         let parent = parent.map(|id| format!("&parent={id}")).unwrap_or_default();
-        self.get(&format!("/files?space={}{parent}&after={after}", name(space))).await
+        self.get(&format!("/files?space={space}{parent}&after={after}")).await
     }
 
     pub async fn file(&self, id: Uuid) -> Result<File, Error> {
@@ -36,10 +36,10 @@ impl Session {
     }
 
     /// Photos and videos of the household and this user, newest first. `before` is the last one of the previous page.
-    pub async fn photos(&self, space: Option<Space>, before: Option<&File>) -> Result<Vec<File>, Error> {
+    pub async fn photos(&self, space: Option<Audience>, before: Option<&File>) -> Result<Vec<File>, Error> {
         let mut path = "/photos?".to_owned();
         if let Some(space) = space {
-            path += &format!("space={}&", name(space));
+            path += &format!("space={space}&");
         }
         if let Some(file) = before {
             path += &format!("before={}&before_id={}", file.taken_at, file.id);
@@ -59,14 +59,14 @@ impl Session {
         read(self.send(Method::GET, "/photos/wall", |request| request.query(&query)).await?).await
     }
 
-    /// What somebody wants to see on Home, and the photos for today, the best one first. Changes are heard as
-    /// `home_photos`.
+    /// The photos for Home today, the best one first. Changes are heard as `home_photos`.
     pub async fn home_photos(&self) -> Result<HomePhotos, Error> {
         self.get(&format!("/photos/home?today={}", ZonedDateTime::now().date())).await
     }
 
-    pub async fn set_home_photos(&self, choice: &HomeChoice) -> Result<(), Error> {
-        self.send(Method::PUT, "/photos/home", |request| request.json(choice)).await.map(drop)
+    /// Keeps one photo on the Home of whoever asks, or lets the hub choose again.
+    pub async fn keep_on_home(&self, photo: Option<Uuid>) -> Result<(), Error> {
+        self.send(Method::PUT, "/photos/home", |request| request.json(&KeepPhoto { photo })).await.map(drop)
     }
 
     /// Keeps a photo away from the Home of whoever asks, or lets it come back.
@@ -80,9 +80,9 @@ impl Session {
 
     /// Finds files by name, folder, album, the people in them and what they show, in any language. Also what is in
     /// documents, such as pictures. `photos` leaves out everything that is not in Photos, or everything that is.
-    pub async fn search(&self, space: Option<Space>, text: &str, photos: Option<bool>) -> Result<Found, Error> {
-        let photos = photos.map(|only| if only { "true" } else { "false" });
-        let query = [("text", Some(text)), ("space", space.map(name)), ("photos", photos)];
+    pub async fn search(&self, space: Option<Audience>, text: &str, photos: Option<bool>) -> Result<Found, Error> {
+        let (space, photos) = (space.map(|space| space.to_string()), photos.map(|only| only.to_string()));
+        let query = [("text", Some(text)), ("space", space.as_deref()), ("photos", photos.as_deref())];
         read(self.send(Method::GET, "/search", |request| request.query(&query)).await?).await
     }
 
@@ -168,7 +168,7 @@ impl Session {
     pub async fn upload(
         &self,
         path: &Path,
-        space: Space,
+        space: Audience,
         parent: Option<Uuid>,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
@@ -200,6 +200,66 @@ impl Session {
             UploadState::Done(file) => Ok(*file),
             UploadState::Send { upload, offset } => self.continue_upload(file, upload, offset, progress).await,
             UploadState::Deleted => Err(Error::Protocol),
+        }
+    }
+
+    /// Adds a file that is not on this device, such as a note somebody begins to write.
+    pub async fn add_content(
+        &self,
+        space: Audience,
+        parent: Option<Uuid>,
+        name: String,
+        content: Vec<u8>,
+    ) -> Result<File, Error> {
+        self.send_content(space, parent, name, None, content).await
+    }
+
+    /// Gives a file new content. `before` is the BLAKE3 of what it held when the person began to change it. If it holds
+    /// something else by now, the hub refuses, see [`Error::is_conflict`].
+    pub async fn replace_content(
+        &self,
+        file: &File,
+        before: hub_protocol::Bytes,
+        content: Vec<u8>,
+    ) -> Result<File, Error> {
+        let replaces = Replaces { file: file.id, content: before };
+        self.send_content(file.space, file.parent, file.name.clone(), Some(replaces), content).await
+    }
+
+    async fn send_content(
+        &self,
+        space: Audience,
+        parent: Option<Uuid>,
+        name: String,
+        replaces: Option<Replaces>,
+        content: Vec<u8>,
+    ) -> Result<File, Error> {
+        let new = NewUpload {
+            space,
+            parent,
+            name,
+            mime: String::new(), // The hub works it out.
+            size: content.len() as u64,
+            content: blake3::hash(&content).as_bytes().to_vec().into(),
+            modified_at: None,
+            replaces,
+            history: None,
+        };
+        let content = Bytes::from(content);
+        let mut state = self.begin_upload(&new).await?;
+        loop {
+            state = match state {
+                UploadState::Done(file) => return Ok(*file),
+                UploadState::Deleted => return Err(Error::Protocol),
+                UploadState::Send { upload, offset } if offset >= new.size => {
+                    return self.post(&format!("/uploads/{upload}/finish"), &()).await;
+                }
+                UploadState::Send { upload, offset } => {
+                    let piece = content.slice(offset as usize..(offset + PIECE).min(new.size) as usize);
+                    let path = format!("/uploads/{upload}?offset={offset}");
+                    read(self.send_large(Method::PATCH, &path, |request| request.body(piece.clone())).await?).await?
+                }
+            }
         }
     }
 
@@ -339,11 +399,6 @@ impl Session {
         self.get(&format!("/albums/{id}?after={after}")).await
     }
 
-    /// Lets a connected home see the album, or not any more.
-    pub async fn share_album(&self, id: Uuid, home: Uuid, on: bool) -> Result<(), Error> {
-        self.simple(if on { Method::PUT } else { Method::DELETE }, format!("/albums/{id}/homes/{home}")).await
-    }
-
     pub async fn rename_album(&self, id: Uuid, name: &str) -> Result<(), Error> {
         let name = Rename { name: name.to_owned() };
         self.send(Method::PATCH, &format!("/albums/{id}"), |request| request.json(&name)).await.map(drop)
@@ -459,12 +514,5 @@ pub async fn fingerprint(file: &mut tokio::fs::File) -> std::io::Result<blake3::
             0 => return Ok(hasher.finalize()),
             n => _ = hasher.update(&buffer[..n]),
         }
-    }
-}
-
-fn name(space: Space) -> &'static str {
-    match space {
-        Space::Household => "household",
-        Space::Private => "private",
     }
 }

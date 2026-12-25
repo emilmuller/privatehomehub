@@ -60,7 +60,7 @@ impl NewApp {
     }
 }
 
-/// The version of the hub, which only the owner sees and decides about.
+/// The version of the hub, which only administrators see and decide about.
 impl Session {
     pub async fn hub_updates(&self) -> Result<Updates, Error> {
         self.get("/hub/updates").await

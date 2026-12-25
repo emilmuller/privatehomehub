@@ -13,14 +13,17 @@ use hub_ai::{Message, Price, Reply, Request, Usage};
 use hub_client::{
     Hub as FoundHub, Session, SignUp,
     protocol::{
-        HubLink, Location, Space,
+        Audience, HubLink, Location,
+        accounts::NewAccount,
         ai::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
             WaitsFor,
         },
+        mail::{MailAccess, MailboxDetails, NewMailbox},
         screens::Touch,
     },
 };
+use hub_pretend_mail::{PretendMail, Skills};
 use hub_server::{Config, Hub};
 use serde::Serialize;
 use serde_json::Value;
@@ -31,6 +34,9 @@ use uuid::Uuid;
 use crate::model::Models;
 
 pub const TIME_ZONE: &str = "Europe/Oslo";
+
+/// Where Emil gets mail, once he has a mailbox.
+const ADDRESS: &str = "emil@post.example";
 
 #[derive(Debug, Serialize)]
 pub struct Check {
@@ -62,6 +68,8 @@ pub struct World {
     /// Where the pages of [`World::page`] are.
     pub site: String,
     web: Arc<Mutex<Web>>,
+    /// Where the mail of everybody is.
+    pub post: PretendMail,
     hub: Hub,
     folder: TempDir,
     judge: hub_ai::Model,
@@ -78,6 +86,7 @@ pub struct Steps {
 impl World {
     pub async fn start(models: &Models, programs: &Path) -> anyhow::Result<Self> {
         let folder = tempfile::tempdir()?;
+        let post = PretendMail::start(Skills::ALL).await?;
         let hub = Hub::start(&Config {
             data: Some(folder.path().into()),
             listen: "127.0.0.1:0".parse()?,
@@ -90,16 +99,17 @@ impl World {
             apps_addresses: vec![],
             database_url: None,
             postgres_programs: Some(programs.into()),
-            // The one for reading pictures is small, and shared by all hubs.
+            // Those for reading pictures and for the search are small, and shared by all hubs.
             models: Some(models.at_home.clone()),
             no_photo_search: true,
             no_photo_reading: false,
+            no_search_model: models.no_search_model,
             allow_local_web: true,
             updates_from: None,
             kept: false,
             weather_service: None,
             sign_in_service: None,
-            mail_service: None,
+            mail_service: Some(post.address().into()),
             // No question needs a map, and the real one is large.
             map: Some("http://127.0.0.1:9/no.pmtiles".into()),
         })
@@ -134,6 +144,7 @@ impl World {
             did: Vec::new(),
             site,
             web,
+            post,
             hub,
             folder,
             judge: models.judge.clone(),
@@ -156,6 +167,29 @@ impl World {
         if let Err(error) = self.hub.stop().await {
             eprintln!("a hub did not stop: {error:#}");
         }
+    }
+
+    // Mail
+
+    /// Emil gets a mailbox, and the AI may do this much with it.
+    pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<()> {
+        let password = "password".to_owned();
+        self.post.add_mailbox(ADDRESS, &password);
+        let account = NewAccount { service: "other".into(), address: None, username: ADDRESS.into(), password };
+        let mailbox = self.emil.add_mailbox(&NewMailbox { account, sends: None }).await?;
+        self.emil.change_mailbox(mailbox.id, &MailboxDetails { access, ..mailbox.details }).await?;
+        Ok(())
+    }
+
+    /// Somebody writes to Emil.
+    pub fn deliver(&self, from: &str, subject: &str, text: &str) {
+        let now = jiff::Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000");
+        let id = Uuid::now_v7();
+        let mail = format!(
+            "From: {from}\nTo: Emil Müller <{ADDRESS}>\nSubject: {subject}\nMessage-ID: <{id}@x.example>\nDate: {now}\n\
+             Content-Type: text/plain; charset=utf-8\n\n{text}\n"
+        );
+        self.post.deliver(ADDRESS, &mail);
     }
 
     // Talking
@@ -250,6 +284,34 @@ impl World {
         Ok(shown)
     }
 
+    /// Lets the keepers of the wikis of Emil and of the family put in order what is new, and waits until they are done.
+    pub async fn tidy(&self) -> anyhow::Result<()> {
+        self.emil.ai().tidy().await?;
+        loop {
+            let mut is_going_on = false;
+            for name in self.databases("wiki")? {
+                let mut wiki = self.connect(&name).await?;
+                let query = "select exists (select from this_wiki where keeper is not null)";
+                is_going_on |= sqlx::query_scalar::<_, bool>(query).fetch_one(&mut wiki).await?;
+            }
+            if !is_going_on {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    /// The databases of the hub with this beginning.
+    fn databases(&self, beginning: &str) -> anyhow::Result<Vec<String>> {
+        let files = std::fs::read_dir(self.folder.path().join("secrets"))?;
+        let mut names: Vec<String> = files
+            .filter_map(|file| Some(file.ok()?.file_name().to_str()?.strip_prefix("database-")?.to_owned()))
+            .filter(|name| name.starts_with(beginning))
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
     // Looking
 
     pub fn check(&mut self, what: &str, passed: bool) {
@@ -276,9 +338,7 @@ impl World {
             tools: &[],
             messages: &messages,
             job: "judging",
-            conversation: None,
-            titles: false,
-            max_output: None,
+            ..Request::default()
         };
         let reply = hub_ai::Client::default().reply(&self.judge, &request, |_| {}).await?;
         self.judged += reply.usage;
@@ -309,7 +369,7 @@ impl World {
 
     /// The home database, as the AI sees it.
     pub async fn home(&self) -> anyhow::Result<PgConnection> {
-        self.connect("hub_ai", "home").await
+        self.connect("home").await
     }
 
     /// Runs statements in the home database.
@@ -368,7 +428,7 @@ impl World {
         who: &Session,
         name: &str,
         content: &[u8],
-        space: Space,
+        space: Audience,
         word: &str,
     ) -> anyhow::Result<Uuid> {
         let folder = tempfile::tempdir()?;
@@ -410,14 +470,9 @@ impl World {
             people.insert(format!("chats_{}", &session.me().await?.user_id.simple().to_string()[18..]), person);
         }
         // Whoever talked to the AI has such a database, and so has every chat that it is a member of.
-        let mut names: Vec<String> = std::fs::read_dir(self.folder.path().join("secrets"))?
-            .filter_map(|file| Some(file.ok()?.file_name().to_str()?.strip_prefix("database-")?.to_owned()))
-            .filter(|name| name.starts_with("chats_"))
-            .collect();
-        names.sort();
-        for name in names {
+        for name in self.databases("chats_")? {
             let person = people.get(&name).copied().unwrap_or("The household or a chat");
-            let Ok(mut books) = self.connect(&name, &name).await else { continue };
+            let Ok(mut books) = self.connect(&name).await else { continue };
             let entries = sqlx::query_as::<_, (Uuid, String, String, sqlx::types::Json<Value>)>(
                 "select c.id, c.kind || ' \"' || c.title || '\"', e.kind, e.body
                  from entries e join conversations c on c.id = e.conversation_id order by c.id, e.id",
@@ -439,9 +494,15 @@ impl World {
         Ok((text, steps, dollars))
     }
 
-    async fn connect(&self, role: &str, database: &str) -> anyhow::Result<PgConnection> {
+    async fn connect(&self, database: &str) -> anyhow::Result<PgConnection> {
+        // The roles of those that everyone shares have names of their own.
+        let role = match database {
+            "home" => "hub_ai",
+            "wiki" => "hub_wiki",
+            _ => database,
+        };
         let data = self.folder.path();
-        let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf"))?;
+        let config = std::fs::read_to_string(data.join("postgres/data-19/postgresql.conf"))?;
         let port = config.lines().find_map(|line| line.strip_prefix("port = ")).context("no port")?.trim().parse()?;
         let password = std::fs::read_to_string(data.join("secrets").join(format!("database-{database}")))?;
         let options = PgConnectOptions::new_without_pgpass()
@@ -469,7 +530,7 @@ fn sign_up(username: &str, name: &str) -> SignUp {
 
 async fn invite(owner: &Session, username: &str, name: &str) -> anyhow::Result<Session> {
     let person = owner.add_person(name.split(' ').next().unwrap_or(name)).await?;
-    let link: HubLink = owner.invite(person.id).await?.link.parse()?;
+    let link: HubLink = owner.invite(person.id, false).await?.link.parse()?;
     Ok(FoundHub::from_link(&link).await?.sign_up(&link, sign_up(username, name)).await?)
 }
 

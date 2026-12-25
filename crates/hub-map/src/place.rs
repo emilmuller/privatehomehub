@@ -1,5 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 /// Somewhere on Earth, in degrees.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Spot {
     pub latitude: f64,
     pub longitude: f64,
@@ -76,6 +78,11 @@ impl Tile {
         (World { x: f64::from(self.x) * size, y: f64::from(self.y) * size }, size)
     }
 
+    pub fn middle(self) -> World {
+        let (World { x, y }, size) = self.on_map();
+        World { x: x + size / 2., y: y + size / 2. }
+    }
+
     /// Its number along the Hilbert curve that runs through all tiles with the same `z`, after all with less detail.
     /// Tiles close to each other have numbers close to each other, and everything in one tile follows each other.
     pub fn number(self) -> u64 {
@@ -130,7 +137,7 @@ fn turn(size: u64, x: u64, y: u64, right: u64, down: u64) -> (u64, u64) {
 }
 
 /// What the map is passed on in: everything in a tile, for a few steps of `z`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Piece {
     pub level: u8,
     pub x: u32,

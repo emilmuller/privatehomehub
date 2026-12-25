@@ -19,6 +19,8 @@ struct Group {
     /// When to open it.
     about: &'static str,
     tools: &'static [&'static str],
+    /// A task about these kinds of things has it open each time from the start.
+    kinds: &'static [&'static str],
 }
 
 const GROUPS: &[Group] = &[
@@ -28,21 +30,25 @@ const GROUPS: &[Group] = &[
             sees them, documents, calls, settings, people and accounts. Never add a child or anyone else with SQL, \
             because then nobody can manage them in the app",
         tools: &[<hub::UseHub as Job>::NAME],
+        kinds: &[],
     },
     Group {
         name: "files",
-        about: "photos, videos and files: find them by what they show, organize, share, rename and move them",
+        about: "photos, videos and files: browse albums and folders, organize, share, rename and move them. search \
+            finds them already",
         tools: &[
-            <library::FindFiles as Job>::NAME,
             <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
         ],
+        kinds: &["photo", "video", "file", "album"],
     },
     Group {
         name: "mail",
-        about: "their email: find, read, organize, reply, write and send it, and save attachments",
+        about: "their email: browse the inbox, read, organize, label, snooze, reply, write and send it, save attachments, \
+                make rules for incoming mail, block senders, unsubscribe from newsletters, and reply automatically",
         tools: super::OF_THE_MAIL,
+        kinds: &["mail"],
     },
     Group {
         name: "screens",
@@ -52,6 +58,7 @@ const GROUPS: &[Group] = &[
             <screen::SaveScreen as Job>::NAME,
             <screen::RemoveScreen as Job>::NAME,
         ],
+        kinds: &[],
     },
     Group {
         name: "browser",
@@ -62,22 +69,26 @@ const GROUPS: &[Group] = &[
             <browser::BrowserUse as Job>::NAME,
             <browser::BrowserLook as Job>::NAME,
         ],
+        kinds: &[],
     },
     Group {
         name: "projects",
         about: "projects, which are things people work on for longer: begin one, write down what holds for it, add files, \
             events, people or conversations to it, look into one",
         tools: &[<project::LookAtProjects as Job>::NAME, <project::SaveProject as Job>::NAME],
+        kinds: &[],
     },
     Group {
         name: "plugins",
         about: "connect the hub with a smart home, a device or a service, and manage what is connected",
         tools: &[<plugin::LookAtPlugins as Job>::NAME, <plugin::SavePlugin as Job>::NAME],
+        kinds: &[],
     },
     Group {
         name: "wiki",
         about: "write or correct a page of the wiki yourself, remove something from memory, delete a skill",
         tools: &[<page::WritePage as Job>::NAME, <memory::Forget as Job>::NAME, <skill::RemoveSkill as Job>::NAME],
+        kinds: &[],
     },
 ];
 
@@ -87,7 +98,10 @@ pub const OPEN_TOOLS: &str = <OpenTools as Job>::NAME;
 pub fn definitions(account: &Account, talk: &Talk) -> Vec<ToolDefinition> {
     // Whoever looks after the wiki has few tools and needs all of them.
     let is_tidying = talk.shown.kind == ConversationKind::Tidying;
-    let is_there = |group: &&Group| !is_tidying && !in_group(group, account, talk).is_empty();
+    // Each time of a task is a conversation of its own, so what it is about is known before it begins.
+    let is_open =
+        |group: &Group| talk.is_run() && group.kinds.iter().any(|kind| talk.about.iter().any(|one| one == kind));
+    let is_there = |group: &&Group| !is_tidying && !is_open(group) && !in_group(group, account, talk).is_empty();
     let groups: Vec<_> = GROUPS.iter().filter(is_there).collect();
     let define = |tool: &'static dyn Tool| {
         let mut definition = tool.definition();

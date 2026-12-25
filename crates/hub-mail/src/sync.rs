@@ -20,7 +20,7 @@ use crate::{
     Result,
     content::{self, Content},
     server::{Mailroom, PATIENCE, Trouble},
-    store::{Arrived, Errand, ErrandRow, FolderRow, FolderThere, Is, MailboxRow, Store},
+    store::{Arrived, Errand, ErrandRow, FolderRow, FolderThere, Is, MailboxRow, Store, is_by_person, is_fresh},
 };
 
 /// How many mails come at once. In between, the hub has an ear for the person.
@@ -274,38 +274,8 @@ impl Visit {
             }
         }
 
-        // The small ones together, and each of the large ones alone.
-        let mut contents: HashMap<u32, Content> = HashMap::new();
-        let (small, large): (Vec<_>, Vec<_>) = wanted.iter().partition(|one| one.size <= WHOLE);
-        let mut groups: Vec<(u32, Vec<i64>)> = vec![];
-        for one in small {
-            match groups.last_mut().filter(|(size, _)| size + one.size <= MOST_AT_ONCE) {
-                Some((size, uids)) => {
-                    *size += one.size;
-                    uids.push(one.uid.into());
-                }
-                None => groups.push((one.size, vec![one.uid.into()])),
-            }
-        }
-        for (_, uids) in groups {
-            self.each(&set(uids), "(UID BODY.PEEK[])", |one| {
-                if let (Some(uid), Some(content)) = (one.uid, one.body().and_then(content::read)) {
-                    contents.insert(uid, content);
-                }
-            })
-            .await?;
-        }
-        for one in large {
-            let ask = format!("(UID BODYSTRUCTURE BODY.PEEK[]<0.{BEGINNING}>)");
-            self.each(&one.uid.to_string(), &ask, |said| {
-                let Some(mut content) = said.body().and_then(content::read) else { return };
-                if let Some(structure) = said.bodystructure() {
-                    content.files = files(structure);
-                }
-                contents.insert(one.uid, content);
-            })
-            .await?;
-        }
+        let sizes: Vec<_> = wanted.iter().map(|one| (one.uid, one.size)).collect();
+        let mut contents = self.contents(&sizes).await?;
         for one in wanted {
             // One that nobody can read is still there, or the hub would ask for it for ever.
             let mut content = contents
@@ -322,12 +292,84 @@ impl Visit {
                 }
                 (says, came) => says.or(came),
             };
+            if !is_fresh(folder, content.at) {
+                content.page = None;
+            }
             let is = Is::New(Box::new(content));
             arrived.push(Arrived { uid: one.uid.into(), seen: one.seen, flagged: one.flagged, is });
         }
         // The oldest first, so that answers find what they answer.
         arrived.sort_by_key(|one| one.uid);
         Ok(arrived)
+    }
+
+    /// What is in some mails, by their numbers and sizes.
+    async fn contents(&mut self, sizes: &[(u32, u32)]) -> Result<HashMap<u32, Content>, Stopped> {
+        // The small ones together, and each of the large ones alone.
+        let mut contents = HashMap::new();
+        let (small, large): (Vec<_>, Vec<_>) = sizes.iter().partition(|(_, size)| *size <= WHOLE);
+        let mut groups: Vec<(u32, Vec<i64>)> = vec![];
+        for &(uid, size) in small {
+            match groups.last_mut().filter(|(all, _)| all + size <= MOST_AT_ONCE) {
+                Some((all, uids)) => {
+                    *all += size;
+                    uids.push(uid.into());
+                }
+                None => groups.push((size, vec![uid.into()])),
+            }
+        }
+        for (_, uids) in groups {
+            self.each(&set(uids), "(UID BODY.PEEK[])", |one| {
+                if let (Some(uid), Some(content)) = (one.uid, one.body().and_then(content::read)) {
+                    contents.insert(uid, content);
+                }
+            })
+            .await?;
+        }
+        for &(uid, _) in large {
+            let ask = format!("(UID BODYSTRUCTURE BODY.PEEK[]<0.{BEGINNING}>)");
+            self.each(&uid.to_string(), &ask, |said| {
+                let Some(mut content) = said.body().and_then(content::read) else { return };
+                // The rest of it is missing.
+                content.page = None;
+                if let Some(structure) = said.bodystructure() {
+                    content.files = files(structure, &content);
+                }
+                contents.insert(uid, content);
+            })
+            .await?;
+        }
+        Ok(contents)
+    }
+
+    /// Reads some of the mails again that are here from a time when the hub did not see as much in them. Nothing if there
+    /// are none, and otherwise whether somebody would notice.
+    pub async fn read_again(&mut self, folders: &[FolderRow]) -> Result<Option<bool>, Stopped> {
+        let mut old = self.store.outdated(self.mailbox.id, BATCH as i64).await?;
+        let Some(first) = old.first().map(|(folder, ..)| *folder) else { return Ok(None) };
+        let folder = folders.iter().find(|folder| folder.id == first);
+        let Some((folder, path)) = folder.and_then(|folder| Some((folder, folder.path.as_ref()?))) else {
+            return Ok(None);
+        };
+        old.retain(|(folder, ..)| *folder == first);
+        self.be_in(path).await?;
+        let mut sizes = vec![];
+        let uids = set(old.iter().map(|(_, uid, ..)| *uid));
+        self.each(&uids, "(UID RFC822.SIZE)", |one| {
+            sizes.extend(one.uid.map(|uid| (uid, one.size.unwrap_or_default())))
+        })
+        .await?;
+        let mut contents = self.contents(&sizes).await?;
+        let mut is_other = false;
+        for (_, uid, mail, is_mine) in old {
+            let content = u32::try_from(uid).ok().and_then(|uid| contents.remove(&uid));
+            let mut content = content.filter(|content| !is_mine || is_by_person(&self.mailbox, folder, content));
+            if let Some(content) = content.as_mut().filter(|content| !is_fresh(folder, content.at)) {
+                content.page = None;
+            }
+            is_other |= self.store.read_again(mail, content).await?;
+        }
+        Ok(Some(is_other))
     }
 
     async fn each(&mut self, uids: &str, ask: &str, mut take: impl FnMut(&Fetch)) -> Result<(), Stopped> {
@@ -428,7 +470,24 @@ impl Visit {
                 tokio::time::timeout(PATIENCE * 5, keep).await??;
                 Ok(())
             }
+            Errand::Rename { folder, name } => {
+                self.leave(folder).await?;
+                let path = written_name(name);
+                tokio::time::timeout(PATIENCE, self.room.rename(folder, &path)).await??;
+                self.store.folder_moved(self.mailbox.id, folder, &path).await?;
+                Ok(())
+            }
+            Errand::RemoveLabel { folder } => {
+                self.leave(folder).await?;
+                tokio::time::timeout(PATIENCE, self.room.delete(folder)).await??;
+                Ok(())
+            }
         }
+    }
+
+    /// Services do not let go of a folder that is open.
+    async fn leave(&mut self, folder: &str) -> Result<(), Stopped> {
+        if self.open.as_deref() == Some(folder) { self.enter("INBOX").await.map(drop) } else { Ok(()) }
     }
 
     async fn store_flags(&mut self, uid: i64, what: &str) -> Result<(), Stopped> {
@@ -444,10 +503,11 @@ impl Visit {
         if folder.path.is_some() {
             return Ok(folder.path.clone());
         }
+        let path = written_name(&folder.name);
         let make = async {
-            self.room.create(&folder.name).await?;
+            self.room.create(&path).await?;
             // Some programs only show the folders that somebody wants to see.
-            let _ = self.room.subscribe(&folder.name).await;
+            let _ = self.room.subscribe(&path).await;
             Ok::<_, async_imap::error::Error>(())
         };
         tokio::time::timeout(PATIENCE, make).await??;
@@ -478,15 +538,15 @@ fn set(uids: impl IntoIterator<Item = i64>) -> String {
 }
 
 /// The files of a mail as the service describes them, in the order they are in it.
-fn files(structure: &BodyStructure<'_>) -> Vec<MailFile> {
-    fn walk(part: &BodyStructure<'_>, files: &mut Vec<(MailFile, bool)>) {
-        let (common, octets) = match part {
+fn files(structure: &BodyStructure<'_>, content: &Content) -> Vec<MailFile> {
+    fn walk(part: &BodyStructure<'_>, shown: &[String], files: &mut Vec<(MailFile, bool)>) {
+        let (common, other) = match part {
             BodyStructure::Multipart { bodies, .. } => {
-                return bodies.iter().for_each(|body| walk(body, files));
+                return bodies.iter().for_each(|body| walk(body, shown, files));
             }
             BodyStructure::Basic { common, other, .. }
             | BodyStructure::Text { common, other, .. }
-            | BodyStructure::Message { common, other, .. } => (common, other.octets),
+            | BodyStructure::Message { common, other, .. } => (common, other),
         };
         let is_text = matches!(part, BodyStructure::Text { .. });
         let is_attached = common.disposition.as_ref().is_some_and(|how| how.ty.eq_ignore_ascii_case("attachment"));
@@ -503,15 +563,17 @@ fn files(structure: &BodyStructure<'_>) -> Vec<MailFile> {
         }
         let mime = format!("{}/{}", common.ty.ty, common.ty.subtype).to_lowercase();
         // Base64 takes four characters for three bytes, and a line break now and then.
-        let size = if is_text { octets.into() } else { u64::from(octets) * 73 / 100 };
+        let size = if is_text { other.octets.into() } else { u64::from(other.octets) * 73 / 100 };
         let index = files.len() as u32;
         let name = name.unwrap_or_else(|| format!("File {}", index + 1)).replace(['/', '\\'], "_");
-        let is_in_page = mime.starts_with("image/") && !is_attached;
+        let is_in_page = content::is_in_page(&mime, other.id.as_deref(), shown);
         files.push((MailFile { index, name, mime, size }, is_in_page));
     }
     let mut found = vec![];
-    walk(structure, &mut found);
-    found.into_iter().filter(|(_, is_in_page)| !is_in_page).map(|(file, _)| file).collect()
+    walk(structure, &content.shown, &mut found);
+    let is_shown =
+        |(file, is_in_page): &(MailFile, bool)| !is_in_page || content::is_pasted(content.is_designed, file.size);
+    found.into_iter().filter(is_shown).map(|(file, _)| file).collect()
 }
 
 /// A line of the list of folders.
@@ -652,10 +714,15 @@ fn folders(there: Vec<Listed>) -> Vec<FolderThere> {
             role.filter(|role| taken.insert(*role))
         })
         .collect();
+    // A label is known by all of its name, because there can be a 2026 below Work and below Home.
+    let has_labels = there.iter().any(|folder| has(folder, "all"));
     let names: Vec<String> = there
         .iter()
         .map(|folder| {
             let path = readable_name(&folder.path);
+            if has_labels && !path.starts_with('[') {
+                return path;
+            }
             let short =
                 folder.delimiter.as_deref().and_then(|delimiter| path.rsplit(delimiter).next().map(str::to_owned));
             short.filter(|name| !name.is_empty()).unwrap_or(path)
@@ -687,14 +754,41 @@ fn folders(there: Vec<Listed>) -> Vec<FolderThere> {
         .collect()
 }
 
+static LETTERS: std::sync::LazyLock<Encoding> = std::sync::LazyLock::new(|| {
+    let mut how = data_encoding::Specification::new();
+    how.symbols.push_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,");
+    how.check_trailing_bits = false;
+    how.encoding().expect("the letters are right")
+});
+
+/// The opposite of [`readable_name`].
+fn written_name(name: &str) -> String {
+    let mut path = String::new();
+    let mut special = String::new();
+    let write = |special: &mut String, path: &mut String| {
+        if !special.is_empty() {
+            let bytes: Vec<u8> = special.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            *path += &format!("&{}-", LETTERS.encode(&bytes));
+            special.clear();
+        }
+    };
+    for letter in name.chars() {
+        if matches!(letter, ' '..='~') {
+            write(&mut special, &mut path);
+            path.push(letter);
+            if letter == '&' {
+                path.push('-');
+            }
+        } else {
+            special.push(letter);
+        }
+    }
+    write(&mut special, &mut path);
+    path
+}
+
 /// Folders have their names in a writing of their own (RFC 3501, 5.1.3), such as `Entw&APw-rfe`.
 fn readable_name(path: &str) -> String {
-    static LETTERS: std::sync::LazyLock<Encoding> = std::sync::LazyLock::new(|| {
-        let mut how = data_encoding::Specification::new();
-        how.symbols.push_str("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,");
-        how.check_trailing_bits = false;
-        how.encoding().expect("the letters are right")
-    });
     let mut name = String::new();
     let mut rest = path;
     while let Some((before, after)) = rest.split_once('&') {
@@ -745,6 +839,14 @@ mod tests {
                 ("Cafés", None, false),
             ]
         );
+    }
+
+    #[test]
+    fn names_of_folders_can_be_written_and_read() {
+        assert_eq!(written_name("Entwürfe"), "Entw&APw-rfe");
+        for name in ["Work", "Skole & barn", "Økonomi 2026", "家族", "Reise ✈️ nå", "ü"] {
+            assert_eq!(readable_name(&written_name(name)), name);
+        }
     }
 
     #[test]

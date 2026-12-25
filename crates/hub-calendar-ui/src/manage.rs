@@ -3,8 +3,10 @@ use std::path::PathBuf;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Offer, ask_file, failure, online};
-use hub_client::protocol::{calendar::*, colors};
+use hub_app::{
+    Account, Loaded, Offer, OtherHomes, ToShare, access_words, ask_file, failure, online, share, visible_to, who,
+};
+use hub_client::protocol::{Audience, calendar::*, colors, homes::CALENDARS};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, Field, Icon, IconChoice, Kind, Notice, Picture, StyledText, Tone, close_dialog,
     dialog_buttons, dialog_content, open_dialog, region, smooth,
@@ -22,7 +24,6 @@ use crate::{
     special,
     ticks::Ticks,
     tint::{Tint, color_dots},
-    who::who,
 };
 
 const KINDS: [(&str, &str, Icon); 5] = [
@@ -131,7 +132,7 @@ impl CalendarEditor {
         let free = colors::free(known.calendars.iter().map(|calendar| calendar.details.color.as_str()));
         Self {
             name_is_ours: existing.is_none(),
-            audience: existing.as_ref().map_or(Audience::Family, |calendar| calendar.audience),
+            audience: existing.as_ref().map_or(Audience::Home, |calendar| calendar.audience),
             color: details.as_ref().map_or(free.to_owned(), |details| details.color.clone()),
             icon,
             people: details.as_ref().map(|details| details.people.clone()).unwrap_or_default(),
@@ -328,7 +329,7 @@ impl CalendarEditor {
             CalendarContent::Combined { .. } => 2,
             CalendarContent::Holidays { .. } => 3,
             CalendarContent::SpecialDays { .. } => 4,
-            CalendarContent::Provided { .. } => usize::MAX,
+            CalendarContent::Provided { .. } | CalendarContent::Shared { .. } => usize::MAX,
         };
         let card = |name: SharedString, about: SharedString, picked: bool, sign: AnyElement| {
             div()
@@ -425,6 +426,10 @@ impl CalendarEditor {
             }
             CalendarContent::Followed { .. } => Some(self.followed(cx)),
             CalendarContent::Connected { service, can_write } => Some(self.connected(service, *can_write, cx)),
+            CalendarContent::Shared { home, access, .. } => {
+                let words = format!("Shared by {}. {}.", OtherHomes::name(*home, cx), access_words(*access));
+                Some(div().text_caption(&cx.style()).child(words).into_any_element())
+            }
             CalendarContent::Live { view } => (view == "calendar_birthdays").then(|| self.birthdays(cx)),
             CalendarContent::Combined { calendars } => {
                 let style = cx.style();
@@ -638,15 +643,19 @@ impl CalendarEditor {
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
+        let is_theirs = matches!(self.content, CalendarContent::Shared { .. });
         if self.deleting {
             let words = match self.content {
                 CalendarContent::Events => "This deletes the calendar and all its events for everyone.",
                 CalendarContent::Followed { .. } | CalendarContent::Connected { .. } => {
                     "This removes the calendar from the hub. The original isn't affected."
                 }
+                CalendarContent::Shared { .. } => {
+                    "This hides the calendar for everyone at home. The original isn't affected."
+                }
                 _ => "This removes the calendar. The events in it aren't deleted.",
             };
-            let yes = Button::new("really", "Delete")
+            let yes = Button::new("really", if is_theirs { "Hide" } else { "Delete" })
                 .kind(Kind::Danger)
                 .busy(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.delete(window, cx)));
@@ -663,8 +672,8 @@ impl CalendarEditor {
                 .into_any_element();
         }
         let delete = self.existing.is_some().then(|| {
-            Button::new("delete", "Delete")
-                .icon(Icon::Delete)
+            Button::new("delete", if is_theirs { "Hide" } else { "Delete" })
+                .icon(if is_theirs { Icon::Named("eye-off") } else { Icon::Delete })
                 .kind(Kind::Danger)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.deleting = true;
@@ -685,10 +694,6 @@ impl Render for CalendarEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.prepare_choices(window, cx);
         let is_new = self.existing.is_none();
-        let pick = cx.listener(|this, index: &usize, _, cx| {
-            this.audience = [Audience::Family, Audience::OnlyMe][*index];
-            cx.notify();
-        });
         let content = self.content(cx);
         if let Some(elsewhere) = &self.elsewhere {
             let begins = elsewhere.read(cx).begins();
@@ -700,7 +705,8 @@ impl Render for CalendarEditor {
                 .child(elsewhere.clone());
         }
         // The others show the same to everybody, so there is nothing to keep to oneself.
-        let has_audience = is_new || self.content.has_events();
+        let is_theirs = matches!(self.content, CalendarContent::Shared { .. });
+        let has_audience = is_new || self.content.has_events() && !is_theirs;
         let files = self.existing.is_some() && self.content == CalendarContent::Events;
         let form = div()
             .flex()
@@ -715,20 +721,16 @@ impl Render for CalendarEditor {
                     .child(self.icon.clone())
                     .child(div().flex_1().min_w_0().child(Field::new(&self.name, "Name")))
                     .when(has_audience, |this| {
-                        this.child(
-                            Choice::new(
-                                "audience",
-                                vec!["Family".into(), "Only me".into()],
-                                Some(usize::from(self.audience == Audience::OnlyMe)),
-                            )
-                            .label("Visible to")
-                            .width(px(190.))
-                            .on_pick(move |index, window, cx| pick(&index, window, cx)),
-                        )
+                        let pick = cx.listener(|this, audience: &Audience, _, cx| {
+                            this.audience = *audience;
+                            cx.notify();
+                        });
+                        let pick = move |audience, window: &mut Window, cx: &mut App| pick(&audience, window, cx);
+                        this.child(visible_to("audience", self.audience, cx, pick).width(px(190.)))
                     }),
             )
             .child(self.colors(cx))
-            .when(self.content.has_events() && self.audience == Audience::Family, |this| {
+            .when(self.content.has_events() && self.audience != Audience::Private, |this| {
                 let pick = cx.listener(|this, id: &Uuid, _, cx| {
                     match this.people.iter().position(|person| person == id) {
                         Some(index) => _ = this.people.remove(index),
@@ -740,21 +742,29 @@ impl Render for CalendarEditor {
                 this.child(who(label, &self.known.people, &self.people, pick, cx))
             })
             .children(content)
-            .when(files, |this| {
+            .when(!is_new && !is_theirs, |this| {
                 this.child(
                     div()
                         .flex()
                         .gap(px(8.))
-                        .child(
-                            Button::new("import", "Import")
-                                .icon(Icon::Download)
-                                .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
-                        )
-                        .child(
-                            Button::new("export", "Export")
-                                .icon(Icon::Upload)
-                                .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
-                        ),
+                        .children(self.existing.as_ref().map(|calendar| {
+                            let thing = ToShare::new(CALENDARS, calendar.id, calendar.details.name.clone());
+                            Button::new("share", "Share with other homes")
+                                .icon(Icon::Named("homes"))
+                                .on_click(move |_, window, cx| share(thing.clone(), window, cx))
+                        }))
+                        .when(files, |this| {
+                            this.child(
+                                Button::new("import", "Import")
+                                    .icon(Icon::Download)
+                                    .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+                            )
+                            .child(
+                                Button::new("export", "Export")
+                                    .icon(Icon::Upload)
+                                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                            )
+                        }),
                 )
             });
         div()

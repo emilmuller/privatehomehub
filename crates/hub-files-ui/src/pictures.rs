@@ -10,21 +10,24 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, RenderImage, Task};
-use hub_app::{Account, online, open};
+use gpui_kit::{App, Context, Entity, Global, RenderImage, SharedString, Task};
+use hub_app::{Account, online, open, words};
 use hub_client::{
     Error,
     protocol::{File, PreviewSize},
 };
+use hub_ui::is_text;
 use image::{Frame, RgbaImage, imageops::FilterType};
 use uuid::Uuid;
 
-use crate::moving::Movement;
+use crate::{moving::Movement, text::show_text};
 
 /// At the same time. More would only make the ones in view wait for each other.
 const LOADING: usize = 8;
 /// In bytes, for everything not in view. A small preview takes about a megabyte, a large one eight.
 const ROOM: usize = 400 << 20;
+/// Before asking again for a preview the hub could not give, such as while it gets its files back from a backup.
+const PAUSE: Duration = Duration::from_secs(4);
 
 type Key = (Uuid, PreviewSize);
 
@@ -50,6 +53,8 @@ pub struct Pictures {
     wanted: Vec<Key>,
     loading: HashSet<Key>,
     failed: HashSet<Key>,
+    /// Why there is not even a small picture of a photo.
+    absent: HashMap<Uuid, SharedString>,
     bytes: usize,
     clock: u64,
     pub(crate) movement: Option<Movement>,
@@ -75,6 +80,7 @@ impl Pictures {
             wanted: Vec::new(),
             loading: HashSet::new(),
             failed: HashSet::new(),
+            absent: HashMap::new(),
             bytes: 0,
             clock: 0,
             movement: None,
@@ -106,6 +112,11 @@ impl Pictures {
     /// The picture if it is there, for a photo of which the hub has made none yet.
     pub fn kept(&self, id: Uuid, size: PreviewSize) -> Option<Picture> {
         self.kept.get(&(id, size)).map(|kept| kept.picture.clone())
+    }
+
+    /// What to say about a photo that somebody opens and that does not come.
+    pub fn absent(&self, id: Uuid) -> Option<SharedString> {
+        self.absent.get(&id).cloned()
     }
 
     /// The blur that stands in for a picture.
@@ -150,8 +161,20 @@ impl Pictures {
                             tracing::debug!(%error, "there is no sharper preview");
                             this.failed.insert(key);
                         }
-                        // Asked for again when it is drawn the next time.
-                        Err(error) => tracing::debug!(%error, "a preview did not arrive"),
+                        Err(error) => {
+                            tracing::debug!(%error, "a preview did not arrive");
+                            this.failed.insert(key);
+                            this.absent.insert(key.0, words::explain(&error));
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(PAUSE).await;
+                                this.update(cx, |this, cx| {
+                                    this.failed.remove(&key);
+                                    // Whoever still shows it asks for it again.
+                                    cx.notify();
+                                })
+                            })
+                            .detach();
+                        }
                     }
                     this.load_more(cx);
                     cx.notify();
@@ -188,6 +211,7 @@ impl Pictures {
     }
 
     fn keep(&mut self, key: Key, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        self.absent.remove(&key.0);
         let size = image.size(0);
         let bytes = size.width.0 as usize * size.height.0 as usize * 4;
         self.bytes += bytes;
@@ -223,8 +247,18 @@ pub fn for_screen(mut pixels: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
 
-/// Opens a file from the hub in the program this person likes to use for it.
+/// Opens a file from the hub: a text here, and everything else in the program this person likes to use for it.
 pub fn open_file(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
+    // The system would run a script, however long it is.
+    if is_text(&file.name) && (file.size <= open::LONGEST_TEXT || open::is_program(&file.name)) {
+        show_text(file, cx);
+        return Task::ready(Ok(()));
+    }
+    open_elsewhere(file, cx)
+}
+
+/// The same, always in that program.
+pub fn open_elsewhere(file: &File, cx: &mut App) -> Task<Result<(), Error>> {
     let (session, id) = (Account::session(cx), file.id);
-    open::open(id, &file.name, async move |path: std::path::PathBuf| session.download(id, &path).await, cx)
+    open::open_elsewhere(id, &file.name, async move |path: std::path::PathBuf| session.download(id, &path).await, cx)
 }

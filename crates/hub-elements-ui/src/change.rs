@@ -1,0 +1,136 @@
+//! What people can do with a program themselves: say what should be different about it, or delete it.
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Focusable, SharedString, Window, div, px};
+use hub_app::{Account, failure, online};
+use hub_client::protocol::{Audience, screens::Screen};
+use hub_ui::{Asked, Button, Icon, close_dialog, dialog_buttons, open_dialog};
+use uuid::Uuid;
+
+use crate::{make_sure, own};
+
+/// One of the two programs that a place can have.
+#[derive(Clone)]
+pub struct Half {
+    pub id: Uuid,
+    pub name: String,
+    pub audience: Audience,
+    /// Whether it is in the place of a page of ours.
+    pub replaces: bool,
+    /// Whether there is another one with the same name.
+    has_other: bool,
+}
+
+impl Half {
+    pub fn of(screen: &Screen, mine: bool) -> Self {
+        let (id, audience) = match screen.mine {
+            Some(id) if mine => (id, Audience::Private),
+            _ => (screen.id, screen.audience),
+        };
+        let (replaces, has_other) = (screen.replaces.is_some(), screen.mine.is_some());
+        Self { id, name: screen.name.clone(), audience, replaces, has_other }
+    }
+
+    /// What the AI calls it, also inside of a sentence.
+    pub fn for_the_ai(&self) -> String {
+        match (self.has_other, self.audience) {
+            (true, Audience::Private) => format!("screen “{}”, which only I can see", self.name),
+            (true, _) => format!("screen “{}”, which everyone at home can see", self.name),
+            (false, _) => format!("screen “{}”", self.name),
+        }
+    }
+}
+
+/// `failed` gets the words for what went wrong.
+pub fn ask_to_remove(
+    half: Half,
+    failed: impl Fn(SharedString, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let id = half.id;
+    let who = match half.audience {
+        Audience::Home => "everyone",
+        Audience::Private => "you",
+        Audience::Circle(_) => "everyone who can see it",
+    };
+    let (title, question, button) = match half.replaces {
+        true => {
+            let question =
+                format!("This deletes “{}” for {who}. You can undo this in Settings > Customize.", half.name);
+            ("Restore the original page?".into(), question, "Restore")
+        }
+        false => {
+            let question = "The data isn't deleted. You can undo this in Settings > Customize.";
+            (format!("Delete {}?", half.name), format!("This deletes it for {who}. {question}"), "Delete")
+        }
+    };
+    let then = move |_: &mut Window, cx: &mut App| {
+        let session = Account::session(cx);
+        let answer = online(cx, async move { session.remove_screen(id).await });
+        let failed = failed.clone();
+        cx.spawn(async move |cx| {
+            if let Err(error) = answer.await {
+                cx.update(|cx| {
+                    let words = failure(&error, cx);
+                    failed(words, cx);
+                });
+            }
+        })
+        .detach();
+    };
+    make_sure(title, question, button, then, window, cx);
+}
+
+/// Where people say what should be different. The AI does it in a conversation.
+struct Wish {
+    half: Half,
+    text: Entity<InputState>,
+}
+
+impl Wish {
+    fn send(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let wish = self.text.read(cx).value().trim().to_owned();
+        if wish.is_empty() {
+            return;
+        }
+        close_dialog(window, cx);
+        own::ask(format!("Change the {}: {wish}", self.half.for_the_ai()), cx);
+    }
+}
+
+impl Render for Wish {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let send = cx.listener(|this, _, window, cx| this.send(window, cx));
+        div().flex().flex_col().gap(px(16.)).child(hub_ui::Field::new(&self.text, "What do you want to change?")).child(
+            dialog_buttons(
+                Button::new("ask", "Ask the AI").icon(Icon::Assistant).primary().on_click(send),
+                Button::new("no", "Cancel").on_click(|_, window, cx| close_dialog(window, cx)),
+                None,
+                cx,
+            ),
+        )
+    }
+}
+
+pub fn ask_for_change(half: Half, window: &mut Window, cx: &mut App) {
+    let title = format!("Change {}", half.name);
+    let make = move |window: &mut Window, cx: &mut Context<Wish>| {
+        let hint = "For example: sort it by shop, or add a column for who buys it";
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        cx.subscribe_in(&text, window, |this: &mut Wish, _, event, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                this.send(window, cx);
+            }
+        })
+        .detach();
+        Wish { half: half.clone(), text }
+    };
+    let make = move |window: &mut Window, cx: &mut App| {
+        let view = cx.new(|cx| make(window, cx));
+        let focus = view.read(cx).text.focus_handle(cx);
+        Asked::focused(view, focus)
+    };
+    open_dialog(title, px(460.), make, window, cx);
+}

@@ -14,7 +14,7 @@ use futures::{StreamExt, stream};
 use hub_client::{
     Error, OldChatWriter, OldMessage, Prepared, Session, Source,
     messenger::Attachment,
-    protocol::{Bytes, History, NewUpload, Space, UploadState},
+    protocol::{Audience, Bytes, History, NewUpload, UploadState},
 };
 use jiff::{
     Timestamp,
@@ -368,7 +368,7 @@ impl Import {
             }
         };
         let new = NewUpload {
-            space: Space::Private,
+            space: Audience::Private,
             parent: None,
             name: short_name(name),
             mime: if entry.ending() == "mp" { "video/mp4".into() } else { String::new() },

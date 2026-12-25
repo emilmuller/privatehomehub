@@ -4,7 +4,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, px};
 use hub_client::protocol::ai::{Absence, AiEffort, AiModel, AiPrice, AiSettings, AiTrouble};
-use hub_ui::{ActiveStyle, Button, Card, Choice, Field, Icon, Light, Picked, StyledText, menu, row, smooth};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Card, Choice, Field, Icon, Picked, StyledText, menu, row, smooth};
 
 use super::{Setup, adding::short, heading, services::runs_at_home};
 use crate::offers;
@@ -63,7 +63,7 @@ impl Setup {
                     format!("{} {}. {about}", trouble.provider.as_ref().unwrap_or(&model.name), in_words(trouble.why));
             }
             let actions = [
-                (index > 0).then_some((Icon::Sparkle, "Make default", 0)),
+                (index > 0).then_some((Icon::Check, "Make default", 0)),
                 (small != Some(&model.name) && !is_only).then_some((Icon::Clock, "Use for small tasks", 1)),
                 Some((Icon::Delete, "Remove", 2)),
             ];
@@ -96,7 +96,7 @@ impl Setup {
                 format!("Details for {name}"),
             )
             .on_click(cx.listener(move |this, _, window, cx| this.look_at(&name, window, cx)));
-            let front = Light::new(("model", index), px(26.));
+            let front = AssistantIcon::new(("model", index), px(26.));
             let details = self.details.as_ref().filter(|_| is_open).map(|details| self.details(details, model, cx));
             div()
                 .child(row(

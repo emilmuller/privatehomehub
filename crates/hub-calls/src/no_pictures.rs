@@ -126,5 +126,5 @@ impl Opening {
         Self
     }
 
-    pub fn open(&self, _: Kind, _: Picture, _: Duration) {}
+    pub fn open(&self, _: Kind, _: Picture, _: Instant) {}
 }

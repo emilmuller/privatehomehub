@@ -1,7 +1,10 @@
 //! Papers in the private database of one person.
 
 use hub_home::{Home, HomeConnection, Part};
-use hub_protocol::papers::{PaperState, ProposalState, Suggested};
+use hub_protocol::{
+    notices::Thing,
+    papers::{PaperState, ProposalState, Suggested},
+};
 use jiff::{Timestamp, civil::Date};
 use jiff_sqlx::ToSqlx;
 use sqlx::{AssertSqlSafe, Connection, migrate::Migrator, types::Json};
@@ -19,6 +22,7 @@ const NEEDED: &[Part] = &[
     ("papers", "content", "text"),
     ("papers", "written", "date"),
     ("papers", "added_at", "timestamp with time zone"),
+    ("papers", "place", "jsonb"),
     ("paper_proposals", "id", "uuid"),
     ("paper_proposals", "paper_id", "uuid"),
     ("paper_proposals", "what", "jsonb"),
@@ -47,6 +51,7 @@ pub struct PaperRow {
     pub summary: String,
     written: Option<jiff_sqlx::Date>,
     added_at: jiff_sqlx::Timestamp,
+    pub place: Option<Json<Thing>>,
 }
 
 impl PaperRow {
@@ -96,7 +101,8 @@ impl ProposalRow {
 macro_rules! papers {
     ($rest:literal) => {
         concat!(
-            "select p.id, e.name as title, p.files, p.state, p.problem, p.sender, p.summary, p.written, p.added_at
+            "select p.id, e.name as title, p.files, p.state, p.problem, p.sender, p.summary, p.written, p.added_at,
+                    p.place
              from papers p join entities e on e.id = p.id ",
             $rest
         )
@@ -136,7 +142,7 @@ impl Store {
         Ok(self.0.connection().await?)
     }
 
-    pub async fn add(&self, title: &str, files: &[Uuid]) -> Result<Uuid> {
+    pub async fn add(&self, title: &str, files: &[Uuid], place: Option<&Thing>) -> Result<Uuid> {
         let id = Uuid::now_v7();
         let mut connection = self.connection().await?;
         let mut tx = connection.begin().await?;
@@ -145,9 +151,26 @@ impl Store {
             .bind(title)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("insert into papers (id, files) values ($1, $2)").bind(id).bind(files).execute(&mut *tx).await?;
+        sqlx::query("insert into papers (id, files, place) values ($1, $2, $3)")
+            .bind(id)
+            .bind(files)
+            .bind(place.map(Json))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// The paper that consists of these files, if somebody handed them in before.
+    pub async fn made_of(&self, files: &[Uuid]) -> Result<Option<Uuid>> {
+        let query = sqlx::query_scalar("select id from papers where files = $1 order by added_at desc limit 1");
+        Ok(query.bind(files).fetch_optional(&mut *self.connection().await?).await?)
+    }
+
+    pub async fn move_to(&self, paper: Uuid, place: &Thing) -> Result<()> {
+        let query = sqlx::query("update papers set place = $2 where id = $1").bind(paper).bind(Json(place));
+        query.execute(&mut *self.connection().await?).await?;
+        Ok(())
     }
 
     /// The newest first.

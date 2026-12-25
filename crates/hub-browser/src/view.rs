@@ -1,6 +1,9 @@
 //! Shows people the page that the AI uses, while it does, and lets them use it with their own hands.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -76,6 +79,14 @@ impl Shown {
     }
 }
 
+/// A page at rest is shown without any loss after this time. While something moves, speed matters more.
+const STILL: Duration = Duration::from_millis(250);
+/// So many pictures shortly after each other are a movement.
+const MOVEMENT: u32 = 4;
+
+/// A page that cannot be filmed after this many tries in a row will not come back.
+const MOST_FAILURES: u32 = 30;
+
 /// What a button of the mouse does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
@@ -116,53 +127,84 @@ impl View {
         let mut front = self.shown.front.subscribe();
         let mut size = self.shown.size.subscribe();
         let mut looks = self.shown.looks.subscribe();
+        let mut failures = 0;
         loop {
             let session = front.borrow_and_update().clone();
             size.mark_unchanged();
-            let mut events = self.connection.events();
-            let now = self.shown.fit(&self.connection, &session).await?;
-            let _ = self.shown.sights.send(Sight::Size(now));
-            self.tell_page(&session).await?;
-            let _film = Film { connection: &self.connection, session: &session };
-            self.connection
-                .call(Some(&session), "Page.startScreencast", json!({ "format": "jpeg", "quality": 88 }))
-                .await?;
-            loop {
-                let event = tokio::select! {
-                    changed = front.changed() => { changed.map_err(|_| BrowserError::Gone)?; break }
-                    changed = size.changed() => { changed.map_err(|_| BrowserError::Gone)?; break }
-                    changed = looks.changed() => { changed.map_err(|_| BrowserError::Gone)?; break }
-                    event = events.recv() => match event {
-                        Ok(event) if event.method == GONE => return Err(BrowserError::Gone),
-                        Ok(event) => event,
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => return Err(BrowserError::Gone),
-                    },
-                    () = tokio::time::sleep(Duration::from_secs(5)) => {
-                        if self.shown.sights.receiver_count() == 0 {
-                            break;
-                        }
-                        continue;
-                    }
-                };
-                if event.session.as_deref() != Some(&session) {
-                    continue;
+            let other = async {
+                tokio::select! {
+                    changed = front.changed() => changed,
+                    changed = size.changed() => changed,
+                    changed = looks.changed() => changed,
                 }
-                match event.method.as_str() {
-                    "Page.screencastFrame" => {
-                        // The next one only comes once this one was seen, so a slow computer never falls behind.
-                        let seen = json!({ "sessionId": event.params["sessionId"] });
-                        self.connection.tell(Some(&session), "Page.screencastFrameAck", seen);
-                        if let Ok(picture) = STANDARD.decode(event.params["data"].as_str().unwrap_or_default()) {
-                            let _ = self.shown.sights.send(Sight::Frame(Arc::new(picture)));
-                        }
-                    }
-                    "Page.loadEventFired" | "Page.navigatedWithinDocument" => self.tell_page(&session).await?,
-                    _ => {}
+            };
+            let began = Instant::now();
+            let result = tokio::select! {
+                changed = other => changed.map_err(|_| BrowserError::Gone),
+                result = self.film_page(&session) => result,
+            };
+            if began.elapsed() > Duration::from_secs(1) {
+                failures = 0;
+            }
+            match result {
+                Ok(()) => {}
+                // While one page takes the place of another, there is none for a moment.
+                Err(BrowserError::Protocol(_)) if failures < MOST_FAILURES => {
+                    failures += 1;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
+                Err(error) => return Err(error),
             }
             if self.shown.sights.receiver_count() == 0 {
                 return Ok(());
+            }
+        }
+    }
+
+    /// Until nobody looks any more.
+    async fn film_page(&self, session: &str) -> Result<()> {
+        let mut events = self.connection.events();
+        let now = self.shown.fit(&self.connection, session).await?;
+        let _ = self.shown.sights.send(Sight::Size(now));
+        self.tell_page(session).await?;
+        let film = Film { connection: &self.connection, session };
+        film.start(false).await?;
+        let (mut is_sharp, mut last_frame, mut fast_ones) = (false, Instant::now(), 0);
+        loop {
+            let patience = if is_sharp { Duration::from_secs(5) } else { STILL.saturating_sub(last_frame.elapsed()) };
+            let event = match tokio::time::timeout(patience, events.recv()).await {
+                Ok(Ok(event)) if event.method == GONE => return Err(BrowserError::Gone),
+                Ok(Ok(event)) => event,
+                Ok(Err(broadcast::error::RecvError::Closed)) => return Err(BrowserError::Gone),
+                Ok(Err(broadcast::error::RecvError::Lagged(_))) => continue,
+                Err(_) if self.shown.sights.receiver_count() == 0 => return Ok(()),
+                Err(_) if is_sharp => continue,
+                Err(_) => {
+                    film.start(true).await?;
+                    (is_sharp, fast_ones) = (true, 0);
+                    continue;
+                }
+            };
+            if event.session.as_deref() != Some(session) {
+                continue;
+            }
+            match event.method.as_str() {
+                "Page.screencastFrame" => {
+                    let is_fast = std::mem::replace(&mut last_frame, Instant::now()).elapsed() < STILL / 2;
+                    fast_ones = if is_fast { fast_ones + 1 } else { 0 };
+                    if is_sharp && fast_ones == MOVEMENT {
+                        film.start(false).await?;
+                        is_sharp = false;
+                    }
+                    // The next one only comes once this one was seen, so a slow computer never falls behind.
+                    let seen = json!({ "sessionId": event.params["sessionId"] });
+                    self.connection.tell(Some(session), "Page.screencastFrameAck", seen);
+                    if let Ok(picture) = STANDARD.decode(event.params["data"].as_str().unwrap_or_default()) {
+                        let _ = self.shown.sights.send(Sight::Frame(Arc::new(picture)));
+                    }
+                }
+                "Page.loadEventFired" | "Page.navigatedWithinDocument" => self.tell_page(session).await?,
+                _ => {}
             }
         }
     }
@@ -236,6 +278,16 @@ impl View {
 struct Film<'a> {
     connection: &'a Connection,
     session: &'a str,
+}
+
+impl Film<'_> {
+    /// Can be called again to go on in another way.
+    async fn start(&self, is_sharp: bool) -> Result<()> {
+        // It would keep the old way otherwise.
+        self.connection.tell(Some(self.session), "Page.stopScreencast", json!({}));
+        let how = if is_sharp { json!({ "format": "png" }) } else { json!({ "format": "jpeg", "quality": 88 }) };
+        self.connection.call(Some(self.session), "Page.startScreencast", how).await.map(drop)
+    }
 }
 
 impl Drop for Film<'_> {

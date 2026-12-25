@@ -1,4 +1,4 @@
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -13,12 +13,33 @@ pub struct HubInfo {
     pub claimed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What somebody may do on the hub. None of them lets anybody see what is private to somebody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// Runs the hub: invites people and manages restore points.
+    /// Whoever set the hub up. An administrator whom nobody can remove, and who says who the others are.
     Owner,
+    /// Takes care of the hub: invites people, and manages its settings, updates, backups and connections.
+    Administrator,
+    /// A child whose parents look after the account. They decide who can find the child from other homes and whether
+    /// photos are searched for their face, and help when the password is lost.
+    Child,
+    /// Also what only a later hub knows about, so that an older app never offers too much.
+    #[serde(other)]
     Member,
+}
+
+impl Role {
+    /// Whether they take care of the hub.
+    pub fn is_in_charge(self) -> bool {
+        matches!(self, Self::Owner | Self::Administrator)
+    }
+}
+
+/// Makes somebody an administrator, or a member again.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct ChangeRole {
+    pub role: Role,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +67,9 @@ pub struct LinkDetails {
     pub person_name: Option<String>,
     /// Set when the link recovers an existing account.
     pub username: Option<String>,
+    /// The names of those who look after the account, if it is a child's.
+    #[serde(default)]
+    pub managed_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,9 +197,22 @@ pub struct PersonSummary {
     #[serde(flatten)]
     pub person: Person,
     pub account: Option<Account>,
-    /// Who looks after them for as long as they have no account, next to the owner of the hub.
+    /// The day they were born, if somebody has said so.
+    #[serde(default)]
+    pub birthday: Option<Date>,
+    /// Who looks after them. Without an account, administrators can as well.
     #[serde(default)]
     pub carers: Vec<Uuid>,
+    /// Their account, if it was removed and can still be restored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<AccountRemoved>,
+}
+
+/// An account that nobody can sign in to any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRemoved {
+    pub username: String,
+    pub at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,6 +230,13 @@ pub struct NewPerson {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Carers {
     pub people: Vec<Uuid>,
+}
+
+/// Makes a link for somebody to create an account with.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct NewInvite {
+    /// Whether whoever looks after them goes on doing that.
+    pub is_child: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

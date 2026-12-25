@@ -1,0 +1,21 @@
+[package]
+name = "hub-pretend-storage"
+description = "A made-up storage service that speaks S3 and WebDAV, to try and test the hub's storage and backups with"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+bytes.workspace = true
+hub-protocol.workspace = true
+percent-encoding.workspace = true
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true

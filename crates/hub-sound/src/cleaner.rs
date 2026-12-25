@@ -42,22 +42,20 @@ fn builder(config: Config) -> AudioProcessingBuilder {
         .render_config(StreamConfig::new(RATE as u32, 1))
 }
 
-/// The usual settings are careful: whenever both people talk, they turn down the one here so far that the other one
-/// hardly understands anything. What matters more is what the filter leaves over, and that is little in a room at home.
-/// Each value was chosen by measuring recordings of two people in rooms (`examples/clean_score.rs`): with speakers of
-/// normal loudness, a voice comes through at 2.4 instead of 1.5 (PESQ), and the echo alone is still 45 dB quieter.
+/// Each value was chosen by measuring recordings of real rooms, with cheap speakers and people who move around
+/// (`examples/clean_score.rs`). More of the voice here comes through while both people talk than with the usual settings,
+/// and less echo is left. Settings that are better still for perfect speakers let too much through with real ones.
 fn without_echo() -> AudioProcessing {
     let mut echo = EchoCanceller3Config::default();
     // 120 ms of what a room does to a sound, instead of 52.
     echo.filter.refined.length_blocks = 30;
     echo.filter.coarse.length_blocks = 30;
-    // It may believe that the filter works as well as it does.
-    (echo.erle.max_l, echo.erle.max_h) = (100., 30.);
+    // It may believe a bit more that the filter works.
+    (echo.erle.max_l, echo.erle.max_h) = (10., 4.);
     let suppressor = &mut echo.suppressor;
-    for mask in [&mut suppressor.nearend_tuning.mask_lf, &mut suppressor.nearend_tuning.mask_hf] {
-        mask.enr_transparent *= 30.;
-        mask.enr_suppress *= 30.;
-    }
+    // It notices twice as fast that somebody here talks, also when it is not quiet.
+    suppressor.dominant_nearend_detection.trigger_threshold = 6;
+    suppressor.dominant_nearend_detection.snr_threshold = 10.;
     // While only the other side talks, everything that is left goes away.
     for mask in [&mut suppressor.normal_tuning.mask_lf, &mut suppressor.normal_tuning.mask_hf] {
         mask.enr_transparent *= 0.7;

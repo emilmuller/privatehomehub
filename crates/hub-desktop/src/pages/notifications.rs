@@ -1,19 +1,43 @@
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FontWeight, Window, div, linear_color_stop, linear_gradient, px, rgb};
-use hub_app::{About, Line, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, tell_about, tells_about};
-use hub_ui::{ActiveStyle, Card, Icon, Pictured, StyledText, logo, on_off, page, row};
+use gpui_kit::{App, Context, FontWeight, SharedString, Window, div, linear_color_stop, linear_gradient, px, rgb};
+use hub_app::{
+    About, Account, Line, Loaded, Part, Reveals, Says, Section, choose_to_reveal, chosen_to_reveal, go_to, tell_about,
+    tells_about,
+};
+use hub_client::protocol::StartByItself;
+use hub_ui::{ActiveStyle, Button, Card, Icon, Notice, Pictured, StyledText, Tone, logo, on_off, page, row, smooth};
+
+use super::YOUR_HOME;
+use crate::start_by_itself;
 
 pub const NOTIFICATIONS: Section =
-    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(|_| Notifications).into()).setting();
+    Section::new("notifications", "Notifications", Icon::Bell, |_, cx| cx.new(Notifications::new).into())
+        .setting()
+        .parts(&[Part::of("Show in notifications", Icon::Bell), Part::of(START_WITH, Icon::Power)]);
 
-/// What this computer tells about. How that looks and sounds, and quiet hours, are up to the system.
-struct Notifications;
+/// What this computer tells about, and whether it does without anybody opening the app. How that looks and sounds, and
+/// quiet hours, are up to the system.
+struct Notifications {
+    /// Whether the app starts with the computer. Nothing if it cannot do that here.
+    starts: Option<bool>,
+    /// Whether the hub does, which matters if it is on the same computer. Only administrators can ask.
+    hub_starts: Loaded<Option<StartByItself>>,
+    trouble: Option<SharedString>,
+}
 
-const KINDS: [(About, Icon, &str, &str); 6] = [
+const START_WITH: &str = if cfg!(windows) { "Start with Windows" } else { "Start with the computer" };
+
+const KINDS: [(About, Icon, &str, &str); 7] = [
     (About::Messages, Icon::Named("messages"), "Messages", "New messages in chats that aren't open."),
     (About::Mail, Icon::Named("mail"), "Mail", "Mail from people. Newsletters and receipts don't notify you."),
     (About::Reminders, Icon::Calendar, "Reminders", "Reminders for calendar events."),
-    (About::Assistant, Icon::Sparkle, "Your assistant", "When it has something to tell you or needs an answer."),
+    (About::Assistant, Icon::Assistant, "Your assistant", "When it has something to tell you or needs an answer."),
+    (
+        About::Attention,
+        Icon::Warning,
+        "Needs attention",
+        "Urgent items on Home. Smoke, gas, water and alarm warnings are always on.",
+    ),
     (About::Posts, Icon::Named("posts"), "Posts and comments", "New posts, and comments on yours."),
     (About::Homes, Icon::Named("homes"), "Other homes", "When a home connects or disconnects."),
 ];
@@ -29,6 +53,58 @@ const HIDDEN_ANYWAY: &str = if cfg!(windows) {
 };
 
 impl Notifications {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let Account { session, me } = cx.global::<Account>().clone();
+        if me.role.is_in_charge() && session.hub().is_here() {
+            Loaded::follow(
+                cx,
+                &["start-by-itself"],
+                |this: &mut Self| &mut this.hub_starts,
+                |session| async move { session.starts_by_itself().await },
+            );
+        }
+        let starts = start_by_itself::is_possible().then(start_by_itself::is_on);
+        Self { starts, hub_starts: Loaded::Loading, trouble: None }
+    }
+
+    fn start(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.trouble = None;
+        match start_by_itself::set(on) {
+            Ok(()) => self.starts = Some(on),
+            Err(error) => {
+                tracing::warn!(%error, "the app cannot start by itself");
+                let system = if cfg!(windows) { "Windows" } else { "the computer" };
+                self.trouble = Some(format!("Couldn't change this. Check the startup settings of {system}.").into());
+            }
+        }
+        cx.notify();
+    }
+
+    fn starting(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let turn = cx.listener(|this, on: &bool, _, cx| this.start(*on, cx));
+        let pick = on_off("starts", START_WITH, on, cx, move |on, window, cx| turn(&on, window, cx));
+        let place = if cfg!(windows) { "It runs in the system tray" } else { "It runs in the Dock" };
+        let line = row(
+            Icon::Power.size(px(24.)),
+            START_WITH,
+            format!("Get notifications without opening the app. {place}."),
+            vec![pick.into_any_element()],
+            true,
+            cx,
+        );
+        // Without its hub the app can wait as long as it likes.
+        let is_alone = on && self.hub_starts.ready().copied().flatten().is_some_and(|hub| !hub.on);
+        let hub = is_alone.then(|| {
+            let open = Button::new("hub", "Open settings").on_click(|_, _, cx| go_to(YOUR_HOME.id, cx));
+            div().px(px(16.)).pb(px(16.)).child(
+                Notice::new(Tone::Info, "Your hub doesn't start with this computer")
+                    .text("You won't get notifications until it runs.")
+                    .child(div().pt(px(10.)).flex().child(open)),
+            )
+        });
+        Card::new().flush().child(line).children(hub)
+    }
+
     fn revealing(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let example = Says::from("Emma", "See you at five!", "New message");
         let options =
@@ -104,8 +180,14 @@ impl Render for Notifications {
             .gap(px(16.))
             .text_body(&style)
             .text_color(style.colors.text)
+            .child(
+                smooth("trouble")
+                    .in_gap(px(16.))
+                    .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),
+            )
             .child(Card::new().flush().children(rows))
-            .child(Self::revealing(cx));
+            .child(Self::revealing(cx))
+            .children(self.starts.map(|on| self.starting(on, cx)));
         let words = "Choose what this computer notifies you about.";
         page("notifications", "Notifications", words, body, cx)
     }

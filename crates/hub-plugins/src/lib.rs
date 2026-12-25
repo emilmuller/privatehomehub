@@ -14,8 +14,10 @@
 //! What it brings are rows in the home. Everything that works with those works with every plugin: the page with the
 //! house, the AI, the screens it builds and the schedules that watch something.
 
+mod for_home;
 mod house;
 mod manifest;
+mod noticing;
 mod outside;
 mod program;
 mod routes;
@@ -204,7 +206,7 @@ impl Plugins {
     }
 
     fn tell(&self) {
-        // Only the owner can look at them, but everybody sees what comes from them.
+        // Only administrators can look at them, but everybody sees what comes from them.
         self.0.live.tell(To::Everyone, PLUGINS);
     }
 

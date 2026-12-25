@@ -7,24 +7,38 @@
 //! - [`words`] has everything that is only about words, so that it can be tested without a window.
 
 mod access;
+mod assistant;
+mod away;
 mod composer;
 mod connect;
+mod designed;
+mod filter;
+mod keys;
+mod labels;
 mod lines;
+mod looks;
 mod page;
 mod post;
 mod reading;
 mod receivers;
+mod rules;
+mod settings;
+mod subscriptions;
+mod templates;
+mod viewer;
+mod when;
 mod words;
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Task, prelude::*};
-use hub_app::{Account, Hit, Section, go_to_and, offer_access, online};
-use hub_client::protocol::mail::FindThreads;
+use gpui_kit::{App, prelude::*};
+use hub_app::{Section, go_to_and, offer_access};
+use hub_client::protocol::mail::Party;
 use hub_ui::Icon;
 use uuid::Uuid;
 
 const ENVELOPE: Icon = Icon::Named("mail");
+const ENVELOPE_OPEN: Icon = Icon::Named("mail-open");
 
 pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| page::MailPage::of(window, cx).into())
     .about("All your email in one place")
@@ -33,7 +47,10 @@ pub const MAIL: Section = Section::new("mail", "Mail", ENVELOPE, |window, cx| pa
         drop(post::Post::of(cx));
         offer_access(MAIL.id, |cx| cx.new(access::AccessRow::new).into(), cx);
     })
-    .finds(find)
+    .opens(|thing, _| {
+        let mail = thing.is("mail", "mail")?;
+        Some(Rc::new(move |_, cx| show_thread(mail, cx)))
+    })
     .creates("New email", |window, cx| {
         page::MailPage::of(window, cx).update(cx, |page, cx| page.write_new(window, cx));
     });
@@ -46,22 +63,13 @@ pub fn show_thread(thread: Uuid, cx: &mut App) {
     go_to_and(MAIL.id, show, cx);
 }
 
-fn find(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let session = Account::session(cx);
-    let find = FindThreads { words: words.to_owned(), ..Default::default() };
-    let answer = online(cx, async move { session.mail_threads(&find).await });
-    cx.spawn(async move |_| {
-        let Ok(found) = answer.await else { return Vec::new() };
-        let hits = found.threads.into_iter().take(5).map(|line| {
-            let id = line.id;
-            Hit {
-                icon: ENVELOPE,
-                color: None,
-                title: words::subject(&line.subject),
-                note: words::people(&line.people, &[]).into(),
-                open: Rc::new(move |_, cx| show_thread(id, cx)),
-            }
-        });
-        hits.collect()
-    })
+/// Begins an email to somebody, from anywhere in the app. Without a mailbox here, the mail program of this computer does.
+pub fn write_mail_to(to: Party, cx: &mut App) {
+    if post::Post::of(cx).read(cx).mailboxes.ready().is_none_or(Vec::is_empty) {
+        return cx.open_url(&format!("mailto:{}", to.address));
+    }
+    let write = move |window: &mut gpui_kit::Window, cx: &mut App| {
+        page::MailPage::of(window, cx).update(cx, |page, cx| page.write_to(Some(to), window, cx));
+    };
+    go_to_and(MAIL.id, write, cx);
 }

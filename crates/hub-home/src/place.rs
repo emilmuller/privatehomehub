@@ -1,4 +1,4 @@
-use hub_protocol::Location;
+use hub_protocol::{Location, NewPlace};
 use sqlx::Connection;
 use tokio::sync::Mutex;
 use tzf_rs::DefaultFinder;
@@ -71,5 +71,54 @@ impl Home {
             .execute(&mut *tx)
             .await?;
         Ok(tx.commit().await?)
+    }
+
+    /// Every place besides the home itself, whoever added it: a person or the AI.
+    pub async fn places(&self) -> Result<Vec<(Uuid, NewPlace)>> {
+        let rows: Vec<(Uuid, String, String, f64, f64)> = sqlx::query_as(
+            "select p.id, e.name, p.address, p.latitude, p.longitude from places p join entities e on e.id = p.id
+             where not p.is_home and p.latitude between -90 and 90 and p.longitude between -180 and 180
+             order by lower(e.name), p.id",
+        )
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        let place = |(id, name, address, latitude, longitude)| (id, NewPlace { name, address, latitude, longitude });
+        Ok(rows.into_iter().map(place).collect())
+    }
+
+    pub async fn add_place(&self, place: &NewPlace) -> Result<Uuid> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        let id = sqlx::query_scalar("insert into entities (kind, name) values ('place', $1) returning id")
+            .bind(&place.name)
+            .fetch_one(&mut *tx)
+            .await?;
+        sqlx::query("insert into places (id, address, latitude, longitude) values ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(&place.address)
+            .bind(place.latitude)
+            .bind(place.longitude)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// Whether there was such a place.
+    pub async fn rename_place(&self, id: Uuid, name: &str) -> Result<bool> {
+        let renamed = sqlx::query(
+            "update entities set name = $2, updated_at = now()
+             where id = $1 and exists (select from places where id = $1 and not is_home)",
+        );
+        let renamed = renamed.bind(id).bind(name).execute(&mut *self.connection().await?).await?;
+        Ok(renamed.rows_affected() > 0)
+    }
+
+    /// Whether there was such a place.
+    pub async fn remove_place(&self, id: Uuid) -> Result<bool> {
+        let removed = sqlx::query(
+            "delete from entities where id = $1 and exists (select from places where id = $1 and not is_home)",
+        );
+        Ok(removed.bind(id).execute(&mut *self.connection().await?).await?.rows_affected() > 0)
     }
 }

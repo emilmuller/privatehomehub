@@ -6,7 +6,7 @@
 //!
 //! A feature keeps out what nobody looks for with `Home::leave_out_of_search`.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use futures::future::BoxFuture;
 use hub_home::{Home, HomeConnection, PrivateHomes};
@@ -71,6 +71,16 @@ impl Table {
     /// Whether every row has an id, and not only a place in a list that some program keeps for itself.
     pub fn has_things(&self) -> bool {
         self.column("id").is_some_and(|id| id.kind == "uuid") && !self.columns.iter().all(|column| column.left_out)
+    }
+
+    /// Whether a row is no thing and only says that others belong together, such as a project and a file.
+    fn connects(&self) -> bool {
+        self.column("id").is_none() && self.ids().count() > 1
+    }
+
+    /// The columns with ids in them.
+    fn ids(&self) -> impl Iterator<Item = &Column> + Clone {
+        self.columns.iter().filter(|column| column.kind == "uuid" && !column.left_out)
     }
 }
 
@@ -173,8 +183,17 @@ impl Source for HomeSource {
             let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
             let tables = tables(&mut connection).await?;
             let there = tables.iter().filter(|table| table.has_things() && !table.has_details());
-            let there = there.map(|table| format!("select id from {} where id = any($1)", quoted(&table.name)));
-            look(&mut connection, there.collect(), ids).await
+            // What another source tells about is not here, even if it has an entity to be linked with.
+            let there = there.map(|table| {
+                let kind = if table.name == "entities" { "kind".into() } else { as_text(&table.name) };
+                format!("select id from {} where id = any($1) and {kind} <> all($2)", quoted(&table.name))
+            });
+            let there: Vec<String> = there.collect();
+            if there.is_empty() {
+                return Ok(Vec::new());
+            }
+            let there = sqlx::query_scalar(AssertSqlSafe(there.join(" union "))).bind(ids).bind(&self.told);
+            Ok(there.fetch_all(&mut *connection).await?)
         })
     }
 
@@ -208,6 +227,27 @@ impl Source for HomeSource {
             look(&mut connection, mention, ids).await
         })
     }
+
+    fn connected(&self, audience: Audience, id: Uuid) -> BoxFuture<'_, anyhow::Result<Vec<Uuid>>> {
+        Box::pin(async move {
+            let Some(mut connection) = self.connect(audience).await? else { return Ok(Vec::new()) };
+            let tables = tables(&mut connection).await?;
+            let mut connected = Vec::new();
+            for table in tables.iter().filter(|table| table.connects()) {
+                for (from, to) in table.ids().flat_map(|from| table.ids().map(move |to| (from, to))) {
+                    if from.name != to.name {
+                        let (table, from, to) = (quoted(&table.name), quoted(&from.name), quoted(&to.name));
+                        connected.push(format!("select {to} from {table} where {from} = any($1) and {to} is not null"));
+                    }
+                }
+            }
+            if has_links(&mut connection).await? {
+                connected.push("select from_id from links where to_id = any($1)".into());
+                connected.push("select to_id from links where from_id = any($1)".into());
+            }
+            look(&mut connection, connected, &[id]).await
+        })
+    }
 }
 
 pub(crate) async fn things(
@@ -230,7 +270,7 @@ pub(crate) async fn things(
 fn thing(
     id: Uuid,
     rows: &[(&Table, Row)],
-    links: Option<&Vec<String>>,
+    links: Option<&Links>,
     names: &HashMap<Uuid, String>,
     zone: &TimeZone,
 ) -> Option<Thing> {
@@ -267,9 +307,13 @@ fn thing(
     if let Some((_, row)) = entity {
         write(&mut lines, "", row.get("attributes"));
     }
-    for link in links.into_iter().flatten() {
-        lines.push_str(link);
-        lines.push('\n');
+    let mut with: BTreeSet<Uuid> = rows.iter().flat_map(|(table, row)| refers_to(table, row)).collect();
+    if let Some(links) = links {
+        for link in &links.lines {
+            lines.push_str(link);
+            lines.push('\n');
+        }
+        with.extend(&links.others);
     }
     let mut thing = Thing {
         key: Key::new(HomeSource::NAME, id),
@@ -280,6 +324,7 @@ fn thing(
         parts: vec![Part::from(lines.trim().to_owned())],
         at,
         labels: Vec::new(),
+        with: with.into_iter().collect(),
     };
     thing.version = version_of(&thing);
     Some(thing)
@@ -358,8 +403,14 @@ async fn rows<'a>(
     Ok(found.into_iter().map(|(n, id, row)| (&tables[n as usize], id, row.0)).collect())
 }
 
-/// What stands in the table of links, in words.
-async fn links(connection: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Vec<String>>> {
+/// What stands in the table of links about something, in words, and what is at the other ends.
+#[derive(Default)]
+struct Links {
+    lines: Vec<String>,
+    others: Vec<Uuid>,
+}
+
+async fn links(connection: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<HashMap<Uuid, Links>> {
     if !has_links(connection).await? {
         return Ok(HashMap::new());
     }
@@ -371,17 +422,22 @@ async fn links(connection: &mut PgConnection, ids: &[Uuid]) -> sqlx::Result<Hash
     .bind(ids)
     .fetch_all(connection)
     .await?;
-    let mut links: HashMap<Uuid, Vec<String>> = HashMap::new();
+    let mut links: HashMap<Uuid, Links> = HashMap::new();
     for (from, to, from_name, relation, to_name) in found {
         // A thing that everything is about would otherwise be found with every word.
         const MOST: usize = 30;
-        for (id, line) in [
-            (from, format!("{} {to_name}", relation.replace('_', " "))),
-            (to, format!("{from_name} {} {to_name}", relation.replace('_', " "))),
+        // Whoever has to do with more than this is found from the other end.
+        const MOST_OTHERS: usize = 500;
+        for (id, other, line) in [
+            (from, to, format!("{} {to_name}", relation.replace('_', " "))),
+            (to, from, format!("{from_name} {} {to_name}", relation.replace('_', " "))),
         ] {
-            let lines = links.entry(id).or_default();
-            if lines.len() < MOST {
-                lines.push(line);
+            let links = links.entry(id).or_default();
+            if links.lines.len() < MOST {
+                links.lines.push(line);
+            }
+            if links.others.len() < MOST_OTHERS {
+                links.others.push(other);
             }
         }
     }
@@ -457,6 +513,11 @@ fn write(lines: &mut String, name: &str, value: Option<&Value>) {
         Some(Value::Number(number)) => line(&number.to_string()),
         Some(Value::Bool(is_so)) => line(if *is_so { "yes" } else { "no" }),
         Some(Value::Array(all)) => all.iter().for_each(|value| write(lines, &name, Some(value))),
+        // One of several, such as the phone number at work.
+        Some(Value::Object(one)) if one.len() == 2 && one.contains_key("label") && one.contains_key("value") => {
+            let label = one["label"].as_str().filter(|label| !label.trim().is_empty());
+            write(lines, label.unwrap_or(&name), one.get("value"));
+        }
         Some(Value::Object(all)) => all.iter().for_each(|(name, value)| write(lines, name, Some(value))),
         Some(Value::Null) | None => {}
     }

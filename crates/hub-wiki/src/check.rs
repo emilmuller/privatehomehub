@@ -109,7 +109,7 @@ const DENIALS: &[&str] = &[
 /// Says what is wrong with the line, in words for whoever wrote it.
 pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     if grounds.is_empty() {
-        return Err("It has no source. Every line needs one".into());
+        return Err("It has no source. Every line needs one, except headings, which begin with ##".into());
     }
     let mut numbers = HashSet::new();
     let mut has_quote = false;
@@ -143,20 +143,25 @@ pub fn proven(line: &str, grounds: &[Ground]) -> Result<(), String> {
     Ok(())
 }
 
+/// A word that makes the source less sure than the line, and what is said there.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Doubt<'a> {
+    pub word: String,
+    pub sentence: &'a str,
+}
+
 /// What somebody should look at once more, because the source sounds less sure than the line.
-pub fn doubt(line: &str, grounds: &[Ground]) -> Option<String> {
+pub fn doubt<'a>(line: &str, ground: &Ground<'a>) -> Option<Doubt<'a>> {
     let line = Folded::new(line).text;
     let has = |text: &str, words: &[&str]| -> Option<String> {
         text.split(' ').find(|word| words.contains(word)).map(str::to_owned)
     };
-    grounds.iter().find_map(|ground| {
-        let sentence = Folded::new(sentence_around(ground.says, ground.quote)?).text;
-        // Folding makes two words of “don't”.
-        let sentence = sentence.replace(" t ", "t ");
-        [DOUBTS, DENIALS].iter().find_map(|words| {
-            let word = has(&sentence, words)?;
-            has(&line, words).is_none().then(|| format!("The source says “{word}” there, and the line does not"))
-        })
+    let said = sentence_around(ground.says, ground.quote)?;
+    // Folding makes two words of “don't”.
+    let folded = Folded::new(said).text.replace(" t ", "t ");
+    [DOUBTS, DENIALS].iter().find_map(|words| {
+        let word = has(&folded, words)?;
+        has(&line, words).is_none().then(|| Doubt { word, sentence: said.trim() })
     })
 }
 
@@ -236,9 +241,15 @@ mod tests {
 
     #[test]
     fn a_doubt_is_not_lost() {
-        assert!(doubt("Oskar has an allergy to nuts.", &ground("has an allergy to nuts")).unwrap().contains("maybe"));
-        assert!(doubt("Oskar is perhaps allergic to nuts.", &ground("has an allergy to nuts")).is_none());
-        assert!(doubt("Oskar can swim.", &ground("swim yet")).unwrap().contains("cant"));
-        assert!(doubt("The check is on 3 March.", &ground("The check is on 3 March")).is_none());
+        fn doubt(line: &str, quote: &'static str) -> Option<(String, &'static str)> {
+            super::doubt(line, &ground(quote)[0]).map(|doubt| (doubt.word, doubt.sentence))
+        }
+        assert_eq!(
+            doubt("Oskar has an allergy to nuts.", "has an allergy to nuts"),
+            Some(("maybe".into(), "Dear parents, Oskar maybe has an allergy to nuts"))
+        );
+        assert_eq!(doubt("Oskar is perhaps allergic to nuts.", "has an allergy to nuts"), None);
+        assert_eq!(doubt("Oskar can swim.", "swim yet"), Some(("cant".into(), "He can't swim yet")));
+        assert_eq!(doubt("The check is on 3 March.", "The check is on 3 March"), None);
     }
 }

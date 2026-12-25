@@ -1,16 +1,19 @@
 //! What screens notice. A screen that defines `notices()`, such as the chores, points something out to somebody in the
 //! overview of their day, and its buttons run the actions of the screen.
 
+use hub_homes::Shared;
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
-    notices::{Does, Notice, Press, Pressed, Thing, ThingKind},
+    Audience,
+    homes::SCREENS,
+    notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
     screens::{Act, Doing, Noticed},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Asking, Ran, Reach, Row, ScreenError, Screens, Task, defines, list, on_calendar::emoji, run};
+use crate::{Asking, Ran, Row, ScreenError, Screens, Task, heal, list, on_calendar::emoji};
 
 /// More than this from one screen is a list, and that is what the screen is for.
 const MOST: usize = 4;
@@ -24,20 +27,59 @@ struct Deed {
     back: Option<Doing>,
 }
 
+/// What is in the presses of a notice.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Pressing {
+    Deed(Deed),
+    /// Agrees that this home sees everything that a page shows by now.
+    Share {
+        share: Uuid,
+        with: Uuid,
+    },
+}
+
 impl Screens {
+    /// Pages that this person has shared and that show more by now. The other homes wait until they have agreed.
+    async fn outgrown(&self, asked: &Asked) -> Result<Vec<Notice>, ScreenError> {
+        let shared = self.shared().await?.into_iter();
+        let waiting =
+            shared.filter(|(shared, _, shows, _)| shared.given.by.account == asked.user && !shared.given.knows(shows));
+        let notice = |(shared, row, _, audience): (Shared, Row, Vec<String>, Audience)| {
+            let pressing = Pressing::Share { share: row.screen, with: shared.home.id };
+            Notice {
+                id: format!("{}:shared:{}", row.screen, shared.home.id),
+                kind: "shared".into(),
+                icon: emoji(&row.icon).map_or("🏠", |emoji| emoji.as_str()).into(),
+                title: format!("{} now shows more", row.name),
+                text: format!("{} can't see it until you share the new version.", shared.home.name),
+                weight: Weight::default(),
+                at: None,
+                people: vec![],
+                private: audience != Audience::Home,
+                about: None,
+                opens: Some(Thing::new(ThingKind::Screen, row.screen)),
+                presses: serde_json::to_value(pressing)
+                    .map(|with| vec![Press { label: "Share new version".into(), does: Does::Touch(with) }])
+                    .unwrap_or_default(),
+            }
+        };
+        Ok(waiting.map(notice).collect())
+    }
+
     async fn noticed(&self, asked: &Asked) -> Result<Vec<Notice>, ScreenError> {
-        let own = self.private.open(asked.user).await?.home;
-        let viewer = self.viewer(Asking { user: asked.user, person: asked.person }, asked.zone.iana_name()).await?;
+        let asking = Asking { user: asked.user, person: asked.person };
+        let databases = self.databases(asking).await?;
+        let viewer = self.viewer(asking, asked.zone.iana_name()).await?;
         let people = self.family.people().await?;
         let person = |name: &str| people.iter().find(|person| person.name == name).map(|person| person.id);
-        let mut found = Vec::new();
-        for (reach, private) in [
-            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, false),
-            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, true),
-        ] {
-            let rows = list(reach.own).await?;
-            for row in rows.into_iter().filter(|row| defines(&row.code, "notices")) {
-                match run(reach, &row.code, &viewer, Map::new(), Task::Notices).await {
+        let mut found = self.outgrown(asked).await?;
+        for (audience, home) in &databases {
+            let (reach, private) = (self.reach_of(*audience, home), *audience != Audience::Home);
+            found.extend(heal::troubles(home, asked, private).await?);
+            let rows = list(home).await?;
+            for row in rows.into_iter().filter(|row| row.brings().notices) {
+                match heal::show(reach, &row, &viewer, &Map::new(), || Task::Notices).await {
                     Ok(Ran { noticed, .. }) => found.extend(noticed.into_iter().take(MOST).map(|noticed| {
                         let people = noticed.person.as_deref().and_then(person).into_iter().collect();
                         Notice { people, private, ..notice(&row, noticed, asked) }
@@ -79,7 +121,8 @@ fn notice(row: &Row, noticed: Noticed, asked: &Asked) -> Notice {
         icon: icon.map_or("📋", |emoji| emoji.as_str()).into(),
         title: noticed.title,
         text: noticed.text.unwrap_or_default(),
-        weight: noticed.weight,
+        // Nobody can turn off danger, so what the AI wrote does not decide what that is.
+        weight: noticed.weight.min(Weight::Urgent),
         at,
         people: vec![],
         private: false,
@@ -100,7 +143,17 @@ impl Lookout for Screens {
 
     fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
         Box::pin(async {
-            let deed: Deed = serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
+            let deed = match serde_json::from_value(with.clone()).map_err(|error| error.to_string())? {
+                Pressing::Deed(deed) => deed,
+                Pressing::Share { share, with } => {
+                    let item = share.to_string();
+                    let given = self.homes.given(with, SCREENS, &item).await.map_err(|error| error.to_string())?;
+                    let access = given.ok_or("This isn't shared anymore")?.access;
+                    let shared = self.homes.share_thing(asked.user, with, SCREENS, &item, access).await;
+                    shared.map_err(|error| error.to_string())?;
+                    return Ok(Pressed::default());
+                }
+            };
             let zone = asked.zone.iana_name();
             self.act((asked.user, asked.person), deed.screen, deed.doing, zone)
                 .await

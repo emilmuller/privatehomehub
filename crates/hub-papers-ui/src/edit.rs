@@ -5,16 +5,18 @@ use std::sync::Arc;
 use gpui_kit::component::{date_picker::DatePickerState, input::InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Window, div, px};
+use hub_app::seen_by;
 use hub_calendar_ui::Tint;
 use hub_client::protocol::{
-    calendar::{Audience, Calendar, CalendarContent, When},
+    Audience,
+    calendar::{Calendar, CalendarContent, When},
     papers::{Proposal, Suggested},
 };
 use hub_ui::{ActiveStyle, Choice, DateField, Field, Picked, date_state};
 use jiff::civil::DateTime;
 use uuid::Uuid;
 
-use crate::page::Paperwork;
+use crate::suggestions::Suggestions;
 
 pub struct Edit {
     pub proposal: Uuid,
@@ -26,7 +28,7 @@ pub struct Edit {
 }
 
 impl Edit {
-    pub fn new(proposal: &Proposal, window: &mut Window, cx: &mut Context<Paperwork>) -> Self {
+    pub fn new(proposal: &Proposal, window: &mut Window, cx: &mut Context<Suggestions>) -> Self {
         let what = proposal.what.clone();
         let title = cx.new(|cx| InputState::new(window, cx).default_value(what.title().to_owned()));
         title.update(cx, |title, cx| title.focus(window, cx));
@@ -87,7 +89,7 @@ impl Edit {
         what
     }
 
-    pub fn draw(&self, calendars: &Arc<Vec<Calendar>>, cx: &mut Context<Paperwork>) -> impl IntoElement + use<> {
+    pub fn draw(&self, calendars: &Arc<Vec<Calendar>>, cx: &mut Context<Suggestions>) -> impl IntoElement + use<> {
         let style = cx.style();
         let names = if self.to.is_some() { ["Starts", "Ends"] } else { ["Due", ""] };
         let fields = [&self.from, &self.to].into_iter().zip(names);
@@ -98,15 +100,15 @@ impl Edit {
                 let own: Vec<_> = own.collect();
                 let options = own.iter().map(|calendar| {
                     let name = match calendar.audience {
-                        Audience::Family => calendar.details.name.clone(),
-                        Audience::OnlyMe => format!("{} (only you)", calendar.details.name),
+                        Audience::Home => calendar.details.name.clone(),
+                        audience => format!("{} ({})", calendar.details.name, seen_by(audience, cx)),
                     };
                     Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
                 });
                 let options: Vec<_> = options.collect();
                 let ids: Vec<_> = own.iter().map(|calendar| calendar.id).collect();
                 let selected = ids.iter().position(|id| *id == details.calendar);
-                let pick = cx.listener(move |this: &mut Paperwork, index: &usize, _, cx| {
+                let pick = cx.listener(move |this: &mut Suggestions, index: &usize, _, cx| {
                     if let Some(edit) = &mut this.edit
                         && let Suggested::Event(details) | Suggested::Reminder(details) = &mut edit.what
                     {

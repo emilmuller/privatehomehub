@@ -3,36 +3,46 @@
 //! - `source` is where an AI can come from, and `adding` connects it.
 //! - `models` is which ones there are, what each is for, and who steps in when one does not answer.
 //! - `services` is where they run, with their keys, and `limits` what they may cost and do.
+//! - `search` is about the models that the search uses, and has nothing to do with the others.
 
 mod adding;
 mod limits;
 mod models;
+mod search;
 mod services;
 mod source;
 
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Section, failure, online, words};
+use gpui_kit::{AnyElement, AnyView, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, Part, Section, failure, keep_in, online, words};
 use hub_client::{
     Error,
     protocol::{
-        ProblemCode, Role,
+        ProblemCode,
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
     },
 };
-use hub_ui::{ActiveStyle, Icon, Light, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, smooth};
+use hub_ui::{
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, row,
+    smooth,
+};
 
 use adding::Adding;
 use models::Details;
+use search::Search;
 use source::Source;
 
 /// Everything about the models, in the window with the settings.
 pub const MODELS: Section =
-    Section::new("ai-models", "AI models", Icon::Chip, |window, cx| cx.new(|cx| Setup::new(true, window, cx)).into())
-        .for_owners()
-        .setting();
+    Section::new("ai-models", "AI models", Icon::Chip, Setup::open).for_administrators().setting().parts(&[
+        Part::of("Providers", Icon::Chip),
+        Part::of("Fallback models", Icon::Chip),
+        Part::of("Usage and limits", Icon::Chip),
+        Part::of("Embedding model", Icon::Search).entered(Setup::enter_advanced),
+        Part::of("Reranker", Icon::Search).entered(Setup::enter_advanced),
+    ]);
 
 pub struct Setup {
     /// Whether it is a page of the settings. Otherwise it stands where the first AI is still missing.
@@ -44,6 +54,9 @@ pub struct Setup {
     at_home: Vec<AiProvider>,
     adding: Option<Adding>,
     details: Option<Details>,
+    /// The models that find things, as soon as somebody wants to see what is advanced.
+    search: Option<Entity<Search>>,
+    is_advanced: bool,
     is_saving: bool,
     problem: Option<SharedString>,
 }
@@ -70,13 +83,70 @@ fn heading(title: &'static str, text: &'static str, cx: &App) -> impl IntoElemen
 }
 
 impl Setup {
+    /// As the hub has it now, whenever somebody comes to the page.
+    fn open(window: &mut Window, cx: &mut App) -> AnyView {
+        let page = Self::of(window, cx);
+        page.update(cx, |_, cx| Self::load(cx));
+        page.into()
+    }
+
+    fn load(cx: &mut Context<Self>) {
+        let ai = Account::session(cx).ai();
+        let costs = ai.clone();
+        Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
+        Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
+    }
+
+    /// The page of the settings.
+    fn of(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        keep_in(window, cx, |window, cx| Self::new(true, window, cx))
+    }
+
+    fn enter_advanced(window: &mut Window, cx: &mut App) {
+        Self::of(window, cx).update(cx, |this, cx| this.show_advanced(true, cx));
+    }
+
+    fn show_advanced(&mut self, is_advanced: bool, cx: &mut Context<Self>) {
+        self.is_advanced = is_advanced;
+        cx.notify();
+    }
+
+    /// What nobody has to understand, behind a line that opens it.
+    fn advanced(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let style = cx.style();
+        let is_open = self.is_advanced;
+        let chevron = if is_open { Icon::ChevronDown } else { Icon::ChevronRight };
+        let trouble = self.search.as_ref().and_then(|search| search.read(cx).trouble()).filter(|_| !is_open);
+        let (icon, color) = match &trouble {
+            Some(_) => (Icon::Warning, style.colors.waiting_text),
+            None => (Icon::Settings, style.colors.accent_text),
+        };
+        let line = row(
+            icon.size(px(20.)).text_color(color),
+            "Advanced",
+            trouble.unwrap_or_else(|| "The models that search your hub".into()),
+            vec![chevron.size(px(16.)).text_color(style.colors.text_tertiary).into_any_element()],
+            true,
+            cx,
+        );
+        let line = div()
+            .id("advanced")
+            .rounded(style.metrics.card_radius)
+            .hover(|this| this.bg(style.colors.subtle_hover))
+            .on_click(cx.listener(|this, _, _, cx| this.show_advanced(!this.is_advanced, cx)))
+            .child(line);
+        div().pt(px(12.)).flex().flex_col().child(Card::new().flush().child(line)).child(
+            smooth("search")
+                .folded(!is_open)
+                .children(self.search.clone().map(|search| div().pt(px(16.)).child(search))),
+        )
+    }
+
     pub fn new(is_page: bool, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        if cx.global::<Account>().me.role == Role::Owner {
+        if cx.global::<Account>().me.role.is_in_charge() {
+            Self::load(cx);
             let ai = Account::session(cx).ai();
-            let (look, costs) = (ai.clone(), ai.clone());
-            Loaded::fetch(cx, |this: &mut Self| &mut this.spending, async move { costs.spending().await });
-            Loaded::fetch(cx, |this: &mut Self| &mut this.settings, async move { ai.settings().await });
-            let found = online(cx, async move { look.at_home().await });
+            let found = online(cx, async move { ai.at_home().await });
             cx.spawn(async move |this, cx| {
                 if let Ok(found) = found.await {
                     let _ = this.update(cx, |this, cx| {
@@ -95,6 +165,11 @@ impl Setup {
                 .detach();
             }
         }
+        let search = (is_page && cx.global::<Account>().me.role.is_in_charge()).then(|| {
+            let search = cx.new(Search::new);
+            cx.observe(&search, |_, _, cx| cx.notify()).detach();
+            search
+        });
         Self {
             is_page,
             settings: Loaded::Loading,
@@ -103,6 +178,8 @@ impl Setup {
             at_home: Vec::new(),
             adding: None,
             details: None,
+            search,
+            is_advanced: false,
             is_saving: false,
             problem: None,
         }
@@ -224,7 +301,9 @@ impl Setup {
         let body = match (&self.adding, self.settings.ready()) {
             (Some(adding), _) => body.child(div().max_w(px(520.)).child(self.adding(adding, cx)).rise("adding", 0)),
             (None, None) => body.child(self.waiting(cx)),
-            (None, Some(settings)) if settings.models.is_empty() => body.child(self.sources(0, cx)),
+            (None, Some(settings)) if settings.models.is_empty() => {
+                body.child(self.sources(0, cx)).child(self.advanced(cx))
+            }
             (None, Some(settings)) => body
                 .child(self.models(settings, cx))
                 .child(self.standins(settings, cx))
@@ -233,7 +312,8 @@ impl Setup {
                 .child(self.sources(0, cx))
                 .child(heading("Usage and limits", "Set a monthly limit to control costs.", cx))
                 .children(self.limit(settings, cx))
-                .child(self.allowance(settings, cx)),
+                .child(self.allowance(settings, cx))
+                .child(self.advanced(cx)),
         };
         page("ai-models", "AI models", "Choose the models everyone at home uses, and the fallbacks.", body, cx)
             .into_any_element()
@@ -243,13 +323,13 @@ impl Setup {
     fn as_a_welcome(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
-        let (title, words) = match is_owner {
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
+        let (title, words) = match is_in_charge {
             true => ("Choose your AI", "It runs on your hub and works for everyone at home."),
-            false => ("No AI set up", "The hub's owner can set it up here."),
+            false => ("No AI set up", "An administrator can set it up here."),
         };
         let below = match &self.adding {
-            _ if !is_owner => None,
+            _ if !is_in_charge => None,
             Some(adding) => Some(
                 div()
                     .flex()
@@ -286,7 +366,7 @@ impl Setup {
                             .flex_col()
                             .items_center()
                             .gap(px(6.))
-                            .child(div().pb(px(16.)).child(Light::new("setup", px(60.)).working(is_asking)))
+                            .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
                             .child(
                                 div()

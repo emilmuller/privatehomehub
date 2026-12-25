@@ -1,5 +1,6 @@
 mod form;
 mod make;
+mod restore;
 mod start;
 mod view;
 
@@ -14,7 +15,10 @@ use hub_app::{
 };
 use hub_client::{
     Error, Hub, SavedSession, Session, SignUp,
-    protocol::{HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, clean_name, normalize_username},
+    protocol::{
+        FoundBackup, HubLink, LinkDetails, LinkPurpose, MIN_PASSWORD_CHARS, Me, Restored, clean_name,
+        normalize_username,
+    },
 };
 
 use crate::{
@@ -27,6 +31,7 @@ use crate::{
 use form::{Ask, Form, Strength};
 pub use make::PACKAGES;
 use make::{Making, STARTS_BY_ITSELF};
+use restore::Source;
 pub use start::{Again, Start, try_again};
 use start::{find_out, new_here, sign_in, with_code, with_passkey};
 
@@ -80,6 +85,9 @@ pub struct Welcome {
     made: Option<Task<()>>,
     /// The new hub is one that they have just set up here.
     has_made_hub: bool,
+    looks_for_backups: Option<Task<()>>,
+    /// The home that came back a moment ago.
+    restored: Option<Restored>,
     _listens: Subscription,
 }
 
@@ -119,6 +127,24 @@ enum Step {
     SetUp {
         hub: Hub,
         link: HubLink,
+    },
+    /// Or the home comes back from a backup. First, where that is.
+    Backups {
+        hub: Hub,
+        link: HubLink,
+        /// On the disks of the hub's computer. `None` while nobody knows yet.
+        found: Option<Vec<FoundBackup>>,
+    },
+    /// The cloud services it can be with.
+    Services {
+        hub: Hub,
+        link: HubLink,
+    },
+    /// Then what opens it.
+    Restore {
+        hub: Hub,
+        link: HubLink,
+        source: Source,
     },
     /// Choosing how to sign in, with a link that says what for.
     Account {
@@ -210,6 +236,8 @@ impl Welcome {
             found_computer: false,
             made: None,
             has_made_hub: false,
+            looks_for_backups: None,
+            restored: None,
             _listens: listens,
         }
     }
@@ -357,6 +385,7 @@ impl Welcome {
         // A test goes to a hub of its own and has nothing to do with the one that lives here.
         self.looks_here = (self.has_no_hub() && test_account().is_none()).then(|| self.look_here(window, cx));
         self.looks_for_computer = matches!(self.step, Step::There).then(|| self.look_for_computer(window, cx));
+        self.looks_for_backups = matches!(self.step, Step::Backups { .. }).then(|| self.look_for_backups(cx));
         self.busy = false;
         self.shows_help = false;
         self.has_link = false;
@@ -555,6 +584,9 @@ impl Welcome {
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => &[],
             Step::Passkey { .. } | Step::NewPasskey(_) => &[],
             Step::Where | Step::Here | Step::Prepare | Step::Making(_) => &[],
+            Step::Backups { .. } | Step::Services { .. } => &[],
+            Step::Restore { source: Source::Folder, .. } => &[Ask::Folder, Ask::RecoveryKey],
+            Step::Restore { .. } => &[Ask::RecoveryKey],
             Step::Find => &[Ask::Place],
             Step::There => &[Ask::Computer, Ask::Login, Ask::Password],
             Step::SetUp { .. } => &[Ask::HubName, Ask::Name],
@@ -609,6 +641,7 @@ impl Welcome {
             Step::Here => self.submit_here(window, cx),
             Step::There => self.submit_there(window, cx),
             Step::SetUp { .. } => self.submit_names(window, cx),
+            Step::Restore { .. } => self.submit_restore(window, cx),
             Step::Account { .. } => self.submit_account(window, cx),
             Step::SignIn { hub, .. } => {
                 let hub = hub.clone();
@@ -624,7 +657,7 @@ impl Welcome {
                 self.submit_new_passkey(&session, window, cx);
             }
             Step::Looking | Step::Unreachable(_) | Step::Who | Step::Code { .. } | Step::NewCode { .. } => {}
-            Step::Where | Step::Prepare | Step::Making(_) => {}
+            Step::Where | Step::Prepare | Step::Making(_) | Step::Backups { .. } | Step::Services { .. } => {}
         }
         cx.notify();
     }
@@ -668,7 +701,13 @@ impl Welcome {
         self.suggest_username(window, cx);
         if let Step::SetUp { hub, link } = &self.step {
             let hub_name = hub.info().name.clone();
-            let details = LinkDetails { purpose: LinkPurpose::Claim, hub_name, person_name: None, username: None };
+            let details = LinkDetails {
+                purpose: LinkPurpose::Claim,
+                hub_name,
+                person_name: None,
+                username: None,
+                managed_by: vec![],
+            };
             let step = Step::Account { hub: hub.clone(), link: link.clone(), details };
             self.go_to(step, window, cx);
         }
@@ -820,7 +859,7 @@ impl Welcome {
     }
 
     fn fail(&mut self, error: &Error, window: &mut Window, cx: &mut Context<Self>) {
-        use hub_client::protocol::ProblemCode::{LinkNotValid, UsernameTaken};
+        use hub_client::protocol::ProblemCode::{LinkNotValid, UsernameTaken, WrongKey};
         let words = explain(error);
         match (error, &self.step) {
             (Error::WrongCode { left: 1.. }, _) => {
@@ -847,6 +886,9 @@ impl Welcome {
             }
             (Error::Refused(problem), Step::Account { .. }) if problem.code == UsernameTaken => {
                 self.complain(Ask::Username, words, window, cx);
+            }
+            (Error::Refused(problem), Step::Restore { .. }) if problem.code == WrongKey => {
+                self.complain(Ask::RecoveryKey, words, window, cx);
             }
             (Error::Refused(problem), Step::Find) if problem.code == LinkNotValid => {
                 self.complain(Ask::Place, words, window, cx);
@@ -933,6 +975,7 @@ impl Welcome {
         match &self.step {
             Step::SetUp { hub, .. } | Step::Account { hub, .. } | Step::SignIn { hub, .. } => Some(hub),
             Step::Code { hub, .. } | Step::Passkey { hub, .. } => Some(hub),
+            Step::Backups { hub, .. } | Step::Services { hub, .. } | Step::Restore { hub, .. } => Some(hub),
             _ => None,
         }
     }

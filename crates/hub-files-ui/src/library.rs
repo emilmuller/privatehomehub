@@ -137,7 +137,7 @@ fn merge(old: &[WallPhoto], new: Vec<WallPhoto>, gone: &[Uuid]) -> Vec<WallPhoto
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::Space;
+    use hub_client::protocol::Audience;
     use jiff::Timestamp;
 
     use super::*;
@@ -145,7 +145,7 @@ mod tests {
     fn photo(id: u128, taken: i64) -> WallPhoto {
         WallPhoto {
             id: Uuid::from_u128(id),
-            space: Space::Household,
+            space: Audience::Home,
             video: false,
             seconds: None,
             width: None,
@@ -156,6 +156,7 @@ mod tests {
             alike: 0,
             away: false,
             within: None,
+            focus: None,
         }
     }
 

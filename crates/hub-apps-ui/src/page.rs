@@ -1,9 +1,7 @@
-use std::time::Duration;
-
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online, words::ago};
+use hub_app::{Account, Loaded, every_minute, failure, online, words::ago};
 use hub_client::{
     Error,
     protocol::{
@@ -50,16 +48,7 @@ impl Page {
             _ => {}
         })
         .detach();
-        // "Used a minute ago" has to grow older by itself.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        every_minute(cx);
         Self { connected: Loaded::Loading, code, looking: false, wrong_code: None, asking: None, trouble: None }
     }
 
@@ -152,6 +141,12 @@ impl Page {
         } else {
             "Enter these in apps that ask for your hub's address."
         };
+        // Windows has the files in Explorer already, without an app or a password.
+        let text = if cfg!(windows) {
+            format!("{text} To open your hub's files in Windows, use Files in Explorer in Settings instead.")
+        } else {
+            text.to_owned()
+        };
         Some(
             div()
                 .flex()
@@ -174,7 +169,7 @@ impl Page {
         let ready = self.connected.ready().is_some();
         let has_code = self.has_code(cx);
         let code = way(
-            Icon::Sparkle,
+            Icon::Named("key"),
             "Connect with a code",
             "Enter the code the app shows. For newer apps and AI assistants.",
             cx,
@@ -302,10 +297,9 @@ impl Page {
                 .py(px(32.))
                 .child(div().text_subtitle(&style).child("No connected apps"))
                 .child(
-                    div()
-                        .text_body(&style)
-                        .text_color(style.colors.text_secondary)
-                        .child("Use your favorite calendar, mail and AI apps with your hub."),
+                    div().text_body(&style).text_color(style.colors.text_secondary).child(
+                        "Use your favorite calendar and AI apps with your hub, or open its files in other apps.",
+                    ),
                 )
                 .into_any_element();
         }

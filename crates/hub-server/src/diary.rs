@@ -5,7 +5,10 @@ use hub_agent::Agents;
 use hub_calendar::{Own, Providers, Viewer};
 use hub_files::{Diary, DiaryDay};
 use hub_home::{Home, PrivateHomes};
-use hub_protocol::calendar::{AgendaRequest, Audience, Calendar, CalendarContent, Occurrence, When};
+use hub_protocol::{
+    Audience,
+    calendar::{AgendaRequest, Calendar, CalendarContent, Occurrence, When},
+};
 use hub_vault::Vault;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -29,13 +32,22 @@ pub struct HomeDiary {
 impl HomeDiary {
     async fn days(&self, user: Option<Uuid>, first: Date, last: Date) -> anyhow::Result<Vec<DiaryDay>> {
         let owners = self.vault.owners().await?;
-        // Somebody has to look, but without `is_shown` they only see what everybody sees.
-        let whose = owners.into_iter().find(|(id, _)| user.is_none_or(|user| user == *id));
-        let Some((id, person)) = whose else { return Ok(Vec::new()) };
-        let own = Own {
-            home: self.private_homes.open(id).await?.home,
-            is_shown: user.is_some(),
-            viewer: user.map(|user| Viewer { user, person }),
+        let own = match user {
+            // What everybody sees.
+            None => Own::default(),
+            // The albums of a circle, which nobody in it has more to say about than the others may know.
+            Some(circle) if self.private_homes.circles().is_there(circle) => {
+                let own = self.private_homes.open(circle).await?;
+                Own { homes: vec![(Audience::Circle(circle), own.home)], viewer: None }
+            }
+            Some(user) => {
+                let Some((_, person)) = owners.into_iter().find(|(id, _)| *id == user) else { return Ok(Vec::new()) };
+                let homes = self.private_homes.reach(user, person).await?.into_iter();
+                Own {
+                    homes: homes.map(|(audience, own)| (audience, own.home)).collect(),
+                    viewer: Some(Viewer { user, person }),
+                }
+            }
         };
         let zone = TimeZone::system();
         let request = AgendaRequest {
@@ -74,7 +86,7 @@ impl HomeDiary {
 /// and for the moon and the weather.
 fn weight(calendar: &Calendar, occurrence: &Occurrence) -> Option<u8> {
     let is_whole_day = matches!(occurrence.when, When::Days { .. });
-    let own = u8::from(calendar.audience != Audience::OnlyMe);
+    let own = u8::from(calendar.audience != Audience::Private);
     match &calendar.details.content {
         CalendarContent::Live { view } if view == "calendar_birthdays" => Some(BIRTHDAY),
         content if content.has_events() => (occurrence.original.is_none() || is_whole_day).then_some(1 + own),

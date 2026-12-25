@@ -1,4 +1,4 @@
-//! The photos on Home: what somebody wants to see there, and which ones go well behind words.
+//! The photos on Home: which ones go well behind words, and the one that somebody keeps there.
 
 use std::{
     collections::HashMap,
@@ -6,16 +6,16 @@ use std::{
 };
 
 use hub_media::{looks, traits};
-use hub_protocol::{HomeChanges, HomeChoice, HomePhoto, HomePhotos, HomeReason, HomeShows, Space, WallPhoto};
+use hub_protocol::{Audience, HomePhoto, HomePhotos, HomeReason, WallPhoto};
 use hub_vision::{Vector, Vision};
 use image::DynamicImage;
-use jiff::{ToSpan, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
 use uuid::Uuid;
 
 use crate::{Files, FilesError, Result, Viewer, order::sorts};
 
-/// As many as an app gets. Enough to change every time for a day.
+/// As many as an app gets, for whoever wants to see the next one.
 const MOST: usize = 60;
 /// Among how many of the best ones the model looks for what does not belong there.
 const LOOKED_AT: usize = 400;
@@ -74,59 +74,35 @@ struct Candidate {
 }
 
 impl Files {
-    pub async fn home_choice(&self, viewer: &Viewer) -> Result<HomeChoice> {
-        let kept: Option<(Option<Uuid>, Option<Uuid>, bool, String)> =
-            sqlx::query_as("select album, item, theme, changes from home_photos where user_id = $1")
-                .bind(viewer.user)
+    /// The photo that somebody keeps there, and when they chose it.
+    pub(crate) async fn kept_on_home(&self, user: Uuid) -> Result<Option<(Uuid, Timestamp)>> {
+        let kept: Option<(Uuid, SqlTimestamp)> =
+            sqlx::query_as("select item, chosen_at from home_photos where user_id = $1")
+                .bind(user)
                 .fetch_optional(&self.0.pool)
                 .await?;
-        let Some((album, item, theme, changes)) = kept else { return Ok(HomeChoice::default()) };
-        let shows = album.map(HomeShows::Album).or(item.map(HomeShows::Photo)).or(theme.then_some(HomeShows::Theme));
-        let shows = shows.unwrap_or_default();
-        let changes = match changes.as_str() {
-            "every_time" => HomeChanges::EveryTime,
-            "hourly" => HomeChanges::Hourly,
-            _ => HomeChanges::Daily,
-        };
-        Ok(HomeChoice { shows, changes })
+        Ok(kept.map(|(photo, at)| (photo, at.to_jiff())))
     }
 
-    pub async fn choose_for_home(&self, viewer: &Viewer, choice: HomeChoice) -> Result<()> {
-        let (album, item) = match choice.shows {
-            HomeShows::Mix | HomeShows::Theme => (None, None),
-            HomeShows::Album(album) => {
-                self.album_audience(viewer, album).await?;
-                (Some(album), None)
-            }
-            HomeShows::Photo(item) => {
-                if self.item(viewer, item).await?.kind != "photo" {
-                    return Err(FilesError::BadRequest("Home only shows photos".into()));
-                }
-                (None, Some(item))
-            }
+    /// Keeps one photo there, or lets the hub choose again.
+    pub async fn keep_on_home(&self, viewer: &Viewer, photo: Option<Uuid>) -> Result<()> {
+        let Some(photo) = photo else {
+            sqlx::query("delete from home_photos where user_id = $1").bind(viewer.user).execute(&self.0.pool).await?;
+            return Ok(());
         };
-        let changes = match choice.changes {
-            HomeChanges::EveryTime => "every_time",
-            HomeChanges::Hourly => "hourly",
-            HomeChanges::Daily => "daily",
-        };
+        if self.item(viewer, photo).await?.kind != "photo" {
+            return Err(FilesError::BadRequest("Home only shows photos".into()));
+        }
         sqlx::query(
-            "insert into home_photos (user_id, album, item, theme, changes) values ($1, $2, $3, $4, $5)
-             on conflict (user_id) do update set album = excluded.album, item = excluded.item, theme = excluded.theme,
-                 changes = excluded.changes",
+            "insert into home_photos (user_id, item) values ($1, $2)
+             on conflict (user_id) do update set item = excluded.item, chosen_at = excluded.chosen_at",
         )
         .bind(viewer.user)
-        .bind(album)
-        .bind(item)
-        .bind(choice.shows == HomeShows::Theme)
-        .bind(changes)
+        .bind(photo)
         .execute(&self.0.pool)
         .await?;
-        if let Some(item) = item {
-            // They changed their mind about it.
-            self.allow_on_home(viewer, item).await?;
-        }
-        Ok(())
+        // They changed their mind about it.
+        self.allow_on_home(viewer, photo).await
     }
 
     /// Somebody does not want to see this one there again.
@@ -138,7 +114,7 @@ impl Files {
             .bind(item)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("update home_photos set item = null where user_id = $1 and item = $2")
+        sqlx::query("delete from home_photos where user_id = $1 and item = $2")
             .bind(viewer.user)
             .bind(item)
             .execute(&mut *tx)
@@ -156,34 +132,23 @@ impl Files {
         Ok(())
     }
 
-    /// What Home can show on this day. If what somebody chose is empty or in the trash, they see the mix until it is
-    /// back.
+    /// What Home can show on this day. While the photo that somebody keeps there is in the trash, they see the others.
     pub async fn home_photos(&self, viewer: &Viewer, today: Date) -> Result<HomePhotos> {
-        let choice = self.home_choice(viewer).await?;
-        let mut photos = match choice.shows {
-            HomeShows::Theme => return Ok(HomePhotos { choice, photos: Vec::new() }),
-            HomeShows::Mix => Vec::new(),
-            shows => self.chosen_for_home(viewer, shows, today).await?,
+        let kept = self.kept_on_home(viewer.user).await?.map(|(photo, _)| photo);
+        let mut photos = match kept {
+            // It may be private, because this person picked it.
+            Some(_) => self.candidates(viewer, &viewer.audiences(), kept, today).await?,
+            None => vec![],
         };
         if photos.is_empty() {
-            photos = self.mix_for_home(viewer, today).await?;
+            photos = self.best_for_home(viewer, today).await?;
         }
-        let photos = photos.into_iter().map(|photo| photo.show(viewer)).collect();
-        Ok(HomePhotos { choice, photos })
+        Ok(HomePhotos { kept, photos: photos.into_iter().map(|photo| photo.show(viewer)).collect() })
     }
 
-    async fn chosen_for_home(&self, viewer: &Viewer, shows: HomeShows, today: Date) -> Result<Vec<Candidate>> {
-        // The album or the photo may be private, because this person picked it.
-        let mut found = self.candidates(viewer, &viewer.audiences(), shows, today).await?;
-        // An upright photo only shows a small part of itself in a window, so those come last.
-        found.sort_by(|a, b| b.row.fills().cmp(&a.row.fills()).then(b.score.total_cmp(&a.score)));
-        found.truncate(MOST);
-        Ok(found)
-    }
-
-    async fn mix_for_home(&self, viewer: &Viewer, today: Date) -> Result<Vec<Candidate>> {
-        let household = [viewer.audience(Space::Household)];
-        let mut found = self.candidates(viewer, &household, HomeShows::Mix, today).await?;
+    async fn best_for_home(&self, viewer: &Viewer, today: Date) -> Result<Vec<Candidate>> {
+        let household = [viewer.audience(Audience::Home)?];
+        let mut found = self.candidates(viewer, &household, None, today).await?;
         found.retain(|it| {
             it.row.fills() && it.row.sharp.is_none_or(|sharp| sharp >= SHARP) && !is_screenshot(&it.row.name)
         });
@@ -232,14 +197,9 @@ impl Files {
         &self,
         viewer: &Viewer,
         audiences: &[Uuid],
-        shows: HomeShows,
+        only: Option<Uuid>,
         today: Date,
     ) -> Result<Vec<Candidate>> {
-        let (album, item) = match shows {
-            HomeShows::Mix | HomeShows::Theme => (None, None),
-            HomeShows::Album(album) => (Some(album), None),
-            HomeShows::Photo(item) => (None, Some(item)),
-        };
         let rows: Vec<Row> = sqlx::query_as(
             "select i.id, i.audience, i.name, i.blob, i.width, i.height, i.taken_at, p.glimpse,
                     l.sharp, l.unrest, l.light, (select count(*) from hearts h where h.item = i.id) as hearts,
@@ -249,16 +209,13 @@ impl Files {
              left join lateral (select min(t.face_y) as face_top, max(t.face_y + t.face_h) as face_bottom
                                 from tags t where t.item = i.id) f on true
              where i.audience = any($1) and i.kind = 'photo' and i.trashed_at is null
-               and ($2::uuid is not null or $3::uuid is not null
-                    or (i.parent = any(array(select id from out_of_photos))) is not true and i.sort is null
+               and (i.id = $2
+                    or $2 is null and (i.parent = any(array(select id from out_of_photos))) is not true and i.sort is null
                        and (i.stack is null or i.stack = i.id))
-               and ($2::uuid is null or exists (select from album_items ai where ai.album = $2 and ai.item = i.id))
-               and ($3::uuid is null or i.id = $3)
-               and not exists (select from never_on_home n where n.user_id = $4 and n.item = i.id)",
+               and not exists (select from never_on_home n where n.user_id = $3 and n.item = i.id)",
         )
         .bind(audiences)
-        .bind(album)
-        .bind(item)
+        .bind(only)
         .bind(viewer.user)
         .fetch_all(&self.0.pool)
         .await?;
@@ -275,12 +232,16 @@ impl Files {
     /// Looks at previews that have not been measured.
     pub(crate) async fn measure_pictures(&self) -> Result<()> {
         let mut measured = false;
+        // Tried again the next time, for example because the hub is still getting its files back from a backup.
+        let mut missing: Vec<Vec<u8>> = Vec::new();
         loop {
             let next: Option<(Vec<u8>, Vec<u8>, Uuid)> = sqlx::query_as(
                 "select p.source, p.blob, b.audience from previews p join blobs b on b.id = p.source
-                 where p.size = 'large' and not exists (select from looks l where l.source = p.source)
+                 where p.size = 'large' and p.source <> all($1)
+                   and not exists (select from looks l where l.source = p.source)
                    and exists (select from items i where i.blob = p.source and i.kind = 'photo') limit 1",
             )
+            .bind(&missing)
             .fetch_optional(&self.0.pool)
             .await?;
             let Some((source, preview, audience)) = next else {
@@ -297,12 +258,16 @@ impl Files {
                 }
                 Err(FilesError::Picture(error)) => {
                     tracing::warn!("A preview cannot be read: {error}");
-                    hub_media::Looks { sharp: 0., unrest: 1., light: 1., print: Vec::new() }
+                    hub_media::Looks { sharp: 0., unrest: 1., light: 1., focus: (0.5, 0.5), print: Vec::new() }
+                }
+                Err(FilesError::Storage(hub_blobs::Error::NotFound(_))) => {
+                    missing.push(source);
+                    continue;
                 }
                 Err(error) => return Err(error),
             };
             sqlx::query(
-                "insert into looks (source, sharp, unrest, light, print, traits) select id, $2, $3, $4, $5, $6 from blobs where id = $1
+                "insert into looks (source, sharp, unrest, light, print, traits, focus_x, focus_y) select id, $2, $3, $4, $5, $6, $7, $8 from blobs where id = $1
                  on conflict do nothing",
             )
             .bind(source)
@@ -311,6 +276,8 @@ impl Files {
             .bind(seen.light)
             .bind(&seen.print)
             .bind(traits(&seen.print))
+            .bind(seen.focus.0)
+            .bind(seen.focus.1)
             .execute(&self.0.pool)
             .await?;
         }
@@ -416,6 +383,7 @@ impl Candidate {
             alike: 0,
             away: false,
             within: None,
+            focus: None,
         };
         let faces = row.face_top.zip(row.face_bottom).map(|(top, bottom)| (top + bottom) / 2.);
         HomePhoto { photo, reason: self.reason, faces }

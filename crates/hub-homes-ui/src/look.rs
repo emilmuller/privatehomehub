@@ -3,30 +3,11 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Window, div, px};
 use hub_app::HomePeople;
 use hub_client::protocol::homes::PEOPLE;
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, colors_of, switch};
+use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, switch};
 use uuid::Uuid;
-
-/// A home as a small sign with a house on it, in a colour of its own.
-pub fn sign(name: &str, size: Pixels) -> impl IntoElement + use<> {
-    let (light, deep) = colors_of(name);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(size)
-        .rounded(size * 0.3)
-        .bg(gpui_kit::linear_gradient(
-            150.,
-            gpui_kit::linear_color_stop(light, 0.),
-            gpui_kit::linear_color_stop(deep, 1.),
-        ))
-        .text_color(gpui_kit::white())
-        .child(Icon::Home.size(size * 0.5).plain())
-}
 
 /// The icon and the name of a part of the hub that homes share something of.
 pub fn area(id: &str) -> (Icon, &'static str) {
@@ -35,21 +16,11 @@ pub fn area(id: &str) -> (Icon, &'static str) {
         "calendar" | "calendars" => (Icon::Calendar, "Calendar"),
         "photos" => (Icon::Photos, "Photos"),
         "files" => (Icon::Folder, "Files"),
+        "screens" => (Icon::Named("screen"), "Page"),
         "posts" => (Icon::Named("posts"), "Posts"),
         "chats" | "messages" => (Icon::Named("messages"), "Messages"),
         _ => (Icon::Link, "Shared"),
     }
-}
-
-/// A heading with quiet words under it that explain it.
-pub fn heading(title: &'static str, words: impl Into<SharedString>, cx: &App) -> Div {
-    let style = cx.style();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_strong(&style).child(title))
-        .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words.into()))
 }
 
 type Choose = Rc<dyn Fn(Uuid, bool, &mut Window, &mut App)>;
@@ -79,7 +50,7 @@ pub fn who_is_found(
             // One below the other, whatever they say.
             div().w(px(144.)).child(switch).into_any_element()
         } else {
-            let words = if on { "Visible" } else { "Chose to be hidden" };
+            let words = if on { "Visible" } else { "Hidden" };
             div().text_caption(&style).text_color(style.colors.text_secondary).child(words).into_any_element()
         };
         Some(

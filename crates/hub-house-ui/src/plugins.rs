@@ -10,7 +10,7 @@ use hub_client::{
     protocol::plugins::{ChangePlugin, Offer, PLUGINS as TOPIC, Plugin, PluginProgram, PluginState, Plugins},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Light, Notice, Picked, StyledText, Sure, Tone, close_dialog,
+    ActiveStyle, AssistantIcon, Button, Card, Field, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, close_dialog,
     dialog_buttons, menu, open_dialog, page, progress_ring, row, smooth,
 };
 use uuid::Uuid;
@@ -111,7 +111,7 @@ impl PluginsPage {
             PluginState::Trouble { broken: true, why } if plugin.made_here => {
                 let words =
                     format!("The plugin “{}” has an error: {why}. Find the cause and fix it.", plugin.about.name);
-                let button = Button::new(key("repair"), "Fix with AI").icon(Icon::Sparkle);
+                let button = Button::new(key("repair"), "Fix with AI").icon(Icon::Assistant);
                 Some(button.on_click(move |_, _, cx| hub_chat_ui::ask(words.clone(), cx)))
             }
             PluginState::Trouble { broken: false, .. } if !plugin.about.settings.is_empty() => Some(
@@ -161,7 +161,9 @@ impl PluginsPage {
             ));
         let button = Button::new("build", "Create").disabled(is_empty);
         Card::new()
-            .child(div().flex().items_center().gap(px(16.)).child(Light::new("wish-light", px(24.))).child(words))
+            .child(
+                div().flex().items_center().gap(px(16.)).child(AssistantIcon::new("wish-light", px(24.))).child(words),
+            )
             .child(
                 div()
                     .flex()
@@ -262,7 +264,7 @@ impl Render for Inside {
         let made_here = self.program.ready().map(|program| &program.plugin).filter(|plugin| plugin.made_here);
         let (id, name) = (self.id, made_here.map(|plugin| plugin.about.name.clone()));
         let change = name.map(|name| {
-            Button::new("change", "Edit with AI").icon(Icon::Sparkle).on_click(move |_, window, cx| {
+            Button::new("change", "Edit with AI").icon(Icon::Assistant).on_click(move |_, window, cx| {
                 close_dialog(window, cx);
                 hub_chat_ui::ask(format!("I want to change the plugin “{name}” ({id}). Ask me what to change."), cx);
             })

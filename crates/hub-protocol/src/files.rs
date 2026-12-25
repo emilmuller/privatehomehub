@@ -2,17 +2,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Bytes, Edit, HubKey, Talk};
-
-/// Who may see something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Space {
-    /// Everyone with an account on this hub.
-    Household,
-    /// Only the user asking. Not even the owner of the hub.
-    Private,
-}
+use crate::{Audience, Bytes, Edit, HubKey, Talk};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,7 +48,7 @@ pub struct File {
     /// Set for photos that another home shares with this one. They can be looked at and copied, nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeOf>,
-    pub space: Space,
+    pub space: Audience,
     /// The folder it is in. `None` at the top.
     pub parent: Option<Uuid>,
     pub kind: FileKind,
@@ -104,7 +94,7 @@ pub struct File {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewFolder {
-    pub space: Space,
+    pub space: Audience,
     pub parent: Option<Uuid>,
     pub name: String,
     /// Photos in it, and in the folders inside it, are kept for other reasons than to look at them, such as letters.
@@ -115,7 +105,7 @@ pub struct NewFolder {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewUpload {
-    pub space: Space,
+    pub space: Audience,
     pub parent: Option<Uuid>,
     pub name: String,
     pub mime: String,
@@ -148,16 +138,35 @@ pub struct Tree {
     pub cursor: String,
     /// Whether this is all there is. Then everything else that a computer knows of is gone.
     pub complete: bool,
+    /// Every audience this person belongs to right now. What a computer has from any other one is not theirs any more.
+    #[serde(default)]
+    pub spaces: Vec<TreeSpace>,
     /// In no order.
     pub items: Vec<TreeItem>,
     /// What is in the trash, erased, or not for this person any more.
     pub gone: Vec<Uuid>,
+    /// Set if the hub was restored from a backup since the last time: it has lost everything that happened from this
+    /// revision on. What a computer knows from then is newer than what is on the hub.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_from: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeSpace {
+    pub space: Audience,
+    /// What its folder is called for this person. No two have the same name.
+    pub name: String,
+}
+
+/// The folder with the photos and videos of an audience that are in no other folder.
+pub fn photos_folder(name: &str) -> String {
+    format!("Photos ({name})")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeItem {
     pub id: Uuid,
-    pub space: Space,
+    pub space: Audience,
     pub parent: Option<Uuid>,
     pub kind: FileKind,
     pub name: String,
@@ -245,7 +254,7 @@ pub struct ChangeFile {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Destination {
-    pub space: Space,
+    pub space: Audience,
     pub parent: Option<Uuid>,
 }
 
@@ -253,9 +262,12 @@ pub struct Destination {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderPlace {
     pub id: Uuid,
-    pub space: Space,
+    pub space: Audience,
     pub parent: Option<Uuid>,
     pub name: String,
+    /// Set if it belongs to another home that shares it. Of those, only the ones that somebody has seen are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeOf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -274,7 +286,7 @@ pub enum PreviewSize {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WallPhoto {
     pub id: Uuid,
-    pub space: Space,
+    pub space: Audience,
     /// True for a video.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
@@ -299,6 +311,10 @@ pub struct WallPhoto {
     /// See [`File::within`]. Such a picture is not on the wall, but can be looked at like one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub within: Option<Box<Within>>,
+    /// What stays in view where the photo is cut, as shares of its width and height: the faces, or where most is going
+    /// on. Only there where photos are cut, such as in the calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<(f32, f32)>,
 }
 
 fn is_none(count: &u32) -> bool {
@@ -317,7 +333,7 @@ pub enum PhotoSort {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Deed {
     pub id: Uuid,
-    pub space: Space,
+    pub space: Audience,
     pub at: Timestamp,
     pub what: DeedKind,
     /// Of the album.
@@ -351,7 +367,7 @@ pub enum DeedKind {
 /// Whether the hub keeps photos in order by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeepsOrder {
-    pub space: Space,
+    pub space: Audience,
     pub on: bool,
 }
 
@@ -435,6 +451,7 @@ impl WallPhoto {
             alike: 0,
             away: file.home.is_some(),
             within: file.within.clone().map(Box::new),
+            focus: None,
         })
     }
 }
@@ -444,6 +461,9 @@ impl WallPhoto {
 pub struct HomeOf {
     pub id: Uuid,
     pub name: String,
+    /// Whether it lets people here change this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_edit: bool,
 }
 
 /// What was done to a photo, and the file with the photo as it was before.
@@ -468,7 +488,7 @@ pub struct Album {
     /// Set if another home shares it with this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<HomeOf>,
-    pub space: Space,
+    pub space: Audience,
     pub name: String,
     pub count: u64,
     /// The newest photo.
@@ -485,7 +505,7 @@ pub struct Rename {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewAlbum {
-    pub space: Space,
+    pub space: Audience,
     pub name: String,
 }
 

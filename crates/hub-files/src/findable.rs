@@ -6,12 +6,13 @@
 use std::{collections::HashMap, time::Duration};
 
 use futures::future::BoxFuture;
-use hub_index::{Audience, Key, OUTSIDE, Part, Source, Thing};
+use hub_index::{Audience, Key, OUTSIDE, Only, Part, Source, Thing};
+use hub_protocol::homes::ALBUMS;
 use jiff_sqlx::Timestamp;
 use sqlx::{postgres::PgListener, types::Json};
 use uuid::Uuid;
 
-use crate::{Files, Result, elsewhere};
+use crate::{Files, Result};
 
 const NAME: &str = "files";
 /// Where the triggers speak.
@@ -82,7 +83,11 @@ macro_rules! findable {
                               where ai.item = i.id and a.audience = i.audience order by a.name) as albums,
                         (select jsonb_agg(jsonb_build_array(c.id, c.name, c.text) order by c.id)
                          from comments c where c.item = i.id) as said,
-                        coalesce(b.outside, false) as outside, null::uuid as home
+                        coalesce(b.outside, false) as outside, null::uuid as home,
+                        array(select g.person from tags g where g.item = i.id
+                              union select a.id from album_items ai join albums a on a.id = ai.album
+                              where ai.item = i.id and a.audience = i.audience
+                              union select i.parent where i.parent is not null order by 1) as with_ids
                  from items i left join items up on up.id = i.parent left join blobs b on b.id = i.blob
                  left join enclosed e on e.item = i.id
                  left join texts t on t.source = i.blob
@@ -90,11 +95,11 @@ macro_rules! findable {
                    and not exists (select from items m where m.motion = i.id and m.trashed_at is null)
                  union all
                  select a.id, a.audience, 'album', a.name, '', a.created_at, null, null, null, null, null, null, null, null,
-                        null, '{}', '{}', null, false, null
+                        null, '{}', '{}', null, false, null, '{}'::uuid[]
                  from albums a
                  union all
                  select a.id, (select id from audiences where owner is null), 'album', a.name, '', null, null, null, null,
-                        null, null, null, null, null, null, '{}', '{}', null, true, a.home
+                        null, null, null, null, null, null, '{}', '{}', null, true, a.home, '{}'::uuid[]
                  from albums_elsewhere a where a.area = 'photos'
              ) f ",
             $rest
@@ -123,6 +128,8 @@ struct Row {
     outside: bool,
     /// The home that shares it.
     home: Option<Uuid>,
+    /// Who is in it, its albums, and the folder or the document that it is in.
+    with_ids: Vec<Uuid>,
     version: i64,
 }
 
@@ -258,6 +265,7 @@ fn thing(row: Row, home: Option<String>, pages: Vec<Part>) -> Thing {
         parts,
         at: row.at.map(|at| at.to_jiff()),
         labels: row.outside.then(|| OUTSIDE.into()).into_iter().collect(),
+        with: row.with_ids,
     }
 }
 
@@ -311,7 +319,7 @@ impl Source for Files {
             )
             .bind(ids)
             .bind(audience)
-            .bind(elsewhere::AREA);
+            .bind(ALBUMS);
             Ok(there.fetch_all(&self.0.pool).await?)
         })
     }
@@ -342,10 +350,36 @@ impl Source for Files {
         })
     }
 
-    fn look_for<'a>(&'a self, audience: Audience, text: &'a str) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
+    fn inside<'a>(&'a self, audience: Audience, ids: &'a [Uuid]) -> BoxFuture<'a, anyhow::Result<Vec<Uuid>>> {
         Box::pin(async move {
             let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
-            Ok(self.shown(audience, text).await?)
+            // What everybody sees does not say that it is in a private album.
+            let inside = sqlx::query_scalar(
+                "with recursive below as (
+                     select id from items where parent = any($1) and audience = $2 and kind = 'folder'
+                     union select i.id from items i join below b on i.parent = b.id where i.kind = 'folder')
+                 select id from below
+                 union all select i.id from albums a join album_items ai on ai.album = a.id join items i on i.id = ai.item
+                     where a.id = any($1) and a.audience = $2 and i.audience <> $2",
+            )
+            .bind(ids)
+            .bind(audience);
+            Ok(inside.fetch_all(&self.0.pool).await?)
+        })
+    }
+
+    fn look_for<'a>(
+        &'a self,
+        audience: Audience,
+        text: &'a str,
+        only: &'a Only,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<(Uuid, f32)>>> {
+        Box::pin(async move {
+            if !only.is_for(&["photo", "video", "picture"]) {
+                return Ok(Vec::new());
+            }
+            let Some(audience) = self.audience_for(audience).await? else { return Ok(Vec::new()) };
+            Ok(self.shown(audience, text, only).await?)
         })
     }
 

@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Icon, StyledText,
+    ActiveStyle, Icon, Side, StyledText,
     choose::{floats, is_menu_open},
     focus::KeyboardFocus,
     motion::{Opens, PAGE},
@@ -30,6 +30,12 @@ const AROUND: f32 = 8.;
 struct Open(HashMap<WindowId, Bounds<Pixels>>);
 
 impl Global for Open {}
+
+/// Where the name is in every window that has one.
+#[derive(Default)]
+struct Names(HashMap<WindowId, Bounds<Pixels>>);
+
+impl Global for Names {}
 
 /// What happens to the list after a click in it, while it hangs under its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +65,15 @@ fn open(under: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// Opens the list under its name, for what somebody chose on the page and the list tells more about. Where the list is
+/// beside the page, it is there already.
+pub fn open_list(window: &mut Window, cx: &mut App) {
+    let name = cx.try_global::<Names>().and_then(|names| names.0.get(&window.window_handle().window_id()).copied());
+    if let Some(name) = name.filter(|_| list_folds(window, cx)) {
+        open(name, window, cx);
+    }
+}
+
 /// Closes the list that hangs under its name, for a choice in it that is not a click.
 pub fn close_list(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
@@ -71,6 +86,7 @@ pub fn close_list(window: &mut Window, cx: &mut App) {
 /// Forgets a window that is closed.
 pub(crate) fn forget(window: WindowId, cx: &mut App) {
     cx.default_global::<Open>().0.remove(&window);
+    cx.default_global::<Names>().0.remove(&window);
 }
 
 /// Lets Escape close a list that hangs under its name.
@@ -98,8 +114,12 @@ impl RenderOnce for WhereButton {
         let is_open = open_under(window, cx).is_some();
         let is_active = window.is_window_active();
         let focus = KeyboardFocus::of(&ID.into(), window, cx);
-        let spot = window.use_keyed_state("list-of-page-spot", cx, |_, _| Bounds::<Pixels>::default());
-        let measured = spot.clone();
+        let measure = |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+            let id = window.window_handle().window_id();
+            if cx.try_global::<Names>().and_then(|names| names.0.get(&id)) != Some(&bounds) {
+                cx.default_global::<Names>().0.insert(id, bounds);
+            }
+        };
         div()
             .id(ID)
             .role(Role::ComboBox)
@@ -120,13 +140,9 @@ impl RenderOnce for WhereButton {
             .track_focus(&focus.handle)
             .on_click(move |_, window, cx| match open_under(window, cx) {
                 Some(_) => close_list(window, cx),
-                None => open(*spot.read(cx), window, cx),
+                None => open_list(window, cx),
             })
-            .child(
-                canvas(move |bounds, _, cx| measured.update(cx, |spot, _| *spot = bounds), |_, (), _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
+            .child(canvas(measure, |_, (), _, _| {}).absolute().inset_0())
             .child(
                 div()
                     .min_w_0()
@@ -140,21 +156,15 @@ impl RenderOnce for WhereButton {
     }
 }
 
-/// Puts `list`, which is a [`side`](crate::side), beside `page`. Where there is no room for that, it opens under the
+/// Puts `list` beside `page`. Where there is no room for that, it opens under the
 /// name in the toolbar of the page.
-pub fn with_list(
-    list: impl IntoElement,
-    page: impl IntoElement,
-    after: AfterClick,
-    window: &mut Window,
-    cx: &mut App,
-) -> Div {
-    let whole = div().relative().size_full().flex();
-    let page = div().flex_1().min_w_0().h_full().child(page);
+pub fn with_list(list: Side, page: impl IntoElement, after: AfterClick, window: &mut Window, cx: &mut App) -> Div {
     if !list_folds(window, cx) {
         close_list(window, cx);
-        return whole.child(list).child(page);
+        return list.lay(page, cx);
     }
+    let whole = div().relative().size_full().flex();
+    let page = div().flex_1().min_w_0().h_full().child(page);
     let Some(under) = open_under(window, cx) else { return whole.child(page) };
     let away = |_: &ClickEvent, window: &mut Window, cx: &mut App| close_list(window, cx);
     let (all, rail) = (window.viewport_size(), window.viewport_size().width - page_width(window, cx));

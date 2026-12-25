@@ -35,6 +35,24 @@ impl Region {
         self.country.as_deref().is_some_and(|country| THERE.contains(&country))
     }
 
+    /// Where roads have signs with miles on them.
+    pub fn counts_in_miles(&self) -> bool {
+        self.country.as_deref().is_some_and(|country| ["GB", "LR", "MM", "US"].contains(&country))
+    }
+
+    /// Such as `350 m` and `1.2 km`, or `0.7 mi`. As exact as somebody needs it on their way.
+    pub fn distance(&self, metres: f64) -> String {
+        let (small, large, name, of) =
+            if self.counts_in_miles() { (metres * 3.28084, 1609.344, "mi", "ft") } else { (metres, 1000., "km", "m") };
+        let whole = metres / large;
+        match () {
+            () if small < 100. => format!("{:.0} {of}", (small / 5.).round().max(1.) * 5.),
+            () if small < 950. => format!("{:.0} {of}", (small / 10.).round() * 10.),
+            () if whole < 9.95 => format!("{whole:.1} {name}"),
+            () => format!("{whole:.0} {name}"),
+        }
+    }
+
     /// Such as `−3°`.
     pub fn temperature(&self, celsius: f64) -> String {
         let degrees = if self.counts_in_fahrenheit() { celsius * 1.8 + 32.0 } else { celsius }.round() as i32;

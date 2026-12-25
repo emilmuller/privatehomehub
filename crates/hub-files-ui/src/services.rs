@@ -12,6 +12,8 @@ pub struct Question {
 pub struct Service {
     /// Goes with [`Offer::id`](hub_client::protocol::Offer).
     pub id: &'static str,
+    /// The same as in the offer, for where there are no prices.
+    pub name: &'static str,
     /// What is good and bad about it.
     pub about: &'static str,
     /// What to do over there first.
@@ -40,6 +42,7 @@ const AMAZON_SITE: &str = "https://console.aws.amazon.com/s3/home";
 pub const SERVICES: &[Service] = &[
     Service {
         id: "aws-deep-archive-stockholm",
+        name: "Amazon Deep Archive, Stockholm",
         about: ARCHIVE,
         steps: AMAZON_STEPS,
         site: AMAZON_SITE,
@@ -48,6 +51,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "aws-deep-archive-frankfurt",
+        name: "Amazon Deep Archive, Frankfurt",
         about: ARCHIVE,
         steps: AMAZON_STEPS,
         site: AMAZON_SITE,
@@ -56,6 +60,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "aws-standard-stockholm",
+        name: "Amazon S3, Stockholm",
         about: "Fast, but more expensive than the others.",
         steps: AMAZON_STEPS,
         site: AMAZON_SITE,
@@ -64,6 +69,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "backblaze-b2",
+        name: "Backblaze B2",
         about: "Fast. The first 10 GB are free.",
         steps: "Create a private bucket, then an application key that only has access to this bucket.",
         site: "https://secure.backblaze.com/b2_buckets.htm",
@@ -82,6 +88,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "hetzner-storage-box",
+        name: "Hetzner Storage Box",
         about: "Fixed monthly price. Stored in Germany or Finland.",
         steps: "Order a Storage Box, then enable WebDAV and external access in its settings.",
         site: "https://console.hetzner.com",
@@ -102,6 +109,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "cloudflare-r2",
+        name: "Cloudflare R2",
         about: "Fast. The first 10 GB are free.",
         steps: "Create a bucket, then an API token with read and write access to only this bucket.",
         site: "https://dash.cloudflare.com/?to=/:account/r2",
@@ -123,6 +131,7 @@ pub const SERVICES: &[Service] = &[
     },
     Service {
         id: "wasabi",
+        name: "Wasabi",
         about: "Fast. You always pay for at least 1 TB.",
         steps: "Create a bucket in Frankfurt (eu-central-2), and a user with an access key for only this bucket.",
         site: "https://console.wasabisys.com",

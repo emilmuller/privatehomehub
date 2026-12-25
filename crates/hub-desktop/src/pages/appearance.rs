@@ -1,7 +1,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Window, div, px};
-use hub_app::{HomeLocation, HomeThemes, Section};
-use hub_files_ui::PhotoOfTheDay;
+use hub_app::{HomeLocation, HomeThemes, Part, Section};
 use hub_themes::{Choice, Season, Theme, When, themes};
 use hub_ui::{
     ActiveStyle, Appearance, Button, Card, Icon, Notice, PAGE_WIDTH, Place, Segmented, StyledText, ThemePreview, Tick,
@@ -14,13 +13,17 @@ use crate::look;
 pub const APPEARANCE: Section = Section::new("appearance", "Appearance", Icon::Named("art"), |window, cx| {
     cx.new(|cx| AppearancePage::new(window, cx)).into()
 })
-.setting();
+.setting()
+.parts(&[
+    Part::of("Dark mode", Icon::Named("art")),
+    Part::of("Seasonal themes", Icon::Named("art")),
+    Part::of("Holiday themes", Icon::Named("art")),
+]);
 
-/// How the app looks: a theme, light or dark, and the photo on Home.
+/// How the app looks: a theme, and light or dark.
 struct AppearancePage {
     previews: Vec<(&'static Theme, Entity<ThemePreview>)>,
     trouble: Option<SharedString>,
-    photo: Entity<PhotoOfTheDay>,
 }
 
 /// Space between two themes.
@@ -28,12 +31,10 @@ const GAP: f32 = 12.;
 
 impl AppearancePage {
     fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let photo = cx.new(PhotoOfTheDay::new);
-        cx.observe(&photo, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<HomeLocation>(|_, cx| cx.notify()).detach();
         cx.observe_global::<HomeThemes>(|_, cx| cx.notify()).detach();
         let previews = themes().iter().map(|theme| (theme, cx.new(|cx| ThemePreview::new(theme, cx)))).collect();
-        Self { previews, trouble: None, photo }
+        Self { previews, trouble: None }
     }
 
     fn choose(&mut self, change: impl FnOnce(&mut Choice), cx: &mut Context<Self>) {
@@ -187,18 +188,6 @@ impl AppearancePage {
         ))
     }
 
-    fn photo_on_home(&self, cx: &App) -> Card {
-        const ROWS: [(Icon, &str, &str); 2] = [
-            (Icon::Photos, "Photo on Home", "Private photos aren't used unless you select them."),
-            (Icon::Clock, "Change photo", "To skip a photo, select “Not this one” on it."),
-        ];
-        let color = cx.style().colors.text_secondary;
-        let choices = PhotoOfTheDay::choices(&self.photo, cx).into_iter().zip(ROWS).enumerate();
-        choices.fold(Card::new().flush(), |card, (index, (choice, (icon, title, words)))| {
-            card.child(row(icon.size(px(24.)).text_color(color), title, words, vec![choice], index == 0, cx))
-        })
-    }
-
     /// Themes that come and go with the year. Nobody gets them without asking for it.
     fn year(&self, cx: &mut Context<Self>) -> Card {
         let style = cx.style();
@@ -311,8 +300,7 @@ impl Render for AppearancePage {
                 )
                 .child(self.mode(cx))
                 .child(self.themes(window, cx))
-                .child(self.year(cx))
-                .child(self.photo_on_home(cx)),
+                .child(self.year(cx)),
             cx,
         )
     }

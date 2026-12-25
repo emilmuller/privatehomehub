@@ -14,9 +14,10 @@ impl Index {
     /// The whole of these things as they are now, for whoever may see them. The others are missing.
     pub async fn things(&self, reader: &Reader, keys: &[Key]) -> anyhow::Result<Vec<(Audience, Thing)>> {
         let mut things = Vec::new();
+        let audiences = self.audiences(reader);
         for (name, ids) in by_source(keys) {
             let Some(source) = self.source(&name) else { continue };
-            for audience in reader.audiences() {
+            for audience in &audiences {
                 let read = source.read(*audience, &ids).await?;
                 things.extend(read.into_iter().map(|mut thing| {
                     mark(*audience, &mut thing);
@@ -34,14 +35,16 @@ impl Index {
     /// The thing with this id, whatever part of the hub keeps it. The AI knows things by nothing but that.
     pub async fn named(&self, reader: &Reader, id: Uuid) -> Option<Key> {
         let keys: Vec<Key> = self.sources().iter().map(|source| Key::new(source.name(), id)).collect();
-        self.are_there(reader, &keys).await.into_iter().next()
+        let there = self.are_there(reader, &keys).await;
+        keys.into_iter().find(|key| there.contains(key))
     }
 
     /// Which of these are still there for this reader. If nobody can say, they are not.
     pub async fn are_there(&self, reader: &Reader, keys: &[Key]) -> HashSet<Key> {
         let sources = by_source(keys).into_iter().filter_map(|(name, ids)| Some((self.source(&name)?, ids)));
+        let audiences = &self.audiences(reader);
         let asked = sources.flat_map(|(source, ids)| {
-            reader.audiences().iter().map(move |audience| {
+            audiences.iter().map(move |audience| {
                 let (source, ids) = (source.clone(), ids.clone());
                 async move { there(reader, &*source, *audience, &ids).await }
             })

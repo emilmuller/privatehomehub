@@ -22,6 +22,10 @@ pub struct ChatState {
     /// With this, people without an account can ask to join the calls of the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<MeetingLink>,
+    /// When somebody last changed any of this. It tells which of two states is newer after the hub went back to a
+    /// backup.
+    #[serde(default)]
+    pub changed: Timestamp,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

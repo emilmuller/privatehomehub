@@ -9,7 +9,8 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show, show_and,
+    BRING, Go, Hit, HomeAssistant, HubIs, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, now_showing,
+    own_window, show, show_and,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
@@ -18,7 +19,7 @@ use hub_client::{
 };
 use hub_ui::{
     ActiveStyle, Button, Edge, Field, Icon, Kind, Notice, Portrait, RightClickMenu, StyledText, Tone, Toolbar, badge,
-    menu, motion::Rise, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
+    menu, motion::Rise, name_and_time, page_width, progress_ring, screen, side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -204,6 +205,23 @@ impl Messages {
         self.put(id, true, window, cx);
     }
 
+    fn show_message(&mut self, id: Uuid, message: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow && self.only.is_none() {
+            let lead = move |window: &mut Window, cx: &mut App| {
+                Self::of(window, cx).update(cx, |page, cx| page.lead_to(message, cx));
+            };
+            return show_and(thing_of(id, cx), Some(Box::new(lead)), cx);
+        }
+        self.put(id, true, window, cx);
+        self.lead_to(message, cx);
+    }
+
+    fn lead_to(&self, message: Option<Uuid>, cx: &mut Context<Self>) {
+        if let (Some(open), Some(message)) = (&self.open, message) {
+            open.update(cx, |open, cx| open.lead_to(message, cx));
+        }
+    }
+
     /// Puts a chat next to the list. `writes` if somebody wants to write in it.
     fn put(&mut self, id: Uuid, writes: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.back_to = None;
@@ -254,7 +272,7 @@ impl Messages {
 
     // Drawing
 
-    fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let words = self.search.read(cx).value().trim().to_lowercase();
         let view = self.chats.read(cx).view().clone();
@@ -308,10 +326,11 @@ impl Messages {
                         this.child(div().p(px(16.)).text_center().text_caption(&style).child("No results"))
                     }),
             );
-        if self.is_narrow {
-            return content.bg(style.colors.side).into_any_element();
-        }
-        side("chats-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+        content
+    }
+
+    fn list_beside(&self, page: impl IntoElement, window: &Window, cx: &mut Context<Self>) -> Div {
+        side("chats-list", Edge::Left, LIST_WIDTH, self.list(window, cx), cx).lay(page, cx)
     }
 
     /// Chats from other apps, under one line that opens them. Whoever looks for something sees them right away.
@@ -353,6 +372,9 @@ impl Messages {
         for chat in found {
             let id = chat.id;
             let is_selected = selected == Some(id);
+            let time = chat
+                .last()
+                .map(|last| div().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now)));
             let line = div()
                 .id(ElementId::Uuid(id))
                 .role(Role::Tab)
@@ -371,12 +393,9 @@ impl Messages {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().text_body(&style).child(chat.title.clone()))
+                        .child(name_and_time(div().text_body(&style).child(chat.title.clone()), time))
                         .child(div().truncate().text_caption(&style).child(chat.service.clone())),
-                )
-                .children(chat.last().map(|last| {
-                    div().flex_none().text_size(px(11.)).text_color(c.text_tertiary).child(short_time(last, now))
-                }));
+                );
             lines.push(line.into_any_element());
         }
         lines
@@ -666,16 +685,11 @@ impl Entry {
         let is_new = self.unread > 0;
         let time = self.at.map(|at| {
             div()
-                .flex_none()
-                .text_caption(&style)
                 .text_size(px(11.))
                 .text_color(if is_new { c.waiting_text } else { c.text_tertiary })
                 .child(short_time(at, now))
         });
         let title = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
             .text_body(&style)
             .font_weight(if is_new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .child(self.title.clone());
@@ -710,7 +724,7 @@ impl Entry {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().flex().items_center().gap(px(8.)).child(title).children(time))
+                    .child(name_and_time(title, time))
                     .child(div().flex().items_center().gap(px(8.)).h(px(18.)).child(words).children(number)),
             )
     }
@@ -861,14 +875,25 @@ fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.
 pub fn show_chat(chat: Uuid, cx: &mut App) {
+    show_message(chat, None, cx);
+}
+
+/// The same, and leads to one message in it.
+fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| page.show_message(chat, message, window, cx));
+    };
     match own_window(&window_of(chat), cx) {
-        Some(_) => open_apart(chat, cx),
-        None => go_to_and(
-            MESSAGES.id,
-            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.show(chat, window, cx)),
-            cx,
-        ),
+        Some(_) => show_and(thing_of(chat, cx), Some(Box::new(show)), cx),
+        None => go_to_and(MESSAGES.id, show, cx),
     }
+}
+
+/// Leads to a chat, or to a message in it, from what was found or written about it. Only for whoever is in the chat.
+pub fn opens(thing: &Reference, cx: &App) -> Option<Go> {
+    let (chat, message) = (thing.is("messages", "chat")?, thing.part);
+    kept::<Chats>(cx)?.read(cx).view().chat(chat)?;
+    Some(Rc::new(move |_, cx| show_message(chat, message, cx)))
 }
 
 /// For the search for everything.
@@ -876,13 +901,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let chats = Chats::of(cx);
     let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
         let (id, said) = (chat.id, find(chat, words)?);
-        Some(Hit {
-            icon: Icon::Comment,
-            color: None,
-            title: chat.title.clone().into(),
-            note: said.into(),
-            open: Rc::new(move |_, cx| show_chat(id, cx)),
-        })
+        Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
     });
     Task::ready(hits.take(6).collect())
 }
@@ -898,13 +917,13 @@ impl Render for Messages {
         let spot = self.spot(cx);
         if shows_list && self.told != spot {
             self.told = spot;
-            now_showing(whole(spot), MESSAGES.name, MESSAGES.icon, window, cx);
+            now_showing(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
         self.is_narrow = page_width(window, cx) < NARROW;
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {
-            return div().size_full().child(self.list(window, cx));
+            return div().size_full().child(self.list(window, cx).bg(cx.style().colors.side));
         }
         // It was deleted, or somebody else signed in.
         let old = self.old.take_if(|old| !self.old_chats.read(cx).has(old.read(cx).id));
@@ -912,11 +931,7 @@ impl Render for Messages {
         if let Some(old) = &self.old {
             old.update(cx, |old, _| old.room = room);
             let old = div().size_full().child(old.clone());
-            return div()
-                .size_full()
-                .flex()
-                .child(self.list(window, cx))
-                .child(div().flex_1().min_w_0().h_full().child(old));
+            return self.list_beside(old, window, cx);
         }
         if let Some(open) = &self.open {
             open.update(cx, |open, _| open.room = room);
@@ -931,11 +946,8 @@ impl Render for Messages {
                 (if shows_list { toolbar.inner() } else { toolbar }, self.welcome(cx))
             }
         };
-        div()
-            .size_full()
-            .flex()
-            .when(shows_list, |this| this.child(self.list(window, cx)))
-            .child(div().flex_1().min_w_0().h_full().child(screen(toolbar, middle, cx)))
+        let page = screen(toolbar, middle, cx);
+        if shows_list { self.list_beside(page, window, cx) } else { page }
     }
 }
 

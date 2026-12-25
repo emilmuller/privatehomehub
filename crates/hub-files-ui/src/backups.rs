@@ -1,4 +1,4 @@
-//! Where copies of everything are kept, for the owner of the hub.
+//! Where copies of everything are kept, for whoever takes care of the hub.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -10,7 +10,7 @@ use gpui_kit::{App, Focusable};
 use hub_app::{Account, Loaded, Part, Section, failure, on_change, online, words};
 use hub_client::{
     Error, Session,
-    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig},
+    protocol::{Backup, BackupOverview, Disk, Folder, MoveFiles, NewBackup, Offer, PlaceConfig, Role},
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, StyledText, Tone, close_dialog, dialog_buttons,
@@ -26,9 +26,13 @@ use crate::{
 pub const BACKUPS: Section = Section::new("backups", "Storage and backup", Icon::Server, |window, cx| {
     cx.new(|cx| BackupsPage::new(window, cx)).into()
 })
-.parts(&[Part::of("Restore points", Icon::History), Part::of("Recovery key", Icon::Key)])
+.parts(&[
+    Part::of("Restore points", Icon::History),
+    Part::of("Recovery key", Icon::Key),
+    Part::of("Backups", Icon::Server),
+])
 .setting()
-.for_owners();
+.for_administrators();
 
 /// With less room than this the places are below each other.
 const THREE_BESIDE_EACH_OTHER: Pixels = px(620.);
@@ -143,9 +147,25 @@ impl BackupsPage {
             };
             return (Icon::Warning, false, title, format!("{}. {text}", words::capital(problem)));
         }
+        if let Some(returning) = &overview.returning {
+            let text = format!(
+                "{} of {} are back. You can keep using the hub.",
+                words::count(returning.done),
+                files(returning.total)
+            );
+            return (Icon::Download, true, "Restoring your files", text);
+        }
         if overview.lost > 0 {
-            let text = "The originals are damaged or missing. If a backup has them, you can restore them.";
-            return (Icon::Warning, false, "Some files are damaged", format!("{}. {text}", files(overview.lost)));
+            let text = match overview.backups.iter().any(|it| it.frozen) {
+                true => "A backup may have them.",
+                false => "No connected backup has them. If you have another disk with a backup, connect it.",
+            };
+            return (
+                Icon::Warning,
+                false,
+                "Some files are damaged or missing",
+                format!("{}. {text}", files(overview.lost)),
+            );
         }
         if troubled {
             let text = "Your files are fine, but a backup isn't up to date. See below.";
@@ -372,11 +392,28 @@ impl BackupsPage {
             )
             .into_any_element();
         }
-        let text = match (&state.problem, state.succeeded_at) {
+        // Restoring brings back everything as it was then.
+        let text = match (&state.problem, state.databases_at) {
+            _ if let Some(from) = state.waits_until => format!(
+                "The next backup is on {}, in case the old hub is still on. If you've turned it off, select Back up now",
+                words::until(from)
+            ),
+            (Some(problem), Some(then)) if state.waiting > 0 => {
+                let left = match state.waiting {
+                    1 => "1 file isn't".into(),
+                    many => format!("{} files aren't", words::count(many)),
+                };
+                format!("{left} backed up. {problem}. Last backup {}", words::ago(then))
+            }
             (Some(problem), Some(then)) => format!("{problem}. Last backup {}", words::ago(then)),
             (Some(problem), None) => problem.clone(),
             (None, Some(then)) if state.waiting > 0 => {
-                format!("{}, {} pending. Last backup {}", copied(state.files), state.waiting, words::ago(then))
+                format!(
+                    "{}, {} pending. Last backup {}",
+                    copied(state.files),
+                    words::count(state.waiting),
+                    words::ago(then)
+                )
             }
             (None, Some(then)) => format!("{}. Last backup {}", copied(state.files), words::ago(then)),
             (None, None) => format!("{} so far", copied(state.files)),
@@ -435,21 +472,37 @@ impl BackupsPage {
     fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let words = "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere \
-                     safe. Without it, nobody can open your backups.";
+        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let mut words = if is_owner {
+            "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere safe. \
+             Without it, nobody can open your backups."
+        } else {
+            "This key is needed to restore a backup if the hub is lost. It opens everyone's private data too, so only \
+             the hub's owner can see it."
+        }
+        .to_owned();
+        let elsewhere = self.overview.ready().and_then(|all| all.backups.iter().find(|backup| !backup.on_a_disk));
+        if let Some(backup) = elsewhere.filter(|_| is_owner) {
+            words += &format!(" Write down your sign-in details for {}, too.", backup.name);
+        }
         let button = match &self.key {
-            None => Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
-                this.call(
-                    cx,
-                    async move |session: Session| session.recovery_key().await,
-                    |this, key| this.key = Some(key.key.expose().to_owned().into()),
-                );
-            })),
-            Some(_) => Button::new("hide-key", "Hide key").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
-                this.key = None;
-                this.copied = false;
-                cx.notify();
-            })),
+            None if !is_owner => None,
+            None => {
+                Some(Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
+                    this.call(
+                        cx,
+                        async move |session: Session| session.recovery_key().await,
+                        |this, key| this.key = Some(key.key.expose().to_owned().into()),
+                    );
+                })))
+            }
+            Some(_) => {
+                Some(Button::new("hide-key", "Hide key").icon(Icon::Lock).on_click(cx.listener(|this, _, _, cx| {
+                    this.key = None;
+                    this.copied = false;
+                    cx.notify();
+                })))
+            }
         };
         let head = div()
             .flex()
@@ -463,7 +516,7 @@ impl BackupsPage {
                     .child(div().text_subtitle(&style).child("Recovery key"))
                     .child(div().pt(px(4.)).text_body(&style).text_color(c.text_secondary).child(words)),
             )
-            .child(button);
+            .children(button);
         let key = self.key.clone().map(|key| {
             let groups: Vec<SharedString> = key.split('-').map(|group| group.to_owned().into()).collect();
             let group = |group: SharedString| {

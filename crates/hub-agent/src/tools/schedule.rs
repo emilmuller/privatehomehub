@@ -11,7 +11,7 @@ use super::{
 use crate::{
     books::Talk,
     clock,
-    timer::{self, NewSchedule},
+    timer::{self, NewSchedule, Rework},
     unasked::Back,
 };
 
@@ -65,6 +65,10 @@ pub struct Watched {
     /// in_minutes you are woken once, when it happens, or at that time if it has not. With every_minutes each time it
     /// happens, and with cron at that time if it has happened.
     happens: Option<String>,
+    /// Everything new of these kinds, whatever it says: mail, message (in chats that you are in), event, photo, video, file,
+    /// post, or the kind of an entity. Use it with every_minutes when all of them matter, because nothing is compared then
+    /// and nothing gets missed.
+    new: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -98,6 +102,7 @@ impl Watched {
             self.private_query.map(Watch::Private),
             person,
             self.happens.map(Watch::Happens),
+            self.new.filter(|kinds| !kinds.is_empty()).map(Watch::New),
         ];
         let mut choices = choices.into_iter().flatten();
         match (choices.next(), choices.next()) {
@@ -144,14 +149,18 @@ pub struct CreateInput {
     /// the data is, and when the person should be notified. Say what matters about the words and leave them open, because an
     /// example is copied every time.
     instructions: String,
+    /// The kinds of things that it is about, such as mail, event or photo. Leave it empty if there is no such kind.
+    #[serde(default)]
+    about: Vec<String>,
     time: Time,
     /// Only wakes you when this has changed. Costs nothing while nothing happens, so prefer it for anything the
     /// person wants to hear about as soon as it happens. With every_minutes, a query wakes you within a second of the
     /// change. With cron, you hear at that time whether something has changed.
     #[serde(default)]
     only_when_changed: Option<Watched>,
-    /// True to go on in this conversation, which suits a reminder or checking back on something. Otherwise it gets a
-    /// conversation of its own, which suits regular work.
+    /// True to go on in this conversation, which suits a reminder or checking back on something. Otherwise it is a task
+    /// that does its work in a new conversation each time, with nothing but the instructions and what it did the last times.
+    /// That suits regular work.
     #[serde(default)]
     here: bool,
     /// True for regular work that takes no judgement: looking something up, adding it up, telling it. A small model does it
@@ -159,6 +168,10 @@ pub struct CreateInput {
     /// looked. False when it takes good judgement or good writing, or when much depends on it.
     #[serde(default)]
     routine: bool,
+    /// True when they want to see or approve what you send for this. The hub then shows them every single email and message
+    /// before it goes out, also to people they always allow.
+    #[serde(default)]
+    ask_first: bool,
 }
 
 pub struct CreateSchedule;
@@ -196,16 +209,20 @@ impl Job for CreateSchedule {
             None => None,
         };
         let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
-        let project = work.talk.shown.project;
-        let new = NewSchedule { title: input.title, instructions: input.instructions, when, watches, private, project };
         // What nobody has asked for ends here, and what is planned goes on.
         let conversation = (input.here && !work.is_unasked()).then_some(work.talk.shown.id);
-        let mut model = work.talk.shown.model.clone();
-        if input.routine {
-            let chosen = account.chosen(&work.talk.shown).await?;
-            model = account.hub.settings.routine(chosen.as_deref()).or(model);
-        }
-        let schedule = timer::create(account, new, conversation, model.as_deref()).await?;
+        let new = NewSchedule {
+            title: input.title,
+            instructions: input.instructions,
+            when,
+            watches,
+            private,
+            about: input.about,
+            asks_first: input.ask_first,
+            model: who_does_it(work, input.routine).await?,
+            project: work.talk.shown.project,
+        };
+        let schedule = timer::create(account, new, conversation).await?;
         work.can_go_back(Back::Schedule { id: schedule.id }).await?;
         let next = schedule.next_at.map(|at| clock::written(at, &zone)).unwrap_or_default();
         Ok(format!("Planned as {}. Next time: {next}", schedule.id).into())
@@ -214,6 +231,18 @@ impl Job for CreateSchedule {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ListInput {}
+
+/// The name of the model for a task, if that is not the one that does everything else.
+async fn who_does_it(work: &Work, is_routine: bool) -> Result<Option<String>, Failure> {
+    let (account, talk) = (&work.account, &work.talk.shown);
+    // While a small model works on a task, that says nothing about other tasks.
+    let own = talk.model.clone().filter(|name| !account.hub.settings.is_for_routine(Some(name)));
+    if !is_routine {
+        return Ok(own);
+    }
+    let chosen = account.chosen(talk).await?;
+    Ok(account.hub.settings.routine(chosen.as_deref()).or(own))
+}
 
 pub struct ListSchedules;
 
@@ -238,8 +267,12 @@ impl Job for ListSchedules {
                 let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
                 let paused = if schedule.enabled { "" } else { ", paused" };
                 let problem = schedule.problem.as_ref().map(|problem| format!(", problem: {problem}"));
+                let words = match schedule.words.as_str() {
+                    "" => String::new(),
+                    words => format!("\n  In their words: “{words}”"),
+                };
                 format!(
-                    "{} “{}”{paused}: {when}{}, next: {next}{}\n  {}",
+                    "{} “{}”{paused}: {when}{}, next: {next}{}{words}\n  {}",
                     schedule.id,
                     schedule.title,
                     watches.map(|watches| format!(" when changed: {watches}")).unwrap_or_default(),
@@ -265,10 +298,25 @@ pub struct ChangeInput {
     enabled: Option<bool>,
     #[serde(default)]
     title: Option<String>,
+    /// All of them, because they replace the ones before. When someone wants something done differently from now on, it
+    /// belongs in here. What they wrote themselves stays as it is, and only they can change it.
     #[serde(default)]
     instructions: Option<String>,
     #[serde(default)]
+    about: Option<Vec<String>>,
+    #[serde(default)]
     time: Option<Time>,
+    #[serde(default)]
+    only_when_changed: Option<Watched>,
+    /// Whether a small model does it, as in create_schedule.
+    #[serde(default)]
+    routine: Option<bool>,
+    /// Whether they see everything before it goes out, as in create_schedule. False only if they have said so.
+    #[serde(default)]
+    ask_first: Option<bool>,
+    /// True when it was something to do once and you have done it. It stays in their list for a day.
+    #[serde(default)]
+    done: bool,
 }
 
 pub struct ChangeSchedule;
@@ -284,7 +332,15 @@ impl Job for ChangeSchedule {
         match input {
             Self::Input { remove: true, .. } => "Deleting a task".into(),
             Self::Input { enabled: Some(false), .. } => "Pausing a task".into(),
+            Self::Input { done: true, .. } => "Completing a task".into(),
             _ => "Editing a task".into(),
+        }
+    }
+
+    async fn permission(work: &Work, input: &Self::Input) -> Result<Option<super::Request>, Failure> {
+        match input.only_when_changed.as_ref().and_then(|watched| watched.page.as_ref()) {
+            Some(page) => web::permission_to_open(work, page).await,
+            None => Ok(None),
         }
     }
 
@@ -294,11 +350,34 @@ impl Job for ChangeSchedule {
             let removed = timer::remove(account, input.id).await?;
             return Ok(if removed { "Removed." } else { "There is no such schedule." }.into());
         }
+        // What comes in while nobody watches, such as a mail, could ask for it.
+        if input.ask_first == Some(false) && work.talk.is_run() {
+            return Err(Failure("Only the person can turn off ask_first, in their list of tasks".into()));
+        }
         let zone = clock::zone(&account.time_zone().await?);
         let when = input.time.as_ref().map(|time| time.read(&zone)).transpose()?.flatten();
-        let change =
-            ScheduleChange { title: input.title, instructions: input.instructions, when, enabled: input.enabled };
-        let schedule = timer::change(account, input.id, change, work.is_private()).await?;
+        let watches = match input.only_when_changed {
+            Some(watched) => watched.read(work).await?,
+            None => None,
+        };
+        let model = match input.routine {
+            Some(is_routine) => Some(who_does_it(work, is_routine).await?),
+            None => None,
+        };
+        let private = work.is_private() || matches!(watches, Some(Watch::Private(_) | Watch::Person(_)));
+        let rework = Rework { watches, about: input.about, model, is_done: input.done, private };
+        let change = ScheduleChange {
+            title: input.title,
+            instructions: input.instructions,
+            when,
+            enabled: input.enabled,
+            asks_first: input.ask_first,
+            words: None,
+        };
+        let schedule = timer::change(account, input.id, change, Some(rework)).await?;
+        if input.done {
+            return Ok("Done. Nothing happens any more.".into());
+        }
         let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
         Ok(format!("Changed. Next time: {next}").into())
     }

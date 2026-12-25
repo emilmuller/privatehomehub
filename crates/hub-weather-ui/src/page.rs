@@ -15,13 +15,13 @@ use hub_app::{
 use hub_client::{
     Error, Session,
     protocol::{
-        Location, Role,
-        calendar::{Audience, Calendar, CalendarContent, CalendarDetails, NewCalendar},
+        Audience, Location,
+        calendar::{Calendar, CalendarContent, CalendarDetails, NewCalendar},
         weather::Forecast,
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone, Toolbar,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, Side, StyledText, Tone, Toolbar,
     close_list, list_room, menu, open_menu, over_photo, page_width, progress_ring, region, screen, side, side_heading,
     side_item, side_item_with, side_title, with_list,
 };
@@ -386,7 +386,7 @@ impl WeatherPage {
         }
         if has_calendar || spot.place.is_some() {
             let words = if spot.place.is_some() { "Remove" } else { "Remove from calendar" };
-            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Family);
+            let is_shared = spot.calendars.iter().any(|calendar| calendar.audience == Audience::Home);
             let remove = Picked::from(words).icon(Icon::Delete);
             options.push(match (is_shared, spot.place.is_some() && has_calendar) {
                 (true, true) => remove.note("Also from everyone's calendar"),
@@ -405,7 +405,7 @@ impl WeatherPage {
         (options, Rc::new(on_pick))
     }
 
-    fn list(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> Side {
         let items: Vec<_> = all.iter().enumerate().map(|(at, spot)| self.item(at, spot, cx)).collect();
         let content = div().size_full().flex().flex_col().child(side_title("Weather", div(), window, cx)).child(
             div()
@@ -425,7 +425,7 @@ impl WeatherPage {
                     this.child(side_heading("Add places you want to follow, such as a holiday destination.", cx))
                 }),
         );
-        side(LIST, Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+        side(LIST, Edge::Left, LIST_WIDTH, content, cx)
     }
 
     fn toolbar(&self, spot: &Spot, cx: &mut Context<Self>) -> Toolbar {
@@ -463,33 +463,30 @@ impl WeatherPage {
         let (this, spot) = (cx.entity().downgrade(), spot.clone());
         let button =
             Button::new("keep-button", "Add to calendar").icon(Icon::Calendar).busy(self.is_busy).folds().opens_menu();
-        let who = vec![
-            Picked::from("Family").icon(Icon::People).note("Everyone sees it"),
-            Picked::from("Only me").icon(Icon::Lock).note("Private"),
-        ];
+        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
         bar.right(menu("keep", button, Anchor::TopRight, who, move |at, _, cx| {
-            let audience = if at == 0 { Audience::Family } else { Audience::OnlyMe };
+            let audience = if at == 0 { Audience::Home } else { Audience::Private };
             let _ = this.update(cx, |this, cx| this.keep(&spot, audience, cx));
         }))
     }
 
     /// Why there is no forecast.
     fn nothing(&self, spot: &Spot, cx: &mut Context<Self>) -> AnyElement {
-        let is_owner = cx.global::<Account>().me.role == Role::Owner;
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         if spot.place.is_none() && HomeLocation::get(cx).is_none() {
-            let (words, button) = match is_owner {
+            let (words, button) = match is_in_charge {
                 true => (
                     "Used for weather, sunrise and sunset, and the calendar.",
                     Some(
                         Button::new("say-where", "Set location").primary().on_click(|_, _, cx| go_to("your-home", cx)),
                     ),
                 ),
-                false => ("Ask the hub's owner to set it under Settings, Your home.", None),
+                false => ("Ask an administrator to set it under Settings, Your home.", None),
             };
             return empty("No home location set", words, button, cx);
         }
         if !cx.global::<HomeWeather>().get().allowed {
-            let (words, button) = match is_owner {
+            let (words, button) = match is_in_charge {
                 true => (
                     "Forecasts from Yr, the Norwegian weather service. Your hub sends an approximate location (about \
                      1 km) and nothing about you.",
@@ -499,7 +496,7 @@ impl WeatherPage {
                             .on_click(cx.listener(|this, _, _, cx| this.allow(cx))),
                     ),
                 ),
-                false => ("The hub's owner can turn it on under Settings, Your home.", None),
+                false => ("An administrator can turn it on under Settings, Your home.", None),
             };
             return empty("Weather is turned off", words, button, cx);
         }

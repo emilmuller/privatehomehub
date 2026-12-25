@@ -1,7 +1,7 @@
 //! One thing to remember because of a letter: what it is, where it says so, and the buttons to decide.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, SharedString, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, FontWeight, KeyDownEvent, SharedString, div, px};
 use hub_calendar_ui::{Tint, day, when};
 use hub_client::protocol::{
     calendar::{Calendar, EventDetails, When},
@@ -11,27 +11,27 @@ use hub_ui::{ActiveStyle, Avatar, Button, Card, Icon, Kind, Style, StyledText};
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::page::Paperwork;
+use crate::suggestions::Suggestions;
 
-impl Paperwork {
-    pub fn proposal(&self, paper: Uuid, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
+impl Suggestions {
+    pub fn proposal(&self, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         match proposal.state {
-            ProposalState::Waiting => self.waiting(paper, proposal, is_only, cx),
+            ProposalState::Waiting => self.waiting(proposal, is_only, cx),
             ProposalState::Added { .. } => {
                 let words = match &proposal.what {
                     Suggested::Event(details) | Suggested::Reminder(details) => {
                         let calendar = self.calendar(details.calendar).map(|calendar| calendar.details.name.as_str());
                         format!("In {}", calendar.unwrap_or("the calendar"))
                     }
-                    Suggested::Chore(_) => "Added to chores".into(),
+                    Suggested::Chore(_) => "Added to To-do".into(),
                 };
-                self.decided(paper, proposal, Icon::Success, words, "Undo", cx)
+                self.decided(proposal, Icon::Success, words, "Undo", cx)
             }
-            ProposalState::Dismissed => self.decided(paper, proposal, Icon::Close, "Skipped".into(), "Restore", cx),
+            ProposalState::Dismissed => self.decided(proposal, Icon::Close, "Skipped".into(), "Restore", cx),
         }
     }
 
-    fn waiting(&self, paper: Uuid, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn waiting(&self, proposal: &Proposal, is_only: bool, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
         let id = proposal.id;
@@ -41,16 +41,19 @@ impl Paperwork {
         let add = Button::new(button("add"), "Add")
             .when(is_only, Button::primary)
             .busy(is_busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.accept(paper, &[id], cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.accept(&[id], cx)));
 
         if let Some(edit) = edit {
             let fields = edit.draw(&self.calendars, cx).into_any_element();
-            let cancel = Button::new(button("cancel"), "Cancel").on_click(cx.listener(|this, _, _, cx| {
-                this.edit = None;
-                cx.notify();
-            }));
+            let cancel =
+                Button::new(button("cancel"), "Cancel").on_click(cx.listener(|this, _, _, cx| this.stop_edit(cx)));
             let buttons = div().flex().justify_end().gap(px(8.)).pt(px(4.)).child(cancel).child(add);
-            return Card::new().child(fields).child(buttons).into_any_element();
+            let leave = cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.stop_edit(cx);
+                }
+            });
+            return div().on_key_down(leave).child(Card::new().child(fields).child(buttons)).into_any_element();
         }
 
         let change = Button::icon_only(button("change"), Icon::Edit, "Edit").on_click(cx.listener({
@@ -59,7 +62,7 @@ impl Paperwork {
         }));
         let leave_out = Button::icon_only(button("leave-out"), Icon::Close, "Skip")
             .disabled(is_busy)
-            .on_click(cx.listener(move |this, _, _, cx| this.dismiss(paper, id, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.dismiss(id, cx)));
         let remark = |icon: Icon, color, words: String| {
             div()
                 .flex()
@@ -100,7 +103,6 @@ impl Paperwork {
     /// One line for what somebody has decided about.
     fn decided(
         &self,
-        paper: Uuid,
         proposal: &Proposal,
         icon: Icon,
         words: String,
@@ -128,7 +130,7 @@ impl Paperwork {
                 Button::new(SharedString::from(format!("back-{id}")), back)
                     .kind(Kind::Subtle)
                     .busy(self.busy.contains(&id))
-                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(paper, id, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.take_back(id, cx))),
             )
             .into_any_element()
     }
@@ -193,7 +195,7 @@ impl Paperwork {
                 let people = details.people.iter().map(|person| person.person).collect();
                 (self.tint(details.calendar, style), name.unwrap_or_default(), people)
             }
-            Suggested::Chore(chore) => (None, "Chores".into(), chore.who.into_iter().collect::<Vec<_>>()),
+            Suggested::Chore(chore) => (None, "To-do".into(), chore.who.into_iter().collect::<Vec<_>>()),
         };
         let faces = people.into_iter().filter_map(|id| {
             let person = self.people.iter().find(|person| person.id == id)?;

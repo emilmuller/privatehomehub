@@ -1,7 +1,7 @@
 //! Texts the way they are compared: small letters without dots and rings, so that "Kjøleskap" is found by "kjoleskap", and
 //! also if a photo was not sharp enough to see the line through the ø.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, iter};
 
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
@@ -15,8 +15,12 @@ pub struct Folded {
 
 impl Folded {
     pub fn new(original: &str) -> Self {
-        let mut folded = Self::default();
+        let mut folded = Self { text: String::with_capacity(original.len()), at: Vec::with_capacity(original.len()) };
         for (at, letter) in original.char_indices() {
+            if letter.is_ascii() {
+                folded.push(if letter.is_ascii_alphanumeric() { letter.to_ascii_lowercase() } else { ' ' }, at);
+                continue;
+            }
             if is_combining_mark(letter) {
                 continue;
             }
@@ -35,7 +39,6 @@ impl Folded {
                         folded.push('s', at);
                         folded.push('s', at);
                     }
-                    small if small.is_ascii() => folded.push(small, at),
                     small => decompose_canonical(small, |part| {
                         if !is_combining_mark(part) {
                             folded.push(part, at);
@@ -52,7 +55,7 @@ impl Folded {
             return;
         }
         self.text.push(letter);
-        self.at.resize(self.text.len(), at);
+        self.at.extend(iter::repeat_n(at, letter.len_utf8()));
     }
 
     /// Numbers are written in groups, or not, and a zero in a word is an O that was read from a picture.
@@ -61,22 +64,34 @@ impl Folded {
         let is_digit = |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(u8::is_ascii_digit);
         let is_letter =
             |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(|b| !b" 0123456789".contains(b));
-        let mut tidy = Self::default();
-        for (at, letter) in self.text.char_indices() {
+        let is_group = |at: usize| {
+            is_digit(at.checked_sub(1)) && (1..4).all(|next| is_digit(Some(at + next))) && !is_digit(Some(at + 4))
+        };
+        let is_o = |at: usize| {
             let (before, after) = (at.checked_sub(1), Some(at + 1));
-            let is_group = letter == ' '
-                && is_digit(before)
-                && (1..4).all(|next| is_digit(Some(at + next)))
-                && !is_digit(Some(at + 4));
-            let is_o =
-                letter == '0' && (is_letter(before) || is_letter(after)) && !is_digit(before) && !is_digit(after);
-            if !is_group {
-                tidy.push(if is_o { 'o' } else { letter }, self.at[at]);
+            (is_letter(before) || is_letter(after)) && !is_digit(before) && !is_digit(after)
+        };
+        let to_change = |(at, byte): (usize, &u8)| match byte {
+            b' ' => is_group(at),
+            b'0' => is_o(at),
+            _ => false,
+        };
+        let Some(first) = bytes.iter().enumerate().position(to_change) else { return self.trimmed() };
+        let mut tidy = Self { text: self.text[..first].to_owned(), at: self.at[..first].to_vec() };
+        for (at, letter) in self.text[first..].char_indices().map(|(at, letter)| (first + at, letter)) {
+            match letter {
+                ' ' if is_group(at) => {}
+                '0' if is_o(at) => tidy.push('o', self.at[at]),
+                letter => tidy.push(letter, self.at[at]),
             }
         }
-        tidy.text.truncate(tidy.text.trim_end().len());
-        tidy.at.truncate(tidy.text.len());
-        tidy
+        tidy.trimmed()
+    }
+
+    fn trimmed(mut self) -> Self {
+        self.text.truncate(self.text.trim_end().len());
+        self.at.truncate(self.text.len());
+        self
     }
 
     /// Where something in the folded text is in the original.

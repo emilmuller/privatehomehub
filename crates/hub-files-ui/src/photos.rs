@@ -13,20 +13,20 @@ use gpui_kit::{
     px, size, white,
 };
 use hub_app::{
-    Account, BRING, DraggedFiles, Loaded, Section, can_undo, failure, go_to, go_to_and, gone, keep, keep_in, on_change,
-    online, show, words,
+    Account, BRING, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
+    hide_shared, keep, keep_in, offer_access, on_change, online, seen_by, seen_by_icon, share, show, words,
 };
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, ChangeFile, Destination, File, Guess, HomeShows, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
-        PhotoSort, Space, WallPhoto,
+        Album, Audience, ChangeFile, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
+        PhotoSort, WallPhoto, homes::ALBUMS,
     },
 };
 use hub_talk_ui::Listener;
 use hub_ui::{
-    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, StyledText, Tone,
-    Toolbar, begin_lasso, close_dialog, give_up_lasso, is_searching, lasso, list_room, on_scrolled, open_menu,
+    ActiveStyle, AfterClick, Avatar, Button, Edge, Field, Icon, Kind, Lasso, Lassoed, Notice, Picked, Side, StyledText,
+    Tone, Toolbar, begin_lasso, close_dialog, give_up_lasso, is_searching, lasso, list_room, on_scrolled, open_menu,
     page_width, progress_ring, screen, side, side_item, side_title, smooth, switch, with_list,
 };
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
@@ -36,11 +36,10 @@ use crate::{
     chosen::{Chosen, bar, each},
     cover::{follow, photo, portrait as portrait_of, shade},
     files::as_photo,
-    lend,
     library::Library,
     motion::{Rise, mix},
     on_home::show_on_home,
-    order::{Order, OrderEvent},
+    order::{Order, OrderEvent, OrderRow},
     pick::{self, NameForm, ask_name},
     pictures::Pictures,
     slides::can_show,
@@ -58,7 +57,10 @@ pub const PHOTOS: Section = Section::new("photos", "Photos", Icon::Photos, |wind
 })
 .about("Photos, videos and albums")
 .size(1180., 780.)
-.starts(|cx| drop(keep(cx, Talk::new)))
+.starts(|cx| {
+    drop(keep(cx, Talk::new));
+    offer_access(PHOTOS.id, |cx| cx.new(OrderRow::new).into(), cx);
+})
 .creates("Upload photos", |window, cx| {
     let uploads = keep_in(window, cx, Photos::new).read(cx).uploads.clone();
     pick::ask_for_photos(uploads, window, cx);
@@ -250,7 +252,7 @@ impl Photos {
                     let same = matches!((&this.albums, &albums), (Loaded::Ready(old), Ok(new)) if old == new);
                     put(&mut this.albums, albums, &mut this.trouble, cx);
                     if !same {
-                        this.memories = this.look_back();
+                        this.memories = this.look_back(cx);
                         // Photos may have come to the one that is open, or left it.
                         if matches!(this.showing, Showing::Album(_)) {
                             this.refill(cx);
@@ -275,7 +277,7 @@ impl Photos {
 
     fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
         self.wall = library.read(cx).photos.clone();
-        self.memories = self.look_back();
+        self.memories = self.look_back(cx);
         self.refill(cx);
         cx.notify();
     }
@@ -397,7 +399,7 @@ impl Photos {
     }
 
     /// Photos of earlier years around today, and then the newest albums.
-    fn look_back(&self) -> Vec<Card> {
+    fn look_back(&self, cx: &App) -> Vec<Card> {
         let (Some(wall), Some(albums)) = (self.wall.ready(), self.albums.ready()) else { return Vec::new() };
         let today = jiff::ZonedDateTime::now().date();
         let mut cards: Vec<Card> = (1..=30)
@@ -410,7 +412,7 @@ impl Photos {
             })
             .take(2)
             .collect();
-        cards.extend(albums.iter().filter_map(album_card).take(4 - cards.len()));
+        cards.extend(albums.iter().filter_map(|album| album_card(album, cx)).take(4 - cards.len()));
         cards
     }
 
@@ -578,7 +580,7 @@ impl Photos {
     }
 
     /// Copies photos of another home to this one, where they stay.
-    fn keep(&mut self, space: Space, cx: &mut Context<Self>) {
+    fn keep(&mut self, space: Audience, cx: &mut Context<Self>) {
         self.with_chosen(cx, move |session, id| async move {
             session.copy_file(id, Destination { space, parent: None }).await.map(drop)
         });
@@ -597,10 +599,10 @@ impl Photos {
             self.chosen.clear();
         }
         let shown = self.shown.iter().flat_map(|shown| shown.iter());
-        let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Space::Private);
+        let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Audience::Private);
         let (to, words, icon) = match is_private {
-            true => (Space::Household, "Share with everyone at home", Icon::People),
-            false => (Space::Private, "Make private", Icon::Lock),
+            true => (Audience::Home, "Share with everyone at home", Icon::People),
+            false => (Audience::Private, "Make private", Icon::Lock),
         };
         let mut all: Vec<(Picked, Does)> = vec![
             (Picked::from("Open").icon(Icon::Eye), Box::new(move |this, window, cx| this.open(index, window, cx))),
@@ -614,7 +616,7 @@ impl Photos {
             ),
         ];
         // These concern all that are chosen, if it is one of them.
-        let with_all = |does: fn(&mut Photos, Space, &mut Context<Photos>)| -> Does {
+        let with_all = |does: fn(&mut Photos, Audience, &mut Context<Photos>)| -> Does {
             Box::new(move |this, _, cx| {
                 if !this.chosen.contains(&photo) {
                     this.chosen.only(photo);
@@ -632,15 +634,27 @@ impl Photos {
                 });
                 all.push((Picked::from(words).icon(icon), does as Does));
             };
-            keep("Save a copy for everyone at home", Icon::People, Space::Household);
-            keep("Save a private copy", Icon::Lock, Space::Private);
+            keep("Save a copy for everyone at home", Icon::People, Audience::Home);
+            keep("Save a private copy", Icon::Lock, Audience::Private);
+            if let Some(album) = self.album_to_fill() {
+                let leave = Picked::from("Remove from album").icon(Icon::Album).divided();
+                all.push((
+                    leave,
+                    Box::new(move |this, _, cx| {
+                        if !this.chosen.contains(&photo) {
+                            this.chosen.only(photo);
+                        }
+                        this.leave_album(album, cx);
+                    }),
+                ));
+            }
             return self.offer(all, at, window, cx);
         }
         // A video would not hold still behind words, and there is only one place for a photo.
         let is_video = self.shown.iter().flat_map(|shown| shown.iter()).any(|it| it.id == photo && it.video);
         if !is_video && self.chosen.len() <= 1 {
             let show = move |_: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                show_on_home(HomeShows::Photo(photo), cx);
+                show_on_home(photo, cx);
             };
             all.push((Picked::from("Use on Home").icon(Icon::Home), Box::new(show)));
         }
@@ -715,7 +729,7 @@ impl Photos {
         can_undo(move |session| each(session, ids, back), cx);
     }
 
-    fn move_chosen(&mut self, space: Space, cx: &mut Context<Self>) {
+    fn move_chosen(&mut self, space: Audience, cx: &mut Context<Self>) {
         self.with_chosen(cx, move |session, id| async move {
             let to = Destination { space, parent: None };
             let change = ChangeFile { move_to: Some(to), whole: true, ..Default::default() };
@@ -724,7 +738,7 @@ impl Photos {
     }
 
     /// The places to go: everything over time, everybody, and the albums.
-    fn places(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn places(&self, window: &Window, cx: &mut Context<Self>) -> Side {
         let count = self.wall.ready().map(|wall| SharedString::from(words::count(wall.len() as u64)));
         let at = |is_here: bool, to: Showing, item: gpui_kit::Stateful<gpui_kit::Div>, cx: &mut Context<Self>| {
             item.when(!is_here, |this| {
@@ -776,13 +790,13 @@ impl Photos {
             let to = Showing::Album(album.id);
             let icon = match (&album.home, album.space) {
                 (Some(_), _) => Icon::Named("homes"),
-                (None, Space::Private) => Icon::Lock,
-                (None, Space::Household) => Icon::Named("image"),
+                (None, Audience::Home) => Icon::Named("image"),
+                (None, space) => seen_by_icon(space),
             };
             let count = Some(words::count(album.count).into());
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
             let item = match album.home {
-                Some(_) => item,
+                Some(_) => item.on_mouse_down(MouseButton::Right, menu_of_theirs(album.id, album.name.clone())),
                 None => item.on_mouse_down(MouseButton::Right, album_menu(album.id, album.name.clone().into())),
             };
             items.push(at(is_exactly(&to), to, item, cx));
@@ -799,7 +813,7 @@ impl Photos {
             }
         }
         let to = Showing::Order;
-        let item = side_item("order", Icon::Sparkle, "Auto-organize", None, is_exactly(&to), cx);
+        let item = side_item("order", Icon::Assistant, "Auto-organize", None, is_exactly(&to), cx);
         items.push(at(is_exactly(&to), to, item, cx));
         let content = div().size_full().flex().flex_col().child(side_title("Photos", div(), window, cx)).child(
             div()
@@ -829,7 +843,7 @@ impl Photos {
     }
 
     fn toolbar(&self, room: Pixels, window: &Window, cx: &mut Context<Self>) -> Toolbar {
-        let (title, detail) = self.heading();
+        let (title, detail) = self.heading(cx);
         // In a narrow window the search is a button, and takes the place of the title while somebody uses it.
         let is_narrow = room < px(640.);
         let is_searching = is_searching(&self.search, window, cx);
@@ -852,9 +866,10 @@ impl Photos {
             && let Some(album) = self.album(id).filter(|album| album.home.is_none())
         {
             let name = SharedString::from(album.name.clone());
-            let share = Button::new("share-album", "Share").icon(Icon::Named("homes")).kind(Kind::Subtle);
-            let share = share.on_click(move |_, window, cx| lend::ask(id, name.clone(), window, cx));
-            toolbar = toolbar.right(share);
+            let button = Button::new("share-album", "Share").icon(Icon::Named("homes")).kind(Kind::Subtle);
+            let button =
+                button.on_click(move |_, window, cx| share(ToShare::new(ALBUMS, id, name.clone()), window, cx));
+            toolbar = toolbar.right(button);
         }
         // Everywhere else, what is shown has a name that needs the room more. Its photos still change size with the wheel.
         let has_room = if self.showing == Showing::Timeline { !is_narrow } else { room > px(1080.) };
@@ -910,8 +925,14 @@ impl Photos {
         self.albums.ready()?.iter().find(|album| album.id == id)
     }
 
+    /// The album of another home that is shown, if people here can add to it.
+    fn album_to_fill(&self) -> Option<Uuid> {
+        let Showing::Album(id) = self.showing else { return None };
+        self.album(id).filter(|album| album.home.as_ref().is_some_and(|home| home.can_edit)).map(|album| album.id)
+    }
+
     /// The name of the place, and what is there.
-    fn heading(&self) -> (SharedString, SharedString) {
+    fn heading(&self, cx: &App) -> (SharedString, SharedString) {
         let count = self.shown.as_ref().map_or_else(SharedString::default, |shown| photos(shown.len() as u64));
         match &self.showing {
             Showing::Timeline => ("All photos".into(), count),
@@ -926,7 +947,10 @@ impl Photos {
                 let about = self.span().unwrap_or(count);
                 let about = match album.and_then(|album| album.home.as_ref()) {
                     Some(home) => format!("From {}. {about}", home.name).into(),
-                    None => about,
+                    None => match OtherHomes::who_see(ALBUMS, *id, cx) {
+                        seen if seen.is_empty() => about,
+                        seen => format!("{about}. Shared with {}", seen.join(", ")).into(),
+                    },
                 };
                 (name.into(), about)
             }
@@ -1220,28 +1244,35 @@ impl Photos {
         let count = if self.lasso.is_some() { 0 } else { self.chosen.len() };
         if self.is_away() {
             let keep = [
-                ("keep-home", "Save a shared copy", Icon::People, Space::Household),
-                ("keep-mine", "Save a private copy", Icon::Lock, Space::Private),
+                ("keep-home", "Save a shared copy", Icon::People, Audience::Home),
+                ("keep-mine", "Save a private copy", Icon::Lock, Audience::Private),
             ];
-            let keep = keep.map(|(id, words, icon, space)| {
+            let mut keep = Vec::from(keep.map(|(id, words, icon, space)| {
                 let button = Button::new(id, words).icon(icon).kind(Kind::Subtle);
                 button.on_click(cx.listener(move |this, _, _, cx| this.keep(space, cx))).into_any_element()
-            });
-            return bar(count, |_: &mut Window, _: &mut App| keep.into(), none, window, cx);
+            }));
+            keep.extend(self.album_to_fill().map(|album| {
+                Button::new("leave-album", "Remove from album")
+                    .icon(Icon::Album)
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(move |this, _, _, cx| this.leave_album(album, cx)))
+                    .into_any_element()
+            }));
+            return bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
         }
         let all_mine = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
-        let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Space::Private);
+        let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Audience::Private);
         let (to, words, icon) = if shared.is_empty() && !private.is_empty() {
-            (Space::Household, "Share", Icon::People)
+            (Audience::Home, "Share", Icon::People)
         } else {
-            (Space::Private, "Make private", Icon::Lock)
+            (Audience::Private, "Make private", Icon::Lock)
         };
         let this = cx.entity().downgrade();
         let into_album = pick::album(
             "chosen-album",
             pick::quiet("chosen-album-button", "Add to album", Icon::Album),
             self.albums.ready().cloned().unwrap_or_default(),
-            if shared.is_empty() { Space::Private } else { Space::Household },
+            if shared.is_empty() { Audience::Private } else { Audience::Home },
             {
                 let this = this.clone();
                 move |album, _, cx| {
@@ -1295,7 +1326,9 @@ impl Photos {
         let style = cx.style();
         let (icon, title, text) = match self.showing {
             Showing::Found(_) => (Icon::Search, "No results", "Try different words or a person's name."),
-            Showing::Album(id) if self.album(id).is_some_and(|album| album.home.is_some()) => {
+            Showing::Album(id)
+                if self.album_to_fill().is_none() && self.album(id).is_some_and(|album| album.home.is_some()) =>
+            {
                 (Icon::Album, "This album is empty", "Photos show up here when the other home adds them.")
             }
             Showing::Album(_) => (Icon::Album, "This album is empty", "Select photos and add them to this album."),
@@ -1322,7 +1355,8 @@ impl Photos {
     fn content(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.showing {
             Showing::Albums => {
-                let cards: Vec<Card> = self.albums_by_home().into_iter().filter_map(album_card).collect();
+                let cards: Vec<Card> =
+                    self.albums_by_home().into_iter().filter_map(|album| album_card(album, cx)).collect();
                 return self.cards(cards, width - 2. * EDGE, window, cx);
             }
             Showing::People => return self.everybody(window, cx),
@@ -1630,11 +1664,11 @@ fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
     &wall[first..last]
 }
 
-fn album_card(album: &Album) -> Option<Card> {
+fn album_card(album: &Album, cx: &App) -> Option<Card> {
     let text = match (&album.home, album.space) {
         (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
-        (None, Space::Private) => format!("Only you, {}", photos(album.count)),
-        (None, Space::Household) => photos(album.count).to_string(),
+        (None, Audience::Home) => photos(album.count).to_string(),
+        (None, space) => format!("{}, {}", seen_by(space, cx), photos(album.count)),
     };
     Some(Card {
         title: album.name.clone().into(),
@@ -1733,8 +1767,18 @@ impl Render for Photos {
         let page = page.child(self.uploads.clone()).children(self.viewer.clone());
         let page = drop_zone(page, self.uploads.clone(), None, true, cx);
         let screen = screen(self.toolbar(room, window, cx), page, cx);
-        let places = self.places(window, cx).into_any_element();
+        let places = self.places(window, cx);
         with_list(places, screen, AfterClick::Goes, window, cx)
+    }
+}
+
+/// What can be done with an album of another home.
+fn menu_of_theirs(album: Uuid, name: String) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) {
+    move |event, window, cx| {
+        cx.stop_propagation();
+        let name = name.clone();
+        let hide = move |_: usize, _: &mut Window, cx: &mut App| hide_shared(vec![album], format!("“{name}”"), cx);
+        open_menu(event.position, vec![Picked::from("Hide album").icon(Icon::Named("eye-off"))], hide, window, cx);
     }
 }
 
@@ -1743,16 +1787,14 @@ fn album_menu(album: Uuid, name: SharedString) -> impl Fn(&MouseDownEvent, &mut 
     move |event, window, cx| {
         cx.stop_propagation();
         let options = vec![
-            Picked::from("Use on Home").icon(Icon::Home),
-            Picked::from("Share with another home").icon(Icon::Named("homes")),
+            Picked::from("Share with other homes").icon(Icon::Named("homes")),
             Picked::from("Rename").icon(Icon::Edit),
             Picked::from("Delete album").icon(Icon::Delete).divided(),
         ];
         let name = name.clone();
         let pick = move |picked: usize, window: &mut Window, cx: &mut App| match picked {
-            0 => show_on_home(HomeShows::Album(album), cx),
-            1 => lend::ask(album, name.clone(), window, cx),
-            2 => rename_album(album, name.clone(), window, cx),
+            0 => share(ToShare::new(ALBUMS, album, name.clone()), window, cx),
+            1 => rename_album(album, name.clone(), window, cx),
             _ => delete_album(album, cx),
         };
         open_menu(event.position, options, pick, window, cx);

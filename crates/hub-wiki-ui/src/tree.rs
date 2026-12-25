@@ -1,0 +1,116 @@
+//! The folders of a wiki with the pages in them, as rows below each other.
+
+use std::collections::{BTreeMap, HashSet};
+
+use hub_client::protocol::wiki::WikiCard;
+use hub_ui::search_key;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row<'a> {
+    Folder { path: String, name: String, depth: usize, is_open: bool },
+    Page { card: &'a WikiCard, depth: usize },
+}
+
+#[derive(Default)]
+struct Folder<'a> {
+    /// By how they are sorted, with the name as people wrote it.
+    folders: BTreeMap<String, (String, Folder<'a>)>,
+    pages: Vec<&'a WikiCard>,
+}
+
+/// Folders first, and everything by its name. What is in a folder that is `folded` is left out.
+pub fn rows<'a>(cards: impl IntoIterator<Item = &'a WikiCard>, folded: &HashSet<String>) -> Vec<Row<'a>> {
+    let mut root = Folder::default();
+    for card in cards {
+        let steps = card.folder.split('/').filter(|step| !step.is_empty());
+        let folder = steps.fold(&mut root, |folder, step| {
+            &mut folder.folders.entry(search_key(step)).or_insert_with(|| (step.into(), Folder::default())).1
+        });
+        folder.pages.push(card);
+    }
+    let mut rows = Vec::new();
+    root.put(&mut rows, "", 0, folded);
+    rows
+}
+
+impl<'a> Folder<'a> {
+    fn put(mut self, rows: &mut Vec<Row<'a>>, above: &str, depth: usize, folded: &HashSet<String>) {
+        for (name, folder) in self.folders.into_values() {
+            let path = if above.is_empty() { name.clone() } else { format!("{above}/{name}") };
+            let is_open = !folded.contains(&path);
+            rows.push(Row::Folder { path: path.clone(), name, depth, is_open });
+            if is_open {
+                folder.put(rows, &path, depth + 1, folded);
+            }
+        }
+        self.pages.sort_by_cached_key(|card| search_key(&card.name));
+        rows.extend(self.pages.into_iter().map(|card| Row::Page { card, depth }));
+    }
+}
+
+/// Every folder there is, also those that only have other folders in them.
+pub fn folders<'a>(cards: impl IntoIterator<Item = &'a WikiCard>) -> Vec<String> {
+    let all = rows(cards, &HashSet::new()).into_iter();
+    all.filter_map(|row| if let Row::Folder { path, .. } = row { Some(path) } else { None }).collect()
+}
+
+/// Whether all of the words are somewhere in what is known about a page.
+pub fn fits(card: &WikiCard, words: &str) -> bool {
+    let all = search_key(&format!("{} {} {}", card.name, card.about, card.folder));
+    search_key(words).split_whitespace().all(|word| all.contains(word))
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_client::protocol::Audience;
+    use jiff::Timestamp;
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn card(folder: &str, name: &str) -> WikiCard {
+        WikiCard {
+            of: Audience::Home,
+            id: Uuid::now_v7(),
+            folder: folder.into(),
+            name: name.into(),
+            about: "What we know about it".into(),
+            changed_at: Timestamp::UNIX_EPOCH,
+            changed_by: None,
+            always: false,
+            lines: 1,
+            open: 0,
+        }
+    }
+
+    fn drawn(rows: &[Row<'_>]) -> Vec<String> {
+        let line = |row: &Row<'_>| match row {
+            Row::Folder { name, depth, is_open, .. } => {
+                format!("{}{name}{}", " ".repeat(*depth), if *is_open { "/" } else { "" })
+            }
+            Row::Page { card, depth } => format!("{}{}", " ".repeat(*depth), card.name),
+        };
+        rows.iter().map(line).collect()
+    }
+
+    #[test]
+    fn pages_stand_in_their_folders() {
+        let cards = [
+            card("", "Wi-Fi"),
+            card("House/Kitchen", "Dishwasher"),
+            card("house", "Boiler"),
+            card("Family", "Émilie"),
+            card("Family", "Emma"),
+            card("House", "Address"),
+        ];
+        let all = rows(&cards, &HashSet::new());
+        assert_eq!(
+            drawn(&all),
+            ["Family/", " Émilie", " Emma", "House/", " Kitchen/", "  Dishwasher", " Address", " Boiler", "Wi-Fi"]
+        );
+        let folded = HashSet::from(["House".to_owned()]);
+        assert_eq!(drawn(&rows(&cards, &folded)), ["Family/", " Émilie", " Emma", "House", "Wi-Fi"]);
+        assert_eq!(folders(&cards), ["Family", "House", "House/Kitchen"]);
+        assert!(fits(&cards[3], "emilie know") && !fits(&cards[3], "emma"));
+    }
+}

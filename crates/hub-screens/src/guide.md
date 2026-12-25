@@ -36,8 +36,9 @@ function glance() {
 - `view(state)` returns what is to be seen. It can only read. Return an array; `null` and `false` in it are left out, and plain text is fine.
 - `actions` holds what people can do. An action gets one object with what you passed on and what was typed, and `state` second. It runs in one transaction, and `throw new Error("This is already on the list")` undoes it and shows the message. Return a text only for something that cannot be seen on the screen, such as that someone was told. Never return one that says it worked.
 - `glance()` is optional: the one thing worth knowing on the Home page, or `null` when there is nothing to say.
-- `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. Return only what is between the two days, both included.
+- `calendar(from, to)` is optional, for a screen whose things have a day: whoever wants to can then see them in the calendar. It returns items like those of a list with `day: "2026-12-24"`, and if they have one `time: "17:00"` and `minutes`. `check` is what ticking there does, and `move: act("move", { id })` is what dragging to another day does: the action gets the new `day`, and `time` if it has one. With an action named `plan({ title, day })`, people can also add something there. Return only what is between the two days, both included.
 - `notices()` is optional, for what `me` should do something about: something is late, nobody has taken it on, a warranty ends soon. It appears in the overview of their day among what the rest of the hub noticed, so return only what really needs them and never what is merely new or going well. Usually that is nothing. Return objects with an `id` that stays the same while it is about the same, a `kind` such as "late", `title` and `text` in a few words, `weight` ("note" for most, such as a chore that is late, "matters" when something goes wrong if nobody does anything, "urgent" when that is today), and `day`, `time` and `person` if they apply. Up to two `buttons` take care of it with one press: `button("Done", act("tick", { id, done: true }), { undo: act("tick", { id, done: false }) })`. Say many of the same as one.
+- `adds`, `replaces` and `rules` are optional as well, see “Changing the rest of the app”.
 - `state` is an object that stays while someone looks at the screen, for each person on their own. Keep choices there, not data.
 
 ## What makes a screen good
@@ -48,4 +49,44 @@ function glance() {
 - It works when there is nothing yet and when there are a thousand rows (use limit, search or tabs).
 - Everything people add can be changed and removed again. Ask with `confirm` only before something that is lost for good.
 - Connect it to what is there already: people instead of names typed again, the calendar for what has a date.
-- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everyone” and “Only me”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.
+- When people want something both together and each for themselves, make a shared and a private screen with the same name. In the app they are one place with a switch between “Everyone at home” and “Private”. They are still two programs with tables of their own: a change to one leaves the other as it is, so change both if it is good for both.
+- People can share a page with other homes. Everyone there sees what it shows, and a new version that reads other tables only after someone has shared it again. So do not show more than the page needs, and leave out events in the calendars of other homes (`calendars.content->>'type' = 'shared'`) unless it is about them.
+
+## Changing the rest of the app
+A program does not need a page of its own. Leave out `view` when something belongs to what the app shows already, or happens in the background.
+
+`adds` puts something into the pages of the app. Each function gets the thing people are looking at and returns parts like `view` does, or nothing if there is nothing to say. Its actions are those of the program.
+
+```js
+const adds = {
+    "calendar.event"(event) {
+        const people = sql`select id as value, name as label from entities join people using (id) order by name`;
+        const [drive] = sql`select who from drives where id = ${event.id}`;
+        return [fields([field("who", "Driver", { kind: "choice", options: people, value: drive?.who, optional: true })], act("drive", { id: event.id }))];
+    },
+};
+const actions = {
+    drive({ id, who }) { sql`insert into drives (id, who) values (${id}, ${who || null}) on conflict (id) do update set who = excluded.who`; },
+};
+const rules = {
+    when: ["drives", "events"],
+    run() {
+        sql`delete from links where relation = 'drives to' and not exists (select 1 from drives where id = to_id and who = from_id)`;
+        sql`insert into links (from_id, relation, to_id) select who, 'drives to', id from drives where who is not null on conflict do nothing`;
+    },
+};
+```
+
+Where it can add something:
+{spots}
+- A whole page, by its id. What you return stands beside it. The pages are {pages}.
+
+The thing has `id`, `name`, `kind`, `day` and `place`, which is "home" or "private". Keep what people enter in a table whose id refers to entities, so that it goes when the thing goes. A shared program is only asked about things in home, because it must not know of anything private. For private things too, make a private one as well.
+
+`const replaces = "weather";` makes `view` stand in for that page. The page people know comes back when the program is removed or breaks. Prefer `adds` when only something is missing. For everyone, only the owner of the home can do this.
+
+`rules` puts something right in the background, whether or not someone has the app open: `when` lists tables, and it runs whenever one of them changes; `every: "minute" | "hour" | "day"` is for what depends on the time, and a day begins at midnight at home. `run` says how things should be, not what to do about one change: it has to find by itself what is not right yet, and change nothing when all is well. The hub runs it twice to check that. `me` is null in a shared rule. A rule can use devices. For what needs judgement, or is about the world outside of this home, make a schedule instead.
+
+When a program breaks later, the hub goes back to the version before and tells whoever made it. People can undo every change under Settings > Customize.
+
+To pin, hide or rename pages, use the actions app.pages and app.change. That needs no program.

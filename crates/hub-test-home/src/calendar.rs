@@ -1,21 +1,18 @@
 //! A calendar that looks like a family lives with it, around whatever day it is today.
 
+use anyhow::Context;
 use hub_client::{
     Session,
-    protocol::{
-        Location,
-        calendar::*,
-        screens::{Doing, Touch},
-    },
+    protocol::{Audience, Location, calendar::*},
 };
 use jiff::{ToSpan, ZonedDateTime, civil::Date};
-use serde_json::{Value, json};
+use serde_json::json;
 use uuid::Uuid;
 
-use crate::family::Family;
+use crate::{family::Family, to_do};
 
 /// What a calendar is filled with: in which week from this one, and what somebody would type on the Monday of it.
-type Plans = &'static [(i32, &'static str)];
+pub type Plans = &'static [(i32, &'static str)];
 
 const FAMILY: Plans = &[
     (-20, "Pizza night every Friday at 6pm"),
@@ -94,13 +91,13 @@ const ICONS: &[(&str, &str)] = &[
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
     let (bob, alice) = (&family.bob, &family.alice);
     let home = named(bob, "Family").await?;
-    let kids = add(bob, Audience::Family, "Kids", "#F0803C", None, CalendarContent::Events).await?;
-    let work = add(alice, Audience::Family, "Alice's work", "#12A383", Some("💼"), CalendarContent::Events).await?;
+    let kids = add(bob, Audience::Home, "Kids", "#F0803C", None, CalendarContent::Events).await?;
+    let work = add(alice, Audience::Home, "Alice's work", "#12A383", Some("💼"), CalendarContent::Events).await?;
     let sky = ["full-moon", "new-moon", "hanukkah", "eid-al-fitr", "easter-sunday", "lunar-new-year", "diwali"];
     let sky = CalendarContent::SpecialDays { days: sky.map(Into::into).into() };
-    add(bob, Audience::Family, "Moon and feasts", "#6D66E3", Some("🌙"), sky).await?;
+    add(bob, Audience::Home, "Moon and feasts", "#6D66E3", Some("🌙"), sky).await?;
     let both = CalendarContent::Combined { calendars: vec![home, kids] };
-    add(bob, Audience::Family, "Family and kids", "#7A8794", None, both).await?;
+    add(bob, Audience::Home, "Family and kids", "#7A8794", None, both).await?;
 
     weather(bob, "Weather", None).await?;
     // Where Alice was for work, and somewhere without any sun this time of the year.
@@ -135,74 +132,25 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
         kind: kind.map(Into::into),
     };
     let there = ready("IN", Some("RJ"), None);
-    add(bob, Audience::Family, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
-    add(bob, Audience::Family, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
-    chores(bob).await
-}
-
-/// What there is to do, who does it, how many days from now, and whether it is done.
-const CHORES: &[(&str, &str, Option<i32>, bool)] = &[
-    ("Sort the recycling", "Emma", Some(-1), true),
-    ("Take out the bins", "Leo", Some(0), false),
-    ("Bring back the library books", "Bob", Some(-1), false),
-    ("Wrap the presents", "Alice", Some(1), false),
-    ("Bake ginger biscuits", "Rose", Some(1), true),
-    ("Water the plants", "Emma", Some(3), false),
-    ("Take out the bins again", "Leo", Some(7), false),
-    ("Fix the hall lamp", "Bob", None, false),
-];
-
-/// Fills the screen for chores the way people do, which also puts them into the calendar.
-async fn chores(session: &Session) -> anyhow::Result<()> {
-    let screens = session.screens().await?;
-    let screen = screens.into_iter().find(|screen| screen.name == "Chores").map(|screen| screen.id);
-    let screen = screen.ok_or_else(|| anyhow::anyhow!("there is no screen for chores"))?;
-    let run = async |action: &str, values: Value| {
-        let doing = Doing { action: action.into(), with: Default::default(), values: serde_json::from_value(values)? };
-        anyhow::Ok(session.screen(screen, &Touch { act: Some(doing), ..Touch::default() }).await?)
-    };
-    let people = session.people().await?;
-    let today = ZonedDateTime::now().date();
-    for (name, who, days, done) in CHORES {
-        let look = run("add", json!({ "name": name })).await?;
-        let Some(id) = id_of(&serde_json::to_value(look)?, name) else { continue };
-        let who = people.iter().map(|person| &person.person).find(|person| person.name.starts_with(who));
-        let due = days.map(|days| today.saturating_add(days.days()).to_string());
-        let chore = json!({ "id": id, "name": name, "who": who.map(|who| who.id), "due": due });
-        run("change", chore).await?;
-        if *done {
-            run("tick", json!({ "id": id, "done": true })).await?;
-        }
-    }
-    Ok(())
-}
-
-/// The id that ticking off the item with this title passes on.
-fn id_of(look: &Value, title: &str) -> Option<Value> {
-    match look {
-        Value::Object(item) if item.get("title").is_some_and(|known| known == title) => {
-            look.pointer("/check/run/with/id").cloned()
-        }
-        Value::Object(parts) => parts.values().find_map(|part| id_of(part, title)),
-        Value::Array(parts) => parts.iter().find_map(|part| id_of(part, title)),
-        _ => None,
-    }
+    add(bob, Audience::Home, "Holidays in Rajasthan", "#F0803C", Some("🇮🇳"), there).await?;
+    add(bob, Audience::Home, "Flag days", "#E5534B", Some("🇳🇴"), ready("NO", None, Some("flag-days"))).await?;
+    to_do::fill(bob).await
 }
 
 /// Without a place it is about home.
 async fn weather(session: &Session, name: &str, place: Option<Location>) -> anyhow::Result<Uuid> {
     let options = place.map_or_else(|| json!({}), |place| json!({ "place": place }));
     let content = CalendarContent::Provided { by: "weather".into(), options };
-    add(session, Audience::Family, name, "#2F7FE0", Some("🌤"), content).await
+    add(session, Audience::Home, name, "#2F7FE0", Some("🌤"), content).await
 }
 
-async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
+pub async fn named(session: &Session, name: &str) -> anyhow::Result<Uuid> {
     let calendars = session.calendars().await?;
     let found = calendars.into_iter().find(|calendar| calendar.details.name == name);
     Ok(found.ok_or_else(|| anyhow::anyhow!("there is no calendar called {name}"))?.id)
 }
 
-async fn add(
+pub async fn add(
     session: &Session,
     audience: Audience,
     name: &str,
@@ -222,7 +170,7 @@ async fn add(
     Ok(session.add_calendar(&NewCalendar { audience, details }).await?.id)
 }
 
-async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result<()> {
+pub async fn plan(session: &Session, calendar: Uuid, plans: Plans) -> anyhow::Result<()> {
     let today = ZonedDateTime::now().date();
     let monday = today - i32::from(today.weekday().to_monday_zero_offset()).days();
     for (week, text) in plans {
@@ -236,6 +184,13 @@ async fn soon(session: &Session, calendar: Uuid, today: Date, plans: Plans, repl
         write_down(session, calendar, today + days.days(), text, reply).await?;
     }
     Ok(())
+}
+
+/// Somebody types `text` on `day` into the calendar with this name.
+pub async fn put(session: &Session, calendar: &str, day: Date, text: &str) -> anyhow::Result<()> {
+    let all = session.calendars().await?;
+    let calendar = all.iter().find(|one| one.details.name == calendar).context("there is no such calendar")?;
+    write_down(session, calendar.id, day, text, Reply::Yes).await
 }
 
 /// `text` is typed on `day`, and whoever is in it has said `reply`.

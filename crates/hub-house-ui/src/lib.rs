@@ -4,7 +4,8 @@
 //! - `state` knows all devices, and shows what somebody does at once, before the hub has answered.
 //! - `words` says how a device is, and `notes` what is worth knowing about all of them.
 //! - `tile` shows a device among others, `controls` everything that it can do, and `dial` a temperature to turn.
-//! - `page` is the section, and `element` shows devices between other things, such as the words of the AI.
+//! - `page` is the section, `on_home` what Home shows of it, and `element` shows devices between other things, such as the
+//!   words of the AI.
 //! - `plugins` and `form` are the page in the settings where the owner of the hub adds them.
 
 mod controls;
@@ -12,6 +13,7 @@ mod dial;
 mod element;
 mod form;
 mod notes;
+mod on_home;
 mod page;
 mod plugins;
 mod state;
@@ -22,7 +24,8 @@ pub use element::element;
 use gpui_kit::prelude::*;
 use hub_app::Section;
 use hub_ui::Icon;
-pub use notes::{AtHome, at_home, follow_house};
+pub use notes::follow_house;
+pub use on_home::on_home;
 
 pub const HOUSE: Section =
     Section::new("house", "Smart home", Icon::Named("smart-home"), |window, cx| page::HousePage::of(window, cx).into())
@@ -33,4 +36,4 @@ pub const PLUGINS: Section = Section::new("plugins", "Plugins", Icon::Named("puz
     cx.new(|cx| plugins::PluginsPage::new(window, cx)).into()
 })
 .setting()
-.for_owners();
+.for_administrators();
