@@ -125,8 +125,8 @@ async fn people_take_their_things_along() {
         "Calendars/Personal.ics",
         "Messages/Anna/_chat.txt",
         "Messages/Anna/cat.jpg",
-        "Only me/Taxes/letter.txt",
-        "Wiki/Only me/Money/Tax  2026.md",
+        "Private/Taxes/letter.txt",
+        "Wiki/Private/Money/Tax  2026.md",
     ];
     assert_eq!(all, wanted.map(str::to_owned).into());
     assert_eq!(outcome, Outcome { files: wanted.len(), left_out: vec![] });
@@ -134,8 +134,8 @@ async fn people_take_their_things_along() {
     let last = heard.last().unwrap();
     assert_eq!((last.part, last.done), (Part::Files, last.all));
     let read = |name: &str| std::fs::read_to_string(mine.folder.join(name)).unwrap();
-    assert_eq!(read("Only me/Taxes/letter.txt"), "letter.txt");
-    let page = read("Wiki/Only me/Money/Tax  2026.md");
+    assert_eq!(read("Private/Taxes/letter.txt"), "letter.txt");
+    let page = read("Wiki/Private/Money/Tax  2026.md");
     // It also says where each line is from.
     assert!(page.starts_with("# Tax: 2026\n\nThe trips to Oslo [^1]\n\n[^1]: "), "{page}");
     assert_eq!(read("Messages/Anna/cat.jpg"), "a cat");
@@ -156,12 +156,12 @@ async fn people_take_their_things_along() {
     assert_eq!(said, [("Emil Müller", "Hello!\nAre you there?", false), ("Anna", "", true), ("Anna", "Look", false)]);
 
     // What is there stays, and what is missing comes. With what everyone shares, it is more.
-    std::fs::remove_file(mine.folder.join("Only me/Taxes/letter.txt")).unwrap();
+    std::fs::remove_file(mine.folder.join("Private/Taxes/letter.txt")).unwrap();
     let everything = Wanted { shared: true, ..mine };
     export(&emil.session, &chats, &everything, |_| {}).await.unwrap();
     let all = files(&everything.folder);
     assert!(wanted.iter().all(|name| all.contains(*name)), "{all:?}");
-    assert!(all.contains("For everyone/recipe.txt") && !all.iter().any(|name| name.contains("secret")), "{all:?}");
+    assert!(all.contains("Everyone at home/recipe.txt") && !all.iter().any(|name| name.contains("secret")), "{all:?}");
     drop((emil, anna));
     hub.running.stop().await.unwrap();
 }

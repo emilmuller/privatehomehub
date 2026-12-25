@@ -4,6 +4,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::Audience;
+
 /// What somebody looks for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,10 +77,9 @@ pub struct Found {
     /// Where in the text the words of the question are, as bytes from and to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub marks: Vec<(u32, u32)>,
-    /// Only this person can see it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub own: bool,
-    /// It is their own, and the assistant keeps it from others too.
+    #[serde(default)]
+    pub audience: Audience,
+    /// Not everybody at home can see it, and the assistant keeps it from the others too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
     /// How good it is, from 0 to 1.

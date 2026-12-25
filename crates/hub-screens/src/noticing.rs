@@ -4,6 +4,7 @@
 use hub_homes::Shared;
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
+    Audience,
     homes::SCREENS,
     notices::{Does, Notice, Press, Pressed, Thing, ThingKind, Weight},
     screens::{Act, Doing, Noticed},
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{Asking, Ran, Reach, Row, ScreenError, Screens, Task, heal, list, on_calendar::emoji};
+use crate::{Asking, Ran, Row, ScreenError, Screens, Task, heal, list, on_calendar::emoji};
 
 /// More than this from one screen is a list, and that is what the screen is for.
 const MOST: usize = 4;
@@ -44,7 +45,7 @@ impl Screens {
         let shared = self.shared().await?.into_iter();
         let waiting =
             shared.filter(|(shared, _, shows, _)| shared.given.by.account == asked.user && !shared.given.knows(shows));
-        let notice = |(shared, row, _, private): (Shared, Row, Vec<String>, bool)| {
+        let notice = |(shared, row, _, audience): (Shared, Row, Vec<String>, Audience)| {
             let pressing = Pressing::Share { share: row.screen, with: shared.home.id };
             Notice {
                 id: format!("{}:shared:{}", row.screen, shared.home.id),
@@ -55,7 +56,7 @@ impl Screens {
                 weight: Weight::default(),
                 at: None,
                 people: vec![],
-                private,
+                private: audience != Audience::Home,
                 about: None,
                 opens: Some(Thing::new(ThingKind::Screen, row.screen)),
                 presses: serde_json::to_value(pressing)
@@ -67,18 +68,16 @@ impl Screens {
     }
 
     async fn noticed(&self, asked: &Asked) -> Result<Vec<Notice>, ScreenError> {
-        let own = self.private.open(asked.user).await?.home;
-        let viewer = self.viewer(Asking { user: asked.user, person: asked.person }, asked.zone.iana_name()).await?;
+        let asking = Asking { user: asked.user, person: asked.person };
+        let databases = self.databases(asking).await?;
+        let viewer = self.viewer(asking, asked.zone.iana_name()).await?;
         let people = self.family.people().await?;
         let person = |name: &str| people.iter().find(|person| person.name == name).map(|person| person.id);
-        let mut found = heal::troubles(&self.family, asked, false).await?;
-        found.extend(heal::troubles(&own, asked, true).await?);
-        found.extend(self.outgrown(asked).await?);
-        for (reach, private) in [
-            (Reach { own: &self.family, family: None, house: Some(&self.plugins) }, false),
-            (Reach { own: &own, family: Some(&self.family), house: Some(&self.plugins) }, true),
-        ] {
-            let rows = list(reach.own).await?;
+        let mut found = self.outgrown(asked).await?;
+        for (audience, home) in &databases {
+            let (reach, private) = (self.reach_of(*audience, home), *audience != Audience::Home);
+            found.extend(heal::troubles(home, asked, private).await?);
+            let rows = list(home).await?;
             for row in rows.into_iter().filter(|row| row.brings().notices) {
                 match heal::show(reach, &row, &viewer, &Map::new(), || Task::Notices).await {
                     Ok(Ran { noticed, .. }) => found.extend(noticed.into_iter().take(MOST).map(|noticed| {

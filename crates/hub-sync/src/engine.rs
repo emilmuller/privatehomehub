@@ -435,7 +435,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
             arriving: self.running.values().filter_map(|running| running.arrives.clone()).collect(),
             refused: self.refused.clone(),
         };
-        plan(&self.books.items, &self.books.placed, &self.local, &meanwhile)
+        plan(&self.books.items, &self.books.spaces, &self.books.placed, &self.local, &meanwhile)
     }
 
     /// What these steps would delete for everybody.

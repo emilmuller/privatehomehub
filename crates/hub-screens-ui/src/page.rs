@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Entity, SharedString, Window, div, px};
-use hub_app::{OtherHomes, ToShare, hide_shared, share};
-use hub_client::protocol::{homes::SCREENS, screens::Screen};
+use hub_app::{OtherHomes, ToShare, hide_shared, seen_by, share};
+use hub_client::protocol::{Audience, homes::SCREENS, screens::Screen};
 use hub_elements_ui::{Half, Live, Program, Room, Screens, ask_for_change, ask_to_remove, icon};
 use hub_ui::{ActiveStyle, Button, Icon, Picked, Segmented, Tone, Toolbar, menu, screen};
 use uuid::Uuid;
@@ -75,7 +75,7 @@ impl ScreenPage {
     /// Switches between what everybody sees and what only this person does. Each stays the way they left it.
     fn look_at(&mut self, mine: bool, cx: &mut Context<Self>) {
         let half = self.half(mine);
-        if half.private && mine && self.mine.is_none() {
+        if half.audience == Audience::Private && mine && self.mine.is_none() {
             self.mine = Some((half.id, live(&half, cx)));
         }
         self.is_mine = mine;
@@ -141,8 +141,8 @@ impl ScreenPage {
         let mut about = Vec::new();
         if let Some(home) = &self.screen.home {
             about.push(format!("Shared by {}", home.name));
-        } else if self.screen.private {
-            about.push("Private".into());
+        } else if self.screen.audience != Audience::Home {
+            about.push(seen_by(self.screen.audience, cx).to_string());
         }
         if !seen.is_empty() {
             about.push(format!("Shared with {}", seen.join(", ")));

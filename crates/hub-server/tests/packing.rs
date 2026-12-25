@@ -50,7 +50,10 @@ async fn each_trip_has_a_list() {
     let (emil, anna) = family(&hub).await;
     let packing = emil.screens().await.unwrap().into_iter().find(|screen| screen.name == "Packing").unwrap();
     let screen = packing.id;
-    assert!(!packing.private && packing.mine.is_some(), "the shared one and the own one are one place: {packing:?}");
+    assert!(
+        packing.audience == Audience::Home && packing.mine.is_some(),
+        "the shared one and the own one are one place: {packing:?}"
+    );
     let nothing = Map::new();
     let today = ZonedDateTime::now().date();
     let on = |days: i32| today.saturating_add(days.days());

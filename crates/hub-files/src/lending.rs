@@ -52,7 +52,7 @@ impl Shareable for SharedAlbums {
                 name: album.name,
                 icon: None,
                 ways: vec![Access::Read, Access::Edit],
-                is_open: viewer.space(audience) == Audience::Home,
+                audience: viewer.space(audience),
                 state: album.version,
                 shows: vec![],
             }))
@@ -96,7 +96,7 @@ impl Shareable for SharedFiles {
                 icon: Some(item.kind),
                 name: item.name,
                 ways: vec![Access::Read, Access::Edit],
-                is_open: viewer.space(item.audience) == Audience::Home,
+                audience: viewer.space(item.audience),
                 state: format!("{state:?}"),
                 shows: vec![],
             }))
@@ -279,7 +279,7 @@ impl Files {
         let item: Option<Item> = sqlx::query_as(if guest.is_folder_or_file { IN_FOLDER } else { IN_ALBUM })
             .bind(guest.thing)
             .bind(file)
-            .bind(guest.viewer.audience(Audience::Home))
+            .bind(guest.viewer.audience(Audience::Home)?)
             .fetch_optional(&self.0.pool)
             .await?;
         item.ok_or(FilesError::NotFound)
@@ -366,7 +366,7 @@ impl Files {
         content: impl Stream<Item = Result<Bytes, E>>,
     ) -> Result<LentPhoto> {
         let guest = self.editing_guest(home.id, thing).await?;
-        let viewer = guest.viewer.handing_on();
+        let viewer = guest.viewer.clone().handing_on();
         let mut parent = new.parent;
         let mut replaces = None;
         if let Some(file) = new.replaces {
@@ -440,7 +440,7 @@ impl Files {
 
     /// Where the photos go that people of another home add to albums here.
     async fn folder_from(&self, viewer: &Viewer, home: &FromHome) -> Result<Uuid> {
-        let audience = viewer.audience(Audience::Home);
+        let audience = viewer.audience(Audience::Home)?;
         let known: Option<Uuid> = sqlx::query_scalar(
             "select f.folder from folders_from f join items i on i.id = f.folder
              where f.home = $1 and f.audience = $2 and i.audience = $2 and i.trashed_at is null",

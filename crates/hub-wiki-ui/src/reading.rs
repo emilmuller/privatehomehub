@@ -10,7 +10,9 @@ use gpui_kit::{
     Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollHandle,
     SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
-use hub_app::{Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, words::ago};
+use hub_app::{
+    Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, words::ago,
+};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -30,7 +32,7 @@ use crate::{
     blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
     change::{unchanged, undo},
     source::{self, Preview, changed_since},
-    words::{edited, icon_of, path, whose},
+    words::{edited, path},
 };
 
 /// Lines longer than this are hard to read.
@@ -809,7 +811,7 @@ impl Reading {
                     .gap_x(px(16.))
                     .gap_y(px(4.))
                     .pt(px(4.))
-                    .child(quiet(icon_of(card.of), whose(card.of).into()))
+                    .child(quiet(seen_by_icon(card.of), seen_by(card.of, cx)))
                     .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
                     .when(card.always, |this| {
                         this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))

@@ -21,7 +21,7 @@ use tokio::runtime::Handle;
 /// Longer than it ever takes.
 const SOON: Duration = Duration::from_secs(30);
 
-/// Both ways to work with a folder, with paths like `For everyone/Taxes/2025.pdf`.
+/// Both ways to work with a folder, with paths like `Everyone at home/Taxes/2025.pdf`.
 #[cfg(not(windows))]
 mod folder {
     use std::sync::{Arc, Mutex, atomic::Ordering};
@@ -298,39 +298,39 @@ async fn two_computers_and_a_hub() {
 
     let mut one = Computer::new(emil.clone(), "Emil");
     let two = Computer::new(anna.clone(), "Anna");
-    one.has("For everyone/Taxes/letter.txt").await;
-    two.has("For everyone/Taxes/letter.txt").await;
-    one.has("Only me/secret.txt").await;
+    one.has("Everyone at home/Taxes/letter.txt").await;
+    two.has("Everyone at home/Taxes/letter.txt").await;
+    one.has("Private/secret.txt").await;
     assert!(!two.folder.all().iter().any(|path| path.contains("secret")), "that is Emil's");
 
     // What is here comes when it is opened, and what is written goes to the others.
-    one.reads("For everyone/Taxes/letter.txt", CONTENTS[0]).await;
-    one.reads("For everyone/Taxes/empty.txt", b"").await;
-    one.folder.make_dir("For everyone/Trips").unwrap();
-    one.folder.write("For everyone/Trips/plan.txt", CONTENTS[0]).unwrap();
-    two.reads("For everyone/Trips/plan.txt", CONTENTS[0]).await;
-    two.folder.write("For everyone/Trips/plan.txt", CONTENTS[1]).unwrap();
-    one.reads("For everyone/Trips/plan.txt", CONTENTS[1]).await;
+    one.reads("Everyone at home/Taxes/letter.txt", CONTENTS[0]).await;
+    one.reads("Everyone at home/Taxes/empty.txt", b"").await;
+    one.folder.make_dir("Everyone at home/Trips").unwrap();
+    one.folder.write("Everyone at home/Trips/plan.txt", CONTENTS[0]).unwrap();
+    two.reads("Everyone at home/Trips/plan.txt", CONTENTS[0]).await;
+    two.folder.write("Everyone at home/Trips/plan.txt", CONTENTS[1]).unwrap();
+    one.reads("Everyone at home/Trips/plan.txt", CONTENTS[1]).await;
 
     // Something moves, and a file that nobody opened moves without being fetched.
-    two.folder.rename("For everyone/Taxes/letter.txt", "For everyone/Trips/moved.txt").unwrap();
-    one.has("For everyone/Trips/moved.txt").await;
-    one.lacks("For everyone/Taxes/letter.txt").await;
-    two.folder.rename("For everyone/Trips", "For everyone/Holidays").unwrap();
-    one.has("For everyone/Holidays/moved.txt").await;
-    one.lacks("For everyone/Trips").await;
+    two.folder.rename("Everyone at home/Taxes/letter.txt", "Everyone at home/Trips/moved.txt").unwrap();
+    one.has("Everyone at home/Trips/moved.txt").await;
+    one.lacks("Everyone at home/Taxes/letter.txt").await;
+    two.folder.rename("Everyone at home/Trips", "Everyone at home/Holidays").unwrap();
+    one.has("Everyone at home/Holidays/moved.txt").await;
+    one.lacks("Everyone at home/Trips").await;
 
     // It is gone for everybody, and in the trash.
-    one.folder.delete("For everyone/Holidays/moved.txt").unwrap();
-    two.lacks("For everyone/Holidays/moved.txt").await;
+    one.folder.delete("Everyone at home/Holidays/moved.txt").unwrap();
+    two.lacks("Everyone at home/Holidays/moved.txt").await;
     assert!(emil.trash().await.unwrap().iter().any(|file| file.name == "moved.txt"));
 
     // Two people change the same file while one computer is off: both stay.
     one.settled().await;
     drop(one.drive.take());
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let _ = one.folder.write("For everyone/Holidays/plan.txt", b"one");
-    two.folder.write("For everyone/Holidays/plan.txt", b"two").unwrap();
+    let _ = one.folder.write("Everyone at home/Holidays/plan.txt", b"one");
+    two.folder.write("Everyone at home/Holidays/plan.txt", b"two").unwrap();
     two.settled().await;
     one.start();
     let both = |folder: &Folder| {
@@ -343,7 +343,7 @@ async fn two_computers_and_a_hub() {
     two.soon("both plans", |folder| folder.all().iter().filter(|path| path.contains("plan")).count() == 2).await;
 
     // Goodbye, with something that was not sent yet.
-    one.folder.write("Only me/last.txt", b"last words").unwrap();
+    one.folder.write("Private/last.txt", b"last words").unwrap();
     let (left, files) = one.leave().await;
     assert!(left == Left::Nothing && files.iter().all(|path| !path.contains('.')), "{left:?} {files:?}");
     assert!(on_hub(&emil).await.contains(&"last.txt".into()));
@@ -364,7 +364,7 @@ async fn leaving_and_coming_right_back() {
     let mut one = Computer::new(emil.clone(), "Emil");
     let is_all_there = |folder: &Folder| {
         let all = folder.all();
-        names.iter().all(|name| all.contains(&format!("Only me/{name}")))
+        names.iter().all(|name| all.contains(&format!("Private/{name}")))
     };
     let check = async |one: &Computer, what: &str| {
         one.soon(what, is_all_there).await;
@@ -375,7 +375,7 @@ async fn leaving_and_coming_right_back() {
         assert!(emil.trash().await.unwrap().is_empty(), "{what}");
     };
     check(&one, "the first time").await;
-    one.reads("Only me/10.txt", CONTENTS[0]).await;
+    one.reads("Private/10.txt", CONTENTS[0]).await;
 
     // Out and in again, faster than the folder goes away.
     for _ in 0..3 {
@@ -405,7 +405,7 @@ async fn leaving_and_coming_right_back() {
 
     // What happens is still noticed after the system stopped to say so.
     one.folder.go_silent();
-    one.folder.write("Only me/90.txt", CONTENTS[1]).unwrap();
+    one.folder.write("Private/90.txt", CONTENTS[1]).unwrap();
     let start = Instant::now();
     while !on_hub(&emil).await.contains(&"90.txt".into()) {
         assert!(start.elapsed() < SOON, "nobody noticed");
@@ -451,9 +451,9 @@ async fn like_any_other_folder_in_windows() {
     let of = |name: &str| [&film[..], name.as_bytes()].concat();
 
     let mut one = Computer::new(emil.clone(), "Emil");
-    let root = one.place.path.join("Only me");
+    let root = one.place.path.join("Private");
     for name in ["film.bin", "keep.bin", "out.bin", "bin.bin", "never.bin"] {
-        one.has(&format!("Only me/{name}")).await;
+        one.has(&format!("Private/{name}")).await;
         assert!(!is_here(&root.join(name)), "{name} was fetched although nobody wanted it");
         assert_eq!(fs::metadata(root.join(name)).unwrap().len(), of(name).len() as u64);
     }
@@ -543,7 +543,7 @@ async fn like_any_other_folder_in_windows() {
 
     // Paths may be longer than Windows used to allow.
     let long = "a long name ".repeat(12);
-    let deep = format!("Only me/{long}1/{long}2/{long}3");
+    let deep = format!("Private/{long}1/{long}2/{long}3");
     let mut parent = None;
     for number in 1..=3 {
         let name = format!("{long}{number}");
@@ -564,7 +564,7 @@ async fn like_any_other_folder_in_windows() {
     eprintln!("without the app: {away:?} after {:?}", begin.elapsed());
     assert!(away.is_err() && begin.elapsed() < Duration::from_secs(90));
     one.start();
-    one.reads("Only me/other name.bin", &of("newer")).await;
+    one.reads("Private/other name.bin", &of("newer")).await;
 
     // What is protected from being written to is sent, gets another name and goes like everything else.
     let scan = root.join("scan.pdf");
@@ -689,10 +689,10 @@ async fn photos_are_seen_without_fetching_them() {
     }
 
     let one = Computer::new(emil.clone(), "Emil");
-    one.has("For everyone/Trip/beach.jpg").await;
-    one.has("For everyone/Trip/list.txt").await;
+    one.has("Everyone at home/Trip/beach.jpg").await;
+    one.has("Everyone at home/Trip/list.txt").await;
     one.settled().await;
-    let trip = one.place.path.join("For everyone").join("Trip");
+    let trip = one.place.path.join("Everyone at home").join("Trip");
     let beach = trip.join("beach.jpg");
     assert!(!is_here(&beach));
     assert_eq!(picture(&beach, 96), "96x64 red blue");
@@ -784,7 +784,7 @@ async fn nobody_who_looks_through_it_gets_stuck() {
         }
     }
     let mut one = Computer::new(emil.clone(), "Emil");
-    one.has("For everyone/11/11 9.txt").await;
+    one.has("Everyone at home/11/11 9.txt").await;
     one.settled().await;
 
     let now: Look = Arc::new(Mutex::new((PathBuf::new(), Instant::now(), Vec::new())));
@@ -841,7 +841,7 @@ async fn nobody_who_looks_through_it_gets_stuck() {
             break;
         }
         one.start();
-        one.has("For everyone/11/11 9.txt").await;
+        one.has("Everyone at home/11/11 9.txt").await;
         one.settled().await;
     }
     is_over.store(true, Ordering::SeqCst);

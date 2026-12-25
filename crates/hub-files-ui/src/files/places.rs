@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{Account, keep, on_change, online};
+use hub_app::{Account, Circles, HomePeople, audiences, keep, on_change, online, seen_by, seen_by_icon};
 use hub_client::protocol::{Audience, File, FileKind, FolderPlace};
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -22,22 +22,24 @@ pub enum Where {
     Found(String),
 }
 
+const TOP: &str = "in-";
+
 impl Where {
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "household" => Some(Self::Top(Audience::Home)),
-            "private" => Some(Self::Top(Audience::Private)),
             "recent" => Some(Self::Recent),
             "trash" => Some(Self::Trash),
-            id => id.parse().ok().map(Self::Folder),
+            _ => match key.strip_prefix(TOP) {
+                Some(space) => space.parse().ok().map(Self::Top),
+                None => key.parse().ok().map(Self::Folder),
+            },
         }
     }
 
     /// To remember it by, also after the app was closed.
     pub fn key(&self) -> String {
         match self {
-            Self::Top(Audience::Home) => "household".into(),
-            Self::Top(Audience::Private) => "private".into(),
+            Self::Top(space) => format!("{TOP}{space}"),
             Self::Folder(id) => id.to_string(),
             Self::Recent => "recent".into(),
             Self::Trash => "trash".into(),
@@ -48,8 +50,7 @@ impl Where {
     /// For its tab, and in front of its path.
     pub fn icon(&self) -> Icon {
         match self {
-            Self::Top(Audience::Private) => Icon::Lock,
-            Self::Top(_) => Icon::People,
+            Self::Top(space) => seen_by_icon(*space),
             Self::Recent => Icon::Clock,
             Self::Trash => Icon::Delete,
             Self::Found(_) => Icon::Search,
@@ -72,16 +73,11 @@ impl Where {
     }
 }
 
-pub fn name_of(space: Audience) -> &'static str {
-    match space {
-        Audience::Home => "Everyone at home",
-        Audience::Private => "Private",
-    }
-}
-
 /// All folders there are. Every window shares them, so that the tree and the path are there at once.
 #[derive(Default)]
 pub struct Folders {
+    /// Who this person shares files with, by the names that the folders at the top have.
+    tops: Vec<(Audience, SharedString)>,
     all: HashMap<Uuid, FolderPlace>,
     inside: HashMap<Where, Vec<Uuid>>,
     pub ready: bool,
@@ -93,10 +89,23 @@ impl Folders {
     pub fn of(cx: &mut App) -> Entity<Self> {
         keep(cx, |cx| {
             let mut this = Self::default();
+            this.name_tops(cx);
+            cx.observe_global::<Circles>(Self::name_tops).detach();
+            cx.observe_global::<HomePeople>(Self::name_tops).detach();
             this.load(cx);
             on_change(cx, &["files"], |this: &mut Self, cx| this.load(cx));
             this
         })
+    }
+
+    fn name_tops(&mut self, cx: &mut Context<Self>) {
+        self.tops = audiences(cx).into_iter().map(|space| (space, seen_by(space, cx))).collect();
+        cx.notify();
+    }
+
+    /// The folders at the top, that of the home first.
+    pub fn tops(&self) -> impl DoubleEndedIterator<Item = Where> + '_ {
+        self.tops.iter().map(|(space, _)| Where::Top(*space))
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -161,7 +170,10 @@ impl Folders {
 
     pub fn name(&self, place: &Where) -> SharedString {
         match place {
-            Where::Top(space) => name_of(*space).into(),
+            Where::Top(space) => {
+                let top = self.tops.iter().find(|(there, _)| there == space);
+                top.map_or("Folder".into(), |(_, name)| name.clone())
+            }
             Where::Folder(id) => self.get(*id).map_or("Folder".into(), |folder| folder.name.clone().into()),
             Where::Recent => "Recent".into(),
             Where::Trash => "Trash".into(),
@@ -217,15 +229,19 @@ impl Folders {
         let text = text.trim();
         let mut steps = text.split(['/', '\\']).map(str::trim).filter(|step| !step.is_empty());
         let first = steps.next()?;
-        let starts = match (first, first.to_lowercase().as_str()) {
-            (_, "everyone at home" | "everyone") => vec![Where::Top(Audience::Home)],
-            (_, "private" | "me") => vec![Where::Top(Audience::Private)],
-            (_, "recent") => vec![Where::Recent],
-            (_, "trash") => vec![Where::Trash],
-            _ => {
-                let from = [here.clone(), Where::Top(Audience::Home), Where::Top(Audience::Private)];
-                from.iter().filter_map(|from| self.step(from, first)).collect()
-            }
+        let small = first.to_lowercase();
+        let starts = match small.as_str() {
+            "everyone" => vec![Where::Top(Audience::Home)],
+            "me" => vec![Where::Top(Audience::Private)],
+            "recent" => vec![Where::Recent],
+            "trash" => vec![Where::Trash],
+            _ => match self.tops.iter().find(|(_, name)| name.to_lowercase() == small) {
+                Some((space, _)) => vec![Where::Top(*space)],
+                None => {
+                    let from = std::iter::once(here.clone()).chain(self.tops());
+                    from.filter_map(|from| self.step(&from, first)).collect()
+                }
+            },
         };
         let rest: Vec<&str> = steps.collect();
         starts.into_iter().find_map(|start| rest.iter().try_fold(start, |place, step| self.step(&place, step)))
@@ -256,11 +272,10 @@ impl Folders {
             None if text.contains(['/', '\\']) => Vec::new(),
             // Any folder will do as long as nobody said where it is.
             None => {
-                let tops = [Where::Top(Audience::Home), Where::Top(Audience::Private)];
                 let mut folders: Vec<&FolderPlace> =
                     if name.is_empty() { Vec::new() } else { self.all.values().collect() };
                 folders.sort_by_cached_key(|folder| natural(&folder.name));
-                tops.into_iter().chain(folders.into_iter().map(|folder| Where::Folder(folder.id))).collect()
+                self.tops().chain(folders.into_iter().map(|folder| Where::Folder(folder.id))).collect()
             }
         };
         let fits = |starts: bool| {

@@ -4,7 +4,10 @@ use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, px, size};
 use hub_app::{Create, Go, Reference, Section, Thing, arrangement};
-use hub_client::protocol::customize::{self, Arrangement};
+use hub_client::protocol::{
+    Audience,
+    customize::{self, Arrangement},
+};
 use hub_screens_ui::Screens;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -124,7 +127,7 @@ pub fn arranged_places(arrangement: &Arrangement, cx: &mut App) -> Vec<Place> {
             usual_name: screen.name.clone().into(),
             about: screen.about.clone().into(),
             icon: hub_screens_ui::icon(arrangement.icon(&key).unwrap_or(&screen.icon)),
-            is_private: screen.private,
+            is_private: screen.audience != Audience::Home,
             is_hidden: arrangement.is_hidden(&key),
             is: Is::Screen(screen.id),
             key,

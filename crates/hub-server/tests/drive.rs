@@ -165,7 +165,7 @@ async fn programs_of_others_accept_the_drive() {
     for (name, size) in [("Taxes/a.pdf", 10), ("Taxes/2026 & before/æøå #1.txt", 0), ("video.bin", 20_000_000)] {
         std::fs::write(here.path().join(name), vec![7; size]).unwrap();
     }
-    let (here, there) = (here.path().to_str().unwrap(), remote("For everyone/Backup"));
+    let (here, there) = (here.path().to_str().unwrap(), remote("Everyone at home/Backup"));
     assert!(run("rclone", &["sync", here, &there]).await.0);
     assert!(run("rclone", &["check", "--download", here, &there]).await.0);
     let again = run("rclone", &["sync", "-v", here, &there]).await;

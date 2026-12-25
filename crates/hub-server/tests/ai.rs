@@ -1222,7 +1222,9 @@ async fn by_itself_it_adds_screens_and_leaves_those_that_people_use() {
     assert_eq!(done.report.unwrap().did, ["Building the screen “Presents”", "Building the screen “Presents”"]);
     let screens = emil.screens().await.unwrap();
     // Packing is there for everyone as well, so the apps show the two as one.
-    let there = |name: &str| screens.iter().any(|one| one.name == name && (one.private || one.mine.is_some()));
+    let there = |name: &str| {
+        screens.iter().any(|one| one.name == name && (one.audience == Audience::Private || one.mine.is_some()))
+    };
     assert!(there("Presents") && there("Packing") && !there("Mail"));
 
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
@@ -2164,7 +2166,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     let mut screens = anna.screens().await.unwrap();
     let chores = screens.remove(0);
     assert_eq!(screens.remove(0).name, "Packing");
-    assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].private), (1, "Shopping", false));
+    assert_eq!((screens.len(), screens[0].name.as_str(), screens[0].audience), (1, "Shopping", Audience::Home));
     assert_eq!(chores.name, "Chores");
     let look = anna.screen(chores.id, &doing("add", json!({ "name": "Take out the bins" }))).await.unwrap();
     assert_eq!(titles(&look), [("Take out the bins".to_owned(), Some(false))]);
@@ -2192,7 +2194,7 @@ async fn it_builds_a_screen_that_everybody_has_at_once() {
     emil.ai().say(chat, "One only for me").await.unwrap();
     until_idle(&emil.ai(), chat).await;
     let diary = emil.screens().await.unwrap().pop().unwrap();
-    assert!(diary.private && anna.screens().await.unwrap().len() == 3);
+    assert!(diary.audience == Audience::Private && anna.screens().await.unwrap().len() == 3);
     let look = emil.screen(diary.id, &Touch::default()).await.unwrap();
     assert!(matches!(&look.parts[0], Part::Text { text, .. } if text == "1 to buy"), "{look:?}");
     assert_eq!(refusal(anna.screen(diary.id, &Touch::default()).await.unwrap_err()), ProblemCode::NotFound);
@@ -2337,7 +2339,7 @@ async fn it_changes_the_app_and_whatever_breaks_is_rolled_back() {
     anna.restore_customization(hers.id).await.unwrap();
     assert!(!anna.arrangement().await.unwrap().is_hidden("posts"));
     let his = emil.customizations().await.unwrap().into_iter().find(|change| change.screen.is_none()).unwrap();
-    assert!(his.by_assistant && his.for_everyone && his.why == "Hid Posts", "{his:?}");
+    assert!(his.by_assistant && his.audience == Audience::Home && his.why == "Hid Posts", "{his:?}");
     assert_eq!(refusal(anna.undo_customization(his.id).await.unwrap_err()), ProblemCode::NotAllowed);
     emil.undo_customization(his.id).await.unwrap();
     assert!(!emil.arrangement().await.unwrap().is_hidden("posts"));

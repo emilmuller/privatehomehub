@@ -6,7 +6,7 @@ use std::{
 };
 
 use hub_astronomy::{Kind, Place, SkyEvent};
-use hub_calendar::{Answer, Asked, Provided, Provider};
+use hub_calendar::{Answer, Asked, Provided, Provider, Viewer};
 use hub_protocol::{
     Audience,
     calendar::{Look, OptionKind, ProviderAbout, ProviderOption, When},
@@ -14,7 +14,6 @@ use hub_protocol::{
 };
 use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::{WeatherService, area::Area, calendar::PLACE};
 
@@ -66,7 +65,7 @@ impl Provider for NightSky {
         "sky"
     }
 
-    fn about(&self, _: Uuid) -> Answer<'_, Vec<ProviderAbout>> {
+    fn about(&self, _: Viewer) -> Answer<'_, Vec<ProviderAbout>> {
         let option = |id: &str, name: &str, about: &str, kind| ProviderOption {
             id: id.into(),
             name: name.into(),

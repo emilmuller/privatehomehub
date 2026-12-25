@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use hub_app::{
     Account, BRING, DraggedFiles, Loaded, OtherHomes, Section, ToShare, can_undo, failure, go_to, go_to_and, gone,
-    hide_shared, keep, keep_in, on_change, online, share, show, words,
+    hide_shared, keep, keep_in, on_change, online, seen_by, seen_by_icon, share, show, words,
 };
 use hub_client::{
     Error, Session, Topics,
@@ -249,7 +249,7 @@ impl Photos {
                     let same = matches!((&this.albums, &albums), (Loaded::Ready(old), Ok(new)) if old == new);
                     put(&mut this.albums, albums, &mut this.trouble, cx);
                     if !same {
-                        this.memories = this.look_back();
+                        this.memories = this.look_back(cx);
                         // Photos may have come to the one that is open, or left it.
                         if matches!(this.showing, Showing::Album(_)) {
                             this.refill(cx);
@@ -274,7 +274,7 @@ impl Photos {
 
     fn photos_changed(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
         self.wall = library.read(cx).photos.clone();
-        self.memories = self.look_back();
+        self.memories = self.look_back(cx);
         self.refill(cx);
         cx.notify();
     }
@@ -396,7 +396,7 @@ impl Photos {
     }
 
     /// Photos of earlier years around today, and then the newest albums.
-    fn look_back(&self) -> Vec<Card> {
+    fn look_back(&self, cx: &App) -> Vec<Card> {
         let (Some(wall), Some(albums)) = (self.wall.ready(), self.albums.ready()) else { return Vec::new() };
         let today = jiff::ZonedDateTime::now().date();
         let mut cards: Vec<Card> = (1..=30)
@@ -409,7 +409,7 @@ impl Photos {
             })
             .take(2)
             .collect();
-        cards.extend(albums.iter().filter_map(album_card).take(4 - cards.len()));
+        cards.extend(albums.iter().filter_map(|album| album_card(album, cx)).take(4 - cards.len()));
         cards
     }
 
@@ -787,8 +787,8 @@ impl Photos {
             let to = Showing::Album(album.id);
             let icon = match (&album.home, album.space) {
                 (Some(_), _) => Icon::Named("homes"),
-                (None, Audience::Private) => Icon::Lock,
                 (None, Audience::Home) => Icon::Named("image"),
+                (None, space) => seen_by_icon(space),
             };
             let count = Some(words::count(album.count).into());
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
@@ -1352,7 +1352,8 @@ impl Photos {
     fn content(&mut self, width: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.showing {
             Showing::Albums => {
-                let cards: Vec<Card> = self.albums_by_home().into_iter().filter_map(album_card).collect();
+                let cards: Vec<Card> =
+                    self.albums_by_home().into_iter().filter_map(|album| album_card(album, cx)).collect();
                 return self.cards(cards, width - 2. * EDGE, window, cx);
             }
             Showing::People => return self.everybody(window, cx),
@@ -1660,11 +1661,11 @@ fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
     &wall[first..last]
 }
 
-fn album_card(album: &Album) -> Option<Card> {
+fn album_card(album: &Album, cx: &App) -> Option<Card> {
     let text = match (&album.home, album.space) {
         (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
-        (None, Audience::Private) => format!("Private, {}", photos(album.count)),
         (None, Audience::Home) => photos(album.count).to_string(),
+        (None, space) => format!("{}, {}", seen_by(space, cx), photos(album.count)),
     };
     Some(Card {
         title: album.name.clone().into(),

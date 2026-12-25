@@ -31,8 +31,8 @@ const LATER: Duration = Duration::from_secs(10);
 struct Known {
     row: Row,
     rules: Rules,
-    /// Whose it is. Nobody's if it is for everyone.
-    owner: Option<(Uuid, Uuid)>,
+    /// Whose it is: an account and its person, or a circle, which is nobody in particular. Nothing if it is for everyone.
+    owner: Option<(Uuid, Option<Uuid>)>,
     /// When it has to run, if it has to.
     due: Option<Instant>,
     ran: Option<Instant>,
@@ -111,7 +111,7 @@ impl Screens {
     /// Finds the rules of all programs. One that is new or has changed has to run.
     async fn rules(&self, vault: &Vault, known: &mut HashMap<Key, Known>) -> Result<(), ScreenError> {
         let mut found = HashMap::new();
-        let mut add = |rows: Vec<Row>, owner: Option<(Uuid, Uuid)>| {
+        let mut add = |rows: Vec<Row>, owner: Option<(Uuid, Option<Uuid>)>| {
             // A broken one stays as it is until somebody has repaired it.
             for row in rows.into_iter().filter(|row| row.broken.is_none()) {
                 let Some(rules) = row.brings().rules else { continue };
@@ -129,7 +129,12 @@ impl Screens {
         add(list(&self.family).await?, None);
         for (user, person) in vault.owners().await.map_err(|error| ScreenError::Slow(error.to_string()))? {
             if let Some(own) = self.private.open_if_there(user).await? {
-                add(list(&own.home).await?, Some((user, person)));
+                add(list(&own.home).await?, Some((user, Some(person))));
+            }
+        }
+        for circle in self.private.circles().all() {
+            if let Some(its) = self.private.open_if_there(circle.id).await? {
+                add(list(&its.home).await?, Some((circle.id, None)));
             }
         }
         *known = found;
@@ -170,8 +175,12 @@ impl Screens {
             ),
             Some((user, person)) => {
                 own = self.private.open(user).await?.home;
-                let name = self.family.person(person).await?.map(|person| person.name).unwrap_or_default();
-                (Reach { own: &own, family: Some(&self.family), house }, Viewer { id: person, name, zone })
+                let known = match person {
+                    Some(person) => self.family.person(person).await?,
+                    None => None,
+                };
+                let (id, name) = known.map(|person| (person.id, person.name)).unwrap_or_default();
+                (Reach { own: &own, family: Some(&self.family), house }, Viewer { id, name, zone })
             }
         };
         if rule.in_a_row >= MOST_IN_A_ROW {

@@ -4,6 +4,7 @@ mod addresses;
 mod app;
 mod auth;
 mod away;
+mod circles;
 mod config;
 mod control;
 mod databases;
@@ -193,7 +194,7 @@ impl Hub {
         let homes = Homes::open(
             databases.homes.clone(),
             databases.vault.clone(),
-            databases.home.clone(),
+            (databases.home.clone(), databases.private_homes.circles().clone()),
             live.clone(),
             secrets.identity()?,
             secrets.bridge()?,
@@ -264,7 +265,14 @@ impl Hub {
         let internet = Internet::new(!config.allow_local_web)?;
         // Only one, because somebody may be signing in to one of them.
         let outside_accounts = Accounts::new(safe.clone(), internet.clone(), config.sign_in_service.clone());
-        let wikis = Wikis::open(databases.wiki.clone(), &databases.accounts, index.clone(), live.clone()).await?;
+        let wikis = Wikis::open(
+            databases.wiki.clone(),
+            &databases.accounts,
+            databases.private_homes.circles().clone(),
+            index.clone(),
+            live.clone(),
+        )
+        .await?;
         hub_wiki::add_to(&index, &wikis);
         // The parts that notice something are added below, once they are there.
         let notices = Notices::new(databases.private_homes.clone(), live.clone());
@@ -580,6 +588,7 @@ impl Hub {
                 calendars.clone(),
                 messages.clone(),
                 databases.vault.clone(),
+                databases.private_homes.circles().clone(),
                 live.clone(),
             )),
             weather_work: tokio::spawn(weather.keep_up()),
@@ -744,11 +753,12 @@ async fn readers(databases: &Databases) -> anyhow::Result<Vec<Reader>> {
     Ok(readers)
 }
 
-/// Everybody who can find something: the family, each account, and each chat that the AI is in.
+/// Everybody who can find something: the family, each account, each circle, and each chat that the AI is in.
 async fn audiences(databases: &Databases, chat_ai: &ChatAi) -> anyhow::Result<Vec<hub_index::Audience>> {
     use hub_index::Audience::{Home, Own};
     let accounts = databases.vault.owners().await?.into_iter().map(|(user, _)| user);
-    let own = accounts.chain(chat_ai.memories().await).map(Own);
+    let circles = databases.private_homes.circles().all().into_iter().map(|circle| circle.id);
+    let own = accounts.chain(circles).chain(chat_ai.memories().await).map(Own);
     Ok(std::iter::once(Home).chain(own).collect())
 }
 

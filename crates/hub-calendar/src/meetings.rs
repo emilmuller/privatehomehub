@@ -19,7 +19,8 @@ const AHEAD: SignedDuration = SignedDuration::from_hours(400 * 24);
 const MOST: usize = 500;
 
 impl Calendars {
-    /// The chats with meetings, and when those are: in the calendars of the family, or in the private ones of somebody.
+    /// The chats with meetings, and when those are: in the calendars of the family, or in the private ones of somebody
+    /// or of a circle.
     /// `None` if nobody has used those since the hub started, because then nothing can have changed there.
     pub async fn meetings(&self, whose: Option<Uuid>) -> Result<Option<Vec<(Uuid, Vec<MeetingTime>)>>> {
         let store = match whose {

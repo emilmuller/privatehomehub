@@ -143,7 +143,7 @@ impl Files {
     }
 
     async fn best_for_home(&self, viewer: &Viewer, today: Date) -> Result<Vec<Candidate>> {
-        let household = [viewer.audience(Audience::Home)];
+        let household = [viewer.audience(Audience::Home)?];
         let mut found = self.candidates(viewer, &household, None, today).await?;
         found.retain(|it| {
             it.row.fills() && it.row.sharp.is_none_or(|sharp| sharp >= SHARP) && !is_screenshot(&it.row.name)

@@ -7,6 +7,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
+use hub_home::Circles;
 use hub_index::{Audience, Index, Key, OUTSIDE, Reader, Source, Thing, version_of};
 use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
@@ -107,11 +108,14 @@ impl Kit {
         let database = Database { name: "wiki", role: "hub_wiki", password: "wiki", max_connections: 20 };
         let administrator = sqlx::PgPool::connect_with(admin.clone()).await.unwrap();
         database.ensure(&administrator).await.unwrap();
+        let groups = Database { name: "circles", role: "hub_circles", password: "circles", max_connections: 5 };
+        groups.ensure(&administrator).await.unwrap();
         administrator.close().await;
         let accounts = AccountDatabases::new(admin.clone(), |role| Ok(role.to_owned()));
         let index = Index::new(folder.path().join("index"));
         let live = Live::default();
-        let wikis = Wikis::open(database.pool(&admin), &accounts, index.clone(), live.clone()).await.unwrap();
+        let circles = Circles::open(groups.pool(&admin), live.clone()).await.unwrap();
+        let wikis = Wikis::open(database.pool(&admin), &accounts, circles, index.clone(), live.clone()).await.unwrap();
         let drawer = Drawer::default();
         index.add(Arc::new(drawer.clone()));
         hub_wiki::add_to(&index, &wikis);
@@ -276,7 +280,10 @@ async fn every_line_says_where_it_is_known_from() {
 
     let found = kit.find(Reader::home(), "shoes size").await;
     assert_eq!((found[0].kind.as_str(), found[0].title.as_str()), ("wiki", "Emma"));
-    assert_eq!((found[0].part_id, found[0].own, found[0].private), (Some(emma.card.id), false, false));
+    assert_eq!(
+        (found[0].part_id, found[0].audience, found[0].private),
+        (Some(emma.card.id), hub_protocol::Audience::Home, false)
+    );
 
     // A page is no source, whoever it is about.
     let itself = Evidence::Thing(Key::new(hub_wiki::PAGES, emma.card.id));
@@ -537,13 +544,17 @@ async fn what_is_private_stays_there() {
 
     // The search has one page for each, and nobody else has any of them.
     let titles = |found: Vec<Found>| found.into_iter().map(|found| (found.kind, found.private)).collect::<Vec<_>>();
-    let all = titles(kit.find(Reader::who_lives_here(EMIL), "ring").await);
+    let all = titles(kit.find(Reader::who_lives_here(EMIL, EMIL), "ring").await);
     assert!(all.len() == 2 && all.iter().all(|(_, private)| *private), "{all:?}");
-    assert!(kit.find(Reader::who_lives_here(EMIL).only_open(), "ring").await.is_empty());
+    assert!(kit.find(Reader::who_lives_here(EMIL, EMIL).only_open(), "ring").await.is_empty());
     // What the assistant may tell others is still on a page of their own.
-    let sailing = kit.find(Reader::who_lives_here(EMIL), "sailing").await;
-    assert!(!sailing.is_empty() && sailing.iter().all(|found| found.own && !found.private), "{sailing:?}");
-    assert!(kit.find(Reader::who_lives_here(ANNA), "ring").await.is_empty());
+    let sailing = kit.find(Reader::who_lives_here(EMIL, EMIL), "sailing").await;
+    assert!(
+        !sailing.is_empty()
+            && sailing.iter().all(|found| found.audience == protocol::Audience::Private && !found.private),
+        "{sailing:?}"
+    );
+    assert!(kit.find(Reader::who_lives_here(ANNA, ANNA), "ring").await.is_empty());
     assert!(matches!(hers.page(id, None, Sight::All).await, Err(WikiError::NotFound)));
 
     // What a person writes for themselves only is private as well, and stays so when they change it.

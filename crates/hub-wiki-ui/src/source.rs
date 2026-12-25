@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
 use hub_app::{Go, Reference, icon_of_kind, show, thing, words::capital};
-use hub_client::protocol::wiki::WikiSource;
+use hub_client::protocol::{Audience, wiki::WikiSource};
 use hub_ui::{ActiveStyle, Icon, StyledText};
 use jiff::tz::TimeZone;
 
@@ -76,7 +76,7 @@ pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
         kind: source.kind.clone(),
         part: None,
         at: source.at,
-        is_own: false,
+        audience: Audience::Home,
     };
     reference.way(cx)
 }

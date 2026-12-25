@@ -19,7 +19,6 @@ use std::rc::Rc;
 
 use gpui_kit::{App, SharedString, Window};
 use hub_app::{Go, Reference, Section, Thing, show};
-use hub_client::protocol::Audience;
 use hub_ui::Icon;
 
 use page::{Here, WikiPages};
@@ -46,7 +45,7 @@ fn thing_at(here: Here, title: SharedString) -> Thing {
 }
 
 fn opens(reference: &Reference, _: &App) -> Option<Go> {
-    let of = if reference.is_own { Audience::Private } else { Audience::Home };
+    let of = reference.audience;
     let here = match reference.source.as_str() {
         // What is private on a page is found apart from the rest, and says which page it is.
         "wiki" => Here::Page(of, reference.part.unwrap_or(reference.id)),

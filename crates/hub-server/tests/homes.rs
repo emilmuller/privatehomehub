@@ -14,7 +14,7 @@ use common::{TestHub, family, form, owner, refusal};
 use hub_client::{
     Error, Hub as FoundHub, Session,
     protocol::{
-        ProblemCode,
+        Audience, ProblemCode,
         homes::{Access, HOMES, HomeState, Homes, OtherHome, PEOPLE},
     },
 };
@@ -106,7 +106,7 @@ async fn homes_connect_and_see_what_people_share() {
         item: "42",
         label: "Surprise party",
         by: anna.me().await.unwrap().user_id,
-        is_open: false,
+        audience: Audience::Private,
         shows: &[],
         access: Access::Read,
     };

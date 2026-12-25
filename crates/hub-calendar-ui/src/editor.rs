@@ -2,7 +2,7 @@ use gpui_kit::component::date_picker::{DatePickerEvent, DatePickerState, DateTim
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, failure, online};
+use hub_app::{Account, Circles, Loaded, failure, online, seen_by, who};
 use hub_client::protocol::{Audience, calendar::*};
 use hub_ui::{
     ActiveStyle, Asked, Button, Choice, DateField, Field, Icon, IconChoice, Kind, LongField, Notice, StyledText, Tone,
@@ -20,7 +20,6 @@ use crate::{
     page::{Known, undoable},
     special,
     tint::Tint,
-    who::who,
     words,
 };
 
@@ -423,16 +422,20 @@ impl Editor {
     }
 
     /// Whom a meeting about the event is for: the people in it, or the whole family if it does not say.
-    fn who_meets(&self) -> Option<Vec<Uuid>> {
-        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.details.calendar);
-        let is_for_all = calendar.is_some_and(|calendar| calendar.audience == Audience::Home);
+    fn who_meets(&self, cx: &App) -> Option<Vec<Uuid>> {
         let people: Vec<Uuid> = self.details.people.iter().map(|participant| participant.person).collect();
-        (!is_for_all || !people.is_empty()).then_some(people)
+        let calendar = self.known.calendars.iter().find(|calendar| calendar.id == self.details.calendar);
+        match calendar.map(|calendar| calendar.audience) {
+            _ if !people.is_empty() => Some(people),
+            Some(Audience::Home) => None,
+            Some(Audience::Circle(id)) => Some(Circles::get(id, cx).map(|circle| circle.people.clone())?),
+            _ => Some(people),
+        }
     }
 
     /// Makes the chat of the meeting fit the event. Returns whether there is one for everything that should have one.
     fn arrange_meeting(&mut self, title: &str, cx: &App) -> bool {
-        let (before, people) = (self.details.title.clone(), self.who_meets());
+        let (before, people) = (self.details.title.clone(), self.who_meets(cx));
         match self.details.meeting {
             _ if !self.has_meeting => self.details.meeting = None,
             Some(chat) => hub_calls_ui::change_meeting(chat, &before, title, people.as_deref(), cx),
@@ -661,6 +664,7 @@ impl Editor {
             let name = match calendar.audience {
                 Audience::Home => calendar.details.name.clone(),
                 Audience::Private => format!("{} (private)", calendar.details.name),
+                space => format!("{} ({})", calendar.details.name, seen_by(space, cx)),
             };
             hub_ui::Picked::from(name).color(Tint::of(&calendar.details.color, &style).solid)
         });

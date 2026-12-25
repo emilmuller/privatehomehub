@@ -31,6 +31,7 @@
 
 mod arranged;
 mod ask_files;
+mod audience;
 mod doing;
 mod dragged;
 mod faces;
@@ -52,11 +53,14 @@ mod taskbar;
 mod themes;
 pub mod tint;
 mod undo;
+mod visible;
+mod who;
 mod windows;
 pub mod words;
 
 pub use arranged::{arrange, arrangement, follow_arrangement, hide_page, is_arranged, on_arrangement, when_arranged};
 pub use ask_files::{Offer, PICTURES, ask_file, ask_files, ask_folder, ask_folders};
+pub use audience::{Circles, audiences, seen_by, seen_by_icon};
 pub use doing::{Doing, all_doing, done_doing, now_doing, on_doing};
 pub use dragged::{DraggedFiles, drag_label, for_a_moment};
 pub use faces::forget_face;
@@ -83,6 +87,8 @@ pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
+pub use visible::{choose_people, visible_to};
+pub use who::who;
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,
@@ -134,6 +140,7 @@ pub fn init(cx: &mut App) {
     cx.set_global(HomeWeather::default());
     cx.set_global(HomePeople::default());
     cx.set_global(OtherHomes::default());
+    cx.set_global(Circles::default());
     cx.set_global(HomeAssistant::default());
     news::init(cx);
     nudge::init(cx);

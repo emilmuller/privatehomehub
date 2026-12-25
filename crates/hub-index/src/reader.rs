@@ -14,15 +14,17 @@ use crate::Audience;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reader {
     audiences: Vec<Audience>,
+    /// Also opens the shelves of the circles that this person is in at that moment.
+    pub(crate) person: Option<Uuid>,
     pub(crate) only_open: bool,
     pub(crate) except: Vec<Key>,
     pub(crate) with_hidden: bool,
 }
 
 impl Reader {
-    /// Somebody who lives here: what everybody may see, and what is theirs.
-    pub fn who_lives_here(user: Uuid) -> Self {
-        Self::of(vec![Audience::Home, Audience::Own(user)])
+    /// Somebody who lives here: what everybody may see, what is theirs, and what is in their circles.
+    pub fn who_lives_here(user: Uuid, person: Uuid) -> Self {
+        Self { person: Some(person), ..Self::of(vec![Audience::Home, Audience::Own(user)]) }
     }
 
     /// Nobody in particular, for work that everybody can see.
@@ -38,7 +40,7 @@ impl Reader {
     }
 
     fn of(audiences: Vec<Audience>) -> Self {
-        Self { audiences, only_open: false, except: Vec::new(), with_hidden: false }
+        Self { audiences, person: None, only_open: false, except: Vec::new(), with_hidden: false }
     }
 
     /// For work that others will see: leaves out what is private to this person.
@@ -52,19 +54,15 @@ impl Reader {
         self
     }
 
+    /// Without those of their circles, see [`Index::audiences`](crate::Index).
     pub(crate) fn audiences(&self) -> &[Audience] {
         &self.audiences
-    }
-
-    /// Whether they can open this shelf.
-    pub fn can_open(&self, audience: Audience) -> bool {
-        self.audiences.contains(&audience)
     }
 }
 
 impl From<&SignedIn> for Reader {
     /// Being the owner of the hub opens nothing more.
     fn from(who: &SignedIn) -> Self {
-        Self { with_hidden: !who.is_assistant, ..Self::who_lives_here(who.user_id) }
+        Self { with_hidden: !who.is_assistant, ..Self::who_lives_here(who.user_id, who.person_id) }
     }
 }

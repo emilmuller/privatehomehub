@@ -156,6 +156,7 @@ fn about_home(known: &Known) -> String {
         let who = match calendar.audience {
             Audience::Home => "everyone at home sees it",
             Audience::Private => "only the person who handed in the letter sees it",
+            Audience::Circle(_) => "only some of the people at home see it",
         };
         text += &format!("\n- {}: {who}. {}", calendar.details.name, calendar.details.description);
     }

@@ -51,9 +51,11 @@ async fn arrangement(home: &Home) -> Result<Arrangement, ScreenError> {
 
 /// A page that another one stands in for has the name and the icon of that one, unless somebody chose others.
 fn call_by_stand_in(all: &mut Arrangement, screens: &[Screen]) {
-    // What somebody has chosen for themselves comes first.
-    let (mine, shared): (Vec<_>, Vec<_>) = screens.iter().partition(|screen| screen.private);
-    for screen in mine.into_iter().chain(shared) {
+    // What somebody has chosen for themselves comes first, and what is for everyone last.
+    let of = |wanted: fn(Audience) -> bool| screens.iter().filter(move |screen| wanted(screen.audience));
+    let mine = of(|audience| audience == Audience::Private);
+    let circles = of(|audience| matches!(audience, Audience::Circle(_)));
+    for screen in mine.chain(circles).chain(of(|audience| audience == Audience::Home)) {
         let Some(page) = &screen.replaces else { continue };
         let (has_name, has_icon) = (all.name(page).is_some(), all.icon(page).is_some());
         let page = all.pages.entry(page.clone()).or_default();
@@ -79,7 +81,7 @@ impl Screens {
 
     pub(crate) async fn arrangement_of_everyone(&self) -> Result<Arrangement, ScreenError> {
         let (mut all, rows) = tokio::try_join!(arrangement(&self.family), list(&self.family))?;
-        let screens: Vec<Screen> = rows.into_iter().map(|row| row.shown(false)).collect();
+        let screens: Vec<Screen> = rows.into_iter().map(|row| row.shown(Audience::Home)).collect();
         call_by_stand_in(&mut all, &screens);
         Ok(all)
     }
@@ -178,7 +180,7 @@ impl Screens {
             screen: None,
             title,
             why,
-            for_everyone,
+            audience: if for_everyone { Audience::Home } else { Audience::Private },
             by: by.person,
             by_assistant: by.assistant,
             at: at.to_jiff(),
@@ -189,11 +191,10 @@ impl Screens {
 
     /// Everything that was changed about the app for this person, the newest first: pages and programs alike.
     pub(crate) async fn customizations(&self, asking: Asking) -> Result<Vec<Customization>, ScreenError> {
-        let own = self.private.open(asking.user).await?.home;
         let mut all = Vec::new();
-        for (home, whose) in [(&self.family, Audience::Home), (&own, Audience::Private)] {
-            all.extend(arranged(home, whose).await?);
-            all.extend(versions::changes(home, whose).await?);
+        for (whose, home) in self.databases(asking).await? {
+            all.extend(arranged(&home, whose).await?);
+            all.extend(versions::changes(&home, whose).await?);
         }
         all.sort_by_key(|one| std::cmp::Reverse((one.at, one.id)));
         all.truncate(MOST_CHANGES);
@@ -209,8 +210,8 @@ impl Screens {
         id: Uuid,
         undo: bool,
     ) -> Result<(), ScreenError> {
-        let own = self.private.open(asking.user).await?.home;
-        for (home, for_everyone) in [(&own, false), (&self.family, true)] {
+        for (whose, home) in self.databases(asking).await? {
+            let (home, for_everyone) = (&home, whose == Audience::Home);
             if is_arranged(home, id).await? {
                 if for_everyone && !is_administrator {
                     return Err(ScreenError::Forbidden(ONLY_ADMINISTRATORS.into()));
@@ -291,7 +292,7 @@ async fn arranged(home: &Home, whose: Audience) -> Result<Vec<Customization>, Sc
             screen: None,
             title: title(&changes, own_name).to_owned(),
             why: made.why,
-            for_everyone: whose == Audience::Home,
+            audience: whose,
             by: made.made_by,
             by_assistant: made.by_assistant,
             at: made.created_at.to_jiff(),

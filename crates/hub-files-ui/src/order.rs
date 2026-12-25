@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight, Role, SharedString, Window, div, px,
 };
-use hub_app::{Account, Loaded, failure, online, words};
+use hub_app::{Account, Loaded, failure, online, seen_by, words};
 use hub_client::{
     Error, Session,
     protocol::{Audience, Deed, DeedKind, KeepsOrder},
@@ -93,10 +93,8 @@ impl Order {
     fn switches(&self, cx: &mut Context<Self>) -> Div {
         let keeps = self.keeps.ready().into_iter().flatten().map(|keeps| {
             let space = keeps.space;
-            let (id, words) = match space {
-                Audience::Home => ("order-household", "Shared photos"),
-                Audience::Private => ("order-private", "Private photos"),
-            };
+            let id = SharedString::from(format!("order-{space}"));
+            let words = seen_by(space, cx);
             let this = cx.entity().downgrade();
             switch(id, words, keeps.on, cx, move |on, _, cx| {
                 let _ = this.update(cx, |this, cx| {

@@ -3,9 +3,8 @@ use std::{collections::BTreeMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
-use hub_app::{OtherHomes, ToShare, hide_shared, share};
+use hub_app::{OtherHomes, ToShare, audiences, hide_shared, seen_by, seen_by_icon, share};
 use hub_client::protocol::{
-    Audience,
     calendar::{Calendar, CalendarContent},
     homes::CALENDARS,
 };
@@ -32,18 +31,16 @@ pub const WIDTH: f32 = 236.;
 pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
     let style = cx.style();
     let is_theirs = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Shared { .. });
-    let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
-    let family: Vec<_> =
-        of(|calendar| calendar.audience == Audience::Home).filter(|c| !is_combined(c) && !is_theirs(c)).collect();
-    let mine: Vec<_> = of(|calendar| calendar.audience == Audience::Private).filter(|c| !is_combined(c)).collect();
-    let combined: Vec<_> = of(|_| true).filter(|c| is_combined(c)).collect();
     let mut groups: Vec<AnyElement> = Vec::new();
-    let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = vec![
-        ("Everyone at home".into(), Icon::People, family),
-        ("Private".into(), Icon::Lock, mine),
-        ("Combined".into(), Icon::Eye, combined),
-    ];
+    let mut kinds: Vec<(SharedString, Icon, Vec<&Calendar>)> = Vec::new();
+    for audience in audiences(cx) {
+        let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
+        let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
+        kinds.push((seen_by(audience, cx), seen_by_icon(audience), seen));
+    }
+    let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
+    kinds.push(("Combined".into(), Icon::Eye, combined));
     // After our own, those of each home that shares some.
     let mut theirs: BTreeMap<(SharedString, Uuid), Vec<&Calendar>> = BTreeMap::new();
     for calendar in page.calendars.iter() {

@@ -3,6 +3,7 @@
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{Loaded, keep, on_any_change};
 use hub_client::protocol::{
+    Audience,
     customize::page_of,
     screens::{Glance, Glances, Screen},
 };
@@ -77,7 +78,10 @@ impl Screens {
     /// The one that stands in for a page of ours. What somebody has chosen for themselves comes first.
     pub fn instead_of(&self, page: &str) -> Option<&Screen> {
         let all = || self.list().iter().filter(|screen| screen.replaces.as_deref() == Some(page));
-        all().find(|screen| screen.private).or_else(|| all().next())
+        let of = |wanted: fn(Audience) -> bool| all().find(|screen| wanted(screen.audience));
+        of(|audience| audience == Audience::Private)
+            .or_else(|| of(|audience| audience != Audience::Home))
+            .or_else(|| all().next())
     }
 
     /// The programs that add something there.

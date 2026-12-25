@@ -34,7 +34,7 @@ async fn changes(
     State(vault): State<Vault>,
     me: SignedIn,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let mut listening = live.listen(me.user_id);
+    let mut listening = live.listen(me.user_id, Some(me.person_id));
     let device = me.device_id;
     let changes = async_stream::stream! {
         // The app does not know what it missed before this.

@@ -148,7 +148,7 @@ folder: folder-closed
   accent line 3,11.5 21,11.5
   deep shape 2,4~1.44 8.5,4~0.86 11,6.5~0.86 22,6.5~1.44 22,20~1.8 2,20~1.8
   ^blue shape 2,9~1.44 22,9~1.44 22,20~1.8 2,20~1.8
-people: users family group contacts users-round
+people: users family contacts users-round
   ink circle 9,7.5 3.8
   *ink shape 2.5,20.5~1 2.5,14.5~5 15.5,14.5~5 15.5,20.5~1
   accent arc 16.3,7.5 3.5 -85 85
@@ -157,6 +157,19 @@ people: users family group contacts users-round
   sky shape 11,20~1 11,12.5~6 23,12.5~6 23,20~1
   ^blue circle 8.5,7 4
   ^blue shape 1,21~1 1,12.5~7.5 16,12.5~7.5 16,21~1
+group: friends chosen-people
+  ink arc 12,12.8 8.2 -58 0
+  ink arc 12,12.8 8.2 60 120
+  ink arc 12,12.8 8.2 180 238
+  !accent circle 12,4.6 2.7
+  !ink circle 19.1,16.9 2.7
+  !ink circle 4.9,16.9 2.7
+  sky w2.2 arc 12,12.8 8.2 -58 0
+  sky w2.2 arc 12,12.8 8.2 60 120
+  sky w2.2 arc 12,12.8 8.2 180 238
+  blue circle 12,4.6 3.4
+  blue circle 19.1,16.9 3.4
+  blue circle 4.9,16.9 3.4
 person: user user-round circle-user contact
   *accent circle 12,7.5 4.3
   *ink shape 4,21~1.2 4,15~5.5 20,15~5.5 20,21~1.2

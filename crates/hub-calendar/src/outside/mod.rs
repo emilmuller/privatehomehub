@@ -234,7 +234,7 @@ impl Calendars {
         let found = self.calendars_in(&account).await.map_err(told)?;
         let described = self.described(viewer, &account, Ok(found)).await?;
         let stores = self.stores(viewer).await?;
-        let store = stores.of(wanted.audience);
+        let store = stores.of(wanted.audience)?;
         let service = self.accounts.about(&account, Part::Calendars).service;
         let mut added = vec![];
         for found in described.calendars {
@@ -271,10 +271,10 @@ impl Calendars {
         // First, so that nothing can take the end of a calendar for the end of its events.
         self.accounts.remove(viewer.user, id)?;
         self.accounts.give_back(&account).await;
-        let stores = self.stores(viewer).await?;
         for (calendar, used) in account.used_for::<Uses>(PART) {
             let _turn = self.worker.turn(calendar).await;
-            let store = stores.of(used.audience);
+            // Also in a circle that they are not in any more.
+            let store = self.store_of(viewer.user, used.audience).await?;
             let is_connected =
                 |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Connected { .. });
             if store.calendar(calendar).await?.as_ref().is_some_and(is_connected) {
@@ -299,7 +299,7 @@ impl Calendars {
         Ok(())
     }
 
-    /// Shows a calendar with everything in it to the family, or keeps it to oneself again.
+    /// Moves a calendar with everything in it to where these people can see it, and nobody else.
     pub async fn share(&self, viewer: Viewer, id: Uuid, audience: Audience) -> Result<Calendar> {
         let stores = self.stores(viewer).await?;
         let calendar = stores.calendar(id).await?;
@@ -310,7 +310,7 @@ impl Calendars {
             return invalid("This calendar belongs to another home. They share it with everyone at home");
         }
         let _turn = self.worker.turn(id).await;
-        let (from, to) = (stores.of(calendar.audience), stores.of(audience));
+        let (from, to) = (stores.of(calendar.audience)?, stores.of(audience)?);
         let mut owner = None;
         if let CalendarContent::Connected { service, .. } = &calendar.details.content {
             let mine = self.accounts.of(viewer.user)?.into_iter();
@@ -330,7 +330,7 @@ impl Calendars {
         let (events, changed): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.series_id.is_none());
         let rows = events.into_iter().chain(changed).map(Change::Add).collect();
         let mut details = calendar.details.clone();
-        if audience == Audience::Home && details.people.is_empty() {
+        if calendar.audience == Audience::Private && details.people.is_empty() {
             // As long as only they could see it, nobody had to say so.
             details.people = vec![viewer.person];
         }
@@ -355,6 +355,7 @@ impl Calendars {
         let home = match audience {
             Audience::Home => self.family.clone(),
             Audience::Private => self.private.open(user).await?.home,
+            Audience::Circle(id) => self.private.open(id).await?.home,
         };
         Store::open(home, audience).await
     }
