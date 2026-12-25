@@ -739,13 +739,13 @@ fn collect_steps(
     let mut glass_order = None;
     let mut quad_cursor = 0u32;
     let mut tile_cursor = plan.tiles_start;
-    for batch in scene.batches() {
+    for (at, batch) in scene.batches().enumerate() {
         let is_glass = matches!(&batch, PrimitiveBatch::PolychromeSprites { texture_id, .. }
             if crate::fast::glass::is_glass(*texture_id));
-        if !is_glass && let Some(quads) = opaque.next_if(|quads| quads.start <= quad_cursor) {
+        if !is_glass && let Some(cut) = opaque.next_if(|cut| cut.from <= at) {
             steps.push(DrawStep {
                 scene: index,
-                kind: StepKind::Opaque(quads),
+                kind: StepKind::Opaque(cut.quads),
                 clip: binding,
                 depth: range,
                 tiles: 0..0,

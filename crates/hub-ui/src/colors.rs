@@ -210,11 +210,9 @@ impl Colors {
             Some(tones) => (Greys::toned(tones, dark), Accent::from_one(rgb(tones.accent.0))),
             None => (Greys::of(platform, dark), accent),
         };
-        let page = match dark {
-            // Darker than what is around it, as in the apps of macOS, and by day lighter.
-            true => blend(greys.window, rgb(BLACK), 0.3).opacity(0.6),
-            false => clear(WHITE, 0.66),
-        };
+        // Darker than what is around it, as in the apps of macOS, and by day lighter.
+        let page = if dark { blend(greys.window, rgb(BLACK), 0.3) } else { rgb(WHITE) };
+        let page = page.opacity(through.unwrap_or(Transparency::Off).of_page());
         let pane = over(page, greys.window);
         let ground = words_stand_on(pane, hardest(greys.window, dark, through), dark);
         // Lines and shades are the text colour, seen through.

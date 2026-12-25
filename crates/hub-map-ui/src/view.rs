@@ -558,7 +558,7 @@ impl MapView {
     }
 
     /// Above its marker, or below it where there is no room.
-    fn card(&self, circles: &[(f32, f32, f32)], cx: &App) -> Option<AnyElement> {
+    fn card(&self, circles: &[(f32, f32, f32)]) -> Option<AnyElement> {
         let (id, card) = self.card.as_ref()?;
         let place = self.markers.iter().position(|moving| moving.marker.id == *id)?;
         let ((x, y, radius), (wide, high)) = (circles[place], self.size.get());
@@ -742,7 +742,7 @@ impl Render for MapView {
             names = self.cells.names();
             let circles = self.circles(look);
             markers = self.markers(&circles, cx);
-            markers.extend(self.card(&circles, cx));
+            markers.extend(self.card(&circles));
             let frame = look.frame(size_now, 1.);
             under = self
                 .markers

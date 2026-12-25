@@ -27,27 +27,33 @@ pub(crate) fn panes(sprites: &[PolychromeSprite]) -> impl Iterator<Item = Pane> 
     })
 }
 
-/// Cuts the quads of a scene wherever there is glass above some of them.
+/// Quads of a scene, and the first of its batches that those that are opaque can come before.
+pub(crate) struct Cut {
+    pub from: usize,
+    pub quads: Range<u32>,
+}
+
+/// Cuts the quads of a scene wherever there is glass.
 ///
 /// Opaque rectangles are drawn before everything else, the frontmost first. Glass would then show what lies above it,
 /// so only those below it come before it, and the others after it.
-pub(crate) fn cut(index: usize, graph: &DrawGraph) -> Vec<Range<u32>> {
+pub(crate) fn cut(index: usize, graph: &DrawGraph) -> Vec<Cut> {
     let scene = graph.scene(index);
     let mut cuts = Vec::new();
-    let (mut quads, mut start) = (0, 0);
-    for batch in scene.batches() {
+    let (mut quads, mut start, mut from) = (0, 0, 0);
+    for (at, batch) in scene.batches().enumerate() {
         match batch {
             PrimitiveBatch::Quads(range) => quads += range.len() as u32,
-            PrimitiveBatch::PolychromeSprites { texture_id, .. }
-                if quads > start && is_seen_through(texture_id, scene, index, graph) =>
-            {
-                cuts.push(start..quads);
-                start = quads;
+            PrimitiveBatch::PolychromeSprites { texture_id, .. } if is_seen_through(texture_id, scene, index, graph) => {
+                if quads > start {
+                    cuts.push(Cut { from, quads: start..quads });
+                }
+                (start, from) = (quads, at + 1);
             }
             _ => {}
         }
     }
-    cuts.push(start..scene.quads.len() as u32);
+    cuts.push(Cut { from, quads: start..scene.quads.len() as u32 });
     cuts
 }
 

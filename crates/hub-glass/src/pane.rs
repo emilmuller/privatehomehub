@@ -96,34 +96,35 @@ pub const INDEX: f32 = 1.5;
 pub struct Through {
     /// How much of the difference between light and dark is left.
     pub light: f32,
-    /// How much of the colours. More than 1 makes them more vivid.
-    pub color: f32,
+    /// How much of the colours, for red, green and blue. More than 1 makes them more vivid. Most of what people see as
+    /// light is green, so a pane that has to stay dark holds green back and can have more of the others.
+    pub color: [f32; 3],
     /// What everything gets closer to the less `light` there is, from 0 for black to 1 for white.
     pub toward: f32,
 }
 
 impl Through {
     /// Leaves everything as it is.
-    pub const WHOLE: Self = Self { light: 1., color: 1., toward: 0. };
+    pub const WHOLE: Self = Self { light: 1., color: [1.; 3], toward: 0. };
 
     /// All of light and dark, with colours that are this vivid.
     pub fn vivid(color: f32) -> Self {
-        Self { color, ..Self::WHOLE }
+        Self { color: [color; 3], ..Self::WHOLE }
     }
 
     /// What it makes of a colour.
     pub fn of(&self, color: [f32; 3]) -> [f32; 3] {
         let grey: f32 = color.iter().zip(LUMINANCE).map(|(part, share)| part * share).sum();
         let calm = self.toward + (grey - self.toward) * self.light;
-        color.map(|part| (calm + (part - grey) * self.color).clamp(0., 1.))
+        std::array::from_fn(|i| (calm + (color[i] - grey) * self.color[i]).clamp(0., 1.))
     }
 
     /// The same as numbers for someone who mixes colours: how much of each part goes into red, into green and into blue,
     /// and what is added to all three.
     pub fn mix(&self) -> ([[f32; 3]; 3], f32) {
         let into = |part: usize| {
-            let own = |from| if from == part { self.color } else { 0. };
-            std::array::from_fn(|from| own(from) + LUMINANCE[from] * (self.light - self.color))
+            let own = |from| if from == part { self.color[part] } else { 0. };
+            std::array::from_fn(|from| own(from) + LUMINANCE[from] * (self.light - self.color[part]))
         };
         ([0, 1, 2].map(into), self.toward * (1. - self.light))
     }
@@ -201,8 +202,8 @@ impl Pane {
             corners: glass.corners,
             tint: glass.tint,
             ground: glass.ground,
-            tone: [most, least, 0., halved(glass.blur)],
-            through: [through.light, through.color, through.toward, 0.],
+            tone: [most, least, through.light, halved(glass.blur)],
+            through: [through.color[0], through.color[1], through.color[2], through.toward],
             edge: [edge.width.max(0.001), edge.height, edge.base, edge.shine],
             shadow: [down, blur.max(0.001), dark, glass.outline],
             light: [at[0], at[1], reach, bright],
@@ -256,7 +257,7 @@ mod tests {
 
     #[test]
     fn the_numbers_of_what_comes_through_say_the_same() {
-        let through = Through { light: 0.4, color: 0.9, toward: 1. };
+        let through = Through { light: 0.4, color: [0.9, 0.6, 1.1], toward: 1. };
         let (mix, more) = through.mix();
         for color in [[0.4, 0.5, 0.6], [0.7, 0.4, 0.5]] {
             let mixed = mix.map(|from| from.iter().zip(color).map(|(share, part)| share * part).sum::<f32>() + more);

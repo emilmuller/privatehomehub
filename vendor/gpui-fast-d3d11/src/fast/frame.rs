@@ -253,13 +253,13 @@ pub(crate) fn draw_scene_masked(
     let mut quad_cursor: u32 = 0;
     let mut path_tile_cursor = 0;
 
-    let mut batches = scene.batches().peekable();
-    while let Some(batch) = batches.next() {
+    let mut batches = scene.batches().enumerate().peekable();
+    while let Some((at, batch)) = batches.next() {
         let is_glass = matches!(&batch, PrimitiveBatch::PolychromeSprites { texture_id, .. }
             if crate::fast::glass::is_glass(*texture_id));
         if !is_glass
             && let Some(viewport) = viewport.as_ref()
-            && let Some(quads) = opaque.next_if(|quads| quads.start <= quad_cursor)
+            && let Some(cut) = opaque.next_if(|cut| cut.from <= at)
         {
             // A rounded clip group before this one uploaded its own.
             if std::mem::take(&mut restore_upload) {
@@ -271,7 +271,7 @@ pub(crate) fn draw_scene_masked(
                 device_context,
                 &pipelines.quad_pipeline,
                 batch_params,
-                quads,
+                cut.quads,
             )?;
             // The opaque pass wrote the batch start behind the draw state's back.
             frame.state.forget();
@@ -297,8 +297,8 @@ pub(crate) fn draw_scene_masked(
             let sprites = &scene.polychrome_sprites;
             let order = sprites[range.start].order;
             let mut panes: Vec<_> = crate::fast::glass::panes(&sprites[range.clone()]).collect();
-            while let Some(PrimitiveBatch::PolychromeSprites { range, .. }) =
-                batches.next_if(|batch| crate::fast::glass::goes_with(batch, order, scene))
+            while let Some((_, PrimitiveBatch::PolychromeSprites { range, .. })) =
+                batches.next_if(|(_, batch)| crate::fast::glass::goes_with(batch, order, scene))
             {
                 panes.extend(crate::fast::glass::panes(&sprites[range]));
             }

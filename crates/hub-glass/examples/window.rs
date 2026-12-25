@@ -301,7 +301,7 @@ mod shows {
             edge,
             blur: 30.,
             edge_blur: 1.,
-            through: Through { light: 0.35, color: 1.25, toward: 0.18 },
+            through: Through { light: 0.32, color: [2.1, 0.9, 2.3], toward: 0.3 },
             shadow: 1.,
         }
     }

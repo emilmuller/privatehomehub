@@ -430,11 +430,11 @@ float4 glass(FragmentInput_glass fragmentinput_glass) : SV_Target0
         color = _e251;
         float3 _e252 = color;
         float grey = dot(_e252, LUMINANCE);
-        float _e258 = pane.through.z;
-        float _e262 = pane.through.x;
+        float _e258 = pane.through.w;
+        float _e262 = pane.tone.z;
         float3 _e264 = color;
-        float _e270 = pane.through.y;
-        float3 through = ((lerp(_e258, grey, _e262)).xxx + ((_e264 - (grey).xxx) * _e270));
+        float4 _e269 = pane.through;
+        float3 through = ((lerp(_e258, grey, _e262)).xxx + ((_e264 - (grey).xxx) * _e269.xyz));
         float3 _e274 = color;
         color = lerp(_e274, clamp(through, (0.0).xxx, (1.0).xxx), frosted);
         float3 _e281 = color;

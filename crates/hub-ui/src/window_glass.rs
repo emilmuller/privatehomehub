@@ -22,8 +22,8 @@ use crate::{ActiveStyle, Style, colors::clear_tone, glass::paint_material, syste
 /// How much comes through windows. People can always turn it off for their whole system as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Transparency {
-    High,
     #[default]
+    High,
     Medium,
     Low,
     Off,
@@ -35,18 +35,27 @@ impl Transparency {
     /// How much of the tone of the theme lies in front, and what the glass behind that lets through. Little of light and
     /// dark, because of the words, and most of the colors. Words are checked against every color, see `colors.rs`.
     pub(crate) fn of_glass(self, dark: bool) -> (f32, Through) {
-        // About as light as the tones themselves, so that a dark desktop doesn't make a dark window black.
-        let toward = if dark { 0.18 } else { 1. };
+        // A little lighter than the tones themselves, so that a dark desktop doesn't make a dark window black.
+        let toward = if dark { 0.3 } else { 1. };
         let (tone, light, color) = match (self, dark) {
-            (Self::High, true) => (0.5, 0.42, 1.2),
-            (Self::Medium, true) => (0.6, 0.35, 1.25),
-            (Self::Low, true) => (0.76, 0.3, 1.2),
-            (Self::High, false) => (0.5, 0.5, 1.1),
-            (Self::Medium, false) => (0.6, 0.42, 1.),
-            (Self::Low, false) => (0.76, 0.38, 0.9),
-            (Self::Off, _) => (1., 0., 0.),
+            (Self::High, true) => (0.4, 0.32, [2.1, 0.9, 2.3]),
+            (Self::Medium, true) => (0.7, 0.32, [2., 0.9, 2.1]),
+            (Self::Low, true) => (0.82, 0.3, [1.8, 0.9, 1.8]),
+            (Self::High, false) => (0.42, 0.36, [1.7; 3]),
+            (Self::Medium, false) => (0.58, 0.4, [1.4; 3]),
+            (Self::Low, false) => (0.75, 0.38, [1.1; 3]),
+            (Self::Off, _) => (1., 0., [0.; 3]),
         };
         (tone, Through { light, color, toward })
+    }
+
+    /// How much of its own color a page has, where people read and work, see [`page_fill`].
+    pub(crate) fn of_page(self) -> f32 {
+        match self {
+            Self::High => 0.5,
+            Self::Medium => 0.6,
+            Self::Low | Self::Off => 0.66,
+        }
     }
 }
 

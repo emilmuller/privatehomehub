@@ -14,10 +14,11 @@ struct Pane {
     tint: vec4f,
     // What is behind it where the window has nothing.
     ground: vec4f,
-    // The most and the least light that comes through, nothing yet, and how many times what is behind was halved.
+    // The most and the least light that comes through, how much of light and dark the frosted part lets through, and how
+    // many times what is behind was halved.
     tone: vec4f,
-    // How much of light and dark and how much of the colours the frosted part lets through, and what the rest is made of,
-    // from 0 for black to 1 for white.
+    // How much of red, green and blue the frosted part lets through, and what the light that it holds back becomes, from 0
+    // for black to 1 for white.
     through: vec4f,
     // How wide the round edge is, how much higher the middle is than the edge, how thick the edge itself is, and how much
     // it shines.
@@ -309,7 +310,7 @@ fn glass(in: Corner) -> @location(0) vec4f {
         color = (seen.rgb + to_light(pane.ground.rgb) * ground) / max(there, 0.0001);
         color = to_screen(color);
         let grey = dot(color, LUMINANCE);
-        let through = mix(pane.through.z, grey, pane.through.x) + (color - grey) * pane.through.y;
+        let through = mix(pane.through.w, grey, pane.tone.z) + (color - grey) * pane.through.rgb;
         color = mix(color, clamp(through, vec3f(0.0), vec3f(1.0)), frosted);
         color = to_light(mix(color, pane.tint.rgb, toned));
         color = to_screen(mix(color, calm(color, pane.tone.x, pane.tone.y), mix(0.35, 1.0, frosted)));
