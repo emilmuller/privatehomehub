@@ -23,7 +23,7 @@ use crate::{
     growing,
     identity::{Address, Certificate},
     signals::{Heard, Signals},
-    state::{ChatKind, ChatState, MeetingLink, Member, MemberRole},
+    state::{ChatKind, ChatState, Emblem, MeetingLink, Member, MemberRole, Photo},
     store::Store,
     view::{self, ChatView, Names, View},
     whereabouts::{self, Following, ForAi, Position, Positions, Share, Shares, Sharing},
@@ -95,10 +95,9 @@ pub enum Task {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Wish {
-    Describe {
-        title: String,
-        emoji: String,
-    },
+    Rename(String),
+    /// Has a photo or an emoji stand for the group, or nothing but those in it.
+    Show(Emblem),
     Add(Vec<Address>),
     Remove(Address),
     MakeAdmin(Address),
@@ -143,6 +142,8 @@ pub struct Core {
     growing: growing::Heard,
     /// Chats whose view has to be made anew.
     stale: HashSet<Uuid>,
+    /// Photos of this person that do not stand for a chat any more, with those chats. The hub does not need to keep them.
+    pub replaced: Vec<(Uuid, Uuid)>,
 }
 
 impl Core {
@@ -180,6 +181,7 @@ impl Core {
             positions: Positions::default(),
             signals: Signals::default(),
             growing: growing::Heard::default(),
+            replaced: Vec::new(),
             store,
         };
         for item in core.store.items()? {
@@ -490,9 +492,11 @@ impl Core {
                     kind: ChatKind::Group,
                     title: String::new(),
                     emoji: String::new(),
+                    photo: None,
                     members: Vec::new(),
                     link: None,
                     changed: Timestamp::UNIX_EPOCH,
+                    newer: Default::default(),
                 },
                 cursor: 0,
                 epoch: 0,
@@ -789,9 +793,17 @@ impl Core {
                 _ => Event::Added { who: member.address, name: member.name.clone() },
             });
         }
-        if (&before.title, &before.emoji) != (&after.title, &after.emoji) {
+        if before.title != after.title {
             events.push(Event::Renamed { title: after.title.clone() });
         }
+        if before.emblem() != after.emblem() {
+            events.push(match after.emblem() {
+                Emblem::Members => Event::PictureRemoved,
+                Emblem::Emoji(_) | Emblem::Photo(_) => Event::PictureChanged,
+            });
+        }
+        let is_replaced = |photo: &&Photo| photo.from == self.me() && after.photo.as_ref() != Some(photo);
+        self.replaced.extend(before.photo.as_ref().filter(is_replaced).map(|photo| (chat, photo.id)));
         let link = |state: &ChatState| state.link.as_ref().map(|link| link.link.clone());
         if link(before) != link(&after) {
             events.push(if after.link.is_some() { Event::LinkCreated } else { Event::LinkTurnedOff });
@@ -897,10 +909,8 @@ impl Core {
         let before = self.rows.get(&chat).ok_or(Error::NotInChat)?.state.clone();
         let mut after = before.clone();
         match wish {
-            Wish::Describe { title, emoji } => {
-                after.title = title.trim().chars().take(80).collect();
-                after.emoji.clone_from(emoji);
-            }
+            Wish::Rename(title) => after.title = title.trim().chars().take(80).collect(),
+            Wish::Show(emblem) => after.show(emblem.clone()),
             Wish::Add(people) => {
                 for who in people {
                     let member = self.new_member(*who, MemberRole::Member)?;
@@ -979,8 +989,16 @@ impl Core {
             members.push(self.new_member(ai.address, MemberRole::Ai)?);
         }
         let now = Timestamp::now();
-        let state =
-            ChatState { kind, title: title.trim().into(), emoji: emoji.into(), members, link: None, changed: now };
+        let state = ChatState {
+            kind,
+            title: title.trim().into(),
+            emoji: emoji.into(),
+            photo: None,
+            members,
+            link: None,
+            changed: now,
+            newer: Default::default(),
+        };
         self.device.forget(id)?;
         let change = self.device.create(id, &state)?;
         let row = ChatRow {

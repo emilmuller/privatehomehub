@@ -32,7 +32,7 @@ impl InView {
 }
 
 /// How far down something is from where it can be seen, with a little room around it. Its beginning matters most.
-fn way_to(what: Bounds<Pixels>, view: Bounds<Pixels>) -> Pixels {
+pub(crate) fn way_to(what: Bounds<Pixels>, view: Bounds<Pixels>) -> Pixels {
     const ROOM: Pixels = px(16.);
     let below = (what.bottom() + ROOM - view.bottom()).max(px(0.));
     let above = what.top() - ROOM - view.top();

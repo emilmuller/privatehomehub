@@ -3,9 +3,11 @@
 
 use std::fmt;
 
-use hub_protocol::chats::PublicIdentity;
+use hub_protocol::{Bytes, chats::PublicIdentity};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::{Error, identity::Address};
 
@@ -18,6 +20,9 @@ pub struct ChatState {
     /// An emoji that stands for the group.
     #[serde(default)]
     pub emoji: String,
+    /// A photo that stands for the group. There is only one of the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<Photo>,
     pub members: Vec<Member>,
     /// With this, people without an account can ask to join the calls of the chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -26,6 +31,30 @@ pub struct ChatState {
     /// backup.
     #[serde(default)]
     pub changed: Timestamp,
+    /// What a newer app says about the chat. It stays there when this one changes something else.
+    #[serde(flatten)]
+    pub newer: Map<String, Value>,
+}
+
+/// What stands for a chat wherever it is shown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Emblem {
+    /// The pictures of those who are in it.
+    #[default]
+    Members,
+    Emoji(String),
+    Photo(Photo),
+}
+
+/// A photo that the hub keeps like the files in messages: sealed with a key that only those in the chat have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Photo {
+    /// Another photo has another id.
+    pub id: Uuid,
+    pub key: Bytes,
+    /// Who gave it to the hub. Their devices delete it there when another one takes its place.
+    pub from: Address,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +115,22 @@ impl ChatState {
 
     pub fn ai(&self) -> Option<&Member> {
         self.members.iter().find(|member| member.role == MemberRole::Ai)
+    }
+
+    pub fn emblem(&self) -> Emblem {
+        match &self.photo {
+            Some(photo) => Emblem::Photo(photo.clone()),
+            None if self.emoji.is_empty() => Emblem::Members,
+            None => Emblem::Emoji(self.emoji.clone()),
+        }
+    }
+
+    pub(crate) fn show(&mut self, emblem: Emblem) {
+        (self.emoji, self.photo) = match emblem {
+            Emblem::Members => Default::default(),
+            Emblem::Emoji(emoji) => (emoji, None),
+            Emblem::Photo(photo) => (String::new(), Some(photo)),
+        };
     }
 
     pub fn addresses(&self) -> Vec<Address> {

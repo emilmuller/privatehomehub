@@ -278,7 +278,7 @@ impl Calls {
         let mut all = others(&chat);
         let other = all.clone().find(|member| member.address.mark() == call.by).or_else(|| all.next());
         let other = other.map(Other::from).unwrap_or_default();
-        if call.group { Other { group: Some(chat.title.clone()), ..other } } else { other }
+        if call.group { Other { group: Some((chat.id, chat.title.clone())), ..other } } else { other }
     }
 
     /// Somebody in a call. Guests choose their names themselves, so it says that they are guests.
@@ -301,8 +301,8 @@ impl Calls {
 struct Other {
     name: String,
     person: Option<Uuid>,
-    /// The name of the chat, if there are more people in it.
-    group: Option<String>,
+    /// The chat and its name, if there are more people in it.
+    group: Option<(Uuid, String)>,
     /// Came with a link and chose the name themselves.
     is_guest: bool,
 }
@@ -310,7 +310,12 @@ struct Other {
 impl Other {
     /// Whom a call is with.
     fn title(&self) -> &str {
-        self.group.as_deref().unwrap_or(&self.name)
+        self.group.as_ref().map_or(&self.name, |(_, title)| title)
+    }
+
+    /// Whose picture stands for the call, among the [`hub_ui::Faces`].
+    fn face(&self) -> Option<Uuid> {
+        self.group.as_ref().map(|(chat, _)| *chat).or(self.person)
     }
 
     /// What it says at their picture.
