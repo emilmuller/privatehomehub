@@ -389,6 +389,7 @@ Rules:
 
 - The administrator role only connects to the `postgres` database, never to `home` or a copy of it. Code left there could otherwise run with full rights.
 - Get connections to `home` from `Home::connection()`. It waits while a restore point is being made.
+- Every open connection is a process that takes a few megabytes, and a home has dozens of databases. So a connection is closed after two minutes (`provision.rs`), and opened again when it is needed. Only one that listens for changes stays open.
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - What only some people at home see goes into the database of their group, see [Who sees what](#who-sees-what).
@@ -612,6 +613,8 @@ On Windows the app asks Windows for the hubs it knows of instead of listening it
 A hub that cannot start writes the reason into `trouble.txt` in its data folder, because nobody reads the log of a program without a window. An app on the same computer finds it with `hub_client::local_trouble`.
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
+
+What a part of the hub does in the background, such as fetching mail, is a job in `hub-server/src/jobs.rs`. `Hub::start` hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
 
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 
