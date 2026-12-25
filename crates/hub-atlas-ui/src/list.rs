@@ -1,20 +1,18 @@
-//! What is beside the map: the search, and below it what it found, or the place somebody looks at. If it is neither,
-//! everything that the map can show.
+//! What is beside the map: the search, and below it what it found, or else everything that the map can show. It
+//! stays as it is when somebody selects a row: the card on the map tells more, see [`crate::card`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Anchor, AnyElement, App, Context, Hsla, Role, SharedString, Window, div, px};
-use hub_calendar_ui::{open_event, when};
+use gpui_kit::{AnyElement, App, Context, Hsla, MouseButton, MouseDownEvent, Role, Window, div, px};
 use hub_client::protocol::{Audience, MapPlace};
 use hub_map::Spot;
 use hub_ui::{
-    ActiveStyle, Button, Choice, Edge, Field, Icon, Kind, Notice, Picked, Side, StyledText, Tone, menu, progress_ring,
-    region, side, side_heading, side_item, side_title, switch,
+    ActiveStyle, Choice, Edge, Field, Icon, Notice, Rows, Side, StyledText, Tone, progress_ring, region, side,
+    side_heading, side_item, side_title, switch, to_go_to,
 };
-use jiff::ZonedDateTime;
 
 use crate::{
     directions::MapApp,
-    page::{AROUND, MapPage, Shown, WIDTH, home_spot, looks},
+    page::{AROUND, MapPage, Row, WIDTH, home_spot, looks},
     settings::Settings,
 };
 
@@ -23,12 +21,16 @@ const LIST: &str = "map-list";
 
 impl MapPage {
     pub(crate) fn list(&self, window: &Window, cx: &mut Context<Self>) -> Side {
-        let is_searching = self.found.is_some() || self.searching.is_some();
-        let below = match &self.shown {
-            _ if is_searching => self.results(cx),
-            Some(shown) => self.about(shown, cx),
-            None => self.everything(cx),
+        let below = if self.is_searching() { self.results(cx) } else { self.everything(cx) };
+        let (this, that) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let on_key = move |key, window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.on_key(key, window, cx));
         };
+        let clear = move |window: &mut Window, cx: &mut App| {
+            let _ = that.update(cx, |this, cx| this.clear_search(window, cx));
+        };
+        let field = Field::new(&self.words, "Search the map").icon(Icon::Search).bare();
+        let field = self.keys.field(div(), Rows::new(self.rows(cx).len(), None), on_key, clear).child(field);
         let trouble = self.trouble.clone().map(|words| Notice::new(Tone::Caution, words));
         let content = div().size_full().flex().flex_col().child(side_title("Map", div(), window, cx)).child(
             div()
@@ -38,14 +40,28 @@ impl MapPage {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(self.keys.scroll())
                 .gap(px(10.))
                 .px(AROUND)
                 .pb(px(14.))
-                .child(Field::new(&self.words, "Search the map").icon(Icon::Search).bare())
+                .child(field)
                 .children(trouble)
                 .child(below),
         );
         side(LIST, Edge::Left, WIDTH, content, cx)
+    }
+
+    /// A right click is about the row under the pointer, and leaves alone what is selected.
+    fn asks(&self, row: Row, cx: &Context<Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+        let this = cx.weak_entity();
+        move |event, window, cx| {
+            cx.stop_propagation();
+            let _ = this.update(cx, |this, cx| {
+                if let Some(about) = this.about_row(row, cx) {
+                    this.offer(about, event.position, window, cx);
+                }
+            });
+        }
     }
 
     fn results(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -65,20 +81,20 @@ impl MapPage {
             let away = here.map(|home| region().distance(home.distance(spot)));
             let note = [&place.kind, &place.address].into_iter().filter(|part| !part.is_empty());
             let note = note.cloned().collect::<Vec<_>>().join(" · ");
-            let choice = place.clone();
-            div()
+            let (row, is_here) = (Row::Found(number), self.row == Some(Row::Found(number)));
+            let line = div()
                 .id(("found", number))
                 .role(Role::Button)
                 .aria_label(format!("{}. {note}", place.name))
+                .aria_selected(is_here)
                 .flex()
                 .items_center()
                 .gap(px(11.))
                 .px(px(8.))
                 .py(px(7.))
-                .rounded(style.metrics.control_radius)
-                .hover(|this| this.bg(c.subtle_hover))
-                .active(|this| this.bg(c.subtle_pressed))
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(choice.clone(), window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
+                .on_mouse_down(MouseButton::Right, self.asks(row, cx))
+                .when(is_here, |this| this.child(self.keys.mark()))
                 .child(badge(looks(place, cx), 30.))
                 .child(
                     div()
@@ -91,143 +107,11 @@ impl MapPage {
                 )
                 .children(
                     away.map(|away| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(away)),
-                )
+                );
+            to_go_to(line, is_here, cx)
         };
         let lines: Vec<_> = found.iter().enumerate().map(line).collect();
         div().flex().flex_col().gap(px(1.)).children(lines).into_any_element()
-    }
-
-    /// The place that somebody clicked on.
-    fn about(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let place = &shown.place;
-        let sign = badge((shown.icon.clone(), shown.color), 42.);
-        let away = home_spot(cx).map(|home| home.distance(shown.spot())).filter(|away| *away > 30.);
-        let away = away.map(|away| format!("{} from home", region().distance(away)));
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(div().text_subtitle(&style).child(place.name.clone()))
-            .when(!place.kind.is_empty(), |this| {
-                this.child(div().text_body(&style).text_color(c.text_secondary).child(place.kind.clone()))
-            });
-        let close = Button::icon_only("close-place", Icon::Close, "Close").kind(Kind::Subtle);
-        let head = div()
-            .flex()
-            .items_start()
-            .gap(px(12.))
-            .child(sign)
-            .child(words)
-            .child(close.on_click(cx.listener(|this, _, _, cx| this.close(cx))));
-        let (app, spot) = (self.settings.directions, shown.spot());
-        let directions = Button::new("directions", "Directions")
-            .icon(Icon::Named("directions"))
-            .primary()
-            .on_click(move |_, _, cx| cx.open_url(&app.directions(spot)));
-        let buttons = div().flex().gap(px(8.)).child(directions).child(self.keep(shown, cx));
-        let fact = |icon: Icon, words: SharedString| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(8.))
-                .py(px(7.))
-                .rounded(style.metrics.control_radius)
-                .child(icon.size(px(16.)).flex_none().text_color(c.text_secondary))
-                .child(div().flex_1().min_w_0().text_body(&style).child(words))
-        };
-        let link = |id: &'static str, icon: Icon, words: SharedString, url: String| {
-            fact(icon, words)
-                .id(id)
-                .role(Role::Link)
-                .text_color(c.accent_text)
-                .cursor_pointer()
-                .hover(|this| this.bg(c.subtle_hover))
-                .on_click(move |_, _, cx| cx.open_url(&url))
-        };
-        let website = place.website.as_ref().and_then(|url| {
-            // Anybody can write anything into the data.
-            let is_web = url.starts_with("https://") || url.starts_with("http://");
-            is_web.then(|| link("website", Icon::Globe, short(url).into(), url.clone()))
-        });
-        let phone = place.phone.as_ref().map(|phone| {
-            let digits: String = phone.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
-            link("phone", Icon::Named("phone"), phone.clone().into(), format!("tel:{digits}"))
-        });
-        let facts = div()
-            .flex()
-            .flex_col()
-            .when(!place.address.is_empty(), |this| this.child(fact(Icon::Place, place.address.clone().into())))
-            .children(away.map(|away| fact(Icon::Home, away.into())))
-            .children(phone)
-            .children(website)
-            .when(shown.is_looking, |this| {
-                this.child(div().px(px(8.)).py(px(7.)).child(progress_ring("looking", px(16.), cx)))
-            });
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .pt(px(6.))
-            .child(head)
-            .child(buttons)
-            .child(facts)
-            .children(self.events_there(shown, cx))
-            .into_any_element()
-    }
-
-    fn events_there(&self, shown: &Shown, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if shown.events.is_empty() {
-            return None;
-        }
-        let style = cx.style();
-        let today = ZonedDateTime::now().date();
-        let lines = shown.events.iter().enumerate().map(|(number, event)| {
-            let occurrence = event.clone();
-            div()
-                .id(("event-there", number))
-                .role(Role::Button)
-                .aria_label(event.title.clone())
-                .px(px(8.))
-                .py(px(6.))
-                .rounded(style.metrics.control_radius)
-                .hover(|this| this.bg(style.colors.subtle_hover))
-                .on_click(move |_, window, cx| open_event(occurrence.clone(), window, cx))
-                .child(div().text_strong(&style).truncate().child(event.title.clone()))
-                .child(
-                    div().text_caption(&style).text_color(style.colors.text_secondary).child(when(&event.when, today)),
-                )
-        });
-        let lines: Vec<_> = lines.collect();
-        Some(div().flex().flex_col().child(side_heading("Upcoming events", cx)).children(lines).into_any_element())
-    }
-
-    /// Saves the place, or what can be done with it once it is saved.
-    fn keep(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
-        let this = cx.entity().downgrade();
-        if let Some(id) = shown.saved {
-            let button = Button::new("saved", "Saved").icon(Icon::Named("bookmark")).opens_menu();
-            let options =
-                vec![Picked::from("Rename").icon(Icon::Named("rename")), Picked::from("Remove").icon(Icon::Delete)];
-            return menu("saved-menu", button, Anchor::TopLeft, options, move |index, window, cx| {
-                let _ = this.update(cx, |this, cx| match index {
-                    0 => this.rename(id, window, cx),
-                    _ => this.remove(id, cx),
-                });
-            })
-            .into_any_element();
-        }
-        let button = Button::new("save-place", "Save").icon(Icon::Named("bookmark")).opens_menu();
-        let who = vec![Picked::from("Everyone at home").icon(Icon::People), Picked::from("Private").icon(Icon::Lock)];
-        menu("save-menu", button, Anchor::TopLeft, who, move |index, _, cx| {
-            let audience = if index == 0 { Audience::Home } else { Audience::Private };
-            let _ = this.update(cx, |this, cx| this.save(audience, cx));
-        })
-        .into_any_element()
     }
 
     /// People, saved places, and what else can be on the map.
@@ -239,11 +123,13 @@ impl MapPage {
         };
         let saved = self.saved.ready().map(Vec::as_slice).unwrap_or_default();
         let items = saved.iter().enumerate().map(|(number, saved)| {
-            let place = saved.clone();
+            let (row, is_here) = (Row::Saved(saved.id), self.row == Some(Row::Saved(saved.id)));
             let is_mine = saved.audience == Audience::Private;
             let icon = if is_mine { Icon::Lock } else { Icon::Named("bookmark") };
-            side_item(("saved", number), icon, saved.place.name.clone(), None, false, cx)
-                .on_click(cx.listener(move |this, _, window, cx| this.choose_saved(&place, window, cx)))
+            side_item(("saved", number), icon, saved.place.name.clone(), None, is_here, cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.select(row, window, cx)))
+                .on_mouse_down(MouseButton::Right, self.asks(row, cx))
+                .when(is_here, |this| this.child(self.keys.mark()))
         });
         let items: Vec<_> = items.collect();
         let settings = self.settings;
@@ -288,7 +174,7 @@ impl MapPage {
 }
 
 /// The icon of a place in a circle, as on the map.
-fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
+pub(crate) fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
     div()
         .flex_none()
         .flex()
@@ -298,20 +184,4 @@ fn badge((icon, color): (Icon, Hsla), size: f32) -> impl IntoElement {
         .rounded_full()
         .bg(color)
         .child(icon.size(px((size * 0.54).round())).plain().text_color(gpui_kit::white()))
-}
-
-/// `cafe.no/menu` of `https://www.cafe.no/menu/?from=map`.
-fn short(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let rest = rest.strip_prefix("www.").unwrap_or(rest);
-    rest.split(['?', '#']).next().unwrap_or(rest).trim_end_matches('/')
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn an_address_is_short() {
-        assert_eq!(super::short("https://www.cafe.no/menu/?from=map"), "cafe.no/menu");
-        assert_eq!(super::short("http://cafe.no"), "cafe.no");
-    }
 }
