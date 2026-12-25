@@ -11,7 +11,8 @@ use hub_calendar::{
 use hub_protocol::{
     Audience,
     ai::Area,
-    calendar::{Calendar, EventDetails, EventStatus, Participant, Repeat, Reply, Scope, When},
+    calendar::{Calendar, EventDetails, EventStatus, Guest, Participant, Repeat, Reply, Scope, When},
+    contacts::Contact,
 };
 use jiff::{
     ToSpan,
@@ -62,7 +63,8 @@ pub struct EventInput {
     location: Option<String>,
     #[serde(default)]
     notes: Option<String>,
-    /// The names of everyone at home who takes part.
+    /// The names of everyone who takes part: people at home, and contacts. Only those who can see a contact see that they
+    /// come. If a contact is private, choose a private calendar or a title without the name.
     #[serde(default)]
     people: Option<Vec<String>>,
     /// Minutes before the start. For whole days, -540 is at nine that morning.
@@ -209,9 +211,13 @@ impl Plan {
 
     async fn run(self, work: &Work) -> Result<Output, Failure> {
         if self.change.mode == Mode::Now {
-            self.planner.prepare(&self.planned).await?;
+            self.planner.prepare(&self.planned, author(&work.account)).await?;
         }
-        self.change.run(work).await
+        // Whoever sees the event may not know of everybody who comes.
+        let known_to: Vec<Audience> =
+            self.planned.details.guests.iter().flatten().map(|guest| guest.audience).collect();
+        let Output { text, secrecy } = self.change.run(work).await?;
+        Ok(Output::new(text, secrecy.and(known_to.into_iter().collect())))
     }
 }
 
@@ -222,7 +228,47 @@ const DELETED: &str = "Deleted:";
 async fn planner(account: &Account) -> Result<(Planner, TimeZone), Failure> {
     let own = in_reach(account, Audience::Private).await?;
     let zone = clock::zone(&account.time_zone().await?);
-    Ok((Planner::new(account.home.home.clone(), own).await?, zone))
+    Ok((Planner::new(account.home.home.clone(), own, account.hub.ties.clone()).await?, zone))
+}
+
+/// Who adds something, if it is a person.
+fn author(account: &Account) -> Option<Uuid> {
+    match account.works_for {
+        WorksFor::Person { person, .. } => Some(person),
+        _ => None,
+    }
+}
+
+/// The one contact with this name, or this first name.
+fn contact<'a>(all: &'a [Contact], name: &str) -> Option<&'a Contact> {
+    let wanted = name.trim().to_lowercase();
+    let one = |is_it: &dyn Fn(&str) -> bool| {
+        let mut fits = all.iter().filter(|contact| is_it(&contact.name.trim().to_lowercase()));
+        fits.next().filter(|_| fits.next().is_none())
+    };
+    one(&|name| name == wanted).or_else(|| one(&|name| name.split_whitespace().next() == Some(wanted.as_str())))
+}
+
+/// Contacts can be for fewer people than the event, so its title must not tell the others about them.
+fn check_title(title: &str, guests: &[Guest], calendar: &Calendar) -> Result<(), Failure> {
+    let title = title.to_lowercase();
+    let mut hidden = guests.iter().filter(|guest| !calendar.audience.is_within(guest.audience));
+    let named = hidden.find(|guest| {
+        guest
+            .name
+            .to_lowercase()
+            .split_whitespace()
+            .next()
+            .is_some_and(|first| title.split(|letter: char| !letter.is_alphanumeric()).any(|word| word == first))
+    });
+    match named {
+        None => Ok(()),
+        Some(Guest { name, .. }) => Err(Failure(format!(
+            "Not everyone who sees “{}” can see the contact {name}, and the title names them. Choose a calendar that only \
+             the person sees, or a title without the name",
+            calendar.details.name
+        ))),
+    }
 }
 
 async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
@@ -233,14 +279,23 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
         None => None,
     };
     let mut people = None;
+    let mut guests = vec![];
     if let Some(names) = &input.people {
+        let contacts = planner.contacts().await?;
         let mut ids = vec![];
         for name in names {
-            ids.push(place::person(account, name).await?);
+            match (place::person(account, name).await, contact(&contacts, name)) {
+                (Ok(id), _) => ids.push(id),
+                (Err(_), Some(Contact { id, name, audience, .. })) => {
+                    guests.push(Guest { contact: *id, name: name.clone(), audience: *audience });
+                }
+                (Err(failure), None) => return Err(failure),
+            }
         }
         people = Some(ids);
     }
     let edit = |now: EventDetails| edited(now, input, calendar, people, &zone);
+    let mut later = String::new();
     let planned = match input.id {
         Some(id) => {
             // What is wrong with the input is for the AI, whatever the calendar makes of it.
@@ -255,7 +310,17 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             if let Some(failure) = wrong {
                 return Err(failure);
             }
-            planned?
+            let planned = planned?;
+            // This can be undone together with everything else about the event, and who comes is not a part of it.
+            let there = planned.details.guests.as_deref().unwrap_or_default();
+            for Guest { contact, name, .. } in guests.iter().filter(|guest| !there.contains(guest)) {
+                later.push_str(&format!(
+                    "\n{name} is a contact and not in it yet. Add them with guests.add in use_calendars: {{ id: {}, contact: \
+                     {contact} }}",
+                    planned.event
+                ));
+            }
+            planned
         }
         None => {
             let Some(calendar) = calendar else {
@@ -265,16 +330,23 @@ async fn save(work: &Work, input: &EventInput) -> Result<Plan, Failure> {
             if input.title.is_none() || input.start.is_none() {
                 return Err(Failure("A new event needs a title and a start".into()));
             }
-            let by = match account.works_for {
-                WorksFor::Person { person, .. } => Some(person),
-                _ => None,
-            };
-            planner.add(edit(blank(calendar))?, by, &zone).await?
+            let details = EventDetails { guests: Some(guests), ..edit(blank(calendar))? };
+            let planned = planner.add(details, author(account), &zone).await?;
+            check_title(
+                &planned.details.title,
+                planned.details.guests.as_deref().unwrap_or_default(),
+                &planned.calendar,
+            )?;
+            planned
         }
     };
     let title = &planned.details.title;
     let summary = if input.id.is_none() { format!("Add “{title}”") } else { format!("Change “{title}”") };
-    Plan::new(work, (planner, planned), (summary, input.mode), SAVED).await
+    let mut plan = Plan::new(work, (planner, planned), (summary, input.mode), SAVED).await?;
+    if let Some(says) = &mut plan.change.says {
+        says.push_str(&later);
+    }
+    Ok(plan)
 }
 
 async fn delete(work: &Work, input: &DeleteInput) -> Result<Plan, Failure> {
@@ -324,6 +396,7 @@ fn blank(calendar: Uuid) -> EventDetails {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     }
@@ -449,7 +522,7 @@ fn repeat(text: &str, from: Date, zone: &TimeZone) -> Result<Option<Repeat>, Fai
 
 /// Everything about an event, for people who have to say yes and for the AI, so that it need not look again.
 async fn in_words(account: &Account, planned: &Planned) -> Result<String, Failure> {
-    let EventDetails { title, when, repeat, location, notes, people, status, .. } = &planned.details;
+    let EventDetails { title, when, repeat, location, notes, people, guests, status, .. } = &planned.details;
     let known = account.home.home.people().await?;
     let mut lines = vec![title.clone(), time(when, &account.time_zone().await?)];
     lines.extend(repeat.as_ref().map(|repeat| hub_calendar::describe(when, repeat)));
@@ -460,6 +533,7 @@ async fn in_words(account: &Account, planned: &Planned) -> Result<String, Failur
     let names: Vec<_> = people
         .iter()
         .filter_map(|one| known.iter().find(|person| person.id == one.person).map(|person| person.name.as_str()))
+        .chain(guests.iter().flatten().map(|guest| guest.name.as_str()))
         .collect();
     if !names.is_empty() {
         lines.push(format!("Participants: {}", names.join(", ")));
@@ -524,6 +598,15 @@ mod tests {
         }
         assert_eq!(time(&afternoon, "Europe/Oslo"), "Tuesday 6 January 2026, 16:00–17:00");
         assert_eq!(time(&afternoon, "UTC"), "Tuesday 6 January 2026, 16:00–17:00 (Europe/Oslo)");
+    }
+
+    #[test]
+    fn it_knows_which_contact_is_meant() {
+        let contact_of = |name: &str| Contact { name: name.into(), ..Contact::new() };
+        let all = ["Maja Strand", "Kari Lund", "Kari Vik"].map(contact_of);
+        let found = |name| contact(&all, name).map(|contact| contact.name.as_str());
+        assert_eq!((found("maja"), found("Kari Vik "), found("Kari")), (Some("Maja Strand"), Some("Kari Vik"), None));
+        assert_eq!((found("Strand"), found("")), (None, None));
     }
 
     #[test]

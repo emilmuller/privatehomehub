@@ -31,6 +31,8 @@ pub async fn go_on(app: App) {
 
 /// What only one account, or only the people of one group, could see.
 pub async fn belongings(app: &App, owner: Uuid) -> anyhow::Result<()> {
+    // Which contacts only they could see is in the databases that go last.
+    app.contacts.forget_owner(owner).await?;
     app.files.forget_owner(owner).await?;
     app.agents.forget_all_of(owner).await
 }

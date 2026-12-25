@@ -13,6 +13,7 @@ blake3.workspace = true
 calcard.workspace = true
 futures.workspace = true
 hub-accounts.workspace = true
+hub-contacts.workspace = true
 hub-dates.workspace = true
 hub-emoji.workspace = true
 hub-dav.workspace = true

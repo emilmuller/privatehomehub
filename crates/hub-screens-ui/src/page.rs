@@ -30,7 +30,7 @@ fn live(half: &Half, cx: &mut Context<ScreenPage>) -> Entity<Live> {
         on: None,
         is_live: true,
         touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
-        ask: Rc::new(hub_chat_ui::ask),
+        ask: Rc::new(hub_chat_ui::press),
     };
     cx.new(|cx| Live::new(program, cx))
 }

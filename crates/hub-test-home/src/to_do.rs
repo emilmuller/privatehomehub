@@ -152,7 +152,7 @@ impl<'a> Page<'a> {
     }
 
     async fn list(&self, name: &str) -> anyhow::Result<Value> {
-        find(&self.look().await?, name, "/press/set/list").with_context(|| format!("there is no list {name}"))
+        find(&self.look().await?, name, "/press/set/to/list").with_context(|| format!("there is no list {name}"))
     }
 
     /// Does something, and shows the list it is about.

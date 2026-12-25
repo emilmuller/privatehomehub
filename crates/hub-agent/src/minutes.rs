@@ -10,6 +10,7 @@
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use anyhow::Context;
+use futures::future::join_all;
 use hub_protocol::ai::AiUse;
 use hub_wiki::{KeptFrom, NewMemo, Origin};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
@@ -182,8 +183,20 @@ async fn look_over(account: &Account, chat: &Chat) -> anyhow::Result<()> {
     let new = || lines.iter().filter(|line| !line.looked_over && line.counts());
     let words: usize = new().map(|line| line.text.split_whitespace().count()).sum();
     if words >= FEWEST_WORDS {
-        for fact in find(account, chat, &lines).await? {
-            keep(account, &lines, fact).await?;
+        let facts = find(account, chat, &lines).await?;
+        // They have nothing to do with each other, so everybody sees all of them at once and not one after the other.
+        let checked = join_all(facts.into_iter().map(|fact| check(account, &lines, fact))).await;
+        let mut problem = None;
+        for fact in checked {
+            match fact {
+                Ok(Some(memo)) => keep(account, memo).await?,
+                Ok(None) => {}
+                Err(error) => problem = Some(error),
+            }
+        }
+        // What is kept already is known at the next try.
+        if let Some(problem) = problem {
+            return Err(problem);
         }
     }
     // Somebody may have changed one of them in the meantime, and then it is looked at again.
@@ -262,11 +275,12 @@ fn read(answer: &str) -> Vec<Fact> {
     lines.collect()
 }
 
-async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<()> {
+/// The memo that a fact becomes, if a second look finds that the messages really say so.
+async fn check(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<Option<NewMemo>> {
     let from: Vec<&Line> = fact.from.iter().map(|place| &lines[*place]).collect();
     // The last one says it, and those before it are what it is about.
-    let Some((said, others)) = from.split_last() else { return Ok(()) };
-    let (Some(who), Some(message)) = (&said.who, said.message) else { return Ok(()) };
+    let Some((said, others)) = from.split_last() else { return Ok(None) };
+    let (Some(who), Some(message)) = (&said.who, said.message) else { return Ok(None) };
     let quote = if others.is_empty() {
         said.text.trim().to_owned()
     } else {
@@ -284,9 +298,9 @@ async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<(
     let answer = ask(account, "whether it was said", IS_IT_SO, question).await?.to_lowercase();
     if answer.trim_matches(|c: char| !c.is_alphabetic()) != "yes" {
         tracing::info!("Something in a chat is not kept, because a second look found that nobody said so");
-        return Ok(());
+        return Ok(None);
     }
-    let memo = NewMemo {
+    Ok(Some(NewMemo {
         text: fact.text,
         quote,
         by: said.account,
@@ -295,7 +309,11 @@ async fn keep(account: &Account, lines: &[Line], fact: Fact) -> anyhow::Result<(
         origin: Some(Origin { talk: chat_of(account)?, message, is_chat: true }),
         also_from: others.iter().filter_map(|line| line.message).collect(),
         outside: said.account.is_none(),
-    };
+    }))
+}
+
+async fn keep(account: &Account, memo: NewMemo) -> anyhow::Result<()> {
+    let zone = account.zone().await?;
     match account.hub.wikis.remember(memo, &account.who_keeps_it(false), &zone).await {
         // Such as a number that nobody said.
         Err(hub_wiki::WikiError::Refused(why)) => tracing::info!("Something in a chat is not kept: {why}"),

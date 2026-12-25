@@ -124,6 +124,7 @@ async fn each_trip_has_a_list() {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };
@@ -175,7 +176,7 @@ async fn tasks_repeat_and_shopping_comes_back() {
     let lists = below(&first, "Lists");
     assert_eq!(names(&lists), ["Chores", "Shopping"]);
     let list = |place: usize| match &lists[place].press {
-        Some(Act::Set(state)) => state["list"].clone(),
+        Some(Act::Set { to, .. }) => to["list"].clone(),
         other => panic!("{other:?}"),
     };
     let (chores, shopping) = (list(0), list(1));
@@ -322,7 +323,7 @@ async fn people_take_turns() {
 
     // Who did what.
     let chores = below(&look(&emil, screen).await, "Lists")[0].press.clone();
-    let Some(Act::Set(mut state)) = chores else { panic!("{chores:?}") };
+    let Some(Act::Set { to: mut state, .. }) = chores else { panic!("{chores:?}") };
     state.insert("past".into(), json!(true));
     let past = emil.screen(screen, &Touch { state, ..Touch::default() }).await.unwrap();
     assert_eq!(

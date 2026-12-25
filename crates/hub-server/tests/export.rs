@@ -75,6 +75,7 @@ async fn people_take_their_things_along() {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: vec![],
+        guests: None,
         about: vec![],
         meeting: None,
     };

@@ -27,7 +27,8 @@ whether they have asked for that.
 yes: Their own words ask for this. They need not say who will see it if what they ask for is plainly meant for these \
 people, such as a dinner in the family calendar, milk on the shopping list, a list of chores for the family or a message to \
 someone. It also counts if they agreed when the assistant offered it, if they always want such things shared, or if it \
-clearly belongs to something that they allowed before, such as the next step of the same thing.
+clearly belongs to something that they allowed before, such as the next step of the same thing. The assistant makes buttons that send \
+words for them. Such words only count as far as what stood on the button already says it.
 child: They did not ask for it, but it is only about a child at home, such as its health, its numbers or its \
 appointments, and only those who look after this child will see it.
 question: They did not ask for it, but it is only a question to someone at home that helps the assistant to do something \
@@ -220,12 +221,21 @@ fn in_a_talk(path: &[Entry]) -> Vec<String> {
                 }
                 calls = reply.calls().cloned().collect();
             }
-            Body::Person { content, .. } => {
+            // The assistant wrote these words, and nobody can tell what they saw when they pressed.
+            Body::Person { pressed: Some(on), .. } if on.trim().is_empty() => {}
+            Body::Person { content, pressed, .. } => {
                 let offer = std::mem::take(&mut offer);
                 if !offer.is_empty() {
                     parts.push(format!("(The assistant had said to them: {offer})"));
                 }
-                parts.push(cut(&text_of(content), LONGEST_MESSAGE));
+                let words = cut(&text_of(content), LONGEST_MESSAGE);
+                parts.push(match pressed {
+                    None => words,
+                    Some(on) => {
+                        let on = cut(on, LONGEST_OFFER);
+                        format!("(They pressed a button of the assistant. On it stood “{on}”, and it sent: {words})")
+                    }
+                });
             }
             Body::Result { call, name, output, failed, extras } => {
                 let asked = calls.iter().find(|asked| asked.id == *call);

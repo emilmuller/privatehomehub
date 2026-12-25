@@ -13,6 +13,7 @@ mod element;
 mod elsewhere;
 mod family;
 mod file;
+mod guests;
 mod holidays;
 mod hours;
 pub mod layout;
