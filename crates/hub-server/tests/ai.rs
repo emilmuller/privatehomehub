@@ -1788,7 +1788,11 @@ async fn the_keeper_has_to_do_what_it_says() {
     let hub = TestHub::start().await;
     let emil = owner(&hub).await;
     let model = model(&emil, 100_000, |seen| match seen.last() {
-        letter if letter.contains("No line of the wiki rests on these") => {
+        // It says so once more, although the wiki shows that it is not true.
+        letter if letter.contains("No line of the wiki rests on these") && !letter.contains("Nothing was written") => {
+            say("I have added the plate to the page The car, and the rest belongs on no page.")
+        }
+        letter if letter.contains("Nothing was written") => {
             assert!(letter.contains("): Service.txt") && letter.contains("It rains today"), "{letter}");
             let source = json!({ "id": id_in(&letter, "plate"), "quote": "the plate EL 41822" });
             let step = json!({ "do": "add", "under": "Papers", "text": "Plate EL 41822", "sources": [source] });
@@ -1796,7 +1800,12 @@ async fn the_keeper_has_to_do_what_it_says() {
                                "why": "It was new" });
             Say { calls: vec![("write_page", page)], ..Say::default() }
         }
-        _ if seen.last_is_result() => say("The plate is on the page now. The weather is not worth a page."),
+        _ if seen.last_is_result() => {
+            let [rain, service] = ["It rains today", "Service.txt"].map(|words| id_in(&seen.all(), words));
+            say(&format!(
+                "The plate is on the page now.\n- No page: {rain}, only true today\n- No page: {service}, old"
+            ))
+        }
         _ => say("I made the page The car and wrote down the plate."),
     })
     .await;
@@ -1833,7 +1842,7 @@ async fn the_keeper_has_to_do_what_it_says() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let seen = model.seen.lock().unwrap();
     let of_the_keeper = seen.iter().filter(|seen| seen.to_string().contains("you maintain the wiki of a family"));
-    assert_eq!(of_the_keeper.count(), 3);
+    assert_eq!(of_the_keeper.count(), 4);
     drop(seen);
     hub.running.stop().await.unwrap();
 }
@@ -1950,6 +1959,11 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
     model(&emil, 100_000, move |seen| match seen.last() {
         // Whoever only thinks says nothing before it is over.
         last if last.contains("What is worth keeping") => match has_enough.load(Ordering::SeqCst) {
+            // The hub takes away the thinking then.
+            true if seen.0["reasoning_effort"] != "none" => {
+                assert_eq!(seen.0["reasoning_budget_tokens"], 3000);
+                Say { missing: Some(0), ..Say::default() }
+            }
             true => say("1: The key is under the flower pot"),
             false => Say { missing: Some(0), ..Say::default() },
         },

@@ -211,8 +211,8 @@ impl Shared {
         }
     }
 
-    /// One short answer. A model that thinks for so long that nothing comes of it has not answered, and that must never pass
-    /// for “no” or for “nothing”.
+    /// One short answer. A model that thinks for so long that nothing comes of it has to answer without thinking. If it still
+    /// finds no end, it has not answered, and that must never pass for “no” or for “nothing”.
     async fn few_words(
         &self,
         line: &[Candidate],
@@ -220,19 +220,28 @@ impl Shared {
         system: &str,
         question: String,
     ) -> Result<String, AskError> {
-        // Small models at home think for thousands of words before they say a single one. Others stop long before that.
-        const MOST: u32 = 8000;
+        const MOST: u32 = 6000;
+        const MOST_THINKING: u32 = 3000;
         let messages = [Message::user(question)];
-        let request =
-            Request { system, tools: &[], messages: &messages, job, max_output: Some(MOST), ..Request::default() };
-        let ((model, _), reply) = self.reply_in_turn(line, &request).await?;
-        match reply.stop {
-            Stop::Length => {
-                tracing::warn!(model = model.name, job, "The answer was cut off, because the model wrote too much");
-                Err(AskError::CutOff)
-            }
-            _ => Ok(reply.text().trim().to_owned()),
+        let request = |max_thinking| Request {
+            system,
+            messages: &messages,
+            job,
+            max_output: Some(MOST),
+            max_thinking: Some(max_thinking),
+            ..Request::default()
+        };
+        let (who, mut reply) = self.reply_in_turn(line, &request(MOST_THINKING)).await?;
+        // The others stop by themselves, and asking them again would only cost the same once more.
+        if reply.stop == Stop::Length && who.0.endpoint.is_at_home() {
+            tracing::info!(model = who.0.name, job, "The model thought for too long, so it answers without");
+            reply = self.reply(&who, &request(0), |_| {}).await?;
         }
+        if reply.stop == Stop::Length {
+            tracing::warn!(model = who.0.name, job, "The answer was cut off, because the model wrote too much");
+            return Err(AskError::CutOff);
+        }
+        Ok(reply.text().trim().to_owned())
     }
 
     /// None until the hub has started.

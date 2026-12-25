@@ -521,6 +521,7 @@ const OF_THE_MAIL: &[&str] = &[
     <mail_care::SetAutomaticReply as Job>::NAME,
 ];
 
+pub const READ_DOCUMENT: &str = <reading::ReadDocument as Job>::NAME;
 pub const ASK_PERSON: &str = <ask::AskPerson as Job>::NAME;
 /// The call with which the hub itself asks somebody for another person at home.
 pub const ANSWER_FOR: &str = <ask::AnswerFor as Job>::NAME;

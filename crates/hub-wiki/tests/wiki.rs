@@ -465,18 +465,13 @@ async fn people_have_the_last_word() {
     let id = saved.card.id;
     let repaired = kit.remember(&[Audience::Home], "The tap is repaired", "I repaired the tap", false).await;
     let cites = || from(Evidence::Source(repaired), "repaired the tap");
-    let replace = Step::Replace { number: 3, text: "The tap is repaired".into(), cites: cites(), check_on: None };
-    refused(wiki.write(write(Some(id), vec![replace])).await, "is by Emil");
-    let against = Step::Add {
-        at: Place::Behind(3),
-        text: "The tap is repaired".into(),
-        gap: false,
-        cites: cites(),
-        against: Some(3),
-        check_on: Some(date(2027, 1, 24)),
-    };
-    let written = wiki.write(write(Some(id), vec![against])).await.unwrap();
+    refused(wiki.write(write(Some(id), vec![Step::Remove { number: 3, cites: cites() }])).await, "is by Emil");
+    let check_on = Some(date(2027, 1, 24));
+    let replace = Step::Replace { number: 3, text: "The tap is repaired".into(), cites: cites(), check_on };
+    let written = wiki.write(write(Some(id), vec![replace])).await.unwrap();
+    assert!(written.notes[0].contains("Line 3 is by Emil, so it stays"), "{written:?}");
     let house = page(&wiki, "The house").await;
+    assert_eq!(texts(&house)[2..4], ["The tap leaks", "The tap is repaired"]);
     assert_eq!((house.lines[3].against, house.card.open), (Some(3), 1));
     assert_eq!(wiki.due(date(2027, 2, 1), Sight::Open).await.unwrap()[0].number, written.lines[0]);
     assert!(wiki.due(date(2027, 1, 1), Sight::Open).await.unwrap().is_empty());
@@ -488,13 +483,19 @@ async fn people_have_the_last_word() {
     assert_eq!((settled.card.open, settled.lines[2].by.as_deref()), (0, Some("Anna")));
 
     // The keeper can change what somebody wrote once they have said something else themselves.
-    let mut newer = memo("The hedge is cut in August", "we cut it in august");
-    let replace = |cites| Step::Replace { number: 5, text: "The hedge is cut in August".into(), cites, check_on: None };
-    for (by, is_fine) in [(anna(), false), (emil(), true)] {
-        (newer.by, newer.by_name, newer.at) = (Some(by.id), by.name, Timestamp::now());
-        let said = kit.wikis.remember(newer.clone(), &[HOME], &TimeZone::UTC).await.unwrap().id;
-        let written = wiki.write(write(Some(id), vec![replace(from(Evidence::Source(said), "in august"))])).await;
-        assert_eq!(written.is_ok(), is_fine, "{written:?}");
+    for (by, month, stays) in [(anna(), "May", true), (emil(), "August", false)] {
+        let text = format!("The hedge is cut in {month}");
+        let newer =
+            NewMemo { by: Some(by.id), by_name: by.name, at: Timestamp::now(), ..memo(&text, &format!("in {month}")) };
+        let said = kit.wikis.remember(newer, &[HOME], &TimeZone::UTC).await.unwrap().id;
+        let cites = from(Evidence::Source(said), &format!("in {month}"));
+        let replace = Step::Replace { number: 5, text, cites: cites.clone(), check_on: None };
+        let new = wiki.write(write(Some(id), vec![replace])).await.unwrap().lines[0];
+        let house = page(&wiki, "The house").await;
+        assert_eq!(texts(&house).contains(&"The hedge is cut in June"), stays);
+        if stays {
+            wiki.write(write(Some(id), vec![Step::Remove { number: new, cites }])).await.unwrap();
+        }
     }
     let settled = page(&wiki, "The house").await;
     let settled = wiki.save(&emil(), &changed(&settled, |text| text.replace("August", "June"))).await.unwrap().page;

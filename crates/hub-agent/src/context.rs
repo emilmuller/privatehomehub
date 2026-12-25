@@ -687,7 +687,7 @@ impl Seen {
             job,
             conversation: Some(conversation),
             titles,
-            max_output: None,
+            ..Request::default()
         }
     }
 
