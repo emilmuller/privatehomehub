@@ -494,9 +494,9 @@ mod tests {
             <td><table><tr><td>Inner</td></tr>Between</table></td></tr></tbody><center><h1>Big</h1></center></table>After";
         let raw = format!("From: a@b.example\nSubject: Sale\nContent-Type: text/html\n\n{html}");
         let (text, page) = (read(raw.as_bytes()).unwrap().text, page(raw.as_bytes()).unwrap());
-        for words in [
-            "Before", "In a row", "Cell", "Bold", "A box", "A line", "To the sale", "Inner", "Between", "Big", "After",
-        ] {
+        for words in
+            ["Before", "In a row", "Cell", "Bold", "A box", "A line", "To the sale", "Inner", "Between", "Big", "After"]
+        {
             for (at, all) in [("text", &text), ("page", &page.html)] {
                 assert_eq!(all.matches(words).count(), 1, "{words} in the {at}: {all}");
             }

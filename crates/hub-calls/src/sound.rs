@@ -60,7 +60,7 @@ pub struct Along {
 }
 
 impl Along {
-    /// Only while the person shares a screen, and wants others to hear it too.
+    /// Only while the person shares a screen or a window, and wants others to hear it too.
     pub fn start(call: Uuid, plays: Plays, pretend: bool, inputs: &mpsc::Sender<Input>) -> Self {
         let (stop, stopped) = mpsc::channel::<()>();
         let inputs = inputs.clone();
@@ -89,7 +89,7 @@ impl Along {
             };
             if let Err(error) = record() {
                 tracing::warn!("Nobody will hear what this computer plays: {error}");
-                _ = inputs.send(Input::NoPictures(call, Kind::ScreenSound, Trouble::NoScreenSound));
+                _ = inputs.send(Input::NoPictures(call, Kind::ScreenSound, Some(Trouble::NoScreenSound)));
             }
         });
         Self { _stop: stop }

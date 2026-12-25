@@ -24,7 +24,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{
+            AtomicBool,
+            Ordering::{Relaxed, SeqCst},
+        },
     },
     time::{Duration, Instant},
 };
@@ -67,7 +70,8 @@ struct Inner {
     main: MainPlace,
     wake: Notify,
     running: AtomicBool,
-    /// Somebody waits for a run to begin, so the one that is going on should come to an end.
+    /// Somebody waits for a run to begin, so the one that is going on should come to an end. Until then, it counts as
+    /// running: whoever asks right after this must not take the last run for the one they wait for.
     hurry: AtomicBool,
     /// Somebody wants a backup of how everything is right now.
     asked: AtomicBool,
@@ -124,13 +128,14 @@ impl Backups {
 
     async fn keep_copying(&self) {
         loop {
+            // In this order, see `is_running`.
             self.set_running(true);
-            self.0.hurry.store(false, Relaxed);
+            self.0.hurry.store(false, SeqCst);
             let is_done = self.run().await.unwrap_or_else(|error| {
                 tracing::error!("The backup failed: {error:#}");
                 true
             });
-            if !is_done || self.0.hurry.load(Relaxed) {
+            if !is_done || self.0.hurry.load(SeqCst) {
                 continue;
             }
             self.set_running(false);
@@ -154,8 +159,13 @@ impl Backups {
     }
 
     fn set_running(&self, running: bool) {
-        self.0.running.store(running, Relaxed);
+        self.0.running.store(running, SeqCst);
         self.0.live.tell(To::Everyone, TOPIC);
+    }
+
+    fn is_running(&self) -> bool {
+        // The one that somebody waits for begins to run before it stops being waited for.
+        self.0.hurry.load(SeqCst) || self.0.running.load(SeqCst)
     }
 
     /// Copies everything as it is now, also what is only in the databases.
@@ -166,9 +176,8 @@ impl Backups {
 
     /// Does not wait for the next hour.
     fn run_now(&self) {
-        // Set here as well, so that whoever asks right after this does not take the last run for this one.
-        self.set_running(true);
-        self.0.hurry.store(true, Relaxed);
+        self.0.hurry.store(true, SeqCst);
+        self.0.live.tell(To::Everyone, TOPIC);
         self.0.wake.notify_one();
     }
 
@@ -187,7 +196,7 @@ impl Backups {
         let settings = self.settings();
         Ok(BackupOverview {
             home,
-            running: self.0.running.load(Relaxed),
+            running: self.is_running(),
             files: inventory.blobs.len() as u64,
             bytes: inventory.bytes,
             lost: settings.lost,

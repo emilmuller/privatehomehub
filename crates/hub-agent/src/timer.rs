@@ -313,7 +313,10 @@ pub async fn give_away(
     let mut tx = account.books.pool.begin().await?;
     let brief = Brief { model: None, secrecy, ..row.brief() };
     let title = tools::first_words(title, 100);
-    let text = format!("Take care of this one thing. Someone else does the rest.\n{what}");
+    let text = format!(
+        "Take care of this one thing. Someone else does the rest.\n{what}\n\nA small model wrote this note, only to say what \
+         it is about. How you do it is up to you, and to what is said above."
+    );
     let talk = tasks::begin(&mut tx, &brief, &title, &text, Some(GIVEN_AWAY)).await?;
     tx.commit().await?;
     account.emit(AiEvent::SchedulesChanged);
