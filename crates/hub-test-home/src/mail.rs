@@ -385,12 +385,13 @@ async fn connect(person: &Session, address: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Until the pretend AI has looked at all of it.
+/// Until all of it is here, and the pretend AI has looked at the inbox.
 async fn wait_for_sorting(person: &Session) -> anyhow::Result<()> {
     for _ in 0..150 {
+        let is_here = person.mailboxes().await?.iter().all(|mailbox| mailbox.state == MailboxState::Current);
         let find = FindThreads { place: Place::Inbox(None), ..Default::default() };
         let found = person.mail_threads(&find).await?.threads;
-        if found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
+        if is_here && found.len() > 12 && found.iter().all(|line| line.gist.is_some()) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(200)).await;

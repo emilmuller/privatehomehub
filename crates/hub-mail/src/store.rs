@@ -18,7 +18,7 @@ use crate::{
     MailError, Result,
     asked::{Asked, Wanted},
     care::{labels_of_service, put_label},
-    content::{Content, Stop, bare_subject},
+    content::{Content, READING, Stop, bare_subject},
 };
 
 /// How many conversations come at once.
@@ -309,8 +309,13 @@ fn parts(all: &[Wanted]) -> Vec<String> {
     all.iter().map(Wanted::as_part).collect()
 }
 
+fn everybody(content: &Content) -> Vec<&Party> {
+    [&content.from].into_iter().chain(&content.to).chain(&content.cc).collect()
+}
+
 /// What a search looks at, in the same letters as the question. Names of files count as well.
-fn searchable(content: &Content, everybody: &[&Party]) -> String {
+fn searchable(content: &Content) -> String {
+    let everybody = everybody(content);
     let people = everybody.iter().flat_map(|party| [&party.name, &party.address]);
     let files = content.files.iter().map(|file| &file.name);
     let all: Vec<&str> =
@@ -617,6 +622,78 @@ impl Store {
         refresh(&mut tx, &threads).await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// Mails that the hub read when it did not see as much in them, the newest first: the folder, the number, the id and
+    /// whether the person wrote it. Older ones wait until somebody opens them.
+    pub async fn outdated(&self, mailbox: Uuid, most: i64) -> Result<Vec<(Uuid, i64, Uuid, bool)>> {
+        // What came back may say something else than what somebody sent. See `add_mail`.
+        Ok(sqlx::query_as(
+            "select c.folder, c.uid, m.id, m.is_mine from mails m join copies c on c.mail = m.id join folders f on f.id = c.folder
+             where m.mailbox = $1 and m.reading < $2 and m.at > now() - interval '1 year'
+                 and c.uid is not null and f.path is not null
+                 and (not m.is_mine or f.role is not distinct from 'sent' or not exists (
+                     select from copies s join folders g on g.id = s.folder where s.mail = m.id and g.role = 'sent'))
+             order by m.at desc limit $3",
+        )
+        .bind(mailbox)
+        .bind(READING)
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The same in one conversation, without what the person wrote.
+    pub async fn outdated_in(&self, thread: Uuid, most: i64) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "select id from mails where thread = $1 and reading < $2 and not is_mine order by at desc limit $3",
+        )
+        .bind(thread)
+        .bind(READING)
+        .bind(most)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Takes over what the hub now sees in a mail that it has. Nothing means that there is no more to see. Answers whether
+    /// somebody would notice.
+    pub async fn read_again(&self, mail: Uuid, content: Option<Content>) -> Result<bool> {
+        let row = self.mail(mail).await?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("update mails set reading = $2 where id = $1").bind(mail).bind(READING).execute(&mut *tx).await?;
+        let content = content.filter(|content| content.message_id == row.message_id);
+        let Some(content) = content else {
+            tx.commit().await?;
+            return Ok(false);
+        };
+        let is_other = row.files.0 != content.files
+            || row.is_designed != content.is_designed
+            || (row.body.as_str(), row.quoted.as_str()) != (content.text.as_str(), content.quoted.as_str());
+        sqlx::query(
+            "update mails set body = $2, quoted = $3, files = $4, has_page = $5, is_designed = $6, unsubscribe = $7,
+                 is_automatic = $8, words = to_tsvector('simple', $9) where id = $1",
+        )
+        .bind(mail)
+        .bind(&content.text)
+        .bind(&content.quoted)
+        .bind(Json(&content.files))
+        .bind(content.has_page)
+        .bind(content.is_designed)
+        .bind(content.unsubscribe.as_ref().map(Json))
+        .bind(content.is_automatic)
+        .bind(searchable(&content))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("delete from pages where mail = $1").bind(mail).execute(&mut *tx).await?;
+        if let Some(page) = content.page.filter(|_| content.is_designed) {
+            keep_page(&mut tx, mail, &page, true).await?;
+        }
+        if is_other {
+            sqlx::query("insert into to_index values ($1) on conflict do nothing").bind(mail).execute(&mut *tx).await?;
+            refresh(&mut tx, &[row.thread]).await?;
+        }
+        tx.commit().await?;
+        Ok(is_other)
     }
 
     /// Takes over what was read, flagged, moved or deleted elsewhere. `Ok(false)` as in [`Self::take_in`].
@@ -1579,7 +1656,7 @@ async fn thread_for(
 /// Whether the person wrote a mail themselves. Anybody can write their address into one as the sender, so that is not enough.
 /// It has to be among the sent ones, where nobody else can put anything, or somewhere else without having come through the
 /// post.
-fn is_by_person(mailbox: &MailboxRow, folder: &FolderRow, content: &Content) -> bool {
+pub fn is_by_person(mailbox: &MailboxRow, folder: &FolderRow, content: &Content) -> bool {
     match folder.role() {
         Some(FolderRole::Sent) => true,
         Some(FolderRole::Inbox | FolderRole::Spam) => false,
@@ -1587,17 +1664,17 @@ fn is_by_person(mailbox: &MailboxRow, folder: &FolderRow, content: &Content) -> 
     }
 }
 
-/// Takes in a mail, unless it is known.
-///
-/// What people send to a group or to themselves also comes back to them, and may be here before the one they sent. Then the
-/// sent one takes its place, with everything it says. Otherwise somebody else could send a mail with the same id, and
-/// would have put words into the person's mouth.
 /// Whether a mail comes in now. A mailbox that is new here brings many old ones, which had their time.
 pub fn is_fresh(folder: &FolderRow, at: Option<Timestamp>) -> bool {
     let is_new = |at| Timestamp::now().duration_since(at) < jiff::SignedDuration::from_hours(48);
     folder.role() == Some(FolderRole::Inbox) && at.is_none_or(is_new)
 }
 
+/// Takes in a mail, unless it is known.
+///
+/// What people send to a group or to themselves also comes back to them, and may be here before the one they sent. Then the
+/// sent one takes its place, with everything it says. Otherwise somebody else could send a mail with the same id, and
+/// would have put words into the person's mouth.
 async fn add_mail(
     tx: &mut PgConnection,
     mailbox: &MailboxRow,
@@ -1655,10 +1732,9 @@ async fn add_mail(
             .execute(&mut *tx)
             .await?;
     }
-    let everybody: Vec<&Party> = [&content.from].into_iter().chain(&content.to).chain(&content.cc).collect();
-    for party in &everybody {
+    for party in everybody(&content) {
         let is_me = party.address == mailbox.address;
-        if is_me || (!is_mine && **party != content.from) {
+        if is_me || (!is_mine && *party != content.from) {
             continue;
         }
         sqlx::query(
@@ -1680,15 +1756,16 @@ async fn add_mail(
     }
     let mail = sqlx::query_scalar(
         "insert into mails (mailbox, thread, message_id, refs, sender, receivers, copied, reply_to, subject, at, body,
-             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed)
+             quoted, files, has_page, unsubscribe, is_mine, seen, flagged, words, is_automatic, is_fresh, is_designed,
+             reading)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             to_tsvector('simple', $19), $20, $21, $22)
+             to_tsvector('simple', $19), $20, $21, $22, $23)
          on conflict (mailbox, message_id) do update set thread = excluded.thread, refs = excluded.refs,
              sender = excluded.sender, receivers = excluded.receivers, copied = excluded.copied,
              reply_to = excluded.reply_to, subject = excluded.subject, at = excluded.at, body = excluded.body,
              quoted = excluded.quoted, files = excluded.files, has_page = excluded.has_page,
              unsubscribe = excluded.unsubscribe, is_mine = excluded.is_mine, words = excluded.words,
-             is_designed = excluded.is_designed
+             is_designed = excluded.is_designed, reading = excluded.reading
          returning id",
     )
     .bind(mailbox.id)
@@ -1709,10 +1786,11 @@ async fn add_mail(
     .bind(is_mine)
     .bind(seen)
     .bind(flagged)
-    .bind(searchable(&content, &everybody))
+    .bind(searchable(&content))
     .bind(content.is_automatic)
     .bind(is_fresh)
     .bind(content.is_designed)
+    .bind(READING)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(page) = content.page.filter(|_| is_fresh && content.is_designed) {

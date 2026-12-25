@@ -862,3 +862,41 @@ async fn pictures_come_before_anybody_reads_the_mail() {
     assert_eq!(lock(&asked).last().unwrap(), "/two.png");
     hub.running.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn old_mail_is_read_again_when_the_hub_sees_more_in_it() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let emil = owner(&hub).await;
+    // Phones put photos between the words.
+    let photo = |id: &str, date: &str| {
+        format!(
+            "From: Kari Berg <kari@friends.example>\nTo: {EMIL}\nSubject: {id}\nMessage-ID: <{id}@friends.example>\n\
+             Date: {date}\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\nLook!\n--x\n\
+             Content-Type: image/png; name=sea.png\nContent-Disposition: inline; filename=sea.png\n\
+             Content-Id: <{id}@phone>\nContent-Transfer-Encoding: base64\n\n{PIXELS}\n--x--\n"
+        )
+    };
+    let now = Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000").to_string();
+    service.deliver(EMIL, &photo("now", &now));
+    service.deliver(EMIL, &photo("then", "Mon, 14 Mar 2022 10:00:00 +0000"));
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let found = threads(&emil, INBOX, |found| found.len() == 2).await;
+    assert!(found.iter().all(|line| line.has_files));
+
+    // As if both came when the hub did not look between the words.
+    let mut mail = common::database(&hub, "mail", emil.me().await.unwrap().user_id).await;
+    sqlx::raw_sql("update mails set reading = 0, files = '[]'; update threads set has_files = false")
+        .execute(&mut mail)
+        .await
+        .unwrap();
+    drop(mail);
+    let hub = hub.restart().await;
+    let found = threads(&emil, INBOX, |found| found.iter().any(|line| line.has_files)).await;
+    let then = found.iter().find(|line| line.subject == "then").unwrap();
+    assert!(!then.has_files, "what is years old waits until somebody opens it");
+    emil.mail_thread(then.id).await.unwrap();
+    threads(&emil, INBOX, |found| found.iter().all(|line| line.has_files)).await;
+    let files = emil.mail_thread(then.id).await.unwrap().mails.remove(0).files;
+    assert_eq!(files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["sea.png"]);
+    hub.running.stop().await.unwrap();
+}

@@ -300,6 +300,15 @@ impl Mail {
             *failures = 0;
             self.set_state(user, signals, MailboxState::Current);
 
+            // While there is nothing else to do.
+            if let Some(is_other) = visit.read_again(&folders).await? {
+                if is_other {
+                    self.tell(user, MAIL);
+                }
+                looks_at_all = false;
+                continue;
+            }
+
             let inbox = folders.iter().find(|folder| folder.role() == Some(FolderRole::Inbox)).cloned();
             let (back, news) = visit.wait(inbox, &signals.errand).await?;
             visit = back;

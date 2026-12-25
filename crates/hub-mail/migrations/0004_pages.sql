@@ -5,6 +5,10 @@ alter table mails add column is_designed boolean not null default false;
 update mails m set is_designed = true from threads t
     where t.id = m.thread and m.has_page and not m.is_mine and t.kind <> 'for_you';
 
+-- How much the hub saw in a mail when it read it. It reads those again that are behind.
+alter table mails add column reading smallint not null default 0;
+create index on mails (mailbox, reading, at);
+
 -- Whether the hub gets the pictures of what comes in, before anybody sees it.
 alter table mailboxes add column loads_pictures boolean not null default true;
 

@@ -78,6 +78,8 @@ const PART: &str = "mail";
 const PURPOSE: &str = "mail";
 /// How many whole mails are remembered, for somebody who opens one file after the other.
 const RAWS: usize = 4;
+/// How many mails of an old conversation are read again when somebody opens it.
+const READ_AGAIN: i64 = 5;
 
 /// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
 pub type Ask = dyn for<'a> Fn(
@@ -535,7 +537,33 @@ impl Mail {
     }
 
     pub async fn thread(&self, reader: Reader, id: Uuid) -> Result<Thread> {
-        self.open(reader).await?.thread(id).await
+        let store = self.open(reader).await?;
+        let thread = store.thread(id).await?;
+        let old = store.outdated_in(thread.line.id, READ_AGAIN).await?;
+        if !old.is_empty() {
+            let mail = self.clone();
+            tokio::spawn(async move {
+                if let Err(error) = mail.read_again(reader, old).await {
+                    tracing::info!("An old email could not be read again: {error}");
+                }
+            });
+        }
+        Ok(thread)
+    }
+
+    /// Takes over what the hub sees in old mails now. It did not see as much when they came.
+    async fn read_again(&self, reader: Reader, mails: Vec<Uuid>) -> Result<()> {
+        let store = self.open(reader).await?;
+        let mut is_other = false;
+        for mail in mails {
+            let raw = self.raw(reader, mail).await?;
+            let content = tokio::task::spawn_blocking(move || content::read(&raw)).await.ok().flatten();
+            is_other |= store.read_again(mail, content).await?;
+        }
+        if is_other {
+            self.tell(reader.user, MAIL);
+        }
+        Ok(())
     }
 
     pub async fn change(&self, reader: Reader, change: &ChangeThreads) -> Result<()> {
