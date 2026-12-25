@@ -1,0 +1,17 @@
+name: Sandbox
+on:
+  push:
+    branches: [claude/project-thread-ax1ige]
+permissions:
+  contents: read
+jobs:
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test -p hub-sandbox -- --nocapture --test-threads=1
