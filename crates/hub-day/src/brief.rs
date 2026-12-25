@@ -120,9 +120,9 @@ impl Facts {
             weather: weather_in_words(&hours, known, is_said),
             wet: hours
                 .iter()
-                .find(|hour| is_wet(hour) && known.asked.zone.to_datetime(hour.from).hour() >= 6)
+                .find(|hour| hour.sky.is_wet() && known.asked.zone.to_datetime(hour.from).hour() >= 6)
                 .filter(|hour| hour.from > known.asked.now && !is_said)
-                .map(|hour| (known.asked.clock(hour.from), kind_of(hour).to_owned())),
+                .map(|hour| (known.asked.clock(hour.from), hour.sky.words())),
         }
     }
 
@@ -315,15 +315,11 @@ impl Words {
     }
 }
 
-fn is_wet(hour: &WeatherHour) -> bool {
-    hour.sky.is_wet() && hour.precipitation >= 0.2 * f64::from(hour.hours)
-}
-
 fn kind_of(hour: &WeatherHour) -> &'static str {
     match hour.sky.kind {
-        Sky::Snow => "Snow",
-        Sky::Sleet => "Sleet",
-        _ => "Rain",
+        Sky::Snow => "snow",
+        Sky::Sleet => "sleet",
+        _ => "rain",
     }
 }
 
@@ -340,10 +336,14 @@ fn weather_in_words(hours: &[&WeatherHour], known: &Known, is_said: bool) -> Opt
             continue;
         }
         let there: Vec<_> = there.collect();
-        let sky = match there.iter().find(|hour| is_wet(hour)) {
-            Some(wet) => kind_of(wet).to_lowercase(),
-            None if there.iter().all(|hour| hour.clouds < 0.5) => "clear".into(),
-            None => "dry".into(),
+        let wet = || there.iter().filter(|hour| hour.sky.is_wet());
+        let is_much = |hour: &&&&WeatherHour| hour.precipitation >= 0.2 * f64::from(hour.hours);
+        let sky = match (wet().find(is_much), wet().next()) {
+            (Some(wet), _) => kind_of(wet).into(),
+            // Nobody calls it dry when the forecast shows rain, however little.
+            (None, Some(wet)) => format!("light {}", kind_of(wet)),
+            _ if there.iter().all(|hour| hour.clouds < 0.5) => "clear".into(),
+            _ => "dry".into(),
         };
         words.push(format!("{sky} in the {name}"));
     }
@@ -360,5 +360,5 @@ fn weather_in_words(hours: &[&WeatherHour], known: &Known, is_said: bool) -> Opt
         return None;
     }
     let sky = if is_said { String::new() } else { format!("{}. ", words.join(", ")) };
-    Some(format!("{sky}It is {feels}."))
+    Some(format!("{sky}It's {feels}."))
 }

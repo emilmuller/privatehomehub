@@ -134,7 +134,8 @@ pub fn invited(text: &str, home_zone: &str) -> Result<Option<Invited>> {
     if method == Method::Request && organizer.is_none() {
         method = Method::Publish;
     }
-    let mut uids: Vec<_> = file.components.iter().filter(|part| part.component_type.is_event()).map(|e| e.uid()).collect();
+    let mut uids: Vec<_> =
+        file.components.iter().filter(|part| part.component_type.is_event()).map(|e| e.uid()).collect();
     uids.sort_unstable();
     uids.dedup();
     let moment = |name| {
@@ -220,9 +221,7 @@ pub fn on_clocks_of(when: &When, zone: &TimeZone) -> When {
     };
     let ends = there(*end, end_time_zone.as_ref().unwrap_or(time_zone));
     match (there(*start, time_zone), ends, zone.iana_name()) {
-        (Some(start), Some(end), Some(name)) => {
-            When::Times { start, end, time_zone: name.into(), end_time_zone: None }
-        }
+        (Some(start), Some(end), Some(name)) => When::Times { start, end, time_zone: name.into(), end_time_zone: None },
         _ => when.clone(),
     }
 }

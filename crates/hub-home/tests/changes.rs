@@ -58,7 +58,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     )
     .await;
     // What the hub does by itself is nobody's change.
-    assert!(home.deeds(None, 10, 10).await.unwrap().is_empty());
+    assert!(home.deeds(None, None, 10, 10).await.unwrap().is_empty());
 
     let [anna, bob] = [Uuid::now_v7(), Uuid::now_v7()];
     let renames = Doer::new(Some(anna), false);
@@ -73,12 +73,12 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     .await;
     let deletes = Doer::new(Some(bob), true);
     run(&home, deletes, "delete from entities where kind = 'list'").await;
-    let deeds = home.deeds(None, 10, 3).await.unwrap();
+    let deeds = home.deeds(None, None, 10, 3).await.unwrap();
     assert_eq!(deeds.iter().map(|deed| deed.id).collect::<Vec<_>>(), [deletes.deed, renames.deed]);
     assert_eq!((deeds[0].person, deeds[0].by_assistant, deeds[1].by_assistant), (Some(bob), true, false));
     // The list, what it is, and its three steps.
     assert_eq!((deeds[0].how_many, deeds[0].rows.len(), deeds[1].how_many), (5, 3, 2));
-    assert_eq!(home.deeds(Some(deeds[0].at), 10, 3).await.unwrap().len(), 1);
+    assert_eq!(home.deeds(Some(deeds[0].at), None, 10, 3).await.unwrap().len(), 1);
     let trip = Uuid::from_u128(1);
     assert!(home.changed_by_assistant(&[trip]).await.unwrap().is_empty(), "it was done for Bob");
     assert_eq!(home.names_of_deleted(&[trip, anna]).await.unwrap(), [(trip, "list".into(), "Cabin".into())]);
@@ -92,7 +92,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
         .await
         .unwrap();
     assert_eq!(steps, 3);
-    let deeds = home.deeds(None, 10, 3).await.unwrap();
+    let deeds = home.deeds(None, None, 10, 3).await.unwrap();
     assert_eq!((deeds.len(), deeds[0].undone.unwrap().by), (2, Some(anna)));
     // Only once.
     assert_eq!(Doer::new(Some(anna), false).does(home.undo_deed(deletes.deed)).await.unwrap(), None);
@@ -100,12 +100,12 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
         let again = Doer::new(Some(anna), false);
         assert_eq!(again.does(home.redo_deed(deletes.deed)).await.unwrap(), Some(0));
         assert!(names(&home).await.is_empty());
-        assert_eq!(home.deeds(None, 10, 3).await.unwrap()[0].undone, None);
+        assert_eq!(home.deeds(None, None, 10, 3).await.unwrap()[0].undone, None);
         let undoes = Doer::new(Some(bob), false);
         assert_eq!(undoes.does(home.undo_deed(deletes.deed)).await.unwrap(), Some(0));
         assert_eq!(names(&home).await, ["Cabin"]);
     }
-    assert_eq!(home.deeds(None, 10, 3).await.unwrap().len(), 2);
+    assert_eq!(home.deeds(None, None, 10, 3).await.unwrap().len(), 2);
 
     // Somebody has changed one of two things since. That one stays, and so does what somebody else did to it.
     run(&home, Doer::new(Some(bob), false), "update lists set color = 'green', version = version + 1").await;
@@ -120,7 +120,7 @@ async fn whatever_somebody_did_can_be_undone_and_done_again() {
     pool.close().await;
     let pool = database.pool(&admin);
     let home = open(&pool).await;
-    assert_eq!(home.deeds(None, 10, 3).await.unwrap().len(), 3);
+    assert_eq!(home.deeds(None, None, 10, 3).await.unwrap().len(), 3);
     drop(home);
     pool.close().await;
     engine.stop().await.unwrap();

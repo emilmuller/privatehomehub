@@ -2,11 +2,11 @@
 
 mod common;
 
-use common::{TestHub, family, hears};
+use common::{TestHub, family, friends::until, hears};
 use futures::StreamExt;
 use hub_client::{
     Session,
-    protocol::{Audience, Changed, search::Find, wiki::*},
+    protocol::{Audience, Changed, homes::WIKI, search::Find, wiki::*},
 };
 
 fn new_page(of: Audience, name: &str, text: &str) -> SaveWikiPage {
@@ -88,5 +88,66 @@ async fn the_family_writes_together() {
     let back = emil.go_back_in_wiki(Audience::Home, boiler.card.id, 1).await.unwrap();
     assert_eq!(back.lines[0].text, "Serviced in May");
     assert_eq!(anna.wiki_history().await.unwrap().len(), 5);
+    hub.running.stop().await.unwrap();
+}
+
+/// What somebody has for themselves goes to others when they say so, and comes back.
+#[tokio::test(flavor = "multi_thread")]
+async fn people_choose_who_sees_a_page_or_a_memory() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    let customers = new_page(Audience::Private, "Customers", "Nordlys has signed\nCall them in May");
+    let page = emil.save_wiki_page(&customers).await.unwrap().page.card.id;
+    let coffee = NewWikiMemo { of: Audience::Private, text: "Emil drinks oolong at work".into() };
+    let memo = emil.add_wiki_memo(&coffee).await.unwrap().id;
+    // One dialog of the app shows both, and says nothing to anybody else.
+    let sharing = emil.sharing(WIKI, &page.to_string()).await.unwrap();
+    assert_eq!((sharing.name.as_str(), sharing.audience, sharing.can_move), ("Customers", Audience::Private, true));
+    assert!(sharing.ways.is_empty() && sharing.why_not.unwrap().contains("people at home"));
+    assert_eq!(emil.sharing(WIKI, &memo.to_string()).await.unwrap().name, "Emil drinks oolong at work");
+    for item in [page, memo] {
+        assert!(anna.sharing(WIKI, &item.to_string()).await.unwrap_err().is_not_found());
+        assert!(anna.show_to(WIKI, &item.to_string(), Audience::Home).await.unwrap_err().is_not_found());
+    }
+
+    let mut news = anna.changes();
+    assert_eq!(news.next().await, Some(Changed::EVERYTHING));
+    let anna_id = anna.me().await.unwrap().person.id;
+    let us = Audience::Circle(emil.choose_people(None, vec![anna_id]).await.unwrap().id);
+    for item in [page, memo] {
+        emil.show_to(WIKI, &item.to_string(), us).await.unwrap();
+    }
+    assert!(hears(&mut news, "wiki").await);
+    let cards = anna.wiki().await.unwrap();
+    assert!(cards.iter().any(|card| card.id == page && card.of == us), "{cards:?}");
+    let seen = anna.wiki_page(us, page).await.unwrap();
+    assert!(seen.lines.iter().all(|line| line.by.is_some()));
+    until("Anna finds both", async || {
+        let found = (finds(&anna, "nordlys signed").await, finds(&anna, "oolong").await);
+        (found.0 == ["Customers"] && found.1.len() == 1).then_some(())
+    })
+    .await;
+    let memos = anna.wiki_memos(None, None).await.unwrap();
+    assert!(memos.iter().any(|one| one.id == memo && one.of == us));
+    let shared = emil.shared_wiki_memos(None).await.unwrap();
+    assert_eq!(shared.iter().map(|one| (one.id, one.of)).collect::<Vec<_>>(), [(memo, us)]);
+    assert!(anna.shared_wiki_memos(None).await.unwrap().is_empty());
+    assert!(!anna.sharing(WIKI, &memo.to_string()).await.unwrap().can_move, "Emil said it");
+    assert!(anna.show_to(WIKI, &page.to_string(), Audience::Private).await.is_err());
+
+    for item in [page, memo] {
+        emil.show_to(WIKI, &item.to_string(), Audience::Private).await.unwrap();
+    }
+    assert!(names(&anna).await.is_empty() && anna.wiki_memos(None, None).await.unwrap().is_empty());
+    assert!(anna.wiki_history().await.unwrap().is_empty());
+    until("nobody finds them any more", async || {
+        (finds(&anna, "nordlys signed").await.is_empty() && finds(&anna, "oolong").await.is_empty()).then_some(())
+    })
+    .await;
+    until("Emil finds both", async || {
+        (finds(&emil, "nordlys signed").await == ["Customers"] && !finds(&emil, "oolong").await.is_empty())
+            .then_some(())
+    })
+    .await;
     hub.running.stop().await.unwrap();
 }

@@ -5,7 +5,7 @@
 //! not private does not become it. What was said to a model at home is only read by that model.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     sync::Arc,
     time::Duration,
 };
@@ -111,7 +111,7 @@ better one.";
 const TASK: &str = "\
 Go through what is new. These three steps are what you are here for:
 1. Put on the pages what belongs there. A memo is a sentence that was kept from a talk, and you can use its id as the \
-source.{talks}
+source.{talks} Name the memos and documents that belong on no page with leave_out.
 2. Look at the lines whose day has come. Find out what is true today. If nobody can know, ask in questions, and set another \
 day.
 3. Repair what is listed as wrong.
@@ -126,17 +126,15 @@ const TALKED: &str =
 const ON_NO_PAGE: &str = "\
 No line of the wiki rests on these yet. Only write_page changes a page, and nothing that you say here does. Decide for each \
 of them whether it belongs on a page.
-- If it does, write it now. A page that a document is about names what matters in it and leads there.
-- If it does not, answer with a line for it: “no page”, a colon, its id and why.";
+- If it does, write it now, and make the page if it is not there. A page that a document is about names what matters in it \
+and leads there.
+- If it does not, call leave_out with its id.";
 
 const STILL_NOTHING: &str = "\
-Nothing was written about these since you were asked. If you called write_page, its answer says what was wrong. Correct \
-that and call it again.
+Nothing was written about these since you were asked, and leave_out was not called for them either. If you called \
+write_page, its answer says what was wrong. Correct that and call it again.
 
 ";
-
-/// How somebody says that something belongs on no page.
-const NO_PAGE: &str = "no page";
 
 /// Whoever still does not write anything after that never will.
 const MOST_QUESTIONS: i32 = 3;
@@ -196,10 +194,10 @@ pub fn is_tidying(talk: &Talk) -> bool {
     talk.shown.kind == ConversationKind::Tidying
 }
 
-/// Something of this source is a detail about somebody now, so nobody asks which page it belongs on.
-pub async fn saved(account: &Account, talk: Uuid, source: Uuid) -> sqlx::Result<()> {
-    let query = "update tidying set details = details || $2 where conversation_id = $1 and $2 <> all(details)";
-    sqlx::query(query).bind(talk).bind(source).execute(&account.books.pool).await?;
+/// These sources belong on no page, or are a detail about somebody now, so nobody asks for them again.
+pub async fn decided(account: &Account, talk: Uuid, sources: &[Uuid]) -> sqlx::Result<()> {
+    let query = "update tidying set details = array(select distinct unnest(details || $2)) where conversation_id = $1";
+    sqlx::query(query).bind(talk).bind(sources).execute(&account.books.pool).await?;
     Ok(())
 }
 
@@ -290,8 +288,8 @@ async fn go_on(account: &Arc<Account>, turn: Uuid) -> anyhow::Result<()> {
 }
 
 /// Models sometimes only say that they have written something. So whoever is done hears about the memos and documents that are
-/// on no page yet, and has to say of each that it belongs on none. Nothing else that it says counts, because the wiki shows
-/// what was written. Says whether there is something to ask.
+/// on no page yet, and has to call a tool for each of them. What it says does not count. Says whether there is something to
+/// ask.
 async fn ask_again(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<bool> {
     let mut tx = account.books.pool.begin().await?;
     let go: Option<(Vec<Uuid>, Vec<i64>, Vec<Uuid>, i32, bool)> = sqlx::query_as(
@@ -303,15 +301,7 @@ async fn ask_again(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<bool> {
     .bind(MOST_QUESTIONS)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((memos, happenings, details, time, is_private)) = go else { return Ok(false) };
-    let said: Option<String> = sqlx::query_scalar(
-        "select text from entries where conversation_id = $1 and kind = 'ai' order by id desc limit 1",
-    )
-    .bind(talk)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let mut decided = left_out(&said.unwrap_or_default());
-    decided.extend(details);
+    let Some((memos, happenings, decided, time, is_private)) = go else { return Ok(false) };
     let shelf = account.own_shelf(is_private).await?;
     let mut left = shelf.wiki.waiting_memos(shelf.sight, MOST_MEMOS).await?;
     left.retain(|memo| memos.contains(&memo.id) && memo.pages.is_empty() && !decided.contains(&memo.id));
@@ -339,13 +329,6 @@ async fn ask_again(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<bool> {
     tx.commit().await?;
     account.nudge(talk);
     Ok(true)
-}
-
-/// What it says that belongs on no page, by the ids.
-fn left_out(said: &str) -> HashSet<Uuid> {
-    let lines = said.lines().filter(|line| line.to_lowercase().contains(NO_PAGE));
-    let words = lines.flat_map(|line| line.split(|c: char| !c.is_ascii_hexdigit() && c != '-'));
-    words.filter_map(|word| Uuid::parse_str(word).ok()).collect()
 }
 
 /// This go is over.
@@ -622,16 +605,6 @@ async fn what_came_in(account: &Account, is_private: Option<bool>) -> anyhow::Re
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_clear_word_leaves_something_out() {
-        let [rain, shoes, car] = [1, 2, 3].map(Uuid::from_u128);
-        let said = format!(
-            "I wrote {car} on the page The car.\n- No page: {rain}, only true today\n**no page**: `{shoes}`, because it is a wish"
-        );
-        assert_eq!(left_out(&said), [rain, shoes].into());
-        assert!(left_out("None of them belongs on a page").is_empty());
-    }
 
     #[test]
     fn a_long_text_ends_with_a_whole_word() {

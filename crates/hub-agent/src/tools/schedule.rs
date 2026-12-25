@@ -252,6 +252,7 @@ impl Job for CreateSchedule {
             asks_first: input.ask_first,
             model: who_does_it(work, input.routine).await?,
             project: work.talk.shown.project,
+            asked_in: Some(work.talk.shown.id).filter(|id| !id.is_nil()),
         };
         let schedule = timer::create(account, new, conversation).await?;
         work.can_go_back(Back::Schedule { id: schedule.id }).await?;
@@ -407,7 +408,7 @@ impl Job for ChangeSchedule {
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;
         if input.done {
-            return Ok("Done. Nothing happens any more.".into());
+            return Ok("The task is completed and won't run again.".into());
         }
         let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
         Ok(format!("Changed. Next time: {next}").into())

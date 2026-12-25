@@ -5,6 +5,10 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
+/// Every connection is a process of PostgreSQL that takes a few megabytes, and all databases of a home share the few
+/// hundred that there can be. Opening one takes a few milliseconds.
+const LIFETIME: Duration = Duration::from_secs(2 * 60);
+
 /// A database with a role of its own that can do anything inside it and nothing outside.
 pub struct Database<'a> {
     pub name: &'a str,
@@ -47,12 +51,19 @@ impl Database<'_> {
         run(admin, format!("revoke all on database {name} from public")).await
     }
 
-    /// Connections as this role, opened when they are needed and closed again when nobody uses them.
+    /// Connections as this role, opened when they are needed and closed again soon after a rush.
     pub fn pool(&self, admin: &PgConnectOptions) -> PgPool {
+        self.pool_for(admin, LIFETIME)
+    }
+
+    fn pool_for(&self, admin: &PgConnectOptions, lifetime: Duration) -> PgPool {
         PgPoolOptions::new()
             .max_connections(self.max_connections - 4) // Leaves room for commands run next to the server.
             .acquire_timeout(Duration::from_secs(15))
-            .idle_timeout(Duration::from_secs(60))
+            // Connections are used in turns, and sqlx even counts looking after one as using it. So with a limit on how
+            // long they are idle, all that a rush has opened would stay open for good.
+            .idle_timeout(None)
+            .max_lifetime(lifetime)
             .connect_lazy_with(self.options(admin))
     }
 
@@ -97,7 +108,37 @@ pub fn quote_text(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use futures::future::join_all;
+
     use super::*;
+    use crate::Engine;
+
+    #[tokio::test]
+    async fn a_rush_leaves_no_connections_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let programs = std::env::var_os("HOMEHUB_POSTGRES_PROGRAMS").map(PathBuf::from);
+        let engine = Engine::start(folder.path(), programs.as_deref(), "secret").await.unwrap();
+        let admin = PgPool::connect_with(engine.admin().clone()).await.unwrap();
+        let database = Database { name: "rush", role: "rush", password: "secret", max_connections: 12 };
+        database.ensure(&admin).await.unwrap();
+
+        let pool = database.pool_for(engine.admin(), Duration::from_secs(1));
+        let work = || sqlx::raw_sql("select pg_sleep(0.2)").execute(&pool);
+        join_all((0..8).map(|_| work())).await.into_iter().for_each(|done| drop(done.unwrap()));
+        assert_eq!(pool.size(), 8);
+        // Somebody who looks again and again does not keep all of them open.
+        for _ in 0..30 {
+            sqlx::raw_sql("select 1").execute(&pool).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(pool.size() <= 2, "{} are still open", pool.size());
+
+        pool.close().await;
+        admin.close().await;
+        engine.stop().await.unwrap();
+    }
 
     #[test]
     fn quoting_cannot_be_escaped() {

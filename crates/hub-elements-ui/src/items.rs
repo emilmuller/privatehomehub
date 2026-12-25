@@ -3,10 +3,12 @@
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, SharedString, Stateful, Window, div, px};
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
-use hub_ui::{ActiveStyle, Avatar, Button, Style, StyledText, Tick, motion::Rise, pt};
+use hub_ui::{
+    ActiveStyle, Avatar, Button, Nearby, Reachable, Scrolls, Style, StyledText, Tick, motion::Rise, pt, up_and_down,
+};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -163,14 +165,18 @@ impl Draw<'_, '_, '_> {
             .children(
                 item.end.clone().map(|end| div().flex_none().text_body(&style).text_color(c.text_secondary).child(end)),
             );
-        self.pressable(row, item.press.as_ref()).into_any_element()
+        self.pressable(row, &item.title, item.press.as_ref()).into_any_element()
     }
 
-    /// Lets the whole of it be pressed.
-    fn pressable(&mut self, this: Stateful<Div>, press: Option<&Act>) -> Stateful<Div> {
+    /// Lets the whole of it be pressed. `name` is what a screen reader says.
+    pub fn pressable(&mut self, this: Stateful<Div>, name: &str, press: Option<&Act>) -> Stateful<Div> {
         let Some(press) = press.cloned() else { return this };
         let lit = self.style.colors.subtle_hover;
-        this.hover(move |this| this.bg(lit))
+        this.role(Role::Button)
+            .aria_label(name.to_owned())
+            .hover(move |this| this.bg(lit))
+            .reachable(self.cx)
+            .on_key_down(up_and_down)
             .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx)))
     }
 
@@ -184,7 +190,7 @@ impl Draw<'_, '_, '_> {
         Some(tick.on_change(move |on, window, cx| change(&on, window, cx)))
     }
 
-    /// They stay out of the way until the pointer is there.
+    /// They stay out of the way until somebody is there.
     fn small_buttons(&mut self, item: &Item, key: &str, group: &SharedString) -> Option<AnyElement> {
         if item.buttons.is_empty() {
             return None;
@@ -192,18 +198,18 @@ impl Draw<'_, '_, '_> {
         let mut drawn = Vec::new();
         for (number, button) in item.buttons.iter().enumerate() {
             let id = SharedString::from(format!("{key} button {number}"));
-            let press = button.press.clone();
+            let pressed = button.clone();
             let go = self.cx.listener(move |page, _, window, cx| {
                 cx.stop_propagation();
-                page.press(&press, Map::new(), window, cx);
+                page.press_button(&pressed, window, cx);
             });
             drawn.push(match &button.icon {
                 Some(name) => Button::icon_only(id, icon(name), button.label.clone()).on_click(go),
                 None => Button::new(id, button.label.clone()).on_click(go),
             });
         }
-        let quiet = div().flex().flex_none().items_center().gap(px(2.)).my(px(-4.)).opacity(0.);
-        Some(quiet.group_hover(group.clone(), |this| this.opacity(1.)).children(drawn).into_any_element())
+        let id = SharedString::from(format!("{key} buttons"));
+        Some(div().my(px(-4.)).child(Nearby::new(id, group.clone()).children(drawn)).into_any_element())
     }
 
     pub fn board(&mut self, columns: &[Column], path: &str) -> AnyElement {
@@ -217,10 +223,10 @@ impl Draw<'_, '_, '_> {
             .items_start()
             .w_full()
             .gap(px(14.))
-            .overflow_x_scroll()
-            // Room for the shadows, which would be cut off otherwise.
+            .scrolls_sideways()
+            // Room for the shadows, which would be cut off otherwise, and for the bar.
             .pb(px(30.))
-            .mb(px(-30.))
+            .mb(px(-12.))
             .children(drawn)
             .into_any_element()
     }
@@ -352,7 +358,7 @@ impl Draw<'_, '_, '_> {
             }
             None => card,
         };
-        self.pressable(card, item.press.as_ref()).into_any_element()
+        self.pressable(card, &item.title, item.press.as_ref()).into_any_element()
     }
 }
 

@@ -92,6 +92,8 @@ pub struct Write {
     pub why: String,
     /// The AI knows private things while it does this. Nothing of it gets anywhere else.
     pub private: bool,
+    /// The account whose AI does this. Nobody for a keeper.
+    pub for_whom: Option<Uuid>,
     /// Where the family is, for the day on which something was said.
     pub zone: TimeZone,
 }
@@ -169,7 +171,7 @@ impl Wiki {
             None => {
                 let name = write.name.as_deref().unwrap_or_default();
                 let folder = write.folder.as_deref().unwrap_or_default();
-                Draft::new(&self.pool, folder, name, write.always.unwrap_or(false)).await?
+                Draft::new(&self.pool, folder, name, write.always.unwrap_or(false), write.for_whom).await?
             }
         };
         // What it cannot see is not there for it.
@@ -327,7 +329,7 @@ impl Wiki {
             return Ok(Known { source, is_there: true, ..now });
         }
         let says = match source.kind.as_str() {
-            "hand" => {
+            "hand" | "shared" => {
                 // Only what can still be seen. The rest may be on a page that is gone.
                 let texts: Vec<String> = sqlx::query_scalar(
                     "select l.text from lines l join line_sources s on s.line = l.id
@@ -485,7 +487,7 @@ impl Pen<'_> {
                 let add = Step::Add { at, text, gap: false, cites, against, check_on };
                 let added = Box::pin(self.step(draft, &add)).await?;
                 self.notes.extend(added.map(|new| {
-                    format!("Line {number} is by {by}, so it stays. Line {new} is against it, until a person decides.")
+                    format!("{by} wrote line {number}, so it wasn't changed. Line {new} contradicts it, and a person has to decide.")
                 }));
                 Ok(added)
             }

@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Window, div, px};
 use hub_app::{Loaded, Thing, on_change, show};
 use hub_client::protocol::Post;
-use hub_ui::{ActiveStyle, StyledText, Toolbar, screen};
+use hub_ui::{ActiveStyle, Scrolls, StyledText, Toolbar, screen};
 use uuid::Uuid;
 
 use crate::{POSTS, SIGN, TOPICS, card::PostCard, feed::WIDTH};
@@ -72,7 +72,7 @@ impl Render for Alone {
         let body = div()
             .id("post")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .child(div().w_full().flex().justify_center().px(px(24.)).py(px(16.)).child(column));
         screen(Toolbar::new(title), body, cx)
     }

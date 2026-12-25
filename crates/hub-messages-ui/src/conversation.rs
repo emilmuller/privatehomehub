@@ -243,7 +243,7 @@ impl Conversation {
                 this.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
             });
         };
-        let within = InChat { chat: self.id, ask: Rc::new(ask) };
+        let within = InChat { chat: self.id, is_ours: message.home.is_none(), ask: Rc::new(ask) };
         let transcript = cx.new(|cx| Transcript::of_answer(within, &answer, message.at, message.number.is_none(), cx));
         let changes = cx.subscribe(&transcript, move |this, _, moved, cx| {
             match moved {

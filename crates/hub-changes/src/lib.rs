@@ -1,9 +1,10 @@
-//! Who changed what lately, in words that people understand, and the way back.
+//! Who changed what lately and what else happened, in words that people understand, and the way back.
 //!
 //! The databases write down every row that somebody changes, see [`hub_home::changes`]. This makes something of it that
 //! people can read, whatever feature or table it is from: what is in the database `home` for everyone, and what is private
 //! or in a group only for those it belongs to.
 
+mod activity;
 mod routes;
 mod words;
 
@@ -113,7 +114,7 @@ impl History {
             let mut parts = Vec::new();
             let mut next: Option<Timestamp> = None;
             for (audience, home) in &homes {
-                let deeds = home.deeds(before, PAGE, ROWS).await?;
+                let deeds = home.deeds(before, None, PAGE, ROWS).await?;
                 // One database may go further back than the other. What is older than that comes the next time.
                 if deeds.len() == PAGE {
                     next = next.max(deeds.last().map(|deed| deed.at));
@@ -128,6 +129,17 @@ impl History {
             }
         }
         Ok(Changes { changes: found, next: before })
+    }
+
+    /// Those of these that somebody can see.
+    pub async fn among(&self, viewer: Viewer, ids: &[Uuid], zone: &TimeZone) -> Result<Vec<Change>> {
+        let homes = self.homes(viewer).await?;
+        let mut parts = Vec::new();
+        for (audience, home) in &homes {
+            let deeds = home.deeds_among(ids, ROWS).await?;
+            parts.extend(deeds.into_iter().map(|deed| Part { audience: *audience, deed }));
+        }
+        self.described(viewer, &homes, parts, zone).await
     }
 
     async fn described(

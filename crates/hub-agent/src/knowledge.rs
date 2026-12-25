@@ -55,8 +55,8 @@ impl Account {
         let wikis = &self.hub.wikis;
         Ok(match &self.works_for {
             _ if self.is_the_whole_home() => home_shelf(wikis.home()),
-            WorksFor::Person { user, .. } => Shelf {
-                wiki: wikis.mine(*user).await?,
+            WorksFor::Person { user, person } => Shelf {
+                wiki: wikis.of(Audience::Private, *user, *person).await?,
                 sight: if is_private { Sight::All } else { Sight::Open },
                 is_private,
                 audience: Audience::Private,

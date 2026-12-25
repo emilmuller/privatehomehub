@@ -259,11 +259,8 @@ impl MailPage {
             });
             rows.collect::<Vec<_>>()
         });
-        uniform_list("conversations", count + is_more, rows)
-            .track_scroll(&self.scroll)
-            .size_full()
-            .px(px(6.))
-            .into_any_element()
+        let list = uniform_list("conversations", count + is_more, rows).track_scroll(&self.scroll);
+        with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()
     }
 
     fn row(&self, line: &ThreadLine, look: &lines::Look, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
@@ -387,7 +384,7 @@ impl MailPage {
         div()
             .id("drafts")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .px(px(6.))
             .flex()
             .flex_col()
@@ -403,7 +400,7 @@ impl MailPage {
         let drafts: Vec<(Timestamp, Draft)> =
             self.post.read(cx).scheduled().into_iter().map(|(at, draft)| (at, draft.clone())).collect();
         if drafts.is_empty() {
-            return nothing(("No scheduled emails", "Emails you send later wait here."), cx);
+            return nothing(("No scheduled emails", "Emails you schedule show up here."), cx);
         }
         let rows = drafts.into_iter().enumerate().map(|(turn, (at, draft))| {
             let id = draft.id;
@@ -461,7 +458,7 @@ impl MailPage {
         div()
             .id("scheduled")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .px(px(6.))
             .flex()
             .flex_col()

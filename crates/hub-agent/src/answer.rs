@@ -8,6 +8,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use hub_ai::Part;
 use hub_protocol::{
+    activity::ModelRequest,
     ai::{AiEvent, AnswerPart, ChatAnswer, ChatStep, Made, StepState},
     screens::{Look, Touch},
 };
@@ -18,7 +19,8 @@ use crate::{
     account::Account,
     books::{Body, Entry},
     chat::QUIET,
-    hidden, tools,
+    context::Seen,
+    hidden, journal, tools,
 };
 
 /// In characters.
@@ -124,6 +126,7 @@ impl Composer {
                     }
                     if let Some(made) = made {
                         add(&mut answer.made, made);
+                        answer.entry = Some(entry.id);
                     }
                 }
                 Body::Result { call, name, failed, .. } => {
@@ -229,17 +232,29 @@ pub async fn step(account: &Account, talk: Uuid, id: &str) -> anyhow::Result<Opt
     let path = entries(account, talk).await?;
     let Some(call) = find(&path, id) else { return Ok(None) };
     let result = path.iter().find_map(|entry| match &entry.body {
-        Body::Result { call, output, failed, .. } if call == id => Some((hidden::text(output), *failed)),
+        Body::Result { call, output, failed, extras, .. } if call == id => {
+            Some((hidden::text(output), *failed, extras))
+        }
         _ => None,
     });
-    let (output, failed) = result.unzip();
     Ok(Some(ChatStep {
         name: call.name.clone(),
         title: hidden::text(&tools::title(&call.name, &call.input)),
         input: hidden::value(&call.input),
-        output,
-        failed: failed.unwrap_or_default(),
+        failed: result.as_ref().is_some_and(|(_, failed, _)| *failed),
+        sent: result.as_ref().map(|(.., extras)| extras.sent.clone()).unwrap_or_default(),
+        deed: result.as_ref().and_then(|(.., extras)| extras.deed),
+        output: result.map(|(output, ..)| output),
     }))
+}
+
+/// Exactly what a model got to read before it wrote this, and what it wrote.
+pub async fn request(account: &Account, talk: Uuid, answer: Uuid) -> anyhow::Result<Option<ModelRequest>> {
+    let path = entries(account, talk).await?;
+    let Some(at) = path.iter().position(|entry| entry.id == answer) else { return Ok(None) };
+    let Body::Ai { reply, made: Some(made) } = &path[at].body else { return Ok(None) };
+    let input = journal::input(&Seen::of(&path[..at]).request("look", "", false));
+    Ok(Some(ModelRequest { at: path[at].created_at, made: made.clone(), input, output: journal::output(reply) }))
 }
 
 #[cfg(test)]

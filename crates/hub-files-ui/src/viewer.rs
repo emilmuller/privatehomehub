@@ -14,8 +14,7 @@ use gpui_kit::{
     deferred, div, hsla, linear_color_stop, linear_gradient, point, px, size, transparent_black, white,
 };
 use hub_app::{
-    Account, Loaded, OtherHomes, Thing, ToShare, close_tab, failure, now_showing, on_change, online, seen_by, share,
-    show, words,
+    Account, InTab, Loaded, OtherHomes, Thing, ToShare, failure, on_change, online, seen_by, share, show, words,
 };
 use hub_client::{
     Error, Session, Topic,
@@ -27,8 +26,8 @@ use hub_client::{
 };
 use hub_talk_ui::Conversation;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Style, StyledText, TitleBar, details_row, high, menu_at,
-    on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
+    ActiveStyle, Avatar, Button, Icon, Kind, Picked, Platform, Scrolls, Style, StyledText, TitleBar, details_row, high,
+    menu_at, on_photo, open_menu, page_bounds, progress_ring_on, smooth, window_menu_button,
 };
 use jiff::tz::TimeZone;
 use uuid::Uuid;
@@ -214,7 +213,7 @@ impl Viewer {
         let photo = photos.get(index)?;
         let (key, title) = (key_of(photo.id), title_of(photo));
         Some(Thing::new(key, title, Icon::Photos, APART, move |window, cx| {
-            Self::alone(photos.clone(), index, people.clone(), window, cx)
+            Self::alone(photos.clone(), index, people.clone(), InTab::here(window, cx), window, cx)
         }))
     }
 
@@ -222,16 +221,17 @@ impl Viewer {
         photos: Arc<Vec<WallPhoto>>,
         index: usize,
         people: Vec<Person>,
+        tab: InTab,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
         let viewer = cx.new(|cx| Self { alone: true, ..Self::new(photos, index, None, people, window, cx) });
         window
-            .subscribe(&viewer, cx, |viewer, event, window, cx| match event {
-                ViewerEvent::Closed => close_tab(window, cx),
+            .subscribe(&viewer, cx, move |viewer, event, window, cx| match event {
+                ViewerEvent::Closed => tab.close(window, cx),
                 ViewerEvent::Turned(photo) => {
                     let title = title_of(&viewer.read(cx).photos[viewer.read(cx).index]);
-                    now_showing(key_of(*photo), title, Icon::Photos, window, cx);
+                    tab.shows(key_of(*photo), title, Icon::Photos, window, cx);
                 }
                 ViewerEvent::Closing(_) => {}
             })
@@ -1586,7 +1586,7 @@ impl Viewer {
             .bg(Hsla { a: mix(0.075, 0.9, covered), ..hsla(0., 0., mix(1., 0.11, covered), 1.) })
             .border_1()
             .border_color(faint(0.09))
-            .overflow_y_scroll()
+            .scrolls()
             .p(px(24.))
             .child(
                 div()
@@ -1729,6 +1729,7 @@ struct Late {
 
 impl Late {
     fn new(photo: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tab = InTab::here(window, cx);
         let session = Account::session(cx);
         let answer = online(cx, async move {
             let (details, people) = tokio::try_join!(session.details(photo), session.people())?;
@@ -1749,8 +1750,8 @@ impl Late {
                     Ok((photos, people)) => match photos.iter().position(|it| it.id == photo) {
                         Some(index) => {
                             let people = people.into_iter().map(|person| person.person).collect();
-                            now_showing(key_of(photo), title_of(&photos[index]), Icon::Photos, window, cx);
-                            this.viewer = Some(Viewer::alone(Arc::new(photos), index, people, window, cx));
+                            tab.shows(key_of(photo), title_of(&photos[index]), Icon::Photos, window, cx);
+                            this.viewer = Some(Viewer::alone(Arc::new(photos), index, people, tab, window, cx));
                         }
                         None => this.trouble = Some("This photo can't be shown".into()),
                     },

@@ -9,6 +9,7 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
+use anyhow::Context;
 use hub_wiki::{KeptFrom, NewMemo, Origin};
 use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use jiff_sqlx::Timestamp as SqlTimestamp;
@@ -304,7 +305,10 @@ fn chat_of(account: &Account) -> anyhow::Result<Uuid> {
 
 async fn ask(account: &Account, job: &'static str, instructions: &str, question: String) -> anyhow::Result<String> {
     let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
-    chat::ask(account, &line, job, instructions, question).await
+    let chat = account.chat().context("this is not a chat")?;
+    let title = format!("Looked for things to remember in {}", chat.called());
+    let occasion = account.occasion(format!("minutes:{}", chat.memory()), title);
+    chat::ask(account, &line, job, &occasion, instructions, question).await
 }
 
 /// What a chat shows of what is kept from it.

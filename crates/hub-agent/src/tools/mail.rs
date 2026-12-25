@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Failure, Job, Output, Request, Work, cut, first_words, is_helper, mail_care, mail_invitation};
+use super::{Failure, Job, Output, Request, Sent, Work, cut, first_words, is_helper, mail_care, mail_invitation};
 use crate::{
     account::{Account, WorksFor},
     books::{Body, Talk, text_of},
@@ -865,7 +865,9 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         letter.whole()
     );
     let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
-    let answer = chat::ask(account, &line, "whether an email says too much", SAYS_TOO_MUCH, question).await;
+    let occasion = account.part_of(&work.talk.shown, "Checked an email for private information");
+    let job = "whether an email says too much";
+    let answer = chat::ask(account, &line, job, &occasion, SAYS_TOO_MUCH, question).await;
     Ok(match answer {
         Ok(answer) if answer.trim_matches(['.', '*', '"', ' ']).eq_ignore_ascii_case("fine") => None,
         Ok(answer) if !answer.is_empty() => Some(first_words(&answer, 200)),
@@ -925,6 +927,13 @@ impl Job for SendMail {
             _ => Some("emails to these people".into()),
         };
         Ok(Some(Request { can_always: !keys.is_empty(), keys, question, details: letter.whole(), always }))
+    }
+
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let letter = as_it_was(work, input).await?;
+        let to: Vec<_> = letter.receivers().iter().map(|party| party.address.as_str()).collect();
+        let what = format!("Email “{}” from {}", letter.draft.content.subject, letter.mailbox.address);
+        Ok(vec![Sent { to: to.join(", "), what }])
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {

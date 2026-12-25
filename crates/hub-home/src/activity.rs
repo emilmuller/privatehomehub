@@ -1,0 +1,492 @@
+//! What the assistant and the hub do, also when nobody asked for it, so that everybody can see what happened, why, and
+//! what left the home.
+//!
+//! Every part of the hub writes it down with one call, [`Journal::write`], and people see it on the page Activity together
+//! with what the databases know about [`changes`](crate::changes). It is kept in the database of whoever may see it, and
+//! is forgotten just as they are.
+
+use std::collections::HashSet;
+
+use hub_protocol::{
+    activity::{Filter, InputPart, ModelRequest, Sent, State},
+    ai::Made,
+};
+use jiff::{Timestamp, tz::TimeZone};
+use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
+use serde::{Deserialize, Serialize};
+use sqlx::{Connection, FromRow, PgConnection, types::Json};
+use uuid::Uuid;
+
+use crate::{Doer, Home, Preview, PrivateHomes, Result};
+
+/// What says more than that is not read by anybody.
+const MOST: usize = 40;
+const MOST_DEEDS: usize = 400;
+
+const TABLES: &str = "
+    create table if not exists hub.activity (
+        id           uuid primary key,
+        key          text not null,
+        began        timestamptz not null,
+        at           timestamptz not null,
+        times        integer not null default 1,
+        by_assistant boolean not null,
+        is_outside   boolean not null,
+        deeds        uuid[] not null default '{}',
+        entry        jsonb not null
+    );
+    create index if not exists activity_at on hub.activity (at);
+    create index if not exists activity_key on hub.activity (key, at);
+    comment on table hub.activity is
+        'What the assistant and the hub did in the last 30 days: title, reason, sources, models, and what was sent outside of the home. What happens again and again has one row for each day. deeds are those in hub.changes that belong to it. People see it on the page Activity. The hub writes it.';
+    create table if not exists hub.activity_requests (
+        id       bigint generated always as identity primary key,
+        activity uuid not null references hub.activity on delete cascade,
+        at       timestamptz not null default now(),
+        made     jsonb not null,
+        input    jsonb not null,
+        output   text not null
+    );
+    create index if not exists activity_requests_of on hub.activity_requests (activity);
+    comment on table hub.activity_requests is
+        'What models were asked outside of the chats with the assistant, and what they answered.';
+";
+
+/// Says what this is to the AI, also in databases that had it before.
+const ABOUT_CHANGES: &str = "
+    comment on table hub.changes is
+        'Every row that a person or the assistant has changed in the last 30 days, before and after. Rows with the same deed were changed together. The person is who did it, or for whom the assistant did it. People see them on the page Activity. The hub writes it.';
+";
+
+/// Makes the tables. Whatever was going on when the hub was switched off is over.
+pub(crate) async fn prepare(connection: &mut PgConnection) -> Result<()> {
+    sqlx::raw_sql(TABLES).execute(&mut *connection).await?;
+    sqlx::raw_sql(ABOUT_CHANGES).execute(&mut *connection).await?;
+    sqlx::query(
+        "update hub.activity set entry = entry || jsonb_build_object('state', 'failed', 'status', 'Interrupted by a \
+         restart of the hub', 'next_at', null) where entry ->> 'state' = 'running'",
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Something that the assistant or the hub does. Everything but the title is only said if it is known.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    /// What happens again with the same one on the same day is a single line for people, and what it says last counts.
+    #[serde(skip)]
+    pub key: String,
+    #[serde(skip)]
+    pub by_assistant: bool,
+    /// What happened, such as `Backed up 214 files`.
+    pub title: String,
+    #[serde(default)]
+    pub state: State,
+    /// What went wrong, or what it waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// When it goes on by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<Made>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Uuid>,
+    #[serde(skip)]
+    pub deeds: Vec<Uuid>,
+    #[serde(skip)]
+    pub requests: Vec<ModelRequest>,
+    /// Only adds to what has the same key, without being something that happened by itself.
+    #[serde(skip)]
+    pub is_part: bool,
+}
+
+impl Entry {
+    /// Something that the hub does. `key` is the same whenever it does this, such as `backup`.
+    pub fn hub(key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { key: key.into(), title: title.into(), ..Self::default() }
+    }
+
+    pub fn assistant(key: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { by_assistant: true, ..Self::hub(key, title) }
+    }
+
+    /// Why it happened, such as `Every night at 3:00`.
+    pub fn because(self, reason: impl Into<String>) -> Self {
+        Self { reason: Some(reason.into()), ..self }
+    }
+
+    /// It has begun. Write another one with the same key once it is over.
+    pub fn running(self) -> Self {
+        Self { state: State::Running, ..self }
+    }
+
+    pub fn waiting(self, what_for: impl Into<String>) -> Self {
+        Self { state: State::Waiting, status: Some(what_for.into()), ..self }
+    }
+
+    pub fn failed(self, problem: impl Into<String>) -> Self {
+        Self { state: State::Failed, status: Some(problem.into()), ..self }
+    }
+
+    /// When it goes on, or tries again.
+    pub fn next(self, at: Timestamp) -> Self {
+        Self { next_at: Some(at), ..self }
+    }
+
+    /// Something it looked at.
+    pub fn looked_at(mut self, source: impl Into<String>) -> Self {
+        self.sources.push(source.into());
+        self
+    }
+
+    /// Something that left the home.
+    pub fn sent(mut self, to: impl Into<String>, what: impl Into<String>) -> Self {
+        self.sent.push(Sent { to: to.into(), what: what.into() });
+        self
+    }
+
+    /// Adds what a model was asked for it, exactly as it was sent.
+    pub fn asked(mut self, request: ModelRequest) -> Self {
+        self.models.push(request.made.clone());
+        self.requests.push(request);
+        self
+    }
+
+    /// Whether anything of it left the home, also if it only went to a model.
+    fn is_outside(&self) -> bool {
+        !self.sent.is_empty() || self.models.iter().any(|made| !made.by.at_home)
+    }
+
+    /// What people see when this happens after `earlier`.
+    fn after(mut self, earlier: Self) -> Self {
+        let mut sum: Vec<Made> = Vec::new();
+        for made in earlier.models.into_iter().chain(std::mem::take(&mut self.models)) {
+            match sum.iter_mut().find(|known| known.by == made.by) {
+                None => sum.push(made),
+                Some(known) => {
+                    known.dollars += made.dollars;
+                    known.read += made.read;
+                    known.remembered += made.remembered;
+                    known.written += made.written;
+                    known.milliseconds += made.milliseconds;
+                    known.instead = made.instead.or(known.instead.take());
+                }
+            }
+        }
+        let said = if self.is_part {
+            Self { is_part: true, title: earlier.title, reason: earlier.reason.or(self.reason), ..self }
+        } else {
+            Self { reason: self.reason.or(earlier.reason), ..self }
+        };
+        let (state, status, next_at) = match said.is_part {
+            true => (earlier.state, earlier.status, earlier.next_at),
+            false => (said.state, said.status, said.next_at),
+        };
+        Self {
+            state,
+            status,
+            next_at,
+            models: sum,
+            sources: joined(earlier.sources, said.sources, MOST),
+            sent: joined(earlier.sent, said.sent, MOST),
+            deeds: joined(earlier.deeds, said.deeds, MOST_DEEDS),
+            conversation: said.conversation.or(earlier.conversation),
+            ..said
+        }
+    }
+}
+
+/// Each of them once, and the newest if there are too many.
+fn joined<T: Clone + Eq + std::hash::Hash>(earlier: Vec<T>, new: Vec<T>, most: usize) -> Vec<T> {
+    let mut seen = HashSet::new();
+    let mut all: Vec<T> = earlier.into_iter().chain(new).filter(|one| seen.insert(one.clone())).collect();
+    all.drain(..all.len().saturating_sub(most));
+    all
+}
+
+/// An entry as people see it.
+#[derive(Debug, Clone)]
+pub struct Kept {
+    pub id: Uuid,
+    /// The last time.
+    pub at: Timestamp,
+    pub times: u32,
+    pub entry: Entry,
+    /// How many requests to a model are kept with it.
+    pub requests: u32,
+}
+
+type RequestRow = (SqlTimestamp, Json<Made>, Json<Vec<InputPart>>, String);
+
+#[derive(FromRow)]
+struct KeptRow {
+    id: Uuid,
+    at: SqlTimestamp,
+    times: i32,
+    by_assistant: bool,
+    deeds: Vec<Uuid>,
+    entry: Json<Entry>,
+    requests: i64,
+}
+
+impl From<KeptRow> for Kept {
+    fn from(row: KeptRow) -> Self {
+        Self {
+            id: row.id,
+            at: row.at.to_jiff(),
+            times: row.times.unsigned_abs(),
+            entry: Entry { by_assistant: row.by_assistant, deeds: row.deeds, ..row.entry.0 },
+            requests: row.requests as u32,
+        }
+    }
+}
+
+/// Where every part of the hub writes down what it does. Cheap to clone.
+#[derive(Clone)]
+pub struct Journal {
+    family: Home,
+    private: PrivateHomes,
+}
+
+impl Journal {
+    pub fn new(family: Home, private: PrivateHomes) -> Self {
+        Self { family, private }
+    }
+
+    /// Writes down what happened. `owner` is the account or the group that it is about, and nobody else sees it. `None` is
+    /// for everyone at home. A problem with this is no reason not to go on, so nobody hears of it.
+    pub async fn write(&self, owner: Option<Uuid>, entry: Entry) {
+        let (family, private) = (self.family.clone(), self.private.clone());
+        // It happened, whatever the one who writes it is trying out.
+        let written = Doer::nobody(Preview::none(async move {
+            let day = family.today().await?;
+            match owner {
+                None => family.write_activity(&entry, day).await,
+                Some(owner) => private.open(owner).await?.home.write_activity(&entry, day).await,
+            }
+        }));
+        if let Err(error) = written.await {
+            tracing::error!("What happened could not be written down: {error}");
+        }
+    }
+
+    /// Gives the last one with this key another title.
+    pub async fn rename(&self, owner: Option<Uuid>, key: &str, title: &str) -> Result<()> {
+        match self.home(owner).await? {
+            Some(home) => Doer::nobody(Preview::none(home.rename_activity(key, title))).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Forgets everything with this key, because what it was about is deleted.
+    pub async fn forget(&self, owner: Option<Uuid>, key: &str) -> Result<()> {
+        match self.home(owner).await? {
+            Some(home) => Doer::nobody(Preview::none(home.forget_activity(key))).await,
+            None => Ok(()),
+        }
+    }
+
+    /// `None` if nothing can be in it yet.
+    async fn home(&self, owner: Option<Uuid>) -> Result<Option<Home>> {
+        match owner {
+            None => Ok(Some(self.family.clone())),
+            Some(owner) => Ok(self.private.open_if_there(owner).await?.map(|private| private.home)),
+        }
+    }
+}
+
+impl Home {
+    /// When the day began where the family lives.
+    async fn today(&self) -> Result<Timestamp> {
+        let zone = self.time_zone().await?.and_then(|zone| TimeZone::get(&zone).ok()).unwrap_or_else(TimeZone::system);
+        let now = Timestamp::now().to_zoned_datetime(zone);
+        Ok(now.start_of_day().unwrap_or(now).timestamp())
+    }
+
+    async fn write_activity(&self, entry: &Entry, since: Timestamp) -> Result<()> {
+        let mut connection = self.connection().await?;
+        let mut tx = connection.begin().await?;
+        // Two at once would each make a line of their own.
+        sqlx::query("select pg_advisory_xact_lock(hashtextextended('activity ' || $1, 0))")
+            .bind(&entry.key)
+            .execute(&mut *tx)
+            .await?;
+        let known: Option<KeptRow> = sqlx::query_as(
+            "select id, at, times, by_assistant, deeds, entry, 0::bigint as requests from hub.activity
+             where key = $1 and at >= $2 order by at desc limit 1",
+        )
+        .bind(&entry.key)
+        .bind(since.to_sqlx())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (id, times, whole) = match known.map(Kept::from) {
+            Some(known) => {
+                let goes_on = entry.is_part || matches!(known.entry.state, State::Running | State::Waiting);
+                let times = if goes_on { known.times } else { known.times + 1 };
+                (known.id, times, entry.clone().after(known.entry))
+            }
+            None => (Uuid::now_v7(), 1, entry.clone().after(Entry::default())),
+        };
+        // What people did not ask for a title of still has one.
+        let whole = if whole.title.is_empty() { Entry { title: entry.title.clone(), ..whole } } else { whole };
+        sqlx::query(
+            "insert into hub.activity (id, key, began, at, times, by_assistant, is_outside, deeds, entry)
+             values ($1, $2, now(), now(), $3, $4, $5, $6, $7)
+             on conflict (id) do update set at = excluded.at, times = excluded.times, is_outside = excluded.is_outside,
+                 deeds = excluded.deeds, entry = excluded.entry",
+        )
+        .bind(id)
+        .bind(&entry.key)
+        .bind(times as i32)
+        .bind(whole.by_assistant)
+        .bind(whole.is_outside())
+        .bind(&whole.deeds)
+        .bind(Json(&whole))
+        .execute(&mut *tx)
+        .await?;
+        for request in &entry.requests {
+            sqlx::query(
+                "insert into hub.activity_requests (activity, at, made, input, output) values ($1, $2, $3, $4, $5)",
+            )
+            .bind(id)
+            .bind(request.at.to_sqlx())
+            .bind(Json(&request.made))
+            .bind(Json(&request.input))
+            // PostgreSQL has no text with a zero in it.
+            .bind(request.output.replace('\0', ""))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tell(&mut tx).await?;
+        Ok(tx.commit().await?)
+    }
+
+    /// Gives it another title, because what it is about is called something else now.
+    async fn rename_activity(&self, key: &str, title: &str) -> Result<()> {
+        let mut connection = self.connection().await?;
+        sqlx::query(
+            "update hub.activity set entry = entry || jsonb_build_object('title', $2::text)
+             where id = (select id from hub.activity where key = $1 order by at desc limit 1)",
+        )
+        .bind(key)
+        .bind(title)
+        .execute(&mut *connection)
+        .await?;
+        tell(&mut connection).await
+    }
+
+    async fn forget_activity(&self, key: &str) -> Result<()> {
+        let mut connection = self.connection().await?;
+        sqlx::query("delete from hub.activity where key = $1").bind(key).execute(&mut *connection).await?;
+        tell(&mut connection).await
+    }
+
+    /// The newest of what the assistant and the hub did, or what was before `before`.
+    pub async fn activity(&self, before: Option<Timestamp>, most: usize, filter: Filter) -> Result<Vec<Kept>> {
+        let by_assistant = match filter {
+            Filter::People => return Ok(Vec::new()),
+            Filter::Assistant => Some(true),
+            Filter::Hub => Some(false),
+            Filter::Everything | Filter::Outside => None,
+        };
+        let rows: Vec<KeptRow> = sqlx::query_as(
+            "select a.id, a.at, a.times, a.by_assistant, a.deeds, a.entry,
+                 (select count(*) from hub.activity_requests r where r.activity = a.id) as requests
+             from hub.activity a
+             where ($1::timestamptz is null or a.at < $1) and ($2::boolean is null or a.by_assistant = $2)
+               and (a.is_outside or not $3)
+             order by a.at desc, a.id desc limit $4",
+        )
+        .bind(before.map(|at| at.to_sqlx()))
+        .bind(by_assistant)
+        .bind(filter == Filter::Outside)
+        .bind(most as i64)
+        .fetch_all(&mut *self.connection().await?)
+        .await?;
+        Ok(rows.into_iter().map(Kept::from).collect())
+    }
+
+    /// Those of these deeds that belong to something that the assistant did, see [`Home::activity`].
+    pub async fn deeds_of_activity(&self, deeds: &[Uuid]) -> Result<Vec<Uuid>> {
+        let known = "select distinct deed from hub.activity, unnest(deeds) deed where deeds && $1 and deed = any($1)";
+        Ok(sqlx::query_scalar(known).bind(deeds).fetch_all(&mut *self.connection().await?).await?)
+    }
+
+    /// What models were asked for one of them, the newest first. `None` if it is not in this database.
+    pub async fn requests_of_activity(&self, id: Uuid, most: usize) -> Result<Option<Vec<ModelRequest>>> {
+        let mut connection = self.connection().await?;
+        let is_there: bool = sqlx::query_scalar("select exists (select from hub.activity where id = $1)")
+            .bind(id)
+            .fetch_one(&mut *connection)
+            .await?;
+        if !is_there {
+            return Ok(None);
+        }
+        let rows: Vec<RequestRow> = sqlx::query_as(
+            "select at, made, input, output from hub.activity_requests where activity = $1 order by id desc limit $2",
+        )
+        .bind(id)
+        .bind(most as i64)
+        .fetch_all(&mut *connection)
+        .await?;
+        let request = |(at, made, input, output): RequestRow| ModelRequest {
+            at: at.to_jiff(),
+            made: made.0,
+            input: input.0,
+            output,
+        };
+        Ok(Some(rows.into_iter().map(request).collect()))
+    }
+}
+
+/// Lets the apps know.
+async fn tell(connection: &mut PgConnection) -> Result<()> {
+    let topic = hub_protocol::activity::ACTIVITY;
+    sqlx::query("select pg_notify('hub', $1)").bind(topic).execute(connection).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use hub_protocol::ai::AiChoice;
+
+    use super::*;
+
+    fn made(name: &str, dollars: f64) -> Made {
+        Made { by: AiChoice { name: name.into(), ..AiChoice::default() }, dollars, ..Made::default() }
+    }
+
+    #[test]
+    fn what_happens_again_adds_up() {
+        let first =
+            Entry::hub("mail", "Fetched 3 emails").because("Every 5 minutes").sent("imap.example.org", "Sign-in");
+        let first = Entry { models: vec![made("Small", 1.)], ..first };
+        let then =
+            Entry::hub("mail", "Checked for new mail").sent("imap.example.org", "Sign-in").failed("No connection");
+        let then = Entry { models: vec![made("Small", 2.), made("Large", 5.)], ..then };
+        let whole = then.after(first);
+        assert_eq!(whole.title, "Checked for new mail");
+        assert_eq!(whole.reason.as_deref(), Some("Every 5 minutes"));
+        assert_eq!((whole.state, whole.status.as_deref()), (State::Failed, Some("No connection")));
+        assert_eq!(whole.sent.len(), 1);
+        assert_eq!(whole.models, [made("Small", 3.), made("Large", 5.)]);
+    }
+
+    #[test]
+    fn a_part_does_not_say_what_happened() {
+        let whole = Entry::assistant("chat", "Answered in “Boats”").because("You asked").running();
+        let part =
+            Entry { is_part: true, ..Entry::assistant("chat", "Named a chat").sent("example.org", "A question") };
+        let whole = part.after(whole);
+        assert_eq!((whole.title.as_str(), whole.state), ("Answered in “Boats”", State::Running));
+        assert_eq!(whole.sent.len(), 1);
+    }
+}

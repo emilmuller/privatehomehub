@@ -24,7 +24,7 @@ const EMBEDDINGS: [(&str, &str); 4] = [
     ("Small", "Runs on your hub. 234 MB."),
     ("Large", "Runs on your hub and finds more. 586 MB, needs 1 GB of memory."),
     ("Local server", "Ollama, LM Studio, llama.cpp or vLLM"),
-    ("Off", "Finds words only"),
+    ("Off", "Finds exact words only"),
 ];
 const RERANKERS: [(&str, &str); 2] =
     [("Off", "Recommended without a graphics card"), ("Local server", "llama.cpp or vLLM")];
@@ -270,7 +270,7 @@ impl Search {
             "Finds results by meaning, in other words and other languages too.",
             choice,
             server.map(|server| self.server(Job::Embedding, server, cx).into_any_element()),
-            [stage, problem.map(|problem| warning(problem, "Only words are found until it works again."))],
+            [stage, problem.map(|problem| warning(problem, "Search only finds exact words until it works again."))],
             is_connecting,
             cx,
         )
@@ -296,10 +296,10 @@ impl Search {
         let problem = status.reranker_problem.clone().filter(|_| !is_connecting);
         self.card(
             "Reranker",
-            "Puts the top 20 results in a better order. Needs a graphics card to be fast enough.",
+            "Sorts the top 20 results by relevance. Needs a graphics card to be fast enough.",
             choice,
             server.filter(|_| !is_connecting).map(|server| self.server(Job::Reranking, server, cx).into_any_element()),
-            [problem.map(|problem| warning(problem, "Results keep their order until it works again.")), None],
+            [problem.map(|problem| warning(problem, "Results aren't sorted by relevance until it works again.")), None],
             is_connecting,
             cx,
         )

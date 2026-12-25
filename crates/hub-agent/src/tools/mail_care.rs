@@ -15,7 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    Failure, Job, Output, Request, Work, first_words, is_helper,
+    Failure, Job, Output, Request, Sent, Work, first_words, is_helper,
     mail::{ask, get, mailbox_called, may_send, post, zone},
 };
 use crate::{books::Talk, clock, secrecy::Secrecy, unasked::Back};
@@ -534,6 +534,12 @@ impl Job for UnsubscribeFrom {
         Ok(Some(Request { keys: vec![], question, details, can_always: false, always: None }))
     }
 
+    async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
+        let (found, _) = chosen(work, input).await?;
+        let sent = found.into_iter().map(|one| Sent { to: one.from.address, what: "Request to unsubscribe".into() });
+        Ok(sent.collect())
+    }
+
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let (found, mut lines) = chosen(work, &input).await?;
         let moves_old = match input.old_mail {
@@ -669,6 +675,6 @@ impl Job for SetAutomaticReply {
         let (mailbox, away) = mailbox_and_away(work, &input).await?;
         let path = format!("/mail/mailboxes/{}/away", mailbox.id);
         let _: Mailbox = ask(&work.account, "PUT", path, Some(&away)).await?;
-        Ok(if away.is_some() { "It is set up." } else { "It is off." }.into())
+        Ok(if away.is_some() { "Automatic replies are on." } else { "Automatic replies are off." }.into())
     }
 }

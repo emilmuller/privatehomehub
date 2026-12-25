@@ -15,6 +15,8 @@ use crate::{
 pub const NEW: &str = "--new";
 /// What it takes to search everything.
 pub const SEARCH: &str = "--search";
+/// What it takes to open quick add, for a shortcut in the settings of a desktop that has no other way.
+pub const QUICK_ADD: &str = "--quick-add";
 
 /// Makes something new in the section with this id.
 #[derive(Clone, PartialEq, Deserialize, Action)]

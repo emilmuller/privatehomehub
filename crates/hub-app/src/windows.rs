@@ -12,17 +12,18 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Global, MouseButton,
-    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, SharedString,
-    Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, ScrollHandle,
+    SharedString, Size, Subscription, Task, Window, WindowBounds, WindowId, canvas, div, point, px, size,
 };
 use hub_ui::{
     ActiveStyle, Arranged, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options,
     drag_area, face_icon, forget_window, glides, has_material, high, keep_on_top, mark_windows, menu_layer, open_menu,
     set_arranged, set_corner, set_rail, set_strip, set_title, set_window_face, set_window_icon, show_window_menu,
-    smooth, window_buttons, window_menu_arrow,
+    smooth, turns, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -132,7 +133,7 @@ impl Thing {
     }
 
     /// For the page of a whole section that people want to find as they left it, also after they closed its window. What
-    /// it says to [`now_showing`] is what they left.
+    /// it says to [`InTab::shows`] is what they left.
     pub fn comes_back(mut self) -> Self {
         self.comes_back = true;
         self
@@ -525,34 +526,61 @@ pub fn open_tab(thing: Thing, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// A page says what it shows now, whenever that changes: for its tab, for the taskbar, and to come back to it.
-pub fn now_showing(
-    key: impl Into<SharedString>,
-    title: impl Into<SharedString>,
-    sign: impl Into<Sign>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let (key, title, sign) = (key.into(), title.into(), sign.into());
-    let id = window.window_handle().window_id();
-    let (Some(view), tab) = (view_of(id, cx), kept::tab(id, cx)) else { return };
-    // The page may be drawn by the window at this moment.
-    window.defer(cx, move |window, cx| {
-        view.update(cx, |view, cx| {
-            let Some(shown) = view.tabs.iter_mut().find(|shown| shown.id == tab) else { return };
-            if shown.key != key || shown.title != title || shown.sign != sign {
-                (shown.key, shown.title, shown.sign) = (key, title, sign);
-                if shown.made.comes_back && Account::is_in(cx) {
-                    let me = cx.global::<Account>().me.user_id;
-                    let left = cx.global_mut::<Places>().left.entry(me).or_default();
-                    left.insert(section_of(&shown.key).to_owned(), shown.key.to_string());
+/// The tab that a page is in. A page asks for it while it is made or drawn and keeps it, because later, such as when the
+/// hub answers, another tab may be in front.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InTab {
+    window: WindowId,
+    tab: usize,
+}
+
+impl InTab {
+    pub fn here(window: &Window, cx: &App) -> Self {
+        let window = window.window_handle().window_id();
+        Self { window, tab: kept::tab(window, cx) }
+    }
+
+    /// The page says what it shows now, whenever that changes: for its tab, for the taskbar, and to come back to it.
+    pub fn shows(
+        self,
+        key: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        sign: impl Into<Sign>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (key, title, sign) = (key.into(), title.into(), sign.into());
+        let Some(view) = view_of(self.window, cx) else { return };
+        // The page may be drawn by the window at this moment.
+        window.defer(cx, move |window, cx| {
+            view.update(cx, |view, cx| {
+                let Some(shown) = view.tabs.iter_mut().find(|shown| shown.id == self.tab) else { return };
+                if shown.key != key || shown.title != title || shown.sign != sign {
+                    (shown.key, shown.title, shown.sign) = (key, title, sign);
+                    if shown.made.comes_back && Account::is_in(cx) {
+                        let me = cx.global::<Account>().me.user_id;
+                        let left = cx.global_mut::<Places>().left.entry(me).or_default();
+                        left.insert(section_of(&shown.key).to_owned(), shown.key.to_string());
+                    }
+                    view.tell(window, cx);
+                    save_soon(cx);
+                    cx.notify();
                 }
-                view.tell(window, cx);
-                save_soon(cx);
-                cx.notify();
-            }
+            });
         });
-    });
+    }
+
+    /// Closes the tab, and the window with its last one.
+    pub fn close(self, window: &mut Window, cx: &mut App) {
+        let Some(view) = view_of(self.window, cx) else { return };
+        window.defer(cx, move |window, cx| {
+            view.update(cx, |view, cx| {
+                if let Some(at) = view.tabs.iter().position(|tab| tab.id == self.tab) {
+                    view.close(at, window, cx);
+                }
+            });
+        });
+    }
 }
 
 /// Closes what this window shows, and the window with its last tab.
@@ -955,12 +983,18 @@ struct HubWindow {
     active: usize,
     next: usize,
     on_top: bool,
+    /// How far the row of tabs is scrolled, when there are more than fit.
+    scroll: ScrollHandle,
     place: Option<Place>,
     /// What the taskbar shows for it: the picture, what it belongs to, and how large everything is on this screen.
     signed: Option<(Sign, SharedString, f32)>,
     _follows: [Subscription; 6],
     _others: [Subscription; 4],
 }
+
+/// How wide a tab is while there is room, and how wide if there is none.
+const TAB: Pixels = px(220.);
+const TAB_LEAST: Pixels = px(38.);
 
 /// A tab under the pointer of somebody.
 struct DraggedTab {
@@ -1026,6 +1060,7 @@ impl HubWindow {
             active: 0,
             next: 0,
             on_top,
+            scroll: ScrollHandle::new(),
             place: Some(Place::of(window)),
             signed: None,
             _follows: Style::follow_system(window, cx),
@@ -1110,6 +1145,7 @@ impl HubWindow {
         let (key, title, sign) = (thing.key.clone(), thing.title.clone(), thing.sign.clone());
         self.tabs.insert(at, Tab { id, key, title, sign, made: thing, view, focus: None });
         self.active = at;
+        self.scroll.scroll_to_item(at);
         self.tell(window, cx);
         save_soon(cx);
         cx.notify();
@@ -1125,6 +1161,7 @@ impl HubWindow {
             }
         }
         kept::set_tab(window.window_handle().window_id(), self.shown().id, cx);
+        self.scroll.scroll_to_item(self.active);
         self.tell(window, cx);
         cx.notify();
     }
@@ -1257,10 +1294,17 @@ impl HubWindow {
         );
     }
 
-    fn tab(&self, at: usize, tab: &Tab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// `room` is about how wide each of them can be.
+    fn tab(&self, at: usize, tab: &Tab, room: Pixels, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let c = style.colors.clone();
         let is_active = at == self.active;
+        // The tab in front can always be closed. The others need the room for their names first.
+        let (has_button, has_name) = match is_active {
+            true => (true, room >= px(100.)),
+            false => (room >= px(110.), room >= px(60.)),
+        };
+        let least = if is_active { px(64.) } else { TAB_LEAST };
         let id = tab.id;
         let (sign, title) = (tab.sign.clone(), tab.title.clone());
         let group = SharedString::from(format!("tab-{id}"));
@@ -1270,12 +1314,14 @@ impl HubWindow {
             .role(Role::Tab)
             .aria_label(tab.title.clone())
             .aria_selected(is_active)
-            .occlude()
+            // The wheel is for the row.
+            .block_mouse_except_scroll()
             .relative()
             .flex()
-            .flex_1()
-            .min_w(px(64.))
-            .max_w(px(220.))
+            .flex_shrink(1.)
+            .w(TAB)
+            .min_w(least)
+            .overflow_hidden()
             .h(high(32.))
             .items_center()
             .gap(px(8.))
@@ -1322,9 +1368,13 @@ impl HubWindow {
                 let at = this.tabs.iter().position(|tab| tab.id == id).unwrap_or_default();
                 this.dropped(at, window, cx);
             }))
-            .child(tab.sign.small())
-            .child(div().flex_1().min_w_0().truncate().child(tab.title.clone()))
-            .child(
+            .child(div().flex_none().child(tab.sign.small()))
+            .child(div().flex_1().min_w_0().truncate().children(has_name.then(|| tab.title.clone())))
+            .when(!has_button || !has_name, |this| {
+                let title = tab.title.clone();
+                this.tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
+            })
+            .children(has_button.then(|| {
                 div()
                     .flex_none()
                     .when(!is_active, |this| this.invisible().group_hover(group, |this| this.visible()))
@@ -1346,8 +1396,8 @@ impl HubWindow {
                                 }
                             }))
                             .child(Icon::Close.size(px(12.))),
-                    ),
-            )
+                    )
+            }))
     }
 
     /// Lies over the page while a tab from another window is dragged, so that it can be dropped anywhere.
@@ -1384,7 +1434,10 @@ impl HubWindow {
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let mac = style.platform == hub_ui::Platform::MacOs;
-        let tabs: Vec<_> = self.tabs.iter().enumerate().map(|(at, tab)| self.tab(at, tab, cx)).collect();
+        // What is left beside the buttons, about.
+        let room = window.viewport_size().width - px(300.);
+        let room = room / self.tabs.len() as f32;
+        let tabs: Vec<_> = self.tabs.iter().enumerate().map(|(at, tab)| self.tab(at, tab, room, cx)).collect();
         div()
             .id("tabs")
             .relative()
@@ -1404,7 +1457,19 @@ impl HubWindow {
                     .items_end()
                     .pl(px(if mac { 78. } else { 8. }))
                     .gap(px(2.))
-                    .children(tabs)
+                    // They get narrower to make room for more of them, and after that they can be scrolled.
+                    .child(
+                        div()
+                            .id("row")
+                            .flex()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .items_end()
+                            .gap(px(2.))
+                            .overflow_x_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(tabs),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1439,9 +1504,13 @@ impl Render for HubWindow {
         let here = window.window_handle().window_id();
         let comes = cx.has_active_drag() && cx.global::<Open>().dragged.is_some_and(|(from, _)| from != here);
         let place = comes.then(|| self.place_for_tab(cx));
-        let content = div().size_full().flex().flex_col().children(strip).child(
-            div().id(("page", self.shown().id)).relative().flex_1().min_h_0().w_full().child(page).children(place),
-        );
+        let page = turns("tab", page, window, cx);
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(strip)
+            .child(div().relative().flex_1().min_h_0().w_full().child(page).children(place));
         frame(content, window, cx)
     }
 }
