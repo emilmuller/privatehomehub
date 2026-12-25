@@ -39,7 +39,10 @@ impl Hands for Inside {
             let response = self.router.clone().oneshot(request).await?;
             let status = response.status().as_u16();
             let body = to_bytes(response.into_body(), LARGEST_ANSWER).await?;
-            let answer = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body)? };
+            // What was wrong with a request can also come in plain words.
+            let words = || String::from_utf8_lossy(&body).into_owned().into();
+            let answer =
+                if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap_or_else(|_| words()) };
             Ok((status, answer))
         })
     }
