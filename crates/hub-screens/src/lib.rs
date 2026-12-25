@@ -64,11 +64,14 @@ pub static GUIDE: LazyLock<String> = LazyLock::new(|| {
     let pages = customize::PAGES.iter().map(|page| format!("{} ({})", page.id, page.name));
     let guide = include_str!("guide.md").replace("{spots}", &spots.collect::<Vec<_>>().join("\n"));
     let guide = guide.replace("{pages}", &pages.collect::<Vec<_>>().join(", "));
-    format!("{guide}\n{PARTS}")
+    format!("{guide}\n{PARTS}\n## Your own design\n{DESIGNING}")
 });
 
 /// What a program can use. This is all it takes for something small.
 pub const PARTS: &str = include_str!("parts.md");
+
+/// How a program designs something of its own, for the AI.
+pub const DESIGNING: &str = include_str!("designing.md");
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {

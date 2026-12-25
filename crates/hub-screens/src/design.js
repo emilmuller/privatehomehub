@@ -1,4 +1,4 @@
-// What a program uses to design something of its own: html`…` and what goes into it. `parts.md` explains it to the AI.
+// What a program uses to design something of its own: html`…` and what goes into it. `designing.md` explains it to the AI.
 //
 // The template is taken apart here, and hub-design turns the result into what the apps draw. A value that is filled in
 // stays a value. It is never read as HTML, whatever is in it.

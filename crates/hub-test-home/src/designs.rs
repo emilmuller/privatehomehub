@@ -75,7 +75,7 @@ fn boarding_pass(turn: usize) -> Say {
             calls: one("preview_design", json!({ "place": "home", "code": code })),
             ..Say::default()
         },
-        1 => Say { calls: one("open_tools", json!({ "groups": ["screens"] })), ..Say::default() },
+        1 => Say { calls: one("open_tools", json!({ "groups": ["show", "design"] })), ..Say::default() },
         2 => Say {
             calls: one(
                 "save_element",

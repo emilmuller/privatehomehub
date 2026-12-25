@@ -48,6 +48,7 @@ impl Group {
 
 /// The groups that decide what the AI is told about the home.
 pub const DATA: &str = "data";
+pub const DESIGN: &str = "design";
 pub const SCREENS: &str = "screens";
 pub const HOUSE: &str = "house";
 pub const PLUGINS: &str = "plugins";
@@ -121,10 +122,17 @@ const GROUPS: &[Group] = &[
     Group {
         // Called like the tool in it.
         name: piece::SHOW,
-        about: "a chart, table, list to tick off, event, form or choices in your answer, or anything that you design \
-            yourself, such as a boarding pass or a timer",
-        tools: &[<piece::Show as Job>::NAME, <element::PreviewDesign as Job>::NAME],
+        about: "a chart, table, list to tick off, event, form or choices in your answer",
+        tools: &[<piece::Show as Job>::NAME],
         guides: &[],
+        kinds: &[],
+    },
+    Group {
+        name: DESIGN,
+        about: "with show: draw something the way people picture it, such as a boarding pass, a timer, a score or a \
+            seating plan, and save it to use it again",
+        tools: &[<element::PreviewDesign as Job>::NAME, <element::SaveElement as Job>::NAME],
+        guides: &[Guide::Designing],
         kinds: &[],
     },
     Group {
@@ -214,12 +222,11 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: SCREENS,
-        about: "build new screens for the app: lists, trackers, plans, boards. Save a design of yours as an element",
+        about: "build new screens for the app: lists, trackers, plans, boards",
         tools: &[
             <screen::OpenScreen as Job>::NAME,
             <screen::SaveScreen as Job>::NAME,
             <screen::RemoveScreen as Job>::NAME,
-            <element::SaveElement as Job>::NAME,
         ],
         guides: &[Guide::Building],
         kinds: &[],

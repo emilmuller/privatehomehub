@@ -11,4 +11,4 @@ To let people change something, write a whole program:
     const actions = { tick({ id, done }) { sql`update packing set done = ${done} where id = ${id}`; } };
 Take what is in the database with sql instead of copying it, so that it stays true and can be changed. What you found elsewhere or worked out is written into the code. `view` can only read, and `state` holds what someone picked while they look. It is seen in later days, too: write dates out where `today` would change what is meant.
 It is as wide as a column of text, so put no more than three things side by side, and keep it small: a screen of its own (save_screen) is for what people come back to.
-When you design something with html that is new or not simple, look at it with preview_design first.
+When none of these parts shows something the way people would picture it, such as a flight as a boarding pass, a timer or a score, design it with ``html`…` ``. Open the tools design first: they say how, and show you a picture of it.

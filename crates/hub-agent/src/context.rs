@@ -27,7 +27,7 @@ use crate::{
     skills::{self, CHARACTER, Row},
     standins::Candidate,
     tasks, tidy,
-    tools::{self, BROWSER, DATA, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
+    tools::{self, BROWSER, DATA, DESIGN, HOUSE, OPEN_TOOLS, Open, PLUGINS, SCREENS, SHOW},
     writing,
 };
 
@@ -427,7 +427,7 @@ async fn data(account: &Account, secrecy: &Secrecy, open: &Open) -> anyhow::Resu
         }
     }
     let mut of_the_person = Topics::new();
-    if open.has(SHOW) || open.has(SCREENS) {
+    if [SHOW, DESIGN, SCREENS].into_iter().any(|group| open.has(group)) {
         shared.extend(elements(&account.home, "Saved elements for html, for everyone".into()).await);
         of_the_person = own_elements(account, secrecy).await?;
     }
