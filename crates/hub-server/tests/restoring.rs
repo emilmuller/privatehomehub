@@ -2,7 +2,11 @@
 
 mod common;
 
-use std::{io::Cursor, path::Path, time::Duration};
+use std::{
+    io::{Cursor, Write},
+    path::Path,
+    time::Duration,
+};
 
 use common::{TestHub, back_up, config, family, friends::upload, refusal};
 use hub_client::{
@@ -41,6 +45,12 @@ async fn a_new_hub_becomes_the_one_that_was_lost() {
     let beach = upload(&anna, Space::Private, "beach.jpg", &photo()).await;
     has_preview(&anna, beach.id).await;
     let before = anna.preview(beach.id, PreviewSize::Small).await.unwrap();
+    // The lost hub ran on another system.
+    let other = if cfg!(windows) { "posix" } else { "windows" };
+    let settings = hub.folder.path().join("postgres/data-19/postgresql.conf");
+    let mut settings = std::fs::OpenOptions::new().append(true).open(settings).unwrap();
+    writeln!(settings, "dynamic_shared_memory_type = {other}").unwrap();
+    drop(settings);
     let disk = tempfile::tempdir().unwrap();
     let key = back_up(&emil, disk.path()).await;
     let (hub_key, saved) = (hub.running.key, anna.save());

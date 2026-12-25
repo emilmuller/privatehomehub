@@ -49,14 +49,14 @@ pub fn free(folder: &Path) -> anyhow::Result<Option<u64>> {
 
 /// Where a backup can go, the best place first. `data` is where the hub is.
 pub fn disks(data: &Path) -> anyhow::Result<Vec<Disk>> {
-    connected(data, |disk| !disk.is_read_only())
+    connected(data, |disk| !disk.is_read_only() && disk.total_space() >= SMALLEST)
 }
 
 fn connected(data: &Path, is_wanted: impl Fn(&sysinfo::Disk) -> bool) -> anyhow::Result<Vec<Disk>> {
     let all = Disks::new_with_refreshed_list()?;
     let home = disk_of(&all, data);
     let mut found: Vec<Disk> = Vec::new();
-    for disk in all.iter().filter(|disk| disk.total_space() >= SMALLEST && is_wanted(disk)) {
+    for disk in all.iter().filter(|disk| is_wanted(disk)) {
         let place = disk.mount_point();
         let holds_the_hub = home == Some(place);
         if !holds_the_hub && is_part_of_the_system(place) {

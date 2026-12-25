@@ -27,6 +27,7 @@ image.workspace = true
 jiff.workspace = true
 mail-builder.workspace = true
 reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

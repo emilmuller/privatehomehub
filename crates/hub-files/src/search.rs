@@ -158,7 +158,9 @@ impl Files {
                     None
                 }
                 Err(error) => {
-                    tracing::warn!("Looking at a picture failed: {error}");
+                    if !error.is_missing() {
+                        tracing::warn!("Looking at a picture failed: {error}");
+                    }
                     failed.push(source);
                     continue;
                 }

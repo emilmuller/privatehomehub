@@ -65,13 +65,17 @@ async fn backups(State(app): State<App>, Json(link): Json<InspectLink>) -> Resul
 async fn restore(State(app): State<App>, Json(asked): Json<RestoreHome>) -> Result<Json<RestoredHome>, ApiError> {
     ensure_new(&app, &asked.secret).await?;
     // Goes on when the app does not wait for it.
+    let place = asked.place.clone();
     let restored = tokio::spawn(async move { app.restore.prepare(asked.place, asked.recovery_key.expose()).await });
     // Whatever goes wrong is about the backup or its key, and the owner has to know what it is.
     restored.await.map_err(ApiError::internal)?.map(Json).map_err(|error| match error.downcast_ref() {
         Some(hub_blobs::Error::WrongKey | hub_blobs::Error::BadKey(_)) => {
             ApiError::new(ProblemCode::WrongKey, error.to_string())
         }
-        _ => ApiError::bad_request(format!("{error:#}")),
+        _ => {
+            tracing::warn!("The backup can't be restored: {error:#}");
+            ApiError::bad_request(hub_backup::problem(&error, &place))
+        }
     })
 }
 

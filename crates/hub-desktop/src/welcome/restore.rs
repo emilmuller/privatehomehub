@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Entity, Task, Window, div, px};
+use gpui_kit::{App, Context, Div, Entity, Task, Window, div, px, relative};
 use hub_app::{online, words};
 use hub_client::protocol::{Folder, FoundBackup, PlaceConfig, Secret};
 use hub_files_ui::{Question, SERVICES, Service};
@@ -150,11 +150,20 @@ impl Welcome {
                 let field = |question: &Question, window: &mut Window, cx: &mut Context<Self>| {
                     cx.new(|cx| InputState::new(window, cx).placeholder(question.example).masked(question.secret))
                 };
-                let fields = service.questions.iter().map(|question| field(question, window, cx)).collect();
+                let fields: Vec<_> = service.questions.iter().map(|question| field(question, window, cx)).collect();
+                let first = fields.first().cloned();
                 this.restore_from(Source::Service(service, fields), window, cx);
+                if let Some(first) = first {
+                    first.update(cx, |field, cx| field.focus(window, cx));
+                }
             });
-            let note = if service.id.contains("archive") { "Photos and files take up to two days" } else { "" };
-            Door::new(("service", index), service.name, note).on_click(choose)
+            // The same service can be in several places.
+            let (name, city) = service.name.split_once(", ").unwrap_or((service.name, ""));
+            let note = match (city, service.id.contains("archive")) {
+                (city, true) => format!("{city}. Photos and files take up to two days"),
+                (city, false) => city.into(),
+            };
+            Door::new(("service", index), name, note).icon(Icon::Cloud).on_click(choose)
         });
         let services: Vec<_> = services.collect();
         column()
@@ -178,12 +187,17 @@ impl Welcome {
             if question.secret { field.password() } else { field }
         });
         let key = self.field(Ask::RecoveryKey, "Recovery key").icon(Icon::Key);
+        let typed = self.form.text(Ask::RecoveryKey, cx);
         column()
             .child(heading("Restore your home", text, cx))
             .child(self.notice(cx))
             .when(matches!(source, Source::Folder), |this| this.child(folder))
             .children(questions)
-            .child(key.hint("14 groups of four letters and digits. You got it when you set up the backup."))
+            .child(match typed.is_empty() {
+                true => key.hint("14 groups of four letters and digits. You got it when you set up the backup."),
+                false => key,
+            })
+            .children((typed.chars().count() > GROUP).then(|| groups(&typed, cx)))
             .child(self.go_on("Restore", cx))
             .children(
                 self.busy.then(|| {
@@ -195,18 +209,35 @@ impl Welcome {
     /// On the page where they sign in to the home that has just come back.
     pub(super) fn restored_notice(&self) -> Option<Notice> {
         let restored = self.restored.as_ref()?;
-        let title = format!("Restored the backup from {}", words::ago(restored.made));
+        let made = words::ago(restored.made);
         let damaged = match restored.damaged {
             0 => String::new(),
             1 => "The latest backup is damaged, so this is the one before. ".into(),
             many => format!("The {many} latest backups are damaged, so this is an older one. "),
         };
         let text = format!(
-            "{damaged}Photos and files are restored in the background. If someone has changed a password or signed out a \
+            "The backup was made {made}. {damaged}Photos and files are restored in the background. If someone has changed a password or signed out a \
              device since then, they have to do it again. Keep the old hub turned off."
         );
-        Some(Notice::new(Tone::Info, title).text(text))
+        Some(Notice::new(Tone::Info, "Backup restored").text(text))
     }
+}
+
+/// Characters in one group of a recovery key.
+const GROUP: usize = 4;
+
+/// What somebody has typed so far, in rows like the ones they copy it from. The field only has room for the end of it.
+fn groups(typed: &str, cx: &App) -> Div {
+    let style = cx.style();
+    let typed: Vec<char> = typed.chars().filter(|it| it.is_alphanumeric()).collect();
+    let groups = typed.chunks(GROUP).map(|group| group.iter().collect::<String>().to_uppercase());
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_y(px(4.))
+        .font_family(style.mono_font.clone())
+        .text_caption(&style)
+        .children(groups.map(|group| div().w(relative(1. / 7.)).child(group)))
 }
 
 fn doors(doors: impl IntoIterator<Item = Door>) -> Div {

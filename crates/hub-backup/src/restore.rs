@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context, bail, ensure};
-use hub_blobs::{Catalogue, Error, Key};
+use hub_blobs::{Catalogue, Error, Key, Trouble};
 use hub_protocol::{PlaceConfig, Restored};
 
 use crate::{
@@ -92,7 +92,7 @@ async fn unpack_newest(
             Ok(()) => snapshot::about(&file),
             // A disk that is about to fail may still give away an older one. A service that is not there has none.
             Err(error @ (Error::Service(_) | Error::Http(_))) if !matches!(place, PlaceConfig::Folder(_)) => {
-                return Err(error).context("Couldn't read the backup");
+                return Err(error.into());
             }
             Err(error) => {
                 other_key += u32::from(matches!(error, Error::WrongKey));
@@ -114,7 +114,9 @@ async fn unpack_newest(
                 return Ok((about, damaged));
             }
             // It says nothing about the snapshot.
-            Err(error) if is_full(&error) => return Err(error).context("There isn't enough space"),
+            Err(error) if Trouble::of(error.as_ref()) == Some(Trouble::Full) => {
+                bail!("The hub's own disk is full. Free up some space there, then try again")
+            }
             Err(error) => {
                 tracing::warn!("The backup from {} can't be used: {error:#}", name.made);
                 damaged += 1;
@@ -128,12 +130,6 @@ async fn unpack_newest(
         );
     }
     bail!("The backup is damaged")
-}
-
-fn is_full(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::StorageFull))
 }
 
 /// Where a hub that [`prepare`] has gathered waits.

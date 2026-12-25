@@ -203,7 +203,7 @@ pub fn ai_role(data: &Path) -> PgConnectOptions {
 
 /// The same for another part of the hub and its own database.
 pub fn role(data: &Path, database: &str, role: &str) -> PgConnectOptions {
-    let config = std::fs::read_to_string(data.join("postgres/data-19/hub.conf")).unwrap();
+    let config = std::fs::read_to_string(data.join("postgres/data-19/postgresql.conf")).unwrap();
     let port = config.lines().find_map(|line| line.strip_prefix("port = ")).unwrap().parse().unwrap();
     let password = std::fs::read_to_string(data.join(format!("secrets/database-{database}"))).unwrap();
     let options = PgConnectOptions::new_without_pgpass().host("127.0.0.1").port(port);

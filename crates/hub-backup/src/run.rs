@@ -1,17 +1,18 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    sync::atomic::Ordering::Relaxed,
     time::{Duration, Instant},
 };
 
 use anyhow::bail;
-use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Inventory, Options, Speed, Store};
+use hub_blobs::{Archive, BlobId, Candidate, Catalogue, Error, Health, Inventory, Options, Speed, Store, Trouble};
 use hub_live::To;
 use hub_protocol::{BackupState, Era, PlaceConfig, Returning, notices::NOTICES};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use tempfile::TempPath;
 
 use crate::{
-    Backups, TOPIC,
+    Backups, TOPIC, problem,
     settings::Target,
     snapshot::{self, Name},
 };
@@ -61,6 +62,8 @@ struct Home<'a> {
     broken: BTreeSet<BlobId>,
     /// The part of the files whose turn it is to be read.
     due: Option<i64>,
+    /// Somebody wants a snapshot, however new the last one is.
+    asked: bool,
     /// What the inventory was like before the snapshot.
     revision: String,
     /// Made for the first place that needs it.
@@ -76,6 +79,7 @@ impl Home<'_> {
 impl Backups {
     pub(crate) async fn run(&self) -> anyhow::Result<()> {
         self.ensure_main_connected()?;
+        let asked = self.0.asked.swap(false, Relaxed);
         let targets = self.settings().targets.clone();
         let files = &self.0.files;
         let today = Timestamp::now().as_second() / (24 * 60 * 60);
@@ -86,7 +90,8 @@ impl Backups {
         // What is deleted during this run is dealt with in the next one.
         let inventory = self.inventory().await?;
         let revision = inventory.revision();
-        let mut home = Home { store: files.store(), inventory, broken: BTreeSet::new(), due, revision, snapshot: None };
+        let mut home =
+            Home { store: files.store(), inventory, broken: BTreeSet::new(), due, asked, revision, snapshot: None };
         let present: HashSet<BlobId> = home.store.list().await?.into_iter().map(|(id, _)| id).collect();
         // Its disk was not connected when it was deleted.
         for id in home.inventory.deleted.iter().filter(|id| present.contains(id)) {
@@ -105,7 +110,7 @@ impl Backups {
                 Ok(()) => None,
                 Err(error) => {
                     tracing::warn!("The backup to {} did not finish: {error:#}", target.name);
-                    Some(format!("{error:#}"))
+                    Some(problem(&error, &target.place))
                 }
             };
             let mut settings = self.settings();
@@ -115,6 +120,7 @@ impl Backups {
                     self.0.live.tell(To::Everyone, NOTICES);
                 }
                 (kept.state, kept.revision, kept.is_chosen) = (target.state, target.revision, target.is_chosen);
+                kept.beside_the_hub = target.beside_the_hub;
                 kept.bring_back &= target.bring_back || !is_asked_for;
                 settings.save(&self.0.data)?;
                 self.0.live.tell(To::Everyone, TOPIC);
@@ -150,11 +156,20 @@ impl Backups {
 
     async fn copy_to(&self, target: &mut Target, home: &mut Home<'_>) -> anyhow::Result<()> {
         target.ensure_connected()?;
+        if let PlaceConfig::Folder(folder) = &target.place {
+            // After a restore, the hub is on another computer than when somebody added this place.
+            target.beside_the_hub = self.is_beside(folder.path.clone()).await?;
+        }
         let catalogue = Catalogue::open(&target.place, self.0.key.clone()).await?;
         let names = snapshot::names(&catalogue).await?;
-        let turn = turn(&self.0.era, target, &names, Timestamp::now());
+        let turn = match turn(&self.0.era, target, &names, Timestamp::now()) {
+            // The owner knows whether the hub before this one is gone.
+            Turn::Later(_) if home.asked => Turn::Ours,
+            turn => turn,
+        };
         let age = Timestamp::now().duration_since(target.state.databases_at.unwrap_or(Timestamp::UNIX_EPOCH));
-        let needs_snapshot = turn == Turn::Ours && (target.revision != home.revision || age > SNAPSHOT_AGE);
+        let is_old = home.asked || target.revision != home.revision || age > SNAPSHOT_AGE;
+        let needs_snapshot = turn == Turn::Ours && is_old;
         if needs_snapshot && home.snapshot.is_none() {
             let Backups(inner) = self;
             home.snapshot = Some(snapshot::make(&inner.data, &inner.era, inner.snapshots.as_ref(), &inner.key).await);
@@ -200,7 +215,10 @@ impl Backups {
                     catalogue.delete(&name.to_string()).await?;
                 }
             }
-            Some(Err(error)) if needs_snapshot => bail!("Couldn't copy the databases: {error:#}"),
+            Some(Err(error)) if needs_snapshot => match Trouble::of(error.as_ref()) {
+                Some(Trouble::Full) => bail!("The hub's own disk is full. Free up some space there"),
+                _ => bail!("Couldn't copy the databases: {error:#}"),
+            },
             _ => {}
         }
         target.state.succeeded_at = Some(Timestamp::now());

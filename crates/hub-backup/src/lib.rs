@@ -18,6 +18,7 @@ mod routes;
 mod run;
 mod settings;
 mod snapshot;
+mod words;
 
 use std::{
     path::{Path, PathBuf},
@@ -28,7 +29,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use hub_blobs::{Catalogue, Error, Inventory, Key, Ledger, Store, cost};
 use hub_files::Files;
 use hub_live::{Live, To};
@@ -45,6 +46,7 @@ pub use noticing::Watch;
 pub use restore::{finish, prepare, prepared};
 pub use routes::router;
 use settings::{Settings, Target};
+pub use words::problem;
 
 /// Cheap to clone.
 #[derive(Clone)]
@@ -65,6 +67,8 @@ struct Inner {
     main: MainPlace,
     wake: Notify,
     running: AtomicBool,
+    /// Somebody wants a backup of how everything is right now.
+    asked: AtomicBool,
     returning: Mutex<Option<Returning>>,
     live: Live,
 }
@@ -84,8 +88,9 @@ impl Backups {
     ) -> anyhow::Result<Self> {
         let settings = Mutex::new(Settings::load(&data)?);
         let main = MainPlace::open(&data)?;
-        let (wake, running, returning) = Default::default();
-        let inner = Inner { files, others, snapshots, key, era, data, settings, main, wake, running, returning, live };
+        let (wake, running, asked, returning) = Default::default();
+        let inner =
+            Inner { files, others, snapshots, key, era, data, settings, main, wake, running, asked, returning, live };
         Ok(Self(Arc::new(inner)))
     }
 
@@ -118,8 +123,14 @@ impl Backups {
         self.0.live.tell(To::Everyone, TOPIC);
     }
 
+    /// Copies everything as it is now, also what is only in the databases.
+    pub fn back_up_now(&self) {
+        self.0.asked.store(true, Relaxed);
+        self.run_now();
+    }
+
     /// Does not wait for the next hour.
-    pub fn run_now(&self) {
+    fn run_now(&self) {
         // Set here as well, so that whoever asks right after this does not take the last run for this one.
         self.set_running(true);
         self.0.wake.notify_one();
@@ -158,7 +169,7 @@ impl Backups {
             folder.path = disks::own_folder(&folder.path);
             ensure!(!folder.path.starts_with(&self.0.data), "The hub already uses this folder for its files");
             // A place that already holds this hub's backup keeps being the same place.
-            tokio::fs::create_dir_all(&folder.path).await.context("The hub has no permission to write there")?;
+            tokio::fs::create_dir_all(&folder.path).await?;
         }
         if let PlaceConfig::Folder(folder) = &target.place {
             target.beside_the_hub = self.is_beside(folder.path.clone()).await?;

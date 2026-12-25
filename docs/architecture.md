@@ -1034,13 +1034,14 @@ What somebody wants to tell everybody is a post. What others say about it is a c
 `hub-backup` copies everything to each place the owner adds. One place and the recovery key are enough to bring back the whole hub on a new computer (`homehub-server restore`), including accounts, permissions and private data. Apps stay signed in, because the hub keeps its identity.
 
 - Places that are quick to read (a disk, S3, WebDAV) get whole files. Frozen ones (Amazon Deep Archive) get bundles, because every object and every early deletion costs money there.
-- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, and within the hour when files were added or deleted. The last thing a run stores is the snapshot, so whatever it mentions is there. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
+- A snapshot holds all databases and `secrets/`, sealed with the recovery key. It is a PostgreSQL base backup, so it needs no knowledge of what the AI has built. It is made every six hours, within the hour when files were added or deleted, and whenever the owner asks for a backup. The app shows its time as the time of the last backup, because that is what a restore goes back to. The last thing a run stores is the snapshot, so whatever it mentions is there. Its name says when it was made and in which era of the hub, and the first thing in it says which version made it.
 - Every part of the hub that keeps files has a `Ledger` (in `hub-blobs`), which says what is in use and what was deleted. All of them share one store, so photos, files and what people send in chats get the same backups.
 - Where the files themselves are is decided here too (`main_place.rs`), because it needs the same places, prices and disks. The setting is in `secrets/files.json`, so it is part of the snapshots: a hub that is brought back finds files it kept with a service right where they were. On a disk that is not connected, the hub writes nothing and calls nothing lost.
 - In a folder that is not empty, a backup makes a folder of its own.
 - Every file is read once a month, unless it is with a service, which checks by itself and charges for reading. What is damaged or missing at home is repaired from any quick place, and the other way round. Bringing back a hub uses the same path: its files are simply missing. Taking files out of a frozen place costs money, so the owner has to ask for it.
 - A file is only removed from a place if `files` says it was deleted on purpose. A folder without the mark of its backup counts as a disk that is not connected, not as an empty one.
-- When a backup hasn't worked for three days, or files are damaged and no backup has them, the owner sees a notice (`noticing.rs`).
+- When a hub has no backup after three days, a backup hasn't worked for three days, or files are damaged and no backup has them, the owner sees a notice (`noticing.rs`).
+- What is wrong with a place is a `Trouble` in `hub-blobs`, and `words.rs` says what to do about it. The technical error is in the log.
 - With a PostgreSQL that is not the hub's own (`DATABASE_URL`), snapshots only hold the secrets. Its owner has to back it up.
 
 ### Restoring
@@ -1050,6 +1051,8 @@ A new hub that nobody has set up yet can become the one that was lost. In the ap
 1. `prepare` unpacks the newest snapshot that is not damaged into `restoring/` in the data folder. A wrong recovery key, a damaged backup, a full disk and a snapshot of a newer version are different errors, because people do something different about each. If the newest snapshot is damaged, the one before it is used, and the app says so.
 2. The hub stops and starts over in the same process. `finish` runs at every start and puts what is ready in place. It can be interrupted at any moment, such as by a power cut, and goes on with the next start.
 3. The hub starts under its old identity, so the apps of the family find it and are still signed in. Files come back in the background, the newest first. What somebody looks at doesn't wait for that: previews are not in a backup, and are made when they are asked for.
+
+The new computer may have another system or another processor. So nothing in a snapshot may depend on the old one: the databases sort text with rules that are part of PostgreSQL, the hub writes the whole `postgresql.conf` at every start, and the key of the safe is sealed with the recovery key.
 
 Until the restored hub has started once, it can be replaced again. After that it belongs to its owner.
 
@@ -1061,10 +1064,16 @@ A restored hub is as it was when the backup was made. Everything that happened a
 - **Other homes** do the same for chats, and ask for everything they show from this home again.
 - **Files.** The cursor of a synced folder or of the photo wall says from which era it is. From an older one, the app gets everything again. A file that a folder has and the hub has lost is uploaded once more, and is not taken for one that somebody deleted.
 - **Things that must not happen twice.** A mail that waited to be sent in the backup is not sent, because the old hub probably did that. It stays among the drafts with an explanation. The assistant is told that a planned task, or what it was working on, may have been done already.
-- **One hub per place.** The old hub may still be there, on a computer that was only broken for a while. If it finds snapshots of a later era in its backup, it stops writing there and says why. The restored hub reads from the place at once, but only writes to it after seven hours without a new snapshot from the old one. Adding the place again by hand skips that.
+- **One hub per place.** The old hub may still be there, on a computer that was only broken for a while. If it finds snapshots of a later era in its backup, it stops writing there and says why. The restored hub reads from the place at once, but only writes to it after seven hours without a new snapshot from the old one. *Back up now* skips that.
 - **Not solved.** A photo that was sent in a chat after the backup is lost even though the message comes back. When the files themselves are with a service, the old hub and the new one use the same ones. Passwords and devices are as they were in the backup, so somebody who was signed out since then has to be signed out again.
 
-`cargo test -p hub-server --test restoring --test going_back` tries all of this. To compare a whole home before and after, see `hub-test-home`.
+`cargo test -p hub-server --test restoring --test going_back` tries all of this.
+
+### Practicing it
+
+`cargo test-home --practice-restore` fills a home with a made-up family and friends next door, backs it up, restores it as a new hub, and compares everything that every person can see and open, before and after. It takes about five minutes, prints what is different, and fails if anything is. A new feature is part of this as soon as `hub-test-home` has sample data for it and `look.rs` knows its lists.
+
+The workflow *Practice restore* on GitHub does the same from one system to another, such as from Windows to a small computer with Linux and an ARM processor. Run it before a release and after changes to `hub-postgres` or `hub-backup`.
 
 ## Other apps
 

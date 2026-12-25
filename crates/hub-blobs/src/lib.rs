@@ -35,7 +35,7 @@ mod thaw;
 
 pub use archive::{Archive, Candidate, Options, Report, RestorePlan, Tidied};
 pub use catalogue::Catalogue;
-pub use error::{Error, Result};
+pub use error::{Error, Result, Trouble};
 pub use hub_protocol::{Folder, PlaceConfig, S3, Secret, WebDav};
 pub use id::BlobId;
 pub use key::Key;

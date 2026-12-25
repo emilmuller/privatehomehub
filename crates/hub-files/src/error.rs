@@ -37,6 +37,13 @@ pub enum FilesError {
     Picture(#[from] image::ImageError),
 }
 
+impl FilesError {
+    /// It may still come back from a backup.
+    pub(crate) fn is_missing(&self) -> bool {
+        matches!(self, Self::Storage(hub_blobs::Error::NotFound(_)))
+    }
+}
+
 impl From<NameError> for FilesError {
     fn from(error: NameError) -> Self {
         Self::BadRequest(format!("The name {error}"))

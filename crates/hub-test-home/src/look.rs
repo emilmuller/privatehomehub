@@ -53,6 +53,8 @@ const FLEETING: &[&str] =
 const FLEETING_IN: &[(&str, &[&str])] = &[
     ("/chats", &["epoch", "last", "era", "devices"]),
     ("/restore-points", &["size_bytes"]),
+    // Some come around every few minutes.
+    ("/ai/schedules", &["next_at", "last_at"]),
     // The things in the house go on living.
     ("/house", &["changed_at", "value", "level", "state"]),
 ];

@@ -380,9 +380,10 @@ impl BackupsPage {
             )
             .into_any_element();
         }
-        let text = match (&state.problem, state.succeeded_at) {
+        // Restoring brings back everything as it was then.
+        let text = match (&state.problem, state.databases_at) {
             _ if let Some(from) = state.waits_until => format!(
-                "The next backup is on {}, once it's certain that the old hub is turned off",
+                "The next backup is on {}, in case the old hub is still on. If you've turned it off, select Back up now",
                 words::until(from)
             ),
             (Some(problem), Some(then)) => format!("{problem}. Last backup {}", words::ago(then)),
@@ -447,8 +448,13 @@ impl BackupsPage {
     fn recovery_key(&self, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let words = "You need this key to restore a backup if the hub is lost. Write it down and keep it somewhere \
-                     safe. Without it, nobody can open your backups.";
+        let mut words = "You need this key to restore a backup if the hub is lost. Write it down and keep it \
+                         somewhere safe. Without it, nobody can open your backups."
+            .to_owned();
+        let elsewhere = self.overview.ready().and_then(|all| all.backups.iter().find(|backup| !backup.on_a_disk));
+        if let Some(backup) = elsewhere {
+            words += &format!(" Write down your sign-in details for {}, too.", backup.name);
+        }
         let button = match &self.key {
             None => Button::new("show-key", "Show key").icon(Icon::Eye).on_click(cx.listener(|this, _, _, cx| {
                 this.call(

@@ -45,8 +45,7 @@ async fn chats_go_on_after_a_restore() {
     let devices = tempfile::tempdir().unwrap();
     let (emil, anna) = family(&hub).await;
     let tablet = another_device(&hub, "anna", "battery staple").await;
-    let (emil, anna) =
-        (Person::open(&emil, devices.path()).await, Person::open(&anna, devices.path()).await);
+    let (emil, anna) = (Person::open(&emil, devices.path()).await, Person::open(&anna, devices.path()).await);
     let tablet = Person::open(&tablet, devices.path()).await;
     emil.knows(2).await;
     let chat = emil.chats.start(ChatKind::Group, "Plans", "", &[anna.address], false).unwrap();

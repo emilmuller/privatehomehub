@@ -106,6 +106,11 @@ async fn a_hub_survives_the_loss_of_its_computer() {
     assert_eq!(blobs(&hub.folder.path().join("files/blobs")).len(), 3);
     assert_eq!(blobs(&disk.path().join("blobs")).len(), 3);
 
+    // Whoever asks for a backup gets one of right now, even if no file is new.
+    let before = overview.backups[0].state.databases_at;
+    emil.run_backups().await.unwrap();
+    assert!(finished(&emil).await.backups[0].state.databases_at > before);
+
     // An empty folder in place of the disk is not a disk that has lost everything.
     let away = tempfile::tempdir().unwrap();
     std::fs::rename(disk.path(), away.path().join("disk")).unwrap();

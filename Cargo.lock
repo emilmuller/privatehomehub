@@ -8680,6 +8680,7 @@ dependencies = [
  "jiff 1.1.1",
  "mail-builder 2.0.2",
  "reqwest",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

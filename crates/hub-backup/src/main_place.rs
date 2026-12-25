@@ -14,7 +14,7 @@ use hub_protocol::{FilesHome, Folder, MoveFiles, Moving, PlaceConfig, clean_name
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
-use crate::{Backups, TOPIC, disks, settings};
+use crate::{Backups, TOPIC, disks, problem, settings};
 
 /// Next to the settings of the backups, for the same reasons.
 const FILE: &str = "secrets/files.json";
@@ -163,6 +163,11 @@ impl Backups {
         }
     }
 
+    /// Where files are kept now.
+    pub(crate) fn place_of_files(&self) -> PlaceConfig {
+        lock(&self.0.main.places).now.config(&self.0.data)
+    }
+
     pub(crate) fn ensure_main_connected(&self) -> anyhow::Result<()> {
         ensure!(lock(&self.0.main.places).now.is_connected(), "the disk with the files is not connected");
         Ok(())
@@ -227,7 +232,7 @@ impl Backups {
         }
 
         if let PlaceConfig::Folder(folder) = &config {
-            tokio::fs::create_dir_all(&folder.path).await.context("The hub has no permission to write there")?;
+            tokio::fs::create_dir_all(&folder.path).await?;
             let path = folder.path.clone();
             let free = tokio::task::spawn_blocking(move || disks::free(&path)).await??;
             let needed = self.0.files.store().list().await?.iter().map(|(_, len)| len).sum::<u64>();
@@ -312,12 +317,12 @@ impl Backups {
                 main.wake.notified().await;
                 continue;
             }
-            let problem = self.carry().await.err().map(|error| format!("{error:#}"));
-            let failed = problem.is_some();
-            if let Some(problem) = &problem {
-                tracing::warn!("Moving the files did not finish: {problem}");
-            }
-            *lock(&main.problem) = problem;
+            let error = self.carry().await.err();
+            let failed = error.is_some();
+            *lock(&main.problem) = error.map(|error| {
+                tracing::warn!("Moving the files did not finish: {error:#}");
+                problem(&error, &self.place_of_files())
+            });
             self.0.live.tell(To::Everyone, TOPIC);
             if failed {
                 let _ = tokio::time::timeout(LATER, main.wake.notified()).await;

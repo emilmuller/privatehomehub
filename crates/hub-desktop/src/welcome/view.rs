@@ -52,7 +52,7 @@ impl Welcome {
         let page = self
             .page(cx)
             .px(px(36.))
-            .pt(if can_go_back { px(60.) } else { px(36.) })
+            .pt(if can_go_back { px(12.) } else { px(36.) })
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
@@ -81,6 +81,8 @@ impl Welcome {
                         .max_w(px(424.))
                         .mx_auto()
                         .child(sheet(RADIUS))
+                        // Whatever scrolls stays below the button.
+                        .children(can_go_back.then(|| div().flex_none().h(px(48.))))
                         .child(page)
                         .children(back)
                         .children(self.hub().map(|hub| self.hub_chip(hub, cx)))
