@@ -3384,7 +3384,7 @@ async fn it_makes_things_in_any_conversation() {
         rows = zlib.compress(b'\\0' + b'\\xff\\0\\0' * 2)\n\
         open('red.png', 'wb').write(b'\\x89PNG\\r\\n\\x1a\\n' + part(b'IHDR', head) + part(b'IDAT', rows) + part(b'IEND', b''))";
     let draw = call("run_python", json!({ "purpose": "Drawing", "code": code }));
-    let model = model(&emil, 100_000, move |seen| match seen.last().as_str() {
+    model(&emil, 100_000, move |seen| match seen.last().as_str() {
         last if last.contains("Draw") => draw.clone(),
         last if last.contains("no commands") => call("open_tools", json!({ "groups": ["computer"] })),
         last if last.contains("ready to use") => call("run_command", json!({ "command": "echo two > two.txt" })),
@@ -3432,9 +3432,8 @@ async fn it_makes_things_in_any_conversation() {
     assert!(own.is_own && own.device_id == me.device_id, "{own:?}");
     assert_eq!(std::path::Path::new(&own.folder), place.path().join("Documents/Assistant/A fitting title"));
     // It has made all of that itself, so the conversation knows nothing private.
-    let is_private =
-        || model.seen.lock().unwrap().iter().any(|seen| Seen(seen.clone()).all().contains("Tables in private"));
-    assert!(!is_private());
+    let mut books = common::books(&hub, emil.me().await.unwrap().user_id).await;
+    assert!(!is_private(&mut books, id).await);
 
     // Commands can reach more than the folder, so they need a yes. It counts for the same command in every chat.
     ai.say(id, "Why no commands?").await.unwrap();
@@ -3467,7 +3466,8 @@ async fn it_makes_things_in_any_conversation() {
     ai.answer(details.calls[0].id, &Answer::Folder { computer: chosen.clone() }).await.unwrap();
     let details = until_idle(&ai, id).await;
     assert_eq!(details.conversation.computer, Some(chosen));
-    assert!(results(&details).pop().unwrap().0.contains("main.swift") && is_private(), "{details:?}");
+    assert!(results(&details).pop().unwrap().0.contains("main.swift"), "{details:?}");
+    assert!(is_private(&mut books, id).await);
     ai.say(id, "Nowhere").await.unwrap();
     let details = until_idle(&ai, id).await;
     assert!(results(&details).pop().unwrap().0.contains("No computer of the person is called “fridge”"), "{details:?}");
