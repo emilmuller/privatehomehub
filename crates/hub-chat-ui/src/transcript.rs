@@ -1038,7 +1038,7 @@ impl Transcript {
             (last, _) if running.is_some_and(|step| last.is_none() || !step.is_vague()) => {
                 running.map(Step::words).unwrap_or_default()
             }
-            (None, _) => "Thought about it".into(),
+            (None, _) => "Thought process".into(),
             (Some(last), 1) => last.words(),
             (Some(last), count) => {
                 let more = count - 1;

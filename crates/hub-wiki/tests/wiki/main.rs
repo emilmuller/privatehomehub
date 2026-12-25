@@ -474,7 +474,7 @@ async fn people_have_the_last_word() {
     let check_on = Some(date(2027, 1, 24));
     let replace = Step::Replace { number: 3, text: "The tap is repaired".into(), cites: cites(), check_on };
     let written = wiki.write(write(Some(id), vec![replace])).await.unwrap();
-    assert!(written.notes[0].contains("Line 3 is by Emil, so it stays"), "{written:?}");
+    assert!(written.notes[0].contains("Emil wrote line 3, so it wasn't changed"), "{written:?}");
     let house = page(&wiki, "The house").await;
     assert_eq!(texts(&house)[2..4], ["The tap leaks", "The tap is repaired"]);
     assert_eq!((house.lines[3].against, house.card.open), (Some(3), 1));

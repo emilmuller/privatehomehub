@@ -88,7 +88,7 @@ For each folder you choose the assistant's permissions, from read only to full a
 
 To use a program such as Thunderbird, open **Settings**, then **Connected apps**, create an app password and enter it in the program with the address shown there. Calendar programs with CalDAV support can also add and change events if you allow it. Each app only has the permissions you give it, and you can disconnect it at any time.
 
-To see your files in Windows Explorer, turn on **Settings**, then **Files in Explorer**. Files are downloaded when you open them, and changes sync to everyone with access.
+To see your files in File Explorer, open **Settings**, then **File Explorer**, and turn on **Show in File Explorer**. Files are downloaded when you open them, and changes sync to everyone with access.
 
 On a Mac, on Linux and on a phone, files and photos are available as a network drive (WebDAV) for Finder, file managers and apps that upload photos. Finder only accepts addresses that start with `https://`.
 

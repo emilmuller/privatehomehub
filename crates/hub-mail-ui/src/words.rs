@@ -188,7 +188,7 @@ pub fn nothing(place: Place) -> (&'static str, &'static str) {
         Place::ToAnswer => ("No emails need a reply", "Emails that need a reply show up here."),
         Place::ToDo => ("Nothing to do", "Emails that ask you to do something show up here."),
         Place::Flagged => ("No flagged emails", "Flag emails to find them here."),
-        Place::Snoozed => ("Nothing is snoozed", "Snoozed emails come back to the inbox at the time you choose."),
+        Place::Snoozed => ("No snoozed emails", "Snoozed emails come back to the inbox at the time you choose."),
         Place::Label(_) => ("No emails with this label", "Drag emails here, or press L to label them."),
         Place::Sent => ("No sent emails", ""),
         Place::Archive => ("The archive is empty", "Archived emails show up here."),
