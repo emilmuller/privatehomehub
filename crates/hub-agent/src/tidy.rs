@@ -5,7 +5,7 @@
 //! not private does not become it. What was said to a model at home is only read by that model.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     sync::Arc,
     time::Duration,
 };
