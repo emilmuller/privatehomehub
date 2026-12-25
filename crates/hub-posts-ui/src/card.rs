@@ -265,11 +265,15 @@ impl PostCard {
         let photos: std::rc::Rc<[WallPhoto]> = self.post.photos.as_slice().into();
         let open = move |at: usize, _: &mut Window, cx: &mut App| {
             if let Some(photo) = photos.get(at) {
-                show_photos(photos.to_vec(), photo.id, Vec::new(), cx);
+                show_photos(photos.to_vec(), photo.id, cx);
             }
         };
         // Its author can take some of them out later.
-        Some(smooth("photos").child(self.shelf.mosaic(&self.shots, Room::Much, open, window, cx)).into_any_element())
+        let photos = smooth("photos").child(self.shelf.mosaic(&self.shots, Room::Much, open, window, cx));
+        let home = self.post.author.home.as_deref();
+        let why = home.and_then(|home| self.shelf.unavailable(&self.post.photos, home, cx));
+        let why = why.map(|why| div().pt(px(8.)).text_caption(&cx.style()).child(why));
+        Some(photos.child(smooth("offline").children(why)).into_any_element())
     }
 
     /// How far it is, in place of what people say.

@@ -14,7 +14,7 @@ use anyhow::Context;
 use futures::{StreamExt, TryStreamExt};
 use hub_client::{
     Session, Topic,
-    protocol::{Audience, File, NewAlbum, NewTag, Person},
+    protocol::{Audience, File, NewAlbum, NewTag, Person, Tagged},
 };
 use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 
@@ -179,11 +179,20 @@ async fn talk(family: &Family, files: &[(Photo, File)]) -> anyhow::Result<()> {
         [&[&emma, &family.leo], &[&bob], &[&alice, &family.leo], &[], &[&rose, &alice], &[&emma], &[&family.leo, &bob]];
     for ((_, file), people) in shared.iter().zip(who_was_there.iter().cycle()) {
         for person in *people {
-            let tag = NewTag { person: person.id, home: None, name: person.name.clone(), face: None };
+            let tag = NewTag::of(Tagged::Person(person.id));
             family.alice.add_tag(file.id, &tag).await?;
         }
     }
     let with = |album: &str, n: usize| shared.iter().filter(|(photo, _)| photo.album == album).nth(n);
+    // Only Bob can see the one from work, though everybody sees the photo.
+    let contacts = family.bob.contacts().await?.contacts;
+    for (album, n, name) in
+        [("Leo's birthday", 1, "Selma Vik"), ("Leo's birthday", 2, "Maja Strand"), ("Our garden", 1, "Maja Strand")]
+    {
+        let contact = contacts.iter().find(|contact| contact.name == name).context("a contact is missing")?;
+        let (_, file) = with(album, n).context("a contact is in a photo that is not in the album")?;
+        family.bob.add_tag(file.id, &NewTag::of(Tagged::Contact(contact.id))).await?;
+    }
     let said: [(&str, usize, &Session, &str); 9] = [
         ("Leo's birthday", 1, &family.rose, "Seven candles next year, please leave some cake for me!"),
         ("Leo's birthday", 1, &family.emma, "He ate three pieces 😂"),

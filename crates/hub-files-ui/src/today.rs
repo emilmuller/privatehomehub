@@ -148,7 +148,7 @@ impl PhotoOfTheDay {
     /// Opens it in a window of its own.
     fn open_apart(&self, cx: &mut App) {
         let Some(chosen) = &self.chosen else { return };
-        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0, Vec::new()) {
+        if let Some(thing) = Viewer::apart(Arc::new(vec![chosen.photo.clone()]), 0) {
             show(thing, cx);
         }
     }
