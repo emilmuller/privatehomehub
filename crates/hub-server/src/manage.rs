@@ -55,6 +55,7 @@ pub fn router() -> Router<App> {
             get(picture).put(choose_picture).delete(remove_picture).layer(DefaultBodyLimit::max(LARGEST_PICTURE)),
         )
         .route("/restore-points", get(restore_points).post(create_restore_point))
+        .route("/restore-points/{id}", delete(delete_restore_point))
         .route("/restore-points/{id}/restore", post(restore))
 }
 
@@ -428,7 +429,6 @@ async fn restore_points(
 
 async fn create_restore_point(
     State(points): State<RestorePoints>,
-    State(live): State<Live>,
     _: Administrator,
     Json(new): Json<NewRestorePoint>,
 ) -> Result<(StatusCode, Json<RestorePoint>), ApiError> {
@@ -437,8 +437,16 @@ async fn create_restore_point(
     let point = tokio::spawn(async move { points.create(&label, RestorePointReason::Manual).await })
         .await
         .map_err(ApiError::internal)??;
-    live.tell_everything(To::Everyone);
     Ok((StatusCode::CREATED, Json(point)))
+}
+
+async fn delete_restore_point(
+    State(points): State<RestorePoints>,
+    _: Administrator,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    points.delete(id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn restore(

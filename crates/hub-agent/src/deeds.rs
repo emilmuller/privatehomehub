@@ -771,7 +771,7 @@ pub static DEEDS: &[Deed] = &[
         "",
         "Where copies of the hub are, when the last one was made and whether something is wrong. Only for administrators.",
     ),
-    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now instead of tonight. Only for administrators.")
+    deed("backups.run", "POST", "/backups/run", Mine, "", "Makes copies now, without waiting for the next time. Only for administrators.")
         .harmless(),
     deed(
         "restore_points.list",

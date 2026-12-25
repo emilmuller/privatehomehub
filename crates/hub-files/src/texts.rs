@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use futures::TryStreamExt;
+use hub_home::Entry;
 use hub_protocol::File;
 use hub_reader::{Page, ReadError, Reading};
 use hub_search::{Folded, grams};
@@ -131,7 +132,13 @@ impl Files {
                 return Ok(());
             }
         };
-        self.save_text(&job.source, reading).await
+        let has_text = reading.pages.iter().any(|page| !page.text.trim().is_empty());
+        self.save_text(&job.source, reading).await?;
+        if has_text {
+            let said = Entry::hub("texts", "Read the text in files").because("To find them by what they say");
+            self.say(job.audience, said.counting(1, "file", "files")).await?;
+        }
+        Ok(())
     }
 
     async fn read_job(&self, job: &Job, words: &OnceCell<Words>) -> Result<Reading> {

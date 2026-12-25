@@ -35,8 +35,8 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room, motion::Ramp,
-    page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room,
+    motion::Ramp, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -128,6 +128,7 @@ pub struct Explorer {
     habits: Entity<Habits>,
     /// The folders whose insides the tree shows.
     unfolded: HashSet<Where>,
+    just_folded: JustClosed<Where>,
     /// The keys of the tree.
     tree_keys: ListKeys,
     /// The folder that was opened with its pin over the tree, and not in the tree.
@@ -214,6 +215,7 @@ impl Explorer {
             folders,
             habits,
             unfolded: HashSet::from([Where::Top(Audience::Home), Where::Top(Audience::Private)]),
+            just_folded: JustClosed::default(),
             tree_keys: ListKeys::new(cx),
             from_pin: None,
             columns: 1,

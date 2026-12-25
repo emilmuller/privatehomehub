@@ -5,10 +5,14 @@
 //! with what the databases know about [`changes`](crate::changes). It is kept in the database of whoever may see it, and
 //! is forgotten just as they are.
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use hub_protocol::{
-    activity::{Filter, InputPart, ModelRequest, Sent, State},
+    activity::{Amount, Filter, InputPart, ModelRequest, Sent, State},
     ai::Made,
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -22,6 +26,8 @@ use crate::{Doer, Home, Preview, PrivateHomes, Result};
 /// What says more than that is not read by anybody.
 const MOST: usize = 40;
 const MOST_DEEDS: usize = 400;
+/// What [`Journal::add`] hears within this time is written down together.
+const TOGETHER: Duration = Duration::from_secs(10);
 
 const TABLES: &str = "
     create table if not exists hub.activity (
@@ -47,7 +53,9 @@ const TABLES: &str = "
         input    jsonb not null,
         output   text not null
     );
+    alter table hub.activity_requests add column if not exists request uuid;
     create index if not exists activity_requests_of on hub.activity_requests (activity);
+    create index if not exists activity_request on hub.activity_requests (request);
     comment on table hub.activity_requests is
         'What models were asked outside of the chats with the assistant, and what they answered.';
 ";
@@ -81,6 +89,9 @@ pub struct Entry {
     pub by_assistant: bool,
     /// What happened, such as `Backed up 214 files`.
     pub title: String,
+    /// How many files, photos or whatever else it was about. What happens again on the same day adds up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<Amount>,
     #[serde(default)]
     pub state: State,
     /// What went wrong, or what it waits for.
@@ -102,10 +113,13 @@ pub struct Entry {
     #[serde(skip)]
     pub deeds: Vec<Uuid>,
     #[serde(skip)]
-    pub requests: Vec<ModelRequest>,
+    pub requests: Vec<(Uuid, ModelRequest)>,
     /// Only adds to what has the same key, without being something that happened by itself.
     #[serde(skip)]
     pub is_part: bool,
+    /// Only said once a day, as long as it goes as it did before.
+    #[serde(skip)]
+    pub is_routine: bool,
 }
 
 impl Entry {
@@ -121,6 +135,18 @@ impl Entry {
     /// Why it happened, such as `Every night at 3:00`.
     pub fn because(self, reason: impl Into<String>) -> Self {
         Self { reason: Some(reason.into()), ..self }
+    }
+
+    /// How many there were of something, such as `(3, "photo", "photos")`. Nothing is said about none.
+    pub fn counting(self, number: u64, one: &str, more: &str) -> Self {
+        let amount = Amount { number, one: one.into(), more: more.into() };
+        Self { amount: (number > 0).then_some(amount), ..self }
+    }
+
+    /// For what the hub does again and again, such as asking for the weather. People see the first time of each day, and
+    /// whenever it begins to fail or to work again, or sends something else.
+    pub fn routine(self) -> Self {
+        Self { is_routine: true, ..self }
     }
 
     /// It has begun. Write another one with the same key once it is over.
@@ -153,10 +179,10 @@ impl Entry {
         self
     }
 
-    /// Adds what a model was asked for it, exactly as it was sent.
-    pub fn asked(mut self, request: ModelRequest) -> Self {
+    /// Adds what a model was asked for it, exactly as it was sent, and under which id people find that.
+    pub fn asked(mut self, id: Uuid, request: ModelRequest) -> Self {
         self.models.push(request.made.clone());
-        self.requests.push(request);
+        self.requests.push((id, request));
         self
     }
 
@@ -190,7 +216,14 @@ impl Entry {
             true => (earlier.state, earlier.status, earlier.next_at),
             false => (said.state, said.status, said.next_at),
         };
+        let amount = match (earlier.amount, said.amount.clone()) {
+            (Some(earlier), Some(new)) if earlier.more == new.more => {
+                Some(Amount { number: earlier.number + new.number, ..new })
+            }
+            (earlier, new) => new.or(earlier),
+        };
         Self {
+            amount,
             state,
             status,
             next_at,
@@ -226,6 +259,10 @@ pub struct Kept {
 
 type RequestRow = (SqlTimestamp, Json<Made>, Json<Vec<InputPart>>, String);
 
+fn request((at, made, input, output): RequestRow) -> ModelRequest {
+    ModelRequest { at: at.to_jiff(), made: made.0, input: input.0, output }
+}
+
 #[derive(FromRow)]
 struct KeptRow {
     id: Uuid,
@@ -254,11 +291,13 @@ impl From<KeptRow> for Kept {
 pub struct Journal {
     family: Home,
     private: PrivateHomes,
+    /// What waits to be written down, by whom it is for and its key.
+    waiting: Arc<Mutex<HashMap<(Option<Uuid>, String), Entry>>>,
 }
 
 impl Journal {
     pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+        Self { family, private, waiting: Arc::default() }
     }
 
     /// Writes down what happened. `owner` is the account or the group that it is about, and nobody else sees it. `None` is
@@ -273,9 +312,40 @@ impl Journal {
                 Some(owner) => private.open(owner).await?.home.write_activity(&entry, day).await,
             }
         }));
-        if let Err(error) = written.await {
-            tracing::error!("What happened could not be written down: {error}");
+        said(written.await);
+    }
+
+    /// The same for whoever has the database that it is about, and not its owner.
+    pub async fn write_into(&self, home: &Home, entry: Entry) {
+        let (family, home) = (self.family.clone(), home.clone());
+        let written = Doer::nobody(Preview::none(async move {
+            let day = family.today().await?;
+            home.write_activity(&entry, day).await
+        }));
+        said(written.await);
+    }
+
+    /// The same for what happens many times in a row, such as looking at each of a thousand new photos. It becomes a single
+    /// line after a moment.
+    pub fn add(&self, owner: Option<Uuid>, entry: Entry) {
+        let key = (owner, entry.key.clone());
+        {
+            let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let earlier = waiting.remove(&key);
+            let is_first = earlier.is_none();
+            waiting.insert(key.clone(), entry.after(earlier.unwrap_or_default()));
+            if !is_first {
+                return;
+            }
         }
+        let this = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(TOGETHER).await;
+            let entry = this.waiting.lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+            if let Some(entry) = entry {
+                this.write(owner, entry).await;
+            }
+        });
     }
 
     /// Gives the last one with this key another title.
@@ -328,6 +398,13 @@ impl Home {
         .fetch_optional(&mut *tx)
         .await?;
         let (id, times, whole) = match known.map(Kept::from) {
+            Some(known)
+                if entry.is_routine
+                    && known.entry.state == entry.state
+                    && entry.sent.iter().all(|sent| known.entry.sent.contains(sent)) =>
+            {
+                return Ok(());
+            }
             Some(known) => {
                 let goes_on = entry.is_part || matches!(known.entry.state, State::Running | State::Waiting);
                 let times = if goes_on { known.times } else { known.times + 1 };
@@ -352,9 +429,10 @@ impl Home {
         .bind(Json(&whole))
         .execute(&mut *tx)
         .await?;
-        for request in &entry.requests {
+        for (request_id, request) in &entry.requests {
             sqlx::query(
-                "insert into hub.activity_requests (activity, at, made, input, output) values ($1, $2, $3, $4, $5)",
+                "insert into hub.activity_requests (activity, at, made, input, output, request)
+                 values ($1, $2, $3, $4, $5, $6)",
             )
             .bind(id)
             .bind(request.at.to_sqlx())
@@ -362,6 +440,7 @@ impl Home {
             .bind(Json(&request.input))
             // PostgreSQL has no text with a zero in it.
             .bind(request.output.replace('\0', ""))
+            .bind(request_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -437,13 +516,23 @@ impl Home {
         .bind(most as i64)
         .fetch_all(&mut *connection)
         .await?;
-        let request = |(at, made, input, output): RequestRow| ModelRequest {
-            at: at.to_jiff(),
-            made: made.0,
-            input: input.0,
-            output,
-        };
         Ok(Some(rows.into_iter().map(request).collect()))
+    }
+
+    /// What a model was asked under this id, and what it answered. `None` if it is not in this database, or not any more.
+    pub async fn request_of_activity(&self, id: Uuid) -> Result<Option<ModelRequest>> {
+        let row: Option<RequestRow> =
+            sqlx::query_as("select at, made, input, output from hub.activity_requests where request = $1")
+                .bind(id)
+                .fetch_optional(&mut *self.connection().await?)
+                .await?;
+        Ok(row.map(request))
+    }
+}
+
+fn said(written: Result<()>) {
+    if let Err(error) = written {
+        tracing::error!("What happened could not be written down: {error}");
     }
 }
 
@@ -478,6 +567,18 @@ mod tests {
         assert_eq!((whole.state, whole.status.as_deref()), (State::Failed, Some("No connection")));
         assert_eq!(whole.sent.len(), 1);
         assert_eq!(whole.models, [made("Small", 3.), made("Large", 5.)]);
+    }
+
+    #[test]
+    fn how_many_there_were_adds_up() {
+        let looked = |photos| Entry::hub("faces", "Looked for people in photos").counting(photos, "photo", "photos");
+        let number = |entry: &Entry| entry.amount.as_ref().map(|amount| amount.number);
+        let whole = looked(3).after(looked(1));
+        assert_eq!(number(&whole), Some(4));
+        // None is nothing to talk about, and does not take back what was said before.
+        let whole = looked(0).after(whole);
+        assert_eq!(number(&whole), Some(4));
+        assert_eq!(number(&looked(0)), None);
     }
 
     #[test]

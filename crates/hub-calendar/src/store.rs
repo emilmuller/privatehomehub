@@ -309,6 +309,11 @@ impl Store {
         .await
     }
 
+    /// Whose calendars these are.
+    pub fn home(&self) -> &Home {
+        &self.home
+    }
+
     pub async fn connection(&self) -> Result<HomeConnection> {
         Ok(self.home.connection().await?)
     }

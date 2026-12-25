@@ -3,6 +3,7 @@
 mod common;
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -10,7 +11,11 @@ use std::{
     time::Duration,
 };
 
-use axum::{Json, Router, extract::State, routing::post};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    routing::post,
+};
 use common::{
     TestHub, family, family_with_leo,
     friends::{self, Friends, friends},
@@ -31,7 +36,7 @@ use hub_client::{
             Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content, ConversationChange,
             ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy,
             Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
-            ScheduleChange, SkillGoBack, SkillName, WaitsFor, Watch, When,
+            ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse},
             computer::CommandState,
             record::{self, Did, Record},
@@ -41,9 +46,9 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Answer as Comes, Begins, Change, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind,
-            MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview, OverviewLine, Party, Place, SendDraft,
-            ThreadLine, Told, Wish,
+            Answer as Comes, Author, Begins, Change, Did as MailDid, Doubt, Draft, DraftContent, DraftState,
+            FindThreads, FolderRole, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft, NewMailbox, Overview,
+            OverviewLine, Party, Place, SendDraft, ThreadLine, Told, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -412,11 +417,6 @@ async fn somebody_else_searches_the_web_for_it() {
     let ai = emil.ai();
     let tools = |seen: &Value| seen["tools"].to_string().contains("search_web");
     let id = new_chat(&ai).await;
-    ai.say(id, "How warm is it?").await.unwrap();
-    let details = until_idle(&ai, id).await;
-    assert!(results(&details)[0].1, "no model here can search");
-    assert!(!model.seen.lock().unwrap().iter().any(tools));
-
     let mut settings = ai.settings().await.unwrap();
     settings.models[0].web_search = true;
     ai.change_settings(&settings).await.unwrap();
@@ -424,7 +424,7 @@ async fn somebody_else_searches_the_web_for_it() {
     let details = until_idle(&ai, id).await;
     assert!(answers(&details).last().unwrap().contains("I heard: It is 7 degrees"));
     let seen = model.seen.lock().unwrap();
-    assert!(tools(seen.last().unwrap()));
+    assert!(seen.iter().any(tools));
     // Whoever searches knows the question and nothing else.
     let search =
         seen.iter().map(|seen| Seen(seen.clone())).find(|seen| seen.all().contains("in Oslo?") && !tools(&seen.0));
@@ -448,6 +448,72 @@ async fn somebody_else_searches_the_web_for_it() {
     assert!(request.input.iter().any(|part| part.text.contains("How warm is it in Oslo?")), "{request:?}");
     assert!(request.output.contains("7 degrees"));
     assert_eq!(refusal(anna.ai().kept(id, kept.id).await.unwrap_err()), ProblemCode::NotFound);
+}
+
+/// A SearXNG at home that knows one page.
+async fn searxng() -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let search = async |Query(asked): Query<HashMap<String, String>>| {
+        assert_eq!((asked["format"].as_str(), asked["q"].as_str()), ("json", "oslo temperature now"));
+        let page = json!({ "url": "https://example.com/oslo", "title": "Oslo", "content": "It is 7 degrees.",
+            "publishedDate": "2026-12-25" });
+        Json(json!({ "results": [page] }))
+    };
+    let app = Router::new().route("/search", axum::routing::get(search));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    address
+}
+
+#[tokio::test]
+async fn the_hub_searches_the_web_when_no_model_can() {
+    let hub = TestHub::start().await;
+    let emil = owner(&hub).await;
+    let model = model(&emil, 30_000, |seen| match () {
+        // It should be able to, but finds nothing.
+        () if seen.all().starts_with("You search the web") => say(""),
+        () if seen.last_is_result() => say(&format!("I heard: {}", seen.last())),
+        () => {
+            let question = "How warm is it in Oslo?";
+            call("search_web", json!({ "question": question, "queries": ["oslo temperature now"] }))
+        }
+    })
+    .await;
+    let ai = emil.ai();
+    let mut settings = ai.settings().await.unwrap();
+    assert_eq!(settings.web_search.engine, SearchEngine::Parallel, "there is always one");
+    settings.web_search = WebSearch { engine: SearchEngine::Searxng, ..WebSearch::default() };
+    assert!(ai.change_settings(&settings).await.is_err(), "nobody knows where it is");
+    settings.web_search.address = Some(searxng().await);
+    for has_own in [false, true] {
+        settings.models[0].web_search = has_own;
+        ai.change_settings(&settings).await.unwrap();
+        let id = new_chat(&ai).await;
+        ai.say(id, "How warm is it?").await.unwrap();
+        let details = until_idle(&ai, id).await;
+        // The model that was chosen reads it itself.
+        let answer = answers(&details).pop().unwrap();
+        assert!(answer.contains("# Oslo (2026-12-25)\nhttps://example.com/oslo\nIt is 7 degrees."), "{answer}");
+        let asked = model
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| Seen((*seen).clone()).all().starts_with("You search the web"))
+            .count();
+        assert_eq!(asked, usize::from(has_own));
+
+        // People can look up who was asked, and for what.
+        let acts = records(&details).pop().unwrap().acts;
+        let Did::Searched { with, queries, pages } = &acts.last().unwrap().did else { panic!("{acts:?}") };
+        assert_eq!(
+            (with.as_str(), &queries[..], pages.len()),
+            ("SearXNG", &["oslo temperature now".to_owned()][..], 1)
+        );
+        assert_eq!(acts.len(), 1 + usize::from(has_own), "{acts:?}");
+        let sent = format!("{:?}", details.entries);
+        assert!(sent.contains("Web search: “oslo temperature now”"), "{sent}");
+    }
 }
 
 /// Who answered, and for whom.
@@ -5098,7 +5164,7 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
             let asks = last.contains("Which time");
             let entry = json!({
                 "number": 1, "kind": "for_you", "gist": "", "to_answer": asks, "to_remember": asks, "to_do": true,
-                "scam": last.contains("gift cards"), "rules": [],
+                "scam": last.contains("gift cards"), "why": "Offers you two times", "rules": [],
             });
             call("sort_mail", json!({ "mails": [entry] }))
         }
@@ -5166,6 +5232,20 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     };
     assert!(found.to_do.is_empty() && is_read("17:40 or 18:20") && !is_read("gift cards"));
 
+    // Emil can see who did all that, why, and exactly what the model got to read. Anna can see none of it.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let [read, sorted] = &history[..] else { panic!("{history:?}") };
+    assert!(read.by == Author::Sorter && sorted.by == Author::Sorter, "{history:?}");
+    assert_eq!(sorted.did, [MailDid::Sorted(Kind::ForYou), MailDid::NeedsReply(true)]);
+    assert_eq!(read.did, [MailDid::ToDo("Pick a time for the parents' evening".into()), MailDid::Suggested(2)]);
+    assert_eq!(sorted.why.as_deref(), Some("Offers you two times"));
+    assert_eq!(read.why.as_deref(), Some("Someone is waiting for a reply"));
+    assert_eq!(thread.read_by.as_ref(), Some(read));
+    let request = emil.model_request(sorted.request.unwrap()).await.unwrap();
+    assert!(request.input.iter().any(|part| part.text.contains("17:40 or 18:20")), "{request:?}");
+    assert_eq!(Some(&request.made.by), sorted.model.as_ref());
+    assert!(anna.model_request(sorted.request.unwrap()).await.is_err() && anna.mail_history(line.id).await.is_err());
+
     // The event comes with the reply, and nothing is in the calendar before it is out.
     let begins = Some(Begins::Answer(thread.mails[0].id));
     let draft = emil.begin_mail(&NewDraft { mailbox: None, begins }).await.unwrap();
@@ -5188,6 +5268,16 @@ async fn an_email_that_offers_times_takes_one_click_to_answer() {
     let kept = evenings(&emil).await;
     assert_eq!(kept.iter().map(|event| &event.details).collect::<Vec<_>>(), [&agreed]);
     assert_eq!(evenings(&anna).await, []);
+
+    // Emil sent it, and the AI has only written it: first at the press of a button, and then the assistant.
+    let history = emil.mail_history(line.id).await.unwrap();
+    let wrote = history.into_iter().filter(|deed| deed.did == [MailDid::Drafted]);
+    let wrote: Vec<_> = wrote.map(|deed| (deed.by, deed.why)).collect();
+    assert_eq!(wrote, [(Author::Assistant, None), (Author::Sorter, Some("You asked for it".into()))]);
+
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": line.id, "history": true })).await;
+    let why = "Sorted into Personal, Marked as needs reply by the AI that sorts new mail. Reason: Offers you two times";
+    assert!(said.contains(why), "{said}");
 
     // Other things to do are done when somebody says so.
     service.deliver("emil@post.example", &letter("Plumber <hi@pipes.example>", "Bill", "300 kr, please."));

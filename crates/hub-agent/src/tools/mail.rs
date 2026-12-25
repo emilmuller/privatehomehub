@@ -8,8 +8,9 @@ use hub_protocol::{
     Audience, Destination, File,
     ai::{AiUse, Area},
     mail::{
-        Begins, Change, ChangeThreads, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label,
-        Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
+        Author, Begins, Change, ChangeThreads, Deed as Happened, Doubt, Draft, DraftContent, DraftState, FindThreads,
+        FolderRole, Kind, Label, Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread,
+        ThreadLine, Threads,
     },
 };
 use jiff::{Timestamp, tz::TimeZone};
@@ -32,6 +33,8 @@ use crate::{
 /// How much of one mail the AI reads if it does not ask for all of it, and of a conversation, in characters.
 const OF_A_MAIL: usize = 12_000;
 const OF_A_CONVERSATION: usize = 40_000;
+/// How much of what happened to a conversation it reads.
+const MOST_DEEDS: usize = 30;
 
 pub(super) async fn ask<T: DeserializeOwned>(
     account: &Account,
@@ -282,6 +285,25 @@ pub struct ReadMailInput {
     /// The id of one mail in it, to read all of it, with the earlier mails that it repeats.
     #[serde(default)]
     whole: Option<Uuid>,
+    /// Also says who sorted, moved or changed it, when and why. For questions such as why it's in spam or who archived it.
+    #[serde(default)]
+    history: bool,
+}
+
+/// What happened to a conversation, as the AI reads it. An address or a reason can come from whoever wrote the mail.
+fn happened(deed: &Happened, zone: &TimeZone) -> String {
+    let by = match &deed.by {
+        Author::Person => "the person".to_owned(),
+        Author::Assistant => "you, because the person asked".into(),
+        Author::Sorter => "the AI that sorts new mail".into(),
+        Author::Rule { id, .. } => format!("the rule {id}"),
+        Author::Hub => "the hub, without any AI".into(),
+        Author::Service => "the mail service, before the mail came to the hub".into(),
+        Author::Elsewhere => "another program, a phone or the mail service".into(),
+    };
+    let did: Vec<_> = deed.did.iter().map(|did| did.in_words(|at| clock::written(at, zone))).collect();
+    let why = deed.why.as_ref().map(|why| format!(". Reason: {}", first_words(why, 300))).unwrap_or_default();
+    format!("- [{}] {} by {by}{why}\n", clock::written(deed.at, zone), first_words(&did.join(", "), 400))
 }
 
 /// A mail as the AI reads it. Whatever is written in one, only the hub can begin a line without a space.
@@ -350,6 +372,14 @@ impl Job for ReadMail {
             shown.push(format!("{earlier} earlier mails, to read with whole: {}\n", ids.join(", ")));
         }
         shown.reverse();
+        if input.history {
+            let history: Vec<Happened> = get(work, format!("/mail/threads/{}/history", thread.line.id)).await?;
+            let lines: String = history.iter().take(MOST_DEEDS).map(|deed| happened(deed, &zone)).collect();
+            shown.push(match lines.is_empty() {
+                true => "The hub knows nothing about what happened to it before.\n".into(),
+                false => format!("What happened to it, the newest first:\n{lines}"),
+            });
+        }
         let text = format!("“{}”\n\n{}", first_words(&thread.line.subject, 300), shown.join("\n"));
         Ok(Output::new(text, Secrecy::Own))
     }
