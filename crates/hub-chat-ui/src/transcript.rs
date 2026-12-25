@@ -226,6 +226,7 @@ impl Transcript {
             call: None,
             state: ConversationState::Idle,
             problem: None,
+            asks: None,
             model: None,
             project: project.map(|project| project.id),
             computer: project.and_then(|project| project.computer.clone()),

@@ -336,6 +336,7 @@ impl Agents {
         if let Some(account) = account.as_ref().and_then(|cell| cell.get()) {
             account.stop().await;
         }
+        self.0.shared.own.forget(memory)?;
         self.0.books.remove(memory).await?;
         self.0.private_homes.remove(memory).await?;
         self.0.shared.wikis.remove(memory).await?;

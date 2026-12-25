@@ -32,11 +32,11 @@ use hub_client::{
         accounts::NewAccount,
         activity::{By, Filter, ModelRequest, State as Happened},
         ai::{
-            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, AiUse, AiUseNow, Answer, AnswerPart,
-            Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content, ConversationChange,
-            ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom, HouseholdAutonomy,
-            Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview, Schedule,
-            ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
+            Absence, AiEvent, AiModel, AiPart, AiProtocol, AiProvider, AiSettings, AiStatus, AiUse, AiUseNow, Answer,
+            AnswerPart, Area, Autonomy, AutonomySettings, ChooseForUse, ChosenBy, Computer, Content,
+            ConversationChange, ConversationDetails, ConversationKind, ConversationState, CostOf, EntryBody, Freedom,
+            HouseholdAutonomy, Idea, IdeaOutcome, Instead, NOT_NOW, NewConversation, NewMessage, NewTask, Preview,
+            Schedule, ScheduleChange, SearchEngine, SkillGoBack, SkillName, WaitsFor, Watch, WebSearch, When,
             browser::{BrowserNews, Glimpse, Hand},
             computer::CommandState,
             record::{self, Did, Record},
@@ -3767,6 +3767,82 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.change_settings(&settings).await.unwrap();
     ai.say(id, "And now?").await.unwrap();
     assert_eq!(until_idle(&ai, id).await.conversation.problem, None);
+}
+
+#[tokio::test]
+async fn somebody_can_bring_a_model_and_the_owner_limits_what_the_others_cost() {
+    let hub = TestHub::start().await;
+    let (emil, anna) = family(&hub).await;
+    model(&emil, 100_000, |seen| match seen.0["model"].as_str() {
+        Some("annas") => say("From Anna's account"),
+        _ => say("From the home"),
+    })
+    .await;
+    let ai = anna.ai();
+    let ask = async |id: Uuid| {
+        ai.say(id, "Hi").await.unwrap();
+        let ended = |now: &ConversationDetails| {
+            let is_over = matches!(now.conversation.state, ConversationState::Idle | ConversationState::Failed);
+            is_over && now.queued.is_empty() && !now.entries.is_empty()
+        };
+        let details = until(&ai, id, "an end", ended).await;
+        // The title comes after the answer.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        match details.conversation.problem.clone() {
+            Some(problem) => Err(problem),
+            None => match details.entries.into_iter().last().unwrap().body {
+                EntryBody::Ai { made: Some(made), .. } => Ok(made.by),
+                body => panic!("{body:?}"),
+            },
+        }
+    };
+
+    // The same model as at home, with her own key.
+    assert_eq!(ai.own_settings().await.unwrap().models, []);
+    let mut brought = emil.ai().settings().await.unwrap();
+    brought.providers[0].key = Some("anna's key".into());
+    brought.models[0].model = "annas".into();
+    brought.daily_tokens = Some(1);
+    let brought = ai.change_own_settings(&brought).await.unwrap();
+    assert!(brought.providers[0].key.is_none() && brought.providers[0].has_key);
+    assert_eq!(brought.models[0].name, "Fake (yours)");
+    let names = |status: AiStatus| status.models.into_iter().map(|model| (model.name, model.own)).collect::<Vec<_>>();
+    let home = ("Fake".to_owned(), false);
+    assert_eq!(names(ai.status().await.unwrap()), [home.clone(), ("Fake (yours)".into(), true)]);
+    assert_eq!(names(emil.ai().status().await.unwrap()), [home]);
+    assert_eq!(emil.ai().own_settings().await.unwrap().models, []);
+    assert!(emil.ai().choose_model(Some("Fake (yours)".into())).await.is_err());
+
+    // She only pays once she has chosen it.
+    let id = new_chat(&ai).await;
+    assert!(!ask(id).await.unwrap().own);
+    let person = anna.me().await.unwrap().person.id;
+    let paid = emil.ai().spending().await.unwrap();
+    assert!(paid.people.len() == 1 && paid.people[&person] > 0., "{paid:?}");
+    ai.choose_model(Some("Fake (yours)".into())).await.unwrap();
+    assert!(ask(id).await.unwrap().own);
+    let mine = ai.my_spending().await.unwrap();
+    assert!((mine.home - paid.dollars).abs() < 1e-9 && mine.own.dollars > 0. && mine.limit.is_none(), "{mine:?}");
+    assert_eq!(emil.ai().spending().await.unwrap().dollars, paid.dollars);
+
+    // The owner limits what the home pays for her, and nothing else.
+    let mut settings = emil.ai().settings().await.unwrap();
+    settings.people_dollars.insert(person, 0);
+    emil.ai().change_settings(&settings).await.unwrap();
+    assert_eq!(ai.my_spending().await.unwrap().limit, Some(0));
+    assert!(ask(id).await.unwrap().own);
+    ai.choose_model(None).await.unwrap();
+    assert!(ask(id).await.unwrap_err().contains("limit"));
+    let emils = new_chat(&emil.ai()).await;
+    emil.ai().say(emils, "Hi").await.unwrap();
+    assert_eq!(answers(&until_idle(&emil.ai(), emils).await), ["From the home"]);
+
+    // And she can limit herself.
+    ai.choose_model(Some("Fake (yours)".into())).await.unwrap();
+    ai.change_own_settings(&AiSettings { monthly_dollars: Some(0), ..brought.clone() }).await.unwrap();
+    assert!(ask(id).await.unwrap_err().contains("limit"));
+    ai.change_own_settings(&AiSettings::default()).await.unwrap();
+    assert_eq!(ai.status().await.unwrap().model.as_deref(), Some("Fake"));
 }
 
 /// An app that is open. The chats only move for as long as somebody listens.

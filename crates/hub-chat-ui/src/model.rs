@@ -2,11 +2,14 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, App, Context, Window, div};
-use hub_app::{Account, failure, go_to, online};
+use hub_app::{ASSISTANT_MAY, Account, failure, go_to, go_to_part, online};
 use hub_client::protocol::ai::AiChoice;
 use hub_ui::{Button, Icon, Kind, Picked, menu};
 
-use crate::{assistant::Assistant, setup::MODELS};
+use crate::{
+    assistant::Assistant,
+    setup::{MODELS, OWN_MODELS},
+};
 
 /// Small and quiet, for the top of any place where people talk to the assistant.
 pub struct ModelInUse {
@@ -37,10 +40,11 @@ impl ModelInUse {
 }
 
 fn place(choice: &AiChoice) -> (Icon, String) {
-    if choice.at_home {
-        (Icon::Home, "Runs on your hub".into())
-    } else {
-        (Icon::Cloud, format!("Runs at {}", choice.provider))
+    match (choice.at_home, choice.own) {
+        (true, false) => (Icon::Home, "Runs on your hub".into()),
+        (true, true) => (Icon::Home, format!("Runs on {}", choice.provider)),
+        (false, false) => (Icon::Cloud, format!("Runs at {}", choice.provider)),
+        (false, true) => (Icon::Cloud, format!("Runs at {}, with your account", choice.provider)),
     }
 }
 
@@ -60,9 +64,8 @@ impl Render for ModelInUse {
                 if choice.name == now.name { picked.icon(Icon::Check) } else { picked.icon(place(choice).0) }
             })
             .collect();
-        if cx.global::<Account>().me.role.is_in_charge() {
-            options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
-        }
+        options.push(Picked::from("Manage models").icon(Icon::Chip).divided());
+        let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let names: Vec<String> = status.models.iter().map(|choice| choice.name.clone()).collect();
         let trigger = Button::new("model", now.name.clone()).icon(icon).kind(Kind::Subtle).opens_menu();
         let trigger = match &self.trouble {
@@ -74,7 +77,8 @@ impl Render for ModelInUse {
             Some(name) => {
                 let _ = this.update(cx, |this, cx| this.choose(name.clone(), cx));
             }
-            None => go_to(MODELS.id, cx),
+            None if is_in_charge => go_to(MODELS.id, cx),
+            None => go_to_part(ASSISTANT_MAY, OWN_MODELS, cx),
         };
         menu("models", trigger, Anchor::TopRight, options, pick).into_any_element()
     }

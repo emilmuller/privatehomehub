@@ -97,7 +97,12 @@ pub fn output(reply: &Reply) -> String {
     hidden::text(&parts.collect::<Vec<_>>().join("\n"))
 }
 
-pub fn made((model, choice): &Candidate, request: &Request<'_>, usage: Usage, milliseconds: u64) -> Made {
+pub fn made(
+    Candidate { model, choice, .. }: &Candidate,
+    request: &Request<'_>,
+    usage: Usage,
+    milliseconds: u64,
+) -> Made {
     Made {
         by: choice.clone(),
         dollars: cost(model, usage),

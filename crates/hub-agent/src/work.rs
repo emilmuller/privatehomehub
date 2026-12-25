@@ -171,20 +171,20 @@ impl Thread {
         if self.shift.run != Some(run.id) {
             self.shift = Shift { run: Some(run.id), ..Shift::default() };
         }
-        let absence = |candidate: &Candidate| match self.shift.failed.contains(&candidate.1.name) {
+        let absence = |candidate: &Candidate| match self.shift.failed.contains(&candidate.choice.name) {
             true => Some(Absence::Failed),
             false => self.account.hub.absence(candidate),
         };
         let size = Seen::of(self.path()).size();
         let fits = |model: &Model| context::most(model, false) >= size;
         if let Some((name, instead)) = &self.shift.standin
-            && let Some(who) = line.iter().find(|(_, choice)| choice.name == *name)
+            && let Some(who) = line.iter().find(|one| one.choice.name == *name)
             && absence(who).is_none()
         {
             return Some(Turn { who, instead: Some(instead.clone()) });
         }
         let turn = standins::next(line, absence, fits)?;
-        self.shift.standin = turn.instead.clone().map(|instead| (turn.who.1.name.clone(), instead));
+        self.shift.standin = turn.instead.clone().map(|instead| (turn.who.choice.name.clone(), instead));
         Some(turn)
     }
 
@@ -330,7 +330,7 @@ impl Thread {
         }
         // When nobody is there, the chosen one says what is wrong.
         let Turn { who, instead } = self.turn(run, &line).unwrap_or(Turn { who: chosen, instead: None });
-        let (model, choice) = who;
+        let model = &who.model;
         if hub.absence(who) == Some(Absence::LimitReached) {
             return match run.origin() {
                 Origin::Person => self.fail(talk, run, LIMIT_REACHED).await,
@@ -363,7 +363,7 @@ impl Thread {
         }
 
         // There is a tool for it. With the provider's own, everything else would have to carry that along.
-        let who = (Model { web_search: false, ..model.clone() }, choice.clone());
+        let who = Candidate { model: Model { web_search: false, ..model.clone() }, ..who.clone() };
         let job = match talk.shown.kind {
             _ if account.chat().is_some() => "chat",
             _ if talk.shown.computer.is_some() => "coding",
@@ -531,7 +531,7 @@ impl Thread {
         who: &Candidate,
         error: Error,
     ) -> Result<Next> {
-        tracing::warn!(model = who.1.name, "The model didn't respond: {error}");
+        tracing::warn!(model = who.choice.name, "The model didn't respond: {error}");
         if matches!(error, Error::TooLong)
             && !context::is_just_shortened(self.path())
             && self.shorten(talk, run, who).await?
@@ -539,13 +539,13 @@ impl Thread {
             return Ok(Next::Again);
         }
         if matches!(error, Error::TooLong | Error::Rejected(_)) {
-            self.shift.failed.insert(who.1.name.clone());
+            self.shift.failed.insert(who.choice.name.clone());
         }
-        if self.turn(run, line).is_some_and(|turn| turn.who.1.name != who.1.name) {
+        if self.turn(run, line).is_some_and(|turn| turn.who.choice.name != who.choice.name) {
             self.account.books.try_again_at(run.id, Timestamp::now(), false).await?;
             return Ok(Next::Again);
         }
-        let provider = &who.1.provider;
+        let provider = &who.choice.provider;
         let (problem, pause) = match error {
             Error::TooLong => return self.fail(talk, run, "The message is too long for this AI model").await,
             Error::Rejected(_) | Error::LimitReached => return self.fail(talk, run, &error.to_string()).await,
@@ -553,7 +553,7 @@ impl Thread {
             Error::NotAllowed(_) => (format!("{provider} rejected the API key"), None),
             Error::Unreachable(_) => (format!("{provider} can't be reached"), Some(None)),
             Error::Unavailable { message, retry_after } => {
-                (format!("{} isn't responding: {message}", who.1.name), Some(retry_after))
+                (format!("{} isn't responding: {message}", who.choice.name), Some(retry_after))
             }
         };
         let is_awaited = run.origin() == Origin::Person;
@@ -1058,7 +1058,7 @@ impl Thread {
         };
         // Whoever steps in has to be able to read it as well.
         let line = self.account.line(&work.talk.shown).await?;
-        let room = line.iter().map(|(model, _)| context::room(model) * 3 / 4).min();
+        let room = line.iter().map(|one| context::room(&one.model) * 3 / 4).min();
         let longest = room.map_or(LONGEST_RESULT, |room| LONGEST_RESULT.min(room));
         let cut = tools::cut(&output, longest);
         if cut != output {

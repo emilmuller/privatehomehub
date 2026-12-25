@@ -12,7 +12,7 @@ use hub_client::{
     protocol::{RestorePoint, RestorePointReason},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, StyledText, Tone, row, smooth,
+    ActiveStyle, Button, Card, DetailRows, Details, Field, Icon, Kind, Notice, StyledText, Tone, in_order, row, smooth,
 };
 use uuid::Uuid;
 
@@ -157,11 +157,10 @@ impl RestorePoints {
                 cx,
             );
         };
-        let cancel =
-            Button::new("cancel", "Cancel").disabled(self.doing.is_some()).on_click(cx.listener(|this, _, _, cx| {
-                this.asking = None;
-                cx.notify();
-            }));
+        let cancel = Button::cancel("cancel").disabled(self.doing.is_some()).on_click(cx.listener(|this, _, _, cx| {
+            this.asking = None;
+            cx.notify();
+        }));
         let (title, question, sure) = match asking {
             Asking::Restore => (
                 format!("Restore the version from {}?", ago(point.created_at)),
@@ -199,8 +198,8 @@ impl Render for RestorePoints {
             Loaded::Ready(points) => {
                 let count = if self.shows_all { points.len() } else { points.len().min(LATEST) };
                 let rest = points.len() - count;
-                let rows: Vec<_> =
-                    points[..count].iter().map(|point| self.point(point, false, cx).into_any_element()).collect();
+                let rows = points[..count].iter().map(|point| (point.id, self.point(point, false, cx)));
+                let rows = in_order("points", px(0.), rows.collect::<Vec<_>>());
                 let more = (rest > 0).then(|| {
                     let more = Button::new("all-points", format!("Show {rest} more")).kind(Kind::Subtle);
                     let more = more.icon(Icon::ChevronDown).on_click(cx.listener(|this, _, _, cx| {
@@ -209,7 +208,7 @@ impl Render for RestorePoints {
                     }));
                     div().flex().px(px(10.)).py(px(6.)).child(more)
                 });
-                div().flex().flex_col().children(rows).children(more).into_any_element()
+                div().flex().flex_col().child(rows).children(more).into_any_element()
             }
             waiting => waiting.show(cx, |_| div().into_any_element()),
         };

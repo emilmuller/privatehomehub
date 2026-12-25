@@ -238,7 +238,7 @@ impl Page {
         let title = if asking { format!("Disconnect {}?", app.name) } else { app.name.clone() };
         let buttons = if asking {
             vec![
-                Button::new("keep", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                Button::cancel("keep").on_click(cx.listener(|this, _, _, cx| {
                     this.asking = None;
                     cx.notify();
                 })),
