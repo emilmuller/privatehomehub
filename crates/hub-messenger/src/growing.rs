@@ -30,6 +30,9 @@ struct Told {
     answers: Option<Uuid>,
     /// `None` if nothing came of it.
     reply: Option<ChatAnswer>,
+    /// Whoever writes does not know yet whether there is anything to say. Only other AIs hear of it, and wait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_open: bool,
 }
 
 /// An answer as it is now.
@@ -40,6 +43,8 @@ pub(crate) struct Growing {
     pub until: Timestamp,
     pub answers: Option<Uuid>,
     pub reply: ChatAnswer,
+    /// Nothing to see yet.
+    pub is_open: bool,
 }
 
 /// What others write, by chat and by the id of the letter it becomes.
@@ -47,15 +52,22 @@ pub(crate) struct Growing {
 pub(crate) struct Heard(HashMap<Uuid, HashMap<Uuid, Growing>>);
 
 impl Heard {
-    /// Returns whether it was one.
-    pub fn hear(&mut self, chat: Uuid, from: Address, data: &[u8], is_here: impl FnOnce(Uuid) -> bool) -> bool {
-        let Ok(Told { letter, answers, reply }) = serde_json::from_slice(data) else { return false };
+    /// Returns whether it was one. `waits` is for an AI that lets others finish.
+    pub fn hear(
+        &mut self,
+        chat: Uuid,
+        from: Address,
+        data: &[u8],
+        waits: bool,
+        is_here: impl FnOnce(Uuid) -> bool,
+    ) -> bool {
+        let Ok(Told { letter, answers, reply, is_open }) = serde_json::from_slice(data) else { return false };
         let all = self.0.entry(chat).or_default();
         let now = Timestamp::now();
         let since = all.get(&letter).map_or(now, |before| before.since);
         // The letter itself can be faster than the last signal.
-        match reply.filter(|_| !is_here(letter)) {
-            Some(reply) => all.insert(letter, Growing { from, since, until: now + LASTS, answers, reply }),
+        match reply.filter(|_| (waits || !is_open) && !is_here(letter)) {
+            Some(reply) => all.insert(letter, Growing { from, since, until: now + LASTS, answers, reply, is_open }),
             None => all.remove(&letter),
         };
         true
@@ -94,8 +106,16 @@ struct Mine {
 }
 
 impl Writing {
+    /// Says that something may come, before there is anything to see.
+    pub fn think(&mut self, chat: Uuid, letter: Uuid) {
+        let told = Told { letter, answers: None, reply: Some(ChatAnswer::default()), is_open: true };
+        let data = serde_json::to_vec(&told).expect("plain data");
+        self.0.insert(letter, Mine { chat, data, is_news: true, is_over: false, told: None });
+    }
+
     pub fn tell(&mut self, chat: Uuid, letter: Uuid, answers: Option<Uuid>, reply: Option<&ChatAnswer>) {
-        let data = serde_json::to_vec(&Told { letter, answers, reply: reply.cloned() }).expect("plain data");
+        let told = Told { letter, answers, reply: reply.cloned(), is_open: false };
+        let data = serde_json::to_vec(&told).expect("plain data");
         let told = self.0.get(&letter).and_then(|mine| mine.told);
         // Nobody has to hear that something is over that they never heard of.
         if reply.is_none() && told.is_none() {
@@ -148,14 +168,14 @@ mod tests {
         assert_eq!(about, letter);
         assert!(writing.next().is_none(), "nothing is said twice in a row");
 
-        assert!(heard.hear(chat, from, &data, |_| false));
+        assert!(heard.hear(chat, from, &data, false, |_| false));
         let now = Timestamp::now();
         assert_eq!(heard.of(chat, now)[0].1.reply, reply("It is"));
         assert!(heard.of(chat, now + LASTS + LASTS).is_empty(), "without news it is gone");
 
         // Slower than the letter.
         heard.forget(chat, letter);
-        assert!(heard.hear(chat, from, &data, |id| id == letter));
+        assert!(heard.hear(chat, from, &data, false, |id| id == letter));
         assert!(heard.of(chat, now).is_empty());
     }
 
@@ -173,5 +193,27 @@ mod tests {
         let (_, _, data) = writing.next().unwrap();
         assert!(serde_json::from_slice::<Told>(&data).unwrap().reply.is_none());
         assert!(writing.is_nothing());
+    }
+
+    #[test]
+    fn only_those_who_wait_hear_that_something_may_come() {
+        let (chat, letter) = (Uuid::new_v4(), Uuid::now_v7());
+        let from = Address { home: hub_protocol::HubKey([7; 32]), account: Uuid::new_v4() };
+        let mut writing = Writing::default();
+        writing.think(chat, letter);
+        let (_, _, data) = writing.next().unwrap();
+        let (mut person, mut ai) = (Heard::default(), Heard::default());
+        assert!(person.hear(chat, from, &data, false, |_| false));
+        assert!(ai.hear(chat, from, &data, true, |_| false));
+        let now = Timestamp::now();
+        assert!(person.of(chat, now).is_empty() && ai.of(chat, now)[0].1.is_open);
+
+        // It says something after all.
+        writing.tell(chat, letter, None, Some(&reply("Yes")));
+        let (_, _, data) = writing.next().unwrap();
+        for heard in [&mut person, &mut ai] {
+            assert!(heard.hear(chat, from, &data, false, |_| false));
+            assert!(!heard.of(chat, now)[0].1.is_open);
+        }
     }
 }

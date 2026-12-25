@@ -1572,6 +1572,14 @@ async fn it_keeps_doing_what_somebody_wrote_down() {
         task.runs[0].question.is_some() && task.runs[1..].iter().all(|run| run.state == ConversationState::Idle)
     };
     let task = until_task(&ai, "the question", |task| task.runs.len() == 4 && asks(task)).await;
+    // What it needed last time is there from the start this time.
+    let could_change = |event: &str| {
+        let seen: Vec<Seen> = model.seen.lock().unwrap().iter().cloned().map(Seen).collect();
+        let first = seen.iter().find(|seen| seen.last().contains("is due") && seen.last().contains(event)).unwrap();
+        let mut tools = first.0["tools"].as_array().unwrap().iter();
+        tools.any(|tool| tool["function"]["name"] == "change_data")
+    };
+    assert_eq!(["): Swimming", "): Dentist"].map(could_change), [false, true]);
     let dentist = &task.runs[0];
     assert_eq!((dentist.question.as_deref(), task.questions()), (Some("Need a card?"), 1));
     assert_eq!(task.runs[1].summary, "Someone else looks after the dentist.");
@@ -2267,6 +2275,7 @@ async fn an_answer_that_is_cut_off_does_not_pass_for_a_no() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![person("Emil"), person("Anna")],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let agents = hub.running.agents();
@@ -2291,7 +2300,8 @@ fn said_by_emil(text: &str) -> hub_agent::Said {
         at: jiff::Timestamp::now(),
         text: text.into(),
         note: String::new(),
-        is_deed: false,
+        kind: hub_agent::Kind::Words,
+        calls_you: hub_agent::calls(text, "Hubert"),
     }
 }
 
@@ -2344,6 +2354,7 @@ async fn it_takes_part_in_a_chat_and_keeps_to_what_the_chat_may_know() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![member("Emil", false), member("Anna", false)],
+        others: Vec::new(),
         is_whole_home: true,
     };
     let grow = async |room: &Room, text: &str| {
@@ -3552,7 +3563,7 @@ async fn it_stops_at_the_limit_of_the_owner() {
     ai.say(id, "Hi again").await.unwrap();
     let failed = until(&ai, id, "failed", |now| now.conversation.state == ConversationState::Failed).await;
     let problem = failed.conversation.problem.unwrap();
-    assert!(problem.contains("budget"), "{problem}");
+    assert!(problem.contains("limit"), "{problem}");
     assert_eq!(ai.spending().await.unwrap().dollars, spent.dollars);
 
     // What runs at home costs nothing and goes on.
@@ -5666,6 +5677,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         name: Some("Family".into()),
         ai_name: "Hubert".into(),
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
+        others: Vec::new(),
         is_whole_home: true,
     };
     for tool in ["browse_mail", "read_mail", "use_hub", "send_mail"] {

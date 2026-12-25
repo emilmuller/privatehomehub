@@ -496,6 +496,9 @@ pub struct Suggestion {
 /// The answer to a [`Suggestion`] that nobody wants.
 pub const NOT_NOW: &str = "Not now";
 
+/// The [problem](Conversation::problem) of a conversation that goes on once the owner allows more money for the month.
+pub const LIMIT_REACHED: &str = "Monthly AI limit reached";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IdeaOutcome {

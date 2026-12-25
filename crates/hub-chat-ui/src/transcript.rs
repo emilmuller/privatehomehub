@@ -19,13 +19,13 @@ use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, Image, ImageFormat, ObjectFit, SharedString,
     Task, Transformation, Window, div, img, percentage, px, svg,
 };
-use hub_app::{Account, Loaded, failure, go_to_screen_called, online};
+use hub_app::{Account, Loaded, failure, go_to_part, go_to_screen_called, online};
 use hub_client::{
     Session,
     protocol::{
         ai::{
             AiEvent, Answer, Begun, Call, ChatAnswer, ChatStep, Content, Conversation, ConversationChange,
-            ConversationKind, ConversationState, NewMessage, WaitsFor,
+            ConversationKind, ConversationState, LIMIT_REACHED, NewMessage, WaitsFor,
             computer::{CommandState, RunningCommand},
         },
         projects::Project,
@@ -72,6 +72,8 @@ const SHINING: Duration = Duration::from_millis(1600);
 /// another place.
 pub struct InChat {
     pub chat: Uuid,
+    /// It is the AI of this home. What is behind the answers of another one stays on the hub of its home.
+    pub is_ours: bool,
     /// Says something in the chat, for whoever presses a button.
     pub ask: Rc<dyn Fn(String, &mut App)>,
 }
@@ -292,8 +294,12 @@ impl Transcript {
 
     /// Gets what is behind a step.
     fn look_into(&mut self, step: SharedString, cx: &mut Context<Self>) {
-        let Some(InChat { chat, .. }) = self.within else { return };
+        let Some(InChat { chat, is_ours, .. }) = self.within else { return };
         if step.is_empty() || matches!(self.behind.get(&step), Some(Behind::Loading | Behind::Known(_))) {
+            return;
+        }
+        if !is_ours {
+            self.behind.insert(step, Behind::OutOfReach);
             return;
         }
         self.behind.insert(step.clone(), Behind::Loading);
@@ -689,7 +695,7 @@ impl Transcript {
 
     fn of(&self) -> Option<Of> {
         match &self.within {
-            Some(InChat { chat, .. }) => Some(Of::Chat(*chat)),
+            Some(InChat { chat, is_ours, .. }) => is_ours.then_some(Of::Chat(*chat)),
             None => self.id.map(Of::Conversation),
         }
     }
@@ -845,7 +851,7 @@ impl Transcript {
         type Touches = Rc<dyn Fn(Session, Touch) -> BoxFuture<'static, Result<Look, hub_client::Error>>>;
         type Asks = Rc<dyn Fn(String, &mut App)>;
         let (touch, ask): (Touches, Asks) = match &self.within {
-            Some(InChat { chat, ask }) => {
+            Some(InChat { chat, ask, .. }) => {
                 let chat = *chat;
                 let touch = move |session: Session, touch: Touch| -> BoxFuture<'static, _> {
                     let call = call.clone();
@@ -1718,10 +1724,15 @@ impl Transcript {
             return aside(Icon::Clock, problem, cx).into_any_element();
         }
         let (others, leaves) = self.others(cx);
+        let is_limit = problem == LIMIT_REACHED;
+        let may_raise = cx.global::<Account>().me.role.is_in_charge();
         let words = match leaves {
+            _ if is_limit && !may_raise => format!("{problem}. An administrator can raise the limit."),
             true => format!("{problem}. If you switch models, this chat is sent to a cloud provider."),
             false => problem.to_string(),
         };
+        let raise = Button::new("raise", "Raise the limit")
+            .on_click(|_, _, cx| go_to_part("ai-models", "Usage and limits", cx));
         let others = others.into_iter().enumerate().map(|(place, name)| {
             Button::new(("other", place), format!("Continue with {name}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.go_on_with(name.clone(), cx)))
@@ -1734,6 +1745,7 @@ impl Transcript {
                     .flex_wrap()
                     .gap(px(8.))
                     .pt(px(8.))
+                    .children((is_limit && may_raise).then_some(raise))
                     .child(Button::new("go-on", "Try again").on_click(cx.listener(|this, _, _, cx| this.go_on(cx))))
                     .children(others),
             )

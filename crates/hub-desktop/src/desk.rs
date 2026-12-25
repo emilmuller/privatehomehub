@@ -11,7 +11,7 @@ use hub_app::{
     show_and, show_window, shown_in, usual_place,
 };
 use hub_screens_ui::{Screens, Whereabouts, section_thing};
-use hub_ui::close_dialogs;
+use hub_ui::{close_dialogs, scroll_to_place};
 
 use crate::{
     NAME,
@@ -22,8 +22,9 @@ use crate::{
     pages::CUSTOMIZE,
     quick_add,
     remember::{self, Known},
-    search, sections,
+    screenshots, search, sections,
     sections::{creates, section, sections, thing},
+    send_to,
     settings::Settings,
     single::Ask,
     welcome::{Again, Arrival, Start, try_again},
@@ -171,7 +172,13 @@ pub fn does(ask: Ask, cx: &mut App) {
         Ask::New(id) => make_new(&id, cx),
         Ask::Search => search::open(cx),
         Ask::QuickAdd => quick_add::open(cx),
+        Ask::SendTo(files) => send_to::ask(files, cx),
     };
+    when_in(act, cx);
+}
+
+/// Does it now, or as soon as somebody is in.
+fn when_in(act: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if !Account::is_in(cx) {
         cx.global_mut::<Desk>().wanted = Some(Box::new(act));
         show_home(cx);
@@ -229,6 +236,7 @@ fn go(goal: Goal, then: Option<Then>, cx: &mut App) {
         Goal::Part(id, name) => {
             let part = section(id).and_then(|section| section.parts.iter().find(|part| part.name == name));
             let enter = part.and_then(|part| part.enter).map(|enter| Box::new(enter) as Then);
+            scroll_to_place(name, cx);
             return go(Goal::Section(id), enter, cx);
         }
         Goal::Screen(id) => return go_to_program(Screens::all(cx).read(cx).whereabouts(id), then, cx),
@@ -299,6 +307,7 @@ fn start_sections(cx: &mut App) {
     follow_arrangement(cx);
     Screens::all(cx);
     menus::fill(cx);
+    screenshots::start(cx);
 }
 
 /// Somebody leaves. Nothing of theirs stays on the screen, in any window, and Home goes back to being the door. `ready`

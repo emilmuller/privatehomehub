@@ -33,7 +33,7 @@ fn about(what: AiUse) -> &'static str {
         AiUse::Assistant => "Answers in chats with the assistant",
         AiUse::Coding => "Chats that work in a folder on a computer",
         AiUse::Messages => "Replies in chats between people",
-        AiUse::Tasks => "Tasks that run on a schedule or when something happens",
+        AiUse::Tasks => "Run on a schedule or when something happens",
         AiUse::Suggestions => "Looks for things to help with",
         AiUse::Reading => "Sorts and summarizes email, and reads documents",
         AiUse::Wiki => "Keeps the pages up to date",

@@ -211,8 +211,12 @@ pub async fn begin(
     let (earlier, theirs) = earlier(&mut *tx, brief.task).await?;
     let secrecy = brief.secrecy.clone().and(theirs);
     let talk: Uuid = sqlx::query_scalar(
-        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups)
-         select 'task', id, $2, $3, $4, project_id, $5, $6, $7 from conversations where id = $1 returning id",
+        "insert into conversations (kind, parent_id, schedule_id, title, model, project_id, private, call, groups, used)
+         select 'task', id, $2, $3, $4, project_id, $5, $6, $7, array(
+             select distinct body->>'name' from entries where kind = 'result' and conversation_id in (
+                 select id from conversations where schedule_id = $2 order by id desc limit 3
+             )
+         ) from conversations where id = $1 returning id",
     )
     .bind(brief.talk)
     .bind(brief.task)
