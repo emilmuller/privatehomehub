@@ -9,13 +9,13 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Go, Hit, HomeAssistant, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept,
-    own_window, show, show_and,
+    BRING, Go, Hit, HubIs, InTab, Reference, Sign, Taker, Thing, go_to, go_to_and, keep_in, kept, own_window, show,
+    show_and, words::capital,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
     Source,
-    messenger::{Address, Body, ChatKind, ChatView, MemberRole, Message},
+    messenger::{Address, Body, ChatKind, ChatView, MemberRole, MemberView, Message},
     protocol::HubKey,
 };
 use hub_ui::{
@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::{
     MESSAGES,
+    assistants::{self, ai_face, all_called, label},
     chats::Chats,
     composer::Composer,
     conversation::Conversation,
@@ -35,7 +36,7 @@ use crate::{
     details::Details,
     faces::{face, others},
     old::{self, OldChats, OldTalk, old_face},
-    rows::{first_name, in_short, last_words},
+    rows::{first_name, in_short, last_words, writer_of},
     start::{NewChat, NewMeeting},
 };
 
@@ -464,7 +465,9 @@ impl Messages {
     ) -> AnyElement {
         let id = chat.id;
         let writers = self.chats.read(cx).writers(chat);
-        let words = match (writers.as_slice(), found) {
+        let asked = assistants::asked(chat).next().filter(|_| !chat.gone).map(|(_, words)| words);
+        let is_lively = !writers.is_empty() || asked.is_some();
+        let words = match (writers.as_slice(), found.or(asked)) {
             (_, Some(found)) => found,
             ([writer], _) => format!("{} is typing…", first_name(&writer.name)),
             ([_, ..], _) => "Several people are typing…".into(),
@@ -477,7 +480,7 @@ impl Messages {
             unread: chat.unread,
             is_pinned: chat.options.pinned,
             is_muted: chat.options.is_muted(Timestamp::now()),
-            is_lively: !writers.is_empty(),
+            is_lively,
         };
         entry
             .draw(ElementId::Uuid(id), face(chat, px(36.), cx), now, cx)
@@ -507,15 +510,21 @@ impl Messages {
         };
         // Whose hub it goes to is the first thing to know about somebody who lives elsewhere.
         let home = others(chat).next().filter(|_| names.len() < 2 && !chat.gone).and_then(|other| other.home.as_ref());
-        let has_ai = chat.has_ai();
+        let ais: Vec<&MemberView> = chat.ais().collect();
         let going = hub_calls_ui::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
         let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
-        let ai = has_ai.then(|| {
+        let ai = (!ais.is_empty()).then(|| {
+            let rim = c.window;
+            // Those behind look out from under the ones before them.
+            let faces = ais.iter().take(3).enumerate().map(|(index, ai)| {
+                let face = ai_face(2_000 + index as u64, ai.home.as_deref(), px(16.), false, cx);
+                div().when(index > 0, |this| this.ml(px(-7.)).p(px(1.5)).rounded_full().bg(rim)).child(face)
+            });
             div()
                 .id("ai-is-here")
                 .role(Role::Button)
-                .aria_label(format!("{} is in this chat", HomeAssistant::begins(cx)))
+                .aria_label(format!("Members. {} can read this chat", capital(&all_called(chat))))
                 .flex()
                 .items_center()
                 .gap(px(7.))
@@ -528,14 +537,17 @@ impl Messages {
                 .border_color(c.selected_border)
                 .hover(|this| this.border_color(c.accent))
                 .on_click(move |_, window, cx| Details::show(id, window, cx))
-                .child(HomeAssistant::face("header-light", px(16.), cx))
+                .child(div().flex().items_center().children(faces.collect::<Vec<_>>()))
                 .children(has_words.then(|| {
-                    let words = HomeAssistant::name(cx);
+                    let words = match ais.as_slice() {
+                        [ai] => label(&ai.name, ai.home.as_deref()),
+                        ais => format!("{} assistants", ais.len()),
+                    };
                     div().text_caption(&style).text_color(c.text).child(words)
                 }))
         });
-        let words = if has_ai && names.len() < 2 && !chat.gone {
-            format!("End-to-end encrypted. {} can read this chat", HomeAssistant::begins(cx))
+        let words = if !ais.is_empty() && names.len() < 2 && !chat.gone {
+            format!("End-to-end encrypted. {} can read this chat", capital(&all_called(chat)))
         } else {
             words
         };
@@ -692,7 +704,7 @@ impl Messages {
                     .px(px(24.))
                     .text_center()
                     .text_note(&style)
-                    .child("Messages are end-to-end encrypted. Only the people in a chat can read them."),
+                    .child("Messages are end-to-end encrypted. Only the members of a chat can read them."),
             )
             .child(div().relative().mt(px(26.)).flex().flex_wrap().justify_center().gap(px(10.)).children(people))
             .child(
@@ -812,7 +824,7 @@ fn find(chat: &ChatView, words: &str) -> Option<String> {
         let from =
             text.char_indices().map(|(place, _)| place).take_while(|place| *place + 14 <= at).last().unwrap_or(0);
         let start = if from > 0 { "…" } else { "" };
-        return Some(format!("{}: {start}{}", first_name(&message.name), &text[from..]));
+        return Some(format!("{}: {start}{}", writer_of(message), &text[from..]));
     }
     let is_named = chat.title.to_lowercase().contains(words)
         || chat

@@ -13,11 +13,11 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, Focusable, FontWeight, ListAlignment, MouseButton,
-    MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored, deferred, div,
-    point, px,
+    AnyElement, App, ClipboardItem, Context, Entity, ExternalPaths, Focusable, FontWeight, Hsla, ListAlignment,
+    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Window, anchored,
+    deferred, div, point, px,
 };
-use hub_app::{Account, DraggedFiles, HomeAssistant, did_not_work, failure, gone, online};
+use hub_app::{Account, DraggedFiles, did_not_work, failure, gone, online};
 use hub_chat_ui::{
     InChat, Moved, Transcript,
     bubble::{self, Side, WIDTH},
@@ -32,19 +32,21 @@ use hub_client::{
 };
 use hub_map_ui::MapView;
 use hub_ui::{
-    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, colors_of, glass, high,
-    motion::Rise, pt,
+    ActiveStyle, Avatar, Button, EmojiPicker, Icon, Link, PickedEmoji, StyledText, glass, high, motion::Rise, pt,
 };
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
+    assistants::{ai_face, readers, requests},
     chats::Chats,
     composer::{About, Composer, Sent},
-    faces::{ai_face, cut_off, face, others, silence},
+    faces::{cut_off, face, others, silence},
     how_long::HowLong,
     places::Places,
-    rows::{self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows},
+    rows::{
+        self, QUICK, Row, Said, Writer, call_in_words, first_name, in_short, is_only_emoji, rows, same_memos, writer_of,
+    },
     sent::{Files, number},
 };
 
@@ -238,7 +240,7 @@ impl Conversation {
                 this.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
             });
         };
-        let within = InChat { chat: self.id, ask: Rc::new(ask) };
+        let within = InChat { chat: self.id, is_ours: message.home.is_none(), ask: Rc::new(ask) };
         let transcript = cx.new(|cx| Transcript::of_answer(within, &answer, message.at, message.number.is_none(), cx));
         let changes = cx.subscribe(&transcript, move |this, _, moved, cx| {
             match moved {
@@ -292,7 +294,7 @@ impl Conversation {
     }
 
     fn answer(&mut self, message: &Message, window: &mut Window, cx: &mut Context<Self>) {
-        let name = if message.is_mine { "yourself".into() } else { first_name(&message.name).to_owned().into() };
+        let name = if message.is_mine { "yourself".into() } else { writer_of(message).into() };
         let about = About::Answer { message: message.id, name, text: in_short(message).into() };
         self.composer.update(cx, |composer, cx| composer.go_about(about, window, cx));
         self.close_popup(cx);
@@ -424,15 +426,7 @@ impl Conversation {
             (_, [names @ .., last]) if !names.is_empty() => format!("With {} and {last}.", names.join(", ")),
             (_, [name, ..]) => format!("With {name}."),
         };
-        let secret = match chat.has_ai() {
-            true => {
-                format!(
-                    "Messages are end-to-end encrypted. Only the people in this chat and {} can read them.",
-                    HomeAssistant::called(cx)
-                )
-            }
-            false => "Messages are end-to-end encrypted. Only the people in this chat can read them.".to_owned(),
-        };
+        let secret = format!("Messages are end-to-end encrypted. Only {} can read them.", readers(chat));
         div()
             .w_full()
             .flex()
@@ -507,8 +501,8 @@ impl Conversation {
                 .pl(px(16.))
                 .text_caption(&style)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(style.colors.accent_text)
-                .child(first_name(&message.name).to_owned())
+                .text_color(self.ai_color(message, cx))
+                .child(writer_of(message))
         });
         let is_growing = message.number.is_none();
         // At the beginning, so that it stays where it is while the answer grows.
@@ -516,7 +510,7 @@ impl Conversation {
             .flex_none()
             .w(FACE)
             .when(said.is_named, |this| this.pt(px(22.)))
-            .when(said.opens, |this| this.child(ai_face(id, FACE, is_growing, cx)));
+            .when(said.opens, |this| this.child(ai_face(id, message.home.as_deref(), FACE, is_growing, cx)));
         let words = div()
             .id(("answer-of", id))
             .relative()
@@ -533,6 +527,12 @@ impl Conversation {
         let line = div().group(group).w_full().flex().items_center().gap(px(6.)).child(words).child(tools);
         let column = div().flex_1().min_w_0().flex().flex_col().children(name).child(line);
         div().w_full().flex().items_start().gap(px(10.)).child(face).child(column).into_any_element()
+    }
+
+    /// Of the name of whoever said this. That of another home has the colour of its home.
+    fn ai_color(&self, message: &Message, cx: &App) -> Hsla {
+        let c = &cx.style().colors;
+        message.home.as_ref().map_or(c.accent_text, |home| c.of_name(home))
     }
 
     /// How much a message shines that somebody was led to.
@@ -565,7 +565,7 @@ impl Conversation {
         };
         let reactions = (!reactions.is_empty()).then(|| self.reactions(message, reactions, cx));
         let has_reactions = reactions.is_some();
-        let kept: Vec<_> = kept.iter().map(|kept| self.kept(kept, cx)).collect();
+        let kept: Vec<_> = same_memos(kept).into_iter().map(|kept| self.kept(&kept, cx)).collect();
         let bubble = self.bubble(said, side, window, cx);
         let tools = self.tools(message, group.clone(), cx);
 
@@ -598,9 +598,8 @@ impl Conversation {
         });
         let name = said.is_named.then(|| {
             let color = match side {
-                Side::Ai => c.accent_text,
-                _ if style.dark => colors_of(&message.name).0,
-                _ => colors_of(&message.name).1,
+                Side::Ai => self.ai_color(message, cx),
+                _ => c.of_name(&message.name),
             };
             div()
                 .pl(px(16.))
@@ -608,7 +607,7 @@ impl Conversation {
                 .text_caption(&style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
-                .child(first_name(&message.name).to_owned())
+                .child(writer_of(message))
         });
         let line = div()
             .group(group)
@@ -635,7 +634,7 @@ impl Conversation {
             let below = if said.note.is_some() { px(22.) } else { px(0.) };
             div().flex_none().w(FACE).flex().flex_col().justify_end().pb(below).when(said.closes, |this| {
                 this.child(match side {
-                    Side::Ai => ai_face(id, FACE, false, cx),
+                    Side::Ai => ai_face(id, message.home.as_deref(), FACE, false, cx),
                     _ => Avatar::new(message.name.clone()).of(message.person).size(FACE).into_any_element(),
                 })
             })
@@ -757,7 +756,7 @@ impl Conversation {
         let message = quote.message;
         let (ink, bar) = match side {
             Side::Mine => (c.on_said, c.on_said.opacity(0.55)),
-            _ => (c.text, if style.dark { colors_of(&quote.name).0 } else { colors_of(&quote.name).1 }),
+            _ => (c.text, c.of_name(&quote.name)),
         };
         div()
             .id(("quote", id))
@@ -874,16 +873,25 @@ impl Conversation {
             .into_any_element()
     }
 
-    /// What the AI made a memo of. Whoever is in the chat can take it back.
-    fn kept(&self, kept: &Kept, cx: &mut Context<Self>) -> AnyElement {
+    /// What AIs made a memo of. Whoever is in the chat can take it back, for all of them at once.
+    fn kept(&self, kept: &[&Kept], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let (id, memo) = (number(kept.memo), kept.memo);
+        let [first, ..] = kept else { return div().into_any_element() };
+        let (id, memos) = (number(first.memo), kept.iter().map(|kept| kept.memo).collect::<Vec<_>>());
+        // Each of them keeps it for its own home.
+        let homes: Vec<String> = match &self.chat {
+            Some(chat) if chat.homes.len() > 1 => {
+                let homes = chat.homes.iter().filter(|home| kept.iter().any(|kept| kept.by.home == home.key));
+                homes.map(|home| home.name.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
         let group = SharedString::from(format!("kept-{id}"));
         let can_change = !self.is_gone() && self.chat.as_ref().is_some_and(|chat| chat.has_ai());
         let forget = cx.listener(move |this: &mut Self, _: &gpui_kit::ClickEvent, _, cx| {
-            if let Some(chat) = &this.chat {
-                this.chats.read(cx).say(chat.id, Content::Forget { memo });
+            for memo in &memos {
+                this.chats.read(cx).say(this.id, Content::Forget { memo: *memo });
             }
         });
         div()
@@ -897,7 +905,10 @@ impl Conversation {
             .text_caption(&style)
             .text_color(c.text_tertiary)
             .child(Icon::Named("bookmark").size(px(13.)).text_color(c.accent_text))
-            .child(div().min_w_0().line_clamp(2).child(kept.text.clone()))
+            .child(div().min_w_0().line_clamp(2).child(match homes.is_empty() {
+                true => first.text.clone(),
+                false => format!("{} · {}", first.text, homes.join(", ")),
+            }))
             .when(can_change, |this| {
                 let button =
                     Button::icon_only(("forget", id), Icon::Close, "Delete from memory").small().on_click(forget);
@@ -918,7 +929,7 @@ impl Conversation {
             [] => String::new(),
         };
         let front = match writers {
-            [writer] if writer.is_ai => ai_face(0, FACE, true, cx),
+            [writer] if writer.is_ai => ai_face(0, writer.home.as_deref(), FACE, true, cx),
             writers => {
                 let writer = writers.iter().find(|writer| !writer.is_ai);
                 let name = writer.map(|writer| writer.name.clone()).unwrap_or_default();
@@ -1149,6 +1160,8 @@ impl Render for Conversation {
             }
             _ => None,
         };
+        let requests =
+            self.chat.as_deref().filter(|_| ended.is_none()).map_or_else(Vec::new, |chat| requests(chat, cx));
         let silence = self.chat.as_deref().filter(|_| ended.is_none()).and_then(silence);
         if let Some(words) = &silence {
             self.silence = words.clone().into();
@@ -1222,7 +1235,7 @@ impl Render for Conversation {
                     .pb(px(16.))
                     .children(trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
                     .children(photo_trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
-                    .child(div().w_full().max_w(px(WIDTH)).children(silence).child(bottom)),
+                    .child(div().w_full().max_w(px(WIDTH)).children(requests).children(silence).child(bottom)),
             )
             .children(popup)
             .children(viewer)

@@ -16,9 +16,7 @@ use hub_chat_ui::{
     written::Writings,
 };
 use hub_client::{OldChat, OldMessage, protocol::chats::OLD_CHATS};
-use hub_ui::{
-    ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, colors_of, progress_ring, pt, screen,
-};
+use hub_ui::{ActiveStyle, Avatar, Button, Icon, Notice, StyledText, Sure, Tone, Toolbar, progress_ring, pt, screen};
 use jiff::{ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
@@ -323,7 +321,7 @@ impl OldTalk {
             time.text_color(c.text_tertiary)
         });
         let named = (opens && is_group && !is_mine).then(|| {
-            let color = if style.dark { colors_of(&name).0 } else { colors_of(&name).1 };
+            let color = style.colors.of_name(&name);
             div()
                 .pl(px(16.))
                 .pb(px(4.))

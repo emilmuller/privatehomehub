@@ -267,7 +267,8 @@ impl Device {
 
     fn change(&self, chat: Uuid, state: &ChatState, info: Vec<u8>, devices: Vec<Uuid>) -> Result<Change, Error> {
         let door = envelope::seal(self.provider.crypto(), Purpose::Door, chat, &state.members, &info)?;
-        Ok(Change { door, members: state.addresses(), devices })
+        let expected = state.asked.iter().filter_map(|asked| Some(asked.ai.as_ref()?.address)).collect();
+        Ok(Change { door, members: state.addresses(), devices, expected })
     }
 
     /// Comes into a chat through its door. If the hub refuses the letter, call [`Device::forget`] and try again.
@@ -617,6 +618,7 @@ mod tests {
             emoji: String::new(),
             photo: None,
             members: vec![alice.member(MemberRole::Admin), bob.member(MemberRole::Member)],
+            asked: Vec::new(),
             link: None,
             changed: Timestamp::now(),
             newer: Default::default(),
@@ -682,6 +684,7 @@ mod tests {
             emoji: String::new(),
             photo: None,
             members,
+            asked: Vec::new(),
             link: None,
             changed: Timestamp::now(),
             newer: Default::default(),

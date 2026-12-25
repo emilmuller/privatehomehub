@@ -635,6 +635,8 @@ impl Thread {
 
     async fn finish(&mut self, talk: &Talk, run: &Run) -> Result<Next> {
         let account = self.account.clone();
+        // Whoever waits for an answer stops waiting as soon as the work is over, so this has to be known before.
+        let is_awaited = account.chat().is_some_and(|chat| chat.is_awaited());
         account.books.set_run_state(run.id, RunState::Done).await?;
         account.show(account.books.set_state(talk.shown.id, ConversationState::Idle, None).await?.shown);
         let answer = context::answer(self.path());
@@ -657,7 +659,7 @@ impl Thread {
         let is_chat = talk.shown.kind == ConversationKind::Chat;
         if let Some(chat) = account.chat() {
             // Whoever waits for an answer gets it from there.
-            if is_chat && !chat.is_awaited() {
+            if is_chat && !is_awaited {
                 let composer = Composer::of_the_last_turn(account.clone(), talk.shown.id, self.path());
                 match composer.finish(None).await {
                     Ok(answer) => answer.into_iter().for_each(|answer| chat.say(answer)),

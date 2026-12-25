@@ -9,7 +9,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use hub_client::{
     Chats, Prepared, Session, Source,
-    messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View},
+    messenger::{Address, Body, ChatKind, ChatView, Content, Position, Text, View, Wish},
 };
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::JoinHandle;
@@ -125,6 +125,8 @@ pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &
     nils.say(chat, "Then I bring the fondue 🫕").await?;
     kari.show(chat, pictures(&samples, &["IMG_4214.jpg"]), "And we stay until this happens again 😄").await?;
 
+    at_the_cabin(bob, kari, nils).await?;
+
     let chat = kari.chats.start(ChatKind::Direct, "", "", &[bob.address()], false)?;
     kari.say(chat, "Did Leo leave his scarf at your place, or is it at ours?").await?;
     let scarf = bob.say(chat, "It hangs here! Blue with stars?").await?;
@@ -135,6 +137,24 @@ pub async fn with_friends(bob: &Session, kari: &Session, nils: &Session, data: &
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     Ok(())
+}
+
+/// Both homes have their assistant in this chat, and these take turns.
+async fn at_the_cabin(bob: &Phone, kari: &Phone, nils: &Phone) -> anyhow::Result<()> {
+    let friends = [kari.address(), nils.address()];
+    let chat = bob.chats.start(ChatKind::Group, "Weekend at the cabin", "🏔️", &friends, true)?;
+    bob.say(chat, "I added our assistant. Let's have yours here too").await?;
+    let theirs = kari.address().home;
+    bob.chats.change(chat, Wish::Ai { home: theirs, on: true })?;
+    let count = |view: &View| view.chat(chat).map_or(0, |chat| chat.ais().count());
+    kari.sees(|view| view.chat(chat).is_some_and(|chat| chat.asks_me().next().is_some())).await?;
+    kari.chats.change(chat, Wish::Ai { home: theirs, on: true })?;
+    nils.sees(|view| count(view) == 2).await?;
+    nils.say(chat, "How much snow is there right now?").await?;
+    let answers = |view: &View| {
+        view.chat(chat).map_or(0, |chat| chat.messages.iter().filter(|it| it.is_ai && it.number.is_some()).count())
+    };
+    bob.sees(|view| answers(view) == 2).await
 }
 
 /// Without the internet there are no pictures, and then only the words are sent.

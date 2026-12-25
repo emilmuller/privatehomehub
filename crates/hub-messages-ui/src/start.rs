@@ -1,6 +1,6 @@
 //! Starting a chat or a meeting, and adding people to a chat.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -10,16 +10,17 @@ use gpui_kit::{
 };
 use hub_app::HomeAssistant;
 use hub_client::{
-    messenger::{Address, ChatView},
+    messenger::{Address, ChatView, HomeAi, HomeView, Wish},
     protocol::{HubKey, chats::Contact},
 };
 use hub_ui::{
     ActiveStyle, Asked, AssistantIcon, Avatar, Button, Field, Icon, Kind, StyledText, close_dialog, dialog_buttons,
-    dialog_content, open_dialog, pt, switch,
+    dialog_content, on_off, open_dialog, pt, switch,
 };
 use uuid::Uuid;
 
 use crate::{
+    assistants,
     chats::Chats,
     emblem::{EmblemChoice, choose_emblem, save_emblem},
     faces::names_in,
@@ -38,8 +39,9 @@ pub struct NewChat {
     chosen: Vec<Address>,
     name: Entity<InputState>,
     emblem: Entity<EmblemChoice>,
-    /// What was chosen about the AI. Before that it depends on who is in the chat, see [`NewChat::with_ai`].
-    with_ai: Option<bool>,
+    /// What was chosen about the AI of each home. Before that it depends on who is in the chat, see
+    /// [`NewChat::with_ai`].
+    with_ai: HashMap<HubKey, bool>,
     /// The chat is there, and opens in the window that asked.
     started: Option<Started>,
     _changes: [Subscription; 3],
@@ -69,16 +71,39 @@ impl NewChat {
                 }),
                 cx.observe(&emblem, |_, _, cx| cx.notify()),
             ];
-            Self { chats, chosen, name, emblem, with_ai: None, started: Some(Box::new(started)), _changes: changes }
+            Self {
+                chats,
+                chosen,
+                name,
+                emblem,
+                with_ai: HashMap::new(),
+                started: Some(Box::new(started)),
+                _changes: changes,
+            }
         };
         open_dialog("New chat", px(500.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
     }
 
     /// The AI takes part from the beginning if everybody lives here. People of other homes did not choose it, and it runs
     /// on a computer that is not theirs, so somebody has to want it there.
-    fn with_ai(&self, cx: &App) -> bool {
-        let home = self.chats.read(cx).me().map(|me| me.home);
-        self.with_ai.unwrap_or_else(|| self.chosen.iter().all(|who| Some(who.home) == home))
+    fn with_ai(&self, home: HubKey, cx: &App) -> bool {
+        let mine = self.chats.read(cx).me().map(|me| me.home);
+        let is_at_home = || Some(home) == mine && self.chosen.iter().all(|who| Some(who.home) == mine);
+        self.with_ai.get(&home).copied().unwrap_or_else(is_at_home)
+    }
+
+    /// The homes of everybody who will be in the chat, this one first.
+    fn homes(&self, contacts: &[Contact], cx: &App) -> Vec<HomeView> {
+        let Some(me) = self.chats.read(cx).me() else { return Vec::new() };
+        let mut homes: Vec<HomeView> = Vec::new();
+        for who in std::iter::once(&me).chain(&self.chosen) {
+            let contact = contacts.iter().find(|contact| contact.address == *who);
+            if let Some(contact) = contact.filter(|_| homes.iter().all(|home| home.key != who.home)) {
+                let (name, is_mine) = (contact.home.clone(), who.home == me.home);
+                homes.push(HomeView { key: who.home, name, is_mine, ai: HomeAi::Not });
+            }
+        }
+        homes
     }
 
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -90,8 +115,17 @@ impl NewChat {
             true => (self.name.read(cx).value().trim().to_owned(), self.emblem.read(cx).as_emoji().to_owned()),
             false => Default::default(),
         };
-        let with_ai = self.with_ai(cx);
-        let started = self.chats.update(cx, |chats, cx| chats.start(&self.chosen, &title, &emoji, with_ai, cx));
+        // Those of other homes are asked. The one of this home is there from the beginning.
+        let homes = self.homes(&self.chats.read(cx).view().contacts, cx);
+        let (mine, others): (Vec<_>, Vec<_>) =
+            homes.into_iter().filter(|home| self.with_ai(home.key, cx)).partition(|home| home.is_mine);
+        let started = self.chats.update(cx, |chats, cx| {
+            let chat = chats.start(&self.chosen, &title, &emoji, !mine.is_empty(), cx)?;
+            for home in &others {
+                chats.change(chat, Wish::Ai { home: home.key, on: true });
+            }
+            Some(chat)
+        });
         if let Some(chat) = started {
             if is_group && emoji.is_empty() {
                 save_emblem(&self.emblem, chat, &self.chats, cx);
@@ -101,6 +135,40 @@ impl NewChat {
                 cx.defer(move |cx| started(chat, cx));
             }
         }
+    }
+}
+
+impl NewChat {
+    fn assistants(&self, contacts: &[Contact], cx: &Context<Self>) -> Option<AnyElement> {
+        let homes = self.homes(contacts, cx);
+        if let [home] = homes.as_slice() {
+            let key = home.key;
+            let choice = ai_switch(self.with_ai(key, cx), cx, move |this: &mut Self, on, cx| {
+                this.with_ai.insert(key, on);
+                cx.notify();
+            });
+            return Some(choice.into_any_element());
+        }
+        let rows = homes.iter().enumerate().map(|(index, home)| {
+            let (key, on) = (home.key, self.with_ai(home.key, cx));
+            let words = match (home.is_mine, on) {
+                (true, true) => "Can read this chat from the start".to_owned(),
+                (false, true) if homes.len() > 2 => "Joins when every other home allows it".to_owned(),
+                (false, true) => format!("Joins when {} allows it", home.name),
+                (_, false) => "Not in this chat".to_owned(),
+            };
+            let name = if home.is_mine { HomeAssistant::name(cx) } else { "Assistant".into() };
+            let include = format!("Include {}", assistants::called(&name, assistants::whose(home)));
+            let this = cx.weak_entity();
+            let choice = on_off(("assistant-of", index), include, on, cx, move |on, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.with_ai.insert(key, on);
+                    cx.notify();
+                });
+            });
+            assistants::row(index, &name, home, on, &words, cx).child(choice)
+        });
+        (!homes.is_empty()).then(|| assistants::card(rows.collect(), None, cx))
     }
 }
 
@@ -151,12 +219,7 @@ impl Render for NewChat {
                 )
             })
             .children(group)
-            .when(has_ai && !nobody, |this| {
-                this.child(ai_switch(self.with_ai(cx), cx, |this: &mut Self, on, cx| {
-                    this.with_ai = Some(on);
-                    cx.notify();
-                }))
-            });
+            .when(has_ai && !nobody, |this| this.children(self.assistants(&contacts, cx)));
         div().flex().flex_col().gap(px(18.)).child(dialog_content(content, window, cx)).child(dialog_buttons(
             Button::new("start", label)
                 .primary()
@@ -408,7 +471,7 @@ impl Render for AddPeople {
             Button::new("add", "Add").primary().disabled(self.chosen.is_empty()).on_click(cx.listener(
                 |this, _, window, cx| {
                     let chosen = std::mem::take(&mut this.chosen);
-                    this.chats.read(cx).change(this.chat, hub_client::messenger::Wish::Add(chosen));
+                    this.chats.read(cx).change(this.chat, Wish::Add(chosen));
                     close_dialog(window, cx);
                 },
             )),
