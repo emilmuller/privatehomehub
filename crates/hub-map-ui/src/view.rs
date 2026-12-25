@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, progress_ring, takes_steps};
+use hub_ui::{ActiveStyle, Icon, OnGlass, StyledText, glass, progress_ring, raised, takes_steps};
 use uuid::Uuid;
 
 use crate::{
@@ -107,6 +107,7 @@ const DOUBLE: Duration = Duration::from_millis(230);
 const VISIT: f64 = 16.6;
 /// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
 const CARD: f32 = 300.;
+const CARD_RADIUS: Pixels = px(12.);
 const GAP: f32 = 8.;
 const EDGE: f32 = 8.;
 /// Narrower than this, faces are smaller.
@@ -564,30 +565,28 @@ impl MapView {
         if x < 0. || y < -radius || x > wide || y > high + radius {
             return None;
         }
-        let style = cx.style();
-        let c = &style.colors;
         let height = self.card_height.clone();
         let width = CARD.min(wide - 2. * EDGE);
         let over = y - radius - GAP;
         // The tip of a pin is there, or the name of a person.
         let under = y + radius + 26. + GAP;
         let has_room = over - self.card_height.get() >= EDGE || over >= high - under;
-        let sheet = div()
-            .id("map-card")
+        let place = div()
             .absolute()
+            .flex()
+            .flex_col()
             .left(px((x - width / 2.).clamp(EDGE, (wide - width - EDGE).max(EDGE))))
             .map(|this| match has_room {
                 true => this.bottom(px(high - over)).max_h(px((over - EDGE).max(0.))),
                 false => this.top(px(under)).max_h(px((high - under - EDGE).max(0.))),
             })
             .w(px(width))
-            .overflow_y_scroll()
             .occlude()
-            .rounded(px(12.))
-            .bg(c.flyout)
-            .border_1()
-            .border_color(c.flyout_border)
-            .shadow(vec![gpui_kit::BoxShadow::new(px(0.), px(4.), c.shadow).blur_radius(px(16.))])
+            .child(raised(CARD_RADIUS));
+        let sheet = div()
+            .id("map-card")
+            .min_h_0()
+            .overflow_y_scroll()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation());
@@ -601,7 +600,7 @@ impl MapView {
             |_, (), _, _| {},
         );
         let inside = div().relative().child(card.clone()).child(measure.absolute().inset_0());
-        Some(sheet.child(inside).into_any_element())
+        Some(place.child(sheet.child(inside)).into_any_element())
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
