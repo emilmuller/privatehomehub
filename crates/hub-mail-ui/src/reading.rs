@@ -27,15 +27,17 @@ use hub_chat_ui::{
 use hub_client::{
     Error, Session,
     protocol::{
-        mail::{Begins, Change, Draft, DraftState, Mail, NewDraft, Party, Thread, Unsubscribe},
+        mail::{
+            Begins, Change, Draft, DraftState, Mail, MailAccess, NewDraft, Party, ReplyIdea, Thread, ToDo, Unsubscribe,
+        },
         notices::{Thing, ThingKind},
         papers::Paper,
     },
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu, motion::Rise,
-    progress_ring, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tick, Tone, menu,
+    motion::Rise, progress_ring, smooth,
 };
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use uuid::Uuid;
@@ -43,6 +45,7 @@ use uuid::Uuid;
 use crate::{
     composer::{Composer, Done},
     designed::{Designed, Did, trackers_said, whole},
+    ideas::ideas,
     labels,
     links::{self, Sender},
     looks::Looks,
@@ -94,6 +97,7 @@ enum Busy {
     Remembering,
     Stopping,
     Answering,
+    Summarizing,
     Opening,
 }
 
@@ -116,6 +120,12 @@ pub enum Wants {
 }
 
 impl EventEmitter<Wants> for Reading {}
+
+/// The one to answer: the last that somebody else wrote.
+fn last_of(thread: &Thread) -> Option<Uuid> {
+    let mails = &thread.mails;
+    mails.iter().rfind(|mail| !mail.is_mine).or(mails.last()).map(|mail| mail.id)
+}
 
 impl Reading {
     pub fn new(id: Uuid, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -177,7 +187,7 @@ impl Reading {
                         }
                         // Whoever came here from a search may have named one of its mails.
                         this.id = thread.line.id;
-                        this.thread = Loaded::Ready(thread);
+                        this.take_in(thread, cx);
                     }
                     Err(error) => {
                         let words = failure(&error, cx);
@@ -190,6 +200,13 @@ impl Reading {
             });
         })
         .detach();
+    }
+
+    fn take_in(&mut self, thread: Thread, cx: &mut Context<Self>) {
+        if let Some(answer) = &self.answer {
+            answer.update(cx, |answer, cx| answer.suggest(thread.replies.clone(), cx));
+        }
+        self.thread = Loaded::Ready(thread);
     }
 
     /// Asks the hub for something, and says what came of it.
@@ -245,18 +262,45 @@ impl Reading {
         self.begin(if all { Begins::AnswerAll(last) } else { Begins::Answer(last) }, window, cx);
     }
 
+    /// Begins the answer that somebody chose, and has the assistant write it.
+    pub fn take(&mut self, idea: ReplyIdea, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(answer) = &self.answer {
+            answer.update(cx, |answer, cx| answer.take(&idea, window, cx));
+            return self.show_end(window, cx);
+        }
+        let (id, known) = (self.id, self.last(cx));
+        let begin = async move |session: Session| {
+            let last = match known {
+                Some(last) => Some(last),
+                // Somebody chose it before the conversation was here.
+                None => last_of(&session.mail_thread(id).await?),
+            };
+            let begins = last.map(Begins::Answer);
+            session.begin_mail(&NewDraft { mailbox: None, begins }).await
+        };
+        let done = move |this: &mut Self, draft, window: &mut Window, cx: &mut Context<Self>| {
+            this.show_answer(draft, true, window, cx);
+            if let Some(answer) = &this.answer {
+                answer.update(cx, |answer, cx| answer.take(&idea, window, cx));
+            }
+        };
+        self.ask(Busy::Answering, begin, done, window, cx);
+    }
+
     pub fn pass_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(last) = self.thread.ready().and_then(|thread| thread.mails.last()).map(|mail| mail.id) else { return };
         self.begin(Begins::PassOn(last), window, cx);
     }
 
     fn last(&self, _: &App) -> Option<Uuid> {
-        let mails = &self.thread.ready()?.mails;
-        mails.iter().rfind(|mail| !mail.is_mine).or(mails.last()).map(|mail| mail.id)
+        last_of(self.thread.ready()?)
     }
 
     pub fn show_answer(&mut self, draft: Draft, is_new: bool, window: &mut Window, cx: &mut Context<Self>) {
         let answer = cx.new(|cx| Composer::new(draft, is_new, window, cx));
+        if let Some(thread) = self.thread.ready() {
+            answer.update(cx, |answer, cx| answer.suggest(thread.replies.clone(), cx));
+        }
         self._answers = Some(cx.subscribe_in(&answer, window, |this, _, done: &Done, window, cx| {
             match done {
                 Done::Written => return this.show_end(window, cx),
@@ -448,18 +492,32 @@ impl Reading {
         let c = &style.colors;
         let line = &thread.line;
         let is_busy = |what| self.busy == Some(what);
+        let open_to_do = line.to_do.as_ref().filter(|to_do| !to_do.is_done);
+        let ideas = (self.answer.is_none() && !thread.replies.is_empty()).then(|| {
+            let this = cx.weak_entity();
+            let pick = move |idea: &ReplyIdea, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.take(idea.clone(), window, cx));
+            };
+            ideas("advice", &thread.replies, pick, cx)
+        });
         let mut deeds: Vec<AnyElement> = Vec::new();
         if line.to_answer && self.answer.is_none() {
-            let answer = Button::new("answer", "Reply")
+            // The replies above are one click away. This one is for own words.
+            let answer = Button::new("answer", if ideas.is_some() { "Write a reply" } else { "Reply" })
                 .icon(Icon::Reply)
                 .busy(is_busy(Busy::Answering))
                 .on_click(cx.listener(|this, _, window, cx| this.begin_answer(false, window, cx)));
-            let done = Button::new("no-answer", "Doesn't need a reply")
-                .kind(Kind::Subtle)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::ToAnswer(false)))));
-            deeds.extend([answer.into_any_element(), done.into_any_element()]);
+            deeds.push(answer.into_any_element());
+            // Otherwise there is something to tick.
+            if open_to_do.is_none() {
+                let done = Button::new("no-answer", "Doesn't need a reply")
+                    .kind(Kind::Subtle)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Wants::Change(Change::ToAnswer(false)))));
+                deeds.push(done.into_any_element());
+            }
         }
-        if line.to_remember {
+        // A reply that agrees to a time adds it as well, and to the time that they chose.
+        if line.to_remember && !thread.replies.iter().any(|idea| idea.event.is_some()) {
             let remember = Button::new("remember", "Add to calendar")
                 .icon(Icon::Calendar)
                 .busy(is_busy(Busy::Remembering))
@@ -473,16 +531,37 @@ impl Reading {
                 .on_click(cx.listener(|this, _, window, cx| this.unsubscribe(window, cx)));
             deeds.push(stop.into_any_element());
         }
-        if line.gist.is_none() && deeds.is_empty() {
+        if thread.points.is_empty() && self.is_long(thread, cx) {
+            let summarize = Button::new("summarize", "Summarize")
+                .icon(Icon::Assistant)
+                .busy(is_busy(Busy::Summarizing))
+                .on_click(cx.listener(|this, _, window, cx| this.summarize(window, cx)));
+            deeds.push(summarize.into_any_element());
+        }
+        let to_do = line.to_do.as_ref().map(|to_do| self.to_do(to_do, cx));
+        if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
             return None;
         }
-        let has_words = line.gist.is_some();
-        let words = line.gist.clone().map(|gist| {
-            div().flex_1().min_w_0().pt(px(1.)).text_body(&style).text_size(look::text_size(&style)).child(gist)
+        let large = || div().text_body(&style).text_size(look::text_size(&style));
+        // The points say the same as the one sentence, and more.
+        let points = thread.points.iter().map(|point| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(10.))
+                .child(div().flex_none().mt(px(9.)).size(px(5.)).rounded_full().bg(c.accent))
+                .child(large().flex_1().min_w_0().child(point.clone()))
         });
-        let deeds = (!deeds.is_empty())
-            .then(|| div().flex().flex_wrap().gap(px(8.)).when(has_words, |this| this.pl(px(36.))).children(deeds));
+        let points = (!thread.points.is_empty()).then(|| div().flex().flex_col().gap(px(4.)).children(points));
+        let gist = line.gist.clone().filter(|_| points.is_none()).map(|gist| large().child(gist));
+        let has_words = gist.is_some() || points.is_some();
         let light = has_words.then(|| AssistantIcon::new("advice", px(22.)).working(self.busy.is_some()));
+        let words = has_words.then(|| {
+            let words = div().flex_1().min_w_0().pt(px(1.)).children(gist).children(points);
+            div().flex().items_start().gap(px(14.)).children(light).child(words)
+        });
+        let below = || div().when(has_words, |this| this.pl(px(36.)));
+        let deeds = (!deeds.is_empty()).then(|| below().flex().flex_wrap().gap(px(8.)).children(deeds));
         Some(
             div()
                 .flex()
@@ -492,11 +571,59 @@ impl Reading {
                 .py(px(14.))
                 .rounded(px(14.))
                 .bg(c.subtle_hover)
-                .child(div().flex().items_start().gap(px(14.)).children(light).children(words))
+                .children(words)
+                .children(to_do.map(|to_do| below().child(to_do)))
+                .child(smooth("ideas").in_gap(px(12.)).children(ideas.map(|ideas| below().child(ideas))))
                 .children(deeds)
                 .rise(SharedString::from(format!("advice-{}", self.id)), 0)
                 .into_any_element(),
         )
+    }
+
+    /// Whether it takes a while to read all of it, and the assistant may.
+    fn is_long(&self, thread: &Thread, cx: &App) -> bool {
+        const MAILS: usize = 3;
+        const LETTERS: usize = 1800;
+        let letters: usize = thread.mails.iter().map(|mail| mail.text.len()).sum();
+        let access = self.post.read(cx).mailbox(thread.line.mailbox).map(|mailbox| mailbox.details.access);
+        (thread.mails.len() >= MAILS || letters > LETTERS)
+            && !thread.line.is_doubtful
+            && access.is_some_and(|access| access != MailAccess::Off)
+    }
+
+    fn summarize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.id;
+        let done = |this: &mut Self, thread, _: &mut Window, cx: &mut Context<Self>| this.take_in(thread, cx);
+        self.ask(Busy::Summarizing, async move |session| session.summarize_mail(id).await, done, window, cx);
+    }
+
+    /// What there is to do because of it, to be ticked.
+    fn to_do(&self, to_do: &ToDo, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let is_done = to_do.is_done;
+        let this = cx.weak_entity();
+        let tick = move |on, _: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |_, cx| cx.emit(Wants::Change(Change::Done(on))));
+        };
+        let due = to_do.due.filter(|_| !is_done).map(|due| {
+            let (said, urgency) = words::due(due, ZonedDateTime::now().date());
+            div().flex_none().text_caption(&style).text_color(urgency.color(c)).child(said)
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_strong(&style)
+                    .when(is_done, |this| this.line_through().text_color(c.text_tertiary))
+                    .child(to_do.text.clone()),
+            )
+            .children(due)
+            .into_any_element()
     }
 
     /// Its labels, and why it is where it is. Each can be taken off here.
@@ -648,7 +775,18 @@ impl Reading {
                                 .line_height(px(24.))
                                 .text_color(c.text_secondary)
                                 .child(hub_format::to_plain(draft.content.text.trim())),
-                        ),
+                        )
+                        .children(draft.content.event.as_ref().map(|event| {
+                            let when = hub_calendar_ui::when(&event.when, ZonedDateTime::now().date());
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .pt(px(12.))
+                                .text_caption(&style)
+                                .child(Icon::Calendar.size(px(15.)).flex_none().text_color(c.accent_text))
+                                .child(format!("{}, {when} · added when this is sent", event.title))
+                        })),
                 )
                 .rise("leaving", 0)
                 .into_any_element()

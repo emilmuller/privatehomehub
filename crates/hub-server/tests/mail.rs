@@ -767,6 +767,7 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
         bcc: vec![],
         subject: "Boat".into(),
         text: "Is it for sale?".into(),
+        event: None,
     };
     emil.change_mail_draft(draft.id, &content).await.unwrap();
     let tomorrow = Timestamp::from_second(Timestamp::now().as_second()).unwrap() + 24.hours();

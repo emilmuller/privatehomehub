@@ -379,6 +379,7 @@ impl Hub {
             home: databases.home.clone(),
             files: files.clone(),
             papers: papers.clone(),
+            calendars: calendars.clone(),
             index: index.clone(),
             live: live.clone(),
             contacts: contacts.clone(),

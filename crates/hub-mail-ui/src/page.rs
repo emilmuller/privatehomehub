@@ -24,10 +24,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AssistantIcon, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu,
-    Segmented, Side, StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_bounds, page_width,
-    progress_ring, screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to,
-    with_list,
+    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu, Segmented, Side,
+    StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_bounds, page_width, progress_ring,
+    screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -40,6 +39,7 @@ use crate::{
     filter::Filter,
     keys::{self, *},
     lines::{self, DraggedMail},
+    overview::{Go, Overview},
     post::Post,
     reading::{Reading, Wants},
     rules::RuleForm,
@@ -98,6 +98,8 @@ pub struct MailPage {
     trouble: Option<SharedString>,
     welcome: Option<Entity<Welcome>>,
     settings: Option<Entity<Settings>>,
+    /// What stands where a conversation would be, as long as none is open.
+    overview: Entity<Overview>,
     assistant: Entity<Assistant>,
 }
 
@@ -129,7 +131,9 @@ impl MailPage {
             }
         })
         .detach();
-        let assistant = cx.new(Assistant::new);
+        let overview = cx.new(|cx| Overview::new(window, cx));
+        cx.subscribe_in(&overview, window, |this, _, go: &Go, window, cx| this.follow(go, window, cx)).detach();
+        let assistant = cx.new(|cx| Assistant::new(overview.clone(), cx));
         cx.observe(&assistant, |_, _, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -158,6 +162,7 @@ impl MailPage {
             trouble: None,
             welcome: None,
             settings: None,
+            overview,
             assistant,
         };
         this.load(cx);
@@ -282,6 +287,24 @@ impl MailPage {
         self.focus.focus(window, cx);
         self.load(cx);
         cx.notify();
+    }
+
+    /// To where somebody goes from the overview.
+    fn follow(&mut self, go: &Go, window: &mut Window, cx: &mut Context<Self>) {
+        let inbox = |kind| Here::In(Place::Inbox(Some(kind)));
+        let (thread, idea) = match go {
+            Go::Change(thread, change) => return self.change(vec![*thread], *change, window, cx),
+            Go::Newsletters => return self.go_to(inbox(Kind::News), None, window, cx),
+            Go::Open(thread) => (*thread, None),
+            Go::Take(thread, idea) => (*thread, Some(idea.clone())),
+        };
+        if self.here == Here::Assistant {
+            self.go_to(inbox(Kind::ForYou), None, window, cx);
+        }
+        self.show(thread, window, cx);
+        if let (Some(idea), Some(open)) = (idea, &self.open) {
+            open.update(cx, |open, cx| open.take(idea, window, cx));
+        }
     }
 
     // One conversation
@@ -589,46 +612,9 @@ impl MailPage {
         } else if let Some(open) = &self.open {
             open.clone().into_any_element()
         } else {
-            self.quiet(cx)
+            Overview::alone(&self.overview)
         };
         screen(self.toolbar(is_alone, cx), body, cx).into_any_element()
-    }
-
-    /// Nothing is open. Says how things are, instead of nothing at all.
-    fn quiet(&self, cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        let c = &style.colors;
-        let counts = self.post.read(cx).counts;
-        let title = match (counts.for_you, counts.to_answer) {
-            (0, 0) => "You're all caught up".to_owned(),
-            (0, _) => "No new mail".into(),
-            (1, _) => "1 new email".into(),
-            (count, _) => format!("{count} new emails"),
-        };
-        let note = match counts.to_answer {
-            0 => "No emails need a reply.".to_owned(),
-            1 => "1 email needs a reply.".into(),
-            count => format!("{count} emails need a reply."),
-        };
-        let answer = (counts.to_answer > 0 && self.here != Here::In(Place::ToAnswer)).then(|| {
-            let mailbox = self.mailbox;
-            Button::new("see-to-answer", "Show emails").icon(Icon::Reply).on_click(
-                cx.listener(move |this, _, window, cx| this.go_to(Here::In(Place::ToAnswer), mailbox, window, cx)),
-            )
-        });
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(10.))
-            .child(AssistantIcon::new("mail-light", px(54.)))
-            .child(div().pt(px(12.)).text_title(&style).child(title))
-            .child(div().text_body(&style).text_color(c.text_secondary).child(note))
-            .children(answer.map(|answer| div().pt(px(6.)).child(answer)))
-            .rise("quiet", 0)
-            .into_any_element()
     }
 
     fn settings(&mut self, topic: Topic, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
