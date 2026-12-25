@@ -14,13 +14,11 @@ use hub_client::{
     Error, Session, Source,
     protocol::{Audience, File, PreviewSize, WallPhoto},
 };
+use hub_ui::for_screen;
 use image::imageops::FilterType;
 use uuid::Uuid;
 
-use crate::{
-    pictures::{Pictures, for_screen},
-    uploads::pictures_in,
-};
+use crate::{pictures::Pictures, uploads::pictures_in};
 
 /// As large as a photo gets in the app outside of a window of its own.
 const LARGE: u32 = 1400;

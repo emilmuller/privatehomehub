@@ -32,7 +32,7 @@ use crate::{
     ASSISTANT,
     assistant::Assistant,
     days::short_time,
-    jobs,
+    hands, jobs,
     page::{self, Page, Place, Shown, thing_of},
     project,
 };
@@ -229,7 +229,8 @@ impl Page {
                     // A folder that somebody drops here becomes a project.
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                         if let Some(folder) = paths.paths().iter().find(|path| path.is_dir()) {
-                            this.enter(folder.clone(), None, window, cx);
+                            let folder = folder.to_string_lossy().into_owned();
+                            this.enter(hands::here(cx), folder, None, window, cx);
                         }
                     }))
                     .child(lines),

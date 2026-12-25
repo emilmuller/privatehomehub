@@ -12,11 +12,13 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use hub_client::protocol::ai::computer::{ChangeKind, FileChange};
+use hub_client::protocol::ai::{
+    computer::{ChangeKind, FileChange},
+    computers::{Step, Undone},
+};
 use jiff::{SignedDuration, Timestamp};
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, WriteTransaction};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::{
     diff, files, lock,
@@ -41,17 +43,8 @@ const MOST_SHOWN: usize = 100;
 
 type Hash = [u8; 32];
 
-/// What the AI did with one call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Step {
-    pub conversation: Uuid,
-    pub call: String,
-}
-
-impl Step {
-    fn key(&self) -> String {
-        format!("{}/{}", self.conversation, self.call)
-    }
+fn key(step: &Step) -> String {
+    format!("{}/{}", step.conversation, step.call)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -75,15 +68,6 @@ struct Difference {
     before: Option<Hash>,
     /// With the content, unless it is too large.
     after: Option<(Hash, Vec<u8>)>,
-}
-
-/// How undoing went.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Undone {
-    /// The files that are now as they were.
-    Done(Vec<String>),
-    /// Somebody has changed these since. Nothing was touched.
-    ChangedSince(Vec<String>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -135,12 +119,13 @@ impl History {
     }
 
     /// Remembers one file that a step has changed.
-    pub fn keep(&self, step: &Step, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) {
+    pub fn keep(&self, step: &Step, folder: &Path, path: &str, before: Option<&[u8]>, after: Option<&[u8]>) {
         let _turn = lock(&self.turn);
         let keep = || -> Result<()> {
             let write = self.book.begin_write()?;
             let hash = |bytes: Option<&[u8]>| bytes.map(|bytes| put_away(&write, bytes)).transpose();
             let file = KeptFile { path: path.into(), before: hash(before)?, after: hash(after)? };
+            now_known(&write, folder, [(path, file.after)])?;
             add(&write, step, vec![file])?;
             write.commit()?;
             Ok(())
@@ -150,11 +135,15 @@ impl History {
         }
     }
 
-    /// Before a command. What has changed until now was somebody else.
-    pub fn look(&self, folder: &Path) {
+    /// Before a command. What has changed since the last time was somebody else. Returns whether nothing has.
+    pub fn look(&self, folder: &Path) -> bool {
         let _turn = lock(&self.turn);
-        if let Err(error) = self.differences(folder) {
-            tracing::debug!("What commands change in this folder cannot be seen: {error}");
+        match self.differences(folder) {
+            Ok(differences) => differences.is_some_and(|differences| differences.is_empty()),
+            Err(error) => {
+                tracing::debug!("What commands change in this folder cannot be seen: {error}");
+                false
+            }
         }
     }
 
@@ -270,7 +259,7 @@ impl History {
 
     fn kept(&self, step: &Step) -> Result<Option<Kept>> {
         let table = self.book.begin_read()?.open_table(STEPS)?;
-        let kept = table.get(step.key().as_str())?;
+        let kept = table.get(key(step).as_str())?;
         Ok(kept.map(|kept| serde_json::from_slice(kept.value())).transpose()?)
     }
 
@@ -346,9 +335,11 @@ impl History {
             }
         }
         let write = self.book.begin_write()?;
+        let now = |content: &Option<Vec<u8>>| content.as_deref().map(hash_of);
+        now_known(&write, folder, plan.iter().map(|(path, _, content)| (path.as_str(), now(content))))?;
         for (step, mut kept) in all {
             kept.undone = !again;
-            write.open_table(STEPS)?.insert(step.key().as_str(), serde_json::to_vec(&kept)?.as_slice())?;
+            write.open_table(STEPS)?.insert(key(step).as_str(), serde_json::to_vec(&kept)?.as_slice())?;
         }
         write.commit()?;
         let mut done: Vec<String> = plan.into_iter().map(|(path, ..)| path).collect();
@@ -400,10 +391,32 @@ fn put_away(write: &WriteTransaction, bytes: &[u8]) -> Result<Hash> {
     Ok(hash)
 }
 
+/// These files are like this now, and nobody else has done that. Does nothing in a folder that was never looked at.
+fn now_known<'a>(
+    write: &WriteTransaction,
+    folder: &Path,
+    files: impl IntoIterator<Item = (&'a str, Option<Hash>)>,
+) -> Result<()> {
+    let root = inside(folder, "")?;
+    let place = root.to_string_lossy();
+    let mut known = write.open_table(KNOWN)?;
+    if known.get((&*place, ""))?.is_none() {
+        return Ok(());
+    }
+    for (path, hash) in files {
+        // Without its size and time, the next look compares what is in it.
+        match hash {
+            Some(hash) => drop(known.insert((&*place, path), (0, 0, &hash))?),
+            None => drop(known.remove((&*place, path))?),
+        }
+    }
+    Ok(())
+}
+
 /// A command in the background can go on changing files after its step.
 fn add(write: &WriteTransaction, step: &Step, files: Vec<KeptFile>) -> Result<()> {
     let mut steps = write.open_table(STEPS)?;
-    let key = step.key();
+    let key = key(step);
     let old = steps.get(key.as_str())?.map(|kept| serde_json::from_slice::<Kept>(kept.value())).transpose()?;
     let mut kept = old.unwrap_or(Kept { at: Timestamp::now(), files: Vec::new(), undone: false });
     for file in files {

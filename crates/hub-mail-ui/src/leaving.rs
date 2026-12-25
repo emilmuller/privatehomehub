@@ -21,24 +21,26 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
     let c = &style.colors;
     let number = draft.id.as_u64_pair().1;
     let soon = Timestamp::now() + 30.seconds();
+    let problem = match &draft.state {
+        DraftState::Waiting { problem, .. } => problem.clone(),
+        _ => None,
+    };
     let state = match draft.state {
-        DraftState::Waiting { until } if until > soon => {
+        DraftState::Waiting { until, .. } if until > soon || problem.is_some() => {
             let button = |id: &'static str, name: &'static str, does: Act| {
                 let act = act.clone();
                 Button::new((id, number), name).kind(Kind::Subtle).on_click(move |_, window, cx| act(does, window, cx))
+            };
+            let (icon, ink, words) = match problem {
+                None => (Icon::Clock, c.accent_text, format!("Scheduled for {}", when::until(until))),
+                Some(_) => (Icon::Warning, c.waiting_text, format!("Not sent yet. Retrying {}", when::until(until))),
             };
             div()
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .child(Icon::Clock.size(px(14.)).text_color(c.accent_text))
-                .child(
-                    div()
-                        .pr(px(6.))
-                        .text_caption(&style)
-                        .text_color(c.accent_text)
-                        .child(format!("Scheduled for {}", when::until(until))),
-                )
+                .child(icon.size(px(14.)).text_color(ink))
+                .child(div().pr(px(6.)).text_caption(&style).text_color(ink).child(words))
                 .child(button("edit-scheduled", "Edit", Act::Edit))
                 .child(button("send-scheduled", "Send now", Act::SendNow))
         }
@@ -77,6 +79,11 @@ pub fn card(draft: &Draft, act: impl Fn(Act, &mut Window, &mut App) + Clone + 's
                     .child(div().flex_1().text_strong(&style).child("You"))
                     .child(state),
             )
+            // Why it is still here, and that nobody has to do anything about it.
+            .children(problem.map(|problem| {
+                let words = format!("{}. The hub retries automatically for 24 hours.", problem.trim_end_matches('.'));
+                div().pt(px(2.)).text_caption(&style).text_color(c.text_secondary).child(words)
+            }))
             // Below what it answers, this is clear.
             .when(draft.thread.is_none(), |this| {
                 this.children(receivers("to", &content.to))

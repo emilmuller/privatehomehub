@@ -31,6 +31,7 @@ mod covered;
 pub mod daylight;
 mod details;
 mod dialog;
+mod drag_picture;
 mod drawer;
 mod emoji;
 mod faces;
@@ -64,6 +65,7 @@ mod parts;
 mod passing;
 mod peek;
 mod people;
+mod picture;
 mod pull;
 mod region;
 mod scene;
@@ -103,9 +105,10 @@ pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, dialog_room, open_beside, open_dialog,
     open_one_beside,
 };
+pub use drag_picture::drag_picture;
 pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
-pub use faces::{Face, Faces, face_icon};
+pub use faces::{Face, Faces};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
@@ -141,6 +144,7 @@ pub use parts::{
 pub use passing::passing;
 pub use peek::{Close, Peek};
 pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign, together};
+pub use picture::{blue_first, brought, for_screen};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
