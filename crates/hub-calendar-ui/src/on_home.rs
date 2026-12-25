@@ -51,7 +51,8 @@ pub fn upcoming(everybody: &Entity<Everybody>, size: HomeSize, width: Pixels, cx
 
 /// What is on now or comes next, the first thing first. Things that take whole days only count if there is nothing else.
 fn coming(known: &Known, now: &ZonedDateTime, most: usize) -> Vec<Found> {
-    let mut ahead: Vec<&Occurrence> = known.occurrences.iter().filter(|it| next::is_ahead(it, now.timestamp())).collect();
+    let mut ahead: Vec<&Occurrence> =
+        known.occurrences.iter().filter(|it| next::is_ahead(it, now.timestamp())).collect();
     ahead.sort_by_key(|it| (layout::is_bar(it), it.starts_at));
     let soon = now.timestamp() + jiff::SignedDuration::from_hours(24 * i64::from(SOON));
     let near = ahead.iter().filter(|it| it.starts_at < soon).count();
@@ -67,7 +68,8 @@ struct Day {
 /// The next days that have something on.
 fn days(known: &Known, now: &ZonedDateTime, most: usize) -> Vec<Day> {
     let mut days: Vec<Day> = Vec::new();
-    let mut ahead: Vec<&Occurrence> = known.occurrences.iter().filter(|it| next::is_ahead(it, now.timestamp())).collect();
+    let mut ahead: Vec<&Occurrence> =
+        known.occurrences.iter().filter(|it| next::is_ahead(it, now.timestamp())).collect();
     ahead.sort_by_key(|it| it.starts_at);
     for it in ahead {
         // What began days ago and goes on is a part of today.
@@ -80,7 +82,8 @@ fn days(known: &Known, now: &ZonedDateTime, most: usize) -> Vec<Day> {
     }
     days.sort_by_key(|day| day.date);
     days.truncate(most.clamp(1, DAYS));
-    days.iter_mut().for_each(|day| day.found.sort_by_key(|it| (layout::is_bar(&it.occurrence), it.occurrence.starts_at)));
+    days.iter_mut()
+        .for_each(|day| day.found.sort_by_key(|it| (layout::is_bar(&it.occurrence), it.occurrence.starts_at)));
     days
 }
 
@@ -110,22 +113,18 @@ fn column(Day { date, found }: Day, now: &ZonedDateTime, cx: &App) -> Div {
         .active(|this| this.bg(c.subtle_pressed))
         .on_click(move |_, _, cx| show_day(date, cx))
         .child(div().flex_none().text_body(&style).font_weight(FontWeight::SEMIBOLD).child(name))
-        .children(exact.map(|exact| {
-            div().min_w_0().truncate().text_caption(&style).text_color(c.text_secondary).child(exact)
-        }));
+        .children(
+            exact
+                .map(|exact| div().min_w_0().truncate().text_caption(&style).text_color(c.text_secondary).child(exact)),
+        );
     let rows = found.into_iter().take(OF_A_DAY).enumerate().map(|(index, found)| row(date, index, found, now, cx));
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .max_w(DAY * 1.6)
-        .child(head)
-        .children(rows.collect::<Vec<_>>())
-        .when(more > 0, |this| {
+    div().flex().flex_col().flex_1().min_w_0().max_w(DAY * 1.6).child(head).children(rows.collect::<Vec<_>>()).when(
+        more > 0,
+        |this| {
             let more = format!("{more} more");
             this.child(div().px(px(12.)).py(px(4.)).text_caption(&style).text_color(c.text_secondary).child(more))
-        })
+        },
+    )
 }
 
 /// One thing in a single line, with the time first, so that the times are below each other.

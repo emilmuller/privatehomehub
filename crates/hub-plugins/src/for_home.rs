@@ -62,9 +62,9 @@ fn offer(devices: &[Device]) -> Option<Offer> {
         None => format!("{} is open", device.name),
     }));
     let lamps = find(&|device| seen(device) && device.kind == DeviceKind::Light).len();
-    let playing = there.iter().any(|device| {
-        seen(device) && device.kind == DeviceKind::Media && device.state.as_deref() == Some("playing")
-    });
+    let playing = there
+        .iter()
+        .any(|device| seen(device) && device.kind == DeviceKind::Media && device.state.as_deref() == Some("playing"));
     let mut rest = Vec::new();
     match lamps {
         0 => {}

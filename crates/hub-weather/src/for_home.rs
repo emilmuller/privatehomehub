@@ -33,11 +33,8 @@ impl Offers for WeatherService {
 
 fn offer(forecast: &Forecast, asked: &Asked) -> Option<Offer> {
     let now = forecast.at(asked.now)?;
-    let ahead: Vec<&WeatherHour> = forecast
-        .hours
-        .iter()
-        .filter(|hour| hour.until() > asked.now && hour.from < asked.now + AHEAD)
-        .collect();
+    let ahead: Vec<&WeatherHour> =
+        forecast.hours.iter().filter(|hour| hour.until() > asked.now && hour.from < asked.now + AHEAD).collect();
     let mut facts = vec![format!("Now {}, {}", degrees(now.temperature), now.sky.words().to_lowercase())];
     let changes = changes(&ahead, asked);
     facts.extend(changes.clone());

@@ -24,7 +24,15 @@ const RISES: Pixels = px(8.);
 
 /// `width` is how much room there is. It is given, because heights depend on it.
 pub fn flow(id: impl Into<ElementId>, width: Pixels) -> Flow {
-    Flow { id: id.into(), width, columns: 1, column: width, gap: size(px(0.), px(0.)), from_bottom: false, things: vec![] }
+    Flow {
+        id: id.into(),
+        width,
+        columns: 1,
+        column: width,
+        gap: size(px(0.), px(0.)),
+        from_bottom: false,
+        things: vec![],
+    }
 }
 
 pub struct Flow {
@@ -106,7 +114,8 @@ fn arrange(
             places.push(point(px(0.), top));
             continue;
         }
-        let fits = |part: &Part| part.until.is_none_or(|until| after(most_room(&part.ends, *across).1) <= until + px(0.5));
+        let fits =
+            |part: &Part| part.until.is_none_or(|until| after(most_room(&part.ends, *across).1) <= until + px(0.5));
         let part = parts.iter().position(fits).unwrap_or(last);
         let (at, top) = most_room(&parts[part].ends, *across);
         parts[part].ends[at..at + across].fill(after(top));

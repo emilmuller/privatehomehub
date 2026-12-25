@@ -91,9 +91,10 @@ fn rules_leave_things_where_they_were() {
     let mut table = usual();
     table.offers[2].worth = Worth::Usual;
     table.last.picks = vec![pick("day", Large), pick("weather", Small), pick("upcoming", Medium)];
-    assert_eq!(table.by_rules().iter().map(|pick| pick.key.as_str()).collect::<Vec<_>>(), [
-        "day", "weather", "upcoming", "photo"
-    ]);
+    assert_eq!(
+        table.by_rules().iter().map(|pick| pick.key.as_str()).collect::<Vec<_>>(),
+        ["day", "weather", "upcoming", "photo"]
+    );
 }
 
 #[test]
@@ -178,15 +179,18 @@ fn reads_what_the_assistant_chose() {
                   9, small: There is no such thing\n1, huge: No such size\n7, small\n7, small\n7, small\n5, background: x";
     let picks = ask::read(&table, answer).unwrap();
     let read: Vec<_> = picks.iter().map(|pick| (pick.key.as_str(), pick.size, pick.why.as_str())).collect();
-    assert_eq!(read, [
-        ("upcoming", Medium, "Football is at 16:30"),
-        // Nobody talks like that.
-        ("weather", Small, ""),
-        // There are two of this sort.
-        ("notice:late:Matters", Small, ""),
-        ("notice:late:Matters", Small, ""),
-        ("photo", Background, "x"),
-    ]);
+    assert_eq!(
+        read,
+        [
+            ("upcoming", Medium, "Football is at 16:30"),
+            // Nobody talks like that.
+            ("weather", Small, ""),
+            // There are two of this sort.
+            ("notice:late:Matters", Small, ""),
+            ("notice:late:Matters", Small, ""),
+            ("photo", Background, "x"),
+        ]
+    );
     assert_eq!(ask::read(&table, "I cannot do that."), None);
     assert_eq!(ask::read(&table, "5, background: Only a photo"), None);
 }

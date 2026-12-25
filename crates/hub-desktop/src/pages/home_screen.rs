@@ -129,9 +129,7 @@ impl Render for HomeScreenPage {
                 .gap(px(22.))
                 .text_body(&style)
                 .child(automatic)
-                .when(has_things, |this| {
-                    this.child(div().child(heading("Show on Home")).child(self.things(cx)))
-                }),
+                .when(has_things, |this| this.child(div().child(heading("Show on Home")).child(self.things(cx)))),
             cx,
         )
     }

@@ -19,8 +19,8 @@ use hub_app::{
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, ChangeFile, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
-        PhotoSort, Space, WallPhoto,
+        Album, ChangeFile, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary, PhotoSort,
+        Space, WallPhoto,
     },
 };
 use hub_talk_ui::Listener;

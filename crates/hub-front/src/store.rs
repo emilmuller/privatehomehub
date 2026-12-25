@@ -81,7 +81,8 @@ impl Store {
             let _one = PREPARING.lock().await;
             if !store.is_ready().await? {
                 store.0.update(sqlx::migrate!(), DONE).await?;
-                let tables = [("home_pages", ["*"]), ("home_wishes", ["*"]), ("home_looks", ["*"]), ("home_opened", ["*"])];
+                let tables =
+                    [("home_pages", ["*"]), ("home_wishes", ["*"]), ("home_looks", ["*"]), ("home_opened", ["*"])];
                 let tables: Vec<(&str, &[&str])> = tables.iter().map(|(table, all)| (*table, all.as_slice())).collect();
                 store.0.leave_out_of_search(&tables).await?;
             }

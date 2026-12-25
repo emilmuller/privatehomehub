@@ -9,9 +9,8 @@ use futures::StreamExt;
 use hub_client::{
     Session, Topic,
     protocol::{
-        ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind,
-        InPhotos, KeepsOrder, NewAlbum, NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize,
-        ProblemCode, Space, Talk, Who,
+        ChangeFile, Changed, Crop, Deed, DeedKind, Destination, Edit, Face, FileKind, InPhotos, KeepsOrder, NewAlbum,
+        NewFolder, NewTag, Person, PhotoFacts, PhotoSort, PreviewSize, ProblemCode, Space, Talk, Who,
         calendar::{AgendaRequest, Audience, CalendarContent, CalendarDetails, Look, NewCalendar},
     },
 };
@@ -878,7 +877,7 @@ async fn photos_for_home() {
     let hub = TestHub::start().await;
     let (emil, anna) = family(&hub).await;
     let device = tempfile::tempdir().unwrap();
-    let (mut news, album) = (emil.changes(), NewAlbum { space: Space::Private, name: "Mine".into() });
+    let mut news = emil.changes();
     let mut add = Vec::new();
     for (name, content, space) in [
         ("busy.png", landscape(1, false), Space::Household),

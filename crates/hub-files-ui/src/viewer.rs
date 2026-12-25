@@ -17,8 +17,8 @@ use hub_app::{Account, Loaded, Thing, close_tab, failure, now_showing, on_change
 use hub_client::{
     Error, Session, Topic,
     protocol::{
-        Album, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Space, Tag,
-        WallPhoto, Within,
+        Album, Destination, Face, File, FileDetails, Location, NewTag, Person, PreviewSize, Space, Tag, WallPhoto,
+        Within,
     },
 };
 use hub_talk_ui::Conversation;

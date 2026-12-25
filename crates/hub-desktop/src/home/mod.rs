@@ -223,10 +223,8 @@ impl Home {
         let Columns { count: columns, width: column, day } =
             Columns::new(whole, count(|placed| placed.size != HomeSize::Large), has_day);
         let mut is_all = true;
-        let mut page = flow("things", whole)
-            .gaps(BETWEEN, BELOW)
-            .columns(columns, column)
-            .from_bottom(self.is_on_picture);
+        let mut page =
+            flow("things", whole).gaps(BETWEEN, BELOW).columns(columns, column).from_bottom(self.is_on_picture);
         for (index, placed) in on_page {
             let across = match placed.size {
                 HomeSize::Large if is_headline(placed) => day,
@@ -238,7 +236,7 @@ impl Home {
                 is_all = false;
                 continue;
             };
-            let content = self.by_hand(placed, index, width, content, cx);
+            let content = self.by_hand(placed, index, width, content, window, cx);
             page = page.thing(across, things::name(&placed.thing), content);
         }
         self.is_there |= self.front.read(cx).page().is_some() && (is_all || self.opened.elapsed() >= TOGETHER);

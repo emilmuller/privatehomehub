@@ -49,13 +49,7 @@ fn told(index: usize, note: Note, all: &[Device], cx: &App) -> Stateful<Div> {
 }
 
 /// As high as a button with a little around it. The words begin where they do in a [`Tile`].
-fn row(
-    id: impl Into<gpui_kit::ElementId>,
-    icon: Icon,
-    words: String,
-    is_danger: bool,
-    cx: &App,
-) -> Stateful<Div> {
+fn row(id: impl Into<gpui_kit::ElementId>, icon: Icon, words: String, is_danger: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let icon = div().flex().flex_none().justify_center().w(FRONT).child(icon.size(px(24.)).painted());

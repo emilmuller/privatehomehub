@@ -4,8 +4,8 @@ use std::{sync::Arc, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Task, Window,
-    black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, Corners, Entity, Pixels, SharedString, Task, Window, black,
+    canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 use hub_app::{Account, Loaded, can_undo, did_not_work, failure, gone, online, show};
 use hub_client::protocol::{HomePhoto, HomePhotos, HomeReason, PreviewSize};

@@ -26,7 +26,9 @@ pub fn on_home(forecast: &Forecast, size: HomeSize, width: Pixels, cx: &App) -> 
     let zone = TimeZone::get(&forecast.time_zone).unwrap_or(TimeZone::system());
     let tile = tile(forecast, hour, now, &zone, cx);
     Some(match size {
-        HomeSize::Medium => div().flex().flex_col().child(tile).child(hours(forecast, now, &zone, width, cx)).into_any(),
+        HomeSize::Medium => {
+            div().flex().flex_col().child(tile).child(hours(forecast, now, &zone, width, cx)).into_any()
+        }
         HomeSize::Large => {
             let room = if width < NOW * 2. { width } else { width - NOW };
             let days = days(forecast, now, &zone, room, cx);

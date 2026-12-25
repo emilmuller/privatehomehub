@@ -31,9 +31,8 @@ impl Files {
             return Ok(Some(offer.facts("A photo that they chose").worth(Worth::Usual, "You chose this photo")));
         }
         let today = asked.today();
-        let days: Vec<String> = (-AROUND..=AROUND)
-            .map(|days| today.saturating_add(days.days()).strftime("%m%d").to_string())
-            .collect();
+        let days: Vec<String> =
+            (-AROUND..=AROUND).map(|days| today.saturating_add(days.days()).strftime("%m%d").to_string()).collect();
         // Whether there is any, and whether there are some from these days of an earlier year.
         let (is_any, is_from_earlier): (bool, bool) = sqlx::query_as(
             "with there as (select taken_at from items i where i.audience = $1 and i.kind = 'photo' and i.trashed_at is null

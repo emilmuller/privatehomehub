@@ -53,9 +53,7 @@ fn card(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
         .when(!text.is_empty(), |this| {
             this.child(div().text_body(&style).text_color(color).line_clamp(4).text_ellipsis().child(text))
         })
-        .when(!notice.presses.is_empty(), |this| {
-            this.child(div().pt(px(8.)).child(presses(today, notice, 3)))
-        });
+        .when(!notice.presses.is_empty(), |this| this.child(div().pt(px(8.)).child(presses(today, notice, 3))));
     div()
         .relative()
         .when(notice.weight > Weight::Note, |this| this.child(pane(radius)))

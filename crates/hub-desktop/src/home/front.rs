@@ -7,9 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{App, Context, Entity, Task};
 use hub_app::{Account, can_undo, did_not_work, gone, keep, on_any_change, online};
-use hub_client::protocol::front::{
-    ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish,
-};
+use hub_client::protocol::front::{ChosenBy, HomeKind, HomePage, HomePlaced, HomeSize, HomeThing, HomeWish, Wish};
 use hub_ui::region;
 
 /// Several things often change together, and they are fetched once.

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, DragMoveEvent, Entity, Pixels, Point, SharedString, Window, div, px,
+    AnyElement, App, Context, DragMoveEvent, Entity, Pixels, Point, SharedString, Window, WindowId, div, px,
 };
 use hub_client::protocol::front::{HomeKind, HomePlaced, HomeSize, HomeThing, Wish};
 use hub_day_ui::Today;
@@ -24,12 +24,17 @@ use crate::{desk, pages::HOME_SCREEN, sections};
 pub(super) struct Held {
     thing: HomeThing,
     name: SharedString,
+    /// Where that began. Every window draws what is dragged, but it belongs on this page.
+    window: WindowId,
 }
 
 impl Render for Held {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
+        if self.window != window.window_handle().window_id() {
+            return div();
+        }
         div()
             .px(px(12.))
             .py(px(6.))
@@ -37,7 +42,9 @@ impl Render for Held {
             .bg(c.flyout)
             .border_1()
             .border_color(c.flyout_border)
-            .text_body(&style)
+            .shadow_lg()
+            .font_family(style.text_font.clone())
+            .text_strong(&style)
             .text_color(c.text)
             .child(self.name.clone())
     }
@@ -71,11 +78,13 @@ impl Home {
         index: usize,
         width: Pixels,
         content: AnyElement,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = name(&placed.thing);
         let is_held = self.front.read(cx).carried().is_some_and(|(thing, _)| thing == placed.thing);
-        let held = Held { thing: placed.thing.clone(), name: placed.name.clone().into() };
+        let window = window.window_handle().window_id();
+        let held = Held { thing: placed.thing.clone(), name: placed.name.clone().into(), window };
         let moves = cx.listener(move |this, event: &DragMoveEvent<Held>, _, cx| {
             let at = event.event.position;
             if event.bounds.contains(&at) {

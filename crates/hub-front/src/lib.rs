@@ -267,8 +267,11 @@ impl Fronts {
         let key = |thing: &HomeThing| {
             table.offers.iter().find(|offer| offer.thing == *thing).map_or_else(String::new, Offer::key)
         };
-        let kept = |placed: HomePlaced| {
-            Pick { key: key(&placed.thing), size: placed.size, why: String::new(), by: ChosenBy::Person }
+        let kept = |placed: HomePlaced| Pick {
+            key: key(&placed.thing),
+            size: placed.size,
+            why: String::new(),
+            by: ChosenBy::Person,
         };
         let picks: Vec<Pick> = picks.map(kept).collect();
         store.keep(Some(&picks)).await

@@ -57,10 +57,10 @@ impl Table {
 
     /// The choice without a model. What matters most comes first, and what is there already stays where it is.
     pub fn by_rules(&self) -> Vec<Pick> {
-        let before = |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
+        let before =
+            |offer: &Offer| self.last.picks.iter().position(|pick| pick.key == offer.key()).unwrap_or(usize::MAX);
         let is_wanted = |offer: &&Offer| self.wish(offer).show != Some(false);
-        let mut offers: Vec<&Offer> =
-            self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
+        let mut offers: Vec<&Offer> = self.offers.iter().filter(|offer| !offer.is_behind()).filter(is_wanted).collect();
         // The day itself is what people begin with. What cannot wait stands right beside it.
         let worth = |offer: &Offer| match offer.worth {
             _ if offer.thing.kind == HomeKind::Day => 0,
@@ -74,8 +74,7 @@ impl Table {
         let is_across = |offer: &Offer| offer.thing.kind != HomeKind::Day && offer.sizes[0] == HomeSize::Large;
         offers.sort_by_key(|offer| (is_across(offer), worth(offer), before(offer)));
         let enough = offers.iter().filter(|offer| offer.worth > Worth::Little).count() >= 3;
-        let mut behind: Vec<&Offer> =
-            self.offers.iter().filter(|offer| offer.is_behind()).filter(is_wanted).collect();
+        let mut behind: Vec<&Offer> = self.offers.iter().filter(|offer| offer.is_behind()).filter(is_wanted).collect();
         behind.sort_by_key(|offer| (std::cmp::Reverse(offer.worth), before(offer)));
         let behind = behind.first();
         // Without a picture there is room for more to read.

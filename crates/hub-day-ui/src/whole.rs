@@ -40,14 +40,7 @@ impl Whole {
         cx.observe(&today, |_, _, cx| cx.notify()).detach();
         const KINDS: &[&str] = &[NOTICES, "notice_kinds"];
         Loaded::follow(cx, KINDS, |this: &mut Self| &mut this.kinds, async |session| session.notice_kinds().await);
-        Self {
-            today,
-            kinds: Loaded::Loading,
-            columns: Columns::default(),
-            moves: None,
-            width: px(0.),
-            is_open: false,
-        }
+        Self { today, kinds: Loaded::Loading, columns: Columns::default(), moves: None, width: px(0.), is_open: false }
     }
 
     /// How much room there is from left to right.

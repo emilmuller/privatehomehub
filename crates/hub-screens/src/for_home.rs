@@ -43,7 +43,8 @@ impl Screens {
         let mut glances = self.glances(asking, asked.zone.iana_name()).await?;
         let offers = list(&self.family).await?.into_iter().filter_map(|row| {
             let glance = glances.remove(&row.screen)?;
-            let says: Vec<&str> = [&*glance.big, &*glance.small].into_iter().filter(|words| !words.is_empty()).collect();
+            let says: Vec<&str> =
+                [&*glance.big, &*glance.small].into_iter().filter(|words| !words.is_empty()).collect();
             let worth = if says.is_empty() { Worth::Little } else { Worth::Usual };
             let offer = Offer::new(HomeThing::new(HomeKind::Screen, row.screen), row.name.clone(), &[HomeSize::Small]);
             Some(offer.facts(says.join(". ")).worth(worth, says.first().copied().unwrap_or(&row.name)))

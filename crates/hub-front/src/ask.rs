@@ -77,12 +77,8 @@ pub fn facts(table: &Table, asked: &Asked, habits: &[String]) -> String {
         text += &format!("\nWhat they often open at this time of the day: {}.\n", habits.join(", "));
     }
     let number = |pick: &Pick| offers(table).find(|(_, offer)| offer.key() == pick.key).map(|(number, _)| number);
-    let last: Vec<String> = table
-        .last
-        .picks
-        .iter()
-        .filter_map(|pick| Some(format!("{}, {}", number(pick)?, name(pick.size))))
-        .collect();
+    let last: Vec<String> =
+        table.last.picks.iter().filter_map(|pick| Some(format!("{}, {}", number(pick)?, name(pick.size)))).collect();
     if !last.is_empty() {
         text += &format!("\nLast time, in this order:\n{}\n", last.join("\n"));
     }
