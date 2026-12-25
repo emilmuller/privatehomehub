@@ -327,7 +327,7 @@ fn main() -> Result<()> {
             other => return Err(format!("there is no weight {other}").into()),
         }
     }
-    for (name, is_shown) in [("practice", has("show")), ("held_out", false)] {
+    for (name, is_shown) in [("practice", has("show")), ("names", has("show")), ("held_out", false)] {
         let place = Place::open(name, model)?;
         let counts = place.ask(&weights, is_shown)?;
         show(name, &place, counts);

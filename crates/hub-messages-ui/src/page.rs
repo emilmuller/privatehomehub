@@ -1,6 +1,6 @@
 //! The whole page: chats on the left, and the open one beside them.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -9,7 +9,8 @@ use gpui_kit::{
     Stateful, Subscription, Task, Window, div, px,
 };
 use hub_app::{
-    BRING, Hit, HomeAssistant, HubIs, Sign, Thing, go_to, go_to_and, keep_in, now_showing, own_window, show, show_and,
+    BRING, Go, Hit, HomeAssistant, HubIs, Reference, Sign, Thing, go_to, go_to_and, keep_in, kept, now_showing,
+    own_window, show, show_and,
 };
 use hub_chat_ui::days::short_time;
 use hub_client::{
@@ -202,6 +203,23 @@ impl Messages {
             return open_apart(id, cx);
         }
         self.put(id, true, window, cx);
+    }
+
+    fn show_message(&mut self, id: Uuid, message: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_narrow && self.only.is_none() {
+            let lead = move |window: &mut Window, cx: &mut App| {
+                Self::of(window, cx).update(cx, |page, cx| page.lead_to(message, cx));
+            };
+            return show_and(thing_of(id, cx), Some(Box::new(lead)), cx);
+        }
+        self.put(id, true, window, cx);
+        self.lead_to(message, cx);
+    }
+
+    fn lead_to(&self, message: Option<Uuid>, cx: &mut Context<Self>) {
+        if let (Some(open), Some(message)) = (&self.open, message) {
+            open.update(cx, |open, cx| open.lead_to(message, cx));
+        }
     }
 
     /// Puts a chat next to the list. `writes` if somebody wants to write in it.
@@ -857,14 +875,25 @@ fn sign_of(chat: Uuid, cx: &mut App) -> Sign {
 
 /// Shows a chat from anywhere in the app: in its own window if it has one.
 pub fn show_chat(chat: Uuid, cx: &mut App) {
+    show_message(chat, None, cx);
+}
+
+/// The same, and leads to one message in it.
+fn show_message(chat: Uuid, message: Option<Uuid>, cx: &mut App) {
+    let show = move |window: &mut Window, cx: &mut App| {
+        Messages::of(window, cx).update(cx, |page, cx| page.show_message(chat, message, window, cx));
+    };
     match own_window(&window_of(chat), cx) {
-        Some(_) => open_apart(chat, cx),
-        None => go_to_and(
-            MESSAGES.id,
-            move |window, cx| Messages::of(window, cx).update(cx, |page, cx| page.show(chat, window, cx)),
-            cx,
-        ),
+        Some(_) => show_and(thing_of(chat, cx), Some(Box::new(show)), cx),
+        None => go_to_and(MESSAGES.id, show, cx),
     }
+}
+
+/// Leads to a chat, or to a message in it, from what was found or written about it. Only for whoever is in the chat.
+pub fn opens(thing: &Reference, cx: &App) -> Option<Go> {
+    let (chat, message) = (thing.is("messages", "chat")?, thing.part);
+    kept::<Chats>(cx)?.read(cx).view().chat(chat)?;
+    Some(Rc::new(move |_, cx| show_message(chat, message, cx)))
 }
 
 /// For the search for everything.
