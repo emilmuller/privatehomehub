@@ -2,6 +2,7 @@
 
 use std::sync::LazyLock;
 
+use hub_calendar::invited::{Invited, Method, invited};
 use hub_protocol::mail::{Kind, MailFile, Party, Unsubscribe};
 use jiff::Timestamp;
 use mail_parser::{AddressList, Message, MessageParser, MessagePart};
@@ -12,6 +13,8 @@ use crate::{page::Page, text};
 
 /// More of a mail than this is not kept, in bytes.
 const MOST_TEXT: usize = 200_000;
+/// A calendar file that is larger than this invites nobody.
+const LARGEST_INVITE: usize = 1 << 20;
 /// Goes up when there is more to see in a mail than before. The hub then reads again what it already has.
 pub const READING: i16 = 1;
 /// Nobody answers a conversation this long, and some programs repeat every mail that ever was.
@@ -46,6 +49,14 @@ pub struct Content {
     pub kind: Kind,
     /// A program sent it, or it went to many people, so nobody should answer it automatically.
     pub is_automatic: bool,
+    pub invite: Option<Invite>,
+}
+
+/// A calendar file that invites the person to something, or that has something for their calendar.
+#[derive(Debug, Clone)]
+pub struct Invite {
+    pub file: String,
+    pub says: Invited,
 }
 
 /// How to tell whoever sends something to stop.
@@ -132,6 +143,33 @@ pub fn is_in_page(mime: &str, id: Option<&str>, shown: &[String]) -> bool {
 /// programs, and of the files for people.
 fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
     mail.parts().filter(|part| !part.is_multipart() && (part.is_attachment() || !part.is_text())).collect()
+}
+
+/// What a mail invites to, and which of what is [`attached`] says so. Many programs send the same file twice: once for
+/// other programs and once for people.
+fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
+    let read = |(index, part): (usize, &MessagePart<'_>)| {
+        let mime = mime_of(part);
+        let is_calendar = mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
+        if !is_calendar || part.decoded_len() > LARGEST_INVITE {
+            return None;
+        }
+        let file = part.text().map(|text| text.into_owned());
+        let file = file.unwrap_or_else(|| String::from_utf8_lossy(&part.decoded()).into_owned()).replace('\0', "");
+        let says = invited(&file, "UTC").ok()??;
+        Some((index, Invite { file, says }))
+    };
+    let mut all: Vec<_> = parts.iter().enumerate().filter_map(read).collect();
+    // What somebody asks counts more than what they only send along.
+    all.sort_by_key(|(index, invite)| (invite.says.method == Method::Publish, *index));
+    let name = all.first().map(|(_, invite)| invite.says.name());
+    let same = all.iter().filter(|(_, invite)| Some(invite.says.name()) == name).map(|(index, _)| *index).collect();
+    (all.into_iter().next().map(|(_, invite)| invite), same)
+}
+
+/// Whether a part is only there for other programs, such as an answer to an invitation next to the words that say the same.
+fn is_for_programs(part: &MessagePart<'_>) -> bool {
+    mime_of(part) == "text/calendar" && part.attachment_name().is_none()
 }
 
 /// The content of one of its files, by its [`MailFile::index`]. The service may have counted them in another way when it
@@ -290,6 +328,7 @@ impl Content {
             was_delivered: true,
             kind: Kind::Updates,
             is_automatic: true,
+            invite: None,
         }
     }
 }
@@ -362,7 +401,11 @@ pub fn read(raw: &[u8]) -> Option<Content> {
     let is_file = |part: &MessagePart<'_>| {
         !is_in_page(&mime_of(part), part.content_id(), &shown) || is_pasted(is_designed, part.decoded_len() as u64)
     };
-    let files = attached(&mail).into_iter().enumerate().filter(|(_, part)| is_file(part));
+    let attached = attached(&mail);
+    let (invite, same) = invite(&attached);
+    let files = attached.into_iter().enumerate();
+    let files =
+        files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
     let files = files.map(|(index, part)| MailFile {
         index: index as u32,
         name: name_of(&part, index),
@@ -390,6 +433,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         subject,
         kind,
         is_automatic,
+        invite,
     })
 }
 

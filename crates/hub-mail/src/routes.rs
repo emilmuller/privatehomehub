@@ -10,7 +10,7 @@ use hub_protocol::{
     Destination, File, ProblemCode,
     accounts::{BeginSignIn, FinishSignIn, Service, SignInPage},
     mail::{
-        Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, LARGEST_MAIL,
+        AnswerInvitation, Away, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Invitation, LARGEST_MAIL,
         Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party,
         Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads,
         TriedRule, Wish,
@@ -55,6 +55,7 @@ where
         .route("/mail/mails/{id}/files/{index}/keep", post(keep_file))
         .route("/mail/mails/{id}/files/{index}/look", get(look))
         .route("/mail/mails/{id}/files/{index}/look/{page}/{size}", get(look_at))
+        .route("/mail/mails/{id}/invitation", post(answer_invitation).delete(take_back_answer))
         .route("/mail/labels", get(labels).post(add_label))
         .route("/mail/labels/{id}", put(change_label).delete(remove_label))
         .route("/mail/rules", get(rules).post(add_rule))
@@ -88,6 +89,7 @@ impl From<MailError> for ApiError {
             MailError::Files(error) => error.into(),
             MailError::Papers(error) => error.into(),
             MailError::Contacts(error) => error.into(),
+            MailError::Calendar(error) => error.into(),
             MailError::Home(error) => error.into(),
             MailError::Database(error) => error.into(),
         }
@@ -288,6 +290,19 @@ async fn send(
     Body(how): Body<SendDraft>,
 ) -> Reply<Draft> {
     Ok(Json(mail.send(reader(&me), id, how).await?))
+}
+
+async fn answer_invitation(
+    State(mail): State<Mail>,
+    me: SignedIn,
+    Path(id): Path<Uuid>,
+    Body(said): Body<AnswerInvitation>,
+) -> Reply<Invitation> {
+    Ok(Json(mail.answer_invitation(reader(&me), id, said).await?))
+}
+
+async fn take_back_answer(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Invitation> {
+    Ok(Json(mail.take_back_answer(reader(&me), id).await?))
 }
 
 async fn stop_sending(State(mail): State<Mail>, me: SignedIn, Path(id): Path<Uuid>) -> Reply<Draft> {

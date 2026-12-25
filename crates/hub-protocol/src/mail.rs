@@ -3,6 +3,8 @@
 //! Everything here belongs to one person. Nobody else at home gets any of it, and neither does the AI while it works
 //! for somebody else.
 
+mod invitations;
+
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -11,6 +13,8 @@ use crate::{
     accounts::{NewAccount, Service},
     calendar::EventDetails,
 };
+
+pub use invitations::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, Told};
 
 /// What changes when mail comes, goes or is sorted. The hub says it only to the person whose mail it is.
 pub const MAIL: &str = "mail";
@@ -344,6 +348,9 @@ pub struct Overview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverviewLine {
     pub line: ThreadLine,
+    /// The mail with an invitation that they have not answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<(Uuid, Box<Invitation>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replies: Vec<ReplyIdea>,
 }
@@ -450,6 +457,9 @@ pub struct Mail {
     /// Why somebody should look twice before they trust it, the worst first. Empty once they said that it is fine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub doubts: Vec<Doubt>,
+    /// What it asks them to come to, or has for their calendar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation: Option<Box<Invitation>>,
 }
 
 /// What speaks against a mail. None of it is certain, so the mail stays where it is.
@@ -762,6 +772,9 @@ pub struct DraftContent {
     /// What they agree to with it. The hub adds it to their calendar once the mail is out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event: Option<EventDetails>,
+    /// What they say to the invitation in the mail that this answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

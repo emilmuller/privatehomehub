@@ -15,13 +15,14 @@ use hub_client::{
     protocol::{
         Audience, Destination, ProblemCode,
         accounts::NewAccount,
+        calendar::{CalendarContent, EditEvent, EventDetails, EventStatus, Scope},
         mail::*,
         notices::{Does, Notice, PressNotice, TakeBack, ThingKind},
         search::{Find, Found},
     },
 };
 use hub_pretend_mail::{PretendMail, Skills};
-use jiff::{Timestamp, ToSpan};
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
 
 const EMIL: &str = "emil@post.example";
@@ -768,6 +769,7 @@ async fn mail_goes_out_later_and_comes_back_without_an_answer() {
         subject: "Boat".into(),
         text: "Is it for sale?".into(),
         event: None,
+        answer: None,
     };
     emil.change_mail_draft(draft.id, &content).await.unwrap();
     let tomorrow = Timestamp::from_second(Timestamp::now().as_second()).unwrap() + 24.hours();
@@ -1020,5 +1022,200 @@ async fn whoever_pretends_to_be_somebody_else_is_noticed() {
     let details = RuleDetails { changes: vec![Change::Vouch(true)], ..RuleDetails::block("@elsewhere.example") };
     let refused = emil.add_mail_rule(&NewRule { details, also_old: false, task: None }).await.unwrap_err();
     assert_eq!(refusal(refused), ProblemCode::BadRequest);
+    hub.running.stop().await.unwrap();
+}
+
+/// The mail that a calendar program sends: the words, the file for other programs, and once more as an attachment.
+fn invitation(id: &str, method: &str, sequence: u32, day: Date, hour: i8) -> String {
+    let at = |hour: i8| day.at(hour, 0, 0, 0).strftime("%Y%m%dT%H%M%SZ").to_string();
+    let file = format!(
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Friends//EN\nMETHOD:{method}\nBEGIN:VEVENT\nUID:boat@friends.example\n\
+         DTSTAMP:{}\nDTSTART:{}\nDTEND:{}\nSEQUENCE:{sequence}\nSUMMARY:The boat\nLOCATION:At the harbour\n\
+         DESCRIPTION:The code of the gate is 4711\nORGANIZER;CN=Kari Berg:mailto:kari@friends.example\n\
+         ATTENDEE;CN=Emil;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{EMIL}\n\
+         ATTENDEE;CN=Bo;PARTSTAT=ACCEPTED:mailto:bo@friends.example\nEND:VEVENT\nEND:VCALENDAR\n",
+        Timestamp::now().strftime("%Y%m%dT%H%M%SZ"),
+        at(hour),
+        at(hour + 1),
+    );
+    format!(
+        "From: Kari Berg <kari@friends.example>\nTo: {EMIL}\nSubject: Invitation: The boat\n\
+         Message-ID: <{id}@friends.example>\nDate: {}\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=out\n\n\
+         --out\nContent-Type: multipart/alternative; boundary=in\n\n--in\nContent-Type: text/plain\n\nCome and see it!\n\
+         --in\nContent-Type: text/calendar; charset=utf-8; method={method}\n\n{file}\n--in--\n--out\n\
+         Content-Type: application/ics; name=invite.ics\nContent-Disposition: attachment; filename=invite.ics\n\
+         Content-Transfer-Encoding: base64\n\n{}\n--out--\n",
+        Timestamp::now().strftime("%a, %d %b %Y %H:%M:%S +0000"),
+        BASE64.encode(file.as_bytes()),
+    )
+}
+
+/// Waits until the last mail with an invitation is like this.
+async fn invited(emil: &Session, what: &str, fits: fn(&Invitation) -> bool) -> (Uuid, Invitation) {
+    let emil = emil.clone();
+    within(what, move || {
+        let emil = emil.clone();
+        Box::pin(async move {
+            let threads = emil.mail_threads(&FindThreads { place: INBOX, ..Default::default() }).await.unwrap().threads;
+            let mut last = None;
+            for thread in threads {
+                let mails = emil.mail_thread(thread.id).await.unwrap().mails;
+                last = mails
+                    .into_iter()
+                    .filter_map(|mail| Some((mail.at, mail.id, mail.invitation?)))
+                    .chain(last)
+                    .max_by_key(|(at, ..)| *at);
+            }
+            last.map(|(_, id, invitation)| (id, *invitation)).filter(|(_, invitation)| fits(invitation))
+        })
+    })
+    .await
+}
+
+/// Waits until an event is at another time.
+async fn moved(session: &Session, event: Uuid, to: &Invitation) -> EventDetails {
+    let (session, start) = (session.clone(), to.details.when.start());
+    within("moving it in the calendar", move || {
+        let session = session.clone();
+        Box::pin(async move {
+            Some(session.event(event).await.unwrap().details).filter(|event| event.when.start() == start)
+        })
+    })
+    .await
+}
+
+fn say(answer: Answer) -> AnswerInvitation {
+    AnswerInvitation { answer, words: String::new() }
+}
+
+/// Waits until so many mails went out, and returns the last one, without what only the post needs.
+async fn sent(service: &PretendMail, count: usize) -> String {
+    let there = service.clone();
+    let last = within("sending", move || {
+        let mut sent = there.sent();
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if sent.len() < count { None } else { sent.pop() }
+        })
+    });
+    let raw = String::from_utf8(last.await.raw).unwrap().replace("\r\n", "\n");
+    raw.replace("=\n", "").replace("=3D", "=").replace("\n ", "")
+}
+
+#[tokio::test]
+async fn invitations_are_answered_and_followed() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let day = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date().checked_add(20.days()).unwrap();
+    service.deliver(EMIL, &invitation("one", "REQUEST", 0, day, 16));
+    let (mail, boat) = invited(&emil, "an invitation", |one| one.state == InvitationState::Asks).await;
+    assert_eq!((boat.details.title.as_str(), boat.details.location.as_str()), ("The boat", "At the harbour"));
+    assert_eq!(boat.from.as_ref().unwrap().address, "kari@friends.example");
+    let bo = Party { name: "Bo".into(), address: "bo@friends.example".into() };
+    assert_eq!(
+        (boat.answer, boat.event, boat.guests),
+        (None, None, vec![Guest { party: bo, answer: Some(Answer::Yes) }])
+    );
+
+    // It is among what there is to do, although no AI has looked at it, and nobody sees the file twice.
+    let overview = emil.mail_overview().await.unwrap();
+    assert_eq!(overview.to_do.len(), 1);
+    assert_eq!(overview.to_do[0].invitation.as_ref().unwrap().0, mail);
+    let thread = emil.mail_thread(overview.to_do[0].line.id).await.unwrap();
+    assert!(thread.mails[0].files.is_empty() && thread.line.to_answer);
+    let refused = |error: Error| refusal(error) == ProblemCode::NotFound;
+    assert!(refused(anna.answer_invitation(mail, &say(Answer::Yes)).await.unwrap_err()));
+    assert!(refused(anna.take_back_answer(mail).await.unwrap_err()));
+
+    // Somebody who thinks again within a moment has said nothing.
+    let said = emil.answer_invitation(mail, &say(Answer::No)).await.unwrap();
+    assert_eq!(said.answer, Some(Answer::No));
+    assert!(emil.mail_overview().await.unwrap().to_do.is_empty());
+    assert_eq!(emil.take_back_answer(mail).await.unwrap().answer, None);
+    assert_eq!(emil.mail_overview().await.unwrap().to_do.len(), 1);
+    assert!(emil.mail_drafts().await.unwrap().is_empty());
+
+    let words = AnswerInvitation { answer: Answer::Yes, words: "I'll bring the paint".into() };
+    emil.answer_invitation(mail, &words).await.unwrap();
+    let (_, kept) = invited(&emil, "putting it into the calendar", |one| one.event.is_some()).await;
+    let raw = sent(&service, 1).await;
+    for part in [
+        "multipart/alternative",
+        "method=REPLY",
+        "METHOD:REPLY",
+        "PARTSTAT=ACCEPTED",
+        "COMMENT:I'll bring",
+        "Subject: Accepted: The boat",
+    ] {
+        assert!(raw.replace('"', "").contains(part), "{part} is not in {raw}");
+    }
+    assert!(!raw.contains("bo@friends.example") && !raw.contains("Come and see it"), "{raw}");
+    let event = emil.event(kept.event.unwrap()).await.unwrap();
+    assert_eq!((event.details.title.as_str(), event.details.status), ("The boat", EventStatus::Confirmed));
+    // Somebody else at home does not hear of it.
+    assert!(anna.event(event.id).await.is_err());
+    assert!(refusal(emil.take_back_answer(mail).await.unwrap_err()) == ProblemCode::BadRequest);
+
+    // Whoever invited them moves it. What the person wrote themselves stays.
+    let mine = EventDetails { notes: "Bring the paint".into(), ..event.details.clone() };
+    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, details: mine, undo: None };
+    emil.change_event(event.id, &edit).await.unwrap();
+    service.deliver(EMIL, &invitation("two", "REQUEST", 1, day, 18));
+    let (newer, boat) = invited(&emil, "asking again", |one| one.was.is_some()).await;
+    assert_eq!((boat.state, boat.answer, boat.event), (InvitationState::Asks, None, Some(event.id)));
+    assert_eq!(moved(&emil, event.id, &boat).await.notes, "Bring the paint");
+    assert!(emil.answer_invitation(mail, &say(Answer::Yes)).await.is_err(), "there is a newer one");
+    emil.answer_invitation(newer, &say(Answer::Maybe)).await.unwrap();
+    invited(&emil, "answering again", |one| one.answer == Some(Answer::Maybe)).await;
+    sent(&service, 2).await;
+
+    // And calls it off.
+    service.deliver(EMIL, &invitation("three", "CANCEL", 2, day, 18));
+    invited(&emil, "calling it off", |one| one.state == InvitationState::Cancelled && one.event.is_none()).await;
+    assert!(emil.event(event.id).await.is_err() && emil.mail_overview().await.unwrap().to_do.is_empty());
+    let notices = emil.notices().await.unwrap();
+    assert!(notices.iter().any(|notice| notice.title == "The boat was cancelled" && notice.private), "{notices:?}");
+    assert!(anna.notices().await.unwrap().iter().all(|notice| !notice.title.contains("boat")));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn nobody_else_can_change_what_somebody_has_agreed_to() {
+    let (service, hub) = hub(Skills::ALL).await;
+    let (emil, anna) = family(&hub).await;
+    emil.add_mailbox(&mailbox(EMIL, "abcd efgh")).await.unwrap();
+    let day = Timestamp::now().to_zoned_datetime(TimeZone::UTC).date().checked_add(20.days()).unwrap();
+    service.deliver(EMIL, &invitation("one", "REQUEST", 0, day, 16));
+    let (mail, _) = invited(&emil, "an invitation", |one| one.state == InvitationState::Asks).await;
+    emil.answer_invitation(mail, &say(Answer::Yes)).await.unwrap();
+    let (_, kept) = invited(&emil, "putting it into the calendar", |one| one.event.is_some()).await;
+    let event = emil.event(kept.event.unwrap()).await.unwrap();
+
+    // Somebody else calls it off.
+    let forged =
+        invitation("two", "CANCEL", 5, day, 16).replace("Kari Berg <kari@friends.example>", "Mallory <m@else.example>");
+    service.deliver(EMIL, &forged);
+    let (mail, gone) = invited(&emil, "calling it off", |one| one.state == InvitationState::Cancelled).await;
+    assert_eq!(gone.event, Some(event.id));
+    assert_eq!(emil.event(event.id).await.unwrap().version, event.version);
+
+    // Only what the person wants to show goes to the calendar of the family. What changes there by mail is only the time.
+    let family = emil
+        .calendars()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|one| one.audience == Audience::Home && one.details.content == CalendarContent::Events);
+    let shown = EventDetails { calendar: family.unwrap().id, notes: String::new(), ..event.details.clone() };
+    let edit = EditEvent { version: event.version, scope: Scope::All, original: None, details: shown, undo: None };
+    let shown = emil.change_event(event.id, &edit).await.unwrap();
+    service.deliver(EMIL, &invitation("three", "REQUEST", 6, day, 18));
+    let (_, later) = invited(&emil, "moving it", |one| one.was.is_some() && one.state == InvitationState::Asks).await;
+    assert_eq!(moved(&anna, shown.id, &later).await.notes, "");
+
+    // Whatever they have can still be taken out by hand.
+    assert!(emil.take_back_answer(mail).await.is_ok());
+    assert!(anna.event(shown.id).await.is_err());
     hub.running.stop().await.unwrap();
 }

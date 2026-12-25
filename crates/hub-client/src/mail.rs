@@ -2,7 +2,7 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Label,
+        AnswerInvitation, Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Invitation, Label,
         MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule,
         RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule,
         Wish,
@@ -238,6 +238,17 @@ impl Session {
     /// Sends it in a moment, or later. Until then [`stop_mail`](Self::stop_mail) can stop it.
     pub async fn send_mail(&self, id: Uuid, how: &SendDraft) -> Result<Draft, Error> {
         self.post(&format!("/mail/drafts/{id}/send"), how).await
+    }
+
+    /// Says yes, maybe or no to the invitation in a mail.
+    pub async fn answer_invitation(&self, mail: Uuid, said: &AnswerInvitation) -> Result<Invitation, Error> {
+        self.post(&format!("/mail/mails/{mail}/invitation"), said).await
+    }
+
+    /// Takes the answer back, as long as it has not gone out, or takes the event out of the calendar.
+    pub async fn take_back_answer(&self, mail: Uuid) -> Result<Invitation, Error> {
+        let path = format!("/mail/mails/{mail}/invitation");
+        Ok(self.send(Method::DELETE, &path, |request| request).await?.json().await?)
     }
 
     pub async fn stop_mail(&self, id: Uuid) -> Result<Draft, Error> {

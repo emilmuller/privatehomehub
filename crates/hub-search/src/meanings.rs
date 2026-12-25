@@ -6,6 +6,7 @@
 use std::{
     collections::HashSet,
     hash::{BuildHasherDefault, Hasher},
+    sync::Arc,
 };
 
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction};
@@ -17,15 +18,27 @@ pub trait Model: Send + Sync {
     /// Meanings that different models made cannot be compared, so they remember the name.
     fn name(&self) -> &str;
 
-    /// What each of these texts means. Some models read what somebody looks for in another way.
+    /// What each of these texts means. Some models read what somebody looks for in another way. The shelves expect a model
+    /// that counts from the middle, see [`Centered`](crate::Centered).
     fn read(&self, texts: &[&str], is_question: bool) -> Result<Vec<Vec<f32>>>;
-
-    /// How close two texts are that have nothing to do with each other, and two that say the same.
-    fn range(&self) -> (f32, f32);
 
     /// Somebody is typing, so there will be a question to read. A good moment to load what that needs. It must not take any
     /// time itself.
     fn get_ready(&self) {}
+}
+
+impl<M: Model + ?Sized> Model for Arc<M> {
+    fn name(&self) -> &str {
+        (**self).name()
+    }
+
+    fn read(&self, texts: &[&str], is_question: bool) -> Result<Vec<Vec<f32>>> {
+        (**self).read(texts, is_question)
+    }
+
+    fn get_ready(&self) {
+        (**self).get_ready();
+    }
 }
 
 /// By the model that made them and the number of the text.
@@ -262,14 +275,15 @@ impl Signs {
     }
 }
 
-/// How close these texts are to the question, from -1 to 1. `None` for those the model has not read.
-pub fn closeness(book: &Database, question: &[f32], texts: &[u64]) -> Done<Vec<Option<f32>>> {
+/// How close these texts are to the question, from -1 to 1. `None` for those the model has not read, or never will.
+pub fn closeness(book: &Database, question: &[f32], texts: &[Option<u64>]) -> Done<Vec<Option<f32>>> {
     let Some((model, _)) = in_use(book)? else { return Ok(vec![None; texts.len()]) };
     let question = in_bytes(question);
     let table = book.begin_read()?.open_table(MEANINGS)?;
     let mut all = Vec::with_capacity(texts.len());
     for text in texts {
-        all.push(table.get((model, *text))?.map(|meaning| cosine(&question, meaning.value())));
+        let meaning = text.map(|text| table.get((model, text))).transpose()?.flatten();
+        all.push(meaning.map(|meaning| cosine(&question, meaning.value())));
     }
     Ok(all)
 }

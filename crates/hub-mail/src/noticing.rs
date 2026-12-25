@@ -1,12 +1,19 @@
-//! Mail that waits for an answer, and what has to be done because of one by today or tomorrow, in the overview of
-//! somebody's day. The AI has said so when it sorted the mail, so nobody is asked here.
+//! Mail that waits for an answer, what has to be done because of one by today or tomorrow, and invitations, in the overview
+//! of somebody's day. The AI has said so when it sorted the mail, so nobody is asked here.
+
+use std::collections::HashMap;
 
 use hub_live::To;
 use hub_notice::{Answer, Asked, Lookout};
 use hub_protocol::{
-    mail::{Change, ChangeThreads, FindThreads, MailAccess, Party, Place, ThreadLine},
+    calendar::When,
+    mail::{
+        self, AnswerInvitation, Change, ChangeThreads, FindThreads, Invitation, InvitationState, MailAccess, Party, Place,
+        ThreadLine,
+    },
     notices::{Does, NOTICES, Notice, Press, Pressed, Thing, ThingKind, Weight},
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -24,6 +31,8 @@ const PATIENCE: i64 = 14;
 enum Deed {
     NeedsNoAnswer(Uuid),
     Done(Uuid),
+    /// To the invitation in this mail.
+    Say(Uuid, mail::Answer),
 }
 
 /// How many days are left to do what there is to do, if that is not many. After a while, nobody has to hear of it any more.
@@ -80,13 +89,103 @@ fn notice(line: &ThreadLine, mine: &[String]) -> Notice {
     }
 }
 
+/// When something begins, if it is at a certain time.
+fn begins(when: &When) -> Option<Timestamp> {
+    let When::Times { start, time_zone, .. } = when else { return None };
+    Some(start.in_tz(time_zone).ok()?.timestamp())
+}
+
+/// Such as `Thursday at 18:00`, or `Thursday` for a whole day.
+fn at(when: &When, asked: &Asked) -> String {
+    if let Some(moment) = begins(when) {
+        return asked.at(moment);
+    }
+    let day = asked.on(when.start().date());
+    let mut letters = day.strip_prefix("on ").unwrap_or(&day).chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+fn about_event(thread: Uuid, mail: Uuid, one: &Invitation, title: String, text: String) -> Notice {
+    Notice {
+        id: format!("invitation-{mail}"),
+        kind: "invited".into(),
+        icon: "📅".into(),
+        title,
+        text,
+        weight: Weight::Note,
+        at: begins(&one.when),
+        people: vec![],
+        private: true,
+        about: Some(Thing::new(ThingKind::Mail, thread)),
+        opens: None,
+        presses: vec![],
+    }
+}
+
+fn invited(thread: Uuid, mail: Uuid, one: &Invitation, asked: &Asked) -> Notice {
+    let (event, from) = (&one.details.title, one.from.as_ref().map_or("Someone", Party::called));
+    let title = match one.was {
+        Some(_) => format!("{from} moved {event}. Can you still come?"),
+        None => format!("{from} invited you to {event}"),
+    };
+    let when = at(&one.when, asked);
+    let text = match one.clash() {
+        Some(clash) => format!("{when}, at the same time as {clash}"),
+        None => when,
+    };
+    let is_soon = one.when.start().date() <= asked.day_of(asked.hours_ahead(48));
+    Notice {
+        weight: if is_soon { Weight::Matters } else { Weight::Note },
+        presses: mail::Answer::ALL.map(|answer| press(answer.name(), &Deed::Say(mail, answer))).into(),
+        ..about_event(thread, mail, one, title, text)
+    }
+}
+
+/// Something that the person had agreed to is not as it was.
+fn changed(thread: Uuid, mail: Uuid, one: &Invitation, asked: &Asked) -> Notice {
+    let event = &one.details.title;
+    let (title, text) = match &one.was {
+        _ if one.state == InvitationState::Cancelled => {
+            (format!("{event} was cancelled"), format!("{}. It's no longer in your calendar", at(&one.when, asked)))
+        }
+        Some(was) => (format!("{event} was moved"), format!("{} instead of {}", at(&one.when, asked), at(was, asked))),
+        None => (format!("{event} has changed"), at(&one.when, asked)),
+    };
+    Notice { kind: "changed".into(), weight: Weight::Matters, ..about_event(thread, mail, one, title, text) }
+}
+
+/// The invitations in some conversations, each with its mail.
+#[derive(Default)]
+struct Invitations {
+    /// Those that wait for an answer.
+    waiting: HashMap<Uuid, (Uuid, Invitation)>,
+    changed: HashMap<Uuid, (Uuid, Invitation)>,
+}
+
 /// `to_do` are those that somebody has to do something about, and `waiting` those that wait for an answer. Both have the
 /// newest first, and a conversation can be in both.
-fn notices(to_do: &[ThreadLine], waiting: &[ThreadLine], mine: &[String], asked: &Asked) -> Vec<Notice> {
+fn notices(
+    to_do: &[ThreadLine],
+    waiting: &[ThreadLine],
+    invitations: &Invitations,
+    mine: &[String],
+    asked: &Asked,
+) -> Vec<Notice> {
     let pressing: Vec<_> = to_do.iter().filter_map(|line| Some((line, days_left(line, asked)?))).collect();
     let is_pressing = |line: &ThreadLine| pressing.iter().any(|(one, _)| one.id == line.id);
-    let waiting: Vec<ThreadLine> = waiting.iter().filter(|line| !is_pressing(line)).cloned().collect();
+    let is_invited = |line: &ThreadLine| invitations.waiting.contains_key(&line.id);
+    let waiting: Vec<ThreadLine> =
+        waiting.iter().filter(|line| !is_pressing(line) && !is_invited(line)).cloned().collect();
     let mut notices: Vec<Notice> = pressing.iter().map(|(line, days)| due(line, *days, mine)).collect();
+    let mut events: Vec<(jiff::civil::DateTime, Notice)> = vec![];
+    for (thread, (mail, one)) in &invitations.waiting {
+        events.push((one.when.start(), invited(*thread, *mail, one, asked)));
+    }
+    for (thread, (mail, one)) in &invitations.changed {
+        events.push((one.when.start(), changed(*thread, *mail, one, asked)));
+    }
+    events.sort_by(|(one, a), (other, b)| (one, &a.id).cmp(&(other, &b.id)));
+    notices.extend(events.into_iter().map(|(_, notice)| notice));
     notices.extend(waits(&waiting, mine, asked));
     notices
 }
@@ -120,14 +219,30 @@ impl Mail {
         self.0.setup.live.tell(To::User(user), NOTICES);
     }
 
-    async fn settle(&self, asked: &Asked, with: &Value, is_settled: bool) -> Result<(), String> {
-        let deed: Deed = serde_json::from_value(with.clone()).map_err(|error| error.to_string())?;
+    async fn settle(&self, asked: &Asked, deed: Deed, is_settled: bool) -> Result<(), String> {
         let (thread, change) = match deed {
             Deed::NeedsNoAnswer(thread) => (thread, Change::ToAnswer(!is_settled)),
             Deed::Done(thread) => (thread, Change::Done(is_settled)),
+            Deed::Say(mail, answer) => {
+                let said = AnswerInvitation { answer, words: String::new() };
+                let done = match is_settled {
+                    true => self.answer_invitation(reader(asked), mail, said).await,
+                    false => self.take_back_answer(reader(asked), mail).await,
+                };
+                return done.map(drop).map_err(|error| error.to_string());
+            }
         };
         let change = ChangeThreads { threads: vec![thread], change };
         self.change(reader(asked), &change).await.map_err(|error| error.to_string())
+    }
+
+    async fn events_to_notice(&self, asked: &Asked, waiting: &[ThreadLine]) -> crate::Result<Invitations> {
+        let reader = reader(asked);
+        let threads: Vec<Uuid> = waiting.iter().map(|line| line.id).collect();
+        Ok(Invitations {
+            waiting: self.waiting_invitations(reader, &self.open(reader).await?, &threads).await?,
+            changed: self.changed_invitations(reader).await?,
+        })
     }
 }
 
@@ -143,10 +258,10 @@ impl Lookout for Mail {
                 let found = self.find(reader(asked), &find).await.map_err(|error| error.to_string())?;
                 Ok::<_, String>(found.threads)
             };
-            let (to_do, waiting) = (find(Place::ToDo).await?, find(Place::ToAnswer).await?);
-            if to_do.is_empty() && waiting.is_empty() {
+            if !self.is_used_by(asked.user) {
                 return Ok(vec![]);
             }
+            let (to_do, waiting) = (find(Place::ToDo).await?, find(Place::ToAnswer).await?);
             let mailboxes = self.mailboxes(reader(asked)).await.map_err(|error| error.to_string())?;
             // The assistant reads the overview as well.
             let is_closed = |line: &ThreadLine| {
@@ -156,22 +271,37 @@ impl Lookout for Mail {
             let open = |lines: Vec<ThreadLine>| lines.into_iter().filter(|line| !is_closed(line)).collect::<Vec<_>>();
             let (to_do, waiting) = (open(to_do), open(waiting));
             let mine: Vec<String> = mailboxes.into_iter().map(|mailbox| mailbox.address).collect();
-            Ok(notices(&to_do, &waiting, &mine, asked))
+            // What else there is to say does not have to wait for the calendar.
+            let events = self.events_to_notice(asked, &waiting).await.unwrap_or_else(|error| {
+                tracing::warn!("Invitations could not be looked at: {error}");
+                Invitations::default()
+            });
+            Ok(notices(&to_do, &waiting, &events, &mine, asked))
         })
     }
 
     fn press<'a>(&'a self, asked: &'a Asked, _: &'a Notice, with: &'a Value) -> Answer<'a, Pressed> {
         Box::pin(async {
-            self.settle(asked, with, true).await?;
-            let is_done = matches!(serde_json::from_value(with.clone()), Ok(Deed::Done(_)));
-            let said = if is_done { "Marked as done" } else { "No longer waiting for a reply" };
+            let deed = read(with)?;
+            let said = match deed {
+                Deed::Done(_) => "Marked as done",
+                Deed::NeedsNoAnswer(_) => "No longer waiting for a reply",
+                Deed::Say(_, mail::Answer::Yes) => "Invitation accepted",
+                Deed::Say(_, mail::Answer::Maybe) => "Invitation tentatively accepted",
+                Deed::Say(_, mail::Answer::No) => "Invitation declined",
+            };
+            self.settle(asked, deed, true).await?;
             Ok(Pressed { said: Some(said.into()), back: Some(with.clone()) })
         })
     }
 
     fn take_back<'a>(&'a self, asked: &'a Asked, with: &'a Value) -> Answer<'a, ()> {
-        Box::pin(self.settle(asked, with, false))
+        Box::pin(async { self.settle(asked, read(with)?, false).await })
     }
+}
+
+fn read(with: &Value) -> Result<Deed, String> {
+    serde_json::from_value(with.clone()).map_err(|error| error.to_string())
 }
 
 fn reader(asked: &Asked) -> Reader {
@@ -240,7 +370,8 @@ mod tests {
         };
         let to_do = [due("Kari", 1, 1), due("Bo", 2, 0), due("Tove", 3, 9), due("Erik", 4, -20)];
         let waiting = [to_do[0].clone(), to_do[2].clone()];
-        let found = notices(&to_do, &waiting, &["bob@bergs.example".to_owned()], &asked());
+        let mine = ["bob@bergs.example".to_owned()];
+        let found = notices(&to_do, &waiting, &Invitations::default(), &mine, &asked());
         let said: Vec<_> = found.iter().map(|one| (one.title.as_str(), one.text.as_str(), one.weight)).collect();
         let expected = [
             ("Pay Kari", "Due tomorrow. From an email from Kari", Weight::Matters),
@@ -248,6 +379,50 @@ mod tests {
             ("Tove is waiting for your reply", "Asks whether Friday works", Weight::Note),
         ];
         assert_eq!(said, expected);
+    }
+
+    #[test]
+    fn invitations_say_when_and_what_is_in_the_way() {
+        let at = |day: i8, hour: i8| jiff::civil::date(2026, 12, day).at(hour, 0, 0, 0);
+        let times = |day, hour| When::Times {
+            start: at(day, hour),
+            end: at(day, hour + 1),
+            time_zone: "UTC".into(),
+            end_time_zone: None,
+        };
+        let judo = mail::DayPlan { title: "Judo".into(), when: times(29, 18), clashes: true };
+        let boat = Invitation {
+            state: InvitationState::Asks,
+            details: serde_json::from_value(serde_json::json!({
+                "calendar": Uuid::nil(), "title": "The boat", "when": times(29, 18),
+            }))
+            .unwrap(),
+            when: times(29, 18),
+            repeats: None,
+            from: Some(Party { name: "Kari Holm".into(), address: "kari@holm.example".into() }),
+            guests: vec![],
+            link: None,
+            answer: None,
+            told: None,
+            event: None,
+            was: None,
+            plans: Some(vec![judo]),
+            events: 1,
+        };
+        let (thread, mail) = (Uuid::from_u128(1), Uuid::from_u128(9));
+        let waiting = HashMap::from([(thread, (mail, boat.clone()))]);
+        let invitations = Invitations { waiting, changed: HashMap::new() };
+        // Nobody hears about the same twice.
+        let found = notices(&[], &[line("Kari", 1)], &invitations, &[], &asked());
+        let said: Vec<_> = found.iter().map(|one| (one.title.as_str(), one.text.as_str())).collect();
+        assert_eq!(said, [("Kari Holm invited you to The boat", "Tuesday at 18:00, at the same time as Judo")]);
+        assert!(found[0].private && found[0].presses.len() == 3 && found[0].weight == Weight::Note);
+
+        let moved = Invitation { was: Some(times(28, 18)), when: times(25, 9), ..boat.clone() };
+        let said = changed(thread, mail, &moved, &asked());
+        assert_eq!((said.title.as_str(), said.text.as_str()), ("The boat was moved", "Tomorrow at 09:00 instead of Monday at 18:00"));
+        let gone = Invitation { state: InvitationState::Cancelled, ..boat };
+        assert_eq!(changed(thread, mail, &gone, &asked()).title, "The boat was cancelled");
     }
 
     #[test]

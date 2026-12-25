@@ -408,6 +408,7 @@ impl Home {
         let lets_go = cx.listener(|this, event: &KeyDownEvent, window, cx| {
             if this.up.is_some() && event.keystroke.key == "escape" {
                 this.pull(None, window, cx);
+                cx.stop_propagation();
             }
         });
         let hands = self.hands();
@@ -417,7 +418,7 @@ impl Home {
             .on_key_down(lets_go)
             // Whoever moves the pointer is looking.
             .on_mouse_move(cx.listener(|this, _, _, cx| this.front.update(cx, |front, _| front.touch())))
-            .right_click_menu(move |_, cx| by_hand::page_menu(&hands, cx))
+            .right_click_menu(move |window, cx| by_hand::page_menu(&hands, window, cx))
             .on_drop(cx.listener(|this, held: &Held, _, cx| this.drop_it(held, cx)))
             .relative()
             .flex()
