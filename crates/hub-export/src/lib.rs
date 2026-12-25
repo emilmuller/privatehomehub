@@ -1,7 +1,7 @@
 //! Copies everything that belongs to somebody out of the hub, into a folder with files that other programs can open.
 //!
 //! - `files` are the photos, videos and files, in the same folders as in Explorer.
-//! - `texts` are the calendars, the wiki and what was said with the assistant.
+//! - `texts` are the calendars, the contacts, the wiki and what was said with the assistant.
 //! - `chats` are the messages. Only the app can read those, so all of this runs there and not on the hub.
 //!
 //! `hub-import` reads the photos, calendars and chats again, so somebody can take them to a hub of their own.
@@ -72,6 +72,7 @@ pub async fn export(
     let mut tops = Names::default();
     tokio::fs::create_dir_all(&wanted.folder).await.map_err(disk)?;
     export.calendars(&wanted.folder.join(tops.folder("Calendars"))).await?;
+    export.contacts(&wanted.folder.join(tops.folder("Contacts"))).await?;
     export.wiki(&wanted.folder.join(tops.folder("Wiki"))).await?;
     export.assistant(&wanted.folder.join(tops.folder("Assistant"))).await?;
     export.messages(chats, &wanted.folder.join(tops.folder("Messages"))).await?;

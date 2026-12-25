@@ -55,7 +55,7 @@ mod transcript;
 use std::rc::Rc;
 
 use gpui_kit::App;
-use hub_app::Section;
+use hub_app::{Section, kept};
 use hub_ui::Icon;
 
 pub use assistant::Assistant;
@@ -86,11 +86,15 @@ pub const ASSISTANT: Section =
             Assistant::listening(cx);
         })
         .things(page::thing)
-        .opens(|thing, _| {
+        .opens(|thing, cx| {
             if let Some(project) = thing.is("home", "project") {
                 return Some(Rc::new(move |_, cx| begin(Some(project), cx)));
             }
             let (chat, entry) = (thing.is("conversations", "conversation")?, thing.part);
+            // Somebody else's, or it was deleted.
+            if kept::<Assistant>(cx).is_some_and(|assistant| !assistant.read(cx).has(chat)) {
+                return None;
+            }
             Some(Rc::new(move |_, cx| list::open(chat, entry, cx)))
         });
 

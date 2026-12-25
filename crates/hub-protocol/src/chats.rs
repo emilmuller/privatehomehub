@@ -341,8 +341,9 @@ pub const CALLS: &str = "calls";
 
 /// What an app hears of in [`crate::Changed`] when there is a new chat or letter, or somebody has read one.
 pub const CHATS: &str = "chats";
-/// The same for new people to chat with, and for people with new keys.
-pub const CONTACTS: &str = "contacts";
+/// The same for new people to chat with, and for people with new keys. The [`crate::contacts`] of the family are something
+/// else, and have a table with that name.
+pub const CONTACTS: &str = "chat_people";
 
 /// Somebody is writing at this moment. An app hears it as a topic of its own, because there is nothing to ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

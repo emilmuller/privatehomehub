@@ -27,6 +27,7 @@ const NEEDED: &[Column] = &[
     ("home_wishes", "show", "boolean"),
     ("home_wishes", "size", "text"),
     ("home_wishes", "place", "integer"),
+    ("home_wishes", "at", "timestamp with time zone"),
     ("home_looks", "only_one", "boolean"),
     ("home_looks", "looked_at", "timestamp with time zone"),
     ("home_looks", "time_zone", "text"),
@@ -176,44 +177,36 @@ impl Store {
         Ok(())
     }
 
-    /// By the name of the thing.
-    pub async fn wishes(&self) -> Result<HashMap<String, Wish>> {
-        type Row = (String, String, Option<bool>, Option<String>, Option<i32>);
-        let rows: Vec<Row> = sqlx::query_as("select kind, id, show, size, place from home_wishes")
+    /// By the name of the thing, and when they said so.
+    pub async fn wishes(&self) -> Result<HashMap<String, (Wish, Timestamp)>> {
+        type Row = (String, String, Option<bool>, Option<String>, Option<i32>, SqlTimestamp);
+        let rows: Vec<Row> = sqlx::query_as("select kind, id, show, size, place, at from home_wishes")
             .fetch_all(&mut *self.connection().await?)
             .await?;
-        let wish = |(kind, id, show, size, place): Row| {
+        let wish = |(kind, id, show, size, place, at): Row| {
             let size = size.and_then(|size| HomeSize::ALL.into_iter().find(|known| crate::ask::name(*known) == size));
             let name = if id.is_empty() { kind } else { format!("{kind}:{id}") };
-            (name, Wish { show, size, place: place.and_then(|place| u32::try_from(place).ok()) })
+            let place = place.and_then(|place| u32::try_from(place).ok());
+            (name, (Wish { show, size, place }, at.to_jiff()))
         };
         Ok(rows.into_iter().map(wish).collect())
     }
 
-    /// Takes over what somebody wants, and says what they wanted before.
+    /// Takes over what somebody wants, and says what they wanted before. That they want nothing any more is written down
+    /// as well, because it counts more than what they chose earlier.
     pub async fn want(&self, new: &HomeWish) -> Result<Wish> {
-        let before = self.wishes().await?.remove(&key(&new.thing)).unwrap_or_default();
-        let mut connection = self.connection().await?;
-        let (kind, id) = (kind_name(new.thing.kind), &new.thing.id);
-        if new.wish.is_empty() {
-            sqlx::query("delete from home_wishes where kind = $1 and id = $2")
-                .bind(kind)
-                .bind(id)
-                .execute(&mut *connection)
-                .await?;
-            return Ok(before);
-        }
+        let before = self.wishes().await?.remove(&key(&new.thing)).map(|(wish, _)| wish).unwrap_or_default();
         sqlx::query(
             "insert into home_wishes (kind, id, show, size, place) values ($1, $2, $3, $4, $5)
              on conflict (kind, id) do update
-             set show = excluded.show, size = excluded.size, place = excluded.place",
+             set show = excluded.show, size = excluded.size, place = excluded.place, at = excluded.at",
         )
-        .bind(kind)
-        .bind(id)
+        .bind(kind_name(new.thing.kind))
+        .bind(&new.thing.id)
         .bind(new.wish.show)
         .bind(new.wish.size.map(crate::ask::name))
         .bind(new.wish.place.map(|place| i32::try_from(place).unwrap_or(i32::MAX)))
-        .execute(&mut *connection)
+        .execute(&mut *self.connection().await?)
         .await?;
         Ok(before)
     }

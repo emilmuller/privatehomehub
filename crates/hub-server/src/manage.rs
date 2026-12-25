@@ -13,6 +13,7 @@ use hub_live::{Live, To};
 use hub_protocol::{
     Carers, ChangeRole, Device, HubLink, InviteCreated, NewHubName, NewInvite, NewPerson, NewRestorePoint, Person,
     PersonPicture, PersonSummary, Place, ProblemCode, RestorePoint, RestorePointReason, Role, clean_name,
+    contacts::Ways,
 };
 use hub_vault::{SignedInDevice, Vault, VaultError};
 use hub_web::{Administrator, ApiError, Owner, SignedIn};
@@ -37,6 +38,7 @@ pub fn router() -> Router<App> {
         .route("/people", get(people).post(add_person))
         .route("/people/{id}", delete(remove_person))
         .route("/people/{id}/name", put(rename_person))
+        .route("/people/{id}/ways", put(save_ways))
         .route("/people/{id}/carers", put(look_after).delete(hand_over))
         .route("/people/{id}/role", put(change_role))
         .route("/people/{id}/invite", post(invite))
@@ -142,6 +144,18 @@ async fn rename_person(
         private.home.rename_people(&renamed).await?;
     }
     app.live.tell(To::Everyone, ACCOUNTS);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// How to reach somebody who lives here. Everyone at home sees it.
+async fn save_ways(
+    State(app): State<App>,
+    me: SignedIn,
+    Path(person): Path<Uuid>,
+    Json(ways): Json<Ways>,
+) -> Result<StatusCode, ApiError> {
+    may_decide_for(&app, &me, person).await?;
+    app.contacts.save_person(person, ways).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
