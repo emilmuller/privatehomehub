@@ -10,9 +10,7 @@ use hub_app::{
 };
 use hub_client::{
     Error, Session,
-    protocol::{
-        customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
-    },
+    protocol::customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
 };
 use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{

@@ -26,7 +26,8 @@ const LONGEST_NAME: usize = 40;
 /// The one page that a home cannot change, because it is where people find their way back.
 const SETTINGS_NAME: &str = "Settings";
 
-const ONLY_ADMINISTRATORS: &str = "Only administrators can change the app for everyone. You can change it for yourself.";
+const ONLY_ADMINISTRATORS: &str =
+    "Only administrators can change the app for everyone. You can change it for yourself.";
 
 type Kept = (Json<Arrangement>,);
 

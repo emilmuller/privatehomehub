@@ -4,7 +4,9 @@ use hub_protocol::{
     ai::{Area, ConversationKind},
     screens::Doing,
 };
-use hub_screens::{Attempt, Brings, Change, GUIDE, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline};
+use hub_screens::{
+    Attempt, Brings, Change, GUIDE, Maker, ONLY_ADMINISTRATORS_REPLACE, Ran, Reach, Row, Task, Viewer, outline,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value};
