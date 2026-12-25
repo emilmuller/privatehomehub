@@ -8,7 +8,10 @@ use common::{TestHub, ai_role, connect, family, form, hears, owner, refusal};
 use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, SavedSession, Session,
-    protocol::{Changed, HubLink, LinkPurpose, Location, ProblemCode, RestorePointReason, Role},
+    protocol::{
+        Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason, Role, SavePlace,
+        calendar::Audience,
+    },
 };
 use hub_server::{Config, Maintenance};
 use sqlx::{Connection, PgConnection};
@@ -88,6 +91,24 @@ async fn setting_up_signing_in_and_inviting() {
     let known = anna_session.location().await.unwrap().unwrap();
     assert_eq!((known.address.as_str(), known.latitude), ("Storgata 12, 0155 Oslo", 69.65));
     assert_eq!(known.country.as_deref(), Some("NO"));
+
+    // Saved places are for the family, or for nobody else.
+    let place = |name: &str| NewPlace { name: name.into(), address: String::new(), latitude: 59.9, longitude: 10.7 };
+    let names = async |session: &Session| {
+        let places = session.saved_places().await.unwrap();
+        places.into_iter().map(|saved| saved.place.name).collect::<Vec<_>>()
+    };
+    let shared = SavePlace { audience: Audience::Family, place: place("Kindergarten") };
+    let secret = SavePlace { audience: Audience::OnlyMe, place: place("Jeweller") };
+    let (shared, secret) = (first.save_place(&shared).await.unwrap(), first.save_place(&secret).await.unwrap());
+    assert_eq!(names(&first).await, ["Jeweller", "Kindergarten"]);
+    assert_eq!(names(&anna_session).await, ["Kindergarten"]);
+    assert_eq!(refusal(anna_session.rename_place(secret.id, "Shop").await.unwrap_err()), ProblemCode::NotFound);
+    assert_eq!(refusal(anna_session.remove_place(secret.id).await.unwrap_err()), ProblemCode::NotFound);
+    anna_session.rename_place(shared.id, "School").await.unwrap();
+    first.remove_place(secret.id).await.unwrap();
+    assert_eq!(names(&first).await, ["School"]);
+
     first.rename_hub("The cabin").await.unwrap();
     assert_eq!(anna_session.me().await.unwrap().hub.name, "The cabin");
 

@@ -43,7 +43,7 @@ impl Side {
                 Event::Wait(until) => break self.until = until,
                 Event::Transmit { from, to, data } => self.network.send(now, Packet { from, to, data }),
                 Event::Connected => self.connected = Some(now - start),
-                Event::Picture(_, _, picture) => self.pictures.push((picture.at, now - start)),
+                Event::Picture(_, _, picture, shown) => self.pictures.push((picture.at, shown - start)),
                 Event::WholeWanted(_) => self.whole = true,
                 Event::Split(_) | Event::Seats | Event::Interrupted => {}
             }

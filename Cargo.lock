@@ -6807,6 +6807,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-atlas-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-calendar-ui",
+ "hub-client",
+ "hub-files-ui",
+ "hub-map",
+ "hub-map-ui",
+ "hub-messages-ui",
+ "hub-ui",
+ "jiff 1.1.1",
+ "serde",
+ "serde_json",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "hub-audio"
 version = "0.1.0"
 dependencies = [
@@ -7212,6 +7232,7 @@ dependencies = [
  "futures",
  "hub-calendar",
  "hub-dates",
+ "hub-front",
  "hub-home",
  "hub-live",
  "hub-notice",
@@ -7259,6 +7280,7 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-apps-ui",
+ "hub-atlas-ui",
  "hub-calendar-ui",
  "hub-calls-ui",
  "hub-chat-ui",
@@ -7420,11 +7442,13 @@ dependencies = [
  "futures",
  "hub-blobs",
  "hub-calendar",
+ "hub-front",
  "hub-home",
  "hub-homes",
  "hub-index",
  "hub-live",
  "hub-media",
+ "hub-notice",
  "hub-places",
  "hub-protocol",
  "hub-reader",
@@ -7481,6 +7505,27 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "markdown",
+]
+
+[[package]]
+name = "hub-front"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "hub-home",
+ "hub-notice",
+ "hub-protocol",
+ "hub-vault",
+ "hub-web",
+ "jiff 1.1.1",
+ "jiff-sqlx",
+ "serde",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -8139,6 +8184,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures",
+ "hub-front",
  "hub-home",
  "hub-icons",
  "hub-internet",
@@ -8423,6 +8469,7 @@ dependencies = [
  "hub-calendar",
  "hub-dates",
  "hub-emoji",
+ "hub-front",
  "hub-home",
  "hub-icons",
  "hub-live",
@@ -8534,6 +8581,7 @@ dependencies = [
  "hub-day",
  "hub-export",
  "hub-files",
+ "hub-front",
  "hub-home",
  "hub-homes",
  "hub-import",
@@ -8914,8 +8962,10 @@ dependencies = [
  "hub-astronomy",
  "hub-calendar",
  "hub-dates",
+ "hub-front",
  "hub-home",
  "hub-live",
+ "hub-notice",
  "hub-protocol",
  "hub-vault",
  "hub-web",

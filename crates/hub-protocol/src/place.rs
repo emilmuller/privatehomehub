@@ -1,4 +1,7 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::calendar::Audience;
 
 /// Somewhere on Earth, with the words people use for it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,4 +77,62 @@ pub struct MapPlace {
     pub phone: Option<String>,
     #[serde(default)]
     pub website: Option<String>,
+}
+
+/// A place that somebody wants to find again, such as the school or the cabin. The AI knows them too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedPlace {
+    pub id: Uuid,
+    pub audience: Audience,
+    #[serde(flatten)]
+    pub place: NewPlace,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewPlace {
+    pub name: String,
+    #[serde(default)]
+    pub address: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavePlace {
+    pub audience: Audience,
+    #[serde(flatten)]
+    pub place: NewPlace,
+}
+
+/// What people wrote as the place of something, to find it on the map.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindPlaces {
+    pub places: Vec<String>,
+    /// Around here, if nothing else is said.
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Photos that were taken close to each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhotosThere {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub count: u32,
+    /// The newest of them.
+    pub photo: Uuid,
+    /// Where all of them are.
+    pub area: MapArea,
+}
+
+/// A part of the map, in degrees, and how large a group of photos may be.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MapArea {
+    pub south: f64,
+    pub west: f64,
+    pub north: f64,
+    pub east: f64,
+    /// In degrees of longitude.
+    #[serde(default)]
+    pub apart: f64,
 }

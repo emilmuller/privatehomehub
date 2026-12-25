@@ -1,5 +1,7 @@
+use serde::{Deserialize, Serialize};
+
 /// Somewhere on Earth, in degrees.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Spot {
     pub latitude: f64,
     pub longitude: f64,
@@ -130,7 +132,7 @@ fn turn(size: u64, x: u64, y: u64, right: u64, down: u64) -> (u64, u64) {
 }
 
 /// What the map is passed on in: everything in a tile, for a few steps of `z`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Piece {
     pub level: u8,
     pub x: u32,

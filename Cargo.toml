@@ -62,6 +62,7 @@ hub-map = { path = "crates/hub-map" }
 hub-map-ui = { path = "crates/hub-map-ui" }
 hub-position = { path = "crates/hub-position" }
 hub-atlas = { path = "crates/hub-atlas" }
+hub-atlas-ui = { path = "crates/hub-atlas-ui" }
 hub-live = { path = "crates/hub-live" }
 hub-looks = { path = "crates/hub-looks" }
 hub-elements-ui = { path = "crates/hub-elements-ui" }
@@ -70,6 +71,7 @@ hub-export = { path = "crates/hub-export" }
 hub-export-ui = { path = "crates/hub-export-ui" }
 hub-format = { path = "crates/hub-format" }
 hub-files = { path = "crates/hub-files" }
+hub-front = { path = "crates/hub-front" }
 hub-meet = { path = "crates/hub-meet" }
 hub-guests = { path = "crates/hub-guests" }
 hub-media = { path = "crates/hub-media" }

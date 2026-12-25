@@ -82,7 +82,7 @@ pub use section::{
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
-pub use undo::{can_undo, did_not_work, gone, is_anything_done, undo};
+pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
 pub use windows::{
     Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, follow_window, forget_window_set,
     frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab, now_showing, on_windows_change, open_tab,

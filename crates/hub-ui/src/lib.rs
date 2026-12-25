@@ -31,6 +31,7 @@ mod faces;
 mod field;
 mod file_icon;
 mod file_kind;
+mod flow;
 mod focus;
 mod frame;
 mod glass;
@@ -79,12 +80,13 @@ pub use copyable::Copyable;
 pub use dialog::{
     Asked, Sure, close_dialog, close_dialogs, dialog_buttons, dialog_content, open_beside, open_dialog, open_one_beside,
 };
-pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, with_list};
+pub use drawer::{AfterClick, Beside, close_list, list_folds, list_room, open_list, with_list};
 pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
 pub use file_kind::{is_markdown, is_text};
+pub use flow::{Flow, flow};
 pub use frame::{
     Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
@@ -101,8 +103,8 @@ pub use outside::{Backdrop, Place, Scene, Sky, Weather};
 pub use page::{PAGE_WIDTH, page, row};
 pub use painting::Painting;
 pub use parts::{
-    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, glance, glance_with, head,
-    name_and_time, plate, progress_ring, progress_ring_on, two_lines, words_below,
+    Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,
+    progress_ring, progress_ring_on, two_lines, words_below,
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of, home_sign};

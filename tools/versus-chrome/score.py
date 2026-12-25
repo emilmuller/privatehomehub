@@ -105,7 +105,11 @@ def score_pictures(ffmpeg, film, path, seconds):
         near = late[(times > now - 1000) & (times < now + 1000)]
         if last >= 0:
             behind = np.median(near) if near.size else middle
-            n = min(max(round((now - behind) * PACE / 1000), 0), seconds * PACE)
+            due = (now - behind) * PACE / 1000
+            n = all_of_them[last][2]
+            # Nobody sees whether a picture comes one picture earlier or later than the others.
+            if not -1 < due - n < 2:
+                n = min(max(int(due), 0), seconds * PACE)
             shown.append((slot, n, all_of_them[last]))
     good = vmaf(ffmpeg, film, path, shown)
     at = np.array([slot for slot, _, _ in shown]) / PACE

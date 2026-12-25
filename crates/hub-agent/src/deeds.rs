@@ -418,9 +418,40 @@ pub static DEEDS: &[Deed] = &[
         "PUT",
         "/photos/home",
         Mine,
-        "{ shows: \"mix\" | \"theme\" | { album: id } | { photo: id }, changes: \"every_time\" | \"hourly\" | \"daily\" }",
-        "Which photos the person sees at the top of Home. Usually mix and daily. With `theme` it is the scene of their \
-         theme instead of a photo.",
+        "{ photo: id | null }",
+        "Keeps one photo on the person's Home. With null the hub chooses another one of the best every day, as usual. \
+         Whether there is a photo at all, or the scene of their theme, or neither, is decided with home.wish for the \
+         things `photo` and `theme`.",
+    ),
+    deed(
+        "home.page",
+        "GET",
+        "/home/page?time_zone",
+        Looks,
+        "",
+        "What is on the person's Home page now, the most important first, with why it is there, and in `others` what else \
+         could be there. You choose it for them ahead of time. What they decided by hand is in `wish`. Anyone in the \
+         room can see it, so there is nothing private on it.",
+    ),
+    deed(
+        "home.wish",
+        "PUT",
+        "/home/page/wish",
+        Mine,
+        "{ thing: { kind: string, id?: string } /* from home.page */, show?: boolean, size?: \"small\" | \"medium\" | \
+         \"large\" | \"background\", place?: number }",
+        "What the person wants of one thing on Home, in the place of what they wanted of it before: always there with show \
+         true, never with false, a size it can have, and how many things are before it. Whatever you leave out is \
+         chosen automatically. The answer is what they wanted before, which undoes it.",
+    ),
+    deed(
+        "home.automatic",
+        "PUT",
+        "/home/page/automatic?time_zone",
+        Mine,
+        "{ automatic: boolean }",
+        "Whether the person's Home page follows what is going on. With false it stays as it is now, except for what is \
+         urgent. Undo it with the other one.",
     ),
     // The home
     deed(

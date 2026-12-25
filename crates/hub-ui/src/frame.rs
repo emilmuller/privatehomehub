@@ -170,6 +170,7 @@ pub struct Toolbar {
     title: SharedString,
     detail: Option<SharedString>,
     left: Vec<AnyElement>,
+    middle: Option<AnyElement>,
     right: Vec<AnyElement>,
     bare: bool,
     inner: bool,
@@ -214,6 +215,12 @@ impl Toolbar {
     /// A tool next to the title.
     pub fn left(mut self, tool: impl IntoElement) -> Self {
         self.left.push(tool.into_any_element());
+        self
+    }
+
+    /// In the middle of the window. It gets narrower and makes room when what is at both ends needs it.
+    pub fn middle(mut self, tool: impl IntoElement) -> Self {
+        self.middle = Some(tool.into_any_element());
         self
     }
 
@@ -327,7 +334,24 @@ impl RenderOnce for Toolbar {
         };
         // Tools are not for moving the window. Without this Windows would take every click on them for that.
         let tools = |tools: Vec<AnyElement>| tools.into_iter().map(|tool| div().flex_none().occlude().child(tool));
-        div()
+        let has_buttons = at_top && style.platform != Platform::MacOs;
+        let buttons = has_buttons.then(|| window_buttons(&style, window));
+        let lead = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .pl(edge)
+            .children(menu)
+            .children(before)
+            .children(lead)
+            // Something else can be in its place, such as a path.
+            .children(has_title.then(|| div().flex().min_w_0().pr(px(8.)).child(title)))
+            .children(tools(self.left));
+        let right = tools(self.right);
+        let bar = div()
             .id("title-bar")
             .relative()
             .flex()
@@ -335,27 +359,29 @@ impl RenderOnce for Toolbar {
             .w_full()
             .h(style.metrics.title_bar_height)
             .when(!self.bare, |this| this.border_b_1().border_color(c.divider))
-            .child(drag_area())
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .pl(edge)
-                    .pr(px(8.))
-                    .children(menu)
-                    .children(before)
-                    .children(lead)
-                    // Something else can be in its place, such as a path.
-                    .children(has_title.then(|| div().flex().min_w_0().pr(px(8.)).child(title)))
-                    .children(tools(self.left))
-                    .child(div().flex_1())
-                    .children(tools(self.right)),
-            )
-            .when(at_top && style.platform != Platform::MacOs, |this| this.child(window_buttons(&style, window)))
+            .child(drag_area());
+        match self.middle {
+            // What is at both ends takes the same room, as long as there is enough for it.
+            Some(middle) => {
+                let side = |this: Div| {
+                    let mut this = this.flex_1();
+                    this.style().flex_basis = Some(px(0.).into());
+                    this.style().min_size.width = Some(gpui_kit::Length::Auto);
+                    this
+                };
+                bar.child(side(lead).pr(px(12.)))
+                    .child(div().relative().flex().flex_initial().min_w_0().items_center().occlude().child(middle))
+                    .child(
+                        side(div())
+                            .relative()
+                            .flex()
+                            .justify_end()
+                            .child(div().flex().items_center().gap(px(6.)).pl(px(12.)).pr(px(8.)).children(right))
+                            .children(buttons),
+                    )
+            }
+            None => bar.child(lead.pr(px(8.)).child(div().flex_1()).children(right)).children(buttons),
+        }
     }
 }
 

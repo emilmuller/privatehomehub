@@ -15,7 +15,7 @@ for weather in ${4:-$($program weathers)}; do
       $program ours "$weather" in/niklas.yuv in/speech.wav "$out" > "$out/log"
     else
       best=$([ "$who" = best ] && echo best || true)
-      timeout 100 node "$here/chrome.cjs" $program "$weather" in/niklas.yuv in/speech.wav "$out" $best > "$out/log" 2>&1 \
+      timeout 150 node "$here/chrome.cjs" $program "$weather" in/niklas.yuv in/speech.wav "$out" $best > "$out/log" 2>&1 \
         || { echo "$who-$weather did not work"; continue; }
     fi
     "$2" "$here/score.py" in/niklas.yuv ff/bin/ffmpeg "$out"

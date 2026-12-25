@@ -21,7 +21,7 @@ static PLACES: &[Section] = &[
     hub_chat_ui::ASSISTANT,
     hub_calendar_ui::CALENDAR,
     hub_mail_ui::MAIL,
-    hub_messages_ui::MAP,
+    hub_atlas_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
     hub_wiki_ui::WIKI,
@@ -38,6 +38,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
         "You",
         &[
             pages::APPEARANCE,
+            pages::HOME_SCREEN,
             pages::CUSTOMIZE,
             pages::DEVICES,
             pages::PASSKEYS,
