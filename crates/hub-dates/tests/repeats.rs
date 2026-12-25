@@ -1,6 +1,6 @@
 use hub_dates::{
-    DateError, catalogue, day_start, describe, expand, happens_at, move_rule, next, read::KnownPerson,
-    read::read_event, stop_before, tidy_rule, time_zone,
+    DateError, catalogue, day_start, describe, end_on, expand, happens_at, move_rule, next, read::KnownPerson,
+    read::read_event, stop_before, tidy_rule, time_zone, without_end,
 };
 use hub_protocol::calendar::{Anchor, DayRule, Meaning, ReadText, Repeat, Shift, When};
 use jiff::civil::{Date, DateTime, date};
@@ -114,6 +114,18 @@ fn ends_are_understood_as_other_calendars_write_them() {
     assert_eq!(repeat, rule("FREQ=WEEKLY;UNTIL=20260119T090000"));
     assert_eq!(starts(&when, &repeat, date(2026, 1, 1), date(2027, 1, 1)).len(), 3);
     assert_eq!(describe(&when, &repeat), "Every Monday, until 19 January 2026");
+}
+
+#[test]
+fn an_end_replaces_the_old_one() {
+    let (day, last) = (date(2026, 12, 22), date(2027, 1, 2));
+    let daily = rule("FREQ=DAILY;COUNT=3");
+    let ends = end_on(&days(day, day), &daily, last);
+    assert_eq!(ends, rule("FREQ=DAILY;UNTIL=20270102"));
+    assert_eq!(without_end(&ends), (rule("FREQ=DAILY"), Some(last)));
+    assert_eq!(without_end(&daily), (daily.clone(), None));
+    let timed = end_on(&times("2026-12-22T17:00", "2026-12-22T18:00"), &ends, last);
+    assert_eq!(timed, rule("FREQ=DAILY;UNTIL=20270102T235959"));
 }
 
 #[test]

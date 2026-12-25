@@ -366,10 +366,11 @@ impl Guest {
     fn item(&self, item: Item) -> Item {
         let mut tags = item.tags;
         // Somebody here can have the same name, and this is not their portrait.
-        tags.extend(item.person.map(|text| Tag { text, color: None }));
+        tags.extend(item.person.into_iter().chain(item.people).map(|text| Tag { text, color: None }));
         Item {
             tags,
             person: None,
+            people: vec![],
             check: self.press(item.check),
             press: self.press(item.press),
             buttons: item.buttons.into_iter().filter_map(|button| self.button(button)).collect(),

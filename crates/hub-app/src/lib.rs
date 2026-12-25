@@ -99,7 +99,7 @@ pub use taskbar::{OPEN, Quick, fill_taskbar_menus};
 pub use themes::HomeThemes;
 pub use undo::{can_undo, did_not_work, gone, is_anything_done, keep_clear, undo};
 pub use visible::{add_group, ask_for_whom, choose_people, edit_group, for_whom, seen_by_option, visible_to};
-pub use who::who;
+pub use who::{names, who};
 pub use windows::{
     InTab, Thing, Things, app_id, bring_back, can_bring_back, close_own_windows, close_tab, connection_line,
     follow_window, forget_window_set, frame, gather, is_on_top, keep_windows_for_later, new_tab, next_tab,

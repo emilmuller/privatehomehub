@@ -150,10 +150,11 @@ impl MailPage {
                     .child(smooth("mail-needs").in_gap(px(10.)).children(needs)),
             )
             .child(div().flex_1().min_h_0().child(content).rise(("list", self.turn), 0));
-        div()
+        let on_key = cx.listener(|this, key: &ListKey, window, cx| this.on_key(*key, window, cx));
+        self.keys
+            .around(div(), self.rows(cx), move |key, window, cx| on_key(&key, window, cx))
             .size_full()
             .key_context(KEYS)
-            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Next, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &Before, window, cx| this.step(-1, window, cx)))
             .on_action(cx.listener(|this, _: &Archive, window, cx| {
@@ -284,8 +285,8 @@ impl MailPage {
                 let is_open = this.chosen.is_empty() && open == Some(line.id);
                 let labels = labels.iter().filter(|label| line.labels.contains(&label.id) && Some(label.id) != here);
                 let labels: Vec<&Label> = labels.collect();
-                let look = lines::Look { mine: &mine, labels: &labels, is_open, is_chosen, says_to_answer };
-                this.row(line, &look, &now, cx)
+                let look = lines::Look { mine: &mine, labels: &labels, is_chosen, says_to_answer };
+                this.row(line, &look, is_open || is_chosen, &now, cx)
             });
             rows.collect::<Vec<_>>()
         });
@@ -293,7 +294,14 @@ impl MailPage {
         with_bar(list.size_full().px(px(6.)), &self.scroll).into_any_element()
     }
 
-    fn row(&self, line: &ThreadLine, look: &lines::Look, now: &ZonedDateTime, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        line: &ThreadLine,
+        look: &lines::Look,
+        is_selected: bool,
+        now: &ZonedDateTime,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = line.id;
         let tool = |name: &'static str, icon: Icon, hint: &'static str, change: Change, cx: &mut Context<Self>| {
             Button::icon_only((name, id.as_u64_pair().1), icon, hint).on_click(cx.listener(
@@ -340,7 +348,8 @@ impl MailPage {
         });
         let threads = if look.is_chosen { self.chosen.iter().copied().collect() } else { vec![id] };
         let dragged = DraggedMail { threads, name: words::subject(&line.subject), held: Point::default() };
-        lines::draw(line, look, now, tools, choose, cx)
+        self.keys
+            .row(lines::draw(line, look, now, tools, choose, cx), is_selected, cx)
             .on_drag(dragged, |dragged, held, _, cx| {
                 let dragged = DraggedMail { held, ..dragged.clone() };
                 cx.new(|_| dragged)
