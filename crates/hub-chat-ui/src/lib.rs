@@ -31,6 +31,7 @@ mod ideas;
 mod jobs;
 mod json;
 mod list;
+mod mention;
 mod mind;
 mod model;
 pub mod motion;

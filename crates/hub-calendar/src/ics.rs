@@ -244,6 +244,7 @@ impl Reader<'_> {
             reminders: self.reminders(event),
             people: vec![],
             about: vec![],
+            meeting: None,
         };
         let mut row = Row::new(details, Some(self.person));
         row.uid = event.uid().map(Into::into);
