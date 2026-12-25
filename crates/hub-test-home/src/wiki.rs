@@ -1,7 +1,7 @@
 //! What the family wants to be remembered, and the pages that the pretend keeper of the wiki makes of it and of their
 //! documents.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::ensure;
 use hub_client::{
@@ -29,6 +29,9 @@ const COURSE: &str = "Alice has wished for a ceramics course since the summer";
 const BOILER_MANUAL: &str = "Boiler manual.pdf";
 const INSURANCE: &str = "Insurance 2026.pdf";
 const PAINT: &str = "Paint colours.md";
+
+/// How long the hub may take to read the documents, and the keeper to write the pages.
+const LONGEST: Duration = Duration::from_secs(60);
 
 /// A line of a page, the memo or the document that says so, and its words there. Headings have neither.
 type Line = (&'static str, &'static str, &'static str);
@@ -196,21 +199,29 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
         who.add_wiki_memo(&NewWikiMemo { of, text: text.into() }).await?;
     }
     // The keeper can only rest a line on what the hub has read.
-    let written = ["blue tap under the boiler", "Fjordtrygg Forsikring", "Morning Mist"];
-    until("the documents to be read", async || {
-        for text in written {
-            let find = Find { text: text.into(), most: 1, ..Find::default() };
-            if family.bob.find(&find).await?.finds.is_empty() {
-                return Ok(false);
+    let written =
+        [(BOILER_MANUAL, "blue tap under the boiler"), (INSURANCE, "Fjordtrygg Forsikring"), (PAINT, "Morning Mist")];
+    until_none_is_missing(async || {
+        let mut missing = Vec::new();
+        for (document, words) in written {
+            // With an embedding model, the search always finds something.
+            let find = Find { text: words.into(), most: 10, is_long: true, ..Find::default() };
+            let finds = family.bob.find(&find).await?.finds;
+            if !finds.iter().any(|found| found.title == document && found.text.contains(words)) {
+                missing.push(document);
             }
         }
-        Ok(true)
+        Ok(missing)
     })
     .await?;
     family.bob.ai().tidy().await?;
-    // Mia is only there if somebody spoke about her in a chat of the whole family.
-    let least = PAGES.len() - 1;
-    until("the pages of the wiki", async || Ok(family.bob.wiki().await?.len() >= least)).await?;
+    until_none_is_missing(async || {
+        let cards = family.bob.wiki().await?;
+        let is_there = |page: &Page| cards.iter().any(|card| card.of == page.of && card.name == page.name);
+        // Mia is only there if somebody spoke about her in a chat of the whole family.
+        Ok(PAGES.iter().filter(|page| page.name != "Mia" && !is_there(page)).map(|page| page.name).collect())
+    })
+    .await?;
 
     let boiler = page(&family.bob, "Boiler").await?;
     let text =
@@ -221,14 +232,16 @@ pub async fn fill(family: &Family) -> anyhow::Result<()> {
     save(&family.alice, &cabin, text).await
 }
 
-async fn until(what: &str, is_so: impl AsyncFn() -> anyhow::Result<bool>) -> anyhow::Result<()> {
-    for _ in 0..240 {
-        if is_so().await? {
+async fn until_none_is_missing(missing: impl AsyncFn() -> anyhow::Result<Vec<&'static str>>) -> anyhow::Result<()> {
+    let began = Instant::now();
+    loop {
+        let missing = missing().await?;
+        if missing.is_empty() {
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        ensure!(began.elapsed() < LONGEST, "Waited too long for {}", missing.join(", "));
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    anyhow::bail!("Waited too long for {what}")
 }
 
 async fn page(who: &Session, name: &str) -> anyhow::Result<WikiPage> {

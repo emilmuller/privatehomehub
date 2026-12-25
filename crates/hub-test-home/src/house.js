@@ -32,6 +32,7 @@ const EVERYTHING = [
     scene('good-night', 'Good night'),
     scene('film', 'Movie night'),
     scene('away', 'Everyone is out'),
+    scene('smoke', 'Test the smoke alarm'),
     { key: 'alarm', name: 'Alarm', kind: 'alarm', state: 'disarmed', is_on: false, can: ['mode', 'disarm'],
       careful: ['disarm'], details: { modes: ['armed_home', 'armed_away', 'armed_night'] } },
     sensor('power', null, 'Electricity', 'power', 1240, 'W'),
@@ -136,6 +137,10 @@ function control(device, command, to) {
 
 function run_scene(key) {
     const all = rows('devices');
+    if (key === 'smoke') {
+        const is_on = !all.find(it => it.key === 'kitchen-smoke').is_on;
+        return save('devices', { key: 'kitchen-smoke', is_on, state: is_on ? 'detected' : 'clear' });
+    }
     const some = (wanted, columns) => all.filter(wanted).map(it => ({ key: it.key, ...columns(it) }));
     const lamps = some(it => it.kind === 'light', SIMPLE.off);
     const doors = some(it => it.kind === 'lock', SIMPLE.lock);

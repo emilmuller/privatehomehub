@@ -10,8 +10,8 @@ use std::{
 };
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Global, RenderImage, Task};
-use hub_app::{Account, online, open};
+use gpui_kit::{App, Context, Entity, Global, RenderImage, SharedString, Task};
+use hub_app::{Account, online, open, words};
 use hub_client::{
     Error,
     protocol::{File, PreviewSize},
@@ -53,6 +53,8 @@ pub struct Pictures {
     wanted: Vec<Key>,
     loading: HashSet<Key>,
     failed: HashSet<Key>,
+    /// Why there is not even a small picture of a photo.
+    absent: HashMap<Uuid, SharedString>,
     bytes: usize,
     clock: u64,
     pub(crate) movement: Option<Movement>,
@@ -78,6 +80,7 @@ impl Pictures {
             wanted: Vec::new(),
             loading: HashSet::new(),
             failed: HashSet::new(),
+            absent: HashMap::new(),
             bytes: 0,
             clock: 0,
             movement: None,
@@ -109,6 +112,11 @@ impl Pictures {
     /// The picture if it is there, for a photo of which the hub has made none yet.
     pub fn kept(&self, id: Uuid, size: PreviewSize) -> Option<Picture> {
         self.kept.get(&(id, size)).map(|kept| kept.picture.clone())
+    }
+
+    /// What to say about a photo that somebody opens and that does not come.
+    pub fn absent(&self, id: Uuid) -> Option<SharedString> {
+        self.absent.get(&id).cloned()
     }
 
     /// The blur that stands in for a picture.
@@ -156,6 +164,7 @@ impl Pictures {
                         Err(error) => {
                             tracing::debug!(%error, "a preview did not arrive");
                             this.failed.insert(key);
+                            this.absent.insert(key.0, words::explain(&error));
                             cx.spawn(async move |this, cx| {
                                 cx.background_executor().timer(PAUSE).await;
                                 this.update(cx, |this, cx| {
@@ -202,6 +211,7 @@ impl Pictures {
     }
 
     fn keep(&mut self, key: Key, image: Arc<RenderImage>, cx: &mut Context<Self>) {
+        self.absent.remove(&key.0);
         let size = image.size(0);
         let bytes = size.width.0 as usize * size.height.0 as usize * 4;
         self.bytes += bytes;

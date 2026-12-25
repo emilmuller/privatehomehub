@@ -12,10 +12,11 @@ use jiff::{SignedDuration, Timestamp};
 use crate::family::Family;
 
 pub async fn keep(family: &Family, scratch: &Path) -> anyhow::Result<()> {
-    let boiler = "- Serviced every May by Lars from Varme & Vann\n- The valve is behind the white panel in the cellar";
-    know(&family.bob, Audience::Home, "Boiler", "How to look after the boiler", boiler).await?;
-    let mia = "- Emma's best friend since first grade\n- Can't have strawberries, she gets a rash";
-    know(&family.alice, Audience::Home, "Mia", "Emma's best friend", mia).await?;
+    // The keeper of the wiki makes pages of its own later, so these are about something else.
+    let garden = "- Lars from Trær & Hage prunes the apple tree every March\n- The tap for the hose is behind the shed";
+    know(&family.bob, Audience::Home, "Garden", "How to look after the garden", garden).await?;
+    let nora = "- Emma's piano teacher since first grade\n- Comes on Wednesdays, and is afraid of dogs";
+    know(&family.alice, Audience::Home, "Nora", "Emma's piano teacher", nora).await?;
     know(&family.bob, Audience::Private, "Presents", "Ideas for presents", "- Alice looks at the red kayak a lot")
         .await?;
 

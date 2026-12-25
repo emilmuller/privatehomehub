@@ -4,7 +4,7 @@
 use std::{
     convert::Infallible,
     net::SocketAddr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -215,14 +215,14 @@ async fn answer(Json(request): Json<Value>) -> Result<Sse<impl Stream<Item = Res
         let chunk = |delta: Value| Ok(Event::default().data(json!({ "choices": [{ "delta": delta }] }).to_string()));
         for words in few_words(say.thinking) {
             yield chunk(json!({ "reasoning_content": words }));
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            pause(60).await;
         }
         for words in few_words(&say.made) {
             yield chunk(json!({ "content": words }));
-            tokio::time::sleep(Duration::from_millis(70)).await;
+            pause(70).await;
         }
         for (index, (name, input)) in say.calls.iter().enumerate() {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            pause(500).await;
             let id = format!("call_{}_{index}", jiff::Timestamp::now().as_nanosecond());
             let function = json!({ "name": name, "arguments": input.to_string() });
             yield chunk(json!({ "tool_calls": [{ "index": index, "id": id, "function": function }] }));
@@ -239,6 +239,20 @@ async fn answer(Json(request): Json<Value>) -> Result<Sse<impl Stream<Item = Res
         yield Ok(Event::default().data(end.to_string()));
     };
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+/// Whether it takes its time.
+static IS_WATCHED: AtomicBool = AtomicBool::new(false);
+
+/// From now on it writes as slowly as a real one, for people who look at it. A home is ready sooner without that.
+pub fn be_watched() {
+    IS_WATCHED.store(true, Ordering::Relaxed);
+}
+
+async fn pause(milliseconds: u64) {
+    if IS_WATCHED.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(milliseconds)).await;
+    }
 }
 
 fn few_words(text: &str) -> Vec<String> {
