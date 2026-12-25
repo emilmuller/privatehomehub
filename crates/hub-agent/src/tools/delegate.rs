@@ -25,15 +25,8 @@ pub struct DelegateInput {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct HandOverInput {
-    /// Why, in one sentence.
-    why: String,
-    /// The things to give away, each to a conversation of its own, while you go on with the rest. Leave it out if all that
-    /// is left here is too hard for you.
-    #[serde(default)]
+    /// The things to give away, each to a conversation of its own, while you go on with the rest.
     things: Vec<Matter>,
-    /// True if nearly every time of this task needs a stronger model, so that it does it right away from now on.
-    #[serde(default)]
-    every_time: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -45,24 +38,19 @@ pub struct Matter {
     what: String,
 }
 
-/// Regular work begins with a small model, see [`CreateInput`](super::schedule::CreateInput). It gives away what is too hard for
-/// it, one thing at a time, so that a question about one of them holds up nothing else.
+/// One time of a task can bring several things, such as three mails. What has to wait for somebody goes on by itself, so that a
+/// question about one of them holds up nothing else.
 pub struct HandOver;
 
 impl Job for HandOver {
     type Input = HandOverInput;
     const NAME: &'static str = "hand_over";
-    const ABOUT: &'static str = "Gives single things of this task to conversations of their own, where a strong model does \
-        them. Use it as soon as something takes judgement or good writing, when things contradict each other, when a mistake \
-        would matter, and when a question to the person would hold up the rest. Without things, a stronger model goes on right \
-        here with everything you found.";
+    const ABOUT: &'static str = "Gives single things of this task to conversations of their own. Use it when several things \
+        came at once and one of them has to wait for the person, so that it does not hold up the rest.";
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        match input.things.as_slice() {
-            [] => format!("Switching to a stronger model: {}", input.why),
-            things => things.iter().map(|thing| thing.title.as_str()).collect::<Vec<_>>().join(", "),
-        }
+        input.things.iter().map(|thing| thing.title.as_str()).collect::<Vec<_>>().join(", ")
     }
 
     /// Whatever was given away once is not given away again.
@@ -73,29 +61,18 @@ impl Job for HandOver {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let account = &work.account;
         let task = work.task().ok_or_else(|| Failure("There is no task any more".into()))?;
-        if input.every_time {
-            timer::give_to(account, task, None).await?;
+        let count = input.things.len();
+        if count == 0 {
+            return Err(Failure("Say what to give away".into()));
         }
-        if !input.things.is_empty() {
-            let count = input.things.len();
-            for thing in input.things.into_iter().take(MOST_THINGS) {
-                timer::give_away(account, task, &thing.title, &thing.what, work.secrecy()).await?;
-            }
-            let left = match count.saturating_sub(MOST_THINGS) {
-                0 => String::new(),
-                left => format!(" The last {left} were too many at once, so give them away next."),
-            };
-            return Ok(format!("Someone else takes care of that now, so leave it alone.{left}").into());
+        for thing in input.things.into_iter().take(MOST_THINGS) {
+            timer::give_away(account, task, &thing.title, &thing.what, work.secrecy()).await?;
         }
-        sqlx::query("update conversations set model = null where id = $1")
-            .bind(work.talk.shown.id)
-            .execute(&account.books.pool)
-            .await?;
-        if let Some(talk) = account.books.talk(work.talk.shown.id).await? {
-            account.show(talk.shown);
-        }
-        Ok("You are the stronger model now, so write mail and ask questions yourself. Go on from here, and look again at \
-            what does not seem right.".into())
+        let left = match count.saturating_sub(MOST_THINGS) {
+            0 => String::new(),
+            left => format!(" The last {left} were too many at once, so give them away next."),
+        };
+        Ok(format!("That is taken care of now, so leave it alone here.{left}").into())
     }
 }
 

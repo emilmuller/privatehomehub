@@ -321,7 +321,7 @@ mod tests {
     }
 
     fn line(name: &str, days: i64) -> ThreadLine {
-        let party = |name: &str, address: &str| Party { name: name.into(), address: address.into() };
+        let party = |name: &str, address: &str| Party::new(name, address);
         ThreadLine {
             id: Uuid::from_u128(days as u128),
             mailbox: Uuid::nil(),
@@ -399,7 +399,7 @@ mod tests {
             .unwrap(),
             when: times(29, 18),
             repeats: None,
-            from: Some(Party { name: "Kari Holm".into(), address: "kari@holm.example".into() }),
+            from: Some(Party::new("Kari Holm", "kari@holm.example")),
             guests: vec![],
             link: None,
             answer: None,

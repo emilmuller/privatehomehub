@@ -475,4 +475,19 @@ mod tests {
         let text = "Size 38 [^1]\n\n## Shoes\nRed\n\n[^1]: “38 now”, Anna\n[^2]: Bill\n";
         assert_eq!(without_definitions(text), "Size 38 [^1]\n\n## Shoes\nRed");
     }
+    #[test]
+    fn the_number_of_a_source_stands_behind_the_words() {
+        let text = "Leaks since May\n\n| Code | Means |\n|---|---|\n| E04 | Too little water |\n";
+        let behind = |words: &str| {
+            let place = behind_line(text, text.find(words).unwrap() + 1);
+            text[..place].lines().last().unwrap().to_owned()
+        };
+        assert_eq!(behind("since"), "Leaks since May");
+        assert_eq!(behind("Code"), "| Code | Means");
+        assert_eq!(behind("---|---"), "| Code | Means");
+        assert_eq!(behind("little"), "| E04 | Too little water");
+        assert_eq!(behind_line(text, 16), 15, "a new line that is still empty");
+        assert_eq!(behind_line(text, 0), text.len() - 3, "nobody has been in the text");
+        assert_eq!(behind_line("", 0), 0);
+    }
 }

@@ -218,9 +218,14 @@ impl MailPage {
     }
 
     /// An email that begins a conversation, as long as it waits for its time.
-    pub(super) fn waiting_pane(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Something that goes out later, if it is open.
+    pub(super) fn waiting_draft(&self, cx: &App) -> Option<Box<Draft>> {
         let id = self.waiting?;
-        let draft = self.post.read(cx).drafts.iter().find(|draft| draft.id == id)?.clone();
+        self.post.read(cx).drafts.iter().find(|draft| draft.id == id).cloned().map(Box::new)
+    }
+
+    pub(super) fn waiting_pane(&self, draft: &Draft, cx: &mut Context<Self>) -> AnyElement {
+        let id = draft.id;
         let style = cx.style();
         let this = cx.weak_entity();
         let act = move |act: leaving::Act, window: &mut Window, cx: &mut App| {
@@ -229,7 +234,7 @@ impl MailPage {
                 leaving::Act::SendNow => this.send_scheduled(id, None, cx),
             });
         };
-        let pane = div()
+        div()
             .id("waiting")
             .size_full()
             .scrolls()
@@ -242,10 +247,9 @@ impl MailPage {
                     .pt(px(4.))
                     .pb(px(40.))
                     .child(div().text_title(&style).child(words::subject(&draft.content.subject)))
-                    .child(leaving::card(&draft, act, cx)),
+                    .child(leaving::card(draft, act, cx)),
             )
-            .rise(("waiting", id.as_u64_pair().1), 0);
-        Some(pane.into_any_element())
+            .into_any_element()
     }
 
     fn reschedule(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {

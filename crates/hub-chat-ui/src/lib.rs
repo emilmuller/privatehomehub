@@ -59,6 +59,7 @@ pub mod tasks;
 mod terminal;
 mod timeline;
 mod transcript;
+mod uses;
 
 use std::rc::Rc;
 

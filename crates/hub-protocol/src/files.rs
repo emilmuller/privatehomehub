@@ -524,18 +524,57 @@ pub struct Tag {
     pub tag: NewTag,
     /// False for a guess by the AI that nobody has looked at yet.
     pub confirmed: bool,
+    /// Who can see the contact, and so this tag. `None` for anybody else, whom everyone sees who can see the photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_by: Option<Audience>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewTag {
-    pub person: Uuid,
-    /// Set if the person belongs to another home. `person` is then their id over there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<HubKey>,
-    /// What to show when that home cannot be asked.
+    pub who: Tagged,
+    /// Only counts for somebody from another home, for when that home cannot be asked. The hub knows the others.
+    #[serde(default)]
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub face: Option<Face>,
+}
+
+impl NewTag {
+    pub fn of(who: Tagged) -> Self {
+        Self { who, name: String::new(), face: None }
+    }
+}
+
+/// Whom a tag is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tagged {
+    /// Somebody who lives here.
+    Person(Uuid),
+    /// Somebody from outside. Only those who can see the contact see that it is in the photo.
+    Contact(Uuid),
+    /// Somebody who lives in another home, with their id over there.
+    Elsewhere { home: HubKey, person: Uuid },
+}
+
+impl Tagged {
+    pub fn id(self) -> Uuid {
+        match self {
+            Self::Person(id) | Self::Contact(id) | Self::Elsewhere { person: id, .. } => id,
+        }
+    }
+}
+
+/// A contact that is in photos which whoever asks can see.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContactInPhotos {
+    pub contact: Uuid,
+    pub name: String,
+    /// Who can see the contact.
+    pub audience: Audience,
+    pub count: u64,
+    /// A good one of them.
+    pub portrait: FaceIn,
 }
 
 /// What photos know about somebody at home.

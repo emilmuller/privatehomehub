@@ -82,7 +82,6 @@ use crate::{
     hidden,
     previews::Planned,
     secrecy::Secrecy,
-    tasks,
 };
 
 tokio::task_local! {
@@ -744,21 +743,8 @@ async fn still_asks(work: &Work, request: Request) -> Result<Option<Request>, Fa
     Ok(request.keys.is_empty().then_some(request))
 }
 
-/// What a small model leaves to the better one in a task: what others read in the name of the person, and what interrupts
-/// the person.
-const FOR_THE_BETTER_ONE: &[&str] = &[
-    <mail::WriteMail as Job>::NAME,
-    <mail::SendMail as Job>::NAME,
-    <mail_invitation::SayWhetherTheyCome as Job>::NAME,
-    <mail_erase::DeleteMail as Job>::NAME,
-    ASK_PERSON,
-];
-
 /// Why a call has to wait until somebody asks for it, or says yes to a suggestion.
 pub fn refused(tool: &dyn Tool, work: &Work, input: &Value) -> Result<(), Failure> {
-    if FOR_THE_BETTER_ONE.contains(&tool.name()) && tasks::is_regular_part(&work.account, &work.talk) {
-        return Err(Failure("A better model writes mail and asks questions. Give this away with hand_over".into()));
-    }
     if !work.is_unasked() || !tool.changes() || FOR_IDEAS.contains(&tool.name()) {
         return Ok(());
     }

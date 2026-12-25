@@ -23,8 +23,8 @@ struct View {
     drift: vec4f,
     // Rain and snow from 0 to 1, how far they fall aside for each step down, and how much the wind changes.
     falls: vec4f,
-    // Lightning: where it is from left to right, and how bright. Then how far a list on the left side reaches, in
-    // pixels, and the fog, from 0 to 1.
+    // Lightning: where it is from left to right, and how bright. The third is empty, and the last one is the fog,
+    // from 0 to 1.
     flash: vec4f,
     // Glass in front of the sky: left, top, right and bottom in pixels.
     glass: vec4f,
@@ -33,6 +33,8 @@ struct View {
     round: f32,
     shade: f32,
     words: vec2f,
+    // How strong the northern lights are, from 0 to 1. The rest is empty.
+    aurora: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> view: View;

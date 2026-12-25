@@ -3,7 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use gpui_kit::{App, Context, Entity, SharedString};
-use hub_app::{Account, keep, online, own_folder};
+use hub_app::{Account, keep, online, online_at_quit, own_folder};
 use hub_client::protocol::ai::{Computer, Freedom};
 use hub_local::{Chosen, Folders, History, Pages, this_computer};
 use tokio::sync::oneshot;
@@ -40,8 +40,7 @@ impl Hands {
         // The browser would go on without the app.
         cx.on_app_quit(|this: &mut Self, cx| {
             let works = this.works.clone();
-            let stopped = online(cx, async move { works.pages().stop().await });
-            async move { stopped.await }
+            online_at_quit(cx, async move { works.pages().stop().await })
         })
         .detach();
         Self { folders, works, _work: work }
