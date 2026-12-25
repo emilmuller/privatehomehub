@@ -407,7 +407,7 @@ impl Job for ChangeSchedule {
         };
         let schedule = timer::change(account, input.id, change, Some(rework)).await?;
         if input.done {
-            return Ok("Done. Nothing happens any more.".into());
+            return Ok("The task is completed and won't run again.".into());
         }
         let next = schedule.next_at.map_or("never".into(), |at| clock::written(at, &zone));
         Ok(format!("Changed. Next time: {next}").into())

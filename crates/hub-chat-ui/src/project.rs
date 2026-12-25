@@ -588,7 +588,7 @@ impl NewProjectForm {
         div()
             .flex()
             .flex_col()
-            .child(div().pb(px(5.)).text_label(&style).child("Who can see it"))
+            .child(div().pb(px(5.)).text_label(&style).child("Visible to"))
             .child(div().flex().child(choice))
             .child(smooth("who-note").children(note))
     }

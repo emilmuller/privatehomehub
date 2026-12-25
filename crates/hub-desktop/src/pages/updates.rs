@@ -293,7 +293,7 @@ impl Render for Updates {
         page(
             "updates",
             "Updates",
-            "Updates for your hub and all apps. Each one is verified and tested before it's installed.",
+            "Updates for your hub and the app on every computer. Each one is verified and tested before it's installed.",
             div()
                 .flex()
                 .flex_col()

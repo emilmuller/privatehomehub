@@ -54,7 +54,7 @@ impl Screens {
         self.list.ready().map_or(&[], Vec::as_slice)
     }
 
-    /// Those that are a page in the menu.
+    /// Those that have a page of their own.
     pub fn pages(&self) -> impl Iterator<Item = &Screen> {
         self.list().iter().filter(|screen| screen.page && screen.replaces.is_none())
     }
