@@ -16,10 +16,19 @@ struct Use {
     last: Cell<SystemTime>,
     /// The longest time without anybody since somebody asked for it.
     pause: Cell<Duration>,
-    /// What goes on without anybody touching anything, and whether each of them needs the screen.
-    going: RefCell<Vec<(&'static str, bool)>>,
+    /// What goes on without anybody touching anything.
+    going: RefCell<Vec<Going>>,
     /// One for all of them, because the system only knows one for the whole app.
     awake: RefCell<Option<KeepAwake>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Going {
+    why: &'static str,
+    /// Whether it needs the screen.
+    screen: bool,
+    /// Whether somebody is there for it, so that the app does not lock.
+    is_use: bool,
 }
 
 struct InUse(Rc<Use>);
@@ -36,8 +45,8 @@ impl Use {
         let mut awake = self.awake.borrow_mut();
         *awake = None;
         let going = self.going.borrow();
-        let screen = going.iter().any(|(_, screen)| *screen);
-        let Some((why, _)) = going.iter().rfind(|(_, needs)| *needs == screen) else { return };
+        let screen = going.iter().any(|one| one.screen);
+        let Some(Going { why, .. }) = going.iter().rfind(|one| one.screen == screen) else { return };
         let built = keepawake::Builder::default()
             .display(screen)
             .idle(true)
@@ -62,7 +71,7 @@ pub(crate) fn init(cx: &mut App) {
 /// The longest time that nobody used the app since the last time this was asked.
 pub fn longest_pause(cx: &App) -> Duration {
     let used = &cx.global::<InUse>().0;
-    if !used.going.borrow().is_empty() {
+    if used.going.borrow().iter().any(|one| one.is_use) {
         used.now();
         used.pause.take();
         return Duration::ZERO;
@@ -98,12 +107,14 @@ pub(crate) fn notice_use() -> impl IntoElement {
 /// See [`stay_on`].
 pub struct StaysOn {
     used: Rc<Use>,
-    what: (&'static str, bool),
+    what: Going,
 }
 
 impl Drop for StaysOn {
     fn drop(&mut self) {
-        self.used.now();
+        if self.what.is_use {
+            self.used.now();
+        }
         let mut going = self.used.going.borrow_mut();
         if let Some(at) = going.iter().position(|what| *what == self.what) {
             going.remove(at);
@@ -117,8 +128,17 @@ impl Drop for StaysOn {
 /// computer stays awake, with its `screen` if there is something to see, and the app does not lock. `why` is for people
 /// who ask their system about it.
 pub fn stay_on(why: &'static str, screen: bool, cx: &App) -> StaysOn {
+    begin(Going { why, screen, is_use: true }, cx)
+}
+
+/// For what hangs on a wall, with or without anybody in the room. The screen stays on, and the app still locks when
+/// somebody has told it to.
+pub fn keep_screen_on(why: &'static str, cx: &App) -> StaysOn {
+    begin(Going { why, screen: true, is_use: false }, cx)
+}
+
+fn begin(what: Going, cx: &App) -> StaysOn {
     let used = cx.global::<InUse>().0.clone();
-    let what = (why, screen);
     used.going.borrow_mut().push(what);
     used.stay_awake();
     StaysOn { used, what }

@@ -129,6 +129,29 @@ pub struct AiSpending {
     pub dollars: f64,
     /// By the provider's name for the model.
     pub models: BTreeMap<String, f64>,
+    /// By what it was for. Together a little less than all of it in the month in which this began to be counted.
+    pub uses: BTreeMap<AiUse, f64>,
+}
+
+/// What people get from the AI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiUse {
+    /// Somebody talks to it.
+    Assistant,
+    /// It listens to the chats that it is a member of, and answers there.
+    Messages,
+    /// Somebody told it to keep doing something.
+    Tasks,
+    /// It looks for something to do for them on its own.
+    Suggestions,
+    /// It keeps the wiki up to date.
+    Wiki,
+    /// It reads emails and documents, and gives things their names.
+    Reading,
+    /// Something that a later hub counts.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

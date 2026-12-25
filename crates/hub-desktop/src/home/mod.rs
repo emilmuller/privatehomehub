@@ -153,6 +153,13 @@ impl Home {
         cx.on_release(|this, cx| this.front.update(cx, |front, cx| front.is_open(false, cx))).detach();
         let whole = cx.new(Whole::new);
         cx.subscribe_in(&whole, window, |this, _, Folded, window, cx| this.pull(None, window, cx)).detach();
+        // A button that is gone after a click takes the keyboard with it, and Escape would no longer let down what is up.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if this.up.is_some() {
+                window.focus(&this.focus, cx);
+            }
+        })
+        .detach();
         let mut home = Self {
             backdrop,
             front,

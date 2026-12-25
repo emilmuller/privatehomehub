@@ -2,8 +2,8 @@ use std::{panic::Location, sync::Arc};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-    TextStyleRefinement, Window,
+    AnyElement, AnyImageCache, App, Bounds, Context, ElementId, Global, GlobalElementId, ImageCache, ImageCacheError,
+    ImgResourceLoader, InspectorElementId, LayoutId, Pixels, RenderImage, Resource, TextStyleRefinement, Window,
 };
 
 use crate::{
@@ -48,10 +48,44 @@ pub(crate) fn off_photo<E: IntoElement>(cx: &mut App, draw: impl FnOnce(&mut App
     OnPhoto(content, own)
 }
 
-/// Words and icons that nobody gave a colour take the one of the style, and not the one of the window.
-fn in_its_color<T>(style: &Style, window: &mut Window, draw: impl FnOnce(&mut Window) -> T) -> T {
+/// When only one view has changed, GPUI draws it again without the ones around it. Nobody would lend it the style then.
+/// It never does that below an image cache, so everything that gets another style is below this one, which loads images as
+/// if there were none.
+struct Together;
+
+impl ImageCache for Together {
+    fn load(
+        &mut self,
+        image: &Resource,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        window.use_asset::<ImgResourceLoader>(image, cx)
+    }
+}
+
+struct TogetherGlobal(AnyImageCache);
+
+impl Global for TogetherGlobal {}
+
+pub(crate) fn init(cx: &mut App) {
+    let together = cx.new(|_| Together);
+    cx.set_global(TogetherGlobal(together.into()));
+}
+
+/// Draws a part of a window in this style, for as long as it is there. Words and icons that nobody gave a colour take the
+/// one of the style, and not the one of the window.
+fn draw_in<T>(
+    style: &Arc<Style>,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl FnOnce(&mut Window, &mut App) -> T,
+) -> T {
     let color = TextStyleRefinement { color: Some(style.colors.text), ..Default::default() };
-    window.with_text_style(Some(color), draw)
+    let together = cx.global::<TogetherGlobal>().0.clone();
+    lend(style, cx, |cx| {
+        window.with_text_style(Some(color), |window| window.with_image_cache(Some(together), |window| draw(window, cx)))
+    })
 }
 
 /// What to draw, and in which style.
@@ -77,7 +111,7 @@ impl Element for OnPhoto {
         cx: &mut App,
     ) -> (LayoutId, Arc<Style>) {
         let style = self.1(cx);
-        (lend(&style, cx, |cx| in_its_color(&style, window, |window| self.0.request_layout(window, cx))), style)
+        (draw_in(&style, window, cx, |window, cx| self.0.request_layout(window, cx)), style)
     }
 
     fn prepaint(
@@ -89,7 +123,7 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) {
-        lend(style, cx, |cx| in_its_color(style, window, |window| self.0.prepaint(window, cx)));
+        draw_in(style, window, cx, |window, cx| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -102,6 +136,6 @@ impl Element for OnPhoto {
         window: &mut Window,
         cx: &mut App,
     ) {
-        lend(style, cx, |cx| in_its_color(style, window, |window| self.0.paint(window, cx)));
+        draw_in(style, window, cx, |window, cx| self.0.paint(window, cx));
     }
 }

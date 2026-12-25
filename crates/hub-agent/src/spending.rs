@@ -3,10 +3,10 @@
 //! Every request to a model goes through [`Spending::reply`], so that nothing can be spent that is not counted. The
 //! amounts are worked out from the tokens, because providers do not say what an answer cost.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, time::Instant};
+use std::{path::PathBuf, sync::Mutex, time::Instant};
 
 use hub_ai::{Client, Error, Model, Piece, Reply, Request, ToolDefinition, Usage, cost};
-use hub_protocol::ai::AiSpending;
+use hub_protocol::ai::{AiSpending, AiUse};
 use hub_safe::write_file;
 use jiff::ZonedDateTime;
 
@@ -56,7 +56,7 @@ impl Spending {
         if !self.has_room(model, limit) {
             return Err(Error::LimitReached);
         }
-        let mut open = Open { spending: self, model, usage: Usage::default() };
+        let mut open = Open { spending: self, model, job: request.job, usage: Usage::default() };
         let began = Instant::now();
         let mut has_begun = false;
         let mut first_word = None;
@@ -108,7 +108,7 @@ impl Spending {
         reply
     }
 
-    fn add(&self, model: &Model, usage: Usage) {
+    fn add(&self, model: &Model, job: &str, usage: Usage) {
         let dollars = cost(model, usage);
         if dollars <= 0. {
             return;
@@ -117,6 +117,7 @@ impl Spending {
         begin_month(&mut now);
         now.dollars += dollars;
         *now.models.entry(model.name.clone()).or_default() += dollars;
+        *now.uses.entry(what_for(job)).or_default() += dollars;
         let written =
             serde_json::to_vec_pretty(&*now).map_err(Into::into).and_then(|json| write_file(&self.file, &json));
         if let Err(error) = written {
@@ -129,12 +130,26 @@ impl Spending {
 struct Open<'a> {
     spending: &'a Spending,
     model: &'a Model,
+    job: &'static str,
     usage: Usage,
 }
 
 impl Drop for Open<'_> {
     fn drop(&mut self) {
-        self.spending.add(self.model, self.usage);
+        self.spending.add(self.model, self.job, self.usage);
+    }
+}
+
+/// What people have from a [job](Request::job).
+fn what_for(job: &str) -> AiUse {
+    match job {
+        "answer" | "helper" | "search" | "title" | "notes" | "the same question about many things" => AiUse::Assistant,
+        "chat" | "whether to speak" | "whether it is a yes" => AiUse::Messages,
+        "task" | "whether it waits for this" => AiUse::Tasks,
+        "idea" | "whether there is something to do" => AiUse::Suggestions,
+        "tidying" | "what is worth keeping" | "whether it was said" => AiUse::Wiki,
+        "part of the hub" | "few words" => AiUse::Reading,
+        _ => AiUse::Other,
     }
 }
 
@@ -150,6 +165,6 @@ fn asked(request: &Request<'_>) -> Usage {
 fn begin_month(now: &mut AiSpending) {
     let month = ZonedDateTime::now().strftime("%Y-%m").to_string();
     if now.month != month {
-        *now = AiSpending { month, dollars: 0., models: BTreeMap::new() };
+        *now = AiSpending { month, ..AiSpending::default() };
     }
 }

@@ -85,7 +85,7 @@ fn a_guest_and_the_hub_understand_each_other() {
     let keys = link.keys();
     let guest = [3; 32];
 
-    let said = ToHub { number: 4, heard: 2, visitor: Some(bytes(b"sealed")), join: None, leaves: true };
+    let said = ToHub { number: 4, heard: 2, visitor: Some(bytes(b"sealed")), join: None, leaves: true, closes: false };
     let sealed: Bytes = page.ask(json!(["seal", code, "door", "to the hub", bytes(&guest), said]));
     assert_eq!(ToHub::open(&keys.door, &guest, sealed.as_ref()), Ok(said));
 

@@ -1,6 +1,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt, App, Context, Entity, Subscription, Task, Window, div};
-use hub_app::{Account, HomeLocation, HubIs, connection_line, follow_window, online, plain_frame, remember_window};
+use hub_app::{
+    Account, HomeLocation, HubIs, StaysOn, connection_line, follow_window, keep_screen_on, online, plain_frame,
+    remember_window,
+};
 use hub_ui::{
     Backdrop, Style,
     motion::{ARRIVE, PAGE, Rise, settle},
@@ -21,6 +24,8 @@ pub struct Desktop {
     stage: Stage,
     /// The way in, for as long as it takes to fade away.
     behind_us: Option<Entity<Welcome>>,
+    /// While Home fills the screen, because somebody has it hanging in the kitchen.
+    stays_on: Option<StaysOn>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -68,7 +73,7 @@ impl Desktop {
             set_night(true, cx);
             Stage::Welcome(welcome)
         };
-        Self { backdrop, stage, behind_us: None, _subscriptions: subscriptions }
+        Self { backdrop, stage, behind_us: None, stays_on: None, _subscriptions: subscriptions }
     }
 
     fn home(backdrop: &Entity<Backdrop>, window: &mut Window, cx: &mut Context<Self>) -> Entity<Home> {
@@ -160,6 +165,10 @@ pub fn sign_out(cx: &mut App) -> Task<()> {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_on_show = window.is_fullscreen() && matches!(self.stage, Stage::Inside(_));
+        if is_on_show != self.stays_on.is_some() {
+            self.stays_on = is_on_show.then(|| keep_screen_on("Home in full screen", cx));
+        }
         let fading = self.behind_us.clone().map(|welcome| {
             div().absolute().inset_0().child(welcome).with_animation(
                 "behind-us",
