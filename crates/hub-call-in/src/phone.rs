@@ -3,7 +3,7 @@ use std::time::Duration;
 use hub_calls::{Caller, Chats, Ending, Entered, Entering, From, Setup, ToGuest};
 use hub_client::{
     Chats as Client, Session,
-    messenger::{CallEnd, ChatView, Content, MemberRole, MemberView, Wish},
+    messenger::{CallEnd, ChatKind, ChatView, Content, MemberRole, MemberView, Wish},
     protocol::chats::{JoinCall, JoinedCall, LeftCall},
 };
 use tokio::{
@@ -134,7 +134,11 @@ impl Chats for Bridge {
     }
 
     fn is_group(&self, chat: Uuid) -> bool {
-        self.client.view().borrow().chats.iter().any(|it| it.id == chat && others(it).count() > 1)
+        self.client.view().borrow().chat(chat).is_some_and(|chat| chat.kind == ChatKind::Group)
+    }
+
+    fn is_between_two(&self, chat: Uuid) -> bool {
+        self.client.view().borrow().chat(chat).is_some_and(|chat| others(chat).count() == 1)
     }
 
     fn goes_through_hub(&self, chat: Uuid) -> bool {
@@ -195,9 +199,8 @@ impl Chats for Bridge {
             match this.session.leave_call(chat).await {
                 Ok(LeftCall { was_last: true, seconds }) => {
                     let talked = |seconds| Ending::Done { lasted: Duration::from_secs(u64::from(seconds)) };
-                    // Between two people, whoever called says it.
-                    // Nobody missed a meeting to which nobody came.
-                    if !this.is_group(chat) || is_meeting && seconds.is_none() {
+                    // Between two people, whoever called says it. And nobody missed a meeting to which nobody came.
+                    if if is_meeting { seconds.is_none() } else { this.is_between_two(chat) } {
                         return;
                     }
                     this.write(chat, video, seconds.map_or(Ending::Missed, talked));

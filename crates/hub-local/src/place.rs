@@ -2,7 +2,7 @@
 
 use std::{
     ffi::OsString,
-    fs,
+    fs, io,
     path::{Component, Path, PathBuf},
 };
 
@@ -79,6 +79,43 @@ pub fn walk(place: &Path) -> WalkBuilder {
     walk
 }
 
+/// The files and folders in a folder, those that were changed last first. Folders end with a slash.
+pub fn names(folder: &Path) -> Vec<String> {
+    const MOST: usize = 20_000;
+    let entries = walk(folder).build().flatten().filter(|entry| entry.depth() > 0).take(MOST);
+    let found = entries.map(|entry| {
+        let end = if entry.path().is_dir() { "/" } else { "" };
+        let changed = entry.metadata().ok().and_then(|about| about.modified().ok());
+        (name(folder, entry.path()) + end, changed)
+    });
+    let mut found: Vec<_> = found.collect();
+    found.sort_by_key(|(_, changed)| std::cmp::Reverse(*changed));
+    found.into_iter().map(|(name, _)| name).collect()
+}
+
+/// Copies a file into a folder, unless it is in there already, and says what it is called there.
+pub fn bring_in(folder: &Path, file: &Path) -> io::Result<String> {
+    let (root, file) = (folder.canonicalize()?, file.canonicalize()?);
+    if file.starts_with(&root) {
+        return Ok(name(&root, &file) + if file.is_dir() { "/" } else { "" });
+    }
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let ending = file.extension().map(|ending| format!(".{}", ending.to_string_lossy())).unwrap_or_default();
+    let mut number = 1;
+    loop {
+        let called = if number == 1 { format!("{stem}{ending}") } else { format!("{stem} ({number}){ending}") };
+        // Nothing that is there already may be lost.
+        match fs::File::create_new(root.join(&called)) {
+            Ok(mut new) => {
+                io::copy(&mut fs::File::open(&file)?, &mut new)?;
+                return Ok(called);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// Folders with a lot in them that programs make themselves. Somebody who does not know git has no .gitignore.
 fn is_made_by_tools(entry: &ignore::DirEntry) -> bool {
     entry.depth() > 0
@@ -89,7 +126,23 @@ fn is_made_by_tools(entry: &ignore::DirEntry) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_gits;
+    use super::{bring_in, is_gits, names};
+
+    #[test]
+    fn files_come_in_without_replacing_others() {
+        let place = tempfile::tempdir().unwrap();
+        let (folder, outside) = (place.path().join("folder"), place.path().join("list.csv"));
+        std::fs::create_dir_all(folder.join("old")).unwrap();
+        std::fs::write(&outside, "new").unwrap();
+        std::fs::write(folder.join("list.csv"), "old").unwrap();
+        assert_eq!(bring_in(&folder, &outside).unwrap(), "list (2).csv");
+        assert_eq!(bring_in(&folder, &folder.join("list.csv")).unwrap(), "list.csv");
+        assert_eq!(std::fs::read_to_string(folder.join("list.csv")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(folder.join("list (2).csv")).unwrap(), "new");
+        let mut names = names(&folder);
+        names.sort();
+        assert_eq!(names, ["list (2).csv", "list.csv", "old/"]);
+    }
 
     #[test]
     fn git_has_many_names() {

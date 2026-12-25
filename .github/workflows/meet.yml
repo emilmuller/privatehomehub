@@ -1,0 +1,33 @@
+name: Meeting page
+
+# Puts the page where people without an account join meetings on GitHub Pages, at /meet/. It is plain files. What
+# somebody has to know to join is in the part of a link after the "#", which browsers never send.
+on:
+  push:
+    branches: [main]
+    paths: ["crates/hub-guests/page/**", ".github/workflows/meet.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}meet/
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put the page in its folder
+        run: mkdir site && cp -r crates/hub-guests/page site/meet
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: published
+        uses: actions/deploy-pages@v5

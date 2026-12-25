@@ -39,6 +39,10 @@ flowchart LR
     calls --> call
     call --> line[hub-line]
     relay[hub-relay] --> line
+    messages --> guests[hub-guests]
+    guests --> relay
+    guests --> meet[hub-meet]
+    messenger --> meet
     calls --> audio[hub-audio]
     calls --> video[hub-video]
     calls --> looks[hub-looks]
@@ -210,6 +214,8 @@ flowchart LR
 | `hub-line` | The way of a call from one device to the next, and what the hub passes on to whom in a group. No I/O. |
 | `hub-sockets` | The sockets of calls, and threads that wake up on time |
 | `hub-relay` | The calls of groups on the hub: gives `hub-line` a thread and sockets for as long as somebody talks |
+| `hub-meet` | Meeting links: the keys that come from one, and what a guest, the hub and the devices of a chat tell each other. No I/O. |
+| `hub-guests` | Guests of meetings on the hub: who is at the door, and the way to their browsers. `page` is what they open. |
 | `hub-call` | Calls: carries voices and pictures over good and bad networks, sealed from end to end. No I/O. |
 | `hub-audio` | Microphones and speakers |
 | `hub-video` | Cameras and screens, and pictures compressed and opened by the graphics card |
@@ -515,7 +521,7 @@ The keeper is the one that watches, so it is never the one that is new. Its file
 
 **The app** gets new versions from its hub, not from the internet, so it never needs anything the hub does not have yet. It checks the signature itself all the same. It gets them quietly and uses them the next time it starts, or right away when it has no window open. The version before starts the new one, waits until it has shown something, and otherwise puts itself back.
 
-**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. Before that, it tests the self-check of a new hub, and installs and starts a hub on every system. Started by hand on GitHub, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
+**Publishing one.** Write what is new into `NEWS.md` and push a tag such as `v0.2.0`. GitHub builds the programs for all systems into a draft. At the same time it runs all tests (`tests.yml`, which can also be started alone), and installs and starts a hub on every system. Started by hand on GitHub, the same workflow only builds and tests. `scripts/release.ps1` checks that GitHub has built every file from that very tag, signs them with the release key on the computer of whoever has it, and makes the version public when told to with `-Publish`. Only a small description of the version is signed (`homehub-release describe`, then `sign`), so the key and the packages never have to be on the same computer. Versions start at 0.2.0: whatever somebody builds from source is 0.1.0, accepts no releases, and is replaced by the installer of any of them. `cargo run --bin homehub-release -- new-key <file>` makes a key. Whoever loses it cannot publish anything that the hubs out there accept, and whoever finds it can put programs on all of them.
 
 To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the fingerprint of your key) and, if they come from somewhere else, `HOMEHUB_RELEASES` for the build.
 
@@ -620,6 +626,8 @@ An occurrence can carry a `sky`, which says from where to look, when and at what
 - Another service is a line in `hub-accounts/src/services.rs` if it speaks CalDAV.
 
 **Taking something back.** An app makes up a name for a change it sends (`undo`), and can take the change back with it for ten minutes. The hub keeps what was there before in memory only, for the account that made the change, and refuses if somebody changed the same events since.
+
+**Video meetings.** An event can have a chat (`meeting`), which is where its call takes place and what its link leads to. The app starts one for each new meeting, with the people of the event in it, and names it like the event. *Join* is in the event and in its reminder.
 
 **How events repeat.** Either an iCalendar rule, also in other calendars (RFC 7529), or a `DayRule`: an anchor such as Easter, a full moon or a Hebrew date, and steps from there, such as two days before. Rules are worked out in the time that clocks show and only then placed in a time zone, so a lesson at four stays at four when clocks change.
 
@@ -901,6 +909,17 @@ Whoever begins a call goes to the hub first and then rings. The hub has one call
 
 **Other homes.** The call of a chat is always on the hub that keeps the chat. A device of another home cannot reach that hub and does not try: its own hub opens a port for it and passes the packets on, as they are, over the connection that the two homes have anyway (`hub_relay::Passing`, `Homes::flow`). Both ends of the line are the device and the keeper, so what the device measures is the whole way, and the hub in the middle learns nothing. The addresses inside a home never leave it. Two people of different homes also talk like this, although it looks like any call between two to them: it is over when one of them says no or hangs up. A hub only speaks for its own people, devices are told apart together with their home, and the keeper tells the hubs of the members when somebody comes or goes, so *Join* appears in every home. `hub-server/tests/far_calls.rs` tries all of it with two complete hubs.
 
+**Guests** are people without an account who join with a meeting link, from a browser. They get into one call and nothing else: no chat, no names of others until they are in, no account that stays.
+
+- *The link* is one secret, behind the `#`, which browsers never send. Two keys come from it (`hub-meet`). The hub gets one, to talk to guests. The other stays with the guest and the devices in the chat, and hides the name of the guest and the title of the meeting. The link itself is a part of the chat (`ChatState::link`), so every device in it can copy it or turn it off, and the hub never has it.
+- *The way.* A browser cannot call a hub at home, because the hub has no name on the internet. So both go to a relay, the same ones that homes use to find each other, and find each other there. Over it they only agree on a line. Sound and pictures then go directly over WebRTC (`hub-line/src/browser.rs`), or not at all if the routers on both sides refuse.
+- *Who gets in* is decided by the devices in the call and not by the hub. Somebody selects *Admit*, their device signs that, and all others take over what it says. One of the devices, always the same one, seals the key of the call for each guest who was admitted, with a key that the browser made up for this meeting (X-Wing, so ML-KEM-768 and X25519 together). When a guest leaves or is removed, the chat gets a new key before anybody goes on.
+- *When a link works.* One that was copied in a call or a chat works for a day, and for another one if somebody copies it when half of that is over. One that belongs to an event works from 15 minutes before to two hours after each occurrence. While somebody of the chat is in the call, it always works. `hub-server/src/meetings.rs` tells the chats when their meetings are. It compares, so it also notices what the AI, an import or an undo has changed.
+- *Meetings do not ring.* Whoever starts or joins one waits up to half an hour for the others.
+- *The page* (`hub-guests/page`) is plain files without a build. It opens and seals what is said in a worker of its own, with the same formats as the apps, and `hub-guests/tests/page.rs` compares them (it needs Node.js). A browser that cannot do that is told so and gets no further. `.github/workflows/meet.yml` publishes the page from `main`, so newer pages have to understand older hubs. `--guest-page` leads links somewhere else.
+
+`cargo run -p hub-guests --example pretend` is a family to try the page with. The test home with `--relay` and `--guest-page` does the whole way.
+
 **Not at home.** A device that is somewhere else only reaches its hub, over the way of `hub-away`. So all its calls go through the hub, also those between two people. `hub-call-in` does on the device what a hub does for a call in another home: it stands in for the hub, hides the addresses of the device, and passes packets on as they are. The hub gives them to its own `hub-relay`, or on to the hub that keeps the chat.
 
 A connection carries files and calls, and they need opposite things. QUIC holds everything back when something gets lost, which is right for a photo. A call measures the whole way by itself, so being held back a second time only made the voice wait where the call could not see it. So what calls send does not count there (`hub-reach/src/room.rs`), and files share the rest. Through two routers and an internet with 40 ms, 10 Mbit/s and 5 % lost, the voice waits 0.06 s now instead of 1.5 s, and pictures get 5.9 Mbit/s instead of 0.2. A file of 8 MB in both directions at the same time costs the voice about 0.1 s of delay and nothing that people hear. When neither router lets the devices through, everything takes the way over a relay, which is TCP: the voice waits up to 0.3 s there when packets get lost. `hub-call-in/examples/calls_elsewhere.rs` measures it, with `elsewhere.sh`.
@@ -1073,6 +1092,8 @@ New encryption has to follow the same rule: ML-KEM next to a classic method for 
 **Guessing** passwords is slowed down per account and place, and more gently per account. Attempts count when they start, because with OPAQUE an attacker learns the result without telling the hub. Unknown usernames get an answer that looks real.
 
 **Other homes** are strangers with a key: see [Other homes](#other-homes).
+
+**Guests of meetings** have the same encryption as everybody in the call, and neither the hub nor a relay can listen. Two things are different from a call without guests. Whoever serves the page could change it, and a changed page could give away the meetings that are joined with it. That is GitHub for the page that everybody uses. Apps have no such weak spot, because they check who made an update. And nobody vouches for a guest: the name is what they typed, so the app always shows that somebody is a guest, and a person has to admit them.
 
 What this does not protect against yet: somebody with full access to the hub's computer can read the `home` database.
 
