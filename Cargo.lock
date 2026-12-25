@@ -7248,6 +7248,7 @@ dependencies = [
  "hub-elements-ui",
  "hub-files-ui",
  "hub-protocol",
+ "hub-repeat-ui",
  "hub-ui",
  "jiff 1.1.1",
  "serde_json",
@@ -7628,12 +7629,15 @@ dependencies = [
  "gpui-kit",
  "hub-app",
  "hub-client",
+ "hub-dates",
  "hub-figures",
+ "hub-repeat-ui",
  "hub-ui",
  "hub-written",
  "image",
  "jiff 1.1.1",
  "markdown",
+ "serde",
  "serde_json",
  "tracing",
  "uuid",
@@ -8784,6 +8788,18 @@ dependencies = [
  "url",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "hub-repeat-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "hub-app",
+ "hub-client",
+ "hub-dates",
+ "hub-ui",
+ "jiff 1.1.1",
 ]
 
 [[package]]

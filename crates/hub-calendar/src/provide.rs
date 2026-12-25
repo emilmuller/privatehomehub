@@ -5,7 +5,7 @@
 use std::{pin::Pin, sync::Arc, time::Duration};
 
 use hub_protocol::{
-    calendar::{Look, ProviderAbout, When},
+    calendar::{Look, ProviderAbout, Repeat, When},
     sky::SkyScene,
 };
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
@@ -49,6 +49,8 @@ pub struct Touched {
     pub title: Option<String>,
     /// Where it was moved to, or where something new goes.
     pub when: Option<When>,
+    /// How something new repeats.
+    pub repeat: Option<Repeat>,
     pub zone: TimeZone,
 }
 
