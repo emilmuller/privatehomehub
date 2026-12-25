@@ -153,10 +153,11 @@ pub struct NewStill;
 impl<S: Scene> EventEmitter<Began> for Live<S> {}
 impl<S: Scene> EventEmitter<NewStill> for Live<S> {}
 
-/// When a scene only turns, such as a planet. So little changes that more would be a waste.
-pub const TURNING: Tempo = Tempo::new(30, 60);
-/// With wind and waves in it: every picture that most screens can show, and half of them when it has calmed down.
-pub const DRIFTING: Tempo = Tempo::new(12, 30);
+/// When a scene only turns, such as a planet: every picture that most screens can show, and half of them when it has
+/// calmed down.
+pub const TURNING: Tempo = Tempo::new(12, 30);
+/// With wind and waves in it: also every picture of a fast screen, and those of most screens when it has calmed down.
+pub const DRIFTING: Tempo = Tempo::new(6, 12);
 /// What was painted this short a time ago is still there.
 const JUST_NOW: Duration = Duration::from_millis(50);
 /// So many pictures in a row that no frame has shown mean that something else is in its place. A frame can be late.
@@ -334,13 +335,16 @@ impl<S: Scene> Live<S> {
 
     /// How long the next picture can wait.
     fn wait(&self, good: Good) -> Duration {
+        // After each picture the graphics card has as much time for everything else. A slow one leaves out frames of the
+        // screen for that.
+        let at_ease = Duration::from_secs_f32(self.effort.takes * 2.).min(Duration::from_millis(90));
         let away = self.pull - self.lean;
         let follows = self.pace > 0.02 && away.x.abs() + away.y.abs() > 0.02;
         match good {
             Good::Never | Good::Moving(_) if !self.can_move() => STILL,
-            Good::Never => Duration::ZERO,
-            Good::Moving(_) if follows => Duration::ZERO,
-            Good::Moving(tempo) if self.pace > 0.02 => tempo.at(self.pace),
+            Good::Never => at_ease,
+            Good::Moving(_) if follows => at_ease,
+            Good::Moving(tempo) if self.pace > 0.02 => tempo.at(self.pace).max(at_ease),
             Good::Moving(_) => STILL,
             Good::For(time) => time,
         }
