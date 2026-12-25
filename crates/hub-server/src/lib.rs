@@ -296,11 +296,11 @@ impl Hub {
                 let accounts = outside_accounts.clone();
                 Box::new(move |user| hub_mail::is_used_by(&accounts, user))
             },
-            carers: {
-                let vault = databases.vault.clone();
-                Box::new(move |person| {
-                    let vault = vault.clone();
-                    Box::pin(async move { Ok(vault.carers_of_child(person).await?) })
+            people: {
+                let (home, vault) = (databases.home.clone(), databases.vault.clone());
+                Box::new(move || {
+                    let (home, vault) = (home.clone(), vault.clone());
+                    Box::pin(async move { manage::everybody(&home, &vault).await })
                 })
             },
             plugins: plugins.clone(),
