@@ -50,7 +50,6 @@ use crate::{
     settings::{self, Wishes},
     show, skills, tasks, tidy, timer, tools, watching,
     websites::{self as pages, WebsiteError},
-    work,
 };
 
 type Reply<T> = Result<Json<T>, ApiError>;

@@ -5,8 +5,8 @@ use std::{collections::HashSet, time::Instant};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffHunkSeparator, DiffState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Transformation,
-    Window, div, img, percentage, px, svg,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, ObjectFit, Role, SharedString, Window, div, img,
+    px,
 };
 use hub_client::protocol::ai::{
     Computer,

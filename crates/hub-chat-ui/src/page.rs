@@ -4,6 +4,7 @@
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
 };
 

@@ -1678,6 +1678,8 @@ impl Transcript {
                 card.child(head(Icon::Folder, question))
                     .child(div().flex().flex_col().gap(px(8.)).children(choices))
                     .child(div().flex().justify_end().child(none))
+                    .into_any_element()
+            }
             Some(WaitsFor::TakeOver { what, site, sign_in }) => {
                 let (about, button) = match &sign_in {
                     Some(_) => (
