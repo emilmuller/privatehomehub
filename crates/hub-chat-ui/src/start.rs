@@ -49,10 +49,9 @@ impl Page {
     }
 
     pub(crate) fn first_steps(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        const IDEAS: [(Icon, &str, &str); 4] = [
+        const IDEAS: [(Icon, &str, &str); 3] = [
             (Icon::Table, "Make a shopping list", "Make a shopping list that everyone at home can add to"),
             (Icon::Calendar, "Plan the weekend", "What should we do this weekend?"),
-            (Icon::Bell, "Set a reminder", "I want you to remind me of something"),
             (Icon::Idea, "What can you do?", "What can you do for us?"),
         ];
         let assistant = self.assistant.read(cx);

@@ -81,7 +81,7 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
 /// How to open something that the hub keeps, if one of the sections can. A letter can be in several of them.
 pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
     if let Some(paper) = thing.is("home", "paper") {
-        return Some(Rc::new(move |window, cx| hub_day_ui::open_paper(paper, window, cx)));
+        return Some(Rc::new(move |_, cx| hub_day_ui::open_paper(paper, cx)));
     }
     sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
 }
