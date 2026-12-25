@@ -107,6 +107,7 @@ pub struct Wiki {
     audience: Audience,
     /// Whoever it belongs to. What they may not see is not there for the pages either.
     reader: Reader,
+    sees_home: bool,
 }
 
 /// The database of an account or a chat.
@@ -141,7 +142,7 @@ impl Wikis {
 
     /// The one of the family. Only for who lives here, and for work that rests on nothing but what everybody may see.
     pub fn home(&self) -> Wiki {
-        self.wiki(self.0.home.clone(), Audience::Home, Reader::home())
+        self.wiki(self.0.home.clone(), Audience::Home, Reader::home(), true)
     }
 
     /// The one of a person, by their account.
@@ -193,11 +194,12 @@ impl Wikis {
 
     fn wiki_of(&self, Own { whose, pool, sees_home }: Own) -> Wiki {
         // Somebody who lives here has the same shelves as a chat of people who all do.
-        self.wiki(pool, Audience::Own(whose), Reader::chat(whose, sees_home.load(Ordering::SeqCst)))
+        let sees_home = sees_home.load(Ordering::SeqCst);
+        self.wiki(pool, Audience::Own(whose), Reader::chat(whose, sees_home), sees_home)
     }
 
-    fn wiki(&self, pool: PgPool, audience: Audience, reader: Reader) -> Wiki {
-        Wiki { all: self.clone(), pool, audience, reader }
+    fn wiki(&self, pool: PgPool, audience: Audience, reader: Reader, sees_home: bool) -> Wiki {
+        Wiki { all: self.clone(), pool, audience, reader, sees_home }
     }
 
     /// Lets go of what nobody has any more, every night.

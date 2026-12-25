@@ -69,6 +69,8 @@ fn thing(version: u64, post: Post) -> Thing {
         None => post.author.name,
     };
     let title = title(&post.text);
+    let photos = post.photos.iter().map(|photo| photo.id);
+    let with = [post.author.id].into_iter().chain(photos).collect();
     let said = post.talk.comments.into_iter().map(|comment| Part {
         name: Some(comment.author.name),
         page: None,
@@ -84,6 +86,7 @@ fn thing(version: u64, post: Post) -> Thing {
         parts: [Part::from(post.text)].into_iter().chain(said).collect(),
         at: Some(post.at),
         labels: is_outside.then(|| OUTSIDE.into()).into_iter().collect(),
+        with,
     }
 }
 

@@ -123,6 +123,7 @@ pub struct Hub {
     plugins: Plugins,
     index: Index,
     index_work: JoinHandle<()>,
+    search_model_work: JoinHandle<()>,
     wikis: Wikis,
     wiki_work: JoinHandle<()>,
     homes: Homes,
@@ -191,6 +192,7 @@ impl Hub {
         )
         .await?;
         let index = Index::new(data.join("index"));
+        let models = config.models.clone().unwrap_or_else(|| data.join("models"));
         let files = Files::open(
             databases.files.clone(),
             databases.vault.clone(),
@@ -201,7 +203,7 @@ impl Hub {
             databases.private_homes.clone(),
             databases.restore_points.clone(),
             hub_files::Models {
-                folder: config.models.clone().unwrap_or_else(|| data.join("models")),
+                folder: models.clone(),
                 search: !config.no_photo_search,
                 read: !config.no_photo_reading,
             },
@@ -220,6 +222,13 @@ impl Hub {
         )?;
         // Only one, because each writes all of it.
         let safe = secrets.safe()?;
+        let search_models = hub_search_models::Models::open(hub_search_models::Setup {
+            file: secrets.search_settings(),
+            folder: models.clone(),
+            runs_models: !config.no_search_model,
+            safe: safe.clone(),
+            index: index.clone(),
+        })?;
         let plugins = Plugins::open(
             databases.plugins.clone(),
             safe.clone(),
@@ -427,6 +436,7 @@ impl Hub {
             map: place::Map::new()?,
             atlas,
             index: index.clone(),
+            search_models: search_models.clone(),
             wikis: wikis.clone(),
             weather: weather.clone(),
             updates: updates.clone(),
@@ -512,6 +522,7 @@ impl Hub {
             updates,
             home_work: tokio::spawn(homes.clone().work()),
             index_work: tokio::spawn(index.clone().work(audiences, live.clone())),
+            search_model_work: tokio::spawn(search_models.work()),
             index,
             wiki_work: tokio::spawn(wikis.clone().work()),
             wikis,
@@ -580,6 +591,7 @@ impl Hub {
         self.source_work.abort();
         self.update_work.abort();
         self.index_work.abort();
+        self.search_model_work.abort();
         self.wiki_work.abort();
         self.home_work.abort();
         self.homes.stop().await;

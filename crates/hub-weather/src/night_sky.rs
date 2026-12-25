@@ -195,6 +195,7 @@ mod tests {
                 gusts: None,
                 wind_from: None,
                 clouds: clouds(ahead),
+                layers: None,
                 humidity: None,
                 uv: None,
                 range: None,

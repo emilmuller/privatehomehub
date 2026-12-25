@@ -16,6 +16,7 @@ fn thing(id: u128, title: &str, text: &str) -> Thing {
         parts: vec![text.to_owned().into()],
         at: None,
         labels: Vec::new(),
+        with: Vec::new(),
     }
 }
 
@@ -106,6 +107,20 @@ fn what_is_taken_away_leaves_the_disk() {
     shelf.tidy().unwrap();
     assert!(!is_on_disk(folder.path(), secret.as_bytes()));
     assert_eq!(find(&[&shelf], "garanti").len(), 1);
+
+    // Many small changes are put together in the background, and that may still be going on.
+    for round in 0..4 {
+        let id = |n: u128| 1000 * (round + 1) + n;
+        for n in 0..24 {
+            let text = if n % 2 == 0 { secret } else { "dagligdags" };
+            let filler = "noe helt annet står her ".repeat(200);
+            shelf.change(&[thing(id(n), "Notat", &format!("{text} {n} {filler}"))], &[]).unwrap();
+        }
+        let gone: Vec<_> = (0..24).step_by(2).map(|n| Key::new("notes", Uuid::from_u128(id(n)))).collect();
+        shelf.change(&[], &gone).unwrap();
+        shelf.tidy().unwrap();
+        assert!(!is_on_disk(folder.path(), secret.as_bytes()));
+    }
 }
 
 #[test]
@@ -233,6 +248,60 @@ fn kinds_and_times_limit_what_is_found() {
     let some = all(Question { without: &["first"], except: &except, ..Question::default() });
     assert_eq!(some.len(), 8);
     assert!(!titles(&some).iter().any(|title| ["Number 0", "Number 2"].contains(title)));
+}
+
+#[test]
+fn what_it_has_to_do_with_limits_what_is_found() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let [anna, leo, album] = [101, 102, 103].map(Uuid::from_u128);
+    let photo =
+        |id: u128, title: &str, with: &[Uuid]| Thing { with: with.to_vec(), ..thing(id, title, "Beach in Italy") };
+    let things = [
+        photo(1, "Both", &[anna, leo]),
+        photo(2, "Anna", &[anna, album]),
+        photo(3, "Leo", &[leo]),
+        thing(103, "Italy", "The album"),
+    ];
+    shelf.change(&things, &[]).unwrap();
+    let find = |text: &str, with: &[Vec<Uuid>]| {
+        let hits = search(&[&shelf], &Question { text, with, most: 10, ..Question::default() }, &[]).unwrap().hits;
+        let mut titles: Vec<String> = hits.into_iter().map(|hit| hit.title).collect();
+        titles.sort();
+        titles
+    };
+    assert_eq!(find("beach", &[vec![anna], vec![leo]]), ["Both"]);
+    assert_eq!(find("", &[vec![anna]]), ["Anna", "Both"]);
+    assert_eq!(find("beach", &[vec![leo, album]]), ["Anna", "Both", "Leo"]);
+    // The album is with itself, too.
+    assert_eq!(find("italy", &[vec![album]]), ["Anna", "Italy"]);
+    // What somebody else found who looks at pictures has to be like that as well.
+    let suggested = [2, 3].map(|id| (0, Key::new("notes", Uuid::from_u128(id)), 0.9));
+    let question =
+        Question { text: "sunset", with: &[vec![anna]], suggested: &suggested, most: 10, ..Question::default() };
+    assert_eq!(titles(&search(&[&shelf], &question, &[]).unwrap().hits), ["Anna"]);
+}
+
+#[test]
+fn the_newest_can_come_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let shelf = Shelf::open(folder.path()).unwrap();
+    let day = |day: u128| Timestamp::from_second(1_700_000_000 + day as i64 * 86_400).ok();
+    let mut things: Vec<Thing> = (0..600)
+        .map(|n| Thing { at: day(n), ..thing(n, &format!("Bill {n}"), "The invoice from Telenor for your phone") })
+        .collect();
+    // Shorter, so its words count for more, and older.
+    things.push(Thing { at: day(0), ..thing(1000, "Telenor invoice", "Telenor invoice") });
+    things.push(Thing { at: day(900), ..thing(1001, "Lunch", "Somebody from Telenor comes to visit") });
+    shelf.change(&things, &[]).unwrap();
+    let find = |text: &str, is_newest_first: bool| {
+        let question = Question { text, most: 3, is_newest_first, ..Question::default() };
+        let hits = search(&[&shelf], &question, &[]).unwrap().hits;
+        hits.into_iter().map(|hit| hit.title).collect::<Vec<_>>()
+    };
+    assert_eq!(find("invoice from telenor", false)[0], "Telenor invoice");
+    assert_eq!(find("invoice from telenor", true), ["Bill 599", "Bill 598", "Bill 597"]);
+    assert_eq!(find("visit", true), ["Lunch"]);
 }
 
 #[test]

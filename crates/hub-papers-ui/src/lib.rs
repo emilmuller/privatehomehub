@@ -11,8 +11,8 @@ mod proposal;
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Task, Window};
-use hub_app::{Account, Hit, Loaded, Section, go_to_and, keep, online, set_badge};
+use gpui_kit::{App, Context, Window};
+use hub_app::{Loaded, Section, go_to_and, keep, set_badge};
 use hub_client::protocol::papers::Paper;
 use hub_ui::Icon;
 use uuid::Uuid;
@@ -25,7 +25,10 @@ pub const PAPERWORK: Section =
     Section::new("paperwork", "Paperwork", LETTER, |window, cx| page::Paperwork::of(window, cx).into())
         .size(1240., 800.)
         .starts(|cx| drop(keep(cx, Waiting::new)))
-        .finds(find)
+        .opens(|thing, _| {
+            let paper = thing.is("home", "paper")?;
+            Some(Rc::new(move |_, cx| show_paper(paper, cx)))
+        })
         .creates("Add document", |window, cx| {
             page::Paperwork::of(window, cx).update(cx, |page, cx| page.choose(window, cx));
         });
@@ -51,38 +54,4 @@ pub fn show_paper(paper: Uuid, cx: &mut App) {
         page::Paperwork::of(window, cx).update(cx, |page, cx| page.select(paper, cx));
     };
     go_to_and(PAPERWORK.id, show, cx);
-}
-
-fn find(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
-    let (session, words) = (Account::session(cx), words.to_owned());
-    let answer = online(cx, async move { session.papers().await });
-    cx.spawn(async move |_| {
-        let papers = answer.await.unwrap_or_default().into_iter();
-        let fits = |paper: &Paper| {
-            let all = format!("{} {} {}", paper.title, paper.sender, paper.summary).to_lowercase();
-            words.split_whitespace().all(|word| all.contains(word))
-        };
-        let hits = papers.filter(fits).take(5).map(|paper| {
-            let id = paper.id;
-            Hit {
-                icon: LETTER,
-                color: None,
-                title: paper.title.into(),
-                note: paper.sender.into(),
-                open: Rc::new(move |_, cx| show_paper(id, cx)),
-            }
-        });
-        hits.collect()
-    })
-}
-
-/// Shows a letter, from anywhere in the app.
-pub fn show(paper: uuid::Uuid, cx: &mut App) {
-    go_to_and(
-        PAPERWORK.id,
-        move |window, cx| {
-            page::Paperwork::of(window, cx).update(cx, |page, cx| page.select(paper, cx));
-        },
-        cx,
-    );
 }

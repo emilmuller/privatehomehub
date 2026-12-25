@@ -258,14 +258,17 @@ impl RenderOnce for Toolbar {
                 .text_color(c.text_tertiary)
                 .child(detail)
         });
+        // Without a title the quieter words are in the middle, not on its line.
         let title = match name {
-            Some(name) => WhereButton(name).into_any_element(),
-            None => div()
-                .text_subtitle(&style)
-                .truncate()
-                .when(!active, |this| this.text_color(c.text_secondary))
-                .child(self.title)
-                .into_any_element(),
+            Some(name) => Some(WhereButton(name).into_any_element()),
+            None => Some(self.title).filter(|title| !title.is_empty()).map(|title| {
+                div()
+                    .text_subtitle(&style)
+                    .truncate()
+                    .when(!active, |this| this.text_color(c.text_secondary))
+                    .child(title)
+                    .into_any_element()
+            }),
         };
         let title = div()
             .flex()
@@ -274,7 +277,7 @@ impl RenderOnce for Toolbar {
                 true => this.flex_col(),
                 false => this.items_baseline().gap(px(8.)),
             })
-            .child(title)
+            .children(title)
             .children(detail);
         let title = match self.on_title {
             Some((name, on_click)) => div()
