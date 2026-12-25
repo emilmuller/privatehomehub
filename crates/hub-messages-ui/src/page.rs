@@ -18,9 +18,9 @@ use hub_client::{
     protocol::HubKey,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone, Toolbar,
-    Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen, side,
-    side_title, side_width, to_go_to,
+    ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, Notice, Portrait, RightClickMenu, Scrolls, StyledText, Tone,
+    Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring, pt, quiet_badge, screen,
+    side, side_title, side_width, to_go_to,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;

@@ -16,8 +16,9 @@ use crate::{
 const SIZE: Pixels = px(92.);
 
 /// What a group shows, while somebody decides.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 enum Shown {
+    #[default]
     Members,
     Emoji(SharedString),
     /// The photo that this chat has.
@@ -26,7 +27,8 @@ enum Shown {
     New(Bytes, Face),
 }
 
-/// Observe it to draw it again.
+/// What a new group shows, or one that is there already. Observe it to draw it again.
+#[derive(Default)]
 pub struct EmblemChoice {
     shown: Shown,
     is_changed: bool,
@@ -35,11 +37,6 @@ pub struct EmblemChoice {
 }
 
 impl EmblemChoice {
-    /// For a new group.
-    pub fn emoji(emoji: &'static str) -> Self {
-        Self { shown: Shown::Emoji(emoji.into()), is_changed: true, picker: None }
-    }
-
     /// For a group that has one.
     pub fn of(chat: Uuid, emblem: &Emblem) -> Self {
         let shown = match emblem {

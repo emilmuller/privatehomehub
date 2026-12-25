@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Pixels, div, linear_color_stop, linear_gradient, px};
 use hub_app::HomeAssistant;
 use hub_client::messenger::{ChatKind, ChatView, Emblem, MemberRole, MemberView, Reach};
-use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, StyledText, colors_of};
+use hub_ui::{ActiveStyle, Avatar, Faces, GROUP, Picture, colors_of};
 use uuid::Uuid;
 
 /// Everybody but the one who looks and the AI.
@@ -107,10 +107,7 @@ pub fn emblem(emoji: &str, name: &str, size: Pixels) -> AnyElement {
         ))
         .border_1()
         .border_color(light.opacity(0.4))
-        .text_emoji()
-        .text_size(size * 0.5)
-        .line_height(size)
-        .child(emoji.to_owned())
+        .child(Picture::as_sent(emoji).size(size * 0.56))
         .into_any_element()
 }
 

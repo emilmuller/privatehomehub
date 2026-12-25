@@ -66,7 +66,8 @@ pub struct Chats {
 }
 
 enum News {
-    View(View),
+    /// The chats changed. Whoever hears of it looks at how they are by then.
+    View,
     Writing(HashMap<Writing, Instant>),
     Positions(HashMap<Uuid, Position>),
     Lost(Option<Problem>),
@@ -137,7 +138,9 @@ impl Chats {
 
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         match news {
-            News::View(view) => {
+            News::View => {
+                let Some(client) = &self.client else { return };
+                let view = client.view().borrow().clone();
                 match view.online {
                     true => drop(self.online_since.get_or_insert_with(Instant::now)),
                     false => self.online_since = None,
@@ -319,8 +322,7 @@ impl Chats {
         cx: &mut Context<Self>,
     ) -> Option<Uuid> {
         let chat = self.act(start)?;
-        let view = self.client.as_ref()?.view().borrow().clone();
-        self.hear(News::View(view), cx);
+        self.hear(News::View, cx);
         Some(chat)
     }
 
@@ -418,7 +420,7 @@ async fn open(session: Session, folder: PathBuf) -> Result<Client, Error> {
 
 /// Everything that changes. The chats only move for as long as somebody listens.
 fn keep_up(session: Session, client: Client) -> impl Stream<Item = News> + Send + 'static {
-    let views = changes(client.view()).map(News::View);
+    let views = changes(client.view()).map(|_| News::View);
     let writing = changes(client.writing()).map(News::Writing);
     let positions = changes(client.positions()).map(News::Positions);
     let lost = say_where(client.clone()).map(News::Lost);

@@ -38,7 +38,7 @@ use uuid::Uuid;
 use crate::{
     GuestWish, Messages, MessagesError, PAGE, Result, Sender,
     calls::FarJoin,
-    chats::{Copied, LetterRow, MEMBERS, MemberRow, hold_archives, members_of, put_copy, put_letter, touch},
+    chats::{Copied, LetterRow, MEMBERS, MemberRow, hold, hold_archives, members_of, put_copy, put_letter, touch},
     hub_key,
     now::{Now, Queues},
     routes::LARGEST_LETTER,
@@ -315,6 +315,15 @@ impl Messages {
         known.push(here);
         let forgotten = async {
             let mut tx = self.0.pool.begin().await?;
+            let ended: Vec<Uuid> = sqlx::query_scalar(
+                "select id from chats where keeper <> all($1)
+                 union select chat from members where home <> all($1)
+                 union select chat from visitors where home <> all($1)",
+            )
+            .bind(&known)
+            .fetch_all(&mut *tx)
+            .await?;
+            hold(&mut tx, &ended).await?;
             sqlx::query("delete from chats where keeper <> all($1)").bind(&known).execute(&mut *tx).await?;
             sqlx::query("delete from identities where home <> all($1)").bind(&known).execute(&mut *tx).await?;
             let lonely: Vec<Uuid> = sqlx::query_scalar(

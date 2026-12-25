@@ -47,8 +47,6 @@ pub struct NewChat {
 
 type Started = Box<dyn FnOnce(Uuid, &mut App)>;
 
-const EMBLEMS: [&str; 10] = ["🏡", "🎉", "⚽", "🍕", "🌻", "🚲", "🎮", "📚", "🎂", "💡"];
-
 impl NewChat {
     /// Asks who to talk to. `chosen` are the ones already picked.
     pub fn ask(
@@ -60,9 +58,7 @@ impl NewChat {
         let make = |window: &mut Window, cx: &mut Context<Self>| {
             let chats = Chats::of(cx);
             let name = cx.new(|cx| InputState::new(window, cx).placeholder("Such as Weekend or Homework"));
-            // A different one each time makes groups easy to tell apart.
-            let emoji = EMBLEMS[Uuid::now_v7().as_bytes()[15] as usize % EMBLEMS.len()];
-            let emblem = cx.new(|_| EmblemChoice::emoji(emoji));
+            let emblem = cx.new(|_| EmblemChoice::default());
             let changes = [
                 cx.observe(&chats, |_, _, cx| cx.notify()),
                 cx.subscribe_in(&name, window, |this: &mut Self, _, event, window, cx| {
@@ -73,15 +69,7 @@ impl NewChat {
                 }),
                 cx.observe(&emblem, |_, _, cx| cx.notify()),
             ];
-            Self {
-                chats,
-                chosen,
-                name,
-                emblem,
-                with_ai: None,
-                started: Some(Box::new(started)),
-                _changes: changes,
-            }
+            Self { chats, chosen, name, emblem, with_ai: None, started: Some(Box::new(started)), _changes: changes }
         };
         open_dialog("New chat", px(500.), |window, cx| cx.new(|cx| make(window, cx)), window, cx);
     }
@@ -130,9 +118,11 @@ impl Render for NewChat {
         let group = is_group.then(|| {
             let contact = |who: &Address| contacts.iter().find(|contact| contact.address == *who);
             let people = self.chosen.iter().filter_map(contact);
-            let people = people.map(|contact| (contact.name.clone(), contact.person)).collect();
-            let (title, name) = (self.name.read(cx).value(), Field::new(&self.name, "Group name"));
-            choose_emblem(&self.emblem, &title, people, name, cx)
+            let people = people.map(|contact| (contact.name.clone(), contact.person)).collect::<Vec<_>>();
+            let names = people.iter().map(|(name, _)| first_name(name)).collect::<Vec<_>>().join(", ");
+            let title = Some(self.name.read(cx).value().trim().to_owned()).filter(|title| !title.is_empty());
+            let name = Field::new(&self.name, "Group name");
+            choose_emblem(&self.emblem, &title.unwrap_or(names), people, name, cx)
         });
         let label = match self.chosen.as_slice() {
             [one] => {
