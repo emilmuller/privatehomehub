@@ -123,7 +123,7 @@ impl Calendars {
         if !matches!(found.details.content, CalendarContent::Shared { .. }) {
             return Ok(());
         }
-        let client = Client::Home { homes: &self.homes, home: got.home };
+        let client = Client::Home { homes: &self.homes, home: got.home, item: &got.item };
         let address = address_there(got.home, &got.item);
         let can_write = found.details.content.can_change();
         let mut pair = Pair::new(client, (store, self.ties.clone()), got.id, &address, can_write).await?;

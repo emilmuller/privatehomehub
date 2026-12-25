@@ -179,10 +179,11 @@ impl Hub {
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;
+        let journal = Journal::new(databases.home.clone(), databases.private_homes.clone());
         let homes = Homes::open(
             databases.homes.clone(),
             databases.vault.clone(),
-            (databases.home.clone(), databases.private_homes.circles().clone()),
+            (databases.home.clone(), databases.private_homes.circles().clone(), journal.clone()),
             live.clone(),
             secrets.identity()?,
             secrets.bridge()?,
@@ -218,7 +219,6 @@ impl Hub {
         )
         .await?;
 
-        let journal = Journal::new(databases.home.clone(), databases.private_homes.clone());
         let weather = WeatherService::open(
             data.join("weather"),
             config.weather_service.as_deref().map(hub_weather::Services::all_at).unwrap_or_default(),

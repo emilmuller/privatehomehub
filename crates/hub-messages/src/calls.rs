@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use hub_homes::FromHome;
+use hub_homes::{FromHome, Parcel};
 use hub_protocol::{
     HubKey,
     chats::{CALLS, GoingCall, JoinCall, JoinedCall, LeftCall},
@@ -123,11 +123,13 @@ impl Messages {
             (None, _) => None,
             (Some(_), None) => return Err(MessagesError::bad("This device is at home")),
         };
-        match (self.keeper(chat).await?, device) {
-            (None, None) => Ok(answer(self.0.calls.join(joining(me, chat, join)?).await?)),
-            (None, Some(device)) => self.join_through(device, me, chat, join).await,
-            (Some(keeper), device) => self.join_there(keeper, me, chat, join, device).await,
-        }
+        let joined = match (self.keeper(chat).await?, device) {
+            (None, None) => answer(self.0.calls.join(joining(me, chat, join)?).await?),
+            (None, Some(device)) => self.join_through(device, me, chat, join).await?,
+            (Some(keeper), device) => self.join_there(keeper, me, chat, join, device).await?,
+        };
+        self.note_sent(me, chat, Parcel::Call);
+        Ok(joined)
     }
 
     /// Lets a device into a call here that this hub only reaches through `flow`.
