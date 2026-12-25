@@ -7,7 +7,10 @@ use hub_protocol::{
     calendar::{Calendar, CalendarContent, EventDetails, EventStatus, Participant, Repeat, Reply as Answer, When},
     papers::{NewChore, Suggested},
 };
-use jiff::{ToSpan, civil::{Date, DateTime}};
+use jiff::{
+    ToSpan,
+    civil::{Date, DateTime},
+};
 use uuid::Uuid;
 
 use crate::{
