@@ -315,10 +315,14 @@ async fn ask_again(account: &Arc<Account>, talk: Uuid) -> anyhow::Result<bool> {
     .await?;
     let named = shelf.wiki.named_things(shelf.sight).await?;
     // The first line says what it is, with its id.
-    let documents = documents
-        .iter()
-        .filter(|(thing, _)| !named.contains(thing) && !decided.contains(thing))
-        .map(|(_, text)| format!("\n- {}", tools::first_words(text.lines().next().unwrap_or_default(), LONGEST_TITLE)));
+    let documents = documents.iter().filter(|(thing, _)| !named.contains(thing) && !decided.contains(thing)).map(
+        |(thing, text)| {
+            let title = tools::first_words(text.lines().next().unwrap_or_default(), LONGEST_TITLE);
+            // A long name can cut it off.
+            let id = if title.contains(&thing.to_string()) { String::new() } else { format!(", id {thing}") };
+            format!("\n- {title}{id}")
+        },
+    );
     let memos = left.iter().map(|memo| format!("\n- “{}”, id {}", memo.text, memo.id));
     let left: String = memos.chain(documents.take(MOST_MEMOS as usize)).collect();
     if left.is_empty() {

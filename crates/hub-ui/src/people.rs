@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     ActiveStyle, Icon, StyledText,
     button::OnClick,
-    faces::face,
+    faces::{Face, face},
     focus::KeyboardFocus,
     motion::{Warm, blend, hovered},
     progress_ring_on,
@@ -23,12 +23,20 @@ use crate::{
 pub struct Avatar {
     name: SharedString,
     person: Option<Uuid>,
+    /// Shown instead of whatever is known.
+    face: Option<Face>,
     size: Pixels,
+    round: f32,
 }
+
+/// How round everything about a person is, as a share of its width: a circle.
+const CIRCLE: f32 = 0.5;
+/// The same for a group, which tells it apart from a person at a glance.
+pub const GROUP: f32 = 0.34;
 
 impl Avatar {
     pub fn new(name: impl Into<SharedString>) -> Self {
-        Self { name: name.into(), person: None, size: px(32.) }
+        Self { name: name.into(), person: None, face: None, size: px(32.), round: CIRCLE }
     }
 
     /// Whose picture it is. Without this it shows initials, which is also right for people from other homes.
@@ -37,8 +45,20 @@ impl Avatar {
         self
     }
 
+    /// With a picture that is not known everywhere yet, such as one that somebody is choosing.
+    pub fn showing(mut self, face: Face) -> Self {
+        self.face = Some(face);
+        self
+    }
+
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = size;
+        self
+    }
+
+    /// For something other than a person, such as a [`GROUP`].
+    pub fn round(mut self, round: f32) -> Self {
+        self.round = round;
         self
     }
 }
@@ -47,11 +67,13 @@ impl RenderOnce for Avatar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let style = cx.style();
         let pixels = self.size.as_f32() * window.scale_factor();
-        if let Some(face) = self.person.and_then(|person| face(person, pixels, cx)) {
+        let radius = self.size * self.round;
+        let shown = self.face.map(|face| face.at(pixels));
+        if let Some(face) = shown.or_else(|| face(self.person?, pixels, cx)) {
             // A picture can be as light or as dark as what is behind it.
             let edge =
-                div().absolute().inset_0().rounded_full().border_1().border_color(style.colors.text.opacity(0.1));
-            let face = img(face).size_full().rounded_full().object_fit(ObjectFit::Cover);
+                div().absolute().inset_0().rounded(radius).border_1().border_color(style.colors.text.opacity(0.1));
+            let face = img(face).size_full().rounded(radius).object_fit(ObjectFit::Cover);
             return div().relative().flex_none().size(self.size).child(face).child(edge);
         }
         let (light, deep) = colors_of(&self.name);
@@ -61,7 +83,7 @@ impl RenderOnce for Avatar {
             .items_center()
             .justify_center()
             .size(self.size)
-            .rounded_full()
+            .rounded(radius)
             .bg(linear_gradient(145., linear_color_stop(light, 0.), linear_color_stop(deep, 1.)))
             .font_family(style.text_font.clone())
             .text_size(self.size * 0.38)
@@ -79,6 +101,7 @@ pub struct Changeable {
     label: SharedString,
     face: AnyElement,
     size: Pixels,
+    round: f32,
     on_click: OnClick,
 }
 
@@ -90,8 +113,8 @@ impl Changeable {
         avatar: Avatar,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let size = avatar.size;
-        Self::around(id, label, avatar, size, on_click)
+        let (size, round) = (avatar.size, avatar.round);
+        Self::around(id, label, avatar, size, on_click).round(round)
     }
 
     /// The same for a picture that is not an [`Avatar`], and is `size` wide.
@@ -102,7 +125,14 @@ impl Changeable {
         size: Pixels,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), face: face.into_any_element(), size, on_click: Rc::new(on_click) }
+        let (face, on_click) = (face.into_any_element(), Rc::new(on_click));
+        Self { id: id.into(), label: label.into(), face, size, round: CIRCLE, on_click }
+    }
+
+    /// As round as what it is around.
+    pub fn round(mut self, round: f32) -> Self {
+        self.round = round;
+        self
     }
 }
 
@@ -112,14 +142,14 @@ impl RenderOnce for Changeable {
         let focus = KeyboardFocus::of(&self.id, window, cx);
         let hovered = hovered(&self.id, window, cx);
         let is_hovered = *hovered.read(cx);
-        let (size, on_click) = (self.size, self.on_click);
+        let (size, radius, on_click) = (self.size, self.size * self.round, self.on_click);
         let pencil = div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .rounded_full()
+            .rounded(radius)
             .child(Icon::Edit.size(size * 0.42).text_color(gpui_kit::white()))
             .warm(&self.id, is_hovered, |this, light| this.bg(gpui_kit::black().opacity(0.5 * light)).opacity(light));
         div()
@@ -129,7 +159,7 @@ impl RenderOnce for Changeable {
             .relative()
             .flex_none()
             .size(size)
-            .rounded_full()
+            .rounded(radius)
             .track_focus(&focus.handle)
             .on_hover(move |over, _, cx| {
                 hovered.update(cx, |hovered, cx| {
@@ -140,7 +170,7 @@ impl RenderOnce for Changeable {
             .on_click(move |event, window, cx| on_click(event, window, cx))
             .child(self.face)
             .child(pencil)
-            .children(focus.ring(size / 2., &style))
+            .children(focus.ring(radius, &style))
     }
 }
 

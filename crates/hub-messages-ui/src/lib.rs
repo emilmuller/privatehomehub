@@ -17,7 +17,9 @@ mod composer;
 mod conversation;
 mod deeds;
 mod details;
+mod emblem;
 mod faces;
+mod group_photos;
 mod how_long;
 mod old;
 mod page;
@@ -36,7 +38,7 @@ pub use page::{Friend, begin_message, can_write_to, friends, write_to};
 pub use person::{ShareWith, WhereIs};
 pub use places::{InShort, Steady, where_people_are};
 pub use share_where::ShareWhere;
-pub use whereabouts::{FindOnMap, Sharers, SharingPill, find_everywhere as find_people_on_map};
+pub use whereabouts::{OnSharer, Sharers, SharingPill, Somebody, find_everywhere as find_people_on_map};
 
 use std::sync::Arc;
 

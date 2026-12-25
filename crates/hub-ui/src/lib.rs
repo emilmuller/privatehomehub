@@ -43,6 +43,7 @@ mod icon;
 mod icon_choice;
 mod in_view;
 mod lasso;
+mod list_keys;
 pub mod live;
 pub mod motion;
 mod name;
@@ -108,6 +109,7 @@ pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
+pub use list_keys::{ListKey, ListKeys, Rows};
 pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
@@ -119,7 +121,7 @@ pub use parts::{
     progress_ring, progress_ring_on, quiet_badge, sign, tile_words, two_lines, words_below,
 };
 pub use passing::passing;
-pub use people::{Avatar, Changeable, Portrait, Profile, colors_of, home_sign};
+pub use people::{Avatar, Changeable, GROUP, Portrait, Profile, colors_of, home_sign};
 pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;

@@ -90,7 +90,7 @@ async fn nothing_private_is_left_of_a_deleted_account() {
     leos.reads(with_leo, "Only for you").await;
     emils.chats.say(chat, "Who brings the cake now?").unwrap();
     leos.reads(chat, "Who brings the cake now?").await;
-    emils.chats.change(chat, Wish::Describe { title: "Without cake".into(), emoji: "".into() }).unwrap();
+    emils.chats.change(chat, Wish::Rename("Without cake".into())).unwrap();
     leos.sees("the new name", |view| (view.chat(chat)?.title == "Without cake").then_some(())).await;
     emils.chats.change(chat, Wish::Remove(hers_address(&emils, account))).unwrap();
     leos.sees("that she is gone", |view| (view.chat(chat)?.members.len() == 2).then_some(())).await;

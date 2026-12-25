@@ -124,7 +124,7 @@ pub fn describe(chat: Uuid, window: &mut Window, cx: &mut App) {
     let chats = Chats::of(cx);
     let Some(chat) = chats.read(cx).view().chat(chat).cloned() else { return };
     let title = if has_own_title(&chat) { chat.title.clone() } else { String::new() };
-    Describe::ask(chat.id, title, chat.emoji.clone(), window, cx);
+    Describe::ask(chat, title, window, cx);
 }
 
 pub fn leave(chat: Uuid, window: &mut Window, cx: &mut App) {

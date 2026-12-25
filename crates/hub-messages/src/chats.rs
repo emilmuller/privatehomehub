@@ -28,6 +28,13 @@ macro_rules! next {
     };
 }
 
+/// Has to come before anything else in these chats changes. Every change takes the chat first and what belongs to it
+/// after that, and several chats always in the same order, so that nobody waits for each other.
+pub(crate) async fn hold(tx: &mut PgConnection, chats: &[Uuid]) -> Result<()> {
+    sqlx::query("select from chats where id = any($1) order by id for update").bind(chats).execute(tx).await?;
+    Ok(())
+}
+
 /// Notes that something about a chat is different.
 pub(crate) async fn touch(tx: &mut PgConnection, chat: Uuid) -> Result<()> {
     sqlx::query(concat!("update chats set version = ", next!("version"), " where id = $1"))
@@ -481,6 +488,7 @@ impl Messages {
 
     pub async fn read(&self, me: Sender, chat: Uuid, number: i64) -> Result<()> {
         let mut tx = self.0.pool.begin().await?;
+        hold(&mut tx, &[chat]).await?;
         let changed = sqlx::query(
             "update members m set read = least($4, c.last) from chats c
              where c.id = m.chat and (m.chat, m.home, m.account) = ($1, $2, $3) and m.read < least($4, c.last)",

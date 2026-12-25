@@ -232,7 +232,7 @@ pub fn change_meeting(chat: Uuid, before: &str, title: &str, people: Option<&[Uu
     let Some(view) = calls.chat(chat).filter(|chat| !chat.gone) else { return };
     let mut wishes = Vec::new();
     if before != title && view.title == before {
-        wishes.push(Wish::Describe { title: title.into(), emoji: view.emoji.clone() });
+        wishes.push(Wish::Rename(title.into()));
         let (guests, title) = (calls.phone.guests.clone(), title.to_owned());
         online(cx, async move {
             if let Err(error) = guests.rename(chat, &title).await {

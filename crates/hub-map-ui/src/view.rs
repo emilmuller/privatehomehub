@@ -7,8 +7,8 @@ use std::{
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter, Global,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage, Role,
+    Animation, AnimationExt, AnyElement, AnyView, App, Bounds, Context, Corners, CursorStyle, Entity, EventEmitter,
+    Global, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, RenderImage, Role,
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
@@ -30,6 +30,8 @@ pub enum MapEvent {
     Opened,
     /// Somebody clicked where there is no marker. On something that has an icon there, or else just on the map.
     Clicked(Spot, Option<Sight>),
+    /// A right click, at this point of the window. On a marker, on something with an icon, or else just on the map.
+    Asked { marker: Option<Uuid>, spot: Spot, sight: Option<Sight>, at: Point<Pixels> },
     /// Another part of the map is in view, and it has come to rest.
     Moved,
 }
@@ -45,7 +47,10 @@ pub struct MapView {
     /// The size it had when it was drawn last, in pixels of the layout.
     size: Rc<Shared<(f32, f32)>>,
     markers: Vec<Moving>,
-    /// The way from one place to another.
+    /// What stands at one of the markers and tells more about it.
+    card: Option<(Uuid, AnyView)>,
+    /// How high the card was when it was drawn last.
+    card_height: Rc<Shared<f32>>,
     /// It keeps everybody in view, until somebody moves it.
     follows: bool,
     /// Only one of them, instead of everybody.
@@ -100,6 +105,10 @@ const STEP: f64 = 0.55;
 const DOUBLE: Duration = Duration::from_millis(230);
 /// How close it goes for a single place.
 const VISIT: f64 = 16.6;
+/// How wide the card at a marker is, how far from the marker, and how far from the edge of the map.
+const CARD: f32 = 300.;
+const GAP: f32 = 8.;
+const EDGE: f32 = 8.;
 /// Narrower than this, faces are smaller.
 const SMALL: f32 = 420.;
 
@@ -115,6 +124,8 @@ impl MapView {
             flight: None,
             size: Rc::default(),
             markers: Vec::new(),
+            card: None,
+            card_height: Rc::default(),
             follows: true,
             leading: None,
             is_still: false,
@@ -168,6 +179,14 @@ impl MapView {
             })
             .collect();
         cx.notify();
+    }
+
+    /// Puts something at the marker with this id, which stays there while the map moves.
+    pub fn set_card(&mut self, card: Option<(Uuid, AnyView)>, cx: &mut Context<Self>) {
+        if self.card.as_ref().map(|(id, _)| id) != card.as_ref().map(|(id, _)| id) {
+            self.card = card;
+            cx.notify();
+        }
     }
 
     /// Goes there, unless it is in view already.
@@ -349,6 +368,13 @@ impl MapView {
         names.sights.iter().rev().find(|sight| sight.is_at(x, y)).cloned()
     }
 
+    fn ask(&mut self, position: Point<Pixels>, origin: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(look) = self.look else { return };
+        let at = position - origin;
+        let spot = look.frame(self.size.get(), 1.).spot(f32::from(at.x), f32::from(at.y)).spot();
+        cx.emit(MapEvent::Asked { marker: None, spot, sight: self.sight_at(at), at: position });
+    }
+
     fn click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(look) = self.look else { return };
         let spot = look.frame(self.size.get(), 1.).spot(f32::from(at.x), f32::from(at.y)).spot();
@@ -477,7 +503,7 @@ impl MapView {
             if x < -60. || y < -60. || x > size.0 + 60. || y > size.1 + 60. {
                 continue;
             }
-            let (id, is_still, leads) = (marker.id, self.is_still, marker.is_somebody());
+            let (id, spot, is_still, leads) = (marker.id, marker.spot, self.is_still, marker.is_somebody());
             let words = match &marker.looks {
                 Looks::Person { name, words, .. } => format!("{name}, {words}").into(),
                 Looks::Home => SharedString::from("Home"),
@@ -496,15 +522,22 @@ impl MapView {
                 .rounded_full()
                 .child(marker::draw(marker, px(radius), cx))
                 .when(!is_still, |this| {
-                    this.cursor_pointer().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                    this.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if leads {
                                 this.lead_to(id, cx);
                             }
                             cx.emit(MapEvent::Picked(id));
-                        }),
-                    )
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                cx.emit(MapEvent::Asked { marker: Some(id), spot, sight: None, at: event.position });
+                            }),
+                        )
                 });
             drawn.push(face.into_any_element());
             if let Some(name) = name {
@@ -521,6 +554,54 @@ impl MapView {
             }
         }
         drawn
+    }
+
+    /// Above its marker, or below it where there is no room.
+    fn card(&self, circles: &[(f32, f32, f32)], cx: &App) -> Option<AnyElement> {
+        let (id, card) = self.card.as_ref()?;
+        let place = self.markers.iter().position(|moving| moving.marker.id == *id)?;
+        let ((x, y, radius), (wide, high)) = (circles[place], self.size.get());
+        if x < 0. || y < -radius || x > wide || y > high + radius {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let height = self.card_height.clone();
+        let width = CARD.min(wide - 2. * EDGE);
+        let over = y - radius - GAP;
+        // The tip of a pin is there, or the name of a person.
+        let under = y + radius + 26. + GAP;
+        let has_room = over - self.card_height.get() >= EDGE || over >= high - under;
+        let sheet = div()
+            .id("map-card")
+            .absolute()
+            .left(px((x - width / 2.).clamp(EDGE, (wide - width - EDGE).max(EDGE))))
+            .map(|this| match has_room {
+                true => this.bottom(px(high - over)).max_h(px((over - EDGE).max(0.))),
+                false => this.top(px(under)).max_h(px((high - under - EDGE).max(0.))),
+            })
+            .w(px(width))
+            .overflow_y_scroll()
+            .occlude()
+            .rounded(px(12.))
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.flyout_border)
+            .shadow(vec![gpui_kit::BoxShadow::new(px(0.), px(4.), c.shadow).blur_radius(px(16.))])
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation());
+        let measure = canvas(
+            move |bounds, window, _| {
+                let now = f32::from(bounds.size.height);
+                if (height.replace(now) - now).abs() > 0.5 {
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        );
+        let inside = div().relative().child(card.clone()).child(measure.absolute().inset_0());
+        Some(sheet.child(inside).into_any_element())
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -674,6 +755,7 @@ impl Render for MapView {
             names = self.cells.names();
             let circles = self.circles(look);
             markers = self.markers(&circles, cx);
+            markers.extend(self.card(&circles, cx));
             let frame = look.frame(size_now, 1.);
             under = self
                 .markers
@@ -773,7 +855,7 @@ impl Render for MapView {
         let is_grabbed = self.grabbed.is_some();
         let is_on_sight = self.is_on_sight;
         let (at_wheel, at_grab, at_drag) = (origin.clone(), origin.clone(), origin.clone());
-        let (at_click, at_paint) = (origin.clone(), origin);
+        let (at_click, at_ask, at_paint) = (origin.clone(), origin.clone(), origin);
         div()
             .id("map")
             .relative()
@@ -801,6 +883,12 @@ impl Render for MapView {
                         MouseButton::Left,
                         cx.listener(move |this, event, window, cx| {
                             this.grab(event, at_grab.get(), window.scale_factor(), cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            this.ask(event.position, at_ask.get(), cx);
                         }),
                     )
                     .on_mouse_move(cx.listener(move |this, event, _, cx| this.drag(event, at_drag.get(), cx)))

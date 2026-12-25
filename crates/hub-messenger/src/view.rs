@@ -18,7 +18,7 @@ use crate::{
     core::{ChatRow, Job, Task},
     growing::Growing,
     identity::Address,
-    state::{ChatKind, MeetingLink, Member, MemberRole},
+    state::{ChatKind, Emblem, MeetingLink, Member, MemberRole},
     whereabouts::{Shares, Sharing},
 };
 
@@ -61,7 +61,7 @@ pub struct ChatView {
     pub kind: ChatKind,
     /// The name of the group, of the other person, or of those in a group without a name.
     pub title: String,
-    pub emoji: String,
+    pub emblem: Emblem,
     /// The person who looks at this comes last.
     pub members: Vec<MemberView>,
     /// The homes with people in the chat. That of the person who looks at this comes first.
@@ -82,6 +82,8 @@ pub struct ChatView {
     pub options: ChatOptions,
     /// This person is not in the chat any more and can only look back.
     pub gone: bool,
+    /// It was started on this device, and the hub does not know it yet.
+    pub is_new: bool,
     /// The home that keeps the chat. Only people of this one, of that one, and whom it knows can come in.
     pub keeper: HubKey,
     /// The home that keeps the chat does not answer, so what is written waits on this device. Its name.
@@ -376,7 +378,7 @@ pub(crate) fn chat<'a>(
         id: row.id,
         kind: row.state.kind,
         title,
-        emoji: row.state.emoji.clone(),
+        emblem: row.state.emblem(),
         link: row.state.link.clone().filter(|_| !row.gone),
         members,
         homes: names.homes(),
@@ -384,6 +386,7 @@ pub(crate) fn chat<'a>(
         read,
         options: row.hub.as_ref().filter(|_| !row.gone).map(|hub| hub.options).unwrap_or_default(),
         gone: row.gone,
+        is_new: row.start.is_some(),
         keeper: match (&row.hub, &row.start) {
             (Some(hub), _) => hub.keeper,
             (None, start) => start.as_ref().map_or(me.home, |start| start.keeper),

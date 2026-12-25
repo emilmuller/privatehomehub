@@ -616,10 +616,12 @@ mod tests {
             kind: ChatKind::Group,
             title: "Family".into(),
             emoji: String::new(),
+            photo: None,
             members: vec![alice.member(MemberRole::Admin), bob.member(MemberRole::Member)],
             asked: Vec::new(),
             link: None,
             changed: Timestamp::now(),
+            newer: Default::default(),
         };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;
@@ -680,10 +682,12 @@ mod tests {
             kind: ChatKind::Direct,
             title: String::new(),
             emoji: String::new(),
+            photo: None,
             members,
             asked: Vec::new(),
             link: None,
             changed: Timestamp::now(),
+            newer: Default::default(),
         };
         let mut alice_pc = alice.device();
         let door = alice_pc.create(chat, &state).unwrap().door;

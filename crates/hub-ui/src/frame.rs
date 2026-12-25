@@ -387,21 +387,22 @@ impl RenderOnce for Toolbar {
     }
 }
 
-/// Makes a row of a list into one that leads somewhere, also with the keyboard. Where somebody is looks the same in
-/// every list.
+/// Makes a row of a list into one that leads somewhere, such as to another page. Where somebody is looks the same in every
+/// list. In one where people select something, [`ListKeys::row`](crate::ListKeys::row) does this instead.
 pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
+    marked(row, is_here, cx).reachable(cx).on_key_down(up_and_down)
+}
+
+/// How a row looks where somebody is, and everywhere else.
+pub(crate) fn marked(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let side = relative(0.27);
     let mark = || div().absolute().left_0().top(side).bottom(side).w(px(3.)).rounded_full().bg(c.accent);
-    row.relative()
-        .rounded(style.metrics.control_radius)
-        .map(|this| match is_here {
-            true => this.bg(c.subtle_pressed).child(mark()),
-            false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
-        })
-        .reachable(cx)
-        .on_key_down(up_and_down)
+    row.relative().rounded(style.metrics.control_radius).map(|this| match is_here {
+        true => this.bg(c.subtle_pressed).child(mark()),
+        false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
+    })
 }
 
 /// Goes from one row of a list to the next with the arrow keys, when every row is [`Reachable`].
@@ -440,12 +441,23 @@ pub fn side_item_with(
     is_here: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    to_go_to(item(id, front, name, count, is_here, cx).role(Role::Tab), is_here, cx)
+}
+
+/// What is in such a row.
+pub(crate) fn item(
+    id: impl Into<ElementId>,
+    front: impl IntoElement,
+    name: impl Into<SharedString>,
+    count: Option<SharedString>,
+    is_here: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let name = name.into();
     div()
         .id(id)
-        .role(Role::Tab)
         .aria_label(name.clone())
         .aria_selected(is_here)
         .relative()
@@ -460,7 +472,6 @@ pub fn side_item_with(
             true => this.font_weight(FontWeight::MEDIUM),
             false => this.text_color(c.text_secondary),
         })
-        .map(|this| to_go_to(this, is_here, cx))
         .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))

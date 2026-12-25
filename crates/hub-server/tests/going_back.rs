@@ -134,7 +134,7 @@ async fn chats_go_on_after_a_restore() {
     // All of this happens after the backup, and the hub will know nothing of it.
     anna.chats.say(chat, "two").unwrap();
     emil.reads(chat, "two").await;
-    emil.chats.change(chat, Wish::Describe { title: "Our plans".into(), emoji: String::new() }).unwrap();
+    emil.chats.change(chat, Wish::Rename("Our plans".into())).unwrap();
     anna.sees("the new name", |view| (view.chat(chat)?.title == "Our plans").then_some(())).await;
     emil.chats.say(chat, "three").unwrap();
     anna.reads(chat, "three").await;
@@ -218,7 +218,7 @@ async fn another_home_notices_that_the_hub_went_back() {
 
     emil.chats.say(ours, "two").unwrap();
     kari.reads(ours, "two").await;
-    emil.chats.change(ours, Wish::Describe { title: "Still here".into(), emoji: String::new() }).unwrap();
+    emil.chats.change(ours, Wish::Rename("Still here".into())).unwrap();
     kari.sees("the new name", |view| (view.chat(ours)?.title == "Still here").then_some(())).await;
     kari.chats.say(theirs, "zwei").unwrap();
     emil.reads(theirs, "zwei").await;

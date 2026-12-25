@@ -165,6 +165,13 @@ impl<P: Post> Messenger<P> {
         self.0.view.subscribe()
     }
 
+    /// Waits until the hub knows a chat that was started a moment ago. Before that it takes no files for it.
+    pub async fn is_there(&self, chat: Uuid) {
+        let is_there = |view: &View| view.chat(chat).is_none_or(|chat| !chat.is_new);
+        // It only fails when nobody keeps the chats up to date any more, and then the hub says what is wrong.
+        let _ = self.view().wait_for(is_there).await;
+    }
+
     /// Who is writing, now and whenever that changes.
     pub fn writing(&self) -> watch::Receiver<HashMap<Writing, Instant>> {
         self.0.writing.subscribe()
@@ -530,6 +537,7 @@ impl<P: Post> Messenger<P> {
                 Err(error) => return Err(error),
             }
         }
+        self.delete_replaced().await?;
         for (chat, share) in ended {
             match self.0.post.end_position(chat, share).await {
                 Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Refused(_)) => {}
@@ -831,6 +839,22 @@ impl<P: Post> Messenger<P> {
                 }
             }
         }
+    }
+
+    /// Has the hub delete photos of this person that others took the place of.
+    async fn delete_replaced(&self) -> Result<(), PostError> {
+        let replaced = std::mem::take(&mut lock(&self.0.core).replaced);
+        for (place, (chat, file)) in replaced.iter().enumerate() {
+            match self.0.post.delete_file(*chat, *file).await {
+                // Another device of this person may have been faster.
+                Ok(()) | Err(PostError::NotFound | PostError::Away | PostError::Refused(_)) => {}
+                Err(error) => {
+                    lock(&self.0.core).replaced.extend(&replaced[place..]);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn fetch_positions(&self) -> Result<(), PostError> {

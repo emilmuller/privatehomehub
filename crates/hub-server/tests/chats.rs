@@ -10,13 +10,13 @@ use std::{
 use common::{
     TestHub, family, form,
     model::model,
-    people::{Person, shares, texts},
+    people::{Person, look_of, photo, shares, texts},
 };
 use hub_client::{
     Error, Hub as FoundHub, Session,
     messenger::{
-        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Event, Heard, Kept, MemberRole, Position, Sharing, Text,
-        View, Wish,
+        Body, CallEnd, ChatKind, ChatView, Content, Delivery, Emblem, Event, Heard, Kept, MemberRole, Position,
+        Sharing, Text, View, Wish,
     },
     protocol::{
         Audience, Bytes, HubLink, ProblemCode,
@@ -195,7 +195,8 @@ async fn a_group_and_people_who_come_and_go() {
     leo.reads(chat, "Welcome Leo").await;
     leo.sees("only new messages", |view| (!texts(view.chat(chat)?).contains(&"Only for Anna".into())).then_some(()))
         .await;
-    leo.chats.change(chat, Wish::Describe { title: "Camping".into(), emoji: "🏕️".into() }).unwrap();
+    leo.chats.change(chat, Wish::Rename("Camping".into())).unwrap();
+    leo.chats.change(chat, Wish::Show(Emblem::Emoji("🏕️".into()))).unwrap();
     anna.sees("the new name", |view| (view.chat(chat)?.title == "Camping").then_some(())).await;
 
     // Leo is no admin. Emil is.
@@ -213,11 +214,17 @@ async fn a_group_and_people_who_come_and_go() {
     anna.sees("that she left", |view| view.chat(chat)?.gone.then_some(())).await;
     let happened = emil.sees("what happened", |view| {
         let events = events(view.chat(chat)?);
-        (events.len() == 4).then_some(events)
+        (events.len() == 5).then_some(events)
     });
     assert!(matches!(
         happened.await.as_slice(),
-        [Event::Added { .. }, Event::Renamed { .. }, Event::Removed { .. }, Event::Removed { .. }]
+        [
+            Event::Added { .. },
+            Event::Renamed { .. },
+            Event::PictureChanged,
+            Event::Removed { .. },
+            Event::Removed { .. }
+        ]
     ));
 
     // When the only admin leaves, somebody else looks after the group.
@@ -632,6 +639,63 @@ async fn files_are_only_for_the_chat() {
     emil.session.take_back_chat_file(chat, sent.id).await.unwrap();
     assert!(anna.session.chat_file(chat, &sent).await.is_err());
     drop((emil, anna));
+    hub.running.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_shows_a_photo() {
+    let hub = TestHub::start().await;
+    let folder = tempfile::tempdir().unwrap();
+    let (emil, anna) = family(&hub).await;
+    let leo = emil.add_person("Leo").await.unwrap();
+    let link: HubLink = emil.invite(leo.id, false).await.unwrap().link.parse().unwrap();
+    let leo = FoundHub::from_link(&link).await.unwrap().sign_up(&link, form("leo", "Leo", "a dinosaur")).await.unwrap();
+    let (emil, anna) = (Person::open(&emil, folder.path()).await, Person::open(&anna, folder.path()).await);
+    emil.knows(2).await;
+
+    // The hub does not know the group yet when the photo is chosen.
+    let chat = emil.chats.start(ChatKind::Group, "Cabin", "⛺", &[anna.address], false).unwrap();
+    emil.session.show_photo(&emil.chats, chat, photo([200, 0, 0]).into()).await.unwrap();
+    let first = anna.sees_photo(chat, &[]).await;
+    let jpeg = anna.session.photo_of_chat(chat, &first).await.unwrap();
+    assert_eq!(look_of(&jpeg), ((512, 512), [200, 0, 0]));
+
+    // Whoever comes later sees it as well, and nobody before that.
+    assert!(leo.photo_of_chat(chat, &first).await.is_err());
+    let leo = Person::open(&leo, folder.path()).await;
+    emil.knows(3).await;
+    emil.chats.change(chat, Wish::Add(vec![leo.address])).unwrap();
+    assert_eq!(leo.sees_photo(chat, &[]).await, first);
+    assert_eq!(look_of(&leo.session.photo_of_chat(chat, &first).await.unwrap()).1, [200, 0, 0]);
+
+    // Another one takes its place, and Emil's device has the hub delete the first.
+    leo.session.show_photo(&leo.chats, chat, photo([0, 0, 200]).into()).await.unwrap();
+    let second = emil.sees_photo(chat, &[&first]).await;
+    assert_eq!(look_of(&emil.session.photo_of_chat(chat, &second).await.unwrap()).1, [0, 0, 200]);
+    for tries in 0.. {
+        match anna.session.photo_of_chat(chat, &first).await {
+            Err(error) => {
+                assert_eq!(common::refusal(error), ProblemCode::NotFound);
+                break;
+            }
+            Ok(_) if tries < 400 => tokio::time::sleep(Duration::from_millis(25)).await,
+            Ok(_) => panic!("the first photo is still there"),
+        }
+    }
+
+    // What is not a picture is nothing to look at, and nobody sees a photo any more that was removed.
+    assert!(anna.session.show_photo(&anna.chats, chat, "a poem".into()).await.is_err());
+    anna.chats.change(chat, Wish::Show(Emblem::Members)).unwrap();
+    let happened = emil.sees("that it is gone", |view| {
+        let chat = view.chat(chat)?;
+        (chat.emblem == Emblem::Members).then(|| events(chat))
+    });
+    let happened = happened.await;
+    assert!(matches!(
+        happened.as_slice(),
+        [Event::PictureChanged, Event::Added { .. }, Event::PictureChanged, Event::PictureRemoved]
+    ));
+    drop((emil, anna, leo));
     hub.running.stop().await.unwrap();
 }
 

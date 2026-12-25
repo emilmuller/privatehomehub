@@ -180,6 +180,8 @@ fn words(event: &Event, message: &Message, chat: &ChatView) -> Option<String> {
     Some(match event {
         Event::Renamed { title } if title.is_empty() => format!("{who} removed the chat name"),
         Event::Renamed { title } => format!("{who} named this chat “{title}”"),
+        Event::PictureChanged => format!("{who} changed the group picture"),
+        Event::PictureRemoved => format!("{who} removed the group picture"),
         Event::Added { who: added, name } => format!("{who} added {}", call(added, name)),
         Event::Removed { who: gone, name } => {
             let gone = call(gone, name);
@@ -324,7 +326,7 @@ pub fn find(rows: &[Row], message: Uuid) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::messenger::{MemberRole, MemberView, Reach};
+    use hub_client::messenger::{Emblem, MemberRole, MemberView, Reach};
 
     use super::*;
 
@@ -377,7 +379,7 @@ mod tests {
             id: Uuid::nil(),
             kind: ChatKind::Group,
             title: String::new(),
-            emoji: String::new(),
+            emblem: Emblem::Members,
             members: vec![member(1), member(0)],
             homes: vec![],
             link: None,
@@ -388,6 +390,7 @@ mod tests {
             read: 0,
             options: Default::default(),
             gone: false,
+            is_new: false,
             keeper: address(0).home,
             waits_for: None,
             at: jiff::Timestamp::UNIX_EPOCH,
