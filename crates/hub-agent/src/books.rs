@@ -9,6 +9,7 @@ use hub_protocol::{
     ai::{
         Computer, Content, Conversation, ConversationKind, ConversationState, Made, Notification, WaitsFor,
         computer::{FileChange, Picture},
+        record::{Kept, Record},
     },
 };
 use jiff::Timestamp;
@@ -95,6 +96,9 @@ pub struct Extras {
     /// The letter it is about, which people see with what the hub would add because of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paper: Option<Uuid>,
+    /// What the call did on the way. The AI only gets the result.
+    #[serde(default, skip_serializing_if = "Record::is_empty")]
+    pub record: Record,
     /// What left the home with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<Sent>,
@@ -281,6 +285,8 @@ pub struct StoredCall {
     pub output: String,
     pub failed: bool,
     pub extras: Extras,
+    /// Since when it runs. None while it waits for a person.
+    pub began_at: Option<Timestamp>,
 }
 
 #[derive(FromRow)]
@@ -296,6 +302,7 @@ struct CallRow {
     output: Option<String>,
     failed: bool,
     extras: Option<Json<Extras>>,
+    began_at: Option<SqlTimestamp>,
 }
 
 impl From<CallRow> for StoredCall {
@@ -310,6 +317,7 @@ impl From<CallRow> for StoredCall {
             output: row.output.unwrap_or_default(),
             failed: row.failed,
             extras: row.extras.map(|extras| extras.0).unwrap_or_default(),
+            began_at: row.began_at.map(|began| began.to_jiff()),
         }
     }
 }
@@ -729,7 +737,7 @@ impl Books {
     }
 
     pub async fn call_started(&self, id: Uuid) -> Result<()> {
-        sqlx::query("update calls set state = 'started', waits_for = null where id = $1")
+        sqlx::query("update calls set state = 'started', waits_for = null, began_at = now() where id = $1")
             .bind(id)
             .execute(&self.pool)
             .await?;
@@ -737,22 +745,30 @@ impl Books {
     }
 
     pub async fn call_waits(&self, id: Uuid, waits_for: &WaitsFor) -> Result<()> {
-        sqlx::query("update calls set state = 'waiting', waits_for = $2, answer = null where id = $1")
-            .bind(id)
-            .bind(Json(waits_for))
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, answer = null,
+                 began_at = case when $3 then now() end where id = $1",
+        )
+        .bind(id)
+        .bind(Json(waits_for))
+        // A computer begins at once, and people don't.
+        .bind(matches!(waits_for, WaitsFor::Computer { .. }))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     /// Shows somebody what this call would do, and keeps the changes until they have decided.
     pub async fn call_shows(&self, id: Uuid, preview: &WaitsFor, planned: &Planned) -> Result<()> {
-        sqlx::query("update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null where id = $1")
-            .bind(id)
-            .bind(Json(preview))
-            .bind(Json(planned))
-            .execute(&self.pool)
-            .await?;
+        sqlx::query(
+            "update calls set state = 'waiting', waits_for = $2, planned = $3, answer = null, began_at = null
+             where id = $1",
+        )
+        .bind(id)
+        .bind(Json(preview))
+        .bind(Json(planned))
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -775,6 +791,28 @@ impl Books {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Puts something aside that is too large for an entry, as long as the conversation is there.
+    pub async fn keep(&self, talk: Uuid, media_type: &str, content: &[u8]) -> Result<Kept> {
+        let id = Uuid::now_v7();
+        sqlx::query("insert into kept (id, conversation_id, media_type, content) values ($1, $2, $3, $4)")
+            .bind(id)
+            .bind(talk)
+            .bind(media_type)
+            .bind(content)
+            .execute(&self.pool)
+            .await?;
+        Ok(Kept { id, media_type: media_type.into(), size: content.len() as u64 })
+    }
+
+    /// The type and the content of what was put aside.
+    pub async fn kept(&self, talk: Uuid, id: Uuid) -> Result<Option<(String, Vec<u8>)>> {
+        sqlx::query_as("select media_type, content from kept where conversation_id = $1 and id = $2")
+            .bind(talk)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
     }
 
     /// Only the first answer counts, for example when a question was open on two devices.

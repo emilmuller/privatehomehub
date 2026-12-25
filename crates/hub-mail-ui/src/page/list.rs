@@ -244,6 +244,8 @@ impl MailPage {
                 },
             ))
         });
+        // Large text can need more room than the list has.
+        let segments = div().id("kinds-room").min_w_0().overflow_x_scroll().child(segments);
         div().flex().items_center().justify_between().child(segments).children(subscriptions).into_any_element()
     }
 

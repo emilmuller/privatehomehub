@@ -10,7 +10,7 @@ These rules decide how text looks in the app: messages, emails, the assistant, d
 4. **A sentence that explains something is `text_note`,** as large as the name above it. It is there to be read, so it isn't small print. Only its color is quieter.
 5. **Nothing is smaller than 12 px,** and `text_fine` is only for a number or a word in little room, such as a badge. Leave something out before you make it smaller.
 6. **Grey text has a contrast of at least 7:1, and details at least 5:1.** `colors.rs` makes a grey darker, or lighter in dark mode, until that holds in every theme, and a test checks it.
-7. **Everything follows the text size** that someone chose in Settings or in Windows. Use `letters`, `pt`, `high` and `wide`, and don't put text in a fixed height.
+7. **Everything follows the text size** that someone chose in Settings or in Windows. Use `letters` for text, `pt` for icons beside it, and `high` and `wide` for rows and lists with text in them. A fixed height cuts off larger text. A limit such as "with less room there is only one column" is `wide` too, because large text needs that room sooner.
 8. **The reading font is a choice.** It is the font of the system until someone picks another one in Settings, Appearance.
 
 ## The type ramp
@@ -46,9 +46,11 @@ Size and line height belong together, so `letters` sets both. Headings in an ans
 
 ## Emails
 
-An email that someone just wrote is shown as text, with all of the above. Plain text often comes with a line break after every 72 letters or so. `from_plain` in `hub-mail` puts those lines together again, and keeps the breaks that the sender made.
+An email that is only text, such as one that a person wrote in Outlook or Gmail, keeps the bold words, colors, lists and tables of the sender. Mail programs send text in very different sizes, often 13 px. So `hub-page` looks which size most of the letters have and makes that as large as all other text that people read. A heading or a footnote stays as many times larger or smaller. Lines are no longer than `metrics.measure`, and a reading font that someone chose counts more than the font of the sender (`Reading`).
 
-An email that someone designed keeps its own fonts and sizes. It grows with the text size setting, as far as the window is wide enough. What the design leaves open is 16 px with a line height of 1.5.
+Plain text often comes with a line break after every 72 letters or so. `from_plain` in `hub-mail` puts those lines together again, and keeps the breaks that the sender made.
+
+An email that someone designed, such as a newsletter, keeps its own fonts and sizes. It grows with the text size setting, as far as the window is wide enough. What the design leaves open is 16 px with a line height of 1.5.
 
 ## Sources
 

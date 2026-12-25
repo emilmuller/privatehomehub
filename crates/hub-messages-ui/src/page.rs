@@ -20,7 +20,7 @@ use hub_client::{
 use hub_ui::{
     ActiveStyle, Button, Edge, Faces, Field, Icon, Kind, ListKey, ListKeys, Notice, Portrait, RightClickMenu, Scrolls,
     StyledText, Tone, Toolbar, Turn, badge, high, menu, motion::Rise, name_and_time, page_width, progress_ring,
-    quiet_badge, screen, side, side_title, side_width,
+    quiet_badge, screen, side, side_title, side_width, wide,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -41,7 +41,7 @@ const LIST_WIDTH: f32 = 292.;
 /// With less over a chat, its tools say less, so that its name keeps its room.
 const ROOM_FOR_WORDS: f32 = 640.;
 /// With less room than this there is only the list.
-const NARROW: Pixels = px(700.);
+const NARROW: f32 = 700.;
 
 /// What is next to the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,7 @@ impl Messages {
             known: HashMap::new(),
             only,
             search,
-            is_narrow: page_width(window, cx) < NARROW,
+            is_narrow: page_width(window, cx) < wide(NARROW),
             keys: ListKeys::new(cx),
             picked: None,
             back_to: None,
@@ -508,7 +508,7 @@ impl Messages {
         let has_ai = chat.has_ai();
         let going = hub_calls_ui::going(chat.id, cx);
         // Next to the call, the face alone says it, so that the name of the chat keeps its room.
-        let has_words = going.is_none() && room >= px(ROOM_FOR_WORDS);
+        let has_words = going.is_none() && room >= wide(ROOM_FOR_WORDS);
         let ai = has_ai.then(|| {
             div()
                 .id("ai-is-here")
@@ -569,7 +569,7 @@ impl Messages {
         }
         if let Some(going) = going {
             let people = if going.people == 1 { "1 person".to_owned() } else { format!("{} people", going.people) };
-            let words = match room >= px(ROOM_FOR_WORDS) {
+            let words = match room >= wide(ROOM_FOR_WORDS) {
                 true if going.is_here => "You're in this call".to_owned(),
                 true => format!("Join the call · {people}"),
                 false if going.is_here => "Call in progress".to_owned(),
@@ -998,7 +998,7 @@ impl Render for Messages {
             self.told = spot;
             InTab::here(window, cx).shows(whole(spot), MESSAGES.name_here(cx), MESSAGES.icon_here(cx), window, cx);
         }
-        self.is_narrow = page_width(window, cx) < NARROW;
+        self.is_narrow = page_width(window, cx) < wide(NARROW);
         let list = if shows_list { side_width("chats-list", LIST_WIDTH, cx) } else { 0. };
         let room = page_width(window, cx) - px(list);
         if self.is_narrow && shows_list {

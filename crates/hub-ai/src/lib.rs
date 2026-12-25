@@ -10,12 +10,14 @@ mod claude;
 mod embed;
 mod error;
 mod http;
+mod lookup;
 mod price;
 mod rerank;
 mod responses;
 mod types;
 
 pub use error::Error;
+pub use lookup::{Cite, Lookup, LookupKind, Page};
 pub use price::{Price, cost};
 pub use types::*;
 

@@ -4,7 +4,7 @@
 use gpui_kit::component::Selectable;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, Context, Div, Window, div, px};
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, high, menu, page_width};
+use hub_ui::{ActiveStyle, Button, Icon, Kind, Picked, high, menu, page_width, wide};
 
 use super::{Explorer, deeds::Deed, habits::View, keys::keys, order::Column, places::Where, spans};
 use crate::pick::{self, Wanted};
@@ -27,7 +27,7 @@ impl Explorer {
     pub fn commands(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let room = if spans(cx) { page_width(window, cx).as_f32() } else { self.whole_room(window, cx) };
-        let has_words = room >= ROOM_FOR_WORDS;
+        let has_words = room >= wide(ROOM_FOR_WORDS).as_f32();
         let line = || div().flex_none().w(px(1.)).h(px(18.)).mx(px(6.)).bg(style.colors.divider);
         let is_trash = self.here == Where::Trash;
         // It has no room in a narrow window.

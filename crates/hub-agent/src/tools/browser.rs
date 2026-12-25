@@ -3,8 +3,13 @@
 //! Every conversation has a clean one that knows nothing about the person. Passwords and card numbers cannot be typed
 //! into it at all.
 
-use hub_browser::{Browsers, Seen, Step};
-use hub_protocol::ai::ConversationKind;
+use std::sync::Arc;
+
+use hub_browser::{Along, BrowserError, Browsers, Deed, Seen, Step, Tab};
+use hub_protocol::ai::{
+    ConversationKind,
+    record::{Did, Kept, WebPage},
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -12,12 +17,55 @@ use super::{
     Failure, Job, Output, Request, Sent, Work,
     web::{address, permission_to_open},
 };
-use crate::books::Talk;
+use crate::{
+    books::Talk,
+    recorder::{self, Place, Recorder},
+};
 
 const PART: usize = 20_000;
 
 fn is_there(talk: &Talk) -> bool {
     talk.shown.kind != ConversationKind::Tidying && Browsers::is_there()
+}
+
+fn page_of(seen: &Seen) -> WebPage {
+    WebPage { address: seen.address.clone(), title: seen.title.clone(), ..WebPage::default() }
+}
+
+/// What the page looks like now, for people.
+async fn picture(recorder: Option<&Recorder>, tab: &Tab) -> Option<Kept> {
+    let recorder = recorder?;
+    // Small enough to keep one for every step.
+    let picture = tab.picture(60).await.inspect_err(|error| tracing::debug!("There is no picture of a page: {error}"));
+    recorder.keep("image/jpeg", &picture.ok()?).await
+}
+
+/// Writes down every step on a page, with a picture of what came of it.
+struct Watcher {
+    recorder: Option<Arc<Recorder>>,
+    /// The step that has begun last.
+    place: Option<Place>,
+}
+
+impl Along for Watcher {
+    async fn before(&mut self, deed: &Deed) -> Result<(), BrowserError> {
+        if let Some(recorder) = &self.recorder {
+            let page = WebPage { address: deed.address.clone(), ..WebPage::default() };
+            self.place = Some(recorder.begin(Did::Used { what: deed.words(), page, picture: None }));
+        }
+        Ok(())
+    }
+
+    async fn after(&mut self, _: &Deed, tab: &Tab) {
+        let Some((recorder, place)) = self.recorder.as_deref().zip(self.place.take()) else { return };
+        let kept = picture(Some(recorder), tab).await;
+        recorder.change(place, |did| {
+            if let Did::Used { picture, .. } = did {
+                *picture = kept;
+            }
+        });
+        recorder.end(place, None);
+    }
 }
 
 /// The page, in a form that shows the AI what it can use.
@@ -70,10 +118,24 @@ impl Job for BrowserOpen {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        let tab = work.account.hub.browsers.tab(work.talk.shown.id).await?;
-        let mut tab = tab.lock().await;
-        tab.go_to(&input.url).await?;
-        shown(&tab.look().await?, None)
+        let recorder = recorder::current();
+        let page = WebPage { address: input.url.clone(), ..WebPage::default() };
+        let place = recorder.as_ref().map(|recorder| recorder.begin(Did::Opened { page, picture: None }));
+        let opened = async {
+            let tab = work.account.hub.browsers.tab(work.talk.shown.id).await?;
+            let mut tab = tab.lock().await;
+            tab.go_to(&input.url).await?;
+            let seen = tab.look().await?;
+            Ok::<_, Failure>((picture(recorder.as_deref(), &tab).await, seen))
+        };
+        let opened = opened.await;
+        if let Some((recorder, place)) = recorder.as_deref().zip(place) {
+            if let Ok((picture, seen)) = &opened {
+                recorder.change(place, |did| *did = Did::Opened { page: page_of(seen), picture: picture.clone() });
+            }
+            recorder.end(place, opened.as_ref().err().map(|failure| failure.0.clone()));
+        }
+        shown(&opened?.1, None)
     }
 }
 
@@ -98,7 +160,7 @@ impl Job for BrowserUse {
     const CHANGES: bool = true;
 
     fn title(input: &Self::Input) -> String {
-        if input.purpose.is_empty() { "Using the page".into() } else { input.purpose.clone() }
+        if input.purpose.is_empty() { "Using the open web page".into() } else { input.purpose.clone() }
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -140,7 +202,12 @@ impl Job for BrowserUse {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let tab = open(work).await?;
         let mut tab = tab.lock().await;
-        let problem = tab.act(&input.steps).await.err();
+        let mut watcher = Watcher { recorder: recorder::current(), place: None };
+        let problem = tab.act_with(&input.steps, &mut watcher).await.err();
+        // The one that didn't work is still open.
+        if let Some((recorder, place)) = watcher.recorder.zip(watcher.place) {
+            recorder.end(place, problem.as_ref().map(ToString::to_string));
+        }
         let seen = shown(&tab.look().await?, None)?;
         match problem {
             // What the page looks like now helps to do better.
@@ -175,7 +242,7 @@ impl Job for BrowserLook {
     const ABOUT: &'static str = "Looks at the page that is open in the browser once more, or at a later part of it.";
 
     fn title(_: &Self::Input) -> String {
-        "Checking the page".into()
+        "Checking the open web page".into()
     }
 
     fn is_offered(talk: &Talk) -> bool {
@@ -189,7 +256,7 @@ impl Job for BrowserLook {
     }
 }
 
-async fn open(work: &Work) -> Result<std::sync::Arc<tokio::sync::Mutex<hub_browser::Tab>>, Failure> {
+async fn open(work: &Work) -> Result<Arc<tokio::sync::Mutex<Tab>>, Failure> {
     let tab = work.account.hub.browsers.current(work.talk.shown.id).await;
     tab.ok_or_else(|| Failure("No page is open. Open one with browser_open".into()))
 }

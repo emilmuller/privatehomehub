@@ -15,8 +15,8 @@ use hub_client::{
     Session,
     protocol::mail::{Mail, MailPage},
 };
-use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Said};
-use hub_ui::{ActiveStyle, Button, Icon, StyledText, progress_ring};
+use hub_page::{Look, Over, PIECE, Page, Paper, Piece, Reading, Said};
+use hub_ui::{ActiveStyle, Button, Icon, READING_FONTS, ReadingFont, StyledText, progress_ring};
 use image::{Frame, RgbaImage};
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
@@ -147,6 +147,7 @@ impl Designed {
 
     fn open(&mut self, about: MailPage, cx: &mut Context<Self>) {
         let (say, mut said) = unbounded_channel();
+        hub_page::add_fonts(&READING_FONTS);
         self.page = Some(Page::open(about.html.clone(), move |what| drop(say.send(what))));
         cx.spawn(async move |this, cx| {
             while let Some(what) = said.recv().await {
@@ -251,7 +252,7 @@ impl Designed {
         match said {
             Said::Height(height) => {
                 self.height = Some(height);
-                let count = self.look.map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
+                let count = self.look.as_ref().map_or(0, |look| ((height * look.scale).ceil() as u32).div_ceil(PIECE));
                 // What somebody sees stays until the new pieces are there.
                 for image in self.pieces.split_off(&count).into_values() {
                     cx.drop_image(image, None);
@@ -344,14 +345,13 @@ impl Designed {
 
     // Drawing
 
-    /// Tells the page how it should look now, and what of it somebody sees.
-    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, (scale, text): (f32, f32), paper: Paper) {
+    /// Tells the page how it should look now, as far as this place lets it, and what of it somebody sees.
+    fn fit(&mut self, place: Bounds<Pixels>, seen: Bounds<Pixels>, look: Look) {
         self.place = place;
         let Some(page) = self.page.as_ref().filter(|_| !self.waits) else { return };
-        let width = place.size.width.as_f32().max(80.);
-        let look = Look { width, scale, text, paper, hides_earlier: !self.shows_earlier };
-        if self.look != Some(look) {
-            self.look = Some(look);
+        let look = Look { width: place.size.width.as_f32().max(80.), ..look };
+        if self.look.as_ref() != Some(&look) {
+            self.look = Some(look.clone());
             page.look(look);
         }
         let seen = place.intersect(&seen);
@@ -422,7 +422,6 @@ impl Render for Designed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = style.colors.clone();
-        let text = style.metrics.text;
         let is_sheet = self.is_sheet(cx);
         let night = c.on_pane(c.card);
         let (paper, ground) = match (is_sheet, style.dark && !self.is_bright) {
@@ -430,6 +429,13 @@ impl Render for Designed {
             (true, false) => (Paper::White, gpui_kit::white()),
             (false, _) => (Paper::Clear(rgb(c.on_pane(c.pane))), gpui_kit::transparent_black()),
         };
+        let reading = Reading {
+            size: style.metrics.reading.size.as_f32(),
+            line: style.metrics.measure.as_f32(),
+            font: cx.global::<ReadingFont>().name.as_ref().map(|name| Arc::from(name.as_ref())),
+        };
+        let look =
+            Look { width: 0., scale: 1., text: style.metrics.text, reading, paper, hides_earlier: !self.shows_earlier };
         let radius = if is_sheet { RADIUS } else { px(0.) };
         let hidden = self.holds_back().then(|| {
             let show = Button::new("show-pictures", "Show pictures")
@@ -459,7 +465,7 @@ impl Render for Designed {
                 let (pointer, is_over) = (window.mouse_position(), area.is_hovered(window));
                 this.update(cx, |this, _| {
                     let has_moved = this.place != place;
-                    this.fit(place, seen, (scale, text), paper);
+                    this.fit(place, seen, Look { scale, ..look });
                     if has_moved {
                         this.moved(pointer, is_over);
                     }
