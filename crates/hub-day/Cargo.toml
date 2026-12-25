@@ -29,5 +29,13 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+hub-accounts.workspace = true
+hub-blobs.workspace = true
+hub-internet.workspace = true
+hub-postgres.workspace = true
+hub-safe.workspace = true
+tempfile.workspace = true
+
 [lints]
 workspace = true

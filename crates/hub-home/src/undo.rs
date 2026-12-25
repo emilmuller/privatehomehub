@@ -166,6 +166,18 @@ pub async fn record(tx: &mut PgConnection) -> sqlx::Result<Recording> {
     Ok(Recording { tables })
 }
 
+impl Recorded {
+    /// What undoes this. Undoing that makes the changes again.
+    pub(crate) fn turned_around(&self) -> Self {
+        let turned = |change: &Change| Change {
+            table: change.table.clone(),
+            was: change.became.clone(),
+            became: change.was.clone(),
+        };
+        Self { tables: vec![], rows: self.rows.iter().rev().map(turned).collect() }
+    }
+}
+
 impl Recording {
     /// What was changed. Call it before the end of the transaction. None if that is too much to keep.
     pub async fn end(self, tx: &mut PgConnection) -> sqlx::Result<Option<Recorded>> {
@@ -258,7 +270,7 @@ async fn put_back(tx: &mut PgConnection, Change { table, was, became }: &Change)
 }
 
 /// The columns that name a row, for every table that has some.
-async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<String>>> {
+pub(crate) async fn keys(tx: &mut PgConnection) -> sqlx::Result<HashMap<String, Vec<String>>> {
     let keys: Vec<(String, Vec<String>)> = sqlx::query_as(
         "select c.relname::text, array_agg(a.attname::text) from pg_index i
              join pg_class c on c.oid = i.indrelid and c.relnamespace = 'public'::regnamespace

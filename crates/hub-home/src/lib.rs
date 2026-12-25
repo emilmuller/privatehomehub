@@ -5,6 +5,7 @@
 
 mod announce;
 mod assistant;
+mod draft;
 mod place;
 mod private;
 mod restore;
@@ -12,6 +13,7 @@ pub mod sql;
 pub mod undo;
 
 pub use assistant::{ASSISTANT, NAME as ASSISTANT_NAME};
+pub use draft::Draft;
 pub use place::time_zone_at;
 pub use private::{Furnish, PrivateHome, PrivateHomes};
 pub use restore::RestorePoints;
@@ -45,6 +47,8 @@ pub struct Home {
     pool: PgPool,
     needed: Arc<RwLock<Vec<&'static [Part]>>>,
     in_use: restore::Gate,
+    /// Changes that nobody has made yet. Whoever connects sees the database as if they had been.
+    draft: Option<Arc<Draft>>,
     /// Listens to the tables until the last copy of this is gone.
     _listening: Arc<Listening>,
 }
@@ -110,7 +114,7 @@ impl Home {
         let in_use = restore_points.in_use.clone();
         let listening = tokio::spawn(announce::listen(pool.clone(), live.clone(), to, in_use.clone()));
         let needed = Arc::new(RwLock::new(vec![NEEDED, place::NEEDED]));
-        let home = Self { pool, needed, in_use, _listening: Arc::new(Listening(listening)) };
+        let home = Self { pool, needed, in_use, draft: None, _listening: Arc::new(Listening(listening)) };
         for part in home.missing_parts().await? {
             tracing::error!("The home database has changed in a way the server cannot work with: {part} is missing");
         }
@@ -152,7 +156,11 @@ impl Home {
     /// While a restore point is made or brought back, nobody can connect for a moment. This waits until that is over.
     pub async fn connection(&self) -> Result<HomeConnection> {
         let _in_use = self.in_use.clone().read_owned().await;
-        Ok(HomeConnection { connection: self.connect().await?, _in_use })
+        let mut connection = HomeConnection { connection: self.connect().await?, _in_use };
+        if let Some(draft) = &self.draft {
+            draft.show(&mut connection).await?;
+        }
+        Ok(connection)
     }
 
     async fn connect(&self) -> Result<PoolConnection<Postgres>> {
