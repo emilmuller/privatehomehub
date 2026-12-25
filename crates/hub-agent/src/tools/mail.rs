@@ -85,6 +85,8 @@ pub enum Where {
     Inbox,
     /// Where somebody waits for an answer.
     ToAnswer,
+    /// What the person still has to do because of a mail: a reply, something to pay, to sign or to bring.
+    ToDo,
     Flagged,
     Snoozed,
     Sent,
@@ -129,6 +131,10 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
     }
     if thread.to_answer {
         about.push("needs a reply".into());
+    }
+    if let Some(to_do) = thread.to_do.as_ref().filter(|to_do| !to_do.is_done) {
+        let due = to_do.due.map(|due| format!(" by {due}")).unwrap_or_default();
+        about.push(format!("to do{due}: {}", to_do.text));
     }
     if let Some(until) = thread.snoozed_until {
         about.push(format!("snoozed until {}", clock::written(until, zone)));
@@ -180,7 +186,7 @@ impl Job for BrowseMail {
     type Input = BrowseMailInput;
     const NAME: &'static str = "browse_mail";
     const ABOUT: &'static str = "Looks through the person's own mailboxes, the newest first: what is in the inbox, what is \
-        unread or flagged, what waits for an answer, and what is from someone or from a certain time, with the ids of \
+        unread or flagged, what waits for an answer, what they have to do, and what is from someone or from a certain time, with the ids of \
         the conversations. To find mail about something, use search with the kind mail.";
 
     fn title(_: &Self::Input) -> String {
@@ -203,6 +209,7 @@ impl Job for BrowseMail {
             Where::Everywhere => Place::Everywhere,
             Where::Inbox => Place::Inbox(None),
             Where::ToAnswer => Place::ToAnswer,
+            Where::ToDo => Place::ToDo,
             Where::Flagged => Place::Flagged,
             Where::Snoozed => Place::Snoozed,
             Where::Sent => Place::Sent,
@@ -372,6 +379,10 @@ pub enum Deed {
     SortNews,
     WaitsForAnswer,
     NeedsNoAnswer,
+    /// They did what there was to do because of it.
+    Done,
+    /// There still is something to do because of it.
+    NotDone,
     /// Out of the inbox until the time in `until`, or until somebody writes in it. Also for what they have sent, to be
     /// reminded if nobody answers.
     Snooze,
@@ -419,6 +430,7 @@ fn opposites(change: Change, threads: &[Thread], mailboxes: &[Mailbox]) -> Vec<C
             Change::Read(on) => (line.unread == on).then_some(Change::Read(!on)),
             Change::Flag(on) => (line.flagged != on).then_some(Change::Flag(!on)),
             Change::ToAnswer(on) => (line.to_answer != on).then_some(Change::ToAnswer(!on)),
+            Change::Done(on) => line.to_do.as_ref().filter(|to_do| to_do.is_done != on).map(|_| Change::Done(!on)),
             Change::Sort(kind) => (line.kind != kind).then_some(Change::Sort(line.kind)),
             Change::Move(_) | Change::MoveTo(_) => is_in(thread).map(Change::MoveTo),
             Change::Snooze(_) => Some(Change::Snooze(line.snoozed_until)),
@@ -481,6 +493,7 @@ impl Job for ChangeMail {
             Deed::ToFolder => format!("Moving {what} to “{}”", input.folder.as_deref().unwrap_or("?")),
             Deed::SortForYou | Deed::SortUpdates | Deed::SortNews => format!("Sorting {what}"),
             Deed::WaitsForAnswer | Deed::NeedsNoAnswer => format!("Marking whether {what} needs a reply"),
+            Deed::Done | Deed::NotDone => format!("Marking whether {what} still needs something done"),
             Deed::Snooze => format!("Snoozing {what}"),
             Deed::Unsnooze => format!("Unsnoozing {what}"),
             Deed::AddLabel => format!("Adding the label “{}” to {what}", input.label.as_deref().unwrap_or("?")),
@@ -518,6 +531,8 @@ impl Job for ChangeMail {
             Deed::SortNews => Change::Sort(Kind::News),
             Deed::WaitsForAnswer => Change::ToAnswer(true),
             Deed::NeedsNoAnswer => Change::ToAnswer(false),
+            Deed::Done => Change::Done(true),
+            Deed::NotDone => Change::Done(false),
             Deed::Snooze => {
                 let until = input.until.as_deref().ok_or_else(|| Failure("Say until when".into()))?;
                 Change::Snooze(Some(clock::read(until, &zone(work).await?).map_err(Failure)?))
@@ -743,6 +758,7 @@ impl Job for WriteMail {
             bcc: known.bcc,
             subject: input.subject.unwrap_or(known.subject),
             text: input.text,
+            event: known.event,
         };
         let path = format!("/mail/drafts/{}", draft.id);
         let mut draft: Draft = ask(&work.account, "PUT", path.clone(), Some(&content)).await?;

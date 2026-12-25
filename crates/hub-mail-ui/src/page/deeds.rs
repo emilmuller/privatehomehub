@@ -110,6 +110,10 @@ impl MailPage {
         .detach();
     }
 
+    fn is_done(line: &ThreadLine) -> bool {
+        line.to_do.as_ref().is_some_and(|to_do| to_do.is_done)
+    }
+
     /// What takes a change back, if that can be said without asking the hub.
     fn back(&self, threads: &[Uuid], change: Change) -> Option<Vec<(Vec<Uuid>, Change)>> {
         // Those that were not like that before.
@@ -121,6 +125,7 @@ impl MailPage {
             Change::Read(on) => vec![(others(|line| !line.unread, on), Change::Read(!on))],
             Change::Flag(on) => vec![(others(|line| line.flagged, on), Change::Flag(!on))],
             Change::ToAnswer(on) => vec![(others(|line| line.to_answer, on), Change::ToAnswer(!on))],
+            Change::Done(on) => vec![(others(Self::is_done, on), Change::Done(!on))],
             Change::Sort(_) => {
                 threads.iter().filter_map(|id| Some((vec![*id], Change::Sort(self.line(*id)?.kind)))).collect()
             }
@@ -163,6 +168,12 @@ impl MailPage {
             Change::Read(on) => line.unread = !on,
             Change::Flag(on) => line.flagged = on,
             Change::ToAnswer(on) => line.to_answer = on,
+            Change::Done(on) => {
+                line.to_answer &= !on;
+                if let Some(to_do) = &mut line.to_do {
+                    to_do.is_done = on;
+                }
+            }
             Change::Sort(kind) => line.kind = kind,
             Change::Snooze(until) => line.snoozed_until = until,
             Change::Label { label, on } => {
@@ -470,7 +481,13 @@ async fn folders_of(session: Session, threads: Vec<Uuid>, place: Place) -> Resul
         Place::Trash => FolderRole::Trash,
         Place::Folder(folder) => return Ok(vec![(threads, Change::MoveTo(folder))]),
         // These show conversations from many folders.
-        Place::ToAnswer | Place::Flagged | Place::Snoozed | Place::Sent | Place::Label(_) | Place::Everywhere => {
+        Place::ToAnswer
+        | Place::ToDo
+        | Place::Flagged
+        | Place::Snoozed
+        | Place::Sent
+        | Place::Label(_)
+        | Place::Everywhere => {
             let mailboxes = session.mailboxes().await?;
             let folders: Vec<&Folder> = mailboxes.iter().flat_map(|mailbox| &mailbox.folders).collect();
             let mut back = Vec::new();
