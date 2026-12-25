@@ -36,6 +36,8 @@ const PLAIN: &str = "
     body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 14px; line-height: 1.45; }
     img { max-width: 100%; }
     td, th { font-size: inherit; line-height: inherit; }
+    /* The engine leaves out the room around words within a line, and most buttons in mails are such words. */
+    a[style*='padding'], span[style*='padding'] { display: inline-block; }
 ";
 
 /// Hands out the pictures that somebody gave to the page, now or later. There is no way from here into the internet.
@@ -361,6 +363,12 @@ mod tests {
         assert_eq!(colour(&mut page, &look, 300, 75), [0x33, 0x66, 0xcc]);
         let [grey, ..] = colour(&mut page, &look, 300, 25);
         assert!((34..70).contains(&grey), "{grey}");
+    }
+
+    #[test]
+    fn a_link_that_looks_like_a_button_has_room_around_its_words() {
+        let html = "<body style='margin:0'><a href='https://a.example/' style='background:#cc0000; padding:12px 20px'>Buy</a>";
+        assert_eq!(colour(&mut open(html), &LOOK, 5, 5), [0xcc, 0, 0]);
     }
 
     #[test]

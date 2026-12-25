@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc, time::Duration};
 use data_encoding::BASE64;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, Hsla, KeyDownEvent,
+    App, Bounds, ClipboardItem, Context, Corners, CursorStyle, EventEmitter, FocusHandle, HitboxBehavior, Hsla, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderImage, Rgba, Role, SharedString, Window,
     canvas, div, point, px, size,
 };
@@ -50,6 +50,8 @@ pub struct Designed {
     /// Somebody wants to see its own colours also in the dark.
     pub is_bright: bool,
     over: Over,
+    /// Where the pointer is on the page, if it is.
+    pointed: Option<(f32, f32)>,
     selected: String,
     /// Where it is in the window.
     place: Bounds<Pixels>,
@@ -86,6 +88,7 @@ impl Designed {
             shown: 0. ..0.,
             is_bright: false,
             over: Over::default(),
+            pointed: None,
             selected: String::new(),
             place: Bounds::default(),
             pressed: None,
@@ -258,17 +261,23 @@ impl Designed {
         cx.stop_propagation();
     }
 
-    fn moved(&mut self, event: &MouseMoveEvent) {
+    /// The pointer is somewhere, or the page moved below it.
+    fn moved(&mut self, pointer: Point<Pixels>, is_over: bool) {
         let Some(page) = &self.page else { return };
-        let (x, y) = self.at(event.position);
+        let (x, y) = self.at(pointer);
         if let Some((from, has_moved)) = &mut self.pressed {
-            let way = event.position - *from;
+            let way = pointer - *from;
             *has_moved |= way.x.as_f32().hypot(way.y.as_f32()) > STILL;
             if *has_moved {
                 return page.drag(x, y);
             }
         }
-        page.point(x, y);
+        let at = is_over.then_some((x, y));
+        if at != self.pointed {
+            self.pointed = at;
+            let (x, y) = at.unwrap_or((-1., -1.));
+            page.point(x, y);
+        }
     }
 
     fn let_go(&mut self, cx: &mut Context<Self>) {
@@ -384,17 +393,24 @@ impl Render for Designed {
         });
         let this = cx.entity();
         let page = canvas(
-            |_, _, _| {},
-            move |place, (), window, cx| {
+            |place, window, _| window.insert_hitbox(place, HitboxBehavior::Normal),
+            move |place, area, window, cx| {
                 let scale = window.scale_factor();
                 let seen = window.content_mask().bounds;
-                this.update(cx, |this, _| this.fit(place, seen, scale, paper));
+                let (pointer, is_over) = (window.mouse_position(), area.is_hovered(window));
+                this.update(cx, |this, _| {
+                    let has_moved = this.place != place;
+                    this.fit(place, seen, scale, paper);
+                    if has_moved {
+                        this.moved(pointer, is_over);
+                    }
+                });
                 this.read(cx).paint(place, scale, window);
                 let on_move = this.downgrade();
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     let _ = on_move.update(cx, |this, _| {
-                        if phase.bubble() && (place.intersect(&seen).contains(&event.position) || this.pressed.is_some()) {
-                            this.moved(event);
+                        if phase.bubble() {
+                            this.moved(event.position, area.is_hovered(window));
                         }
                     });
                 });

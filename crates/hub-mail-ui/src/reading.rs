@@ -1042,7 +1042,7 @@ impl Render for Reading {
                 .text_caption(&style)
                 .child(to)
         });
-        div().relative().size_full().children(leads_to).child(
+        let whole = div().relative().size_full().child(
             div()
                 .id(SharedString::from(format!("reading-{}", self.id)))
                 .size_full()
@@ -1069,6 +1069,7 @@ impl Render for Reading {
                         .children(leaving)
                         .child(div().pt(px(8.)).child(below)),
                 ),
-        )
+        );
+        whole.children(leads_to)
     }
 }
