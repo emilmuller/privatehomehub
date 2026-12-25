@@ -11,7 +11,7 @@ use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode,
-        screens::{Act, Doing, Look, Part, Touch},
+        screens::{Act, Doing, Look, Part, Subject, Touch},
     },
 };
 use hub_ui::{ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, StyledText, Tone, motion::Rise, open_dialog};
@@ -26,6 +26,8 @@ pub struct Program {
     /// What people and the AI call it, such as `The screen “Shopping”`.
     pub name: SharedString,
     pub room: Room,
+    /// What it adds something to, if it does not show its own page.
+    pub on: Option<Subject>,
     /// Whether what it shows can change without anybody touching it.
     pub is_live: bool,
     /// Runs it on the hub.
@@ -41,6 +43,9 @@ pub enum Room {
     Page,
     /// Its place between other things, such as the words of an answer.
     Between,
+    /// The same on a page of ours, see [`crate::additions`]. Nobody has come for it, so there is nothing to see until it
+    /// has something to show.
+    Added,
 }
 
 pub struct Live {
@@ -129,6 +134,16 @@ impl Live {
         self.answer.as_ref()
     }
 
+    /// Whether its program doesn't work. That can pass, because the hub takes such a program back.
+    pub fn is_broken(&self) -> bool {
+        self.broken.is_some()
+    }
+
+    /// Whether there is nothing to see of it.
+    pub fn is_empty(&self) -> bool {
+        self.said.is_none() && self.look.ready().is_none_or(|look| look.parts.is_empty())
+    }
+
     pub(crate) fn room(&self) -> Room {
         self.program.room
     }
@@ -137,11 +152,14 @@ impl Live {
     fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) -> Task<()> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
-        let touch = Touch { state: self.state.clone(), act, time_zone: None };
+        let touch = Touch { state: self.state.clone(), act, on: self.program.on.clone(), time_zone: None };
         let answer = online(cx, (self.program.touch)(Account::session(cx), touch));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
+                if let Err(error) = &answer {
+                    tracing::debug!(%error, program = %this.program.name, "a program cannot be shown");
+                }
                 match answer {
                     Ok(mut look) => {
                         this.broken = None;
@@ -159,7 +177,11 @@ impl Live {
                     }
                     Err(Error::Refused(problem)) if problem.code == ProblemCode::BadRequest => {
                         this.ticked.clear();
-                        this.broken = Some(problem.title);
+                        if this.program.room != Room::Added {
+                            this.broken = Some(problem.title);
+                        } else if acts {
+                            this.say("Couldn't save the change".into(), Tone::Critical, cx);
+                        }
                     }
                     Err(error) if this.is_picture && is_out_of_reach(&error) => {
                         this.ticked.clear();
@@ -314,11 +336,11 @@ impl Live {
         };
         let what = match self.program.room {
             Room::Page => "Part of this screen has an error",
-            Room::Between => "This has an error",
+            Room::Between | Room::Added => "This has an error",
         };
         let notice = Notice::new(Tone::Caution, what)
             .text("The assistant can fix it.")
-            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Sparkle).on_click(fix)));
+            .child(div().flex().pt(px(8.)).child(Button::new("repair", "Fix it").icon(Icon::Assistant).on_click(fix)));
         Some(div().pb(px(18.)).child(notice).rise(("broken", self.sayings), 0))
     }
 
@@ -351,7 +373,7 @@ impl Live {
         let line = div().flex().justify_center();
         Some(match self.program.room {
             Room::Page => line.absolute().left_0().right_0().bottom(px(24.)).child(pill),
-            Room::Between => line.pt(px(10.)).child(pill),
+            Room::Between | Room::Added => line.pt(px(10.)).child(pill),
         })
     }
 }
@@ -363,7 +385,7 @@ impl Render for Live {
                 let parts = look.parts.clone();
                 Draw::new(self, window, cx).all(&parts)
             }
-            _ if self.broken.is_some() => div().into_any_element(),
+            _ if self.broken.is_some() || self.program.room == Room::Added => div().into_any_element(),
             look => look.show(cx, |_| div().into_any_element()),
         };
         let (repair, saying) = (self.repair(), self.saying(cx));
@@ -386,7 +408,9 @@ impl Render for Live {
                     ),
                 )
                 .children(saying),
-            Room::Between => div().flex().flex_col().w_full().children(repair).child(inside).children(saying),
+            Room::Between | Room::Added => {
+                div().flex().flex_col().w_full().children(repair).child(inside).children(saying)
+            }
         }
     }
 }

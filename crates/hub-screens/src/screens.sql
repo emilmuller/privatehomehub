@@ -11,6 +11,16 @@ alter table screens add column if not exists code text not null default '';
 alter table screens add column if not exists why text not null default '';
 alter table screens add column if not exists removed boolean not null default false;
 alter table screens add column if not exists created_at timestamptz not null default now();
+-- What the program is for, see brings.rs. The hub finds out when it tries it.
+alter table screens add column if not exists brings jsonb;
+-- What is wrong with this version, once it turned out not to work. The hub never goes back to such a one.
+alter table screens add column if not exists broken text;
+-- The person who wanted it. Nobody if the hub did it.
+alter table screens add column if not exists made_by uuid;
+alter table screens add column if not exists by_assistant boolean not null default false;
+-- The version that this one is again, after somebody went back to it. A removed one is a copy of the first version if
+-- everything is undone.
+alter table screens add column if not exists copy_of uuid;
 create index if not exists screens_screen_idx on screens (screen, id desc);
 
 comment on table screens is

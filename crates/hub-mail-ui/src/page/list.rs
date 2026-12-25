@@ -376,7 +376,7 @@ impl MailPage {
                         .items_center()
                         .gap(px(8.))
                         .child(div().flex_1().min_w_0().truncate().text_body(&style).child(to))
-                        .when(draft.by_ai, |this| this.child(Icon::Sparkle.size(px(14.))))
+                        .when(draft.by_ai, |this| this.child(Icon::Assistant.size(px(14.))))
                         .child(
                             div()
                                 .flex_none()

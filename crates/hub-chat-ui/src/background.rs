@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, SharedString, div, px};
 use hub_client::protocol::ai::computer::RunningCommand;
-use hub_ui::{ActiveStyle, Button, Icon, Kind, Light, StyledText, smooth};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Kind, StyledText, smooth};
 use regex::Regex;
 
 use crate::{
@@ -66,7 +66,7 @@ impl Page {
                 this.watched = if is_watched { None } else { Some(call.clone()) };
                 cx.notify();
             }))
-            .child(Light::new(id("runs"), px(12.)).working(true))
+            .child(AssistantIcon::new(id("runs"), px(12.)).working(true))
             .child(
                 div()
                     .flex_none()

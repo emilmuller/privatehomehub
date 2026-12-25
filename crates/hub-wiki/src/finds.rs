@@ -15,11 +15,13 @@ use uuid::Uuid;
 use crate::{
     Inner, Wiki, Wikis,
     page::{Line, PageRow, Seen, Sight, Source as From},
-    text::heading,
+    text::{heading, without_links},
 };
 
 pub const PAGES: &str = "wiki";
 pub const MEMOS: &str = "memos";
+/// Another one has all pages read again, after a change to [`Found::thing`].
+const VERSION: &str = "2";
 
 /// Lets everything be found that is in one of the wikis.
 pub fn add_to(index: &Index, wikis: &Wikis) {
@@ -69,7 +71,7 @@ impl Found {
     /// The lines never change, so their names are enough.
     fn version(&self) -> u64 {
         let lines = self.lines.iter().map(|line| line.id.to_string());
-        version_from([self.row.folder.clone(), self.row.name.clone()].into_iter().chain(lines))
+        version_from([VERSION.into(), self.row.folder.clone(), self.row.name.clone()].into_iter().chain(lines))
     }
 
     fn thing(&self, seen: &Seen) -> Thing {
@@ -82,11 +84,11 @@ impl Found {
         for line in &self.lines {
             let level = heading(&line.text);
             if level.is_some() || parts.is_empty() {
-                let name = level.map(|level| line.text[level..].trim().to_owned());
+                let name = level.map(|level| without_links(line.text[level..].trim()));
                 parts.push(Part { name, id: Some(self.row.id), ..Part::default() });
             }
             if let Some(part) = parts.last_mut().filter(|_| level.is_none()) {
-                part.text += &line.text;
+                part.text += &without_links(&line.text);
                 part.text.push('\n');
             }
         }

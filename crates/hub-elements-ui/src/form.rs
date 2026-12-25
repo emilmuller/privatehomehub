@@ -1,15 +1,15 @@
 //! Fields to fill in. What was typed stays when the screen changes around it.
 
 use gpui_kit::component::{
-    date_picker::DatePickerState,
+    date_picker::{DatePickerEvent, DatePickerState},
     input::{InputEvent, InputState, TextareaState},
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, WeakEntity, Window, div, px};
 use hub_client::protocol::screens::{Act, Field, FieldKind, Form};
 use hub_ui::{
-    ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, StyledText, Tone, close_dialog, date_state,
-    dialog_buttons, dialog_content, switch,
+    ActiveStyle, Button, Card, Choice, DateField, Icon, LongField, Notice, Picked, StyledText, Tone, close_dialog,
+    date_state, dialog_buttons, dialog_content, switch,
 };
 use jiff::civil::{Date, Time};
 use serde_json::{Map, Value};
@@ -24,6 +24,8 @@ pub struct FormView {
     trouble: Option<SharedString>,
     /// The AI has the answers. They stay to be seen, because the conversation goes on below.
     is_told: bool,
+    /// What the hub knows already. Only for a form that is saved without a button.
+    saved: Option<Map<String, Value>>,
 }
 
 /// What somebody has put into a field.
@@ -33,6 +35,18 @@ enum Entry {
     Date(Entity<DatePickerState>),
     Choice(Option<usize>),
     Switch(bool),
+}
+
+impl Entry {
+    /// Whether somebody is still typing here, or has just typed what the hub says now. Then the caret stays where it is.
+    fn is_busy(&self, old: &Field, new: &Field, window: &Window, cx: &App) -> bool {
+        let (text, focus) = match self {
+            Self::Line(input) => (input.read(cx).value(), input.focus_handle(cx)),
+            Self::Long(input) => (input.read(cx).value(), input.focus_handle(cx)),
+            _ => return false,
+        };
+        old.kind == new.kind && (focus.is_focused(window) || text.trim() == text_of(&new.value))
+    }
 }
 
 fn text_of(value: &Value) -> String {
@@ -51,8 +65,9 @@ impl FormView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self { form, in_dialog, fields: Vec::new(), page, trouble: None, is_told: false };
+        let mut this = Self { form, in_dialog, fields: Vec::new(), page, trouble: None, is_told: false, saved: None };
         this.start(window, cx);
+        this.saved = this.values(cx).ok();
         this
     }
 
@@ -83,10 +98,15 @@ impl FormView {
             .fields
             .iter()
             .map(|field| {
-                let same = before.iter_mut().find(|old| old.as_ref().is_some_and(|(old, _)| old == field));
+                let same = before.iter_mut().find(|old| {
+                    old.as_ref().is_some_and(|(old, entry)| {
+                        old == field || form.live && old.name == field.name && entry.is_busy(old, field, window, cx)
+                    })
+                });
                 same.and_then(Option::take).map_or_else(|| entry(field, window, cx), |(_, entry)| entry)
             })
             .collect();
+        self.saved = self.values(cx).ok();
         cx.notify();
     }
 
@@ -162,9 +182,28 @@ impl FormView {
         named.collect()
     }
 
+    /// Saves what somebody has changed in a form without a button.
+    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form.live && self.values(cx).ok() != self.saved {
+            self.send(window, cx);
+        }
+    }
+
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_told {
             return;
+        }
+        if self.form.live {
+            match self.values(cx) {
+                Err(trouble) => self.trouble = Some(trouble.into()),
+                Ok(values) => {
+                    self.trouble = None;
+                    self.saved = Some(values.clone());
+                    let done = self.form.done.clone();
+                    let _ = self.page.update(cx, |page, cx| page.press(&done, values, window, cx));
+                }
+            }
+            return cx.notify();
         }
         match self.values(cx) {
             Err(trouble) => self.trouble = Some(trouble.into()),
@@ -208,20 +247,26 @@ impl FormView {
             Entry::Long(input) => LongField::new(input, label.clone()).into_any_element(),
             Entry::Date(state) => div().flex().w_full().child(DateField::new(state, label.clone())).into_any_element(),
             Entry::Choice(picked) => {
-                let options = field.options.iter().map(|option| option.label.clone().into()).collect();
-                let pick = cx.listener(move |this, picked: &usize, _, cx| {
-                    this.fields[index] = Entry::Choice(Some(*picked));
+                // Without a button, nobody could go back to having chosen nothing.
+                let can_clear = self.form.live && field.optional && picked.is_some();
+                let none = can_clear.then(|| Picked::from("None"));
+                let options = none.into_iter().chain(field.options.iter().map(|option| option.label.clone().into()));
+                let pick = cx.listener(move |this, picked: &usize, window, cx| {
+                    this.fields[index] = Entry::Choice(picked.checked_sub(usize::from(can_clear)));
+                    this.changed(window, cx);
                     cx.notify();
                 });
                 let hint = field.placeholder.clone().unwrap_or_else(|| "Choose".into());
-                let choice = Choice::new(("choice", index), options, *picked)
+                let picked = picked.map(|picked| picked + usize::from(can_clear));
+                let choice = Choice::new(("choice", index), options.collect(), picked)
                     .placeholder(hint)
                     .on_pick(move |index, window, cx| pick(&index, window, cx));
                 if label.is_empty() { choice } else { choice.label(label.clone()) }.into_any_element()
             }
             Entry::Switch(on) => {
-                let change = cx.listener(move |this, on: &bool, _, cx| {
+                let change = cx.listener(move |this, on: &bool, window, cx| {
                     this.fields[index] = Entry::Switch(*on);
+                    this.changed(window, cx);
                     cx.notify();
                 });
                 let height = style.metrics.control_height + px(8.);
@@ -274,7 +319,8 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
             }
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value));
             cx.subscribe_in(&input, window, |this: &mut FormView, _, event, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.send(window, cx),
+                InputEvent::PressEnter { .. } if !this.form.live => this.send(window, cx),
+                InputEvent::PressEnter { .. } | InputEvent::Blur => this.changed(window, cx),
                 InputEvent::Change if this.trouble.take().is_some() => cx.notify(),
                 _ => {}
             })
@@ -283,7 +329,14 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
         }
         FieldKind::Long => {
             let value = text_of(&field.value);
-            Entry::Long(cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value)))
+            let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(hint).default_value(value));
+            cx.subscribe_in(&input, window, |this: &mut FormView, _, event, window, cx| {
+                if let InputEvent::Blur = event {
+                    this.changed(window, cx);
+                }
+            })
+            .detach();
+            Entry::Long(input)
         }
         FieldKind::Date => {
             let state = date_state(false, window, cx);
@@ -291,6 +344,10 @@ fn entry(field: &Field, window: &mut Window, cx: &mut Context<FormView>) -> Entr
             if let Ok(date) = value.chars().take(10).collect::<String>().parse::<Date>() {
                 state.update(cx, |state, cx| state.set_date(date, window, cx));
             }
+            cx.subscribe_in(&state, window, |this: &mut FormView, _, _: &DatePickerEvent, window, cx| {
+                this.changed(window, cx);
+            })
+            .detach();
             Entry::Date(state)
         }
         FieldKind::Choice => {
@@ -353,6 +410,18 @@ impl Render for FormView {
                 .children(trouble)
                 .into_any_element();
         }
+        if self.form.live {
+            let fields = fields.into_iter().map(|field| div().flex_1().min_w(px(140.)).child(field));
+            return div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(px(10.))
+                .children(self.form.title.clone().map(|title| div().text_strong(&style).child(title)))
+                .child(div().flex().flex_wrap().items_end().gap(px(14.)).children(fields))
+                .children(trouble)
+                .into_any_element();
+        }
         Card::new()
             .children(self.form.title.clone().map(|title| div().text_strong(&style).child(title)))
             .child(
@@ -361,7 +430,7 @@ impl Render for FormView {
                     .flex_wrap()
                     .items_end()
                     .gap(px(14.))
-                    .children(fields.into_iter().map(|field| div().flex_1().min_w(px(170.)).child(field)))
+                    .children(fields.into_iter().map(|field| div().flex_1().min_w(px(140.)).child(field)))
                     .child(self.button(cx).large()),
             )
             .children(trouble)

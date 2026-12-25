@@ -13,7 +13,7 @@ fn takes(item: Stateful<Div>, change: Change, cx: &mut Context<MailPage>) -> Sta
 }
 
 impl MailPage {
-    pub(super) fn places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> Side {
         let post = self.post.read(cx);
         let (counts, drafts, scheduled) = (post.counts, post.open_drafts().count(), post.scheduled().len());
         let labels = post.labels.clone();
@@ -128,7 +128,7 @@ impl MailPage {
                 .children(boxes)
                 .child(add),
         );
-        side("mail-places", Edge::Left, PLACES, content, cx).into_any_element()
+        side("mail-places", Edge::Left, PLACES, content, cx)
     }
 
     fn label(&self, label: &Label, is_searching: bool, cx: &mut Context<Self>) -> AnyElement {

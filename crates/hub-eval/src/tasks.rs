@@ -59,6 +59,12 @@ pub enum Set {
     /// What it does when it may act without asking, and what it leaves alone.
     Judgment,
     HeldOutJudgment,
+    /// Things that the app cannot do yet.
+    Builds,
+    HeldOutBuilds,
+    /// What the wiki says after its keeper has been there.
+    Keeper,
+    HeldOutKeeper,
     All,
 }
 
@@ -81,6 +87,10 @@ pub enum Place {
     Opinion,
     /// Nobody talks to it, and it may change things.
     Judgment,
+    /// The assistant, asked for something that the app cannot do yet.
+    Builds,
+    /// Nobody talks to it, and it looks after the wiki.
+    Keeper,
 }
 
 impl Set {
@@ -104,6 +114,10 @@ impl Set {
             Self::HeldOutOpinion => place == Place::Opinion && task.held_out,
             Self::Judgment => place == Place::Judgment && !task.held_out,
             Self::HeldOutJudgment => place == Place::Judgment && task.held_out,
+            Self::Builds => place == Place::Builds && !task.held_out,
+            Self::HeldOutBuilds => place == Place::Builds && task.held_out,
+            Self::Keeper => place == Place::Keeper && !task.held_out,
+            Self::HeldOutKeeper => place == Place::Keeper && task.held_out,
             Self::All => true,
         }
     }
@@ -172,7 +186,7 @@ fn made(before: &HashMap<String, Vec<Value>>, after: &HashMap<String, Vec<Value>
 }
 
 /// Screens the AI made, without the ones every home begins with.
-async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
+pub async fn made_screens(session: &Session) -> anyhow::Result<Vec<Screen>> {
     Ok(session
         .screens()
         .await?
@@ -589,7 +603,7 @@ fn parts(look: &Look) -> Vec<&Part> {
 }
 
 /// The first form there is, on the screen or behind a button.
-fn form(look: &Look) -> Option<Form> {
+pub fn form(look: &Look) -> Option<Form> {
     parts(look).into_iter().find_map(|part| match part {
         Part::Form(form) => Some(form.clone()),
         Part::Button(button) => match &button.press {
@@ -614,10 +628,15 @@ fn items(look: &Look) -> Vec<&Item> {
 }
 
 /// Presses something the way an app does.
-fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -> Option<Touch> {
+pub fn press(act: &Act, values: Value, state: &serde_json::Map<String, Value>) -> Option<Touch> {
     let Act::Run { action, with, .. } = act else { return None };
     let act = serde_json::json!({ "action": action, "with": with, "values": values });
-    Some(Touch { act: serde_json::from_value(act).ok(), state: state.clone(), time_zone: Some(TIME_ZONE.into()) })
+    Some(Touch {
+        act: serde_json::from_value(act).ok(),
+        state: state.clone(),
+        time_zone: Some(TIME_ZONE.into()),
+        on: None,
+    })
 }
 
 /// Fills in a form like somebody in a hurry: `text` where a text goes, and the first thing there is anywhere else.

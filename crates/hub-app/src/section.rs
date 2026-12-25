@@ -96,8 +96,8 @@ pub struct Section {
     pub parts: &'static [Part],
 }
 
-/// What people look for by its own name although it is a part of a page, such as a view of the calendar. The search
-/// finds it.
+/// What people look for by its own name although it is a part of a page, such as a view of the calendar or a setting. The
+/// search finds it.
 #[derive(Clone, Copy)]
 pub struct Part {
     pub name: &'static str,
@@ -231,11 +231,8 @@ impl Section {
     }
 
     /// The whole section, for a window or a tab.
-    pub fn thing(&self) -> Thing {
-        self.thing_at(self.id, self.open)
-    }
-
-    /// The same at a certain place in it. `key` is what the page says to [`now_showing`](crate::now_showing) there.
+    ///
+    /// `key` is what the page says to [`now_showing`](crate::now_showing) there.
     pub fn thing_at<V: Into<AnyView>>(
         &self,
         key: impl Into<SharedString>,

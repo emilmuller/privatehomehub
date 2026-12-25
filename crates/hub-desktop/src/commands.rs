@@ -6,7 +6,7 @@ use hub_app::{
 };
 use serde::Deserialize;
 
-use crate::{desk, dock, search, shortcuts};
+use crate::{desk, dock, search, sections::creates, shortcuts};
 
 actions!(
     app,
@@ -97,7 +97,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &FullScreen, cx| in_front(cx, |window, _| window.toggle_fullscreen()));
     cx.on_action(|_: &Create, cx| {
         in_front(cx, |window, cx| {
-            if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
+            if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {
                 (create.make)(window, cx);
             }
         });

@@ -45,6 +45,8 @@ struct Row {
     hearts: i64,
     people: i64,
     moves: bool,
+    focus_x: Option<f32>,
+    focus_y: Option<f32>,
 }
 
 impl Provider for Files {
@@ -106,9 +108,13 @@ impl Files {
             "select i.id, i.audience, i.name, i.blob, i.kind = 'video' as video, i.seconds, i.width, i.height, i.taken_at,
                     p.glimpse, l.sharp, (select count(*) from hearts h where h.item = i.id) as hearts,
                     (select count(*) from tags t where t.item = i.id) as people,
-                    i.motion is not null or i.motion_at is not null as moves
+                    i.motion is not null or i.motion_at is not null as moves,
+                    coalesce(f.x::real, l.focus_x) as focus_x, coalesce(f.y::real, l.focus_y) as focus_y
              from items i join previews p on p.source = i.blob and p.size = 'small' and p.glimpse is not null
              left join looks l on l.source = i.blob
+             left join lateral (select (min(t.face_x) + max(t.face_x + t.face_w)) / 2 as x,
+                                       (min(t.face_y) + max(t.face_y + t.face_h)) / 2 as y
+                                from tags t where t.item = i.id) f on true
              where i.audience = any($1) and i.kind in ('photo', 'video') and i.trashed_at is null
                and i.taken_at >= $2 and i.taken_at < $3
                and i.sort is null and (i.stack is null or i.stack = i.id) and i.id not in (select id from motions)
@@ -184,6 +190,7 @@ impl Row {
             alike: 0,
             away: false,
             within: None,
+            focus: self.focus_x.zip(self.focus_y),
         }
     }
 }

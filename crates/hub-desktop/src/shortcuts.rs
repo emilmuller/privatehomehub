@@ -3,11 +3,11 @@
 use gpui_kit::{App, Window};
 use hub_ui::{Shortcuts, show_shortcuts};
 
-use crate::{desk, dock::pinned};
+use crate::{desk, dock::pinned, sections::creates};
 
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut left = Vec::new();
-    if let Some(create) = desk::section_in(window, cx).and_then(|section| section.create) {
+    if let Some(create) = desk::section_in(window, cx).and_then(|section| creates(section, cx)) {
         left.push(Shortcuts { name: "This page", lines: vec![(create.name.into(), "Ctrl+N".to_owned())] });
     }
     let line = |what: &'static str, keys: &str| (what.into(), keys.to_owned());

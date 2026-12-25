@@ -22,9 +22,10 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Field, Icon, Kind as Look, Light, Notice, Picked, RightClickMenu, Segmented,
-    StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_bounds, page_width, progress_ring,
-    screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, AssistantIcon, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, RightClickMenu,
+    Segmented, Side, StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_bounds, page_width,
+    progress_ring, screen, share_ring, side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to,
+    with_list,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use uuid::Uuid;
@@ -600,7 +601,7 @@ impl MailPage {
             .items_center()
             .justify_center()
             .gap(px(10.))
-            .child(Light::new("mail-light", px(54.)))
+            .child(AssistantIcon::new("mail-light", px(54.)))
             .child(div().pt(px(12.)).text_title(&style).child(title))
             .child(div().text_body(&style).text_color(c.text_secondary).child(note))
             .children(answer.map(|answer| div().pt(px(6.)).child(answer)))
@@ -677,9 +678,7 @@ impl Render for MailPage {
             _ if settings.is_some() && !shows_one => div().size_full().children(settings).into_any_element(),
             true => {
                 let list = self.list(&mailboxes, false, cx);
-                let list = side("mail-list", Edge::Left, LIST, list, cx).into_any_element();
-                let pane = div().flex_1().min_w_0().h_full().child(self.pane(false, cx));
-                div().size_full().flex().child(list).child(pane).into_any_element()
+                side("mail-list", Edge::Left, LIST, list, cx).lay(self.pane(false, cx), cx).into_any_element()
             }
             false if shows_one => self.pane(true, cx),
             false => {

@@ -25,7 +25,7 @@ use crate::{
     account::{Account, WorksFor},
     books::{from_word, word},
     deeds, timer,
-    tools::{Place, Work},
+    tools::{self, Place, Work},
 };
 
 /// How long something can be undone.
@@ -36,6 +36,7 @@ const DAYS_KEPT: i32 = 30;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Back {
     Rows { place: Place, recorded: Recorded },
+    Screen { place: Place, version: Uuid },
     Draft { id: Uuid },
     Mail { changes: Vec<ChangeThreads> },
     MailRule { id: Uuid },
@@ -104,6 +105,20 @@ impl Work {
     /// Whether this may change what people entered themselves. Otherwise it only adds things and fills in what is empty.
     pub fn may_replace(&self) -> bool {
         !self.is_unasked() || self.account.autonomy() >= Autonomy::WorksFreely
+    }
+
+    /// Whether it made this version of a screen in this conversation.
+    pub async fn has_made(&self, version: Uuid) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "select exists (
+                 select from backs
+                 where conversation_id = $1 and back->>'type' = 'screen' and (back->>'version')::uuid = $2
+             )",
+        )
+        .bind(self.talk.shown.id)
+        .bind(version)
+        .fetch_one(&self.account.books.pool)
+        .await
     }
 
     /// The rows that it has changed in this conversation so far.
@@ -177,6 +192,12 @@ async fn go_back(account: &Arc<Account>, back: Back) -> anyhow::Result<usize> {
             let mut tx = connection.begin().await?;
             stayed = undo::undo(&mut tx, &recorded).await?;
             tx.commit().await?;
+        }
+        Back::Screen { place, version } => {
+            let by = tools::screen::maker(account);
+            // It was allowed once, and going back to how it was needs no permission.
+            let undone = hub_screens::undo(&place.space(account).home, version, by, true).await;
+            stayed = usize::from(!undone.unwrap_or_default());
         }
         Back::Draft { id } => {
             let path = format!("/mail/drafts/{id}");

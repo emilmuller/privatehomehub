@@ -4,11 +4,13 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{
     Error, Result,
-    seal::{open_small, seal_small},
+    seal::{Purpose, open_small, seal_small},
 };
 
 /// Letters and digits that cannot be mistaken for each other (no I, L, O or U).
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// What another key is sealed for.
+const WRAPPED: Purpose = "key";
 const CHECK: usize = 3;
 const BYTES: usize = 32 + CHECK;
 
@@ -63,8 +65,17 @@ impl Key {
         [hash[0], hash[1], hash[2]]
     }
 
-    /// A separate key for each sealed file, so no two files ever share one.
-    pub(crate) fn sealing_key(&self, salt: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    /// A separate key for each sealed file, so no two files ever share one. It is bound to what the file is for.
+    pub(crate) fn sealing_key(&self, salt: &[u8; 32], purpose: Purpose) -> Zeroizing<[u8; 32]> {
+        let mut hasher = blake3::Hasher::new_derive_key("private-home-hub 2026 sealed file for a purpose");
+        hasher.update(&self.0);
+        hasher.update(salt);
+        hasher.update(purpose.as_bytes());
+        Zeroizing::new(*hasher.finalize().as_bytes())
+    }
+
+    /// The same for files in the first format.
+    pub(crate) fn first_sealing_key(&self, salt: &[u8; 32]) -> Zeroizing<[u8; 32]> {
         let mut hasher = blake3::Hasher::new_derive_key("private-home-hub 2026 sealed file");
         hasher.update(&self.0);
         hasher.update(salt);
@@ -74,11 +85,11 @@ impl Key {
     /// Locks another key with this one, for example a person's private key with their
     /// recovery sheet. The result is safe to store anywhere.
     pub fn wrap(&self, inner: &Key) -> Result<Vec<u8>> {
-        seal_small(self, &inner.0)
+        seal_small(self, WRAPPED, &inner.0)
     }
 
     pub fn unwrap(&self, wrapped: &[u8]) -> Result<Key> {
-        let bytes = Zeroizing::new(open_small(self, wrapped)?);
+        let bytes = Zeroizing::new(open_small(self, WRAPPED, wrapped)?);
         Ok(Self(bytes.as_slice().try_into().map_err(|_| Error::Unsealable)?))
     }
 }

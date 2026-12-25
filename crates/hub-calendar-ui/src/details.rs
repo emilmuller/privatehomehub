@@ -4,6 +4,7 @@ use hub_app::{Account, Loaded, failure, go_to_screen, gone, online, show, thing}
 use hub_astronomy_ui::SkyPicture;
 use hub_calls_ui::MeetingLink;
 use hub_client::protocol::calendar::*;
+use hub_elements_ui::{Additions, additions};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Kind, Notice, Picture, StyledText, Tone, close_dialog, dialog_buttons,
     open_beside, open_dialog, region, smooth,
@@ -25,6 +26,8 @@ pub struct Details {
     /// Where to look, for something in the sky.
     sky: Option<Entity<SkyPicture>>,
     event: Loaded<Event>,
+    /// What programs of this home add to every event. Only for one that is in a calendar here.
+    additions: Option<Entity<Additions>>,
     known: Known,
     editable: bool,
     /// The calendar is not what it was opened from.
@@ -67,9 +70,15 @@ impl Details {
                 Loaded::fetch(cx, |this: &mut Self| &mut this.event, async move { session.event(id).await });
             }
             let sky = occurrence.sky.as_ref().map(|scene| cx.new(|_| SkyPicture::new(scene)));
+            let day = occurrence.original.map(|original| original.date());
+            let additions = occurrence.event.map(|event| additions("calendar.event", Some(event), day, cx));
+            if let Some(additions) = &additions {
+                cx.observe(additions, |_, _, cx| cx.notify()).detach();
+            }
             Self {
                 occurrence,
                 sky,
+                additions,
                 event: Loaded::Loading,
                 known,
                 editable,
@@ -284,6 +293,10 @@ impl Render for Details {
             .children(icon.filter(|_| self.sky.is_none()))
             .children(self.sky.clone())
             .children(facts)
+            .children(self.additions.clone().filter(|additions| !additions.read(cx).is_empty(cx)).map(|additions| {
+                // Under the words of the facts, which have an icon before them.
+                div().pl(px(30.)).child(additions)
+            }))
             .when(self.elsewhere && !self.deleting, |this| {
                 let day = self.occurrence.when.start().date();
                 this.child(div().flex().child(

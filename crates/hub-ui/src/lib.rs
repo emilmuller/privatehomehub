@@ -14,6 +14,8 @@
 //! To see the app in another light, start it with `HUB_THEME` set to `light` or `dark`. `HUB_STYLE` set to `windows`,
 //! `macos` or `gnome` shows how it looks on another system.
 
+mod arranged;
+mod assistant_icon;
 mod busy;
 mod button;
 mod choose;
@@ -28,6 +30,7 @@ mod emoji;
 mod faces;
 mod field;
 mod file_icon;
+mod file_kind;
 mod focus;
 mod frame;
 mod glass;
@@ -35,7 +38,6 @@ mod icon;
 mod icon_choice;
 mod in_view;
 mod lasso;
-mod light;
 pub mod live;
 pub mod motion;
 mod name;
@@ -46,6 +48,7 @@ mod painting;
 mod parts;
 mod passing;
 mod people;
+mod pull;
 mod region;
 mod scene;
 mod search;
@@ -61,11 +64,13 @@ mod tick;
 mod window;
 mod window_icon;
 
+pub use arranged::{Arranged, set_arranged};
+pub use assistant_icon::AssistantIcon;
 pub use busy::{Busy, share_ring};
 pub use button::{Button, Kind, Link};
 pub use choose::{
-    Choice, DateField, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at, menu_layer,
-    on_off, open_menu, options, switch,
+    Choice, DateField, ON_OFF, Picked, Pictured, RightClickMenu, Segmented, date_state, flyout, menu, menu_at,
+    menu_layer, on_off, open_menu, options, switch,
 };
 pub use code_colors::code_colors;
 pub use code_field::CodeField;
@@ -79,17 +84,17 @@ pub use emoji::{EmojiPicker, PickedEmoji, PickedNone, Picture, languages};
 pub use faces::{Face, Faces, face_icon};
 pub use field::{Field, LongField, go_on_with, is_searching};
 pub use file_icon::FileIcon;
+pub use file_kind::{is_markdown, is_text};
 pub use frame::{
-    Edge, KnownSides, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
+    Edge, KnownSides, Side, Toolbar, WindowMenu, drag_area, forget_window, page_bounds, page_width, screen, set_corner,
     set_rail, set_strip, show_window_menu, side, side_heading, side_item, side_item_with, side_title, side_width,
-    side_widths, status_bar, to_go_to, window_menu_button,
+    side_widths, status_bar, to_go_to, window_menu_arrow, window_menu_button,
 };
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
 pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
-pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
@@ -101,6 +106,7 @@ pub use parts::{
 };
 pub use passing::passing;
 pub use people::{Avatar, Changeable, Portrait, Profile, colors_of};
+pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
 pub use search::search_key;

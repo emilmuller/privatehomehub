@@ -18,7 +18,7 @@ use hub_client::{
     protocol::mail::{Draft, DraftContent, DraftState, LARGEST_MAIL, MailAccess, Mailbox, SendDraft, Wish},
 };
 use hub_ui::{
-    ActiveStyle, Button, Choice, FileIcon, Icon, Kind, Light, Notice, Picked, StyledText, Sure, Tone, menu,
+    ActiveStyle, AssistantIcon, Button, Choice, FileIcon, Icon, Kind, Notice, Picked, StyledText, Sure, Tone, menu,
     progress_ring, shortcut, smooth,
 };
 use jiff::Timestamp;
@@ -632,7 +632,7 @@ impl Composer {
                     .items_center()
                     .gap(px(10.))
                     .h(px(46.))
-                    .child(Light::new("helper", px(22.)).working(self.is_writing))
+                    .child(AssistantIcon::new("helper", px(22.)).working(self.is_writing))
                     .child(line)
                     .when(!self.is_writing, |this| this.child(write)),
             )
@@ -706,7 +706,7 @@ impl Render for Composer {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(Icon::Sparkle.size(px(14.)))
+                .child(Icon::Assistant.size(px(14.)))
                 .child(div().flex_1().text_caption(&style).child("Check the text before you send it."))
                 .child(
                     Button::new("as-before", "Undo")

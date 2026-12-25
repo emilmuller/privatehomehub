@@ -5,19 +5,19 @@ use std::{collections::HashSet, ops::Range};
 use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, ElementId, Empty, ExternalPaths,
-    MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
+    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
+    Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
 };
 use hub_app::{DraggedFiles, Loaded, is_anything_done, undo, words};
 use hub_client::protocol::{File, FileKind, Space};
 use hub_ui::{
-    ActiveStyle, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, lasso,
-    open_menu, progress_ring,
+    ActiveStyle, Edge, Field, FileIcon, Icon, Lasso, Lassoed, Notice, Picked, StyledText, Tone, begin_lasso, lasso,
+    open_menu, progress_ring, pull_edge, pulled,
 };
 use uuid::Uuid;
 
 use super::{
-    Explorer, as_photo,
+    Explorer, as_photo, date_of,
     deeds::is_cut,
     grid::Grid,
     habits::{Look, View},
@@ -35,15 +35,9 @@ use crate::{
 };
 
 const HEAD: f32 = 28.;
-
-/// The edge of a column while somebody pulls it.
-struct ColumnDrag(Column);
-
-impl Render for ColumnDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Empty
-    }
-}
+const EDGE: &str = "edge-of-column";
+/// What the name keeps, however wide the columns after it are.
+const LEAST_FOR_NAME: f32 = 220.;
 
 impl Lassoed for Explorer {
     type Id = Uuid;
@@ -120,8 +114,14 @@ impl Explorer {
         let grid = self.grid(window, cx);
         self.columns = grid.columns;
         let details = self.look(cx).view == View::Details;
-        let columns = details.then(|| self.columns_for(window, cx));
-        let head = columns.as_ref().map(|columns| self.head(columns, cx));
+        // One that comes or goes would move the edge away from the pointer.
+        let is_pulled = matches!(pulled(cx), Some(ElementId::NamedInteger(name, _)) if name == EDGE);
+        let columns = match self.with_columns.take().filter(|_| is_pulled && details) {
+            Some(columns) => Some(columns),
+            None => details.then(|| self.columns_for(window, cx)),
+        };
+        self.with_columns = columns.clone();
+        let head = columns.as_ref().map(|columns| self.head(columns, window, cx));
         let rows = cx.processor(move |this: &mut Self, rows: Range<usize>, window, cx| {
             rows.map(|row| this.row(row, &grid, columns.as_deref(), window, cx)).collect()
         });
@@ -277,7 +277,10 @@ impl Explorer {
         }
         match file.kind {
             FileKind::Folder => things(file.inside.unwrap_or_default() as usize),
-            _ => format!("{}, {}", words::size(file.size as i64), words::ago(file.trashed_at.unwrap_or(file.added_at))),
+            _ => {
+                let date = file.trashed_at.unwrap_or_else(|| date_of(file));
+                format!("{}, {}", words::size(file.size as i64), words::ago(date))
+            }
         }
     }
 
@@ -426,16 +429,16 @@ impl Explorer {
 
     /// The columns there is room for, after the name.
     fn columns_for(&self, window: &Window, cx: &App) -> Vec<Column> {
-        const NAME: f32 = 220.;
         let habits = self.habits.read(cx);
         let wanted = match self.here.is_mixed() {
             true => vec![Column::Added, Column::Folder, Column::Size, Column::Kind],
             false => vec![Column::Added, Column::Size, Column::Kind],
         };
-        let mut room = self.room(window, cx) - NAME;
+        let mut room = self.room(window, cx) - LEAST_FOR_NAME;
         let fits = wanted.into_iter().filter(|column| {
             let width = habits.width(*column);
-            let fits = width <= room;
+            // One that was pulled as wide as it can be takes exactly what is left.
+            let fits = width <= room + 0.5;
             if fits {
                 room -= width;
             }
@@ -447,10 +450,13 @@ impl Explorer {
     }
 
     /// What the columns are. A click sorts by one, and its edge can be pulled.
-    fn head(&self, columns: &[Column], cx: &mut Context<Self>) -> AnyElement {
+    fn head(&self, columns: &[Column], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = style.colors.clone();
         let look = self.look(cx);
+        let taken: f32 = columns.iter().map(|column| self.habits.read(cx).width(*column)).sum();
+        // Wider than this, one column would push another one out of the list, and jump away from under the pointer.
+        let spare = (self.room(window, cx) - LEAST_FOR_NAME - taken).max(0.);
         let cells = std::iter::once(&Column::Name).chain(columns).map(|&column| {
             let name = match column {
                 Column::Name => "Name",
@@ -466,36 +472,19 @@ impl Explorer {
             });
             let width = self.habits.read(cx).width(column);
             let handle = (column != Column::Name).then(|| {
-                let edge = c.divider;
-                div()
-                    .id(("column-edge", column as usize))
-                    .absolute()
-                    .left(px(-3.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(7.))
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .occlude()
-                    .child(div().h_full().w(px(1.)).mx(px(3.)).bg(edge))
-                    .on_drag(ColumnDrag(column), |drag, _, _, cx| {
-                        let column = drag.0;
-                        cx.new(|_| ColumnDrag(column))
-                    })
-                    .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<ColumnDrag>, _, cx| {
-                        if event.drag(cx).0 == column {
-                            let away = (event.bounds.center().x - event.event.position.x).as_f32();
-                            this.habits.update(cx, |habits, cx| {
-                                let width = habits.width(column) + away;
-                                habits.set_width(column, Some(width), cx);
-                            });
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if event.click_count() == 2 {
-                            this.habits.update(cx, |habits, cx| habits.set_width(column, None, cx));
-                        }
-                    }))
+                let habits = self.habits.clone();
+                // The column has its edge on the left, so the name gets what it gives away.
+                pull_edge(
+                    (EDGE, column as usize),
+                    Edge::Right,
+                    width,
+                    move |wanted, _, cx| {
+                        let wanted = wanted.map(|wanted| wanted.min(width + spare));
+                        habits.update(cx, |habits, cx| habits.set_width(column, wanted, cx));
+                    },
+                    cx,
+                )
+                .child(div().absolute().left(px(3.5)).top(px(6.)).bottom(px(6.)).w(px(1.)).bg(c.divider))
             });
             div()
                 .id(("column", column as usize))
@@ -623,6 +612,7 @@ impl Explorer {
                 Picked::from("New folder").icon(Icon::Named("folder-add")).keys(keys("Ctrl+Shift+N")),
                 Box::new(|this, _, cx| this.make_folder(cx)),
             ));
+            all.push((Picked::from("New note").icon(Icon::Notes), Box::new(|this, _, cx| this.make_note(cx))));
             if self.can_paste(cx) {
                 all.push((
                     Picked::from("Paste").icon(Icon::Named("paste")).keys(keys("Ctrl+V")),

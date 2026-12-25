@@ -230,9 +230,31 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
     (0x2000..0x4000).contains(&a) && !(a == 0x2001 && b == 0xdb8) && wrapped.is_none_or(is_public_v4)
 }
 
+/// Whether this address belongs to a computer at home. Names that only a home network knows count, and so do the
+/// addresses that Tailscale gives to somebody's own devices.
+pub fn is_at_home(address: &str) -> bool {
+    let Ok(url) = Url::parse(address) else { return false };
+    let is_own = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
+        }
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    };
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+    match host.parse() {
+        Ok(ip) => is_own(ip),
+        Err(_) => {
+            !host.contains('.')
+                || [".local", ".lan", ".home", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{are_together, is_public};
+    use super::{are_together, is_at_home, is_public};
 
     #[test]
     fn passwords_stay_with_the_service_they_are_for() {
@@ -248,5 +270,22 @@ mod tests {
     fn addresses_at_home_are_not_public() {
         assert!(is_public("93.184.216.34".parse().unwrap()) && is_public("2606:4700::1111".parse().unwrap()));
         assert!(!is_public("fd7a:115c::1".parse().unwrap()) && !is_public("2002:c0a8:0101::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn addresses_at_home() {
+        for address in [
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8080",
+            "http://[::1]:1234/v1",
+            "http://basement:11434/v1",
+            "http://basement.local/v1",
+            "http://100.101.2.3:11434/v1",
+        ] {
+            assert!(is_at_home(address), "{address}");
+        }
+        for address in ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://100.200.1.1", "nonsense"] {
+            assert!(!is_at_home(address), "{address}");
+        }
     }
 }
