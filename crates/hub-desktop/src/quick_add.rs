@@ -7,12 +7,11 @@ use std::time::Duration;
 use gpui_kit::component::input::{Input, InputEvent};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Context, Entity, KeyBinding, Pixels, SharedString, Subscription, Window, actions,
-    div, px, size,
+    AnyElement, AnyWindowHandle, App, Context, Entity, KeyBinding, Pixels, SharedString, Window, actions, div, px, size,
 };
 use hub_app::{Account, half_written, keep_half_written};
 use hub_calendar_ui::{Quick, QuickEvent, fill_in};
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, high, progress_ring, pt, region, smooth};
+use hub_ui::{ActiveStyle, Button, Follows, Icon, Style, StyledText, high, progress_ring, region, smooth};
 
 use crate::{desk, floating};
 
@@ -49,7 +48,7 @@ struct QuickAdd {
     quick: Entity<Quick>,
     /// Where it was saved, once it is.
     saved_to: Option<SharedString>,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl QuickAdd {
@@ -180,8 +179,7 @@ impl Render for QuickAdd {
             .focus_bordered(false)
             .aria_label("Add an event or a task")
             .px(px(0.))
-            .text_size(pt(17.))
-            .line_height(pt(26.));
+            .letters(style.metrics.reading);
         let card = floating::card(size(WIDTH, HEIGHT), cx)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Take, window, cx| this.take(window, cx)))

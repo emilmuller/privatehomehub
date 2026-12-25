@@ -240,7 +240,7 @@ impl RenderOnce for Button {
             .rounded(radius)
             .border_1()
             .text_body(&style)
-            .when(self.small, |this| this.text_size(style.metrics.body - px(1.)))
+            .when(self.small, |this| this.letters(style.metrics.caption))
             .text_color(text)
             .font_weight(FontWeight::NORMAL)
             .when_some(focus.as_ref(), |this, focus| this.track_focus(&focus.handle))

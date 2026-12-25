@@ -12,7 +12,7 @@ use hub_client::protocol::{
     calendar::{AgendaRequest, Look, Occurrence},
 };
 use hub_files_ui::{Fill, arrange, show_photos};
-use hub_ui::{ActiveStyle, Icon, StyledText, pt};
+use hub_ui::{ActiveStyle, Icon, Style, StyledText};
 use jiff::civil::Date;
 use uuid::Uuid;
 
@@ -108,7 +108,7 @@ fn shape(photo: &WallPhoto) -> f32 {
 }
 
 /// Something small on a photo that can be read on any of them.
-fn sign(icon: Icon, words: String) -> gpui_kit::Div {
+fn sign(icon: Icon, words: String, style: &Style) -> gpui_kit::Div {
     div()
         .absolute()
         .bottom(px(5.))
@@ -120,7 +120,7 @@ fn sign(icon: Icon, words: String) -> gpui_kit::Div {
         .rounded_full()
         .bg(black().opacity(0.55))
         .text_color(white())
-        .text_size(pt(11.))
+        .text_fine(style)
         .font_weight(FontWeight::MEDIUM)
         .child(icon.size(px(11.)).plain().text_color(white()))
         .child(words)
@@ -153,7 +153,7 @@ fn one(
             this.open_photos(day, id, cx);
         }))
         .child(page.shelf.photo(photo, is_large, px(RADIUS), window, cx))
-        .children(seconds.map(|seconds| sign(Icon::Play, length(seconds)).left(px(5.))))
+        .children(seconds.map(|seconds| sign(Icon::Play, length(seconds), &cx.style()).left(px(5.))))
 }
 
 /// The best photos of a day, filling a frame together. How many there are in all shows up under the pointer.
@@ -178,7 +178,7 @@ pub fn collage(
         one(page, day, photo, size, words.clone(), window, cx).absolute().left(px(tile.left)).top(px(tile.top))
     });
     let tiles: Vec<_> = tiles.collect();
-    let count = sign(Icon::Photos, photos.count.to_string()).right(px(5.));
+    let count = sign(Icon::Photos, photos.count.to_string(), &cx.style()).right(px(5.));
     div()
         .group(PHOTOS)
         .w(px(end))

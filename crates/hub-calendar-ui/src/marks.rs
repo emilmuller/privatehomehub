@@ -4,7 +4,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, div, px, white};
 use hub_client::protocol::calendar::{CalendarContent, Occurrence};
-use hub_ui::{ActiveStyle, StyledText};
+use hub_ui::{ActiveStyle, StyledText, pt};
 use jiff::civil::Date;
 
 use crate::page::CalendarPage;
@@ -12,7 +12,9 @@ use crate::page::CalendarPage;
 /// Between one mark and the next.
 pub const GAP: f32 = 7.;
 /// An average letter of the small text.
-const LETTER: f32 = 6.6;
+fn letter() -> f32 {
+    pt(6.6).into()
+}
 
 /// The marks of a day that fit into `room`, each with its icon and its few words. Where the weather of several places
 /// is there, each says which one it is. When the words of all of them do not fit, only the icons are there. A click
@@ -40,7 +42,7 @@ pub fn marks(
         Some(calendar) => format!("{}: {}", calendar.details.name, mark.title),
         None => mark.title.clone(),
     };
-    let width = |words: &String| size + 4. + words.chars().count() as f32 * LETTER + GAP;
+    let width = |words: &String| size + 4. + words.chars().count() as f32 * letter() + GAP;
     let fits = |words: &[String]| words.iter().map(width).sum::<f32>() <= room;
     let mut words: Vec<String> = marks.iter().map(with_place).collect();
     if !fits(&words) {

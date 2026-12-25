@@ -6,7 +6,7 @@ use std::{
 
 use anyrender::ImageRenderer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{DocumentConfig, NodeId, UserAgentStylesheet};
+use blitz_dom::{DocumentConfig, LocalName, NodeData, NodeId, QualName, UserAgentStylesheet, ns};
 use blitz_html::HtmlDocument;
 use blitz_traits::{
     net::{NetHandler, NetProvider, Request},
@@ -14,7 +14,7 @@ use blitz_traits::{
 };
 use bytes::Bytes;
 
-use crate::{Link, Look, Over, PIECE, Piece, Said, dark::Dark};
+use crate::{Link, Look, Over, PIECE, Paper, Piece, Said, dark::Dark};
 
 /// Nobody writes an email with more than this in it, or with as much inside each other.
 const MOST_NODES: usize = 60_000;
@@ -33,11 +33,13 @@ const FAR: u32 = 6;
 
 /// What a page looks like if it does not say so.
 const PLAIN: &str = "
-    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 14px; line-height: 1.45; }
+    body { margin: 20px; font-family: 'Segoe UI', 'SF Pro Text', Inter, sans-serif; font-size: 16px; line-height: 1.5; }
     img { max-width: 100%; }
     td, th { font-size: inherit; line-height: inherit; }
     /* The engine leaves out the room around words within a line, and most buttons in mails are such words. */
     a[style*='padding'], span[style*='padding'] { display: inline-block; }
+    [data-clear] body { margin: 0; }
+    [data-folded] [data-earlier] { display: none !important; }
 ";
 
 /// Hands out the pictures that somebody gave to the page, now or later. There is no way from here into the internet.
@@ -97,7 +99,7 @@ pub struct Drawing {
     document: HtmlDocument,
     pictures: Arc<Pictures>,
     look: Option<Look>,
-    /// How much smaller it is so that all of it fits.
+    /// How much larger it is for whoever reads it, or how much smaller so that all of it fits.
     zoom: f32,
     height: f32,
     /// Something changed that can make it look different.
@@ -137,9 +139,24 @@ impl Drawing {
     }
 
     pub fn look(&mut self, look: Look) {
-        if self.look != Some(look) {
-            self.look = Some(look);
-            self.is_old = true;
+        if self.look == Some(look) {
+            return;
+        }
+        let was = self.look.replace(look);
+        self.is_old = true;
+        let is_clear = |look: Look| matches!(look.paper, Paper::Clear(_));
+        self.mark("data-clear", is_clear(look), was.is_some_and(is_clear));
+        self.mark("data-folded", look.hides_earlier, was.is_some_and(|was| was.hides_earlier));
+    }
+
+    /// Says something about the whole page, for [`PLAIN`].
+    fn mark(&mut self, name: &str, is_so: bool, was_so: bool) {
+        let root = self.document.root_element().id;
+        let name = QualName::new(None, ns!(), LocalName::from(name));
+        match (is_so, was_so) {
+            (true, false) => self.document.mutate().set_attribute(root, name, ""),
+            (false, true) => self.document.mutate().clear_attribute(root, name),
+            _ => {}
         }
     }
 
@@ -157,18 +174,42 @@ impl Drawing {
     fn extent(&self) -> (f32, f32) {
         let root = self.document.root_element();
         let size = root.final_layout().size;
-        (size.width.max(root.scroll_width()), size.height.max(root.scroll_height()))
+        (self.right_edge(), size.height.max(root.scroll_height()))
+    }
+
+    /// How far to the right anything goes. The engine knows that for every box, but forgets it where a table is wider than
+    /// the cell around it, and many emails are a table of one width in the middle of another.
+    fn right_edge(&self) -> f32 {
+        let mut edge = 0_f32;
+        let mut left = vec![(self.document.root_element().id, 0.)];
+        while let Some((id, from)) = left.pop() {
+            let Some(node) = self.document.get_node(id) else { continue };
+            // Words belong to the box around them. What is placed freely does not begin where the box around it does.
+            let is_box = matches!(node.data, NodeData::Element(_) | NodeData::AnonymousBlock(_));
+            if !is_box || node.oof_containing_block.get().is_some() {
+                continue;
+            }
+            let layout = node.final_layout();
+            let from = from + layout.location.x;
+            edge = edge.max(from + layout.size.width);
+            // Nobody sees what such a box cuts off.
+            if !node.is_scroll_container() {
+                edge = edge.max(from + node.scroll_width());
+                left.extend(node.layout_children.borrow().iter().flatten().map(|child| (*child, from)));
+            }
+        }
+        edge
     }
 
     /// Says how high it is if it looks different now. None if it makes no sense.
     #[expect(clippy::option_option, reason = "nothing new is not a failure")]
     pub fn lay_out(&mut self) -> Option<Option<f32>> {
         let Some(look) = self.look.filter(|_| self.is_old) else { return Some(None) };
-        self.zoom = 1.;
+        self.zoom = look.text;
         self.set_width(&look);
         // Many pages are made for one width, and nobody wants to scroll to the side.
         let (width, _) = self.extent();
-        if width > look.width + 1. {
+        if width * self.zoom > look.width + 1. {
             self.zoom = (look.width / width).max(SMALLEST);
             self.set_width(&look);
         }
@@ -179,7 +220,7 @@ impl Drawing {
         self.height = (height * self.zoom).clamp(1., HIGHEST);
         self.is_old = false;
         self.drawn.clear();
-        self.dark.behind(look.dark);
+        self.dark.behind(look.paper);
         Some(Some(self.height))
     }
 
@@ -225,7 +266,15 @@ impl Drawing {
             &mut pixels,
         );
         self.document.set_viewport_scroll(blitz_dom::Point { x: 0., y: 0. });
-        pixels.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            // The colours are as strong as they are opaque, and whoever shows them wants to have them apart.
+            if let opaque @ 1..=254 = pixel[3] {
+                pixel[..3]
+                    .iter_mut()
+                    .for_each(|part| *part = (u32::from(*part) * 255 / u32::from(opaque)).min(255) as u8);
+            }
+        }
         pixels
     }
 
@@ -276,6 +325,22 @@ impl Drawing {
         }
     }
 
+    pub fn select_all(&mut self) {
+        let mut texts = vec![];
+        let mut left = vec![self.document.root_element().id];
+        while let Some(id) = left.pop() {
+            let length = self.text_of(id).len();
+            texts.extend((length > 0).then_some((id, length)));
+            let children =
+                self.document.get_node(id).map(|node| node.children.iter().rev().copied().collect::<Vec<_>>());
+            left.extend(children.unwrap_or_default());
+        }
+        if let (Some((first, _)), Some((last, end))) = (texts.first(), texts.last()) {
+            self.document.set_text_selection(*first, 0, *last, *end);
+            self.drawn.clear();
+        }
+    }
+
     pub fn clear(&mut self) {
         if self.document.has_text_selection() {
             self.drawn.clear();
@@ -316,7 +381,7 @@ fn is_sane(document: &HtmlDocument) -> bool {
 mod tests {
     use super::*;
 
-    const LOOK: Look = Look { width: 600., scale: 1., dark: None };
+    const LOOK: Look = Look { width: 600., scale: 1., text: 1., paper: Paper::White, hides_earlier: false };
 
     fn open(html: &str) -> Drawing {
         let mut drawing = Drawing::new(html).unwrap();
@@ -347,6 +412,9 @@ mod tests {
         assert_eq!(page.selected(), "Buy it now");
         page.clear();
         assert_eq!(page.selected(), "");
+        let mut page = open("<p>One</p><div><p>Two <b>and</b></p><table><tr><td>three</td></tr></table></div>");
+        page.select_all();
+        assert_eq!(page.selected().split_whitespace().collect::<Vec<_>>(), ["One", "Two", "and", "three"]);
     }
 
     #[test]
@@ -371,18 +439,69 @@ mod tests {
     }
 
     #[test]
+    fn larger_text_makes_all_of_it_larger_as_far_as_it_fits() {
+        let html = "<body style='margin:0'><table width=400 height=100 bgcolor=red><tr><td>Narrow</td></tr></table>";
+        let mut page = open(html);
+        page.look(Look { text: 1.3, ..LOOK });
+        page.lay_out().unwrap().unwrap();
+        assert!((page.zoom - 1.3).abs() < 0.01 && (page.height - 130.).abs() < 2., "{} {}", page.zoom, page.height);
+        // Twice as large would be wider than there is room for.
+        page.look(Look { text: 2., ..LOOK });
+        page.lay_out().unwrap().unwrap();
+        assert!((page.zoom - 1.5).abs() < 0.01, "{}", page.zoom);
+    }
+
+    #[test]
+    fn a_table_inside_another_one_fits_as_well() {
+        let html = "<body style='margin:0'><table width='100%' cellspacing=0 cellpadding=0><tr><td align=center>
+            <table width=1000 height=500 bgcolor=red><tr><td>Wide</td></tr></table></td></tr></table>";
+        let page = open(html);
+        assert!((page.zoom - 0.6).abs() < 0.01, "{}", page.zoom);
+        // What a box cuts off does not count.
+        let page = open(&format!("<body style='margin:0'><div style='width:300px; overflow:hidden'>{html}</div>"));
+        assert!((page.zoom - 1.).abs() < 0.01, "{}", page.zoom);
+    }
+
+    #[test]
     fn dark_paper_keeps_what_has_a_colour() {
         let html = "<body style='margin:0; background:#ffffff'><div style='height:50px; background:#f4f4f4'></div>
             <div style='height:50px; background:#3366cc'></div>";
         let mut page = open(html);
         assert_eq!(colour(&mut page, &LOOK, 300, 180), [255, 255, 255]);
-        let look = Look { dark: Some([32, 33, 36]), ..LOOK };
+        let look = Look { paper: Paper::Toned([32, 33, 36]), ..LOOK };
         page.look(look);
         page.lay_out().unwrap().unwrap();
         assert_eq!(colour(&mut page, &look, 300, 180), [32, 33, 36]);
         assert_eq!(colour(&mut page, &look, 300, 75), [0x33, 0x66, 0xcc]);
         let [grey, ..] = colour(&mut page, &look, 300, 25);
         assert!((34..70).contains(&grey), "{grey}");
+    }
+
+    #[test]
+    fn a_page_without_paper_shows_what_is_behind_it() {
+        let html = "<body style='background:#ffffff'><div style='height:50px; background:#fff'>Hi</div>
+            <div style='height:50px; background:#eeeeee'><div style='width:100px; height:50px; background:#fff'></div></div>";
+        let mut page = open(html);
+        let clear = Look { paper: Paper::Clear([250, 250, 252]), ..LOOK };
+        page.look(clear);
+        page.lay_out().unwrap().unwrap();
+        let pixels = page.pixels(&clear, 0, 600, 200);
+        let at = |x: usize, y: usize| &pixels[(y * 600 + x) * 4..][..4];
+        assert_eq!((at(300, 5)[3], at(300, 150)[3]), (0, 0));
+        // It begins right at the side, and white on something else stays there.
+        assert_eq!((at(599, 75)[3], at(1, 75)), (255, &[252, 250, 250, 255][..]));
+        assert!(at(300, 75)[0] < 245, "{:?}", at(300, 75));
+    }
+
+    #[test]
+    fn earlier_parts_are_hidden_until_somebody_wants_to_see_them() {
+        let html = "<body style='margin:0'><div style='height:50px'></div><div data-earlier style='height:100px; display:block'>";
+        let mut page = open(html);
+        let height = |page: &mut Drawing, hides_earlier: bool| {
+            page.look(Look { hides_earlier, ..LOOK });
+            page.lay_out().unwrap().unwrap()
+        };
+        assert_eq!([true, false, true].map(|hides| height(&mut page, hides)), [50., 150., 50.]);
     }
 
     #[test]

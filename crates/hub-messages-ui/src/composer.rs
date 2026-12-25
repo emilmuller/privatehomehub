@@ -18,7 +18,7 @@ use gpui_kit::{
     Focusable, Img, Pixels, RenderImage, Role, SharedString, Subscription, Window, div, img, px, relative, white,
 };
 use hub_app::{Account, ask_files, failure, half_written, keep_half_written, online, words::length};
-use hub_chat_ui::{look, motion::quick};
+use hub_chat_ui::motion::quick;
 use hub_client::{
     Prepared, Source,
     messenger::{Attachment, Content, Text},
@@ -572,8 +572,7 @@ impl Render for Composer {
             .on_paste(move |item, window, cx| this.update(cx, |this, cx| this.paste(item, window, cx)).unwrap_or(false))
             .px(px(0.))
             .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style));
+            .text_reading(&style);
         let picker = self.picker.clone();
         let emoji = flyout(
             "emoji",

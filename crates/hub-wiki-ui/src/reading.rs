@@ -7,7 +7,7 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollAnchor,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, ScrollAnchor,
     ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
@@ -27,8 +27,7 @@ use hub_elements_ui::{
     look, ready, with_figures,
 };
 use hub_ui::{
-    ActiveStyle, Beside, Button, Coming, Icon, InView, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, high,
-    menu,
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, Scrolls, StyledText, Tone, Toolbar, high, menu,
     motion::{Fades, Rise},
     progress_ring, screen, smooth,
 };
@@ -41,8 +40,6 @@ use crate::{
     words::{edited, path},
 };
 
-/// Lines longer than this are hard to read.
-const READING_WIDTH: Pixels = px(760.);
 const HISTORY_WIDTH: f32 = 300.;
 
 /// Where somebody wants to go from here.
@@ -155,7 +152,6 @@ impl Reading {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
-        let coming = self.laid.ready().is_none().then(|| Coming::new(cx));
         let answer = online(cx, async move {
             let answer = match then {
                 Some(version) => session.wiki_page_then(of, id, version).await,
@@ -178,7 +174,6 @@ impl Reading {
                 None if this.then == then => this.arrived(answer, cx),
                 None => {}
             });
-            drop(coming);
         })
         .detach();
         if self.history.is_some() {
@@ -467,8 +462,7 @@ impl Reading {
         with_figures(TextView::new(state))
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
             .link(move |link, _| (target(&link.url, &links).is_some() || is_safe(&link.url)).then(|| link.clone()))
@@ -615,13 +609,8 @@ impl Reading {
                 Some(chip.into_any_element())
             })
             .collect();
-        let field = Textarea::new(&edit.text)
-            .appearance(false)
-            .px(px(0.))
-            .py(px(0.))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
-            .aria_label("Text");
+        let field =
+            Textarea::new(&edit.text).appearance(false).px(px(0.)).py(px(0.)).text_reading(&style).aria_label("Text");
         let is_line = matches!(edit.what, Edited::Line(_));
         div()
             .relative()
@@ -832,13 +821,7 @@ impl Reading {
             .border_color(c.divider)
             .child(div().text_title(&style).child(card.name.clone()))
             .when(!card.about.is_empty(), |this| {
-                this.child(
-                    div()
-                        .text_size(look::text_size(&style))
-                        .line_height(look::line_height(&style))
-                        .text_color(c.text_secondary)
-                        .child(card.about.clone()),
-                )
+                this.child(div().text_reading(&style).text_color(c.text_secondary).child(card.about.clone()))
             })
             .child(
                 div()
@@ -967,7 +950,7 @@ impl Reading {
         });
         let column = div()
             .w_full()
-            .max_w(READING_WIDTH)
+            .max_w(cx.style().metrics.measure)
             .child(smooth("notices").children(
                 (!notices.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).pb(px(18.)).children(notices)),
             ))

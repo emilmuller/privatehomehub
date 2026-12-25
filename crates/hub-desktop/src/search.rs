@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight, HighlightStyle, KeyBinding, Pixels, Role,
-    ScrollHandle, SharedString, Subscription, Task, Window, actions, div, px, size,
+    ScrollHandle, SharedString, Task, Window, actions, div, px, size,
 };
 use hub_app::{
     Account, Hit, Reference, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets,
@@ -19,7 +19,7 @@ use hub_app::{
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_screens_ui::Screens;
-use hub_ui::{ActiveStyle, Icon, Scrolls, Style, StyledText, high, pt, shortcut};
+use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut};
 
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
@@ -127,7 +127,7 @@ struct Finder {
     asking: Vec<Task<()>>,
     shelf: Shelf,
     scroll: ScrollHandle,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl Finder {
@@ -661,8 +661,7 @@ impl Render for Finder {
                             .focus_bordered(false)
                             .aria_label("Search")
                             .px(px(0.))
-                            .text_size(pt(17.))
-                            .line_height(pt(26.)),
+                            .letters(style.metrics.reading),
                     ),
             )
             .children(filters)

@@ -114,7 +114,7 @@ pub use name::AskName;
 pub use nearby::Nearby;
 pub use on_photo::{OnPhoto, by_night, on_photo, over_photo};
 pub use outside::{Backdrop, Place, Scene, Sky, Weather};
-pub use page::{PAGE_WIDTH, heading, page, row};
+pub use page::{PAGE_WIDTH, heading, note_width, page, row};
 pub use painting::Painting;
 pub use parts::{
     Card, Door, FRONT, Launcher, Notice, Tile, Tone, badge, details_row, front, head, name_and_time, plate,
@@ -132,8 +132,8 @@ pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
 pub use style::{
-    ActiveStyle, Appearance, Metrics, Outlook, Platform, Style, StyledText, TextSize, font_for_pictures, has_scene,
-    high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
+    ActiveStyle, Appearance, Follows, Letters, Metrics, Outlook, Platform, ReadingFont, Style, StyledText, TextSize,
+    font_for_pictures, has_scene, high, home_place, outlook, pt, set_night, set_place, set_weather, wear, wide, worn,
 };
 pub use system::has_material;
 pub use taskbar::{
@@ -142,7 +142,7 @@ pub use taskbar::{
 };
 pub use theme_preview::ThemePreview;
 pub use tick::Tick;
-pub use turn::{Coming, PATIENCE, Turn, turns};
+pub use turn::{Arrival, Coming, PATIENCE, Turn, turns};
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,

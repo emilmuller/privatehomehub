@@ -14,6 +14,7 @@ mod erase;
 mod for_home;
 mod hands;
 mod install;
+mod jobs;
 mod live;
 mod manage;
 mod meetings;
@@ -85,6 +86,7 @@ use app::{About, App};
 use away::Away;
 use databases::Databases;
 use diary::HomeDiary;
+use jobs::{CrashNotices, Crashes, Jobs};
 use nearby::Sign;
 use restore::Restore;
 use secrets::Secrets;
@@ -109,43 +111,18 @@ pub struct Hub {
     handle: Handle<SocketAddr>,
     server: JoinHandle<io::Result<()>>,
     outside: JoinHandle<io::Result<()>>,
-    schedule: JoinHandle<()>,
+    /// These stop first, while the rest can still take what they have.
+    first_jobs: Jobs,
+    jobs: Jobs,
     calendars: Calendars,
-    calendar_work: JoinHandle<()>,
-    outside_calendar_work: JoinHandle<()>,
-    shared_calendar_work: JoinHandle<()>,
-    meeting_work: JoinHandle<()>,
-    weather_work: JoinHandle<()>,
-    page_work: JoinHandle<()>,
-    rule_work: JoinHandle<()>,
-    file_work: JoinHandle<()>,
     agents: Agents,
-    ai_work: JoinHandle<()>,
-    ai_care: JoinHandle<()>,
-    ai_ears: JoinHandle<()>,
-    backup_work: JoinHandle<()>,
-    message_work: JoinHandle<()>,
-    paper_work: JoinHandle<()>,
-    mail_work: JoinHandle<()>,
-    post_work: JoinHandle<()>,
-    day_work: JoinHandle<()>,
-    front_work: JoinHandle<()>,
-    source_work: JoinHandle<()>,
     updates: Updates,
-    update_work: JoinHandle<()>,
     plugins: Plugins,
     index: Index,
-    index_work: JoinHandle<()>,
-    erasing: JoinHandle<()>,
-    emergency_work: JoinHandle<()>,
-    search_model_work: JoinHandle<()>,
     wikis: Wikis,
-    wiki_work: JoinHandle<()>,
     homes: Homes,
-    home_work: JoinHandle<()>,
     away: Away,
     chat_ai: ChatAi,
-    chat_ai_work: JoinHandle<()>,
     live: Live,
     databases: Databases,
     inside: Arc<Inside>,
@@ -452,6 +429,8 @@ impl Hub {
         notices.add(space::DiskSpace::new(databases.vault.clone(), backups.clone()));
         notices.add(emergency::EmergencyRequests { vault: databases.vault.clone(), home: databases.home.clone() });
         notices.add(hub_backup::Watch { backups: backups.clone(), vault: databases.vault.clone() });
+        let crashes = Crashes::new(live.clone());
+        notices.add(CrashNotices { crashes: crashes.clone(), vault: databases.vault.clone() });
         let looks = Looks::new(databases.private_homes.clone());
         let fronts = Fronts::new(hub_front::Setup {
             vault: databases.vault.clone(),
@@ -563,6 +542,7 @@ impl Hub {
             None => programs::write_shape(&data)?,
         }
         restore::is_proven(&data)?;
+        index.take_away_others(&audiences).await;
         homes.opens(between_homes);
         homes.offers(vec![
             Arc::new(calendars.clone()),
@@ -592,6 +572,46 @@ impl Hub {
                 .ok()
         };
 
+        // The names are those of the pages in the app.
+        let mut first_jobs = Jobs::new(&crashes);
+        first_jobs.keep(
+            "Storage and backup",
+            (databases.restore_points.clone(), databases.private_homes.clone()),
+            |(shared, private)| automatic_restore_points(shared, private),
+        );
+        first_jobs.keep("Calendar", calendars.clone(), Calendars::keep_up);
+        first_jobs.keep("Calendar", calendars.clone(), Calendars::keep_in_line);
+        first_jobs.keep("Calendar", calendars.clone(), Calendars::keep_in_touch);
+        first_jobs.keep("Calendar", (app.clone(), databases.private_homes.circles().clone()), |(app, circles)| {
+            meetings::follow(app.calendars, app.messages, app.vault, circles, app.live)
+        });
+        first_jobs.keep("Weather", weather, WeatherService::keep_up);
+        first_jobs.keep("Pages", screens.clone(), Screens::hear_from_homes);
+        first_jobs.keep("Pages", app.clone(), |app| app.screens.keep_rules(app.live, app.vault));
+        first_jobs.keep("Photos", files, Files::work);
+        first_jobs.keep("Assistant", (agents.clone(), accounts), |(agents, accounts)| agents.resume(accounts));
+        first_jobs.keep("Assistant", app.clone(), |app| tell_about_models(app.agents, app.vault));
+        first_jobs.keep("Assistant", agents.clone(), Agents::listen_to_what_happens);
+        first_jobs.keep("Assistant", chat_ai.clone(), ChatAi::work);
+        let mut jobs = Jobs::new(&crashes);
+        jobs.keep("Storage and backup", backups, Backups::work);
+        jobs.keep("Messages", messages, Messages::work);
+        jobs.keep("Home", days, Days::work);
+        jobs.keep("Home", fronts, Fronts::work);
+        jobs.keep("Document reading", (papers, readers), |(papers, readers)| papers.work(readers));
+        jobs.keep("Mail", mail, Mail::work);
+        jobs.keep("Posts", posts, Posts::work);
+        jobs.keep("Photos", sources, Sources::work);
+        jobs.keep("Updates", updates.clone(), Updates::work);
+        jobs.keep("Other homes", homes.clone(), Homes::work);
+        jobs.keep("Search", (index.clone(), audiences, live.clone()), |(index, audiences, live)| {
+            index.work(audiences, live)
+        });
+        jobs.keep("Search", search_models, hub_search_models::Models::work);
+        jobs.keep("Wiki", wikis.clone(), Wikis::work);
+        jobs.keep("Sign-in and security", databases.vault.clone(), emergency::count_hours);
+        jobs.keep("Sign-in and security", app, erase::go_on);
+
         Ok(Self {
             _sign: sign,
             address,
@@ -601,51 +621,16 @@ impl Hub {
             handle,
             server: tokio::spawn(server),
             outside: tokio::spawn(outside),
-            schedule: tokio::spawn(automatic_restore_points(
-                databases.restore_points.clone(),
-                databases.private_homes.clone(),
-            )),
-            calendar_work: tokio::spawn(calendars.clone().keep_up()),
-            outside_calendar_work: tokio::spawn(calendars.clone().keep_in_line()),
-            shared_calendar_work: tokio::spawn(calendars.clone().keep_in_touch()),
-            meeting_work: tokio::spawn(meetings::follow(
-                calendars.clone(),
-                messages.clone(),
-                databases.vault.clone(),
-                databases.private_homes.circles().clone(),
-                live.clone(),
-            )),
-            weather_work: tokio::spawn(weather.keep_up()),
-            page_work: tokio::spawn(screens.clone().hear_from_homes()),
-            rule_work: tokio::spawn(screens.keep_rules(live.clone(), databases.vault.clone())),
+            first_jobs,
+            jobs,
             calendars,
-            file_work: tokio::spawn(files.work()),
-            ai_work: tokio::spawn(agents.clone().resume(accounts)),
-            ai_care: tokio::spawn(tell_about_models(agents.clone(), databases.vault.clone())),
-            ai_ears: tokio::spawn(agents.clone().listen_to_what_happens()),
             agents,
-            backup_work: tokio::spawn(backups.work()),
-            message_work: tokio::spawn(messages.work()),
-            day_work: tokio::spawn(days.work()),
-            front_work: tokio::spawn(fronts.work()),
-            paper_work: tokio::spawn(papers.work(readers)),
-            mail_work: tokio::spawn(mail.work()),
-            post_work: tokio::spawn(posts.work()),
-            source_work: tokio::spawn(sources.work()),
-            update_work: tokio::spawn(updates.clone().work()),
             updates,
-            home_work: tokio::spawn(homes.clone().work()),
-            index_work: tokio::spawn(index.clone().work(audiences, live.clone())),
-            search_model_work: tokio::spawn(search_models.work()),
             index,
-            wiki_work: tokio::spawn(wikis.clone().work()),
-            erasing: tokio::spawn(erase::go_on(app)),
-            emergency_work: tokio::spawn(emergency::count_hours(databases.vault.clone())),
             wikis,
             homes,
             plugins,
             away,
-            chat_ai_work: tokio::spawn(chat_ai.clone().work()),
             chat_ai,
             live,
             databases,
@@ -678,49 +663,22 @@ impl Hub {
         &self.index
     }
 
-    /// Lets running requests finish, then closes the databases.
     /// What does not work for the people who live here. A new version asks itself this before it lets anybody in, and
     /// the old one before it goes.
     pub async fn troubles(&self) -> anyhow::Result<Vec<Trouble>> {
         trial::troubles(&self.inside, &self.databases).await
     }
 
+    /// Lets running requests finish, then closes the databases.
     pub async fn stop(self) -> anyhow::Result<()> {
-        self.schedule.abort();
-        self.calendar_work.abort();
-        self.outside_calendar_work.abort();
-        self.shared_calendar_work.abort();
-        self.meeting_work.abort();
-        self.weather_work.abort();
-        self.page_work.abort();
-        self.rule_work.abort();
-        self.file_work.abort();
-        self.ai_work.abort();
-        self.ai_care.abort();
-        self.ai_ears.abort();
-        self.chat_ai_work.abort();
-        let _ = self.chat_ai_work.await;
+        self.first_jobs.stop().await;
         self.chat_ai.stop().await;
         // The apps keep streams of events open for as long as these run. They would come back at once, and look at
         // everything again, if the door were still open.
         self.live.close();
         self.handle.graceful_shutdown(Some(Duration::from_secs(10)));
         self.agents.stop().await;
-        self.backup_work.abort();
-        self.message_work.abort();
-        self.paper_work.abort();
-        self.mail_work.abort();
-        self.post_work.abort();
-        self.day_work.abort();
-        self.front_work.abort();
-        self.source_work.abort();
-        self.update_work.abort();
-        self.index_work.abort();
-        self.erasing.abort();
-        self.emergency_work.abort();
-        self.search_model_work.abort();
-        self.wiki_work.abort();
-        self.home_work.abort();
+        self.jobs.stop().await;
         self.homes.stop().await;
         self.plugins.stop().await;
         self.away.stop().await;

@@ -258,7 +258,7 @@ impl CalendarPage {
         // Somewhere in the morning, or a bit above the current time.
         let hours = ScrollHandle::new();
         let first_hour = if now.hour() < 13 { 7.25 } else { f32::from(now.hour()) - 5. };
-        hours.set_offset(gpui_kit::point(px(0.), px(-first_hour * crate::week::HOUR)));
+        hours.set_offset(gpui_kit::point(px(0.), px(-first_hour * crate::week::hour_high())));
 
         let clock = cx.spawn(async move |this, cx| {
             loop {

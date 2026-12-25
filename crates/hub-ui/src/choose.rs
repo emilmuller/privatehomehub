@@ -15,12 +15,13 @@ use crate::{
 use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::time_field::{HourCycle, TimePrecision};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Selectable, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Bounds, ClickEvent, Div, ElementId, Entity, EntityId, Font, FontWeight,
-    Global, Hsla, MouseButton, Pixels, Point, Role, SharedString, SpringAnimation, TextRun, Toggled, Window, WindowId,
-    anchored, canvas, deferred, div, point, px, transparent_black,
+    Global, Hsla, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, SpringAnimation, TextRun, Toggled,
+    Window, WindowId, anchored, canvas, deferred, div, point, px, transparent_black,
 };
 use uuid::Uuid;
 
@@ -79,6 +80,7 @@ pub struct Picked {
     heading: Option<SharedString>,
     keys: Option<SharedString>,
     chosen: bool,
+    font: Option<SharedString>,
 }
 
 impl<T: Into<SharedString>> From<T> for Picked {
@@ -93,6 +95,7 @@ impl<T: Into<SharedString>> From<T> for Picked {
             heading: None,
             keys: None,
             chosen: false,
+            font: None,
         }
     }
 }
@@ -136,6 +139,12 @@ impl Picked {
     /// Marks it as the way things are now, in a menu where several of them can be.
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
+        self
+    }
+
+    /// In a font of its own, in a list of fonts.
+    pub fn font(mut self, font: impl Into<SharedString>) -> Self {
+        self.font = Some(font.into());
         self
     }
 
@@ -288,9 +297,13 @@ impl RenderOnce for Menu {
                     return;
                 }
                 let place = Place::By { target: *spot.read(cx), anchor, wide };
-                let at = by_key.then(|| selected.unwrap_or(0));
+                let stand = Stand { selected, at: by_key.then(|| selected.unwrap_or(0)), ..Default::default() };
+                // In a long list the one that is chosen can be far down.
+                if let Some(selected) = selected {
+                    stand.scroll.scroll_to_item(selected);
+                }
                 let menu = OpenMenu::new(place, options.clone(), on_pick.clone());
-                put_up(OpenMenu { at, selected, from: Some(from), ..menu }, window, cx);
+                put_up(OpenMenu { stand, from: Some(from), ..menu }, window, cx);
             })
         };
         let by_key = open.clone();
@@ -323,7 +336,7 @@ pub fn menu_at(
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
-    list_at(&Place::At(place), options, (None, None), Stage::Open(0), on_pick, on_close, cx)
+    list_at(&Place::At(place), options, &Stand::default(), Stage::Open(0), on_pick, on_close, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -337,8 +350,28 @@ enum Place {
     },
 }
 
+/// Where somebody is in a list.
+#[derive(Clone, Default)]
+struct Stand {
+    /// The one that they went to with the keyboard.
+    at: Option<usize>,
+    /// The one that is chosen now, in a list of which one is.
+    selected: Option<usize>,
+    scroll: ScrollHandle,
+}
+
+impl Stand {
+    fn go(&mut self, to: usize) {
+        self.at = Some(to);
+        self.scroll.scroll_to_item(to);
+    }
+}
+
 /// Longer lists scroll.
 const LONGEST: Pixels = px(420.);
+
+/// The small words under an option go on in the next line from here, so that a menu never gets wide.
+const WIDEST: Pixels = px(320.);
 
 #[derive(Clone, Copy)]
 enum Stage {
@@ -351,7 +384,7 @@ enum Stage {
 fn list_at(
     place: &Place,
     options: &[Picked],
-    (at, selected): (Option<usize>, Option<usize>),
+    Stand { at, selected, scroll }: &Stand,
     stage: Stage,
     on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
@@ -364,8 +397,8 @@ fn list_at(
         // There is nothing above the first one to part it from.
         let is_parted = index > 0 && option.divided;
         let has_heading = option.heading.is_some();
-        let row = menu_row(("option", index), option, selected == Some(index), is_parted && !has_heading, &style)
-            .when(at == Some(index), |this| this.bg(style.colors.subtle_hover))
+        let row = menu_row(("option", index), option, *selected == Some(index), is_parted && !has_heading, &style)
+            .when(*at == Some(index), |this| this.bg(style.colors.subtle_hover))
             .on_click(move |_, window, cx| {
                 on_close(window, cx);
                 on_pick(index, window, cx);
@@ -387,6 +420,7 @@ fn list_at(
         Place::By { target, wide: true, .. } => target.size.width.max(px(200.)),
         _ => px(210.),
     };
+    let has_notes = options.iter().any(|option| option.note.is_some());
     let up = matches!(place, Place::By { anchor, .. } if goes_up(*anchor));
     let turn = if let Stage::Open(turn) = stage { turn } else { 0 };
     let list = floats(cx).id(("menu-at", turn)).role(Role::Menu).child(
@@ -395,8 +429,10 @@ fn list_at(
             .flex()
             .flex_col()
             .min_w(width)
+            .when(has_notes, |this| this.max_w(WIDEST.max(width)))
             .max_h(LONGEST)
             .scrolls()
+            .track_scroll(scroll)
             .p(px(5.))
             .children(rows.collect::<Vec<_>>()),
     );
@@ -429,10 +465,7 @@ struct OpenMenu {
     place: Place,
     options: Vec<Picked>,
     on_pick: OnPick,
-    /// The one that somebody went to with the keyboard.
-    at: Option<usize>,
-    /// The one that is chosen now, in a list of which one is.
-    selected: Option<usize>,
+    stand: Stand,
     /// The [`Menu`] that opened it.
     from: Option<EntityId>,
     turn: usize,
@@ -440,7 +473,7 @@ struct OpenMenu {
 
 impl OpenMenu {
     fn new(place: Place, options: Vec<Picked>, on_pick: OnPick) -> Self {
-        Self { place, options, on_pick, at: None, selected: None, from: None, turn: 0 }
+        Self { place, options, on_pick, stand: Stand::default(), from: None, turn: 0 }
     }
 }
 
@@ -513,10 +546,10 @@ pub(crate) fn init(cx: &mut App) {
         let id = window.window_handle().window_id();
         let Some(menus) = cx.try_global::<OpenMenus>().filter(|menus| menus.open.contains_key(&id)) else { return };
         let menu = &menus.open[&id];
-        let (at, count) = (menu.at, menu.options.len());
+        let (at, count) = (menu.stand.at, menu.options.len());
         let go = |to: usize, cx: &mut App| {
             if let Some(menu) = cx.global_mut::<OpenMenus>().open.get_mut(&id) {
-                menu.at = Some(to);
+                menu.stand.go(to);
             }
         };
         match event.keystroke.key.as_str() {
@@ -532,8 +565,17 @@ pub(crate) fn init(cx: &mut App) {
                     on_pick(at, window, cx);
                 }
             }
-            // Shift alone, for example, does nothing yet.
-            _ => {}
+            // A letter goes to the next one that begins with it.
+            _ => {
+                let typed = event.keystroke.key_char.as_ref().map(|typed| typed.to_lowercase());
+                if let Some(typed) = typed.filter(|typed| !typed.trim().is_empty()) {
+                    let begins = |index: &usize| menu.options[*index].text.to_lowercase().starts_with(&typed);
+                    let after = at.or(menu.stand.selected).map_or(0, |at| at + 1);
+                    if let Some(next) = (after..count).chain(0..after.min(count)).find(begins) {
+                        go(next, cx);
+                    }
+                }
+            }
         }
         window.refresh();
         cx.stop_propagation();
@@ -552,7 +594,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
     let Some(menus) = cx.try_global::<OpenMenus>() else { return Vec::new() };
     let leaving = menus.leaving.get(&id).and_then(|(menu, leaving)| {
         let stage = Stage::Leaving(leaving.left(window, cx)?);
-        Some(list_at(&menu.place, &menu.options, (menu.at, menu.selected), stage, |_, _, _| {}, |_, _| {}, cx))
+        Some(list_at(&menu.place, &menu.options, &menu.stand, stage, |_, _, _| {}, |_, _| {}, cx))
     });
     let open = menus.open.get(&id).map(|menu| {
         let (on_pick, from) = (menu.on_pick.clone(), menu.from);
@@ -563,7 +605,7 @@ pub fn menu_layer(window: &Window, cx: &App) -> Vec<AnyElement> {
             window.refresh();
         };
         let pick = move |index, window: &mut Window, cx: &mut App| on_pick(index, window, cx);
-        list_at(&menu.place, &menu.options, (menu.at, menu.selected), Stage::Open(menu.turn), pick, close, cx)
+        list_at(&menu.place, &menu.options, &menu.stand, Stage::Open(menu.turn), pick, close, cx)
     });
     leaving.into_iter().chain(open).collect()
 }
@@ -609,7 +651,12 @@ fn menu_row(
                 .flex()
                 .flex_col()
                 .flex_1()
-                .child(option.text.clone())
+                .min_w_0()
+                .child(
+                    div()
+                        .when_some(option.font.clone(), |this, font| this.font_family(font))
+                        .child(option.text.clone()),
+                )
                 .children(option.note.clone().map(|note| div().text_caption(style).child(note))),
         )
         .children(
@@ -678,6 +725,7 @@ impl RenderOnce for Shown {
 pub struct Segmented {
     id: ElementId,
     options: Vec<SharedString>,
+    notes: Vec<SharedString>,
     selected: usize,
     on_pick: OnPick,
 }
@@ -699,7 +747,13 @@ impl Segmented {
         selected: usize,
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), options, selected, on_pick: Rc::new(on_pick) }
+        Self { id: id.into(), options, notes: Vec::new(), selected, on_pick: Rc::new(on_pick) }
+    }
+
+    /// What each option leads to, in the same order. It shows while the mouse rests on one, before anybody picks it.
+    pub fn notes(mut self, notes: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.notes = notes.into_iter().map(Into::into).collect();
+        self
     }
 }
 
@@ -717,7 +771,7 @@ impl RenderOnce for Segmented {
         let mut end = 0.;
         for name in &self.options {
             let run = TextRun { len: name.len(), font: font.clone(), color: c.text, ..Default::default() };
-            let text = window.text_system().shape_line(name.clone(), style.metrics.body, &[run], None);
+            let text = window.text_system().shape_line(name.clone(), style.metrics.body.size, &[run], None);
             let width = text.width.as_f32().ceil() + 22.;
             places.push((end, width));
             end += width;
@@ -748,7 +802,10 @@ impl RenderOnce for Segmented {
                 .track_focus(&focus.handle)
                 .on_click(move |_: &ClickEvent, window, cx| on_pick(index, window, cx))
                 .child(name.clone())
-                .children(focus.ring(inner, &style));
+                .children(focus.ring(inner, &style))
+                .when_some(self.notes.get(index).cloned(), |this, note| {
+                    this.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx))
+                });
             buttons.push(button.into_any_element());
         }
 
@@ -790,7 +847,8 @@ pub struct Pictured {
     id: ElementId,
     label: SharedString,
     options: Vec<(SharedString, AnyElement)>,
-    selected: usize,
+    notes: Vec<SharedString>,
+    selected: Option<usize>,
     on_pick: OnPick,
 }
 
@@ -800,10 +858,17 @@ impl Pictured {
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         options: Vec<(SharedString, AnyElement)>,
-        selected: usize,
+        selected: impl Into<Option<usize>>,
         on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { id: id.into(), label: label.into(), options, selected, on_pick: Rc::new(on_pick) }
+        let selected = selected.into();
+        Self { id: id.into(), label: label.into(), options, notes: Vec::new(), selected, on_pick: Rc::new(on_pick) }
+    }
+
+    /// With small words under each name.
+    pub fn notes(mut self, notes: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.notes = notes.into_iter().map(Into::into).collect();
+        self
     }
 }
 
@@ -814,9 +879,10 @@ impl RenderOnce for Pictured {
         let radius = px(12.);
         let mut buttons: Vec<AnyElement> = Vec::new();
         for (index, (name, picture)) in self.options.into_iter().enumerate() {
-            let (on_pick, picked) = (self.on_pick.clone(), index == self.selected);
+            let (on_pick, picked) = (self.on_pick.clone(), Some(index) == self.selected);
             let id = ElementId::from((self.id.clone(), SharedString::from(index.to_string())));
             let focus = KeyboardFocus::of(&id, window, cx);
+            let note = self.notes.get(index).cloned();
             let dot = div().flex_none().size(px(16.)).rounded_full().map(|this| match picked {
                 true => this.border(px(4.5)).border_color(c.accent).bg(c.on_accent),
                 false => this.border_1().border_color(c.text_tertiary),
@@ -855,6 +921,7 @@ impl RenderOnce for Pictured {
                         .child(dot)
                         .child(div().min_w_0().child(name)),
                 )
+                .children(note.map(|note| div().pl(px(28.)).mt(px(-8.)).text_caption(&style).child(note)))
                 .children(focus.ring(radius, &style));
             buttons.push(button.into_any_element());
         }
@@ -1018,7 +1085,7 @@ impl RenderOnce for DateField {
                     .child(
                         DatePicker::new(&self.state)
                             .appearance(false)
-                            .with_size(style.metrics.body / 0.875)
+                            .with_size(style.metrics.body.size / 0.875)
                             .accessibility_label(self.label)
                             .when_some(self.without, |this, words| this.placeholder(words).cleanable(true)),
                     ),

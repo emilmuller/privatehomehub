@@ -14,7 +14,7 @@ use hub_ui::{
 };
 use uuid::Uuid;
 
-use crate::{Account, Circles, HomePeople, audiences, failure, online, seen_by, seen_by_icon, who};
+use crate::{Account, Circles, HomePeople, audiences, failure, online, seen_by, seen_by_icon, seen_by_means, who};
 
 /// Who can see something, and a list to choose somebody else from. `on_pick` hears what somebody chose, also when they
 /// first had to say which people they mean. `now` is `None` for several things that different people see.
@@ -74,8 +74,10 @@ impl ForWhom {
     fn new(now: Option<Audience>, cx: &App) -> Self {
         let mut all = audiences(cx);
         all.extend(now.filter(|now| !all.contains(now)));
-        let mut options: Vec<Picked> =
-            all.iter().map(|one| Picked::from(seen_by(*one, cx)).icon(seen_by_icon(*one))).collect();
+        let mut options: Vec<Picked> = all
+            .iter()
+            .map(|one| Picked::from(seen_by(*one, cx)).note(seen_by_means(*one, cx)).icon(seen_by_icon(*one)))
+            .collect();
         // With one other person, everyone is the same as the two of them.
         let asks = HomePeople::with_account(cx).len() > 2;
         if asks {

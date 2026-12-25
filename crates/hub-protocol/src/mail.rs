@@ -451,7 +451,7 @@ pub struct Mail {
     pub is_mine: bool,
     /// Whether it also has a page. See [`MailPage`].
     pub has_page: bool,
-    /// Whether somebody designed that page, so that its words alone are not what they wanted to show.
+    /// Whether that page is a sheet of its own, which somebody designed. Others go on where the mail around them stops.
     #[serde(default)]
     pub is_designed: bool,
     /// Why somebody should look twice before they trust it, the worst first. Empty once they said that it is fine.
@@ -564,6 +564,26 @@ pub enum Change {
     /// Somebody knows that it is fine, and whoever wrote it as well. See [`Mail::doubts`]. The assistant cannot say that,
     /// because the mail could have told it to.
     Vouch(bool),
+}
+
+/// Deletes mail permanently, here and at the mail service. Only what is in the trash or among the spam goes, so somebody
+/// always has to do two things before anything is lost. A conversation that has mail elsewhere as well keeps that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Erase {
+    Threads(Vec<Uuid>),
+    /// Everything in the trash or among the spam, as the role says, in one mailbox or in all of them.
+    All {
+        role: FolderRole,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mailbox: Option<Uuid>,
+    },
+}
+
+/// How many mails went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Erased {
+    pub mails: u32,
 }
 
 /// What happens with everything like it that comes in.
@@ -834,6 +854,9 @@ pub struct MailPage {
     /// The sites that would have told the sender when somebody reads this. What they put there is left out.
     #[serde(default)]
     pub trackers: Vec<String>,
+    /// Whether it repeats earlier mails. Those parts are marked with `data-earlier`.
+    #[serde(default)]
+    pub has_earlier: bool,
 }
 
 #[cfg(test)]

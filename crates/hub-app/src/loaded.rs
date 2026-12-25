@@ -3,7 +3,7 @@ use std::{cell::Cell, future::Future, rc::Rc, time::Duration};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Task, Window, div, px};
 use hub_client::{Error, Session};
-use hub_ui::{Button, Coming, Notice, Tone, progress_ring};
+use hub_ui::{Button, Notice, Tone, progress_ring};
 
 use crate::{
     Account, failure,
@@ -82,19 +82,9 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + Clone + 'static,
         call: impl Fn(Session) -> F + 'static,
     ) -> impl Fn(&mut Context<V>) + 'static {
-        let first = Rc::new(Cell::new(None));
-        let coming = first.clone();
-        let ask = move |_: &mut V, cx: &mut Context<V>| {
-            Self::ask(cx, place.clone(), call(Account::session(cx)), coming.take())
-        };
-        let (turns, is_new) = (Turns::new(ask), Cell::new(true));
-        move |cx| {
-            // What is only fetched again keeps nobody waiting.
-            if is_new.replace(false) {
-                first.set(Some(Coming::new(cx)));
-            }
-            turns.take(cx);
-        }
+        let ask = move |_: &mut V, cx: &mut Context<V>| Self::ask(cx, place.clone(), call(Account::session(cx)));
+        let turns = Turns::new(ask);
+        move |cx| turns.take(cx)
     }
 
     /// Fetches it once and puts it in place. What was there stays in view in the meantime, and a failure only replaces
@@ -104,15 +94,13 @@ impl<T: Send + 'static> Loaded<T> {
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
     ) {
-        let coming = Coming::new(cx);
-        Self::ask(cx, place, call, Some(coming)).detach();
+        Self::ask(cx, place, call).detach();
     }
 
     fn ask<V: 'static>(
         cx: &mut Context<V>,
         place: impl Fn(&mut V) -> &mut Self + 'static,
         call: impl Future<Output = Result<T, Error>> + Send + 'static,
-        coming: Option<Coming>,
     ) -> Task<()> {
         let answer = online(cx, call);
         cx.spawn(async move |this, cx| {
@@ -130,7 +118,6 @@ impl<T: Send + 'static> Loaded<T> {
                 }
                 cx.notify();
             });
-            drop(coming);
         })
     }
 
