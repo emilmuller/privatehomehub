@@ -25,6 +25,8 @@ export class Door extends EventTarget {
   #hub = {};
   #heardAt = performance.now();
   #isThere;
+  /** What says that the page was closed, ready to go. */
+  #goodbye = {};
   #clock = new Worker(new URL("clock.js", import.meta.url));
 
   static async open(link, seed) {
@@ -54,11 +56,19 @@ export class Door extends EventTarget {
     if (performance.now() - this.#saidAt > waits) this.#say();
   }
 
+  async #seal(says) {
+    const { id, keys } = this.#link;
+    const sealed = await keys.door.seal(["to the hub", this.#relay.me], await pack(says));
+    return new Uint8Array([VERSION, ...id, ...sealed]);
+  }
+
   async #say() {
     this.#saidAt = performance.now();
-    const { id, keys, door } = this.#link;
-    const sealed = await keys.door.seal(["to the hub", this.#relay.me], await pack(this.#says));
-    this.#relay.send(door, new Uint8Array([VERSION, ...id, ...sealed]));
+    this.#relay.send(this.#link.door, await this.#seal(this.#says));
+    // Sealing takes a moment, and a page that is closed does not have one. So this is ready before.
+    const { heard, number } = this.#says;
+    if (this.#goodbye.after === number) return;
+    this.#goodbye = { after: number, packet: await this.#seal({ number: number + 1, heard, closes: true }) };
   }
 
   async #heard(packet) {
@@ -109,7 +119,9 @@ export class Door extends EventTarget {
     this.#hub = {};
   }
 
+  /** The page is about to be closed. */
   close() {
+    if (this.#goodbye.packet) this.#relay.send(this.#link.door, this.#goodbye.packet);
     this.#clock.terminate();
     this.#relay.close();
   }

@@ -250,6 +250,14 @@ impl Sessions {
                 session.visitor = says.visitor;
                 acts.push(Act::Changed { chat });
             }
+            if says.closes {
+                let was_there = session.is_in_call || session.is_joining;
+                (session.is_in_call, session.is_joining, session.join) = (false, false, None);
+                if was_there {
+                    acts.push(Act::Leave { chat, guest });
+                }
+                return acts;
+            }
             let is_new = |join: &Join| session.says.answer.as_ref().is_none_or(|answer| answer.part != join.part);
             session.join = says.join.filter(is_new);
             self.update(now, guest, &mut acts);
@@ -327,7 +335,11 @@ impl Sessions {
     pub fn joined(&mut self, now: Now, guest: Uuid, part: Part, answer: Result<String, RelayError>) -> Vec<Act> {
         let mut acts = Vec::new();
         let Some(session) = self.guests.get_mut(&guest) else { return acts };
-        session.is_joining = false;
+        if !std::mem::take(&mut session.is_joining) {
+            // Somebody removed them in the meantime, or they closed the page.
+            acts.extend(answer.is_ok().then(|| Act::Leave { chat: self.links[&session.link].chat, guest }));
+            return acts;
+        }
         match answer {
             Ok(sdp) => {
                 session.is_in_call = true;
@@ -621,6 +633,42 @@ mod tests {
         assert_eq!(door.hear(acts), []);
         assert_eq!((door.knows.stage, &door.knows.answer), (Stage::Removed, &None));
         assert_eq!(door.sessions.of(chat), []);
+    }
+
+    #[test]
+    fn whoever_closes_the_page_is_gone_at_once_but_can_open_it_again() {
+        let mut door = Door::new(Works::Until(2000));
+        let (chat, guest) = (door.chat, door.guest());
+        let close = |door: &mut Door| {
+            let says = ToHub { number: door.says.number + 1, closes: true, ..ToHub::default() };
+            let packet = says.seal(door.keys.id, &door.keys.door, &BROWSER);
+            let acts = door.sessions.arrived(door.now, RELAY, BROWSER, &packet);
+            (door.says, door.knows) = (ToHub::default(), ToGuest::default());
+            acts
+        };
+        door.ask();
+        assert_eq!(close(&mut door), [Act::Changed { chat }]);
+        assert_eq!(door.sessions.of(chat), []);
+
+        let acts = door.say(|_| {});
+        door.hear(acts);
+        assert_eq!(door.knows.stage, Stage::Open);
+        door.says.number = door.knows.heard;
+        door.ask();
+        door.sessions.decide(door.now, chat, guest, Decision::Admit).unwrap();
+        door.sessions.look_at_calls(door.now, &[door.call(vec![])]);
+        door.say(|says| says.join = Some(Join { part: vec![3; 16].into(), offer: "offer".into() }));
+        door.sessions.joined(door.now, guest, [3; 16], Ok("answer".into()));
+        assert!(close(&mut door).contains(&Act::Leave { chat, guest }));
+        assert_eq!(door.sessions.of(chat), []);
+        // Nobody has to admit them a second time.
+        let acts = door.say(|_| {});
+        door.hear(acts);
+        assert_eq!(door.knows.stage, Stage::Admitted);
+        // Unless they stay away.
+        close(&mut door);
+        door.wait(SILENCE);
+        assert!(door.sessions.is_empty());
     }
 
     #[test]
