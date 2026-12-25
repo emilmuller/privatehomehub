@@ -33,6 +33,10 @@ impl Colors {
         let two = sum("Two", only(PARTS[0], red), only(PARTS[1], green));
         Ok(Self(factory(compositor, &sum("Three", two, only(PARTS[2], blue)))?))
     }
+
+    pub fn effect(&self) -> &CompositionEffectFactory {
+        &self.0
+    }
 }
 
 /// Where something is from one side to the other: at the start, at the end, or all along.

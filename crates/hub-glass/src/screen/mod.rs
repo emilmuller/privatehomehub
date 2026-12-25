@@ -100,6 +100,7 @@ impl ScreenGlass {
 impl Drop for ScreenGlass {
     fn drop(&mut self) {
         let window = self.0.borrow().window;
+        crate::set_radius(window.0 as isize, 0.);
         // SAFETY: takes away what `new` has added. It may have gone with the window already.
         let _ = unsafe { RemoveWindowSubclass(window, Some(listen), SUBCLASS) };
         PANES.with_borrow_mut(|panes| {
@@ -194,6 +195,7 @@ impl Pane {
 
     fn build(&mut self, look: Look) -> Result<()> {
         self.look = look;
+        crate::set_radius(self.window.0 as isize, look.radius);
         let layers = Layers::new(&self.shared, &self.others.visual, look)?;
         let children = self.root.Children()?;
         children.RemoveAll()?;
