@@ -11,7 +11,12 @@ const HOME: &str = "Europe/Copenhagen";
 /// Returns how many parts of the events were right, in percent.
 fn score(name: &str, phrases: &str) -> f64 {
     let zone = hub_dates::time_zone(HOME).unwrap();
-    let emma = KnownPerson { id: Uuid::from_u128(1), name: "Emma Møller".into(), birthday: Some(date(2018, 5, 4)) };
+    let emma = KnownPerson {
+        id: Uuid::from_u128(1),
+        name: "Emma Møller".into(),
+        birthday: Some(date(2018, 5, 4)),
+        is_contact: false,
+    };
     let (mut right, mut all, mut perfect, mut lines) = (0, 0, 0, 0);
     for line in phrases.lines().filter(|line| !line.starts_with('#')) {
         let mut parts: Vec<&str> = line.split('|').map(str::trim).collect();

@@ -6,7 +6,7 @@ use gpui_kit::component::input::Escape;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Empty, ExternalPaths, MouseButton, MouseDownEvent, Pixels,
-    Point, Role, SharedString, Stateful, Window, div, px, uniform_list,
+    Point, Role, SharedString, Stateful, Window, div, px, size, uniform_list,
 };
 use hub_app::{
     Circles, DraggedFiles, Loaded, OtherHomes, could_not_load, edit_group, faces, is_anything_done, things_for, undo,
@@ -114,7 +114,9 @@ impl Explorer {
         }
         let grid = self.grid(window, cx);
         self.columns = grid.columns;
-        let details = self.look(cx).view == View::Details;
+        let view = self.look(cx).view;
+        self.order.set(view as usize, grid.columns, files.iter().map(|file| file.id), window, cx);
+        let details = view == View::Details;
         // One that comes or goes would move the edge away from the pointer.
         let is_pulled = matches!(pulled(cx), Some(ElementId::NamedInteger(name, _)) if name == EDGE);
         let columns = match self.with_columns.take().filter(|_| is_pulled && details) {
@@ -157,7 +159,8 @@ impl Explorer {
                 (View::Large, _) => self.card(index, file, 100., grid, window, cx),
                 (View::Huge, _) => self.card(index, file, 206., grid, window, cx),
             };
-            Some(div().flex_none().w(px(grid.width)).h(px(grid.height)).child(item))
+            let cell = div().flex_none().w(px(grid.width)).h(px(grid.height)).child(item);
+            Some(self.order.cell(&file.id, size(px(grid.width + grid.gap), px(grid.row_height())), cell))
         });
         let cells: Vec<_> = cells.collect();
         div()

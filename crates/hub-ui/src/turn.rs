@@ -10,7 +10,6 @@ use std::{
     collections::BTreeMap,
     f32::consts::FRAC_PI_2,
     future::poll_fn,
-    rc::Rc,
     task::Poll,
     time::{Duration, Instant},
 };
@@ -38,31 +37,41 @@ const JUST_NOW: Duration = Duration::from_millis(150);
 /// What the pages are waiting for.
 struct Waited {
     /// By their number, which says what began first.
-    coming: All,
+    coming: RefCell<BTreeMap<u64, Instant>>,
     next: Cell<u64>,
     /// Whoever waits for some of it.
     places: RefCell<Vec<LookAgain>>,
-    is_here: UnboundedSender<()>,
+    is_here: UnboundedSender<u64>,
     _hears: Task<()>,
 }
 
 impl Global for Waited {}
 
-type All = Rc<RefCell<BTreeMap<u64, Instant>>>;
 type LookAgain = Box<dyn FnOnce(&mut App)>;
 
 pub(crate) fn init(cx: &mut App) {
     let (is_here, mut came) = unbounded();
     let hears = cx.spawn(async move |cx| {
-        while came.next().await.is_some() {
+        while let Some(first) = came.next().await {
+            let mut here = vec![first];
+            while let Ok(another) = came.try_recv() {
+                here.push(another);
+            }
+            // Whoever asked puts the answer in place a few steps later, and may only then ask for more. Until then it
+            // still counts as on its way, or a page would be shown in between that has nothing in it yet.
+            for _ in 0..4 {
+                yield_now().await;
+            }
             cx.update(|cx| {
-                for look_again in cx.global::<Waited>().places.take() {
+                let waited = cx.global::<Waited>();
+                waited.coming.borrow_mut().retain(|number, _| !here.contains(number));
+                for look_again in waited.places.take() {
                     look_again(cx);
                 }
             });
         }
     });
-    let (coming, next, places) = (All::default(), Cell::default(), RefCell::default());
+    let (coming, next, places) = (RefCell::default(), Cell::default(), RefCell::default());
     cx.set_global(Waited { coming, next, places, is_here, _hears: hears });
 }
 
@@ -83,8 +92,7 @@ impl Waited {
 /// for every question to the hub.
 pub struct Coming {
     number: u64,
-    all: All,
-    is_here: UnboundedSender<()>,
+    is_here: UnboundedSender<u64>,
 }
 
 impl Coming {
@@ -93,15 +101,14 @@ impl Coming {
         let number = waited.next.get();
         waited.next.set(number + 1);
         waited.coming.borrow_mut().insert(number, Instant::now());
-        Self { number, all: waited.coming.clone(), is_here: waited.is_here.clone() }
+        Self { number, is_here: waited.is_here.clone() }
     }
 }
 
 impl Drop for Coming {
     fn drop(&mut self) {
-        self.all.borrow_mut().remove(&self.number);
         // Only fails while the app ends.
-        let _ = self.is_here.unbounded_send(());
+        let _ = self.is_here.unbounded_send(self.number);
     }
 }
 
@@ -119,11 +126,11 @@ impl Arrival {
     /// Waits for it, but not longer than anybody wants to.
     pub async fn complete(self, cx: &AsyncApp) {
         let mut patience = cx.background_executor().timer(PATIENCE);
+        // A new window may only ask for something a few steps after it was made.
+        for _ in 0..4 {
+            yield_now().await;
+        }
         loop {
-            // Whoever asked may put the answer in place a few steps later, and only then ask for more.
-            for _ in 0..4 {
-                yield_now().await;
-            }
             let more = cx.update(|cx| {
                 let waited = cx.global::<Waited>();
                 waited.has_more(self.since).then(|| {

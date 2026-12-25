@@ -205,6 +205,7 @@ impl Server {
             parent: None,
             state: ConversationState::Working,
             problem: None,
+            asks: None,
             model: None,
             project: None,
             computer: None,

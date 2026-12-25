@@ -16,7 +16,7 @@ use hub_client::{
         customize::{Arrangement, Customization, CustomizationState, Customize, PageChange},
     },
 };
-use hub_elements_ui::{Half, Screens, ask_for_change, ask_to_remove};
+use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
     ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, OnGlass, Picked, Segmented, StyledText, Tone,
     glass, high, menu, on_off, page, row,
@@ -24,7 +24,7 @@ use hub_ui::{
 use uuid::Uuid;
 
 use crate::{
-    dock::{To, moved, pinning},
+    dock::moved,
     sections::{Is, Place, arranged_places},
 };
 
@@ -49,12 +49,14 @@ struct Customizing {
     of_everyone: Loaded<Arrangement>,
     /// What an administrator has just changed for everyone, until the hub says the same.
     just_now: Arrangement,
+    /// What the AI has designed for its answers and for pages.
+    elements: Entity<Gallery>,
     changes: Loaded<Vec<Customization>>,
     shows_all: bool,
     /// Those that the hub is undoing or restoring.
     busy: HashSet<Uuid>,
-    /// The page that somebody drags, and what is pinned while they do.
-    dragged: Option<(SharedString, Vec<String>)>,
+    /// The page that somebody drags, and the order there is while they do.
+    dragged: Option<(SharedString, Arrangement)>,
     trouble: Option<SharedString>,
 }
 
@@ -104,6 +106,7 @@ impl Customizing {
             for_everyone: false,
             of_everyone: Loaded::Loading,
             just_now: Arrangement::default(),
+            elements: cx.new(Gallery::new),
             changes: Loaded::Loading,
             shows_all: false,
             busy: HashSet::new(),
@@ -130,19 +133,14 @@ impl Customizing {
         now
     }
 
-    /// What is pinned to Home in its order, and the others by name, also while somebody drags one of them.
-    fn places(&self, cx: &mut Context<Self>) -> (Vec<Place>, Vec<Place>) {
+    /// All of them in their order, also while somebody drags one of them.
+    fn places(&self, cx: &mut Context<Self>) -> Vec<Place> {
         let mut now = self.now(cx);
-        if let Some((key, pins)) = &self.dragged {
-            now.then(pinning(&now, key, pins));
+        if let Some((_, order)) = &self.dragged {
+            now.then(order.clone());
         }
-        let pins = now.pinned();
-        let all = arranged_places(&now, cx).into_iter().filter(|place| !(self.for_everyone && place.is_private));
-        let at = |place: &Place| pins.iter().position(|key| *key == place.key.as_ref());
-        // On Home nobody sees what is hidden, pinned or not.
-        let (mut pinned, others): (Vec<_>, Vec<_>) = all.partition(|place| !place.is_hidden && at(place).is_some());
-        pinned.sort_by_key(at);
-        (pinned, others)
+        let all = arranged_places(&now, cx).into_iter();
+        all.filter(|place| !(self.for_everyone && place.is_private)).collect()
     }
 
     fn change(&mut self, changes: Arrangement, cx: &mut Context<Self>) {
@@ -193,32 +191,23 @@ impl Customizing {
         cx.notify();
     }
 
-    fn put(&mut self, key: &str, to: To, cx: &mut Context<Self>) {
-        let now = self.now(cx);
-        self.change(pinning(&now, key, &moved(&now, key, to)), cx);
+    /// Puts a page where another one is.
+    fn put(&mut self, key: &str, there: &str, cx: &mut Context<Self>) {
+        let order = moved(&self.places(cx), key, there);
+        self.change(order, cx);
     }
 
-    fn dragged_over(&mut self, key: SharedString, to: To, cx: &mut Context<Self>) {
-        let mut now = self.now(cx);
-        if let Some((key, pins)) = &self.dragged {
-            now.then(pinning(&now, key, pins));
-        }
-        let pins = moved(&now, &key, to);
-        if self.dragged.as_ref().is_none_or(|(_, before)| *before != pins) {
-            self.dragged = Some((key, pins));
+    fn dragged_over(&mut self, key: SharedString, there: &str, cx: &mut Context<Self>) {
+        let order = moved(&self.places(cx), &key, there);
+        if self.dragged.as_ref().is_none_or(|(_, before)| *before != order) {
+            self.dragged = Some((key, order));
             cx.notify();
         }
     }
 
-    fn step(&mut self, key: &str, there: Option<&str>, cx: &mut Context<Self>) {
-        if let Some(there) = there {
-            self.put(key, To::Where(there), cx);
-        }
-    }
-
     fn dropped(&mut self, cx: &mut Context<Self>) {
-        if let Some((key, pins)) = self.dragged.take() {
-            self.change(pinning(&self.now(cx), &key, &pins), cx);
+        if let Some((_, order)) = self.dragged.take() {
+            self.change(order, cx);
             cx.notify();
         }
     }
@@ -234,7 +223,7 @@ impl Customizing {
         AskName::new("Rename page", "Name", "Rename").now(now).ask(rename, |(), _, _| {}, window, cx);
     }
 
-    /// `before` and `after` are the pinned pages next to it.
+    /// `before` and `after` are the pages next to it.
     fn more(
         &self,
         place: &Place,
@@ -295,8 +284,8 @@ impl Customizing {
                 (Does::ResetName, _) => {
                     this.change_page(&key, PageChange { name: Some(String::new()), ..Default::default() }, cx);
                 }
-                (Does::Up, _) => this.step(&key, before.as_deref(), cx),
-                (Does::Down, _) => this.step(&key, after.as_deref(), cx),
+                (Does::Up, _) => before.iter().for_each(|there| this.put(&key, there, cx)),
+                (Does::Down, _) => after.iter().for_each(|there| this.put(&key, there, cx)),
                 (Does::Edit, Some(program)) => ask_for_change(program.clone(), window, cx),
                 (Does::Delete, Some(program)) => {
                     let this = cx.weak_entity();
@@ -314,8 +303,8 @@ impl Customizing {
         .into_any_element()
     }
 
-    /// `pinned` are those on Home if this is one of them.
-    fn line(&self, place: &Place, at: usize, pinned: Option<&[Place]>, cx: &mut Context<Self>) -> AnyElement {
+    fn line(&self, all: &[Place], at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let place = &all[at];
         let style = cx.style();
         let c = style.colors.clone();
         let is_dragged = self.dragged.as_ref().is_some_and(|(key, _)| *key == place.key) && cx.has_active_drag();
@@ -331,18 +320,8 @@ impl Customizing {
             Is::Settings => div().flex_none().w(ON_OFF).into_any_element(),
             _ => on_off(id, label, shown, cx, move |on, window, cx| turn(&on, window, cx)).into_any_element(),
         };
-        let is_pinned = pinned.is_some();
-        let pin = (!place.is_hidden).then(|| {
-            let (key, id) = (place.key.clone(), SharedString::from(format!("pin-{}", place.key)));
-            let words = if is_pinned { "Unpin from Home" } else { "Pin to Home" };
-            Button::icon_only(id, Icon::Named("pin"), words).on_click(cx.listener(move |this, _, _, cx| {
-                this.put(&key, if is_pinned { To::More } else { To::Home }, cx);
-            }))
-        });
-        // Quieter where nothing is pinned yet, so that the two are not taken for each other.
-        let pin = pin.map(|pin| div().flex_none().when(!is_pinned, |this| this.opacity(0.45)).child(pin));
-        let there = is_pinned.then(|| place.key.clone());
-        let next = |by: isize| Some(pinned?.get(at.checked_add_signed(by)?)?.key.clone());
+        let there = place.key.clone();
+        let next = |by: isize| Some(all.get(at.checked_add_signed(by)?)?.key.clone());
         let (before, after) = (next(-1), next(1));
         let dragged = Dragged { key: place.key.clone(), name: place.name.clone(), icon: place.icon, window: None };
         let quiet = match (place.name != place.usual_name, place.is_private) {
@@ -362,8 +341,7 @@ impl Customizing {
             .when(is_dragged, |this| this.bg(c.selected))
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Dragged>, _, cx| {
                 if event.bounds.contains(&event.event.position) {
-                    let to = there.as_deref().map_or(To::More, To::Where);
-                    this.dragged_over(event.drag(cx).key.clone(), to, cx);
+                    this.dragged_over(event.drag(cx).key.clone(), &there, cx);
                 }
             }))
             .child(
@@ -401,47 +379,14 @@ impl Customizing {
                         }),
                     ),
             )
-            .children(pin)
             .child(shows)
             .child(self.more(place, before, after, cx))
             .into_any_element()
     }
 
-    /// What stands over some of the pages.
-    fn caption(words: &'static str, cx: &App) -> AnyElement {
-        let style = cx.style();
-        let words = div().text_caption(&style).text_color(style.colors.text_secondary).child(words);
-        div().px(px(16.)).pt(px(14.)).pb(px(4.)).child(words).into_any_element()
-    }
-
-    /// What is there while nothing is pinned.
-    fn nothing_pinned(cx: &mut Context<Self>) -> AnyElement {
-        let style = cx.style();
-        div()
-            .id("nothing-pinned")
-            .flex()
-            .items_center()
-            .h(LINE)
-            .px(px(16.))
-            .text_color(style.colors.text_tertiary)
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Dragged>, _, cx| {
-                if event.bounds.contains(&event.event.position) {
-                    this.dragged_over(event.drag(cx).key.clone(), To::Home, cx);
-                }
-            }))
-            .child("Drag a page here to pin it to Home")
-            .into_any_element()
-    }
-
     fn pages(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (pinned, others) = self.places(cx);
-        let mut lines = vec![Self::caption("Pinned to Home", cx)];
-        if pinned.is_empty() {
-            lines.push(Self::nothing_pinned(cx));
-        }
-        lines.extend(pinned.iter().enumerate().map(|(at, place)| self.line(place, at, Some(&pinned), cx)));
-        lines.push(Self::caption("Under More on Home", cx));
-        lines.extend(others.iter().enumerate().map(|(at, place)| self.line(place, at, None, cx)));
+        let all = self.places(cx);
+        let lines: Vec<_> = (0..all.len()).map(|at| self.line(&all, at, cx)).collect();
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let whose = is_in_charge.then(|| {
             let choose = cx.listener(|this, index: &usize, _, cx| {
@@ -596,7 +541,7 @@ impl Render for Customizing {
                         .on_click(cx.listener(|this, _, window, cx| this.ask(window, cx))),
                 ),
         );
-        let heading = div().pt(px(8.)).text_subtitle(&style).child("Changes");
+        let heading = |words: &'static str| div().pt(px(8.)).text_subtitle(&style).child(words);
         let body = div()
             .id("customize-body")
             .flex()
@@ -606,9 +551,11 @@ impl Render for Customizing {
             .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words)))
             .child(ask)
             .child(self.pages(cx))
-            .child(heading)
+            .child(heading("Elements"))
+            .child(self.elements.clone())
+            .child(heading("Changes"))
             .child(self.history(cx));
-        page("customize", "Customize", "Pin, hide, and rename pages. Undo changes to the app.", body, cx)
+        page("customize", "Customize", "Reorder, hide, and rename pages. Undo changes to the app.", body, cx)
     }
 }
 

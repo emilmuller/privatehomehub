@@ -1,4 +1,4 @@
-//! How a home makes the app its own: which pages there are, what they are called, which ones are pinned to Home, and what
+//! How a home makes the app its own: which pages there are, what they are called, in which order they are, and what
 //! programs add to them.
 //!
 //! The apps bring their pages along, and the hub says what this home, or one person, wants to be different about them. It
@@ -80,10 +80,25 @@ pub fn is_spot(id: &str) -> bool {
     built_in(id).is_some() || spot(id).is_some()
 }
 
-/// What is pinned to Home as long as nobody has chosen: what a family uses every day.
-pub const PINNED: [&str; 6] = ["messages", "calendar", "photos", "files", "posts", "assistant"];
+/// The usual order of the pages: what a family uses every day comes first. The empty one is where those go that programs
+/// make, and the settings are always the last.
+const USUAL: [&str; 13] = [
+    "messages",
+    "calendar",
+    "photos",
+    "files",
+    "posts",
+    "mail",
+    "",
+    "people",
+    "map",
+    "weather",
+    "wiki",
+    "house",
+    "assistant",
+];
 
-/// The key of the settings, which can be pinned to Home as well. Nothing else about them can be changed.
+/// The key of the settings. Only their place can be changed.
 pub const SETTINGS: &str = "settings";
 
 /// What the key of a page begins with that a program makes. Its id follows.
@@ -98,10 +113,10 @@ pub struct Arrangement {
     pub reset: bool,
     /// By the key of the page: its id, or [`SCREEN`] with the id of the program.
     pub pages: BTreeMap<String, PageChange>,
-    /// The keys of what is pinned to Home, in their order. What is pinned and not in here comes after it. Everywhere else
-    /// pages are listed by name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub order: Option<Vec<String>>,
+    /// The keys of pages in the order that somebody wants. What is not in here comes after them, as it was before, but
+    /// not after the settings if these are the last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,9 +124,6 @@ pub struct Arrangement {
 pub struct PageChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hidden: Option<bool>,
-    /// Whether it is pinned to Home.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pinned: Option<bool>,
     /// An empty one gives it its usual name back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -129,11 +141,15 @@ impl Arrangement {
         for (key, change) in newer.pages {
             let page = self.pages.entry(key).or_default();
             page.hidden = change.hidden.or(page.hidden);
-            page.pinned = change.pinned.or(page.pinned);
             page.name = change.name.or(page.name.take());
             page.icon = change.icon.or(page.icon.take());
         }
-        self.order = newer.order.or(self.order.take());
+        let before = std::mem::replace(&mut self.order, newer.order);
+        let others: Vec<String> = before.into_iter().filter(|key| !self.order.contains(key)).collect();
+        // Whoever puts the settings at the end wants them to stay there.
+        let many = self.order.len();
+        let at = if many > 1 && self.order[many - 1] == SETTINGS { many - 1 } else { many };
+        self.order.splice(at..at, others);
     }
 
     /// The keys of the pages that nobody wants to see.
@@ -154,42 +170,20 @@ impl Arrangement {
         self.pages.get(key)?.icon.as_deref().filter(|icon| !icon.is_empty())
     }
 
-    pub fn is_pinned(&self, key: &str) -> bool {
-        self.pages.get(key).and_then(|page| page.pinned).unwrap_or_else(|| PINNED.contains(&key))
-    }
-
-    /// The keys of everything that is pinned to Home, in their order. Some of it may be hidden, or gone by now.
-    pub fn pinned(&self) -> Vec<&str> {
-        let order = self.order.iter().flatten().map(String::as_str);
-        let others = PINNED.iter().copied().chain(self.pages.keys().map(String::as_str));
-        let mut all = Vec::new();
-        for key in order.chain(others) {
-            if self.is_pinned(key) && !all.contains(&key) {
-                all.push(key);
-            }
-        }
-        all
-    }
-
-    /// The least that has to change so that exactly these are pinned to Home, in this order.
-    ///
-    /// Each pin is on its own in there, so that undoing one of them leaves the others alone.
-    pub fn pinning(&self, wanted: &[String]) -> Self {
-        let mut changes = Self::default();
-        let mut turn = |key: &str, pinned| {
-            changes.pages.insert(key.to_owned(), PageChange { pinned: Some(pinned), ..Default::default() });
+    /// Where a page is among the others. Whatever has the least comes first.
+    pub fn place(&self, key: &str) -> impl Ord + use<> {
+        let at = self.order.iter().position(|other| other == key);
+        // A page that is new comes before the settings, if nobody put something behind these.
+        let is_last = key == SETTINGS && at.is_none_or(|at| at + 1 == self.order.len());
+        let usual = || {
+            let at = |key| USUAL.iter().position(|other| *other == key);
+            at(key).or(at("")).unwrap_or_default()
         };
-        wanted.iter().filter(|key| !self.is_pinned(key)).for_each(|key| turn(key, true));
-        self.pinned()
-            .into_iter()
-            .filter(|key| wanted.iter().all(|wanted| wanted != key))
-            .for_each(|key| turn(key, false));
-        let mut after = self.clone();
-        after.then(changes.clone());
-        if after.pinned() != wanted {
-            changes.order = Some(wanted.to_vec());
+        match at {
+            _ if is_last => (2, 0),
+            Some(at) => (0, at),
+            None => (1, usual()),
         }
-        changes
     }
 }
 
@@ -215,7 +209,6 @@ pub struct ArrangedPage {
     /// The program that makes it, if it is not one of ours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<Uuid>,
-    pub pinned: bool,
     pub hidden: bool,
 }
 
@@ -263,38 +256,27 @@ mod tests {
         serde_json::from_str(text).unwrap()
     }
 
-    fn keys(keys: &[&str]) -> Vec<String> {
-        keys.iter().map(|&key| key.to_owned()).collect()
+    fn sorted(all: &Arrangement, keys: &str) -> String {
+        let mut keys: Vec<&str> = keys.split(' ').collect();
+        keys.sort_by_key(|key| all.place(key));
+        keys.join(" ")
     }
 
     #[test]
-    fn what_is_pinned_stands_in_its_order() {
-        assert_eq!(Arrangement::default().pinned(), PINNED);
-        let mine = read(
-            r#"{"pages":{"files":{"pinned":false},"mail":{"pinned":true},"map":{"pinned":true}},"order":["posts","gone","map","posts","files"]}"#,
-        );
-        assert_eq!(mine.pinned(), ["posts", "map", "messages", "calendar", "photos", "assistant", "mail"]);
-    }
-
-    #[test]
-    fn undoing_one_pin_leaves_the_others_alone() {
+    fn pages_have_a_usual_order_and_a_wanted_one() {
+        const ALL: &str = "assistant screen:1 calendar mail messages settings";
         let mut now = Arrangement::default();
-        let mail = now.pinning(&keys(&["messages", "calendar", "photos", "files", "posts", "assistant", "mail"]));
-        assert_eq!(mail, read(r#"{"pages":{"mail":{"pinned":true}}}"#));
-        now.then(mail);
-        let wanted = keys(&["map", "messages", "calendar", "photos", "files", "assistant", "mail"]);
-        let more = now.pinning(&wanted);
-        now.then(more.clone());
-        assert_eq!(now.pinned(), wanted);
-        assert_eq!(now.pinning(&wanted), Arrangement::default());
-
-        let mut without_mail = Arrangement::default();
-        without_mail.then(more);
-        assert_eq!(without_mail.pinned(), ["map", "messages", "calendar", "photos", "files", "assistant"]);
-
-        // Back at its old place, because taking something out says nothing about the order.
-        let gone = now.pinning(&keys(&["messages", "calendar", "photos", "files", "assistant", "mail"]));
-        assert_eq!(gone, read(r#"{"pages":{"map":{"pinned":false}}}"#));
+        assert_eq!(sorted(&now, ALL), "messages calendar mail screen:1 assistant settings");
+        now.then(read(r#"{"order":["mail","gone","calendar"]}"#));
+        assert_eq!(sorted(&now, ALL), "mail calendar messages screen:1 assistant settings");
+        // Only what somebody mentions changes its place.
+        now.then(read(r#"{"order":["screen:1"]}"#));
+        assert_eq!(sorted(&now, ALL), "screen:1 mail calendar messages assistant settings");
+        // What comes later goes before the settings, unless somebody put these somewhere else.
+        now.then(read(r#"{"order":["mail","calendar","messages","assistant","screen:1","settings"]}"#));
+        assert_eq!(sorted(&now, &format!("map {ALL}")), "mail calendar messages assistant screen:1 map settings");
+        now.then(read(r#"{"order":["settings","mail"]}"#));
+        assert_eq!(sorted(&now, ALL), "settings mail calendar messages assistant screen:1");
     }
 
     #[test]
@@ -304,8 +286,8 @@ mod tests {
         assert!(!home.is_hidden("posts") && !home.is_hidden("calendar"));
         assert_eq!(home.pages["posts"].name.as_deref(), Some("Blog"));
         assert_eq!(home.pages["photos"].icon.as_deref(), Some("camera"));
-        assert_eq!(home.order, Some(vec!["photos".into()]));
+        assert_eq!(home.order, ["photos"]);
         home.then(read(r#"{"reset":true,"pages":{"mail":{"name":""}}}"#));
-        assert!(home.name("posts").is_none() && home.name("mail").is_none() && home.order.is_none());
+        assert!(home.name("posts").is_none() && home.name("mail").is_none() && home.order.is_empty());
     }
 }

@@ -88,7 +88,7 @@ pub fn show(found: &Found, choices: &Choices, albums: usize, importer: &Entity<I
                 )
                 .child(Button::new("more", "Add more files").large().on_click(|_, window, cx| ask(false, window, cx)))
                 .child(
-                    Button::new("not-now", "Cancel")
+                    Button::cancel("not-now")
                         .large()
                         .kind(Kind::Subtle)
                         .on_click(move |_, _, cx| stop.update(cx, |importer, cx| importer.stop(cx))),

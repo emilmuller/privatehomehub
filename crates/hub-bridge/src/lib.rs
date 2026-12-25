@@ -22,12 +22,12 @@ use std::{
 };
 
 use axum::{Router, extract::Request, response::Response};
-use futures::future::BoxFuture;
-use hub_protocol::HubKey;
+use futures::{StreamExt, future::BoxFuture};
+use hub_protocol::{HubKey, homes::Way};
 use hub_reach::{Flows, ReachError};
 use hub_tls::HubIdentity;
 use iroh::{
-    Endpoint, Watcher,
+    Endpoint, TransportAddr, Watcher,
     endpoint::{Connection, Incoming, QuicTransportConfig, VarInt},
 };
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,8 @@ pub enum News {
     Went(HubKey),
     /// This home does not know us any more. It is not called again.
     TurnedAway(HubKey),
+    /// What is sent to this home takes another way now, see [`Bridge::way`].
+    Rerouted(HubKey),
     /// This hub can be found somewhere else now, see [`Bridge::place`].
     Moved,
 }
@@ -158,6 +160,15 @@ impl Drop for Kept {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn way_of(connection: &Connection) -> Option<Way> {
+    let paths = connection.paths();
+    let path = paths.iter().find(|path| path.is_selected())?;
+    Some(match path.remote_addr() {
+        TransportAddr::Relay(url) => Way::Relay { host: url.host_str().unwrap_or_default().to_owned() },
+        _ => Way::Direct,
+    })
 }
 
 fn transport() -> QuicTransportConfig {
@@ -252,9 +263,8 @@ impl Bridge {
     }
 
     /// Whether packets go straight to this hub, or through a relay. Nothing if there is no connection.
-    pub fn is_direct(&self, hub: HubKey) -> Option<bool> {
-        let connection = self.connection(hub)?;
-        Some(connection.paths().iter().any(|path| path.is_selected() && !path.is_relay()))
+    pub fn way(&self, hub: HubKey) -> Option<Way> {
+        way_of(&self.connection(hub)?)
     }
 
     /// Calls a hub once, to show it an invitation.
@@ -420,7 +430,7 @@ impl Bridge {
                 tokio::spawn(http::serve(hub, streams, lock(&self.0.router).clone()));
             }
         };
-        tokio::join!(requests, self.0.flows.follow(hub.0, &connection));
+        tokio::join!(requests, self.0.flows.follow(hub.0, &connection), self.notice_ways(hub, &connection));
         let is_last = {
             let mut lines = lock(&self.0.lines);
             let Some(others) = lines.get_mut(&hub) else { return };
@@ -433,6 +443,19 @@ impl Bridge {
         };
         if is_last {
             _ = self.0.news.send(News::Went(hub));
+        }
+    }
+
+    /// Hubs meet at a relay and find a direct way a moment later. They can also lose it again.
+    async fn notice_ways(&self, hub: HubKey, connection: &Connection) {
+        let mut last = way_of(connection);
+        let mut events = connection.path_events();
+        while events.next().await.is_some() {
+            let now = way_of(connection);
+            if now.is_some() && now != last {
+                last = now;
+                _ = self.0.news.send(News::Rerouted(hub));
+            }
         }
     }
 

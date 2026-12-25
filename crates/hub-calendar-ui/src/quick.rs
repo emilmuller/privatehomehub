@@ -12,7 +12,7 @@ use hub_ui::{
 use jiff::{ZonedDateTime, civil::Date};
 use uuid::Uuid;
 
-use crate::{tint::Tint, words};
+use crate::{guests, tint::Tint, words};
 
 pub enum QuickEvent {
     Added(Box<Event>),
@@ -222,6 +222,7 @@ impl Quick {
         details.repeat = draft.repeat;
         details.location = draft.location;
         details.people = draft.people.into_iter().map(|person| Participant { person, reply: Reply::Waiting }).collect();
+        details.guests = Some(draft.guests);
         Some(details)
     }
 
@@ -313,10 +314,11 @@ impl Quick {
         if is_event && !draft.location.is_empty() {
             parts.push(part(Icon::Place, draft.location.clone()).into_any_element());
         }
-        if is_event && !draft.people.is_empty() {
-            let count = draft.people.len();
-            let words = if count == 1 { "1 person".to_owned() } else { format!("{count} people") };
-            parts.push(part(Icon::Person, words).into_any_element());
+        if is_event && !(draft.people.is_empty() && draft.guests.is_empty()) {
+            let at_home = self.people.iter().filter(|person| draft.people.contains(&person.id));
+            let at_home = at_home.map(|person| person.name.split_whitespace().next().unwrap_or(&person.name));
+            let names = guests::in_short(at_home.chain(draft.guests.iter().map(|guest| guest.name.as_str())));
+            parts.push(part(Icon::Person, names).into_any_element());
         }
         let target = self.target();
         let calendars = self.offered().map(|calendar| {
@@ -351,6 +353,8 @@ impl Quick {
         let icon = self.details().and_then(|details| details.icon);
         let icon = icon.or_else(|| target?.details.icon.clone());
         let title = if draft.title.is_empty() { "Add a title.".to_owned() } else { draft.title.clone() };
+
+        let hints = if is_event { guests::hints(&draft.guests, &draft.title, target, cx) } else { vec![] };
 
         // Where it goes, in words, and who can see it there.
         let place = target.map(|calendar| {
@@ -389,6 +393,7 @@ impl Quick {
             )
             .child(div().flex().flex_wrap().gap(px(8.)).children(parts))
             .child(div().flex().flex_wrap().gap(px(6.)).children(calendars))
+            .children(hints)
             .children(self.trouble.clone().map(|words| div().text_body(&style).text_color(c.critical).child(words)))
             .child(
                 div()

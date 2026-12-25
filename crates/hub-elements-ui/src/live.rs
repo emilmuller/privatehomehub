@@ -23,7 +23,7 @@ use hub_ui::{
 };
 use serde_json::{Map, Value};
 
-use crate::{draw::Draw, drawing::Drawing, form::FormView, own};
+use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, own, own::Pressed};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -39,7 +39,7 @@ pub struct Program {
     /// Runs it on the hub.
     pub touch: Rc<dyn Fn(Session, Touch) -> Answer>,
     /// Says something to the AI.
-    pub ask: Rc<dyn Fn(String, &mut App)>,
+    pub ask: Rc<dyn Fn(Pressed, &mut App)>,
 }
 
 /// How much of the window it has.
@@ -71,6 +71,10 @@ pub struct Live {
     /// Things of the home that other crates draw, by where they are.
     own: HashMap<String, (Part, Option<AnyView>)>,
     pub(crate) drawings: HashMap<String, (String, Entity<Drawing>)>,
+    /// How the designs in it look right now, by where they are.
+    pub(crate) designs: HashMap<String, design::State>,
+    /// Somebody moves a slider. The hub is asked again once it has answered.
+    slides: bool,
     /// What somebody said after it, when the conversation went on.
     answer: Option<SharedString>,
     /// What it shows did not come from the hub just now.
@@ -127,6 +131,8 @@ impl Live {
             searches: HashMap::new(),
             own: HashMap::new(),
             drawings: HashMap::new(),
+            designs: HashMap::new(),
+            slides: false,
             answer: None,
             is_picture: false,
             ticked: HashMap::new(),
@@ -295,7 +301,7 @@ impl Live {
         self.press_called(Some(label), &button.press, button.undo.as_ref(), Map::new(), window, cx);
     }
 
-    fn press_called(
+    pub(crate) fn press_called(
         &mut self,
         label: Option<SharedString>,
         act: &Act,
@@ -325,7 +331,10 @@ impl Live {
                     None => self.do_it(doing, undo, cx),
                 }
             }
-            Act::Set(changes) => self.remember(changes.clone(), cx),
+            Act::Set { to, forget } => {
+                self.state.retain(|name, _| !forget.contains(name));
+                self.remember(to.clone(), cx);
+            }
             Act::Form(form) => {
                 let title = form.title.clone().or_else(|| form.button.clone()).unwrap_or_default();
                 let page = cx.weak_entity();
@@ -339,8 +348,16 @@ impl Live {
                 };
                 open_dialog(title, px(440.), make, window, cx);
             }
-            Act::Ask(words) => (self.program.ask)(with_answers(words, &values), cx),
+            Act::Ask(words) => {
+                let on = label.map(String::from).unwrap_or_default();
+                (self.program.ask)(Pressed { words: with_answers(words, &values), on }, cx);
+            }
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
+            Act::Link(address) => {
+                if is_safe(address) {
+                    cx.open_url(address);
+                }
+            }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
         }
     }
@@ -391,9 +408,9 @@ impl Live {
         view
     }
 
-    /// What was picked or typed under this name.
-    pub(crate) fn remembered(&self, name: &str) -> Option<&str> {
-        self.state.get(name)?.as_str()
+    /// What was picked, typed or set under this name.
+    pub(crate) fn remembered(&self, name: &str) -> Option<&Value> {
+        self.state.get(name)
     }
 
     /// Changes what the screen remembers and shows it again.
@@ -401,6 +418,30 @@ impl Live {
         self.state.extend(changes);
         self.look_again(cx).detach();
         cx.notify();
+    }
+
+    /// Somebody moves a slider. The hub hears of it as often as it can answer, and always of where it stops.
+    pub(crate) fn slide(&mut self, name: String, value: f64, cx: &mut Context<Self>) {
+        self.state.insert(name, value.into());
+        cx.notify();
+        if !std::mem::replace(&mut self.slides, true) {
+            self.follow_slide(cx);
+        }
+    }
+
+    fn follow_slide(&mut self, cx: &mut Context<Self>) {
+        let (told, answer) = (self.state.clone(), self.look_again(cx));
+        cx.spawn(async move |this, cx| {
+            answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.state == told {
+                    this.slides = false;
+                } else {
+                    this.follow_slide(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Something was ticked: it looks like it at once.
@@ -439,7 +480,8 @@ impl Live {
         let problem = self.broken.clone()?;
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-            ask(format!("{name} has an error. Please fix it. The error is: {problem}"), cx);
+            let words = format!("{name} has an error. Please fix it. The error is: {problem}");
+            ask(Pressed { words, on: "Fix it".into() }, cx);
         };
         let what = match self.program.room {
             Room::Page => "Part of this screen has an error",

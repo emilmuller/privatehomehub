@@ -20,7 +20,7 @@ use hub_client::protocol::{
 };
 use hub_ui::{
     ActiveStyle, Button, Card, Choice, Field, Icon, Kind, Notice, PAGE_WIDTH, Picked, Scrolls, StyledText, Tone,
-    Toolbar, screen, smooth,
+    Toolbar, in_order, screen, smooth,
 };
 use uuid::Uuid;
 
@@ -257,11 +257,11 @@ impl Memories {
 
     fn list(&self, memos: &[WikiMemo], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
-        let rows: Vec<AnyElement> = memos
+        let rows: Vec<_> = memos
             .iter()
             .filter(|memo| !self.gone.contains(&memo.id))
             .enumerate()
-            .map(|(at, memo)| self.line(memo, at == 0, cx))
+            .map(|(at, memo)| (memo.id, self.line(memo, at == 0, cx)))
             .collect();
         let last = memos.last().map(|last| last.id);
         let more = self.has_more.then(|| {
@@ -278,7 +278,7 @@ impl Memories {
                 .child(nothing.text_color(style.colors.text_secondary).child("No memories yet"))
                 .into_any_element();
         }
-        Card::new().flush().children(rows).children(more).into_any_element()
+        Card::new().flush().child(in_order("memories", px(0.), rows)).children(more).into_any_element()
     }
 }
 

@@ -7,7 +7,7 @@ use hub_calendar::{Overview, Own, Viewer, overview, special_days};
 use hub_home::Home;
 use hub_protocol::{
     Audience,
-    calendar::{AgendaRequest, EventStatus, Occurrence, When},
+    calendar::{AgendaRequest, EventStatus, Occurrence, Participant, When},
 };
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use schemars::JsonSchema;
@@ -37,7 +37,7 @@ pub struct AgendaInput {
     /// Only these calendars, by id.
     #[serde(default)]
     calendars: Vec<Uuid>,
-    /// Only what has this in its title or place.
+    /// Only what has this in its title or place, or is with somebody of this name.
     #[serde(default)]
     text: Option<String>,
     /// Also the ids and dates of special days such as easter-sunday and full-moon, which repeat can be relative to.
@@ -126,10 +126,10 @@ async fn look_into(
         WorksFor::Person { user, person } => Some(Viewer { user, person }),
         WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
     };
-    let providers = account.hub.calendar_providers.clone();
+    let filled_by = (account.hub.calendar_providers.clone(), account.hub.ties.clone());
     let homes = in_reach(account, database).await?;
     let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
-    Ok((overview(account.home.home.clone(), own, providers, request, |_| true).await?, zone))
+    Ok((overview(account.home.home.clone(), own, filled_by, request, |_| true).await?, zone))
 }
 
 /// One line for each of them, under the day it begins on.
@@ -160,14 +160,22 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
     let wanted = input.text.as_ref().map(|text| text.to_lowercase());
     let shown = |occurrence: &&Occurrence| {
         let has = |text: &str, wanted: &str| text.to_lowercase().contains(wanted);
-        wanted.as_ref().is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text))
+        let is_with = |text: &str| names(occurrence, &found).any(|name| has(name, text));
+        wanted
+            .as_ref()
+            .is_none_or(|text| has(&occurrence.title, text) || has(&occurrence.location, text) || is_with(text))
     };
     let all: Vec<&Occurrence> = found.agenda.occurrences.iter().filter(shown).collect();
     let audience = |occurrence: &Occurrence| {
         let calendar = found.calendars.iter().find(|calendar| calendar.id == occurrence.calendar);
         occurrence.audience.or(calendar.map(|calendar| calendar.audience)).unwrap_or(Audience::Home)
     };
-    let secrecy: Secrecy = all.iter().map(|occurrence| audience(occurrence)).collect();
+    // Whoever sees an event may not know of everybody who comes.
+    let known_to = |occurrence: &&Occurrence| {
+        let guests: Vec<Audience> = occurrence.guests.iter().map(|guest| guest.audience).collect();
+        guests.into_iter().chain([audience(occurrence)])
+    };
+    let secrecy: Secrecy = all.iter().flat_map(known_to).collect();
 
     let mut text = days(&all, input.from, &zone, |occurrence| {
         let id = occurrence.event.map(|id| {
@@ -198,6 +206,13 @@ async fn agenda(account: &Account, input: AgendaInput) -> Result<Output, Failure
     Ok(Output::new(text, secrecy))
 }
 
+/// Who is there: people at home, and contacts that whoever asked can see.
+fn names<'a>(occurrence: &'a Occurrence, found: &'a Overview) -> impl Iterator<Item = &'a str> {
+    let known = |one: &Participant| found.people.iter().find(|person| person.id == one.person);
+    let people = occurrence.people.iter().filter_map(known).map(|person| person.name.as_str());
+    people.chain(occurrence.guests.iter().map(|guest| guest.name.as_str()))
+}
+
 fn day(day: Date) -> String {
     day.strftime("%-d %B").to_string()
 }
@@ -226,12 +241,7 @@ fn line(occurrence: &Occurrence, found: &Overview, zone: &TimeZone) -> String {
     if !occurrence.notes.is_empty() {
         parts.push(occurrence.notes.clone());
     }
-    let names: Vec<&str> = occurrence
-        .people
-        .iter()
-        .filter_map(|one| found.people.iter().find(|person| person.id == one.person))
-        .map(|person| person.name.as_str())
-        .collect();
+    let names: Vec<&str> = names(occurrence, found).collect();
     if !names.is_empty() {
         parts.push(format!("with {}", names.join(", ")));
     }

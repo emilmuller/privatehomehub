@@ -9,8 +9,8 @@ use hub_client::protocol::{
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, high, list_folds,
-    open_menu, pt, region, side, side_item, side_title, side_width,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Scrolls, Side, StyledText, high, in_order,
+    list_folds, open_menu, pt, region, side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
@@ -43,8 +43,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     for audience in audiences(cx) {
         let seen = page.calendars.iter().filter(|calendar| calendar.audience == audience);
         let seen = seen.filter(|calendar| !is_combined(calendar) && !is_theirs(calendar)).collect();
-        let faces =
-            faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
+        let faces = faces(audience, 14., style.colors.window, cx).map(IntoElement::into_any_element);
         kinds.push((seen_by(audience, cx), seen_by_icon(audience), faces, seen));
     }
     let combined = page.calendars.iter().filter(|calendar| is_combined(calendar)).collect();
@@ -61,7 +60,8 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
         if list.is_empty() {
             continue;
         }
-        let rows: Vec<AnyElement> = list.into_iter().map(|calendar| row(page, calendar, cx)).collect();
+        let rows = list.into_iter().map(|calendar| (calendar.id, row(page, calendar, cx)));
+        let rows = in_order(name.clone(), px(1.), rows.collect::<Vec<_>>());
         groups.push(
             div()
                 .flex()
@@ -79,7 +79,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                         .child(div().flex_1().min_w_0().truncate().child(name))
                         .children(faces),
                 )
-                .children(rows)
+                .child(rows)
                 .into_any_element(),
         );
     }

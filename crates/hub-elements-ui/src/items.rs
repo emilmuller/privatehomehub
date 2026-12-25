@@ -7,7 +7,7 @@ use gpui_kit::{AnyElement, App, Context, Div, EntityId, FontWeight, Role, Shared
 use hub_app::HomePeople;
 use hub_client::protocol::screens::{Act, Column, Item, Tag};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, motion::Rise,
+    ActiveStyle, Avatar, Button, Nearby, OnGlass, Reachable, Scrolls, Style, StyledText, Tick, glass, in_order,
     together, up_and_down,
 };
 use serde_json::{Map, Value};
@@ -123,9 +123,12 @@ impl Draw<'_, '_, '_> {
                 .when(number > 0 && !has_head, |this| this.border_t_1().border_color(style.colors.divider))
                 .when(number > 0 && has_head, |this| this.border_t_1().border_color(style.colors.divider.opacity(0.04)))
                 .child(row);
-            rows.push(line.rise(SharedString::from(format!("{key} rises")), number.min(8)));
+            rows.push((key, line));
         }
-        self.sheet(div().flex().flex_col().w_full().py(px(5.)).children(head).children(rows), path)
+        self.sheet(
+            div().flex().flex_col().w_full().py(px(5.)).children(head).child(in_order("items", px(0.), rows)),
+            path,
+        )
     }
 
     fn row(&mut self, item: &Item, key: &str, has_people: bool) -> AnyElement {
@@ -233,9 +236,9 @@ impl Draw<'_, '_, '_> {
         let style = self.style.clone();
         let c = &style.colors;
         let mut cards = Vec::new();
-        for (number, (item, key)) in column.items.iter().zip(keys(&column.items, "board")).enumerate() {
+        for (item, key) in column.items.iter().zip(keys(&column.items, "board")) {
             let card = self.on_board(item, &key);
-            cards.push(div().w_full().child(card).rise(SharedString::from(format!("{path} {key} rises")), number));
+            cards.push((key, card));
         }
         let is_empty = cards.is_empty();
         let color = column.color.map(|color| paint(color, &style));
@@ -258,7 +261,7 @@ impl Draw<'_, '_, '_> {
             .gap(px(8.))
             .p(px(12.))
             .child(head)
-            .children(cards)
+            .child(in_order("cards", px(8.), cards))
             .when(is_empty, |this| {
                 this.child(
                     div()

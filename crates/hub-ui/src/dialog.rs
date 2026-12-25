@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, choose::menu_layer, frame::drag_area,
+    ActiveStyle, Button, Kind, Platform, Scrolls, Style, StyledText, cancel, choose::menu_layer, frame::drag_area,
     glide::glides, ground::ground, smooth::take_to_come, style::Follows, style::wide, window::close_button,
     window_options,
 };
@@ -241,8 +241,8 @@ impl Render for DialogWindow {
             .key_context(KEYS)
             .track_focus(&self.here)
             .on_action(cx.listener(|_, _: &CloseDialog, window, cx| {
-                // A list that is open inside of it goes first.
-                if !window.has_active_dialog(cx) {
+                // A list that is open inside of it goes first, and then a question.
+                if !window.has_active_dialog(cx) && !cancel(window, cx) {
                     window.remove_window();
                 }
             }))

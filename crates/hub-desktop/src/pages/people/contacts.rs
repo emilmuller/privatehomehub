@@ -14,6 +14,7 @@ use hub_app::{
     Account, HomePeople, Loaded, Offer, ToShare, ask_files, did_not_work, each, each_of, failure, gone, keep_in,
     online, seen_by_icon, seen_by_whom, share,
 };
+use hub_calendar_ui::{With, next_with};
 use hub_client::{
     Session,
     protocol::{
@@ -24,6 +25,7 @@ use hub_client::{
     },
 };
 use hub_day_ui::{Today, noticed_by};
+use hub_files_ui::{Shown, photos_of};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Chosen, Edge, Field, Icon, Kind, ListKey, ListKeys, Notice, Picked, Scrolls,
     StyledText, Tone, Toolbar, chosen_bar, high, list_room, list_title, menu, motion::Rise, on_page, open_menu,
@@ -58,6 +60,8 @@ pub struct ContactsPage {
     /// Whether that one takes the place of the list, where there is no room for both.
     is_open: bool,
     has_both: bool,
+    /// The events and photos of the one that is beside the list.
+    with: Option<(Uuid, Entity<With>, Entity<Shown>)>,
     chosen: Chosen,
     is_importing: bool,
     /// What came of a file.
@@ -102,6 +106,7 @@ impl ContactsPage {
             row: Cell::default(),
             is_open: false,
             has_both: true,
+            with: None,
             chosen: Chosen::default(),
             is_importing: false,
             imported: None,
@@ -440,7 +445,7 @@ impl ContactsPage {
     }
 
     /// What is beside the list, or in its place.
-    fn beside(&self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
+    fn beside(&mut self, shown: &[Contact], cx: &mut Context<Self>) -> AnyElement {
         let style = cx.style();
         let bare = || Toolbar::new("").inner();
         if self.chosen.len() > 1 {
@@ -470,6 +475,12 @@ impl ContactsPage {
         let Some(contact) = self.selected(shown) else {
             return screen(bare(), div(), cx).into_any_element();
         };
+        if self.with.as_ref().is_none_or(|(id, ..)| *id != contact.id) {
+            let (events, photos) = (next_with(contact.id, cx), photos_of(contact.id, cx));
+            cx.observe(&events, |_, _, cx| cx.notify()).detach();
+            cx.observe(&photos, |_, _, cx| cx.notify()).detach();
+            self.with = Some((contact.id, events, photos));
+        }
         let toolbar = match self.has_both {
             true => bare(),
             false => {
@@ -547,6 +558,18 @@ impl ContactsPage {
                         .child(div().text_body(&style).child(day.strftime("%-d %B %Y").to_string())),
                 )
         });
+        // Most contacts are in neither, so these come only with something in them.
+        let part = |title: &'static str, content: AnyElement| {
+            div().px(px(8.)).pt(px(18.)).child(div().text_strong(&style).pb(px(6.)).child(title)).child(content)
+        };
+        let (events, photos) = match &self.with {
+            Some((_, events, photos)) => (
+                (!events.read(cx).is_empty(cx))
+                    .then(|| part("Upcoming", div().mx(px(-12.)).child(events.clone()).into_any_element())),
+                (!photos.read(cx).is_empty()).then(|| part("Photos", photos.clone().into_any_element())),
+            ),
+            None => (None, None),
+        };
         div()
             .flex()
             .flex_col()
@@ -561,6 +584,8 @@ impl ContactsPage {
                 let relation = ways::relation_button(contact.id, contact.name.clone().into(), all);
                 div().flex().px(px(8.)).pt(px(10.)).child(relation)
             }))
+            .child(smooth("upcoming").children(events))
+            .child(smooth("photos").children(photos))
     }
 
     /// An empty page says what belongs there.

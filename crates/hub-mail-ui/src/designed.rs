@@ -35,11 +35,41 @@ const STILL: f32 = 3.;
 /// can be drawn before anybody sees it.
 #[derive(Default)]
 struct Room {
+    /// The one of everything around it that this is for.
+    around: (f32, f32),
     sheet: Option<(f32, f32)>,
     clear: Option<(f32, f32)>,
 }
 
 impl Global for Room {}
+
+/// Call it before there is any page.
+pub fn get_ready() {
+    hub_page::add_fonts(&READING_FONTS);
+    hub_page::get_ready();
+}
+
+/// Says how much room there will be, with and without a sheet, before there was any page in a place like this. `around` is
+/// the width of all that there is for a conversation.
+pub fn expect(around: Pixels, sheet: Pixels, clear: Pixels, scale: f32, cx: &mut App) {
+    let (room, around) = (cx.default_global::<Room>(), (around.as_f32(), scale));
+    if room.around != around {
+        // A sheet has an edge.
+        let (sheet, clear) = (Some((sheet.as_f32() - 2., scale)), Some((clear.as_f32(), scale)));
+        *room = Room { around, sheet, clear };
+    }
+}
+
+/// When a page is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    /// Before anybody opened the conversation, because somebody may do so soon. The sender learns nothing of that.
+    Ahead,
+    /// With the conversation, which nobody can see yet.
+    Along,
+    /// While somebody looks at the conversation.
+    InView,
+}
 
 /// As much of a page as is drawn before it has a place.
 const FIRST: Range<f32> = 0. ..1200.;
@@ -68,6 +98,9 @@ pub struct Designed {
     about: Option<MailPage>,
     /// There is nothing to see until the pictures are here, or for too long.
     waits: bool,
+    /// Nobody has opened it yet.
+    is_ahead: bool,
+    /// Whether to show something else until it is there.
     is_slow: bool,
     height: Option<f32>,
     pieces: BTreeMap<u32, Arc<RenderImage>>,
@@ -101,7 +134,7 @@ fn image_of(piece: Piece) -> Option<Arc<RenderImage>> {
 }
 
 impl Designed {
-    pub fn new(mail: &Mail, shows_earlier: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(mail: &Mail, shows_earlier: bool, made: Made, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         cx.on_release(|this: &mut Self, cx| this.forget(cx)).detach();
         let this = Self {
@@ -113,7 +146,8 @@ impl Designed {
             coming: Some(Coming::new(cx)),
             about: None,
             waits: true,
-            is_slow: false,
+            is_ahead: made == Made::Ahead,
+            is_slow: made != Made::InView,
             height: None,
             pieces: BTreeMap::new(),
             look: None,
@@ -128,16 +162,32 @@ impl Designed {
             focus,
         };
         this.load(cx);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(QUICK).await;
-            this.update(cx, |this, cx| {
-                this.is_slow = true;
-                cx.emit(Did::Shown);
-                cx.notify();
+        if made == Made::InView {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(QUICK).await;
+                this.update(cx, |this, cx| {
+                    this.is_slow = true;
+                    cx.emit(Did::Shown);
+                    cx.notify();
+                })
             })
-        })
-        .detach();
+            .detach();
+        }
         this
+    }
+
+    /// Somebody opens the conversation that this was made ahead for.
+    pub fn come(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.is_ahead) {
+            return;
+        }
+        // Whoever opens it now waits for what is left.
+        if self.pieces.is_empty() && (self.waits || self.look.is_some()) {
+            self.coming = Some(Coming::new(cx));
+        }
+        if self.about.as_ref().is_some_and(|about| about.reaches_out) {
+            self.load_pictures(cx);
+        }
     }
 
     fn forget(&mut self, cx: &mut App) {
@@ -163,7 +213,6 @@ impl Designed {
 
     fn open(&mut self, about: MailPage, cx: &mut Context<Self>) {
         let (say, mut said) = unbounded_channel();
-        hub_page::add_fonts(&READING_FONTS);
         self.page = Some(Page::open(about.html.clone(), move |what| drop(say.send(what))));
         cx.spawn(async move |this, cx| {
             while let Some(what) = said.recv().await {
@@ -173,8 +222,11 @@ impl Designed {
             }
         })
         .detach();
+        let waits_for_somebody = self.is_ahead && about.reaches_out;
         self.about = Some(about);
-        self.load_pictures(cx);
+        if !waits_for_somebody {
+            self.load_pictures(cx);
+        }
     }
 
     fn load_pictures(&mut self, cx: &mut Context<Self>) {

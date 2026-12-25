@@ -288,23 +288,13 @@ impl Store {
         Ok(renamed.rows_affected() > 0)
     }
 
-    pub async fn stop_sharing(&self, home: Uuid, area: &str, item: &str) -> Result<bool> {
-        let stopped = sqlx::query("delete from shares where home = $1 and area = $2 and item = $3")
-            .bind(home)
-            .bind(area)
-            .bind(item)
-            .execute(&self.0)
-            .await?;
-        Ok(stopped.rows_affected() > 0)
-    }
-
-    /// The homes that something was shared with until now.
-    pub async fn stop_sharing_everywhere(&self, area: &str, item: &str) -> Result<Vec<Uuid>> {
-        Ok(sqlx::query_scalar("delete from shares where area = $1 and item = $2 returning home")
-            .bind(area)
-            .bind(item)
-            .fetch_all(&self.0)
-            .await?)
+    /// What was shared until now, with one home or all of them.
+    pub async fn stop_sharing(&self, home: Option<Uuid>, area: &str, item: &str) -> Result<Vec<ShareRow>> {
+        let stopped = sqlx::query_as(
+            "delete from shares where area = $1 and item = $2 and ($3::uuid is null or home = $3)
+             returning id, home, area, item, label, by, audience, since, access, shows",
+        );
+        Ok(stopped.bind(area).bind(item).bind(home).fetch_all(&self.0).await?)
     }
 
     pub async fn shared(&self, home: Uuid, area: &str) -> Result<Vec<String>> {

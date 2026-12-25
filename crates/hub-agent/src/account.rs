@@ -29,6 +29,7 @@ use crate::{
     clock,
     groups::{Group, Groups},
     happenings, initiative, minutes,
+    own::Own,
     recorder::Running,
     settings::Wishes,
     standins::Candidate,
@@ -77,6 +78,8 @@ pub struct Account {
     pub private: Space,
     /// What this person shares with only some of the people at home.
     pub groups: Groups,
+    /// The models that this person pays for themselves. Only for a person.
+    pub own: Option<Arc<Own>>,
     pub schedules_changed: Notify,
     /// Something is written down that a conversation may wait for.
     pub something_happened: Notify,
@@ -120,6 +123,7 @@ impl Account {
         books: Books,
         private: Space,
         groups: Groups,
+        own: Option<Arc<Own>>,
         news: Listening,
     ) -> Arc<Self> {
         let account = Arc::new(Self {
@@ -133,6 +137,7 @@ impl Account {
             books,
             private,
             groups,
+            own,
             schedules_changed: Notify::new(),
             something_happened: Notify::new(),
             looking_around: tokio::sync::Mutex::default(),
@@ -351,7 +356,7 @@ impl Account {
 
     /// Who does this kind of work outside of a conversation.
     pub async fn line_for(&self, what: AiUse) -> sqlx::Result<Vec<Candidate>> {
-        Ok(self.hub.settings.line(what, &self.books.wishes().await?))
+        Ok(self.hub.settings.line(what, &self.wishes().await?))
     }
 
     pub fn work_of(&self, talk: &Conversation) -> AiUse {
@@ -368,10 +373,42 @@ impl Account {
 
     /// What somebody chose. A conversation can have a model of its own, which goes before everything else.
     pub async fn wishes_in(&self, talk: &Conversation) -> sqlx::Result<Wishes> {
-        match &talk.model {
-            Some(name) => Ok(Wishes { model: Some(name.clone()), ..Wishes::default() }),
-            None => self.books.wishes().await,
+        Ok(match &talk.model {
+            Some(name) => Wishes { model: Some(name.clone()), ..self.without_wishes() },
+            None => self.wishes().await?,
+        })
+    }
+
+    pub async fn wishes(&self) -> sqlx::Result<Wishes> {
+        let (model, uses) = self.books.wishes().await?;
+        Ok(Wishes { model, uses, ..self.without_wishes() })
+    }
+
+    /// What there is for them before they have chosen anything.
+    fn without_wishes(&self) -> Wishes {
+        let person = match &self.works_for {
+            WorksFor::Person { person, .. } => Some(*person),
+            WorksFor::Chat(_) | WorksFor::Home | WorksFor::Group(_) => None,
+        };
+        Wishes { person, own: self.own.clone(), ..Wishes::default() }
+    }
+
+    /// All models that somebody can choose from here.
+    pub fn models(&self) -> Vec<Candidate> {
+        self.hub.settings.all_for(&self.without_wishes())
+    }
+
+    /// Whether whoever chose this model wants what they say to stay at home.
+    pub fn is_at_home(&self, name: &str) -> bool {
+        self.models().iter().any(|one| one.choice.name == name && one.choice.at_home)
+    }
+
+    /// Work that waits for a model tries again, because somebody has changed something about the models.
+    pub async fn go_on(self: &Arc<Self>) -> sqlx::Result<()> {
+        for conversation in self.books.stop_waiting().await? {
+            self.nudge(conversation);
         }
+        Ok(())
     }
 
     /// Takes the time zone a device says it is in. Windows only knows one for each group of countries, so somebody in Oslo

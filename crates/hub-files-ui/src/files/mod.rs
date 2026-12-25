@@ -35,8 +35,8 @@ use hub_client::{
     protocol::{Audience, File, FileKind, WallPhoto, Within},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Platform, Tone, is_text, list_room,
-    motion::Ramp, on_page, page_width, side_width, smooth, wide, with_list,
+    ActiveStyle, AfterClick, Chosen, Icon, JustClosed, Lasso, ListKeys, Notice, Order, Platform, Tone, is_text,
+    list_room, motion::Ramp, on_page, page_width, side_width, smooth, wide, with_list,
 };
 use uuid::Uuid;
 
@@ -161,6 +161,8 @@ pub struct Explorer {
     search: Entity<InputState>,
     searching: Option<Task<()>>,
     scroll: UniformListScrollHandle,
+    /// Where each file goes when the order changes.
+    order: Order<Uuid>,
     pictures: Entity<Pictures>,
     uploads: Entity<Uploads>,
     trouble: Option<SharedString>,
@@ -236,6 +238,7 @@ impl Explorer {
             search,
             searching: None,
             scroll: UniformListScrollHandle::new(),
+            order: Order::default(),
             pictures: follow(cx),
             uploads,
             trouble: None,

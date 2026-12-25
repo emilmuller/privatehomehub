@@ -92,8 +92,8 @@ impl Job for SearchWeb {
     }
 
     async fn sent(work: &Work, input: &Self::Input) -> Result<Vec<Sent>, Failure> {
-        if let Some((_, choice)) = searchers(work).await?.first() {
-            return Ok(vec![searched(&choice.provider, std::slice::from_ref(&input.question))]);
+        if let Some(who) = searchers(work).await?.first() {
+            return Ok(vec![searched(&who.choice.provider, std::slice::from_ref(&input.question))]);
         }
         let engines = engines::in_order(&work.account.hub.settings.get().web_search);
         Ok(engines
@@ -135,8 +135,9 @@ impl Job for SearchWeb {
 /// The models that can search the web, those of the provider that this conversation uses first.
 async fn searchers(work: &Work) -> Result<Vec<Candidate>, Failure> {
     let talk = &work.talk.shown;
-    let model = work.account.hub.settings.line(work.account.work_of(talk), &work.account.wishes_in(talk).await?);
-    Ok(work.account.hub.settings.searching_line(model.first().map(|(_, choice)| choice.name.as_str())))
+    let (settings, wishes) = (&work.account.hub.settings, work.account.wishes_in(talk).await?);
+    let model = settings.line(work.account.work_of(talk), &wishes);
+    Ok(settings.searching_line(&wishes, model.first()))
 }
 
 fn searched(to: &str, words: &[String]) -> Sent {
@@ -383,7 +384,8 @@ fn mentions(body: &Body, address: &str) -> bool {
         })
     };
     match body {
-        Body::Person { content, .. } => {
+        // The AI wrote what its buttons send.
+        Body::Person { content, pressed: None, .. } => {
             content.iter().any(|content| matches!(content, Content::Text { text } if is_in(text)))
         }
         // From the time when providers searched within the conversation.
@@ -450,7 +452,7 @@ mod tests {
     #[test]
     fn only_complete_addresses_count_as_mentioned() {
         let text = "Look at https://example.com/a?b=1, please".to_owned();
-        let body = Body::Person { content: vec![Content::Text { text }], note: String::new() };
+        let body = Body::Person { content: vec![Content::Text { text }], note: String::new(), pressed: None };
         assert!(mentions(&body, "https://example.com/a?b=1"));
         assert!(!mentions(&body, "https://example.com/a"));
         assert!(!mentions(&body, "https://example.com/a?b=12"));

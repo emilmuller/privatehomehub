@@ -55,7 +55,7 @@ impl Additions {
             on: Some(self.subject.clone()),
             is_live: true,
             touch: Rc::new(move |session, touch| Box::pin(async move { session.screen(id, &touch).await })),
-            ask: Rc::new(own::ask),
+            ask: Rc::new(own::press),
         };
         let live = cx.new(|cx| Live::new(program, cx));
         // Whoever draws this may leave out more than this view when there is nothing.

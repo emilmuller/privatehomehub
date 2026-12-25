@@ -8,6 +8,7 @@ use gpui_kit::{
 
 use crate::{
     ActiveStyle, Colors, Icon, StyledText,
+    cancel::hears_escape,
     focus::KeyboardFocus,
     frame::page_width,
     motion::{Late, Warm, blend, hovered},
@@ -48,6 +49,7 @@ pub struct Button {
     held: bool,
     leads_to_menu: bool,
     is_open: Option<bool>,
+    cancels: bool,
     hint: Option<SharedString>,
     on_click: Option<OnClick>,
 }
@@ -55,6 +57,11 @@ pub struct Button {
 impl Button {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self { label: Some(label.into()), ..Self::empty(id.into()) }
+    }
+
+    /// Leaves something as it was. Escape does the same for as long as this is shown.
+    pub fn cancel(id: impl Into<ElementId>) -> Self {
+        Self { cancels: true, ..Self::new(id, "Cancel") }
     }
 
     /// A button with only an icon. `name` is what a screen reader says.
@@ -83,6 +90,7 @@ impl Button {
             held: false,
             leads_to_menu: false,
             is_open: None,
+            cancels: false,
             hint: None,
             on_click: None,
         }
@@ -191,6 +199,9 @@ impl RenderOnce for Button {
         let radius = style.metrics.button_radius;
         let only_icon = self.label.is_none();
         let quiet = self.disabled || self.busy;
+        if self.cancels {
+            hears_escape(&self.id, self.on_click.clone().filter(|_| !quiet), window, cx);
+        }
         let name = self.name.clone().or_else(|| self.label.clone()).unwrap_or_default();
         let text = match self.kind {
             _ if self.disabled => c.text_disabled,

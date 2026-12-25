@@ -321,13 +321,13 @@ impl Finder {
 
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hit) = self.hits(cx).into_iter().nth(index) else { return };
-        let (from, here) = (self.from, window.window_handle());
+        let from = self.from;
         floating::close(SEARCH, window, cx);
         cx.defer(move |cx| {
-            // Without another window, this one is still there for a moment.
-            let there = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
-            if !there {
-                let _ = here.update(cx, |_, window, cx| (hit.open)(window, cx));
+            let is_open = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
+            // They searched from another program, or have closed the window since.
+            if !is_open {
+                desk::in_a_window(Box::new(move |window, cx| (hit.open)(window, cx)), cx);
             }
         });
     }
@@ -412,12 +412,9 @@ fn is_said_to_somebody(words: &str) -> bool {
 fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
     let mut known = Vec::new();
     known.push(Hit::new(Icon::Home, "Home", shortcut("Ctrl+1"), |_, cx| desk::show_home(cx)));
-    // What is pinned comes first and has a number. The others say what they are for.
-    let pinned = dock::pinned(cx);
-    let has_keys = |index: usize| index < pinned.len().min(8);
-    let others = dock::all(cx).into_iter().filter(|entry| pinned.iter().all(|other| other.key != entry.key));
-    for (index, entry) in pinned.iter().cloned().chain(others).enumerate() {
-        let note = if has_keys(index) { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
+    // The first ones have a number. The others say what they are for.
+    for (index, entry) in dock::all(cx).into_iter().enumerate() {
+        let note = if index < 8 { shortcut(&format!("Ctrl+{}", index + 2)).into() } else { entry.about };
         let key = entry.key;
         known.push(Hit::new(entry.icon, entry.name, note, move |_, cx| desk::open(&key, cx)));
     }

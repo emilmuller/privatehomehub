@@ -347,6 +347,7 @@ impl MailPage {
                 let dragged = DraggedMail { held, ..dragged.clone() };
                 cx.new(|_| dragged)
             })
+            .on_hover(cx.listener(move |this, is_there: &bool, _, cx| this.point_at(id, *is_there, cx)))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.click(id, event, window, cx)))
             .on_mouse_down(
                 MouseButton::Right,

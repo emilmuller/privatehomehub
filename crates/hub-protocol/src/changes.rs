@@ -29,6 +29,9 @@ pub struct Change {
     /// for everyone.
     pub by: Option<Person>,
     pub by_assistant: bool,
+    /// What their home is called, for somebody in another one.
+    #[serde(default)]
+    pub home: Option<String>,
     /// Whether only this person sees it.
     pub audience: Audience,
     /// What matters most comes first.

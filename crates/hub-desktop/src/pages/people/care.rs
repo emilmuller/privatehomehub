@@ -291,7 +291,7 @@ impl Care {
     fn question(this: &Entity<Self>, title: String, words: String, yes: Button, cx: &App) -> impl IntoElement + use<> {
         let style = cx.style();
         let keep = this.clone();
-        let keep = Button::new("keep", "Cancel").on_click(move |_, _, cx| keep.update(cx, |this, cx| this.close(cx)));
+        let keep = Button::cancel("keep").on_click(move |_, _, cx| keep.update(cx, |this, cx| this.close(cx)));
         div()
             .flex()
             .flex_col()

@@ -8,10 +8,12 @@
 //! table.
 
 mod cards;
+pub mod names;
 mod noticing;
 mod routes;
 mod sharing;
 mod store;
+mod ties;
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -27,6 +29,7 @@ use uuid::Uuid;
 
 pub use routes::router;
 use store::{Somebody, Store, Whose};
+pub use ties::{Tie, Ties, known_in};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ContactsError {
@@ -50,6 +53,7 @@ pub type Result<T, E = ContactsError> = std::result::Result<T, E>;
 pub struct Contacts {
     family: Home,
     private: PrivateHomes,
+    ties: Ties,
 }
 
 /// Puts the table into a database. Whoever opens one does this before the AI can use it.
@@ -148,8 +152,13 @@ fn cards_in(file: &ImportContacts) -> Result<Vec<Contact>> {
 }
 
 impl Contacts {
-    pub fn new(family: Home, private: PrivateHomes) -> Self {
-        Self { family, private }
+    pub fn new(family: Home, private: PrivateHomes, ties: Ties) -> Self {
+        Self { family, private, ties }
+    }
+
+    /// What they belong to.
+    pub fn ties(&self) -> &Ties {
+        &self.ties
     }
 
     async fn store(&self, me: Asking, audience: Audience) -> Result<Store> {
@@ -174,7 +183,7 @@ impl Contacts {
         let stores = self.stores(me).await?;
         let mut all = Vec::new();
         for store in &stores {
-            all.extend(store.contacts().await?);
+            all.extend(store.contacts(None).await?);
         }
         all.sort_by_cached_key(|contact| (contact.name.to_lowercase(), contact.id));
         let known = own(&stores).known().await?;
@@ -216,7 +225,7 @@ impl Contacts {
                 None => return Ok(Vec::new()),
             },
         };
-        let contacts = Store::open(home, Audience::Home).await?.contacts().await?;
+        let contacts = Store::open(home, Audience::Home).await?.contacts(None).await?;
         Ok(contacts.into_iter().map(|contact| (contact.id, contact.name)).collect())
     }
 
@@ -248,6 +257,10 @@ impl Contacts {
         // Of the oldest ones nobody knows who added them. Whoever sees one of those can still decide.
         may_move(contact.added_by.or(Some(me.person)), me.person, from.audience(), audience)?;
         let to = self.store(me, audience).await?;
+        // What it is linked with stays where it is, and a link cannot lead there from another database.
+        for thing in from.attends(id).await? {
+            self.ties.change(thing, &[id], &[], me.person).await?;
+        }
         let moving = Moving { rows: vec![("entities", "id", id)], ..Moving::default() };
         Ok(move_between(from.home(), to.home(), &self.family, &moving).await?)
     }
@@ -288,7 +301,7 @@ impl Contacts {
 
     /// The contacts of the family or the private ones, as a file that phones and other services can read.
     pub async fn export(&self, me: Asking, audience: Audience) -> Result<String> {
-        Ok(cards::write(&self.store(me, audience).await?.contacts().await?))
+        Ok(cards::write(&self.store(me, audience).await?.contacts(None).await?))
     }
 
     /// Everybody whom somebody knows, to ask whose an address is. What it says about relations is only for them.
