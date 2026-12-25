@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, Context, Pixels, Window, div, px};
-use hub_app::{Section, now_showing};
+use hub_app::{InTab, Section};
 use hub_ui::{
     ActiveStyle, Icon, Platform, StyledText, motion::Rise, page_bounds, side_heading, side_item, window_menu_button,
 };
@@ -28,7 +28,7 @@ impl Settings {
         if section.id != self.section.id {
             (self.section, self.page) = (section, (section.open)(window, cx));
             self.visit += 1;
-            now_showing(format!("{SETTINGS}:{}", section.id), "Settings", Icon::Settings, window, cx);
+            InTab::here(window, cx).shows(format!("{SETTINGS}:{}", section.id), "Settings", Icon::Settings, window, cx);
             cx.notify();
         }
     }

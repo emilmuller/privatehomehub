@@ -187,6 +187,8 @@ pub struct CalendarPage {
 enum Wanted {
     Occurrence(Box<Occurrence>),
     New,
+    /// The form for something new, with this in it already.
+    Edit(Box<EventDetails>),
 }
 
 /// Lets people take a change back that they just made.
@@ -198,6 +200,11 @@ pub fn undoable(undo: Uuid, cx: &mut App) {
 pub fn show(occurrence: Occurrence, cx: &mut App) {
     let day = occurrence.when.start().date();
     show_wanted(day, Wanted::Occurrence(Box::new(occurrence)), cx);
+}
+
+/// Opens the form for a new event, with this in it already.
+pub fn fill_in(details: EventDetails, cx: &mut App) {
+    show_wanted(details.when.start().date(), Wanted::Edit(Box::new(details)), cx);
 }
 
 /// Goes to a day in the calendar.
@@ -241,7 +248,7 @@ impl CalendarPage {
         let quick = cx.new(|cx| Quick::new(window, cx));
         cx.subscribe_in(&quick, window, |this, _, event, window, cx| match event {
             QuickEvent::Added(event) => this.go(event.details.when.start().date(), cx),
-            QuickEvent::Planned(day) => this.go(*day, cx),
+            QuickEvent::Planned { day, .. } => this.go(*day, cx),
             QuickEvent::Edit(details) => this.edit_new(*details.clone(), window, cx),
         })
         .detach();
@@ -898,6 +905,9 @@ impl Render for CalendarPage {
                     cx.defer_in(window, move |this, window, cx| this.open(&wanted, window, cx));
                 }
                 Some(Wanted::New) => cx.defer_in(window, |this, window, cx| this.new_event_now(window, cx)),
+                Some(Wanted::Edit(details)) => {
+                    cx.defer_in(window, move |this, window, cx| this.edit_new(*details, window, cx));
+                }
                 None => {}
             }
         }

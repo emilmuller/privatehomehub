@@ -27,7 +27,7 @@ use gpui_kit::{
     Pixels, Point, SharedString, Subscription, Task, UniformListScrollHandle, Window, div, px,
 };
 use hub_app::{
-    Account, DraggedFiles, Loaded, Section, Thing, failure, keep_in, now_showing, on_change, online, open, open_tab,
+    Account, DraggedFiles, InTab, Loaded, Section, Thing, failure, keep_in, on_change, online, open, open_tab,
     open_window, show, show_and, words,
 };
 use hub_client::{
@@ -676,7 +676,7 @@ impl Render for Explorer {
         self.name_what_is_new(window, cx);
         let now = (key_of(&self.here), self.folders.read(cx).name(&self.here));
         if self.told.as_ref() != Some(&now) {
-            now_showing(now.0.clone(), now.1.clone(), self.here.icon(), window, cx);
+            InTab::here(window, cx).shows(now.0.clone(), now.1.clone(), self.here.icon(), window, cx);
             self.told = Some(now);
         }
         let style = cx.style();

@@ -2,10 +2,8 @@ use std::sync::Arc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, deferred, div, px,
-};
-use hub_app::{Account, HubIs, failure, online, seen_by_icon};
+use gpui_kit::{App, Context, Div, Entity, EventEmitter, SharedString, Stateful, Window, anchored, deferred, div, px};
+use hub_app::{Account, HubIs, failure, online, seen_by, seen_by_icon};
 use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{
     ActiveStyle, Avatar, Button, Icon, Picture, Style, StyledText, fitting_icon, high, progress_ring, region,
@@ -17,25 +15,33 @@ use crate::{motion::drop_in, tint::Tint, words};
 
 pub enum QuickEvent {
     Added(Box<Event>),
-    /// Something went to another part of the hub, for this day.
-    Planned(Date),
+    /// Something went to another part of the hub, for this day. The calendar shows it.
+    Planned {
+        calendar: Uuid,
+        day: Date,
+    },
     /// Somebody wants to look at the rest before it is saved.
     Edit(Box<EventDetails>),
 }
 
-/// Adds an event from a sentence, or a task. What it understands is shown while you type.
+/// Adds an event from a sentence, or a task. What it understands is shown while you type, and which calendar it goes to.
+///
+/// It draws itself as a field for a toolbar. Something else can have the field where it likes, with [`Quick::text`] and
+/// [`Quick::preview`].
 pub struct Quick {
     text: Entity<InputState>,
     calendars: Arc<Vec<Calendar>>,
     people: Arc<Vec<Person>>,
+    /// Whether these are there yet.
+    has_known: bool,
     /// Where events go, if somebody picked one.
     calendar: Option<Uuid>,
     draft: Option<EventDraft>,
     asked: u64,
     /// Whether the draft says what the text does. It takes a moment after every letter.
     is_read: bool,
-    /// Somebody pressed Enter before that.
-    adds_when_read: bool,
+    /// Somebody pressed Enter before that, or before the calendars were there.
+    adds_when_ready: bool,
     saving: bool,
     trouble: Option<SharedString>,
 }
@@ -53,6 +59,9 @@ impl Quick {
         .detach();
         cx.observe_global_in::<HubIs>(window, |this, window, cx| {
             if this.trouble.is_some() && !this.saving && *cx.global::<HubIs>() == HubIs::There {
+                if !this.has_known {
+                    this.fetch_known(window, cx);
+                }
                 this.read(false, window, cx);
             }
         })
@@ -61,19 +70,80 @@ impl Quick {
             text,
             calendars: Arc::default(),
             people: Arc::default(),
+            has_known: false,
             calendar: None,
             draft: None,
             asked: 0,
             is_read: true,
-            adds_when_read: false,
+            adds_when_ready: false,
             saving: false,
             trouble: None,
         }
     }
 
     pub fn set_known(&mut self, calendars: Arc<Vec<Calendar>>, people: Arc<Vec<Person>>, cx: &mut Context<Self>) {
-        (self.calendars, self.people) = (calendars, people);
+        (self.calendars, self.people, self.has_known) = (calendars, people, true);
         cx.notify();
+    }
+
+    /// Asks the hub for the calendars and people, for a place that has none to hand over.
+    pub fn fetch_known(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = Account::session(cx);
+        let call = online(cx, async move { tokio::try_join!(session.calendars(), session.people()) });
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = call.await;
+            this.update_in(cx, |this, window, cx| {
+                match answer {
+                    Ok((calendars, people)) => {
+                        let people = people.into_iter().map(|person| person.person).collect();
+                        this.set_known(Arc::new(calendars), Arc::new(people), cx);
+                        if this.is_read && std::mem::take(&mut this.adds_when_ready) {
+                            this.add(window, cx);
+                        }
+                    }
+                    Err(error) => (this.trouble, this.adds_when_ready) = (Some(failure(&error, cx)), false),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// The field, for whoever draws it.
+    pub fn text(&self) -> &Entity<InputState> {
+        &self.text
+    }
+
+    /// Goes on with what somebody had begun to write.
+    pub fn go_on_with(&mut self, begun: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.text.update(cx, |text, cx| text.set_value(begun, window, cx));
+        self.read(false, window, cx);
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+
+    /// What the calendar with this id is called.
+    pub fn name_of(&self, calendar: Uuid) -> Option<SharedString> {
+        let calendar = self.calendars.iter().find(|one| one.id == calendar)?;
+        Some(calendar.details.name.clone().into())
+    }
+
+    /// Picks the calendar after the one it goes to now, or the one before.
+    pub fn turn_to_next(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let all: Vec<Uuid> = self.offered().map(|calendar| calendar.id).collect();
+        let now = self.target().and_then(|now| all.iter().position(|id| *id == now.id));
+        if let Some(now) = now.filter(|_| self.draft.is_some()) {
+            let by = if forward { 1 } else { all.len() - 1 };
+            self.calendar = Some(all[(now + by) % all.len()]);
+            cx.notify();
+        }
+    }
+
+    /// Those that something new can go to.
+    fn offered(&self) -> impl Iterator<Item = &Calendar> {
+        self.calendars.iter().filter(|calendar| takes_new(calendar))
     }
 
     fn read(&mut self, then_add: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -82,7 +152,7 @@ impl Quick {
         let asked = self.asked;
         let text = self.text.read(cx).value().to_string();
         self.is_read = text.trim().is_empty();
-        self.adds_when_read = then_add && !self.is_read;
+        self.adds_when_ready = then_add && !self.is_read;
         if self.is_read {
             self.draft = None;
             cx.notify();
@@ -102,7 +172,7 @@ impl Quick {
                 if this.asked != asked {
                     return;
                 }
-                let is_to_add = std::mem::take(&mut this.adds_when_read);
+                let is_to_add = std::mem::take(&mut this.adds_when_ready);
                 match answer {
                     Ok(draft) => {
                         (this.draft, this.is_read) = (Some(draft), true);
@@ -123,7 +193,7 @@ impl Quick {
         let mut own = self.calendars.iter().filter(|calendar| calendar.details.content.can_change());
         // What somebody picked goes first, then what the hub thinks.
         let wanted = self.calendar.or_else(|| self.draft.as_ref()?.calendar);
-        let wanted = self.calendars.iter().find(|calendar| takes_new(calendar) && Some(calendar.id) == wanted);
+        let wanted = self.offered().find(|calendar| Some(calendar.id) == wanted);
         wanted.or_else(|| own.next())
     }
 
@@ -153,10 +223,10 @@ impl Quick {
         Some(details)
     }
 
-    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.asked += 1;
         self.is_read = true;
-        self.adds_when_read = false;
+        self.adds_when_ready = false;
         self.draft = None;
         self.calendar = None;
         self.trouble = None;
@@ -164,11 +234,11 @@ impl Quick {
         cx.notify();
     }
 
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.is_read {
+    pub fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_read || self.draft.is_some() && !self.has_known {
             match self.trouble {
                 Some(_) => self.read(true, window, cx),
-                None => self.adds_when_read = true,
+                None => self.adds_when_ready = true,
             }
             return;
         }
@@ -184,7 +254,7 @@ impl Quick {
         let call = online(cx, async move {
             match plan {
                 Some((calendar, day, touch)) => {
-                    session.touch_provided(calendar, &touch).await.map(|()| QuickEvent::Planned(day))
+                    session.touch_provided(calendar, &touch).await.map(|()| QuickEvent::Planned { calendar, day })
                 }
                 None => session.add_event(&details).await.map(|event| QuickEvent::Added(Box::new(event))),
             }
@@ -207,7 +277,15 @@ impl Quick {
         cx.notify();
     }
 
-    fn understood(&self, draft: &EventDraft, cx: &mut Context<Self>) -> AnyElement {
+    /// What the text means and where it goes, with the buttons to save it, or why that did not work. Nothing until
+    /// somebody types.
+    pub fn preview(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let style = cx.style();
+        let trouble = || Some(div().text_body(&style).text_color(style.colors.critical).child(self.trouble.clone()?));
+        self.draft.as_ref().map(|draft| self.understood(draft, cx)).or_else(trouble)
+    }
+
+    fn understood(&self, draft: &EventDraft, cx: &mut Context<Self>) -> Div {
         let style = cx.style();
         let c = &style.colors;
         let today = ZonedDateTime::now().date();
@@ -239,11 +317,10 @@ impl Quick {
             let words = if count == 1 { "1 person".to_owned() } else { format!("{count} people") };
             parts.push(part(Icon::Person, words).into_any_element());
         }
-        let own: Vec<&Calendar> = self.calendars.iter().filter(|calendar| takes_new(calendar)).collect();
-        let target = self.target().map(|calendar| calendar.id);
-        let calendars = own.into_iter().map(|calendar| {
+        let target = self.target();
+        let calendars = self.offered().map(|calendar| {
             let (id, tint) = (calendar.id, Tint::of(&calendar.details.color, &style));
-            let picked = target == Some(id);
+            let picked = target.is_some_and(|target| target.id == id);
             // Everyone at home and each person can have one with the same name, such as To-do.
             let limited = (calendar.audience != Audience::Home).then(|| seen_by_icon(calendar.audience));
             div()
@@ -271,10 +348,28 @@ impl Quick {
         });
         let calendars: Vec<_> = calendars.collect();
         let icon = self.details().and_then(|details| details.icon);
-        let icon = icon.or_else(|| self.target()?.details.icon.clone());
+        let icon = icon.or_else(|| target?.details.icon.clone());
         let title = if draft.title.is_empty() { "Add a title.".to_owned() } else { draft.title.clone() };
 
-        panel(&style)
+        // Where it goes, in words, and who can see it there.
+        let place = target.map(|calendar| {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.))
+                .text_caption(&style)
+                .text_color(c.text_secondary)
+                .child(div().min_w_0().truncate().child(format!("Saves to {}", calendar.details.name)))
+                .child(seen_by_icon(calendar.audience).size(px(12.)).flex_none())
+                .child(div().min_w_0().truncate().child(seen_by(calendar.audience, cx)))
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
@@ -300,6 +395,7 @@ impl Quick {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
+                    .children(place)
                     .children(is_event.then(|| {
                         Button::new("more", "More options").kind(hub_ui::Kind::Subtle).on_click(cx.listener(
                             |this, _, window, cx| {
@@ -317,7 +413,6 @@ impl Quick {
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ),
             )
-            .into_any_element()
     }
 }
 
@@ -326,9 +421,6 @@ fn panel(style: &Style) -> Stateful<Div> {
     div()
         .id("understood")
         .occlude()
-        .flex()
-        .flex_col()
-        .gap(px(12.))
         .p(px(16.))
         .rounded(style.metrics.card_radius)
         .border_1()
@@ -347,12 +439,8 @@ impl Render for Quick {
         let style = cx.style();
         let c = &style.colors;
         let height = cx.style().metrics.control_height;
-        let understood = self.draft.clone().map(|draft| self.understood(&draft, cx));
-        let trouble = self
-            .trouble
-            .clone()
-            .filter(|_| understood.is_none())
-            .map(|words| panel(&style).text_body(&style).text_color(c.critical).child(words).into_any_element());
+        let preview = self.preview(cx);
+        let is_understood = self.draft.is_some();
         let text = self.text.clone();
         div()
             .relative()
@@ -367,7 +455,7 @@ impl Render for Quick {
                     .px(px(9.))
                     .rounded(style.metrics.control_radius)
                     .border_1()
-                    .border_color(if understood.is_some() { c.accent } else { c.control_border })
+                    .border_color(if is_understood { c.accent } else { c.control_border })
                     .bg(c.field)
                     .on_click(move |_, window, cx: &mut App| text.update(cx, |text, cx| text.focus(window, cx)))
                     .child(if self.saving {
@@ -386,7 +474,7 @@ impl Render for Quick {
                                 .text_size(style.metrics.body),
                         ),
                     )
-                    .when(understood.is_some(), |this| {
+                    .when(is_understood, |this| {
                         this.child(
                             div()
                                 .flex_none()
@@ -400,9 +488,9 @@ impl Render for Quick {
                         )
                     }),
             )
-            .children(understood.or(trouble).map(|panel| {
+            .children(preview.map(|preview| {
                 // Wherever the field is, all of it stays inside the window.
-                let panel = div().w(px(440.)).child(drop_in("understood-in", panel));
+                let panel = div().w(px(440.)).child(drop_in("understood-in", panel(&style).child(preview)));
                 let panel = anchored().snap_to_window_with_margin(px(10.)).child(panel);
                 deferred(div().absolute().top(height + px(6.)).left_0().child(panel)).with_priority(1).beyond_window()
             }))

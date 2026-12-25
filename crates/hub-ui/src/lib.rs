@@ -115,7 +115,7 @@ pub use pull::{pull_edge, pulled};
 pub use region::{Region, region};
 pub use scene::expect_scene;
 pub use search::search_key;
-pub use shortcuts::{Shortcuts, shortcut, show_shortcuts};
+pub use shortcuts::{Shortcuts, key_caps, shortcut, show_shortcuts};
 pub use sign::Sign;
 pub use slider::Slider;
 pub use smooth::{Smooth, smooth};
@@ -133,7 +133,7 @@ pub use tick::Tick;
 pub use watch::mark;
 pub use window::{
     CAN_STAY_ON_TOP, TitleBar, app_window_options, keep_on_top, let_others_come_to_front, mark_windows, number_of,
-    remove_system_shadow, see_through, set_title, window_buttons,
+    remove_system_shadow, screen_in_use, see_through, set_title, window_buttons,
 };
 pub use window_icon::{icon_png, keep_icon_file, set_window_face, set_window_icon};
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online,
+    Account, HomePeople, InTab, Loaded, Sign, Thing, failure, online,
     words::{capital, until},
 };
 use hub_calendar_ui::{Birthday, With, birthdays, next_with};
@@ -81,9 +81,10 @@ impl Person {
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
         if !is_inner {
             // Windows come back before the hub has said who is at home, and names change.
+            let tab = InTab::here(window, cx);
             let say = move |window: &mut Window, cx: &mut App| {
                 let (key, name, sign) = known(id, cx);
-                now_showing(key, name, sign, window, cx);
+                tab.shows(key, name, sign, window, cx);
             };
             window.defer(cx, say);
             cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
