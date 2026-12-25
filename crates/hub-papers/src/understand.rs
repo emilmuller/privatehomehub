@@ -225,6 +225,7 @@ fn found(thing: &Thing, written: Option<Date>, known: &Known) -> Option<Found> {
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: people.into_iter().map(|person| Participant { person, reply: Answer::Waiting }).collect(),
+        guests: None,
         about: vec![],
         meeting: None,
     };

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use hub_contacts::Tie;
 use hub_dates::read::KnownPerson;
 use hub_home::{Home, HomeConnection, Part, Preview};
 use hub_postgres::{quote_name, quote_text};
@@ -211,6 +212,7 @@ impl Row {
             status: self.status,
             reminders: self.reminders.clone(),
             people: self.people.clone(),
+            guests: None,
             about: self.about.clone(),
             meeting: self.meeting,
         }
@@ -237,7 +239,8 @@ const EVENT: &str = "select e.id, to_jsonb(e) || jsonb_build_object(
         'people', coalesce((
             select jsonb_agg(jsonb_build_object('person', l.from_id, 'reply', coalesce(l.attributes->>'reply', 'waiting'))
                 order by l.created_at, l.id)
-            from links l where l.to_id = e.id and l.relation = 'attends'), '[]'),
+            from links l join entities p on p.id = l.from_id
+            where l.to_id = e.id and l.relation = 'attends' and p.kind <> 'contact'), '[]'),
         'about', coalesce((
             select jsonb_agg(l.to_id order by l.created_at, l.id)
             from links l where l.from_id = e.id and l.relation = 'is about'), '[]'))
@@ -524,6 +527,33 @@ impl Store {
         Ok(readable(row.into_iter().collect()).into_iter().next())
     }
 
+    /// Those of them that are here.
+    pub async fn events(&self, ids: &[Uuid]) -> Result<Vec<Row>> {
+        let rows =
+            sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.id = any($1) order by e.starts desc limit 100")))
+                .bind(ids)
+                .fetch_all(&mut *self.connection().await?)
+                .await?;
+        Ok(readable(rows))
+    }
+
+    /// Contacts in this database that somebody has linked with one of these events as if they lived here. The AI does that,
+    /// and whoever sees this event sees the contact as well. Everything else is in [`hub_contacts::Ties`].
+    pub async fn linked_contacts(&self, events: &[Uuid]) -> Result<Vec<Tie>> {
+        let links = "select l.from_id as contact, l.to_id as thing from links l join entities c on c.id = l.from_id
+            where l.to_id = any($1) and l.relation = 'attends' and c.kind = 'contact' order by l.created_at, l.id";
+        Ok(sqlx::query_as(links).bind(events).fetch_all(&mut *self.connection().await?).await?)
+    }
+
+    pub async fn unlink_contacts(&self, event: Uuid, contacts: &[Uuid]) -> Result<()> {
+        sqlx::query("delete from links where to_id = $1 and relation = 'attends' and from_id = any($2)")
+            .bind(event)
+            .bind(contacts)
+            .execute(&mut *self.connection().await?)
+            .await?;
+        Ok(())
+    }
+
     /// Those with these names in calendar files.
     pub async fn named(&self, names: &[String]) -> Result<Vec<Row>> {
         let rows = sqlx::query_as(AssertSqlSafe(format!("{EVENT} where e.uid = any($1) and e.series_id is null")))
@@ -768,6 +798,7 @@ impl Store {
             id,
             name,
             birthday: birthday.and_then(|day| day.parse().ok()),
+            is_contact: false,
         };
         Ok(rows.into_iter().map(person).collect())
     }
@@ -880,8 +911,10 @@ const CHANGE_NAME: &str =
 
 const DELETE_EVENT: &str = "delete from events where id = ($1::jsonb->>'id')::uuid";
 
-// These bring the links of an event in line with it. Links to things that do not exist are left out.
+// These bring the links of an event in line with it. Links to things that do not exist are left out. Which contacts come is
+// for `guests` to say.
 const REMOVE_PEOPLE: &str = "delete from links where to_id = ($1::jsonb->>'id')::uuid and relation = 'attends'
+         and from_id not in (select id from entities where kind = 'contact')
          and from_id not in (select (p->>'person')::uuid from jsonb_array_elements($1::jsonb->'people') p)";
 
 const ADD_PEOPLE: &str = "insert into links (from_id, relation, to_id, attributes)

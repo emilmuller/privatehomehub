@@ -150,6 +150,7 @@ impl Files {
     /// Deletes everything that only this account, or this circle, could see. What an account shared with others stays.
     /// Nothing brings the rest back, because the key it was sealed with is gone as well.
     pub async fn forget_owner(&self, owner: Uuid) -> Result<()> {
+        self.forget_contacts_of(owner).await?;
         let uploads: Vec<(Uuid, String)> = sqlx::query_as("select id, name_there from uploads where user_id = $1")
             .bind(owner)
             .fetch_all(&self.0.pool)

@@ -207,7 +207,7 @@ flowchart LR
 | `hub-astronomy` | Where the sun, the moon, the planets and the stars stand, what there is to see in the sky, and how far the northern lights reach. No I/O. |
 | `hub-map` | Reads the map, says in words where something is, finds the way from one place to another, and draws it. No I/O. |
 | `hub-atlas` | Gets the parts of the map that somebody looks at, with the addresses and businesses in them, keeps them for the home, and searches them |
-| `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
+| `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, which contacts come, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
 | `hub-search-models` | Chooses the models that the search uses, on the hub or on another computer at home |
@@ -253,7 +253,7 @@ flowchart LR
 | `hub-position` | Where this device is, as its system knows it |
 | `hub-live` | Tells every open app what has changed, the moment it does |
 | `hub-web` | What every web route shares: who is asking, how errors look |
-| `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. |
+| `hub-contacts` | How to reach people and businesses: phone numbers, email and addresses, the reader for contact files (vCard), and the birthdays that the calendar gets from it. Whoever adds one is the only one who can see it until they share it, and then it moves into the database of those who can. It also keeps which contacts belong to something else, such as an event, for those who can see both. |
 | `hub-facts` | What is good to know about each person, such as a personal number or a shoe size, for those who should know it |
 | `hub-changes` | The page Activity: puts together what people changed, what the assistant did and what the hub does automatically, makes sentences that people understand of the rows that changed, and says who may undo what. |
 | `hub-wiki` | What the family and each person know, in pages whose every line says where it is known from |
@@ -319,6 +319,7 @@ Everything in the hub can be found by its words and by what it means, by people 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
 - `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
+- What belongs together only for some people, such as an event and a contact who comes to it, is no `with`, because all of a shelf is for one audience. `Across` works it out for whoever searches, from the shelves they can open.
 - `Section::opens` shows the thing in the app when somebody chooses it in the search, on a page of the wiki or in an answer of the AI. It gets a `Reference` (the source, the kind and the id) and says whether this section shows such things. What no section shows, such as a row of a table that the AI made, opens in a dialog with everything that it says (`hub-find-ui/src/entry.rs`, `POST /v1/search/entry`). `Source::read_out` puts that into columns, and otherwise it is what the search reads.
 - Anything that can be found can also be a source in [the wiki](#the-wiki), without another line of code. `Source::is_evidence` says no for what the AI writes itself.
 
@@ -765,6 +766,8 @@ The page for all of it is in Settings (`hub-import-ui`). What it does goes on wh
 ## Calendar
 
 **Where events are.** Family calendars live in `home`, the calendars only you can see in your own private database. Both have the same tables, and `hub-calendar` opens exactly those two for whoever asks. An event or calendar of somebody else answers like one that does not exist. Moving an event between the two adds it in one database before it leaves the other, so an interruption can only leave it twice.
+
+**Contacts at events** (`guests.rs` in `hub-calendar`) are for those who can see both the event and the contact, as in [photos](#files). Neither of the two databases says that somebody comes, because the others, or the AI in a chat with them, could read it there. It is in the database `contacts`, which only the server reads and which has nothing but ids (`Ties` in `hub-contacts`). Everybody else sees the event without them, and leaves them in when changing it. They never go to other homes or into calendar files. Nothing has to follow when somebody shares a contact or moves an event, because who sees what is worked out for whoever looks. People at home are different: everybody knows them, so they stay in `links`. An event with a contact whom not everyone knows is suggested for a private calendar, and the app says so when the title names them.
 
 **Other calendar programs** use CalDAV. For them an event and all changed occurrences of it are one file (`items`). What a file cannot say, such as who is linked to it, stays when a program sends one back. A repeat no program knows, such as every full moon, travels as a list of dates, and is recognised when it returns. Calendars that fill themselves can only be read, and combined ones are left out because everything in them would show twice.
 

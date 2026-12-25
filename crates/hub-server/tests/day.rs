@@ -58,6 +58,7 @@ async fn plan(session: &Session, calendar: Uuid, title: &str, hours: (i8, i8), p
         status: EventStatus::Confirmed,
         reminders: vec![],
         people: people.iter().map(|(person, reply)| Participant { person: *person, reply: *reply }).collect(),
+        guests: None,
         about: vec![],
         meeting: None,
     };

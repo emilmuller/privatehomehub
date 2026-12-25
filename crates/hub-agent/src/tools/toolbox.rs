@@ -79,7 +79,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "calendars",
-        about: "whole calendars: add, follow, combine, holidays",
+        about: "whole calendars: add, follow, combine, holidays. Also adds contacts to events that are there already",
         tools: &[of(deeds::CALENDARS)],
         guides: &[Guide::Audience],
         kinds: &[],
