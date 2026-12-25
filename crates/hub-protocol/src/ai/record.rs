@@ -68,7 +68,7 @@ pub enum Did {
     },
     /// Looked for a text on a page.
     LookedFor { text: String, page: WebPage },
-    /// Did something on the page that is open, such as `Select “Search”`.
+    /// Did something on the page that is open, such as `Select “Search”`. Afterwards, the page is where that led.
     Used {
         what: String,
         page: WebPage,

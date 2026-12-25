@@ -464,7 +464,7 @@ pub fn draw_sources(key: &str, pages: &[WebPage], cx: &App) -> Option<Div> {
     let c = &style.colors;
     let one = |(at, page): (usize, &WebPage)| {
         let (link, title) = (page.address.clone(), page.title.clone());
-        let title = SharedString::from(if title.is_empty() { page.address.clone() } else { title });
+        let title = SharedString::from(if title.is_empty() { address(page) } else { title });
         // Several from one site can only be told apart by their titles.
         let is_alone = pages.iter().filter(|other| other.site() == page.site()).count() == 1;
         let name = if is_alone { page.site().to_owned().into() } else { title.clone() };
