@@ -951,7 +951,9 @@ impl Render for CallWindow {
                 && self.call.as_ref().is_some_and(|call| {
                     call.group && call.others.is_empty() && matches!(call.stage, Stage::Talking { .. })
                 });
-            let copy_link = (is_alone && !is_small).then(|| {
+            // In a low window it would cover the name. The link is behind a button of the row as well.
+            let has_room = !is_small && view.height >= px(360.);
+            let copy_link = (is_alone && has_room).then(|| {
                 let copy = Button::new("copy-link", "Copy meeting link").icon(Icon::Link).busy(self.is_copying);
                 div().occlude().mt(px(18.)).child(copy.on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))))
             });

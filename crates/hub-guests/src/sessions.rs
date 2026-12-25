@@ -256,6 +256,8 @@ impl Sessions {
                 if was_there {
                     acts.push(Act::Leave { chat, guest });
                 }
+                // What a page that comes back hears first.
+                self.update(now, guest, &mut acts);
                 return acts;
             }
             let is_new = |join: &Join| session.says.answer.as_ref().is_none_or(|answer| answer.part != join.part);
@@ -643,11 +645,12 @@ mod tests {
             let says = ToHub { number: door.says.number + 1, closes: true, ..ToHub::default() };
             let packet = says.seal(door.keys.id, &door.keys.door, &BROWSER);
             let acts = door.sessions.arrived(door.now, RELAY, BROWSER, &packet);
+            let acts = door.hear(acts);
             (door.says, door.knows) = (ToHub::default(), ToGuest::default());
             acts
         };
         door.ask();
-        assert_eq!(close(&mut door), [Act::Changed { chat }]);
+        assert!(close(&mut door).contains(&Act::Changed { chat }));
         assert_eq!(door.sessions.of(chat), []);
 
         let acts = door.say(|_| {});
