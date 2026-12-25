@@ -1,8 +1,7 @@
 use hub_chat_ui::talk::{Effect, Row, StepState, Talk};
 use hub_client::protocol::ai::{
     AiEvent, AiPart, Call, Content, Conversation, ConversationDetails, ConversationKind, ConversationState, Draft,
-    Entry, EntryBody, Preview, Queued, WaitsFor,
-    record::Record,
+    Entry, EntryBody, Preview, Queued, WaitsFor, record::Record,
 };
 use jiff::Timestamp;
 use serde_json::json;
@@ -165,7 +164,16 @@ fn a_question_takes_the_place_of_its_step_until_it_is_answered() {
         Some(WaitsFor::Question { question: "Which milk?".into(), details: String::new(), choices: vec![] });
     talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     talk.apply(AiEvent::Call {
-        call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for, began_at: None, record: Record::default() },
+        call: Call {
+            id,
+            conversation: ID,
+            call: "a".into(),
+            name: "x".into(),
+            title: "x".into(),
+            waits_for,
+            began_at: None,
+            record: Record::default(),
+        },
     });
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
     assert!(matches!(&talk.rows()[..], [Row::Wait(_)]));
@@ -251,7 +259,16 @@ fn a_preview_waits_for_somebody_like_a_question_does() {
     });
     talk.apply(entry(EntryBody::Ai { parts: vec![call("a")], interrupted: false, made: None }));
     talk.apply(AiEvent::Call {
-        call: Call { id, conversation: ID, call: "a".into(), name: "x".into(), title: "x".into(), waits_for, began_at: None, record: Record::default() },
+        call: Call {
+            id,
+            conversation: ID,
+            call: "a".into(),
+            name: "x".into(),
+            title: "x".into(),
+            waits_for,
+            began_at: None,
+            record: Record::default(),
+        },
     });
     talk.apply(AiEvent::Conversation { conversation: conversation(ConversationState::Waiting) });
     assert!(matches!(&talk.rows()[..], [Row::Wait(call)] if call.id == id));

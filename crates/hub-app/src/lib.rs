@@ -51,6 +51,7 @@ pub mod open;
 mod own;
 mod place_search;
 mod reference;
+mod relation;
 mod saved_places;
 mod section;
 mod share;
@@ -89,6 +90,7 @@ pub use online::{Online, ask_hub, follow, online, run_with, runtime, soon};
 pub use own::{copies_of, forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
+pub use relation::{Entered, Relation, ask_relation, your};
 pub use saved_places::{SavedPicked, SavedPlaces};
 pub use section::{
     ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,

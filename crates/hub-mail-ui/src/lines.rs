@@ -5,10 +5,10 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, Pixels, Point, Role, SharedString,
     Stateful, Toggled, Window, div, px,
 };
-use hub_app::{HomePeople, drag_label};
+use hub_app::drag_label;
 use hub_chat_ui::days::short_time;
-use hub_client::protocol::mail::{Draft, DraftState, Label, ThreadLine};
-use hub_ui::{ActiveStyle, Avatar, Icon, StyledText, high};
+use hub_client::protocol::mail::{Draft, DraftState, Label, Party, ThreadLine};
+use hub_ui::{ActiveStyle, Icon, StyledText, high};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -53,7 +53,7 @@ struct Line {
     id: Uuid,
     who: SharedString,
     /// Whose picture stands in front.
-    face: String,
+    face: Party,
     subject: SharedString,
     about: SharedString,
     /// Where it says that something went wrong.
@@ -125,7 +125,7 @@ pub fn draw(
     let shown = Line {
         id: line.id,
         who: words::people(&line.people, look.mine).into(),
-        face: face.map_or_else(String::new, |party| party.called().to_owned()),
+        face: face.cloned().unwrap_or_else(|| Party::new("", "")),
         subject: words::subject(&line.subject),
         about: line.gist.clone().unwrap_or_else(|| line.beginning.clone()).into(),
         is_trouble: false,
@@ -171,7 +171,7 @@ pub fn draft(
             true => "No recipient".into(),
             false => format!("To {}", words::people(&content.to, &[])).into(),
         },
-        face: content.to.first().map_or_else(String::new, |party| party.called().to_owned()),
+        face: content.to.first().cloned().unwrap_or_else(|| Party::new("", "")),
         subject: words::subject(&content.subject),
         about: about.into(),
         is_trouble,
@@ -208,7 +208,7 @@ fn lay(
             .bg(c.accent)
             .child(Icon::Check.size(px(18.)).text_color(c.on_accent))
             .into_any_element(),
-        false => Avatar::new(face.clone()).of(HomePeople::called(&face, cx)).size(px(36.)).into_any_element(),
+        false => crate::who::avatar(&face, px(36.)).into_any_element(),
     };
     let ink = if is_trouble { c.critical } else { c.text_secondary };
     let subject_line =

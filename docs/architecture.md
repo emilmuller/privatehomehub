@@ -849,6 +849,14 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **Who wrote it** (`is_by_person` in `store`). Anybody can write any sender into a mail. A mail counts as the person's own only if it is among the sent ones, or has their address and never came through the post. The app says "You" and the AI hears "the person" for these alone. Everything else has the label `OUTSIDE` in the index, also when it says that somebody at home wrote it.
 
+**Who is who** (`who`, `Contacts::everybody`). Mail knows whom an address belongs to: somebody at home, or a contact. It goes by the address and never by the name, because anybody can write any name into a mail. So nobody gets the picture or the relation of somebody else by calling themselves like them.
+
+- People say it once, on the card of a sender ("This is…") or in People: who it is, and what they are to them, such as "mother". The hub may ask "Is this Kari?" if a contact has that name and nothing speaks against the mail, and never decides that by itself. Somebody can have any number of addresses.
+- It is only for whoever says it, in `known_people` of their private database. If the contact is one that others see too, a new address stays there as well, and does not go to the contact.
+- `Party::known` carries it to the app and to every model that reads mail, so the lists, the search (`from:mother`, `with:Kari`), the sorting, the summaries and the assistant all know it. It is added when somebody asks (`Who`), and never written into a mail that goes out.
+- Contacts count as people the person knows, see `doubts` below. When something changes in the contacts, the hub looks at the last mails again (`keep_knowing`).
+- `Peek` in `hub-ui` is the card that opens when the pointer rests on something, or with a click or Enter. `hub-mail-ui/src/who.rs` has what is on it: the address with a copy button, how much there has been with them (`AboutAddress`), and what can be done. A second one, on the line with the receivers, has all addresses and what the mail service said about where the mail came from.
+
 **What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. This is what the index, the AI and every list see. Files are fetched again when somebody opens them, so that the copy stays small. When the hub learns to see more in a mail, `READING` goes up, and it reads what it already has again: the last year by itself, and older mail when somebody opens it.
 
 **What a mail looks like** (`page`, `pictures`, `hub-page`). Every mail is shown with the formatting that its sender gave it. "Show text only" in its menu shows the simple text instead, and mail that has no formatting is always shown that way.
@@ -862,6 +870,7 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 - `hub-page` draws the page in the app with [Blitz](https://github.com/DioxusLabs/blitz), an engine written in Rust, so there is no browser inside the app. Each page has a thread of its own, limits for how large and deep it may be, and no way to the hub or the internet. The app only gets pictures of its parts.
 - In the dark, light plain surfaces become dark and the ink on them light (`dark.rs`). Photos and strong colours stay as they are.
 - Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
+- A conversation takes the place of the one before it only once its page is drawn, or after a quarter of a second (`Turn` in `hub-ui`). The page is drawn ahead of that for the room that the last one had (`Designed::begin`).
 
 **What its files look like** (`looks`, `hub-reader`'s `Look`). Photos and the pages of PDFs are drawn on the hub, small for the mail and large for the viewer, so that a phone need not fetch a whole file and no app needs a reader for PDFs. New mail from people has the small ones ready before somebody opens it. They are kept with the pictures of pages, and can be made again.
 
@@ -903,7 +912,7 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 - An automatic reply goes to each person at most once in four days, never to lists or programs, and to strangers only if somebody wants that, because it says that nobody is at home.
 - The assistant asks before it makes a rule that could hide mail, as soon as it has read something that comes from outside. No mail can talk it into hiding others.
 
-**Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. What it does not know is looked for as a word.
+**Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. `with:` finds what somebody wrote and what they got. A name finds all addresses of that person. What it does not know is looked for as a word.
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
 

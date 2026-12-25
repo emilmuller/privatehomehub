@@ -224,8 +224,14 @@ impl Job for BrowseMail {
             }
             None => place,
         };
-        let find =
-            FindThreads { place, mailbox, words: input.fits.unwrap_or_default(), unread: input.only_unread, after };
+        let find = FindThreads {
+            place,
+            mailbox,
+            words: input.fits.unwrap_or_default(),
+            unread: input.only_unread,
+            person: None,
+            after,
+        };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         let closed = closed(mailboxes.iter().filter(|one| mailbox.is_none_or(|id| id == one.id)));
         if found.threads.is_empty() {
@@ -603,13 +609,13 @@ pub struct WriteMailInput {
 async fn receiver(work: &Work, written: &str) -> Result<Party, Failure> {
     let written = written.trim();
     if let Some((name, address)) = written.trim_end_matches('>').rsplit_once('<') {
-        return Ok(Party { name: name.trim().trim_matches('"').into(), address: address.trim().into() });
+        return Ok(Party::new(name.trim().trim_matches('"'), address.trim()));
     }
     let mut found: Vec<Party> = get(work, format!("/mail/people?beginning={}", in_an_address(written))).await?;
     if written.contains('@') {
         // With the name that they know.
         let known = found.into_iter().find(|party| party.address.eq_ignore_ascii_case(written));
-        return Ok(known.unwrap_or_else(|| Party { name: String::new(), address: written.into() }));
+        return Ok(known.unwrap_or_else(|| Party::new("", written)));
     }
     match found.len() {
         1 => Ok(found.remove(0)),
