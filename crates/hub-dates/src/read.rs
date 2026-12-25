@@ -85,10 +85,10 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
 
     let (mentions, mentioned) = mentions(rest.text(), people);
     // Something without a time is at the next full hour, which is what most calendars suggest.
-    let next_hour = typed.now.date().at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
-    let suggested = from_now.as_ref().map_or(next_hour, |(_, start)| *start);
-    let mut context = EventContext::new(to_day(today), to_time(suggested.time()));
-    context.fallback_day = to_day(suggested.date());
+    let next_hour = today.at(typed.now.hour(), 0, 0, 0).saturating_add(1.hour());
+    let suggested = from_now.as_ref().map(|(_, start)| *start);
+    let mut context = EventContext::new(to_day(today), to_time(suggested.unwrap_or(next_hour).time()));
+    context.fallback_day = to_day(suggested.map_or(today, DateTime::date));
     context.mentions = mentions;
     let mut found = reader.event(rest.text(), &context);
     let invited = found.mentioned.iter().filter_map(|index| mentioned.get(*index).copied());
@@ -114,7 +114,16 @@ pub fn read_event(typed: &ReadText, people: &[KnownPerson]) -> Result<EventDraft
         (Some(start), end) if !all_day => {
             let start = first.to_datetime(from_time(start));
             let end = end.map_or(start.saturating_add(1.hour()), |end| last.to_datetime(from_time(end)));
-            When::Times { start, end: end.max(start), time_zone: typed.time_zone.clone(), end_time_zone: None }
+            let end = end.max(start);
+            // A time without a day is the next one that comes, unless it is on right now.
+            let is_later = !found.read.day && suggested.is_none() && end <= typed.now;
+            let days = i32::from(is_later).days();
+            When::Times {
+                start: start.saturating_add(days),
+                end: end.saturating_add(days),
+                time_zone: typed.time_zone.clone(),
+                end_time_zone: None,
+            }
         }
         _ => When::Days { first, last: last.max(first).max(end_of_feast(&special, first, &zone)) },
     };
