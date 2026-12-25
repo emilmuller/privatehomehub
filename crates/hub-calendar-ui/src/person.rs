@@ -220,6 +220,10 @@ impl Everybody {
         self.known.ready()
     }
 
+    pub fn is_known(&self) -> bool {
+        self.known().is_some()
+    }
+
     /// All that is on during a day, the first thing first. `None` until the hub has answered.
     pub fn on(&self, day: Date, cx: &App) -> Option<Vec<Plan>> {
         let known = self.known.ready()?;

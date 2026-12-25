@@ -3,26 +3,26 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, Pixels, SharedString, Window, div, px};
-use hub_client::protocol::{
-    front::HomeSize,
-    notices::{Notice, Weight},
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, Pixels, SharedString, Size, Window, div, px,
+    relative,
 };
+use hub_client::protocol::notices::{Notice, Weight};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Kind, Picked, Picture, StyledText, Tile, menu, open_menu, over_photo, pane, sign,
-    smooth, tile_words,
+    ActiveStyle, Button, HomeTile, Icon, Kind, Picked, Picture, StyledText, menu, open_menu, over_photo, sign, smooth,
+    tile_message,
 };
 
 use crate::{Today, open};
 
-/// One of them on Home. With enough room it says all of it, with what can be done about it. None when it is settled.
-pub fn notice<V>(today: &Entity<Today>, id: &str, size: HomeSize, cx: &mut Context<V>) -> Option<AnyElement> {
+/// One of them on Home, with as much of it as there is room for, and with what can be done about it. None when it is
+/// settled.
+pub fn notice<V>(today: &Entity<Today>, id: &str, room: Size<Pixels>, cx: &mut Context<V>) -> Option<AnyElement> {
     let notice = today.read(cx).for_all_eyes().into_iter().find(|notice| notice.id == id)?;
-    Some(match size {
+    Some(match notice.weight {
         // It is red with white words, whatever is behind it.
-        _ if notice.weight == Weight::Danger => over_photo(cx, |cx| card(today, &notice, cx)).into_any_element(),
-        HomeSize::Small => tile(&notice, cx),
-        _ => card(today, &notice, cx),
+        Weight::Danger => over_photo(cx, |cx| tile(today, &notice, room, cx)).into_any_element(),
+        _ => tile(today, &notice, room, cx),
     })
 }
 
@@ -41,60 +41,51 @@ pub fn notice_choices(today: &Entity<Today>, id: &str, cx: &App) -> Option<(Vec<
 
 type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// In full. What matters stands on a pane, so that it is the first thing somebody sees.
-fn card(today: &Entity<Today>, notice: &Notice, cx: &App) -> AnyElement {
-    let style = cx.style();
-    let radius = style.metrics.card_radius;
-    let off = {
-        let (today, notice) = (today.clone(), notice.clone());
-        Button::icon_only("wave-off", Icon::Close, "Dismiss")
-            .small()
-            .on_click(move |_, _, cx| today.update(cx, |today, cx| today.wave_off(&notice, cx)))
-    };
-    let trouble = today.read(cx).trouble(&notice.id);
-    let color = if trouble.is_some() { style.colors.critical } else { style.colors.text_secondary };
-    let text = trouble.unwrap_or_else(|| notice.text.clone().into());
-    let words = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .child(title(notice, cx).line_clamp(2).text_ellipsis())
-        .when(!text.is_empty(), |this| {
-            this.child(div().text_body(&style).text_color(color).line_clamp(4).text_ellipsis().child(text))
-        })
-        .when(!notice.presses.is_empty(), |this| this.child(div().pt(px(8.)).child(presses(today, notice, 3))));
-    div()
-        .relative()
-        .when(notice.weight == Weight::Danger, |this| this.rounded(radius).bg(style.colors.danger))
-        .when(notice.weight > Weight::Note, |this| this.child(pane(radius)))
-        .child(
-            div()
-                .relative()
-                .flex()
-                .gap(px(12.))
-                .pl(px(12.))
-                .pr(px(8.))
-                .py(px(12.))
-                .child(sign_of(notice, cx))
-                .child(words)
-                .child(div().flex_none().mt(px(-4.)).child(off)),
-        )
-        .into_any_element()
-}
+/// So much room there is in a low tile that has buttons at its end.
+const BUTTONS: Pixels = px(360.);
 
-/// On two lines, like everything beside it. It has no buttons: it can come where the cross of a [`card`] was a moment
-/// ago, and a click too many must not settle anything.
-fn tile(notice: &Notice, cx: &App) -> AnyElement {
+fn tile(today: &Entity<Today>, notice: &Notice, room: Size<Pixels>, cx: &App) -> AnyElement {
+    let style = cx.style();
+    let inside = HomeTile::inside(room);
     let thing = notice.opens.clone().or_else(|| notice.about.clone());
     let go = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
         if let Some(thing) = &thing {
             open(thing, window, cx);
         }
     };
-    let words = tile_words(sign_of(notice, cx), notice.title.clone(), in_short(&notice.text).to_owned(), cx);
+    let trouble = today.read(cx).trouble(&notice.id);
+    let color = if trouble.is_some() { style.colors.critical } else { style.colors.text_secondary };
     let id = SharedString::from(format!("notice-{}", notice.id));
-    Tile::new(id, format!("{}. {}", notice.title, notice.text), go).child(words).into_any_element()
+    let tile = HomeTile::new(id, format!("{}. {}", notice.title, notice.text), go);
+    let has_presses = !notice.presses.is_empty();
+    if !HomeTile::is_tall(room) {
+        let has_buttons = has_presses && inside.width >= BUTTONS;
+        // More of it is there where the buttons are, one click away.
+        let text = trouble.unwrap_or_else(|| in_short(&notice.text).to_owned().into());
+        let words = tile_message(sign_of(notice, cx), notice.title.clone(), text, room, cx);
+        let buttons = has_buttons.then(|| presses(today, notice, 2).justify_end().max_w(relative(0.45)));
+        let line = div().size_full().flex().items_center().gap(px(14.));
+        return tile.child(line.child(words.flex_1().min_w_0()).children(buttons)).into_any_element();
+    }
+    let text = trouble.unwrap_or_else(|| notice.text.clone().into());
+    tile.child(
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(sign_of(notice, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(div().text_strong(&style).line_clamp(2).text_ellipsis().child(notice.title.clone()))
+                    .child(div().text_note(&style).text_color(color).line_clamp(3).text_ellipsis().child(text)),
+            )
+            .when(has_presses, |this| this.child(presses(today, notice, if inside.width < px(260.) { 2 } else { 3 }))),
+    )
+    .into_any_element()
 }
 
 /// The first sentence of a text that has more to say than there is room for. One alone is no text any more, and has no
@@ -115,6 +106,7 @@ fn in_short(text: &str) -> &str {
 /// Says that something private needs somebody, but not what, because anybody in the room can read it. `show` tells them.
 pub fn private_tile(
     today: &Entity<Today>,
+    room: Size<Pixels>,
     show: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -122,14 +114,14 @@ pub fn private_tile(
     if !today.is_private_urgent() {
         return None;
     }
-    let big = match today.private() {
+    let title = match today.private() {
         1 => "1 private item needs attention".to_owned(),
         count => format!("{count} private items need attention"),
     };
-    let small = "Open to show details";
+    let text = "Open to show details";
     let lock = sign(Icon::Named("lock").size(px(20.)), cx);
-    let line = Tile::new("private-notices", format!("{big}. {small}"), move |_, window, cx| show(window, cx));
-    Some(line.child(tile_words(lock, big, small, cx)).into_any_element())
+    let tile = HomeTile::new("private-notices", format!("{title}. {text}"), move |_, window, cx| show(window, cx));
+    Some(tile.child(tile_message(lock, title, text, room, cx)).into_any_element())
 }
 
 fn sign_of(notice: &Notice, cx: &App) -> Div {

@@ -3,7 +3,7 @@
 use gpui_kit::{App, Window};
 use hub_ui::{Shortcuts, show_shortcuts};
 
-use crate::{anywhere, desk, dock::pinned, sections::creates};
+use crate::{anywhere, desk, dock, sections::creates};
 
 pub fn show(window: &mut Window, cx: &mut App) {
     let mut left = Vec::new();
@@ -12,7 +12,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
     }
     let line = |what: &'static str, keys: &str| (what.into(), keys.to_owned());
     let mut open = vec![line("Home", "Ctrl+1")];
-    open.extend(pinned(cx).into_iter().zip(2..=9).map(|(entry, number)| (entry.name, format!("Ctrl+{number}"))));
+    open.extend(dock::all(cx).into_iter().zip(2..=9).map(|(entry, number)| (entry.name, format!("Ctrl+{number}"))));
     left.push(Shortcuts { name: "Go to", lines: open });
     let mut windows = vec![
         line("New tab", "Ctrl+T"),
