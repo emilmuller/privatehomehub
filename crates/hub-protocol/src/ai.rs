@@ -111,8 +111,6 @@ pub struct AiSettings {
     /// Names of the models that step in when another one does not answer, in this order. What was meant for a model at
     /// home only goes to others at home.
     pub standins: Vec<String>,
-    /// Turns texts into numbers for searching by meaning.
-    pub embeddings: Option<AiEmbeddings>,
     /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
     /// never cut off.
     pub daily_tokens: Option<u64>,
@@ -205,12 +203,6 @@ pub struct AiModel {
     /// Only needed for models whose price the hub does not know. Without it they count as expensive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub price: Option<AiPrice>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AiEmbeddings {
-    pub provider: String,
-    pub model: String,
 }
 
 /// A model a provider offers.

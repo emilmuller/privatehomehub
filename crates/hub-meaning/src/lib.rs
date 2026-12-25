@@ -37,6 +37,8 @@ pub type Result<T, E = MeaningError> = std::result::Result<T, E>;
 pub struct Kind {
     /// Stored with everything it reads. Numbers of different models cannot be compared.
     pub name: &'static str,
+    /// How much there is to download.
+    pub bytes: u64,
     /// How close two texts are that have nothing to do with each other, and two that say the same.
     range: (f32, f32),
     summary: Summary,
@@ -46,6 +48,20 @@ pub struct Kind {
     arranged: bool,
     model: Download,
     tokenizer: Download,
+}
+
+impl Kind {
+    /// How much of it is in this folder, from 0 to 1. Less than 1 while it is being downloaded.
+    pub async fn downloaded(&self, folder: &Path) -> f32 {
+        let mut there = 0;
+        for file in [&self.model, &self.tokenizer] {
+            match tokio::fs::metadata(folder.join(file.name)).await {
+                Ok(whole) => there += whole.len(),
+                Err(_) => there += tokio::fs::metadata(file.partial(folder)).await.map_or(0, |part| part.len()),
+            }
+        }
+        (there as f32 / self.bytes as f32).min(1.0)
+    }
 }
 
 /// How the numbers of all tokens become those of the text.
@@ -67,6 +83,7 @@ enum Vocabulary {
 /// original.
 pub const SMALL: Kind = Kind {
     name: "bekko-embedding-v1-a25m",
+    bytes: 234_000_000,
     range: (0.15, 0.6),
     summary: Summary::Mean,
     vocabulary: Vocabulary::Pairs,
@@ -87,6 +104,7 @@ pub const SMALL: Kind = Kind {
 /// right text first more often, and takes several times as long and five times the memory.
 pub const STRONG: Kind = Kind {
     name: "bge-m3-int8",
+    bytes: 586_000_000,
     range: (0.32, 0.65),
     summary: Summary::First,
     vocabulary: Vocabulary::Likely,
@@ -186,6 +204,15 @@ impl hub_search::Model for Local {
 
     fn range(&self) -> (f32, f32) {
         self.0.kind.range
+    }
+
+    fn get_ready(&self) {
+        let this = self.0.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = this.network() {
+                tracing::warn!("The model for meanings cannot be loaded: {error}");
+            }
+        });
     }
 }
 

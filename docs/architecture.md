@@ -124,6 +124,10 @@ flowchart LR
     vision --> models[hub-models]
     meaning[hub-meaning] --> models
     meaning --> search
+    searchmodels[hub-search-models] --> meaning
+    searchmodels --> index
+    searchmodels --> ai
+    server --> searchmodels
     files --> reader[hub-reader]
     files --> search[hub-search]
     server --> index[hub-index]
@@ -190,6 +194,7 @@ flowchart LR
 | `hub-calendar` | Calendars and events: where they are kept, what is on, changing one or all of a series, iCalendar files |
 | `hub-backup` | Copies the whole hub to other places, repairs damaged files from them, and brings a hub back |
 | `hub-vision` | Looks at pictures and reads searches, with a model that runs on the hub |
+| `hub-search-models` | Chooses the models that the search uses, on the hub or on another computer at home |
 | `hub-meaning` | Understands what texts mean, with a model that runs on the hub, for `hub-search` |
 | `hub-models` | What all models on the hub have in common: they are downloaded once, and leave memory when nobody needs them |
 | `hub-ai` | One way to talk to every AI model: Claude, OpenAI and models at home. Knows nothing about people or data. |
@@ -259,6 +264,7 @@ flowchart LR
 | `hub-day-ui` | The day on Home: a sentence, what needs somebody, and everybody's day hour by hour |
 | `hub-house-ui` | The page with the house, devices anywhere else, and the page where the owner adds plugins |
 | `hub-papers-ui` | The screen of the letters: handing one in, looking at it, and deciding what to add. |
+| `hub-wiki-ui` | The wiki: the list of its pages, a page with its sources and earlier versions, the editor, and the memories. `blocks` turns the lines of a page into paragraphs and lists, and draws nothing. |
 | `hub-mail-ui` | The mail of whoever is signed in: conversations, writing, and letting the hub into a mailbox |
 | `hub-accounts-ui` | The form with which people let the hub into an account at another service, whatever it is for |
 | `hub-talk-ui` | Hearts and comments, wherever they are shown |
@@ -282,6 +288,8 @@ Everything in the hub can be found by its words and by what it means, by people 
 
 - `Home::leave_out_of_search` keeps out columns that nobody looks for, and those that change all the time, such as the state of a lamp. Call it where the feature brings its tables.
 - A feature with a database of its own implements `hub_index::Source` and hands it to `Index::add` in `hub-server/src/lib.rs`, before `add_homes`. It lists what there is, reads it out, and says what is still there. Whenever something changes, it calls `index.changed(source, audience, ids)`.
+- `Thing::with` has the ids of what a thing has to do with, such as the people and the album of a photo or the mailbox of a mail. A search can ask for any of them (`Find::with`), so there is no second search for one kind of thing. If something has others inside, such as a folder, `Source::inside` says which, and `Source::connected` says what somebody has connected with it, such as the things of a project.
+- `Section::opens` shows the thing in the app when somebody chooses it in the search, on a page of the wiki or in an answer of the AI. It gets a `Reference` (the source, the kind and the id) and says whether this section shows such things.
 
 ### Noticing something
 
@@ -318,7 +326,7 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `screen(Toolbar::new("Files").right(add), body, cx)` puts a page together. The toolbar is the title bar of the window too. `side` makes a list for beside the page, `with_list` puts the two together, and `status_bar` is a line under it. In a window narrower than 700 there is no room for the list: the title of the toolbar, if it is `inner()`, becomes a button, and the list opens under it like a menu. `places()` says what is on that button where the page has no title. How much the list takes is `list_room`, never a width that was measured the last time. `to_go_to` makes the row of any list look the same where somebody is.
 - `open_menu` shows what a right click offers, `open_dialog` asks something, and `open_beside` shows something while people go on using the app.
 - `Toolbar::on_title` makes the title of a page a button too, for what there is to know about the thing that the page shows, such as who is in a chat.
-- `Section::finds` makes a section part of the search for everything, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
+- `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
@@ -378,9 +386,15 @@ The hub makes one a day if something changed and keeps the last 14. It also make
 
 **Files and photos** (`hub-files/src/findable.rs`) are found by their name, folder, albums and place, who is in them, what is written in them page by page, and what people say about them. A picture in a document is a thing of its own, with its caption as its title and the document and the page as the place it belongs to. What pictures show has no words, so `Source::look_for` asks the model that looks at them. It says how likely each is right, measured on photos whose content is known, and photos count a little less than words, because a question such as "is the dog vaccinated" has an answer that is better than photos of the dog. While somebody types, `Source::get_ready` loads that model. Files from a mail, from another home and among the letters are marked as made by somebody who does not live here (`Viewer::handing_on`, `Files::come_from_outside`). The mark belongs to the content, so copies and what is in a document have it too.
 
-**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight short passages at a time, says how many more there are, and goes on from there when it is called again. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
+**The AI** has one tool for all of it, `search` (`hub-agent/src/tools/find.rs`). It shows eight passages at a time, says how many more there are, and goes on from there when it is called again. It can ask for some kinds, for a time, for what has to do with certain people, albums, folders or mailboxes, and for the newest first. `read_document` then reads a page, some lines or the places with certain words, so a long document never has to be read as a whole. In a chat it searches what the chat may know, for an app of somebody else only the family's shelf unless the person allowed more, and while it puts the wiki in order only what may be on the lines it writes. A conversation in which something private was found is private from then on. What was said to the AI and its skills are two sources in `hub-agent/src/finds.rs`, the wiki brings its own.
+
+**In the app** (`hub-desktop/src/search.rs`), Ctrl+K opens one field for all of it. It shows sections and what `Section::finds` knows at once, and what the hub finds a moment later. Tab goes through the kinds. An answer that comes later never moves the row that somebody has chosen.
 
 **How it searches.** Words are found in any form and inside compound words, with one slip of the finger if nobody ever wrote the word like that. A model reads the meaning of every passage. Both give a number that means the same for every question, so that a search for something that is not there finds nothing instead of the least bad. When another model is chosen, the old one answers until the new one has read everything.
+
+**How fast it is** says the example `many` in `hub-search`. With 300,000 mails of one person, a search for four words takes 80 ms on 4 threads of a server, typing a word 15 ms, and taking in a new mail 12 ms. The index has 1.8 GB on the disk then, and 160 MB in memory.
+
+**The models** (`hub-search-models`). The embedding model runs on the hub (`hub-meaning`), and the owner can choose a larger one in the settings. The files `crates/hub-eval/lookups` and the example `lookups` in `hub-search` measure what a model finds. A model can also run on another computer, in Ollama, LM Studio, llama.cpp or vLLM, but only at home, because the search reads private mail and messages. The hub tries such a model before it uses it, and finds out what its numbers mean (`trial.rs`). A reranker puts the best 20 results in a better order. It is off by default: a good one needs a graphics card, and the small ones made the order worse. If a model does not answer, words are still found.
 
 The index can be made again at any time. It is in no backup and no restore point, and nobody writes down what people search for.
 
@@ -539,7 +553,7 @@ To make packages of your own, set `HOMEHUB_VERSION`, `HOMEHUB_RELEASE_KEY` (the 
 
 `hub-files` gives those bytes names and decides who may see them. Its database `files` is only for the server and never rolled back.
 
-What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. Texts are compared in simple small letters, and found by the groups of three letters in them, so a word within a longer word counts. The search of the app and the AI's `find_text` and `read_document` both go through the `Viewer`.
+What is written in documents, scans and photos is read once in the background (`texts.rs`), a file at a time and with breaks, because a hub can be a small device. The page of the files finds them by the groups of three letters in them, so a word within a longer word counts, and the [search for everything](#finding-things) by meaning too. The AI reads long documents in parts with `read_document`: it gets the beginning and an outline of what is where, then asks for pages, or for the places where a word is written (`passages.rs`). A `Viewer` says what somebody may read.
 
 - Everything belongs to one audience: the household or a single user. Every query is limited to the two audiences of the person asking. Somebody else's private file answers like one that does not exist, also to the owner of the hub.
 - Every file and album has a row in `entities` with the same id, so everything can link to it: household ones in `home`, private ones in the owner's private database, never the other way round, because everyone's AI reads `home`. Triggers in `files` note what those rows should be, and the hub brings the home databases up to date. That also works after going back to a restore point.

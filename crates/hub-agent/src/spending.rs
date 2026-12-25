@@ -7,9 +7,10 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, time::Instant};
 
 use hub_ai::{Client, Error, Model, Piece, Reply, Request, ToolDefinition, Usage, cost};
 use hub_protocol::ai::AiSpending;
+use hub_safe::write_file;
 use jiff::ZonedDateTime;
 
-use crate::{account::lock, context, settings::write_file};
+use crate::{account::lock, context};
 
 pub struct Spending {
     client: Client,

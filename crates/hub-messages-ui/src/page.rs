@@ -1,6 +1,6 @@
 //! The whole page: chats on the left, and the open one beside them.
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -871,13 +871,7 @@ pub fn find_everywhere(words: &str, cx: &mut App) -> Task<Vec<Hit>> {
     let chats = Chats::of(cx);
     let hits = chats.read(cx).view().chats.iter().filter_map(|chat| {
         let (id, said) = (chat.id, find(chat, words)?);
-        Some(Hit {
-            icon: Icon::Comment,
-            color: None,
-            title: chat.title.clone().into(),
-            note: said.into(),
-            open: Rc::new(move |_, cx| show_chat(id, cx)),
-        })
+        Some(Hit::new(Icon::Comment, chat.title.clone(), said, move |_, cx| show_chat(id, cx)))
     });
     Task::ready(hits.take(6).collect())
 }

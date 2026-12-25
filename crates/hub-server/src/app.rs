@@ -28,6 +28,7 @@ use hub_plugins::Plugins;
 use hub_posts::Posts;
 use hub_protocol::{HubInfo, HubKey, HubLink, Me};
 use hub_screens::Screens;
+use hub_search_models::Models;
 use hub_sources::Sources;
 use hub_updates::Updates;
 use hub_vault::{SignedInDevice, Vault};
@@ -73,6 +74,7 @@ pub struct App {
     pub map: place::Map,
     pub atlas: Atlas,
     pub index: Index,
+    pub search_models: Models,
     pub wikis: Wikis,
     pub weather: WeatherService,
     pub updates: Updates,
@@ -153,6 +155,7 @@ pub fn router(app: App) -> Router {
         .merge(hub_backup::router())
         .merge(hub_apps::router())
         .merge(hub_index::router())
+        .merge(hub_search_models::router())
         .merge(hub_wiki::router())
         .layer(DefaultBodyLimit::max(64 * 1024));
     Router::new()

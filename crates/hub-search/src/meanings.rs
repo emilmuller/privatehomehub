@@ -3,6 +3,11 @@
 //! Each number takes a byte in the file, and only its sign is kept in memory. The signs of a hundred thousand pieces fit
 //! into 5 MB and are compared in about a millisecond, which is enough to know what is worth a closer look.
 
+use std::{
+    collections::HashSet,
+    hash::{BuildHasherDefault, Hasher},
+};
+
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction};
 
 use crate::Result;
@@ -17,6 +22,10 @@ pub trait Model: Send + Sync {
 
     /// How close two texts are that have nothing to do with each other, and two that say the same.
     fn range(&self) -> (f32, f32);
+
+    /// Somebody is typing, so there will be a question to read. A good moment to load what that needs. It must not take any
+    /// time itself.
+    fn get_ready(&self) {}
 }
 
 /// By the model that made them and the number of the text.
@@ -30,6 +39,28 @@ const MODELS: TableDefinition<u32, &str> = TableDefinition::new("models");
 
 /// Where a text stands in the list, and which one it is.
 pub type Place = (u64, u64);
+
+/// Many texts by their numbers. These come from a good hash already, and there can be a million of them.
+pub type Texts = HashSet<u64, BuildHasherDefault<AsItIs>>;
+
+#[derive(Default)]
+pub struct AsItIs(u64);
+
+impl Hasher for AsItIs {
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, number: u64) {
+        self.0 = number;
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 type Done<T = ()> = Result<T, redb::Error>;
 
@@ -52,6 +83,12 @@ pub fn prepare(write: &WriteTransaction) -> Done {
 pub fn in_use(book: &Database) -> Done<Option<(u32, String)>> {
     let models = book.begin_read()?.open_table(MODELS)?;
     Ok(models.first()?.map(|(number, name)| (number.value(), name.value().to_owned())))
+}
+
+/// The model that reads what is new.
+pub fn newest(book: &Database) -> Done<Option<String>> {
+    let models = book.begin_read()?.open_table(MODELS)?;
+    Ok(models.last()?.map(|(_, name)| name.value().to_owned()))
 }
 
 /// Lets the model read these when it has time.
@@ -89,11 +126,7 @@ pub fn count_waiting(book: &Database) -> Done<u64> {
 /// Makes sure that this model reads everything. If another one did until now, that one goes on answering questions until
 /// this one is done. `texts` says what there is to read.
 pub fn begin_with(book: &Database, model: &str, texts: impl FnOnce() -> Result<Vec<u64>>) -> Result<()> {
-    let newest = || -> Done<Option<String>> {
-        let models = book.begin_read()?.open_table(MODELS)?;
-        Ok(models.last()?.map(|(_, name)| name.value().to_owned()))
-    };
-    if newest()?.is_some_and(|known| known == model) {
+    if newest(book)?.is_some_and(|known| known == model) {
         return Ok(());
     }
     let texts = texts()?;

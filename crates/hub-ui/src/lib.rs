@@ -33,6 +33,7 @@ mod frame;
 mod glass;
 mod icon;
 mod icon_choice;
+mod in_view;
 mod lasso;
 mod light;
 pub mod live;
@@ -85,6 +86,7 @@ pub use frame::{
 pub use glass::{FLOATING_SHADOW, floating_sheet, glass, melt, pane, paper, sheet, well};
 pub use icon::{Assets, Icon, logo};
 pub use icon_choice::{IconChoice, IconChosen, fitting_icon};
+pub use in_view::InView;
 pub use lasso::{Lasso, Lassoed, begin as begin_lasso, give_up as give_up_lasso, lasso, on_scrolled};
 pub use light::{Light, glow, shine};
 pub use name::{NameForm, ask_name};

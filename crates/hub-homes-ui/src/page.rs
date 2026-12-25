@@ -1,10 +1,8 @@
-use std::time::Duration;
-
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, Entity, EventEmitter, Role as Aria, SharedString, Window, div, px, white,
 };
-use hub_app::{Account, HomePeople, Loaded, failure, keep_in, online, words::until};
+use hub_app::{Account, HomePeople, Loaded, every_minute, failure, keep_in, online, words::until};
 use hub_client::{
     Error, Session,
     protocol::{
@@ -61,16 +59,7 @@ impl HomesPage {
         // The names stand where the picture has the homes.
         cx.observe(&village, |_, _, cx| cx.notify()).detach();
         cx.observe_global::<HomePeople>(|_, cx| cx.notify()).detach();
-        // How long ago something was has to grow by itself.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        every_minute(cx);
         Self { homes: Loaded::Loading, showing: None, trouble: None, village, painted: None }
     }
 

@@ -18,11 +18,14 @@ use axum::{
 use futures::Stream;
 use hub_client::{
     Session,
-    protocol::ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+    protocol::{
+        ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
+        wiki::WikiOf,
+    },
 };
 use serde_json::{Value, json};
 
-use crate::{coding, day, ideas, letters, mail, projects};
+use crate::{coding, day, ideas, letters, mail, projects, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -282,8 +285,14 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("You write the one line at the top of the home screen") {
         return Say { made: day::line(&messages.last().map(text).unwrap_or_default()), ..Say::default() };
     }
+    if is_told("and you maintain the wiki of a chat") {
+        return Say { text: "The wiki is up to date.", ..Say::default() };
+    }
     if is_told("and you maintain the wiki of") {
-        return Say { text: "There is nothing to change.", ..Say::default() };
+        let of = if is_told("the wiki of a family") { WikiOf::Home } else { WikiOf::Mine };
+        let results: Vec<String> =
+            messages[since..].iter().filter(|message| message["role"] == "tool").map(text).collect();
+        return wiki::keep(of, &question, &results.join("\n"), turn);
     }
     if is_told("Decide whether there is one thing it should") {
         return ideas::noticed(&question);
@@ -575,14 +584,16 @@ fn weekend(turn: usize) -> Say {
 /// Finds the answer on a receipt that somebody photographed. `found` is what the search says.
 fn warranty(found: Option<String>) -> Say {
     let Some(found) = found else {
-        let words = "dishwasher oppvaskmaskin warranty garanti receipt kvittering";
         return Say {
             thinking: "There may be a receipt for it, perhaps in Norwegian.",
-            calls: vec![("find_text", json!({ "what": "the dishwasher's warranty", "words": words }))],
+            calls: vec![(
+                "search",
+                json!({ "query": "warranty dishwasher garanti oppvaskmaskin", "kinds": ["photo"] }),
+            )],
             ..Say::default()
         };
     };
-    let rest = found.split_once("IMG_5021.jpg").and_then(|(_, rest)| rest.split_once(", id "));
+    let rest = found.split_once(", id ");
     let id = rest.and_then(|(_, id)| id.get(..36));
     match id {
         Some(id) => piece(

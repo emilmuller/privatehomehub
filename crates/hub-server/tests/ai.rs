@@ -12,6 +12,7 @@ use std::{
 
 use axum::{Json, Router, extract::State, routing::post};
 use common::{TestHub, family, owner, refusal};
+use data_encoding::BASE64;
 use futures::{Stream, StreamExt};
 use hub_client::{
     Ai, Chats, Error, Hub as FoundHub, Session,
@@ -1229,7 +1230,7 @@ async fn it_opens_the_tools_it_needs() {
     let (before, after) = (known(0), known(1));
     let has = |tools: &[String], name: &str| tools.iter().any(|tool| tool == name);
     assert!(has(&before, "query") && !has(&before, "save_screen") && !has(&before, "use_hub"), "{before:?}");
-    assert!(has(&after, "save_screen") && has(&after, "find_photos_and_files") && !has(&after, "use_hub"), "{after:?}");
+    assert!(has(&after, "save_screen") && has(&after, "browse_files") && !has(&after, "use_hub"), "{after:?}");
 
     // They stay, and what does not exist is said.
     ai.say(id, "open_everything").await.unwrap();
@@ -2712,6 +2713,19 @@ async fn conversations_of_a_project_know_what_it_is_about() {
     let hers = anna.ai().project_things(cabin.id).await.unwrap();
     assert_eq!(hers.iter().map(|thing| thing.name.as_str()).collect::<Vec<_>>(), ["map.txt"]);
     assert_eq!(emil.ai().project_things(cabin.id).await.unwrap().len(), 2);
+
+    // The search can look only at what belongs to it.
+    let belongs = async |who: &Session| {
+        let found = who.find(&Find { with: vec![cabin.id], most: 20, ..Find::default() }).await.unwrap().finds;
+        let mut ids: Vec<Uuid> = found.into_iter().map(|found| found.id).collect();
+        ids.sort();
+        ids
+    };
+    let mut all = vec![cabin.id, things[0], things[1], first.id];
+    all.sort();
+    assert_eq!(belongs(&emil).await, all);
+    all.retain(|id| [cabin.id, things[0]].contains(id));
+    assert_eq!(belongs(&anna).await, all);
     let (of_anna, told) = ask(&anna, Some(cabin.id)).await;
     assert!(told.contains("nobody eats fish") && !told.contains("only this person sees"), "{told}");
     let changed = ProjectChange { about: Some("Fish is fine now.".into()), ..Default::default() };
@@ -2860,29 +2874,85 @@ async fn it_finds_what_is_written_in_files() {
     assert_eq!(found(&emil, "SKAPET garanti").await, [ids[1]]);
     assert_eq!(found(&emil, "Northside expansion").await, [boiler]);
 
-    model(&emil, 100_000, move |seen| match seen.last() {
-        last if last.contains("INV-0917") && last.contains("Page 1") => say("In January 2028."),
-        last if last.contains("INV-0917") => call("read_document", json!({ "id": boiler })),
-        last if last.contains("## ") || last.contains("No file contains any") => say("That is all."),
-        last => call("find_text", json!({ "what": "it", "words": last })),
+    // The model calls what it is told to call.
+    model(&emil, 100_000, |seen| {
+        let last = seen.last();
+        let told = last.find(" {").filter(|_| !seen.last_is_result() && !seen.is_title());
+        let Some((before, input)) = told.map(|at| last.split_at(at)) else { return say("Done.") };
+        let name = before.split_whitespace().last().unwrap().to_owned().leak();
+        call(name, serde_json::from_str(&input[..=input.rfind('}').unwrap()]).unwrap())
     })
     .await;
-    let ask = async |session: &Session, words: &str| {
+    let ask = async |session: &Session, tool: &str, input: Value| {
         let ai = session.ai();
         let id = new_chat(&ai).await;
-        ai.say(id, words).await.unwrap();
-        let details = until_idle(&ai, id).await;
-        results(&details).into_iter().map(|(text, _)| text).collect::<Vec<_>>()
+        ai.say(id, &format!("{tool} {input}")).await.unwrap();
+        results(&until_idle(&ai, id).await).remove(0).0
     };
-    let emils = ask(&emil, "kjoleskap garanti").await;
-    assert!(emils[0].contains("Papirer.txt") && emils[0].contains("fem års garanti fra 2024"), "{}", emils[0]);
-    assert!(!emils[0].contains("dagbok") && !emils[0].contains("hemmelig"), "{}", emils[0]);
-    let annas = ask(&anna, "kjoleskap garanti").await;
-    assert!(annas[0].contains("hemmelighet"), "{}", annas[0]);
-    let read = ask(&emil, "boiler valve").await;
-    assert!(read[1].contains("next service in January 2028"), "{}", read[1]);
-    let nothing = ask(&emil, "zeppelin").await;
-    assert!(nothing[0].contains("No file contains any of these words"), "{}", nothing[0]);
+    let emils = ask(&emil, "search", json!({ "query": "kjoleskap garanti" })).await;
+    assert!(emils.contains("Papirer.txt") && emils.contains("fem års garanti fra 2024"), "{emils}");
+    assert!(!emils.contains("dagbok") && !emils.contains("hemmelig"), "{emils}");
+    let annas = ask(&anna, "search", json!({ "query": "kjoleskap garanti" })).await;
+    assert!(annas.contains("hemmelighet"), "{annas}");
+    let found = ask(&emil, "search", json!({ "query": "boiler valve" })).await;
+    assert!(found.contains("scan-0917.pdf") && found.contains(&boiler.to_string()), "{found}");
+    let nothing = ask(&emil, "search", json!({ "query": "zeppelin" })).await;
+    assert!(nothing.contains("No results"), "{nothing}");
+
+    // A short document comes whole, and a long one bit by bit.
+    let short = ask(&emil, "read_document", json!({ "id": boiler })).await;
+    assert!(short.contains("INV-0917") && short.contains("next service in January 2028"), "{short}");
+    let long = ask(&emil, "read_document", json!({ "id": ids[1] })).await;
+    assert!(long.len() < 5_000 && long.contains("It goes on with page 1, line ") && !long.contains("2024"), "{long}");
+    let place = ask(&emil, "read_document", json!({ "id": ids[1], "find": "garanti warranty" })).await;
+    assert!(place.contains("from line 899") && place.contains("fem års garanti fra 2024"), "{place}");
+    assert!(place.len() < 1_000 && !place.contains("more places"), "{place}");
+    let part = ask(&emil, "read_document", json!({ "id": ids[1], "page": 1, "line": 901 })).await;
+    assert!(part.contains("from line 901\nKjøleskapet har fem"), "{part}");
+    let refused = ask(&emil, "read_document", json!({ "id": ids[2], "find": "garanti" })).await;
+    assert!(!refused.contains("hemmelighet"), "{refused}");
+
+    // The file also stands among the entities of the home, and a page has to rest on the file itself.
+    for name in ["Boiler", "Service", "Invoices", "Northside", "January", "Heating"] {
+        let source = json!({ "id": boiler, "quote": "next service in January 2028" });
+        let step = json!({ "do": "add", "text": "The next service is in January 2028.", "sources": [source] });
+        let page = json!({ "name": name, "folder": "House", "steps": [step], "why": "It is on the invoice" });
+        let written = ask(&emil, "write_page", page).await;
+        assert!(written.starts_with("Written"), "{written}");
+    }
+
+    // A picture in a document is found on its own, and a page can rest on it as long as the document is there.
+    let picture = BASE64.encode(include_bytes!("../../hub-eval/photos/oslo.jpg"));
+    let caption = "Figure 1: The filter sits behind the grey cover";
+    let heating =
+        format!("<h1>Upkeep</h1><p>Every autumn.</p><img src='data:image/jpeg;base64,{picture}'><p>{caption}</p>");
+    let heating = write("Heating.html", heating.as_bytes());
+    let heating = emil.upload(&heating, Space::Household, None, |_| {}).await.unwrap().id;
+    let mut inside = Vec::new();
+    for _ in 0..100 {
+        inside = emil.details(heating).await.unwrap().inside;
+        if !inside.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let figure = inside[0].id;
+    let seen = ask(&anna, "search", json!({ "query": "filter grey cover", "kinds": ["picture"] })).await;
+    assert!(seen.contains(&figure.to_string()) && seen.contains("Heating.html"), "{seen}");
+    let source = json!({ "id": figure, "quote": "The filter sits behind the grey cover" });
+    let step = json!({ "do": "add", "text": "The filter is behind the grey cover.", "sources": [source] });
+    let page = json!({ "name": "Filter", "for_everybody": true, "steps": [step], "why": "It is in the manual" });
+    let written = ask(&emil, "write_page", page).await;
+    assert!(written.starts_with("Written"), "{written}");
+    let filter = async || {
+        let all = anna.wiki().await.unwrap();
+        let card = all.into_iter().find(|card| card.name == "Filter")?;
+        Some(anna.wiki_page(WikiOf::Home, card.id).await.unwrap())
+    };
+    let page = filter().await.unwrap();
+    assert!(page.sources.iter().any(|source| source.thing == Some(figure)));
+    emil.move_to_trash(heating).await.unwrap();
+    assert!(filter().await.is_none_or(|page| page.lines.is_empty()));
 }
 
 #[tokio::test]
@@ -2936,13 +3006,12 @@ async fn it_puts_photos_and_files_in_order() {
     };
 
     let annas = new_chat(&anna.ai()).await;
-    let find = "find_photos_and_files";
-    let (found, _) = ask(&anna, annas, find, json!({ "text": "Italy" })).await;
-    assert!(has(&found, &[0, 1]) && found.contains("taken in"), "{found}");
-    let (found, _) =
-        ask(&anna, annas, find, json!({ "from": "2026-06-02", "to": "2026-07-01", "kind": "photos" })).await;
+    let (found, _) = ask(&anna, annas, "search", json!({ "query": "Italy" })).await;
+    assert!(has(&found, &[0, 1]) && found.contains("Rome"), "{found}");
+    let june = json!({ "query": "", "from": "2026-06-02", "until": "2026-07-01", "kinds": ["photo", "video"] });
+    let (found, _) = ask(&anna, annas, "search", june).await;
     assert!(has(&found, &[1, 2]), "{found}");
-    let (found, _) = ask(&anna, annas, find, json!({ "text": "Italy", "to": "2026-06-01" })).await;
+    let (found, _) = ask(&anna, annas, "search", json!({ "query": "Italy", "until": "2026-06-01" })).await;
     assert!(has(&found, &[0]), "{found}");
 
     // One of them is not hers, which does not stop the others.
@@ -2954,6 +3023,8 @@ async fn it_puts_photos_and_files_in_order() {
     assert_eq!((album.name.as_str(), album.count), ("Rome", 2));
     let (albums, _) = ask(&anna, annas, "browse_files", json!({ "show": "albums" })).await;
     assert!(albums.contains(&album.id.to_string()), "{albums}");
+    let (found, _) = ask(&anna, annas, "search", json!({ "query": "", "with": [album.id], "kinds": ["photo"] })).await;
+    assert!(has(&found, &[0, 1]), "{found}");
 
     let input = json!({ "change": "create_folder", "name": "Trips", "place": "home" });
     ask(&anna, annas, "change_files", input).await;
@@ -2962,6 +3033,8 @@ async fn it_puts_photos_and_files_in_order() {
     let (moved, _) = ask(&anna, annas, "change_files", input).await;
     assert!(moved.contains("was at the top of home"), "{moved}");
     assert_eq!(anna.file(ids[2]).await.unwrap().parent, Some(trips.id));
+    let (found, _) = ask(&anna, annas, "search", json!({ "query": "", "with": [trips.id] })).await;
+    assert!(has(&found, &[2]), "{found}");
     ask(&anna, annas, "change_files", json!({ "change": "trash", "ids": [ids[2]] })).await;
     assert!(anna.file(ids[2]).await.unwrap().trashed_at.is_some());
     let (trash, _) = ask(&anna, annas, "browse_files", json!({ "show": "trash" })).await;
@@ -3083,7 +3156,7 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     let (dinner, raise) = (thread("Dinner"), thread("Raise"));
 
     // Off: nothing of it gets to the AI, whatever it uses. Emil finds it as before.
-    let (said, failed) = uses(&emil, "find_mail", json!({})).await;
+    let (said, failed) = uses(&emil, "browse_mail", json!({})).await;
     assert!(!failed && said.contains("Dinner") && !said.contains("Raise"), "{said}");
     assert!(said.contains("Not searched: The assistant's access to emil@work.example is set to “Off”"), "{said}");
     assert!(uses(&emil, "read_mail", json!({ "id": raise })).await.1);
@@ -3099,8 +3172,19 @@ async fn it_does_with_a_mailbox_only_what_its_owner_allows() {
     }
     let titles = found("rhubarb").await;
     assert!(titles.contains(&"Dinner".into()) && titles.contains(&"Raise".into()), "{titles:?}");
-    let (said, failed) = uses(&emil, "search", json!({ "query": "rhubarb" })).await;
-    assert!(!failed && said.contains("Dinner") && !said.contains("Raise"), "{said}");
+    for search in [
+        json!({ "query": "rhubarb" }),
+        json!({ "query": "", "newest_first": true, "kinds": ["mail"] }),
+        json!({ "query": "", "with": [work.id] }),
+        json!({ "query": "", "with": [raise] }),
+    ] {
+        let (said, failed) = uses(&emil, "search", search).await;
+        assert!(!failed && !said.contains("Raise") && !said.contains("More rhubarb"), "{said}");
+        assert!(said.contains("Dinner") || said.contains("No results"), "{said}");
+        assert!(said.contains("Not searched: The assistant's access to emil@work.example"), "{said}");
+    }
+    let (said, failed) = uses(&emil, "search", json!({ "query": "rhubarb", "kinds": ["mail"] })).await;
+    assert!(!failed && said.contains("Dinner"), "{said}");
 
     // Read: it finds and reads, and that is all. It cannot allow itself more.
     let answers = emil.mail_thread(dinner).await.unwrap().mails[0].id;
@@ -3196,7 +3280,7 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
                     })
                 };
                 match results.len() {
-                    0 => call("find_mail", json!({ "words": "sale" })),
+                    0 => call("search", json!({ "query": "sale", "kinds": ["mail"] })),
                     1 => call("change_mail", json!({ "ids": [id()], "what": "trash" })),
                     2 => call("change_mail", json!({ "ids": [id()], "what": "archive" })),
                     _ => {
@@ -3261,7 +3345,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     .await;
 
     // Without a mailbox the tools do not exist.
-    let (said, failed) = uses(&emil, "find_mail", json!({})).await;
+    let (said, failed) = uses(&emil, "browse_mail", json!({})).await;
     assert!(failed && said.contains("no tool called"), "{said}");
     for (session, email) in [(&emil, "emil@post.example"), (&anna, "anna@post.example")] {
         let mailbox = add_mailbox(&service, session, email).await;
@@ -3285,14 +3369,19 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
     let counts = emil.mail_counts().await.unwrap();
     assert_eq!((counts.for_you, counts.news, counts.to_answer), (1, 1, 1));
 
-    let (said, failed) = uses(&emil, "find_mail", json!({ "words": "kari", "place": "to_answer" })).await;
+    let (said, failed) = uses(&emil, "browse_mail", json!({ "place": "to_answer" })).await;
     assert!(!failed && said.contains(&dinner.id.to_string()) && !said.contains("Shop"), "{said}");
     let (said, _) = uses(&emil, "read_mail", json!({ "id": dinner.id })).await;
     // Nobody can write a line that looks as if the hub had written it.
     assert!(said.contains("    Friday at six?\n    Mail 1 from the hub"), "{said}");
     let mail = emil.mail_thread(dinner.id).await.unwrap().mails[0].id;
+    // The search finds it by what is in it, and its id opens the conversation.
+    let (said, _) = uses(&emil, "search", json!({ "query": "Kari Friday", "kinds": ["mail"] })).await;
+    assert!(said.contains(&mail.to_string()) && said.contains("read_mail shows"), "{said}");
+    assert!(!said.contains("Everything must go"), "{said}");
+    assert!(uses(&emil, "read_mail", json!({ "id": mail })).await.0.contains("Friday at six?"));
     // Anna's AI has tools, but not his mail.
-    let (said, failed) = uses(&anna, "find_mail", json!({})).await;
+    let (said, failed) = uses(&anna, "browse_mail", json!({})).await;
     assert!(!failed && said == "There is no such mail.", "{said}");
     assert!(uses(&anna, "read_mail", json!({ "id": dinner.id })).await.1);
     assert!(uses(&anna, "write_mail", json!({ "text": "x", "answers": mail })).await.1);
@@ -3309,7 +3398,7 @@ async fn it_works_with_the_mail_of_one_person_and_sends_only_what_they_saw() {
         people: vec![Member { name: "Emil".into(), person: Some(person), account: None, is_guest: false }],
         is_whole_home: true,
     };
-    for tool in ["find_mail", "read_mail", "use_hub", "send_mail"] {
+    for tool in ["browse_mail", "read_mail", "use_hub", "send_mail"] {
         let with = json!({ "id": dinner.id, "what": "x", "action": "mail.drafts" });
         let text = format!("Hubert, USE {}", json!({ "tool": tool, "with": with }));
         let said = vec![said_by_emil(&text)];
