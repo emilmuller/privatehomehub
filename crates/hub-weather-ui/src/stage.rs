@@ -10,7 +10,7 @@ use gpui_kit::{
     px,
 };
 use hub_client::protocol::weather::{Forecast, WeatherHour};
-use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo};
+use hub_ui::{ActiveStyle, Button, Icon, Link, StyledText, over_photo, takes_steps};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use crate::{
@@ -461,6 +461,7 @@ impl Render for Stage {
                 this.sky.update(cx, |sky, _| sky.touch());
             }))
             .child(measure.absolute().inset_0().size_full())
+            .child(takes_steps())
             .child(div().absolute().inset_0().child(front))
     }
 }
