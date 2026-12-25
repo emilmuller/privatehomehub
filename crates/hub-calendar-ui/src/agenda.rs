@@ -8,7 +8,7 @@ use crate::{
     layout,
     month::event,
     page::{CalendarPage, Tints},
-    photos::strip,
+    photos::{share, strip},
     tasks::{circle, done, faces},
     words,
 };
@@ -90,7 +90,9 @@ fn draw_day(
     };
     let rows = list.iter().enumerate().map(|(index, occurrence)| row(page, day, index, occurrence, tints, cx));
     let rows: Vec<AnyElement> = rows.collect();
-    let photos = strip(page, day, 84., window, cx).map(|it| div().px(px(10.)).py(px(6.)).child(it));
+    // Beside the date, on a page that does not get wider than people like to read.
+    let size = (page.room.get().0.min(PAGE_WIDTH.as_f32()) - 160., share(page, 0.1, 84., 130.));
+    let photos = strip(page, day, size, window, cx).map(|it| div().px(px(10.)).py(px(6.)).child(it));
     div()
         .flex()
         .gap(px(16.))
