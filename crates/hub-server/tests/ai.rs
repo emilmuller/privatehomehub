@@ -36,8 +36,8 @@ use hub_client::{
         customize::{CustomizationState, Customize},
         homes::{self, CALENDARS, SCREENS},
         mail::{
-            Begins, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox, MailboxDetails, NewDraft,
-            NewMailbox, Party, Place, ThreadLine, Wish,
+            Begins, Doubt, Draft, DraftContent, DraftState, FindThreads, Kind, MailAccess, Mailbox, MailboxDetails,
+            NewDraft, NewMailbox, Party, Place, SendDraft, ThreadLine, Wish,
         },
         notices::{Does, Notice, PressNotice},
         projects::{NewProject, ProjectChange},
@@ -3958,6 +3958,64 @@ async fn what_it_does_with_mail_unasked_can_be_undone() {
     assert_eq!(ai.undo_idea(done.id).await.unwrap().stayed, 0);
     let back = inbox(&emil, 1).await.remove(0);
     assert!(back.id == offer.id && back.unread, "{back:?}");
+    hub.running.stop().await.unwrap();
+}
+
+/// It reads mail that wants to trick somebody, so it must not be the one who falls for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_warns_of_a_scam_and_never_answers_one() {
+    let (service, hub) = post_office().await;
+    let emil = owner(&hub).await;
+    model(&emil, 100_000, |seen| match seen.last() {
+        _ if seen.last_is_result() => say("Done."),
+        last if last.contains("<mail number=\"1\"") => {
+            let is_scam = last.contains("gift cards");
+            let entry = json!({
+                "number": 1, "kind": "for_you", "gist": "Wants gift cards", "to_answer": true, "to_remember": true,
+                "scam": is_scam, "rules": [],
+            });
+            call("sort_mail", json!({ "mails": [entry] }))
+        }
+        last => wanted(&last).unwrap_or_else(|| say("All right.")),
+    })
+    .await;
+    let own = add_mailbox(&service, &emil, "emil@post.example").await;
+    allow(&emil, &own, MailAccess::Send).await;
+    service.deliver("emil@post.example", &letter("Boss <boss@quick.example>", "Urgent", "Buy me five gift cards."));
+    let mut line = inbox(&emil, 1).await.remove(0);
+    for _ in 0..200 {
+        if line.is_doubtful {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        line = inbox(&emil, 1).await.remove(0);
+    }
+    // Nobody has to answer it or put it into a calendar.
+    assert!(line.is_doubtful && !line.to_answer && !line.to_remember, "{line:?}");
+    let mail = emil.mail_thread(line.id).await.unwrap().mails.remove(0);
+    assert_eq!(mail.doubts, [Doubt::Scam]);
+    let (said, _) = uses(&emil, "read_mail", json!({ "id": line.id })).await;
+    assert!(said.contains("Warning from the hub: It looks like a scam."), "{said}");
+
+    // Neither as an answer nor as a new mail, and nobody is asked about it.
+    let send = |draft: &Draft| json!({ "draft": draft.id, "version": draft.changed_at });
+    let (_, failed) = uses(&emil, "write_mail", json!({ "text": "Here they are", "answers": mail.id })).await;
+    assert!(!failed);
+    let draft = emil.mail_drafts().await.unwrap().remove(0);
+    let (said, failed) = uses(&emil, "send_mail", send(&draft)).await;
+    assert!(failed && said.contains("Only the person can answer"), "{said}");
+    let write = json!({ "text": "Here they are", "to": ["boss@quick.example"], "subject": "Cards" });
+    assert!(!uses(&emil, "write_mail", write).await.1);
+    let draft = emil.mail_drafts().await.unwrap().into_iter().find(|draft| draft.thread.is_none()).unwrap();
+    let (ai, id) = want(&emil, "send_mail", send(&draft)).await;
+    let is_waiting = |details: &ConversationDetails| details.conversation.state == ConversationState::Waiting;
+    let question = until(&ai, id, "that it asks", is_waiting).await.calls[0].id;
+    ai.answer(question, &Answer::AllowOnce).await.unwrap();
+    let (said, failed) = results(&until_idle(&ai, id).await).remove(0);
+    assert!(failed && said.contains("only the user can reply"), "{said}");
+    assert!(service.sent().is_empty());
+    // Emil can do what they want.
+    emil.send_mail(draft.id, &SendDraft::default()).await.unwrap();
     hub.running.stop().await.unwrap();
 }
 

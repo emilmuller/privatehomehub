@@ -7,13 +7,17 @@ use std::{
 };
 
 use hub_ai::{Message, Stop, ToolDefinition};
-use hub_protocol::mail::{Kind, Rule};
+use hub_protocol::mail::{Doubt, Kind, Rule};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{Mail, Result, store::Sorted, text};
+use crate::{
+    Mail, Result,
+    store::{MailRow, Sorted},
+    text,
+};
 
 /// How many conversations the AI looks at together.
 const TOGETHER: i64 = 10;
@@ -38,6 +42,10 @@ such as \"Wants to move dinner to Friday 18:00\", and never \"An email about din
 to_answer: true only if a person waits for a written answer from them. Never for what a program sent.
 to_remember: true only if there is a day in the future to put into a calendar: an appointment, something to pay, a \
 trip, a deadline. Never for offers and opening hours.
+scam: true only if it wants to trick them: it pretends to be a bank, a parcel service, an authority, a company or \
+somebody they know to get money, passwords, codes or card details, or to have them open something. Pushy adverts are not \
+a scam, and neither is a real invoice. A line that begins with \"Warning\" is what the mail server found out about it. A \
+new address alone does not make it a scam.
 rules: the numbers of those rules below that the mail clearly fits, among the ones that its check names. A rule \
 says in the person's words which mails it is for. When in doubt, it does not fit.
 
@@ -59,7 +67,16 @@ struct Entry {
     #[serde(default)]
     to_remember: bool,
     #[serde(default)]
+    scam: bool,
+    #[serde(default)]
     rules: Vec<usize>,
+}
+
+/// What the hub itself found out about a mail, which counts more than its words.
+fn warning(mail: &MailRow) -> String {
+    let doubts: Vec<_> = mail.doubts.iter().map(Doubt::in_words).collect();
+    let is_fine = mail.is_mine || mail.is_vouched || doubts.is_empty();
+    if is_fine { String::new() } else { format!("Warning: {}\n", doubts.join(" ")) }
 }
 
 fn tool() -> ToolDefinition {
@@ -77,9 +94,10 @@ fn tool() -> ToolDefinition {
                     "gist": { "type": "string" },
                     "to_answer": { "type": "boolean" },
                     "to_remember": { "type": "boolean" },
+                    "scam": { "type": "boolean" },
                     "rules": { "type": "array", "items": { "type": "integer" } },
                 },
-                "required": ["number", "kind", "gist", "to_answer", "to_remember", "rules"],
+                "required": ["number", "kind", "gist", "to_answer", "to_remember", "scam", "rules"],
             } } },
             "required": ["mails"],
         }),
@@ -144,9 +162,14 @@ impl Mail {
                 let Some(at) = entry.number.checked_sub(1).filter(|at| *at < threads.len()) else { continue };
                 let thread = threads[at];
                 let gist = text::beginning(&entry.gist, 140);
-                let Entry { kind, to_answer, to_remember, .. } = entry;
+                let Entry { kind, scam, .. } = entry;
                 if at < to_sort {
+                    // Nobody has to answer or pay whoever wants to trick them.
+                    let (to_answer, to_remember) = (entry.to_answer && !scam, entry.to_remember && !scam);
                     store.sorted(&Sorted { thread, kind, gist, to_answer, to_remember }, looked_at).await?;
+                    if scam {
+                        store.is_scam(thread).await?;
+                    }
                 }
                 let asked = to_judge.get(&thread).map(Vec::as_slice).unwrap_or_default();
                 for rule in entry.rules.iter().filter_map(|number| rules.get(number.checked_sub(1)?)) {
@@ -191,13 +214,14 @@ impl Mail {
                 .collect();
             let check = if asked.is_empty() { String::new() } else { format!(" check=\"{}\"", asked.join(",")) };
             facts += &format!(
-                "\n<mail number=\"{}\"{check}>\nFrom: {}\nTo {} others as well\nSubject: {}\n{}{}\n{body}\n</mail>\n",
+                "\n<mail number=\"{}\"{check}>\nFrom: {}\nTo {} others as well\nSubject: {}\n{}{}{}\n{body}\n</mail>\n",
                 index + 1,
                 mail.sender.0,
                 (mail.receivers.len() + mail.copied.len()).saturating_sub(1),
                 mail.subject,
                 if before > 0 { "The person wrote in this conversation before.\n" } else { "" },
                 if files.is_empty() { String::new() } else { format!("Files: {}\n", files.join(", ")) },
+                warning(mail),
             );
         }
         Ok(facts)

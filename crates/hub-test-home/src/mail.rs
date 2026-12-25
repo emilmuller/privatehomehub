@@ -60,6 +60,14 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
     ("Minutes from the street meeting", "for_you", "Snow is cleared in turns now, and you have week 3", false, true),
     ("Bilder fra bursdagen", "for_you", "Sends the photos of the birthday and says thanks for coming", false, false),
     ("Your boiler has been serviced", "for_you", "The pump is new, and the manual is attached", false, false),
+    ("New number, and a small favour", "for_you", "Asks for 6,000 kr from an address that isn't Kari's", false, false),
+    (
+        "Your payment did not go through",
+        "updates",
+        "Wants your card number again, from a lookalike address",
+        false,
+        false,
+    ),
     ("Your parcel is on its way", "updates", "Arrives tomorrow between 16 and 20", false, false),
     ("Receipt for your order 48213", "updates", "Two pairs of ski gloves, 698 kr", false, false),
     ("New sign-in to your account", "updates", "Someone signed in on Windows from Oslo", false, false),
@@ -71,10 +79,14 @@ const THOUGHTS: &[(&str, &str, &str, bool, bool)] = &[
     ("The garden in January", "news", "What to prune while it freezes", false, false),
 ];
 
+/// What somebody sends who is after the money of the family.
+const SCAMS: &[&str] = &["New number, and a small favour", "Your payment did not go through"];
+
 const SOUPS: &str = include_str!("mail/soups.html");
 const INVOICE: &str = include_str!("mail/invoice.html");
 const PARCEL: &str = include_str!("mail/parcel.html");
 const SLOPES: &str = include_str!("mail/slopes.html");
+const PAYMENT: &str = include_str!("mail/payment.html");
 /// What is in those pages, by the names that they have for it.
 const PICTURES: &[(&str, &str, &[u8])] = &[
     ("logo@fjellco", "image/png", include_bytes!("mail/logo.png")),
@@ -161,6 +173,18 @@ const LETTERS: &[Letter] = &[
                is attached, and page 3 shows how to add water.\n\nBest regards,\nSilje, Vestby Heating",
         file: Some(("Boiler manual.pdf", "application/pdf", include_bytes!("../papers/boiler-manual.pdf"))),
         ..EMPTY
+    },
+    Letter {
+        talk: "favour", from: ("Kari Holm", "kari.holm.1979@quickpost.example"), to: &[BOB], subject: "New number, and a small favour",
+        at: (0, 9, 55), is_new: true,
+        text: "Hi Bob,\n\nMy phone fell into the sea, so this is my new address for now. I am a bit embarrassed to ask, but could you \
+               send 6,000 kr to the plumber for me today? My bank app was on the phone. You get it back on Monday.\n\n\
+               You can pay here: https://quickpay.example/kari\n\nPlease do not call, the old number is dead.\n\nKari",
+        ..EMPTY
+    },
+    Letter {
+        talk: "payment", from: ("Fjell & Co", "orders@fje11co.example"), to: &[BOB], subject: "Your payment did not go through",
+        at: (1, 4, 26), is_new: true, html: Some(PAYMENT), ..EMPTY
     },
     Letter {
         talk: "parcel", from: ("Posten", "no-reply@posten.example"), to: &[BOB], subject: "Your parcel is on its way", at: (0, 7, 48),
@@ -481,13 +505,13 @@ pub fn sorted(question: &str) -> Value {
             part.contains(" check=") && ["electricity", "the roof"].iter().any(|word| part.contains(word));
         let rules: &[usize] = if is_about_house { &[1] } else { &[] };
         match known {
-            Some((_, kind, gist, to_answer, to_remember)) => json!({
+            Some((subject, kind, gist, to_answer, to_remember)) => json!({
                 "number": number, "kind": kind, "gist": gist, "to_answer": to_answer, "to_remember": to_remember,
-                "rules": rules,
+                "scam": SCAMS.contains(subject), "rules": rules,
             }),
             None => json!({
                 "number": number, "kind": "for_you", "gist": "Something the pretend AI does not know",
-                "to_answer": part.contains('?'), "to_remember": false, "rules": rules,
+                "to_answer": part.contains('?'), "to_remember": false, "scam": false, "rules": rules,
             }),
         }
     });

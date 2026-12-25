@@ -162,6 +162,8 @@ flowchart LR
     server --> apps[hub-apps]
     apps --> web
     apps --> internet[hub-internet]
+    internet --> sites[hub-sites]
+    mail --> sites
     agent --> internet
     agent --> ai[hub-ai]
     agent --> web
@@ -251,6 +253,7 @@ flowchart LR
 | `hub-local` | The AI's hands on the computer the app runs on: files in chosen folders, commands, and the way back |
 | `hub-browser` | A browser without a window, for the AI on the hub and on people's computers: reads pages as text with numbers, clicks and types, and films them for people |
 | `hub-internet` | Opens addresses on the public internet and never a device at home |
+| `hub-sites` | Which site an address on the internet belongs to, whether two look alike, and whether one hides where it leads |
 | `hub-release` | What a version is, who signed it, and getting it from GitHub, a website or a folder |
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
@@ -768,6 +771,16 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 - Pages and pictures are only a cache in the mail database of their owner. Everything in it can be made again.
 
 **What its files look like** (`looks`, `hub-reader`'s `Look`). Photos and the pages of PDFs are drawn on the hub, small for the mail and large for the viewer, so that a phone need not fetch a whole file and no app needs a reader for PDFs. New mail from people has the small ones ready before somebody opens it. They are kept with the pictures of pages, and can be made again.
+
+**Who only pretends** (`doubts`, `hub-sites`). Mail comes with the name that its sender chose, so the hub looks closely at each new one before anybody hears of it:
+
+- `Forged`: the person's own mail service could not confirm the address (DMARC, from its `Authentication-Results`). A mailing list changes what passes through it, so its mail doesn't count.
+- `LooksLike`: the address belongs to a site that looks like one the person knows, such as `paypa1.com`. `hub-sites` knows which site an address belongs to and which ones look alike.
+- `OtherName`: the name is an address, and another one than the real one.
+- `NewAddress`: somebody the person knows writes from an address they never used. It is only a reminder, because people do get new ones. Whom the person knows is in `acquaintances`: whoever they wrote to, and whoever wrote at least three times.
+- `Scam`: the small model says so when it sorts the mail. It is told what the hub found.
+
+Nothing is hidden because of a doubt. The app shows it above the mail and in the list, and "Mark as safe" (`Change::Vouch`) counts for everything from that address. Only the person can do that: neither the assistant nor a rule. The assistant hears of the doubts together with the mail, and `Mail::send` never lets it answer such a mail, whatever the mailbox allows. The app asks before it opens a link if the words of the link show another address than where it leads, if the address hides it, and for every link in a mail with a serious doubt.
 
 **Sorting** (`sort`). A small model puts new mail into one of three parts of the inbox, says in a line what it is about, and whether somebody waits for an answer or it has a date in it. It needs the level "Organize". A person's own choice for a sender always wins. A mail comes from a stranger and may try to give orders, so the models that look at mail by themselves can only fill in a form.
 

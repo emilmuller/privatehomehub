@@ -158,6 +158,7 @@ mod tests {
             is_back: false,
             is_answered: false,
             muted: false,
+            is_doubtful: false,
             mails: 2,
             unread: false,
             flagged: false,
