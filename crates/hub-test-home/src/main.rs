@@ -10,6 +10,7 @@ mod chats;
 mod coding;
 mod contacts;
 mod day;
+mod designs;
 mod facts;
 mod family;
 mod files;

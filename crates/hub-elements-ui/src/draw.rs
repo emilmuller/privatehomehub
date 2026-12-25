@@ -10,14 +10,15 @@ use gpui_kit::{
 };
 use hub_client::protocol::screens::{Act, Button as ButtonPart, Color, Part, Size, TableColumn, TableRow};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Style, StyledText, Tile, Tone, code_colors,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, Segmented, Slider, Style, StyledText, Tile, Tone,
+    code_colors,
     motion::{GLIDE, Rise},
     paper, pt,
 };
-use serde_json::Map;
+use serde_json::{Map, Value};
 
 use crate::{
-    chart,
+    chart, design,
     drawing::Drawing,
     figures::{ready, with_figures},
     form::FormView,
@@ -63,7 +64,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         drawn
     }
 
-    fn part(&mut self, part: &Part, path: &str) -> AnyElement {
+    pub fn part(&mut self, part: &Part, path: &str) -> AnyElement {
         let style = self.style.clone();
         let c = &style.colors;
         match part {
@@ -171,7 +172,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
             }
             Part::Tabs { name, options, value } => {
                 // What was picked a moment ago shows before the hub has answered.
-                let value = self.page.remembered(name).unwrap_or(value);
+                let value = self.page.remembered(name).and_then(Value::as_str).unwrap_or(value);
                 let selected = options.iter().position(|option| option.value == *value).unwrap_or(0);
                 let names = options.iter().map(|option| option.label.clone().into()).collect();
                 let (name, values) = (name.clone(), options.iter().map(|o| o.value.clone()).collect::<Vec<_>>());
@@ -221,6 +222,22 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                     None => too_new(),
                 }
             }
+            Part::Slider { name, label, value, least, most, step, unit } => {
+                let value = self.page.remembered(name).and_then(Value::as_f64).unwrap_or(*value);
+                let (least, most) = (*least, most.max(*least));
+                let step = step.filter(|step| *step > 0.).unwrap_or_else(|| usual_step(most - least));
+                let share = if most > least { ((value - least) / (most - least)) as f32 } else { 0. };
+                let (page, key) = (self.cx.weak_entity(), name.clone());
+                let slide = move |share: f32, _: &mut Window, cx: &mut gpui_kit::App| {
+                    let value = stepped(least + (most - least) * f64::from(share), least, step).min(most);
+                    let _ = page.update(cx, |page, cx| page.slide(key.clone(), value, cx));
+                };
+                let title = label.clone().unwrap_or_else(|| name.clone());
+                let words = chart::number(value, unit.as_deref());
+                let slider = Slider::new(SharedString::from(path.to_owned()), title, share, slide).words(words);
+                if self.on_card { div().w_full().child(slider).into_any_element() } else { self.surface(slider, path) }
+            }
+            Part::Design(node) => design::draw(self, node, path),
             Part::Unknown => too_new(),
         }
     }
@@ -369,6 +386,22 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     }
 }
 
+/// How far a slider goes at once if nobody says it: about a hundredth, and something people would count in.
+fn usual_step(range: f64) -> f64 {
+    if range <= 0. {
+        return 1.;
+    }
+    let exact = range / 100.;
+    let ten = 10_f64.powf(exact.log10().floor());
+    [1., 2., 5., 10.].into_iter().map(|times| times * ten).find(|step| *step >= exact * 0.999).unwrap_or(ten)
+}
+
+/// The closest step, without the noise that adding fractions brings.
+fn stepped(value: f64, least: f64, step: f64) -> f64 {
+    let value = least + ((value - least) / step).round() * step;
+    (value * 1e6).round() / 1e6
+}
+
 /// For a part that a newer hub made and this app cannot draw.
 fn too_new() -> AnyElement {
     Notice::new(Tone::Info, "Update the app to see this").into_any_element()
@@ -399,6 +432,8 @@ fn kind_of(part: &Part) -> &'static str {
         Part::Files { .. } => "files",
         Part::Devices { .. } => "devices",
         Part::Drawing { .. } => "drawing",
+        Part::Slider { .. } => "slider",
+        Part::Design(_) => "design",
         Part::Unknown => "unknown",
     }
 }
@@ -468,4 +503,16 @@ fn empty(title: &str, name: Option<&str>, text: Option<&str>, style: &Style) -> 
         .children(text.map(|text| {
             div().max_w(px(400.)).text_center().text_body(style).text_color(c.text_secondary).child(text.to_owned())
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slider_stops_at_numbers_that_people_count_in() {
+        assert_eq!((usual_step(100.), usual_step(1.), usual_step(5000.), usual_step(24.)), (1., 0.01, 50., 0.5));
+        assert_eq!(stepped(0.30000000004, 0., 0.1), 0.3);
+        assert_eq!(stepped(17.4, 5., 5.), 15.);
+    }
 }

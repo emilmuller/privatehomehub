@@ -904,6 +904,9 @@ pub struct MailPage {
     /// Whether some of them stay where they are until somebody asks for them, because the sender would learn of it.
     #[serde(default)]
     pub holds_back: bool,
+    /// Whether the hub still has to get some of its pictures, so that the sender learns that somebody opened it.
+    #[serde(default)]
+    pub reaches_out: bool,
     /// The sites that would have told the sender when somebody reads this. What they put there is left out.
     #[serde(default)]
     pub trackers: Vec<String>,

@@ -18,6 +18,7 @@ pub mod colors;
 pub mod contacts;
 pub mod customize;
 pub mod day;
+pub mod design;
 mod edit;
 pub mod emergency;
 mod era;

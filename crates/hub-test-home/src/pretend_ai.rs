@@ -26,7 +26,7 @@ use hub_client::{
 use jiff::ToSpan;
 use serde_json::{Value, json};
 
-use crate::{coding, day, ideas, letters, mail, pretend_web, projects, tasks, wiki};
+use crate::{coding, day, designs, ideas, letters, mail, pretend_web, projects, tasks, wiki};
 
 /// Where the model of a hub is. Always the same for one hub, because it remembers where its AI is. And another one for
 /// each hub, because two test homes that run side by side can be of different ages.
@@ -166,7 +166,8 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     }
     projects::fill(owner).await?;
     tasks::fill(owner).await?;
-    change_the_app(owner).await
+    change_the_app(owner).await?;
+    designs::fill(owner).await
 }
 
 /// Lets it add something to pages of the app, as a family would want it.
@@ -401,6 +402,12 @@ fn decide(messages: &[Value]) -> Say {
             () if about("this weekend") => "Ideas for the weekend",
             () if about("birthday page") || about("pocket money") => coding::title(&question),
             () if about("birthday") => "Planning a birthday",
+            () if about("boarding pass") => "The flight to Lisbon",
+            () if about("bread") => "Bread in the oven",
+            () if about("next bus") => "The next bus",
+            () if about("mortgage") => "The mortgage",
+            () if about("sits where") => "Seats at the table",
+            () if about("postcard") => "A postcard",
             () if about("game night") => "A page for game nights",
             () if about("shopping") => "Added to the shopping list",
             () if about("who drives") => "Drivers for events",
@@ -425,6 +432,9 @@ fn decide(messages: &[Value]) -> Say {
     if is_told("in one folder on their own computer")
         && let Some(say) = coding::turn(&question, turn)
     {
+        return say;
+    }
+    if let Some(say) = designs::turn(&question, turn) {
         return say;
     }
     if about("who drives") {
