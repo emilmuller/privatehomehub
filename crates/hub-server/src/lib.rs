@@ -92,6 +92,8 @@ use secrets::Secrets;
 
 /// Where the link to set up a new hub waits for the app on the same computer.
 const SETUP_LINK_FILE: &str = "setup-link.txt";
+/// Tells the app on the same computer which hub this is, also while it does not run. The key is no secret.
+const KEY_FILE: &str = "hub-key.txt";
 
 /// How far the UDP port for devices that are not at home is from the port for those that are. The one next to that
 /// belongs to other homes.
@@ -195,6 +197,7 @@ impl Hub {
             setup_link_file: data.join(SETUP_LINK_FILE),
         });
         let setup_link = prepare_setup(&databases, &about).await?;
+        tokio::fs::write(data.join(KEY_FILE), about.key.to_string()).await?;
 
         let era = hub_backup::era(&data)?;
         let store = hub_backup::open_store(&data).await?;

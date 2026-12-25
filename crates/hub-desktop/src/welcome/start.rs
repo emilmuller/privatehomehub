@@ -6,7 +6,7 @@ use futures::future::{Either, select};
 use hub_client::{
     Error, Hub, SavedSession, Session,
     passkey::Authenticator,
-    protocol::{HubLink, LinkDetails, LinkPurpose, Me},
+    protocol::{HubKey, HubLink, LinkDetails, LinkPurpose, Me},
 };
 use uuid::Uuid;
 
@@ -33,14 +33,24 @@ pub enum Again {
     Hub(Box<Known>),
 }
 
+impl Again {
+    pub fn hub(&self) -> HubKey {
+        match self {
+            Self::Session(saved) => saved.hub_key(),
+            Self::Hub(known) => known.person.hub.key,
+        }
+    }
+}
+
+/// Whether this hub may be the one that is installed on this very computer.
+pub fn may_be_here(hub: HubKey) -> bool {
+    hub_client::local_hub().is_none_or(|here| here == hub)
+}
+
 /// `last` is who used this computer last.
 pub async fn find_out(last: Option<Known>) -> Start {
     if let Some(last) = last {
-        return match try_again(Again::Hub(last.into())).await {
-            // Such as when somebody started over with a new hub on this computer.
-            gone @ Start::Unreachable(..) => new_here().await.unwrap_or(gone),
-            found => found,
-        };
+        return try_again(Again::Hub(last.into())).await;
     }
     if let Some(new) = new_here().await {
         return new;
@@ -86,8 +96,8 @@ const PATIENCE: Duration = Duration::from_secs(4);
 /// Somebody who stays signed in comes back. While the hub cannot be reached, they come in to the copies in this folder.
 pub async fn come_back(saved: SavedSession, copies: Option<PathBuf>) -> Start {
     let offline = async || {
-        // Whoever has the hub on this very computer can start it, which helps them more.
-        if hub_setup::sleeps() {
+        // Whoever has their hub on this very computer can start it, which helps them more.
+        if hub_setup::sleeps() && may_be_here(saved.hub_key()) {
             return None;
         }
         let session = Session::restore_offline(saved.clone(), copies?)?;
