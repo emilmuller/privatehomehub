@@ -1187,7 +1187,7 @@ impl Transcript {
         let watch = self.watch.clone().filter(|watch| is_browsing(steps) && watch.read(cx).is_there());
         let live = match (awaited(steps), watch) {
             (Some(command), _) => Some(below(terminal::live(&command, cx).into_any_element())),
-            (None, Some(watch)) => Some(below(watch::in_chat(&watch, window, cx).into_any_element())),
+            (None, Some(watch)) => Some(below(watch::in_chat(&watch, cx).into_any_element())),
             (None, None) => None,
         };
         let alone = match steps {

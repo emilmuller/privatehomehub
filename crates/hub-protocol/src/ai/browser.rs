@@ -12,9 +12,7 @@ pub enum BrowserNews {
     Page { address: String, title: String },
     /// The assistant is about to press here, in the measures of the page.
     Pointer { x: f32, y: f32 },
-    /// Nobody else sees the page now, because someone enters what only they should know. Pictures come again after it.
-    Private,
-    /// The browser is closed, and nothing comes any more.
+    /// This page is closed or no longer in front, and nothing comes any more. Another one may be open already.
     Gone,
     /// From a newer hub.
     #[serde(other)]
@@ -112,7 +110,7 @@ mod tests {
         let mut unpack = Unpack::default();
         unpack.push(b"<html>not found</html>");
         assert_eq!(unpack.take(), None);
-        unpack.push(&pack_news(&BrowserNews::Private));
-        assert_eq!(unpack.take(), Some(Glimpse::News(BrowserNews::Private)));
+        unpack.push(&pack_news(&BrowserNews::Gone));
+        assert_eq!(unpack.take(), Some(Glimpse::News(BrowserNews::Gone)));
     }
 }

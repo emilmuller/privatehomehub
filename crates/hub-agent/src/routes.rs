@@ -339,7 +339,8 @@ async fn kept(mine: Mine, Path((id, kept)): Path<(Uuid, Uuid)>) -> Result<impl I
 async fn browser(mine: Mine, Path(id): Path<Uuid>) -> Result<impl IntoResponse, ApiError> {
     mine.talk(id).await?;
     let view = mine.account.hub.browsers.view(id).await.ok_or_else(ApiError::not_found)?;
-    let content = axum::body::Body::from_stream(watching::watch(view).map(Ok::<_, Infallible>));
+    let glimpses = watching::watch(mine.account.hub.browsers.clone(), id, view);
+    let content = axum::body::Body::from_stream(glimpses.map(Ok::<_, Infallible>));
     Ok(([(CONTENT_TYPE, "application/octet-stream")], content))
 }
 

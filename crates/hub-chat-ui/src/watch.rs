@@ -1,21 +1,21 @@
 //! The assistant's browser on the hub, live, so that people see each page and each press while it happens.
 
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 use futures::StreamExt;
 use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, ObjectFit, RenderImage, SharedString, Task, Window, div, img, px};
+use gpui_kit::{
+    App, Bounds, Context, Entity, EventEmitter, ObjectFit, Pixels, Point, RenderImage, SharedString, Task, Window,
+    canvas, div, img, px,
+};
 use hub_app::{Account, online};
 use hub_client::protocol::ai::browser::{BrowserNews, Glimpse};
 use hub_ui::{ActiveStyle, AssistantIcon, Icon, StyledText, dialog_content, high, open_beside};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::{
-    motion::{quick, smooth},
-    preview::for_screen,
-};
+use crate::{motion::smooth, preview::for_screen};
 
 /// The browser needs a moment until it is open.
 const AGAIN: Duration = Duration::from_millis(400);
@@ -25,7 +25,15 @@ const POINTS: Duration = Duration::from_millis(1400);
 const SMALL: f32 = 520.;
 const LARGE: f32 = 1080.;
 
+/// The page is closed or no longer in front. If another one is there, that is shown next.
+pub struct Gone;
+
+impl EventEmitter<Gone> for Watch {}
+
+/// The page itself. It fills the room that it gets.
 pub struct Watch {
+    /// The conversation, or whatever else the page is open for.
+    id: Uuid,
     image: Option<Arc<RenderImage>>,
     size: (f32, f32),
     address: SharedString,
@@ -33,19 +41,20 @@ pub struct Watch {
     /// Where the assistant has pressed last, and how often it has pressed so far.
     pointer: Option<(f32, f32)>,
     presses: usize,
-    is_private: bool,
+    /// Where it is in the window, since it was drawn the last time.
+    place: Rc<Cell<Bounds<Pixels>>>,
     _follows: Task<()>,
 }
 
 impl Watch {
     /// Looks on until nobody keeps this any more.
-    pub fn new(conversation: Uuid, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: Uuid, cx: &mut Context<Self>) -> Self {
         let ai = Account::session(cx).ai();
         // Only as many as can be shown. The hub leaves out the older ones when this is slower.
         let (tell, mut heard) = mpsc::channel::<Glimpse>(2);
         let follows = online(cx, async move {
             loop {
-                if let Ok(glimpses) = ai.browser(conversation).await {
+                if let Ok(glimpses) = ai.browser(id).await {
                     let mut glimpses = std::pin::pin!(glimpses);
                     while let Some(glimpse) = glimpses.next().await {
                         if tell.send(glimpse).await.is_err() {
@@ -81,13 +90,14 @@ impl Watch {
         })
         .detach();
         Self {
+            id,
             image: None,
             size: (1280., 900.),
             address: SharedString::default(),
             title: SharedString::default(),
             pointer: None,
             presses: 0,
-            is_private: false,
+            place: Rc::default(),
             _follows: follows,
         }
     }
@@ -97,7 +107,6 @@ impl Watch {
         if let Some(old) = self.image.replace(image) {
             cx.drop_image(old, None);
         }
-        self.is_private = false;
         cx.notify();
     }
 
@@ -120,122 +129,116 @@ impl Watch {
                 })
                 .detach();
             }
-            BrowserNews::Private => {
-                self.is_private = true;
-                if let Some(old) = self.image.take() {
-                    cx.drop_image(old, None);
-                }
-            }
             // The last picture stays until another one comes.
-            BrowserNews::Gone | BrowserNews::Unknown => {}
+            BrowserNews::Gone => cx.emit(Gone),
+            BrowserNews::Unknown => {}
         }
         cx.notify();
     }
 
     /// Whether there is something to see yet.
     pub fn is_there(&self) -> bool {
-        self.image.is_some() || self.is_private
+        self.image.is_some()
     }
 
-    /// The page with its address above it, this wide.
-    fn draw(&self, width: f32, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-        let style = cx.style();
-        let c = &style.colors;
-        let height = width * self.size.1 / self.size.0;
+    pub fn address(&self) -> SharedString {
+        self.address.clone()
+    }
+
+    pub fn title(&self) -> SharedString {
+        if self.title.is_empty() { self.address.clone() } else { self.title.clone() }
+    }
+
+    /// How high it is for each pixel that it is wide.
+    pub fn ratio(&self) -> f32 {
+        self.size.1 / self.size.0
+    }
+
+    /// How large the page is shown, and where its corner is in the room that it has.
+    fn fit(&self) -> (f32, Point<Pixels>) {
+        let room = self.place.get().size;
+        let scale = (f32::from(room.width) / self.size.0).min(f32::from(room.height) / self.size.1).max(0.);
+        let left = |room: Pixels, size: f32| (room - px(size * scale)) / 2.;
+        (scale, Point { x: left(room.width, self.size.0), y: left(room.height, self.size.1) })
+    }
+
+    /// Which point of the page is at this place in the window.
+    pub fn point(&self, at: Point<Pixels>) -> Option<(f32, f32)> {
+        let (scale, corner) = self.fit();
+        let at = at - self.place.get().origin - corner;
+        let at = (f32::from(at.x) / scale, f32::from(at.y) / scale);
+        ((0. ..self.size.0).contains(&at.0) && (0. ..self.size.1).contains(&at.1)).then_some(at)
+    }
+}
+
+impl Render for Watch {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let place = self.place.clone();
+        let measure = canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {}).absolute().inset_0();
         let pointer = self.pointer.map(|(x, y)| {
-            let scale = width / self.size.0;
-            let x = transition("watch-x", x * scale, smooth(), window, cx);
-            let y = transition("watch-y", y * scale, smooth(), window, cx);
-            let strength = transition("watch-pointer", 1.0_f32, quick(), window, cx);
-            div()
-                .absolute()
-                .left(px(x - 11.))
-                .top(px(y - 11.))
-                .opacity(strength)
-                .child(AssistantIcon::new("watch-points", px(22.)).working(true))
+            let (scale, corner) = self.fit();
+            let x = transition("watch-x", f32::from(corner.x) + x * scale, smooth(), window, cx);
+            let y = transition("watch-y", f32::from(corner.y) + y * scale, smooth(), window, cx);
+            let light = AssistantIcon::new("watch-points", px(22.)).working(true);
+            div().absolute().left(px(x - 11.)).top(px(y - 11.)).child(light)
         });
-        let radius = px(12.);
-        let words = if self.title.is_empty() { self.address.clone() } else { self.title.clone() };
-        let head = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(high(32.))
-            .px(px(12.))
-            .bg(c.subtle_hover)
-            .border_b_1()
-            .border_color(c.divider)
-            .text_caption(&style)
-            .child(Icon::Globe.size(px(12.)).text_color(c.text_secondary))
-            .child(div().flex_none().max_w(px(width * 0.5)).truncate().text_color(c.text).child(words))
-            .child(div().min_w_0().truncate().text_color(c.text_tertiary).child(self.address.clone()));
-        let private = self.is_private.then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .child(Icon::Lock.size(px(20.)).text_color(c.text_secondary))
-                .child(div().text_caption(&style).text_color(c.text_secondary).child("Hidden while someone signs in"))
-        });
-        div()
-            .w(px(width))
-            .max_w_full()
-            .rounded(radius)
-            .border_1()
-            .border_color(c.card_border)
-            .bg(c.card)
-            .overflow_hidden()
-            .child(head)
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(height))
-                    .overflow_hidden()
-                    .rounded_b(radius)
-                    .children(
-                        self.image
-                            .clone()
-                            .map(|image| img(image).size_full().object_fit(ObjectFit::Cover).rounded_b(radius)),
-                    )
-                    .children(private)
-                    .children(pointer),
-            )
+        let page = self.image.clone().map(|image| img(image).size_full().object_fit(ObjectFit::Contain));
+        div().relative().size_full().overflow_hidden().child(measure).children(page).children(pointer)
     }
 }
 
 /// How it stands in a chat. A press shows it in a window of its own, live as well.
-pub fn in_chat(watch: &Entity<Watch>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let page = watch.update(cx, |watch, cx| watch.draw(SMALL, window, cx).into_any_element());
-    let title = SharedString::from("Assistant's browser");
-    let watch = watch.clone();
+pub fn in_chat(watch: &Entity<Watch>, cx: &mut App) -> impl IntoElement + use<> {
+    let style = cx.style();
+    let c = &style.colors;
+    let shown = watch.read(cx);
+    let (id, title, address, ratio) = (shown.id, shown.title(), shown.address(), shown.ratio());
+    let name = SharedString::from("Assistant's browser");
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(high(32.))
+        .px(px(12.))
+        .bg(c.subtle_hover)
+        .border_b_1()
+        .border_color(c.divider)
+        .text_caption(&style)
+        .child(Icon::Globe.size(px(12.)).text_color(c.text_secondary))
+        .child(div().flex_none().max_w(px(SMALL / 2.)).truncate().text_color(c.text).child(title))
+        .child(div().min_w_0().truncate().text_color(c.text_tertiary).child(address));
     div()
         .id("watch")
+        .w(px(SMALL))
+        .max_w_full()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(c.card_border)
+        .bg(c.card)
+        .overflow_hidden()
         .cursor_pointer()
+        .hover(|this| this.border_color(c.text_tertiary))
         .role(gpui_kit::Role::Button)
-        .aria_label(title.clone())
+        .aria_label(name.clone())
         .on_click(move |_, window, cx| {
-            let watch = watch.clone();
             let make = move |_: &mut Window, cx: &mut App| {
+                let watch = cx.new(|cx| Watch::new(id, cx));
                 cx.new(|cx: &mut Context<Larger>| {
                     cx.observe(&watch, |_, _, cx| cx.notify()).detach();
                     Larger(watch)
                 })
             };
-            open_beside(title.clone(), px(LARGE + 48.), make, window, cx);
+            open_beside(name.clone(), px(LARGE + 48.), make, window, cx);
         })
-        .child(page)
+        .child(head)
+        .child(div().w_full().h(px(SMALL * ratio)).child(watch.clone()))
 }
 
 struct Larger(Entity<Watch>);
 
 impl Render for Larger {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.0.update(cx, |watch, cx| watch.draw(LARGE, window, cx).into_any_element());
-        dialog_content(page, window, cx)
+        let height = LARGE * self.0.read(cx).ratio();
+        dialog_content(div().w(px(LARGE)).h(px(height)).child(self.0.clone()), window, cx)
     }
 }
