@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Window, div, px};
-use hub_client::protocol::{Person, calendar::*};
+use hub_client::protocol::{Audience, Person, calendar::*};
 use hub_ui::{ActiveStyle, Avatar, Icon, Picture, StyledText, Tile, plate, region, words_below};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
@@ -79,7 +79,7 @@ pub(crate) fn details(known: &Known, occurrence: Occurrence) -> Found {
     let icon = occurrence.icon.clone().or_else(|| calendar?.details.icon.clone());
     let person = |who: &Participant| known.people.iter().find(|person| person.id == who.person).cloned();
     let people = occurrence.people.iter().filter_map(person).collect();
-    let is_private = calendar.is_some_and(|calendar| calendar.audience == Audience::OnlyMe);
+    let is_private = calendar.is_some_and(|calendar| calendar.audience == Audience::Private);
     Found { title: occurrence.title.clone(), color: color.unwrap_or_default(), icon, people, is_private, occurrence }
 }
 

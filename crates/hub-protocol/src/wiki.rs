@@ -4,20 +4,12 @@ use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Whose wiki it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WikiOf {
-    /// Everybody at home reads and changes it.
-    Home,
-    /// Only for the person who asks.
-    Mine,
-}
+use crate::Audience;
 
 /// A page in a list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiCard {
-    pub of: WikiOf,
+    pub of: Audience,
     pub id: Uuid,
     /// Such as `House/Kitchen`, or empty.
     pub folder: String,
@@ -55,7 +47,7 @@ pub struct WikiPage {
 pub struct WikiLink {
     /// As it is written in the text.
     pub name: String,
-    pub of: WikiOf,
+    pub of: Audience,
     pub page: Uuid,
 }
 
@@ -130,7 +122,7 @@ pub struct WikiSource {
 /// A new page, or a change to one. Whatever others did meanwhile stays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveWikiPage {
-    pub of: WikiOf,
+    pub of: Audience,
     /// Nothing for a new one.
     pub id: Option<Uuid>,
     pub folder: String,
@@ -161,7 +153,7 @@ pub struct SavedWikiPage {
 /// An earlier version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiEdit {
-    pub of: WikiOf,
+    pub of: Audience,
     pub page: Uuid,
     pub name: String,
     pub version: u32,
@@ -175,7 +167,7 @@ pub struct WikiEdit {
 /// Something that the AI kept from a talk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiMemo {
-    pub of: WikiOf,
+    pub of: Audience,
     pub id: Uuid,
     /// The fact, in one sentence.
     pub text: String,
@@ -198,14 +190,14 @@ pub struct WikiMemo {
 /// Something that a person wants to be kept, in their own words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewWikiMemo {
-    pub of: WikiOf,
+    pub of: Audience,
     pub text: String,
 }
 
 /// Says which of two lines is right. The other one goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettleWiki {
-    pub of: WikiOf,
+    pub of: Audience,
     pub page: Uuid,
     /// The number of the one that stays.
     pub right: u32,
@@ -215,7 +207,7 @@ pub struct SettleWiki {
 /// Something that nobody knows yet.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiQuestion {
-    pub of: WikiOf,
+    pub of: Audience,
     pub id: Uuid,
     pub question: String,
     pub page: Option<String>,

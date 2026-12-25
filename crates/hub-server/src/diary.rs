@@ -5,7 +5,10 @@ use hub_agent::Agents;
 use hub_calendar::{Own, Providers, Viewer};
 use hub_files::{Diary, DiaryDay};
 use hub_home::{Home, PrivateHomes};
-use hub_protocol::calendar::{AgendaRequest, Audience, Calendar, CalendarContent, Occurrence, When};
+use hub_protocol::{
+    Audience,
+    calendar::{AgendaRequest, Calendar, CalendarContent, Occurrence, When},
+};
 use hub_vault::Vault;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -74,7 +77,7 @@ impl HomeDiary {
 /// and for the moon and the weather.
 fn weight(calendar: &Calendar, occurrence: &Occurrence) -> Option<u8> {
     let is_whole_day = matches!(occurrence.when, When::Days { .. });
-    let own = u8::from(calendar.audience != Audience::OnlyMe);
+    let own = u8::from(calendar.audience != Audience::Private);
     match &calendar.details.content {
         CalendarContent::Live { view } if view == "calendar_birthdays" => Some(BIRTHDAY),
         content if content.has_events() => (occurrence.original.is_none() || is_whole_day).then_some(1 + own),

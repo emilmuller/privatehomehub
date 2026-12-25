@@ -15,7 +15,7 @@ use std::{
 use hub_client::{
     Error, Session,
     protocol::{
-        ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, Problem, ProblemCode, Seen, Space, Tree,
+        Audience, ChangeFile, Destination, File, FileKind, NewFolder, NewUpload, Problem, ProblemCode, Seen, Tree,
         TreeItem,
     },
 };
@@ -481,7 +481,7 @@ impl Shelves {
     }
 
     fn sees(&self, user: u32, kept: &Kept) -> bool {
-        kept.item.space == Space::Household || kept.owner == user
+        kept.item.space == Audience::Home || kept.owner == user
     }
 
     fn get(&self, user: u32, id: Uuid) -> Result<&Kept, Error> {
@@ -648,8 +648,8 @@ fn change_item(shelves: &mut Shelves, user: u32, id: Uuid, change: ChangeFile) -
         if to.parent.is_some_and(|parent| all.contains(&parent)) {
             return Err(refuse(ProblemCode::BadRequest));
         }
-        if to.space == Space::Private
-            && old.space == Space::Household
+        if to.space == Audience::Private
+            && old.space == Audience::Home
             && all.iter().any(|id| shelves.items[id].owner != user)
         {
             return Err(refuse(ProblemCode::NotAllowed));
@@ -660,7 +660,7 @@ fn change_item(shelves: &mut Shelves, user: u32, id: Uuid, change: ChangeFile) -
                 let kept = shelves.items.get_mut(&id).expect("it is there");
                 kept.item.space = to.space;
                 kept.item.revision = revision;
-                if to.space == Space::Private {
+                if to.space == Audience::Private {
                     shelves.gone.push((revision, user, id));
                 }
             }

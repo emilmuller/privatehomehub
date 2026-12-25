@@ -11,8 +11,9 @@ use hub_index::{Audience, Index, Key, OUTSIDE, Reader, Source, Thing, version_of
 use hub_live::Live;
 use hub_postgres::{AccountDatabases, Database, Engine};
 use hub_protocol::{
+    self as protocol,
     search::{Find, Found},
-    wiki::{SaveWikiPage, WikiLink, WikiOf, WikiPage},
+    wiki::{SaveWikiPage, WikiLink, WikiPage},
 };
 use hub_wiki::{Cite, Evidence, For, NewMemo, Origin, Person, Sight, Step, Wiki, WikiError, Wikis, Write};
 use jiff::{Timestamp, civil::date, tz::TimeZone};
@@ -193,7 +194,7 @@ fn changed(page: &WikiPage, change: impl FnOnce(String) -> String) -> SaveWikiPa
 
 fn by_hand(name: &str, text: &str) -> SaveWikiPage {
     SaveWikiPage {
-        of: WikiOf::Home,
+        of: protocol::Audience::Home,
         id: None,
         folder: "House".into(),
         name: name.into(),
@@ -390,12 +391,15 @@ async fn people_have_the_last_word() {
     let renamed = wiki.save(&emil(), &renamed).await.unwrap().page;
     assert_eq!(page(&wiki, "The House").await.card.name, "Home sweet home");
     assert_eq!(renamed.linked_from[0].name, "Repairs");
-    let link = WikiLink { name: "the house".into(), of: WikiOf::Home, page: id };
+    let link = WikiLink { name: "the house".into(), of: protocol::Audience::Home, page: id };
     assert_eq!(page(&wiki, "Repairs").await.links, [link.clone()]);
 
     // The pages of a person lead to those of the family too.
     let own = kit.wikis.mine(emil().id).await.unwrap();
-    let mine = SaveWikiPage { of: WikiOf::Mine, ..by_hand("My plans", "Paint [[the house]], not [[the boat]]") };
+    let mine = SaveWikiPage {
+        of: protocol::Audience::Private,
+        ..by_hand("My plans", "Paint [[the house]], not [[the boat]]")
+    };
     assert_eq!(own.save(&emil(), &mine).await.unwrap().page.links, [link]);
 
     // Back to the first version, also after somebody has removed the page.
@@ -543,7 +547,7 @@ async fn what_is_private_stays_there() {
     assert!(matches!(hers.page(id, None, Sight::All).await, Err(WikiError::NotFound)));
 
     // What a person writes for themselves only is private as well, and stays so when they change it.
-    let diary = SaveWikiPage { of: WikiOf::Mine, private: true, ..by_hand("Diary", "A secret") };
+    let diary = SaveWikiPage { of: protocol::Audience::Private, private: true, ..by_hand("Diary", "A secret") };
     let diary = mine.save(&emil(), &diary).await.unwrap().page;
     let again = mine.save(&emil(), &changed(&diary, |text| text.replace("secret", "big secret"))).await.unwrap();
     assert!(again.page.lines[0].private);

@@ -7,7 +7,7 @@ use std::{
 use futures::StreamExt;
 use hub_client::{
     Error, Session,
-    protocol::{FileKind, Space, TreeItem},
+    protocol::{Audience, FileKind, TreeItem},
 };
 use hub_sync::place::{Layout, Node, Print};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ impl Export<'_> {
     /// Photos, videos and files, in the folders that people know from Explorer.
     pub async fn files(&mut self, to: &Path) -> Result<(), Error> {
         let tree = self.session.tree(None).await?;
-        let wanted = |item: &TreeItem| item.space == Space::Private || self.wanted.shared;
+        let wanted = |item: &TreeItem| item.space == Audience::Private || self.wanted.shared;
         let mut items: HashMap<Uuid, TreeItem> =
             tree.items.into_iter().filter(wanted).map(|item| (item.id, item)).collect();
         let layout = Layout::new(&items, |_| None, &HashMap::new(), &HashSet::new());

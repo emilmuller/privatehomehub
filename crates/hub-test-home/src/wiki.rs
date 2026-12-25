@@ -7,8 +7,9 @@ use anyhow::ensure;
 use hub_client::{
     Session,
     protocol::{
+        Audience,
         search::Find,
-        wiki::{NewWikiMemo, SaveWikiPage, WikiOf, WikiPage},
+        wiki::{NewWikiMemo, SaveWikiPage, WikiPage},
     },
 };
 use serde_json::{Value, json};
@@ -36,7 +37,7 @@ const LONGEST: Duration = Duration::from_secs(60);
 type Line = (&'static str, &'static str, &'static str);
 
 struct Page {
-    of: WikiOf,
+    of: Audience,
     folder: &'static str,
     name: &'static str,
     about: Line,
@@ -46,7 +47,7 @@ struct Page {
 
 const PAGES: &[Page] = &[
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "House",
         name: "Boiler",
         about: ("The heating boiler: pressure, error codes and service", BOILER_MANUAL, "Varmebo VK 24 heating boiler"),
@@ -84,7 +85,7 @@ const PAGES: &[Page] = &[
         question: None,
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "House",
         name: "Home insurance",
         about: ("What the insurance of the house covers and how to report damage", INSURANCE, "Home insurance 2026"),
@@ -98,7 +99,7 @@ const PAGES: &[Page] = &[
         question: None,
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "House",
         name: "Paint",
         about: ("Which colors the rooms and the outside are painted in", PAINT, "Paint colours"),
@@ -116,7 +117,7 @@ const PAGES: &[Page] = &[
         question: None,
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "People",
         name: "Emma",
         about: ("Emma's health, sizes and room", PENICILLIN, PENICILLIN),
@@ -132,7 +133,7 @@ const PAGES: &[Page] = &[
         question: Some("Which shoe size does Emma have, 38 or 39?"),
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "People",
         name: "Leo",
         about: ("Leo's friends", JONAS, "Leo's best friend"),
@@ -144,7 +145,7 @@ const PAGES: &[Page] = &[
         question: Some("What is the phone number of the parents of Jonas?"),
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "People",
         name: "Mia",
         about: ("What Mia cannot eat", STRAWBERRIES, "Mia cannot have strawberries"),
@@ -152,7 +153,7 @@ const PAGES: &[Page] = &[
         question: None,
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "People",
         name: "Rose",
         about: ("When Rose visits", SUNDAYS, "I come for dinner on Sundays"),
@@ -163,7 +164,7 @@ const PAGES: &[Page] = &[
         question: None,
     },
     Page {
-        of: WikiOf::Home,
+        of: Audience::Home,
         folder: "Trips",
         name: "Cabin in Geilo",
         about: ("The cabin for the winter break", CABIN, "The cabin in Geilo"),
@@ -174,7 +175,7 @@ const PAGES: &[Page] = &[
         question: None,
     },
     Page {
-        of: WikiOf::Mine,
+        of: Audience::Private,
         folder: "Presents",
         name: "Alice",
         about: ("What Alice would like", COURSE, "Alice has wished for a ceramics course"),
@@ -186,14 +187,14 @@ const PAGES: &[Page] = &[
 /// Everybody adds what they know, the keeper makes pages of it, and Bob and Alice change some of them.
 pub async fn fill(family: &Family) -> anyhow::Result<()> {
     for (who, of, text) in [
-        (&family.bob, WikiOf::Home, SERVICE),
-        (&family.alice, WikiOf::Home, PENICILLIN),
-        (&family.alice, WikiOf::Home, SIZE),
-        (&family.rose, WikiOf::Home, LARGER_SIZE),
-        (&family.alice, WikiOf::Home, JONAS),
-        (&family.rose, WikiOf::Home, SUNDAYS),
-        (&family.bob, WikiOf::Home, CABIN),
-        (&family.bob, WikiOf::Mine, COURSE),
+        (&family.bob, Audience::Home, SERVICE),
+        (&family.alice, Audience::Home, PENICILLIN),
+        (&family.alice, Audience::Home, SIZE),
+        (&family.rose, Audience::Home, LARGER_SIZE),
+        (&family.alice, Audience::Home, JONAS),
+        (&family.rose, Audience::Home, SUNDAYS),
+        (&family.bob, Audience::Home, CABIN),
+        (&family.bob, Audience::Private, COURSE),
     ] {
         who.add_wiki_memo(&NewWikiMemo { of, text: text.into() }).await?;
     }
@@ -245,9 +246,9 @@ async fn until_none_is_missing(missing: impl AsyncFn() -> anyhow::Result<Vec<&'s
 
 async fn page(who: &Session, name: &str) -> anyhow::Result<WikiPage> {
     let cards = who.wiki().await?;
-    let card = cards.iter().find(|card| card.name == name && card.of == WikiOf::Home);
+    let card = cards.iter().find(|card| card.name == name && card.of == Audience::Home);
     ensure!(card.is_some(), "The wiki has no page “{name}”");
-    Ok(who.wiki_page(WikiOf::Home, card.map(|card| card.id).unwrap_or_default()).await?)
+    Ok(who.wiki_page(Audience::Home, card.map(|card| card.id).unwrap_or_default()).await?)
 }
 
 async fn save(who: &Session, page: &WikiPage, text: String) -> anyhow::Result<()> {
@@ -270,14 +271,14 @@ async fn save(who: &Session, page: &WikiPage, text: String) -> anyhow::Result<()
 }
 
 /// What the keeper does: whose wiki it looks after, what is new, what the tools said, and how often it was asked since.
-pub fn keep(of: WikiOf, new: &str, results: &str, turn: usize) -> Say {
+pub fn keep(of: Audience, new: &str, results: &str, turn: usize) -> Say {
     let is_missing =
         |page: &&Page| page.of == of && !new.contains(&format!("- {}/{}: ", page.folder, page.name).to_lowercase());
     let missing: Vec<&Page> = PAGES.iter().filter(is_missing).collect();
     if turn > 1 {
         tracing::debug!("What the wiki says about the pages of its keeper: {results}");
     }
-    if turn == 0 && of == WikiOf::Home && !missing.is_empty() {
+    if turn == 0 && of == Audience::Home && !missing.is_empty() {
         let look = |name: &str| ("search", json!({ "query": name }));
         return Say { calls: [BOILER_MANUAL, INSURANCE, PAINT].map(look).into(), ..Say::default() };
     }

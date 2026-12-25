@@ -13,7 +13,7 @@ use common::{TestHub, family, refusal};
 use hub_client::{
     Hub as FoundHub, OldChat, OldMessage, Session,
     protocol::{
-        ChangeFile, Destination, FileKind, ProblemCode, Space,
+        Audience, ChangeFile, Destination, FileKind, ProblemCode,
         calendar::{AgendaRequest, Calendar, DeleteEvent, Occurrence, Scope},
     },
 };
@@ -150,8 +150,7 @@ async fn google_photos() {
     // It belongs to Emil alone until he shares it. A part goes where its photo goes.
     assert!(anna.photos(None, None).await.unwrap().is_empty() && anna.albums().await.unwrap().is_empty());
     assert_eq!(refusal(anna.file(clip).await.unwrap_err()), ProblemCode::NotFound);
-    let share =
-        ChangeFile { move_to: Some(Destination { space: Space::Household, parent: None }), ..Default::default() };
+    let share = ChangeFile { move_to: Some(Destination { space: Audience::Home, parent: None }), ..Default::default() };
     emil.change_file(files[1].id, &share).await.unwrap();
     assert_eq!(anna.content(clip, 0..100).await.unwrap(), "a clip that moves");
 

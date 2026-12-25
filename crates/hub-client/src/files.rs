@@ -3,9 +3,9 @@ use std::{ops::Range, path::Path, time::Duration};
 use bytes::Bytes;
 use futures::{Stream, TryStreamExt};
 use hub_protocol::{
-    Album, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos, InPhotos,
-    KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
-    PreviewSize, Rename, Replaces, Seen, Space, Tag, Tree, UploadState, WallPhoto,
+    Album, Audience, ChangeFile, Deed, Destination, Edit, Face, File, FileDetails, FolderPlace, Found, HomePhotos,
+    InPhotos, KeepPhoto, KeepsOrder, Location, NewAlbum, NewFolder, NewTag, NewUpload, PhotoFacts, PhotoSort, Photos,
+    PreviewSize, Rename, Replaces, Seen, Tag, Tree, UploadState, WallPhoto,
 };
 use jiff::{Timestamp, ZonedDateTime};
 use reqwest::{Method, header::RANGE};
@@ -26,9 +26,9 @@ pub struct Progress {
 
 impl Session {
     /// What is in a folder. At the top, photos and videos are left out, because [`wall`](Self::wall) has them. Ask again with `after` set to the number of files so far until nothing more comes.
-    pub async fn files(&self, space: Space, parent: Option<Uuid>, after: usize) -> Result<Vec<File>, Error> {
+    pub async fn files(&self, space: Audience, parent: Option<Uuid>, after: usize) -> Result<Vec<File>, Error> {
         let parent = parent.map(|id| format!("&parent={id}")).unwrap_or_default();
-        self.get(&format!("/files?space={}{parent}&after={after}", name(space))).await
+        self.get(&format!("/files?space={space}{parent}&after={after}")).await
     }
 
     pub async fn file(&self, id: Uuid) -> Result<File, Error> {
@@ -36,10 +36,10 @@ impl Session {
     }
 
     /// Photos and videos of the household and this user, newest first. `before` is the last one of the previous page.
-    pub async fn photos(&self, space: Option<Space>, before: Option<&File>) -> Result<Vec<File>, Error> {
+    pub async fn photos(&self, space: Option<Audience>, before: Option<&File>) -> Result<Vec<File>, Error> {
         let mut path = "/photos?".to_owned();
         if let Some(space) = space {
-            path += &format!("space={}&", name(space));
+            path += &format!("space={space}&");
         }
         if let Some(file) = before {
             path += &format!("before={}&before_id={}", file.taken_at, file.id);
@@ -80,9 +80,9 @@ impl Session {
 
     /// Finds files by name, folder, album, the people in them and what they show, in any language. Also what is in
     /// documents, such as pictures. `photos` leaves out everything that is not in Photos, or everything that is.
-    pub async fn search(&self, space: Option<Space>, text: &str, photos: Option<bool>) -> Result<Found, Error> {
-        let photos = photos.map(|only| if only { "true" } else { "false" });
-        let query = [("text", Some(text)), ("space", space.map(name)), ("photos", photos)];
+    pub async fn search(&self, space: Option<Audience>, text: &str, photos: Option<bool>) -> Result<Found, Error> {
+        let (space, photos) = (space.map(|space| space.to_string()), photos.map(|only| only.to_string()));
+        let query = [("text", Some(text)), ("space", space.as_deref()), ("photos", photos.as_deref())];
         read(self.send(Method::GET, "/search", |request| request.query(&query)).await?).await
     }
 
@@ -168,7 +168,7 @@ impl Session {
     pub async fn upload(
         &self,
         path: &Path,
-        space: Space,
+        space: Audience,
         parent: Option<Uuid>,
         progress: impl FnMut(Progress),
     ) -> Result<File, Error> {
@@ -206,7 +206,7 @@ impl Session {
     /// Adds a file that is not on this device, such as a note somebody begins to write.
     pub async fn add_content(
         &self,
-        space: Space,
+        space: Audience,
         parent: Option<Uuid>,
         name: String,
         content: Vec<u8>,
@@ -228,7 +228,7 @@ impl Session {
 
     async fn send_content(
         &self,
-        space: Space,
+        space: Audience,
         parent: Option<Uuid>,
         name: String,
         replaces: Option<Replaces>,
@@ -514,12 +514,5 @@ pub async fn fingerprint(file: &mut tokio::fs::File) -> std::io::Result<blake3::
             0 => return Ok(hasher.finalize()),
             n => _ = hasher.update(&buffer[..n]),
         }
-    }
-}
-
-fn name(space: Space) -> &'static str {
-    match space {
-        Space::Household => "household",
-        Space::Private => "private",
     }
 }

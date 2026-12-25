@@ -1,21 +1,21 @@
 //! What several of the screens say.
 
 use hub_app::words::ago;
-use hub_client::protocol::wiki::WikiOf;
+use hub_client::protocol::Audience;
 use hub_ui::Icon;
 use jiff::Timestamp;
 
-pub fn whose(of: WikiOf) -> &'static str {
+pub fn whose(of: Audience) -> &'static str {
     match of {
-        WikiOf::Home => "Shared",
-        WikiOf::Mine => "Private",
+        Audience::Home => "Shared",
+        Audience::Private => "Private",
     }
 }
 
-pub fn icon_of(of: WikiOf) -> Icon {
+pub fn icon_of(of: Audience) -> Icon {
     match of {
-        WikiOf::Home => Icon::People,
-        WikiOf::Mine => Icon::Lock,
+        Audience::Home => Icon::People,
+        Audience::Private => Icon::Lock,
     }
 }
 

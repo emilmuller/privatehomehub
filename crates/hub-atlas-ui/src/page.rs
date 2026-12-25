@@ -14,8 +14,8 @@ use hub_calendar_ui::Tint;
 use hub_client::{
     Error, Session,
     protocol::{
-        FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace, SavedPlace,
-        calendar::{AgendaRequest, Audience, Occurrence},
+        Audience, FindPlaces, MapArea, MapPlace, NewPlace, PhotosThere, PreviewSize, SavePlace, SavedPlace,
+        calendar::{AgendaRequest, Occurrence},
     },
 };
 use hub_files_ui::{Pictures, show_photos};

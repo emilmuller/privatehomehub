@@ -6,8 +6,8 @@ use std::{collections::BTreeMap, time::Duration};
 use hub_calendar::{Answer, Asked, Provided, Provider};
 use hub_live::{Live, To};
 use hub_protocol::{
-    WallPhoto,
-    calendar::{Audience, Look, OptionChoice, OptionKind, ProviderAbout, ProviderOption, When},
+    Audience, WallPhoto,
+    calendar::{Look, OptionChoice, OptionKind, ProviderAbout, ProviderOption, When},
 };
 use jiff::{ToSpan, civil::Date};
 use jiff_sqlx::{Timestamp as SqlTimestamp, ToSqlx};
@@ -92,7 +92,7 @@ impl Files {
             about: "The best photos of each day".into(),
             icon: "📷".into(),
             options: vec![option(ALBUM, "Album", "All photos", albums), option(PERSON, "With", "Everyone", people)],
-            offer: Some(Audience::Family),
+            offer: Some(Audience::Home),
         })
     }
 

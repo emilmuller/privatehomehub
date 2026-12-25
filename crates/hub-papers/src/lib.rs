@@ -29,8 +29,8 @@ use hub_calendar::{CalendarError, Calendars, Viewer};
 use hub_files::{Files, FilesError};
 use hub_home::{Home, HomeError, PrivateHomes};
 use hub_protocol::{
-    ChangeFile, Destination, FileKind, NewFolder, Space,
-    calendar::{Audience, DeleteEvent, EditEvent, EventDetails, Scope},
+    Audience, ChangeFile, Destination, FileKind, NewFolder,
+    calendar::{DeleteEvent, EditEvent, EventDetails, Scope},
     notices::Thing,
     papers::{Accept, NewChore, Original, Page, Paper, PaperState, Proposal, ProposalState, Suggested},
 };
@@ -127,10 +127,10 @@ impl Papers {
 
     /// Where an app puts the originals before it hands them in.
     pub async fn place(&self, reader: Reader) -> Result<Destination> {
-        self.folder(reader, Space::Private).await
+        self.folder(reader, Audience::Private).await
     }
 
-    async fn folder(&self, reader: Reader, space: Space) -> Result<Destination> {
+    async fn folder(&self, reader: Reader, space: Audience) -> Result<Destination> {
         let files = &self.0.files;
         let me = files.viewer(reader.user, reader.person, false).await?;
         let known = files.folders(&me).await?;
@@ -409,8 +409,8 @@ impl Papers {
         let calendars = self.0.calendars.calendars(reader.viewer()).await?;
         let calendar = calendars.iter().find(|calendar| calendar.id == details.calendar);
         let space = match calendar.map(|calendar| calendar.audience) {
-            Some(Audience::Family) => Space::Household,
-            _ => Space::Private,
+            Some(Audience::Home) => Audience::Home,
+            _ => Audience::Private,
         };
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         let before = details.about.len();
@@ -495,11 +495,11 @@ impl Papers {
     /// Lets everybody at home open the originals, also from the events in the family's calendars.
     pub async fn share(&self, reader: Reader, paper: Uuid) -> Result<Paper> {
         let row = self.store(reader).await?.paper(paper).await?.ok_or(PapersError::NotFound)?;
-        let to = self.folder(reader, Space::Household).await?;
+        let to = self.folder(reader, Audience::Home).await?;
         let me = self.0.files.viewer(reader.user, reader.person, false).await?;
         for id in &row.files {
             match self.0.files.file(&me, *id).await {
-                Ok(file) if file.space == Space::Private => {
+                Ok(file) if file.space == Audience::Private => {
                     self.0.files.change(&me, *id, ChangeFile { move_to: Some(to), ..Default::default() }).await?;
                 }
                 Ok(_) | Err(FilesError::NotFound) => {}

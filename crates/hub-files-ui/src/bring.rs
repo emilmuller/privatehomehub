@@ -6,7 +6,7 @@ use gpui_kit::{App, Task};
 use hub_app::{Account, failure, online};
 use hub_client::{
     Error, Session,
-    protocol::{NewFolder, Space},
+    protocol::{Audience, NewFolder},
 };
 use uuid::Uuid;
 
@@ -17,7 +17,12 @@ use crate::{
 
 /// Uploads files and folders into the folder that lies there, such as `["Projects", "Garden"]`, and makes it if there is
 /// none. The answer has what lies in it now, without what is in the folders. Folders with nothing in them are left out.
-pub fn upload_into(folder: Vec<String>, space: Space, paths: Vec<PathBuf>, cx: &App) -> Task<Result<Vec<Uuid>, Error>> {
+pub fn upload_into(
+    folder: Vec<String>,
+    space: Audience,
+    paths: Vec<PathBuf>,
+    cx: &App,
+) -> Task<Result<Vec<Uuid>, Error>> {
     let session = Account::session(cx);
     online(cx, async move {
         let mut within = None;
@@ -47,7 +52,7 @@ pub fn upload_into(folder: Vec<String>, space: Space, paths: Vec<PathBuf>, cx: &
     })
 }
 
-async fn make(session: &Session, name: String, space: Space, parent: Option<Uuid>) -> Result<Uuid, Error> {
+async fn make(session: &Session, name: String, space: Audience, parent: Option<Uuid>) -> Result<Uuid, Error> {
     Ok(session.create_folder(&NewFolder { space, parent, name, keep_out_of_photos: false }).await?.id)
 }
 

@@ -6,7 +6,8 @@ use std::time::Duration;
 use hub_client::{
     Session,
     protocol::{
-        calendar::{Audience, When},
+        Audience,
+        calendar::When,
         customize::Arrangement,
         screens::{Look, Screen, Subject, Touch},
     },
@@ -36,7 +37,7 @@ async fn event(who: &Session, title: &str, day: Date, from: i8, to: i8) -> anyho
         time_zone: TIME_ZONE.into(),
         end_time_zone: None,
     };
-    event_at(who, Audience::Family, title, "", when).await
+    event_at(who, Audience::Home, title, "", when).await
 }
 
 /// The first event with this title.

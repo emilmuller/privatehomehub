@@ -44,7 +44,7 @@ use std::{
 use hub_index::{Audience, Index, Reader};
 use hub_live::{Live, To};
 use hub_postgres::{AccountDatabase, AccountDatabases, PerAccount};
-use hub_protocol::wiki::WikiOf;
+use hub_protocol as protocol;
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -161,10 +161,10 @@ impl Wikis {
         Ok(self.wiki_of(own))
     }
 
-    pub async fn of(&self, of: WikiOf, user: Uuid) -> Result<Wiki> {
+    pub async fn of(&self, of: protocol::Audience, user: Uuid) -> Result<Wiki> {
         match of {
-            WikiOf::Home => Ok(self.home()),
-            WikiOf::Mine => self.mine(user).await,
+            protocol::Audience::Home => Ok(self.home()),
+            protocol::Audience::Private => self.mine(user).await,
         }
     }
 
@@ -240,8 +240,8 @@ impl Wikis {
 
 impl Wiki {
     /// How whoever reads it calls it.
-    fn of(&self) -> WikiOf {
-        if self.audience == Audience::Home { WikiOf::Home } else { WikiOf::Mine }
+    fn of(&self) -> protocol::Audience {
+        if self.audience == Audience::Home { protocol::Audience::Home } else { protocol::Audience::Private }
     }
 
     fn index(&self) -> &Index {

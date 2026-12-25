@@ -19,8 +19,8 @@ use futures::Stream;
 use hub_client::{
     Session,
     protocol::{
+        Audience,
         ai::{AiModel, AiProtocol, AiProvider, AiSettings, ConversationState, NewConversation},
-        wiki::WikiOf,
     },
 };
 use serde_json::{Value, json};
@@ -315,7 +315,7 @@ fn decide(messages: &[Value]) -> Say {
         return Say { text: "The wiki is up to date.", ..Say::default() };
     }
     if is_told("and you maintain the wiki of") {
-        let of = if is_told("the wiki of a family") { WikiOf::Home } else { WikiOf::Mine };
+        let of = if is_told("the wiki of a family") { Audience::Home } else { Audience::Private };
         let results: Vec<String> =
             messages[since..].iter().filter(|message| message["role"] == "tool").map(text).collect();
         return wiki::keep(of, &question, &results.join("\n"), turn);

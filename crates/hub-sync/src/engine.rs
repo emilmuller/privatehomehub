@@ -810,7 +810,7 @@ impl<R: Remote, D: Disk> Engine<R, D> {
         let mut running = Running { spot, arrives: None };
         let mut against = None;
         let mut new = NewUpload {
-            space: hub_client::protocol::Space::Private,
+            space: hub_client::protocol::Audience::Private,
             parent: None,
             name: name(&at).into(),
             mime: String::new(),

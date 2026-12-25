@@ -13,7 +13,7 @@ use hub_app::{Account, DraggedFiles, Loaded, ask_files, ask_folder, failure, onl
 use hub_client::{
     Error,
     protocol::{
-        Space,
+        Audience,
         ai::{AiEvent, Computer},
         projects::{self, Project, ProjectChange, ProjectThing},
     },
@@ -124,7 +124,7 @@ impl Details {
         self.uploading += count;
         self.trouble = None;
         cx.notify();
-        let space = if project.private { Space::Private } else { Space::Household };
+        let space = if project.private { Audience::Private } else { Audience::Home };
         // A folder cannot have these in its name.
         let name = project.name.replace(['/', '\\'], " ");
         let arrived = upload_into(vec!["Projects".into(), name], space, paths, cx);

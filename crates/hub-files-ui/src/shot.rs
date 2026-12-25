@@ -12,7 +12,7 @@ use gpui_kit::{App, Entity, RenderImage, Task};
 use hub_app::{Account, online, words};
 use hub_client::{
     Error, Session, Source,
-    protocol::{File, PreviewSize, Space, WallPhoto},
+    protocol::{Audience, File, PreviewSize, WallPhoto},
 };
 use image::imageops::FilterType;
 use uuid::Uuid;
@@ -55,7 +55,7 @@ impl Shot {
 
     /// Only whoever is signed in sees it so far.
     pub fn is_private(&self) -> bool {
-        matches!(self, Self::Hub(photo) if photo.space == Space::Private)
+        matches!(self, Self::Hub(photo) if photo.space == Audience::Private)
     }
 
     pub fn is_video(&self) -> bool {
@@ -144,13 +144,13 @@ pub fn bring_home(here: &Arc<Here>, sent: Arc<AtomicU64>, cx: &mut App) -> Task<
 
 async fn send(session: &Session, source: Source, count: impl FnMut(hub_client::Progress)) -> Result<File, Error> {
     match source {
-        Source::File(path) => session.upload(&path, Space::Household, None, count).await,
+        Source::File(path) => session.upload(&path, Audience::Home, None, count).await,
         Source::Memory { name, content } => {
             let folder: PathBuf = std::env::temp_dir().join("PrivateHomeHub").join(Uuid::now_v7().to_string());
             tokio::fs::create_dir_all(&folder).await?;
             let path = folder.join(name);
             tokio::fs::write(&path, content).await?;
-            let answer = session.upload(&path, Space::Household, None, count).await;
+            let answer = session.upload(&path, Audience::Home, None, count).await;
             let _ = tokio::fs::remove_dir_all(&folder).await;
             answer
         }

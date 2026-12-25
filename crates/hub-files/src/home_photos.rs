@@ -6,7 +6,7 @@ use std::{
 };
 
 use hub_media::{looks, traits};
-use hub_protocol::{HomePhoto, HomePhotos, HomeReason, Space, WallPhoto};
+use hub_protocol::{Audience, HomePhoto, HomePhotos, HomeReason, WallPhoto};
 use hub_vision::{Vector, Vision};
 use image::DynamicImage;
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
@@ -143,7 +143,7 @@ impl Files {
     }
 
     async fn best_for_home(&self, viewer: &Viewer, today: Date) -> Result<Vec<Candidate>> {
-        let household = [viewer.audience(Space::Household)];
+        let household = [viewer.audience(Audience::Home)];
         let mut found = self.candidates(viewer, &household, None, today).await?;
         found.retain(|it| {
             it.row.fills() && it.row.sharp.is_none_or(|sharp| sharp >= SHARP) && !is_screenshot(&it.row.name)

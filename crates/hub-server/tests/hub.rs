@@ -9,8 +9,7 @@ use futures::StreamExt;
 use hub_client::{
     Error, Hub as FoundHub, SavedSession, Session,
     protocol::{
-        Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason, Role, SavePlace,
-        calendar::Audience,
+        Audience, Changed, HubLink, LinkPurpose, Location, NewPlace, ProblemCode, RestorePointReason, Role, SavePlace,
     },
 };
 use hub_server::{Config, Maintenance};
@@ -98,8 +97,8 @@ async fn setting_up_signing_in_and_inviting() {
         let places = session.saved_places().await.unwrap();
         places.into_iter().map(|saved| saved.place.name).collect::<Vec<_>>()
     };
-    let shared = SavePlace { audience: Audience::Family, place: place("Kindergarten") };
-    let secret = SavePlace { audience: Audience::OnlyMe, place: place("Jeweller") };
+    let shared = SavePlace { audience: Audience::Home, place: place("Kindergarten") };
+    let secret = SavePlace { audience: Audience::Private, place: place("Jeweller") };
     let (shared, secret) = (first.save_place(&shared).await.unwrap(), first.save_place(&secret).await.unwrap());
     assert_eq!(names(&first).await, ["Jeweller", "Kindergarten"]);
     assert_eq!(names(&anna_session).await, ["Kindergarten"]);

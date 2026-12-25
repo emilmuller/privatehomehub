@@ -19,8 +19,8 @@ use hub_app::{
 use hub_client::{
     Error, Session, Topics,
     protocol::{
-        Album, ChangeFile, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary, PhotoSort,
-        Space, WallPhoto, homes::ALBUMS,
+        Album, Audience, ChangeFile, Destination, File, Guess, InPhotos, NewAlbum, NewTag, Person, PersonSummary,
+        PhotoSort, WallPhoto, homes::ALBUMS,
     },
 };
 use hub_talk_ui::Listener;
@@ -577,7 +577,7 @@ impl Photos {
     }
 
     /// Copies photos of another home to this one, where they stay.
-    fn keep(&mut self, space: Space, cx: &mut Context<Self>) {
+    fn keep(&mut self, space: Audience, cx: &mut Context<Self>) {
         self.with_chosen(cx, move |session, id| async move {
             session.copy_file(id, Destination { space, parent: None }).await.map(drop)
         });
@@ -596,10 +596,10 @@ impl Photos {
             self.chosen.clear();
         }
         let shown = self.shown.iter().flat_map(|shown| shown.iter());
-        let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Space::Private);
+        let is_private = shown.into_iter().any(|it| it.id == photo && it.space == Audience::Private);
         let (to, words, icon) = match is_private {
-            true => (Space::Household, "Share with everyone at home", Icon::People),
-            false => (Space::Private, "Make private", Icon::Lock),
+            true => (Audience::Home, "Share with everyone at home", Icon::People),
+            false => (Audience::Private, "Make private", Icon::Lock),
         };
         let mut all: Vec<(Picked, Does)> = vec![
             (Picked::from("Open").icon(Icon::Eye), Box::new(move |this, window, cx| this.open(index, window, cx))),
@@ -613,7 +613,7 @@ impl Photos {
             ),
         ];
         // These concern all that are chosen, if it is one of them.
-        let with_all = |does: fn(&mut Photos, Space, &mut Context<Photos>)| -> Does {
+        let with_all = |does: fn(&mut Photos, Audience, &mut Context<Photos>)| -> Does {
             Box::new(move |this, _, cx| {
                 if !this.chosen.contains(&photo) {
                     this.chosen.only(photo);
@@ -631,8 +631,8 @@ impl Photos {
                 });
                 all.push((Picked::from(words).icon(icon), does as Does));
             };
-            keep("Save a copy for everyone at home", Icon::People, Space::Household);
-            keep("Save a private copy", Icon::Lock, Space::Private);
+            keep("Save a copy for everyone at home", Icon::People, Audience::Home);
+            keep("Save a private copy", Icon::Lock, Audience::Private);
             if let Some(album) = self.album_to_fill() {
                 let leave = Picked::from("Remove from album").icon(Icon::Album).divided();
                 all.push((
@@ -726,7 +726,7 @@ impl Photos {
         can_undo(move |session| each(session, ids, back), cx);
     }
 
-    fn move_chosen(&mut self, space: Space, cx: &mut Context<Self>) {
+    fn move_chosen(&mut self, space: Audience, cx: &mut Context<Self>) {
         self.with_chosen(cx, move |session, id| async move {
             let to = Destination { space, parent: None };
             let change = ChangeFile { move_to: Some(to), whole: true, ..Default::default() };
@@ -787,8 +787,8 @@ impl Photos {
             let to = Showing::Album(album.id);
             let icon = match (&album.home, album.space) {
                 (Some(_), _) => Icon::Named("homes"),
-                (None, Space::Private) => Icon::Lock,
-                (None, Space::Household) => Icon::Named("image"),
+                (None, Audience::Private) => Icon::Lock,
+                (None, Audience::Home) => Icon::Named("image"),
             };
             let count = Some(words::count(album.count).into());
             let item = side_item(album.id, icon, album.name.clone(), count, is_exactly(&to), cx).pl(px(24.));
@@ -1241,8 +1241,8 @@ impl Photos {
         let count = if self.lasso.is_some() { 0 } else { self.chosen.len() };
         if self.is_away() {
             let keep = [
-                ("keep-home", "Save a shared copy", Icon::People, Space::Household),
-                ("keep-mine", "Save a private copy", Icon::Lock, Space::Private),
+                ("keep-home", "Save a shared copy", Icon::People, Audience::Home),
+                ("keep-mine", "Save a private copy", Icon::Lock, Audience::Private),
             ];
             let mut keep = Vec::from(keep.map(|(id, words, icon, space)| {
                 let button = Button::new(id, words).icon(icon).kind(Kind::Subtle);
@@ -1258,18 +1258,18 @@ impl Photos {
             return bar(count, |_: &mut Window, _: &mut App| keep, none, window, cx);
         }
         let all_mine = self.shown.iter().flat_map(|shown| shown.iter()).filter(|p| self.chosen.contains(&p.id));
-        let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Space::Private);
+        let (private, shared): (Vec<_>, Vec<_>) = all_mine.partition(|photo| photo.space == Audience::Private);
         let (to, words, icon) = if shared.is_empty() && !private.is_empty() {
-            (Space::Household, "Share", Icon::People)
+            (Audience::Home, "Share", Icon::People)
         } else {
-            (Space::Private, "Make private", Icon::Lock)
+            (Audience::Private, "Make private", Icon::Lock)
         };
         let this = cx.entity().downgrade();
         let into_album = pick::album(
             "chosen-album",
             pick::quiet("chosen-album-button", "Add to album", Icon::Album),
             self.albums.ready().cloned().unwrap_or_default(),
-            if shared.is_empty() { Space::Private } else { Space::Household },
+            if shared.is_empty() { Audience::Private } else { Audience::Home },
             {
                 let this = this.clone();
                 move |album, _, cx| {
@@ -1663,8 +1663,8 @@ fn around(wall: &[WallPhoto], today: Date, year: i16) -> &[WallPhoto] {
 fn album_card(album: &Album) -> Option<Card> {
     let text = match (&album.home, album.space) {
         (Some(home), _) => format!("From {}, {}", home.name, photos(album.count)),
-        (None, Space::Private) => format!("Private, {}", photos(album.count)),
-        (None, Space::Household) => photos(album.count).to_string(),
+        (None, Audience::Private) => format!("Private, {}", photos(album.count)),
+        (None, Audience::Home) => photos(album.count).to_string(),
     };
     Some(Card {
         title: album.name.clone().into(),
