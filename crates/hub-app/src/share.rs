@@ -89,6 +89,15 @@ pub fn access_words(access: Access) -> &'static str {
     }
 }
 
+/// What another home gets with it, for before somebody picks it.
+fn access_means(access: Access) -> &'static str {
+    match access {
+        Access::Busy => "Only when you're busy, without any details",
+        Access::Read => "All of it, without changing anything",
+        Access::Edit => "All of it, and they can add and change things",
+    }
+}
+
 /// Asks who can see something at home, which other homes can, and what those can do with it.
 pub fn share(thing: ToShare, window: &mut Window, cx: &mut App) {
     if thing.items.is_empty() {
@@ -278,10 +287,11 @@ impl Share {
             (_, HomeState::Away { .. }) => Some("Offline".into()),
             _ => None,
         };
-        let options = std::iter::once("Not shared").chain(sharing.ways.iter().map(|way| access_words(*way)));
+        let ways = sharing.ways.iter().map(|way| Picked::from(access_words(*way)).note(access_means(*way)));
+        let options = std::iter::once(Picked::from("Not shared")).chain(ways);
         let selected = access.and_then(|access| sharing.ways.iter().position(|way| *way == access));
         let (this, ways) = (cx.weak_entity(), sharing.ways.clone());
-        let choice = Choice::new(("access", id.as_u64_pair().1), options.map(Picked::from).collect(), {
+        let choice = Choice::new(("access", id.as_u64_pair().1), options.collect(), {
             Some(selected.map_or(0, |index| index + 1))
         })
         .width(px(186.))

@@ -29,7 +29,9 @@ pub const WIDTH: f32 = 236.;
 /// Left and right of what is in it.
 const PADDING: f32 = 8.;
 /// September with its year goes next to the two buttons from here on.
-const ROOM_FOR_MONTH: f32 = 184.;
+fn room_for_month() -> f32 {
+    pt(184.).into()
+}
 
 /// The panel on the left: a small month to get around quickly, and the calendars.
 pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
@@ -139,7 +141,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
         div().flex().h(high(26.)).children(days.collect::<Vec<_>>())
     });
     let weeks: Vec<_> = weeks.collect();
-    let month = page.small.strftime(if room < ROOM_FOR_MONTH { "%b %Y" } else { "%B %Y" }).to_string();
+    let month = page.small.strftime(if room < room_for_month() { "%b %Y" } else { "%B %Y" }).to_string();
     div()
         .flex()
         .flex_none()
@@ -155,13 +157,7 @@ fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -
                 .child(on),
         )
         .child(
-            div()
-                .flex()
-                .pb(px(2.))
-                .text_caption(&style)
-                .text_size(pt(11.))
-                .text_color(c.text_tertiary)
-                .children(names.collect::<Vec<_>>()),
+            div().flex().pb(px(2.)).text_fine(&style).text_color(c.text_tertiary).children(names.collect::<Vec<_>>()),
         )
         .children(weeks)
         .into_any_element()
@@ -186,7 +182,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut
                 .justify_center()
                 .size(px(circle))
                 .rounded_full()
-                .text_size(pt(11.5))
+                .text_fine(&style)
                 .text_color(match (is_today, outside) {
                     (true, _) => c.on_accent,
                     (_, true) => c.text_disabled,

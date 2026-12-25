@@ -35,7 +35,7 @@ impl Composer {
         }
         self.is_sending = true;
         let words = match at {
-            Some(at) => format!("Scheduled for {}", when::said_of(at)),
+            Some(at) => format!("Scheduled for {}", when::until(at)),
             None => "Sending…".to_owned(),
         };
         let done = move |this: &mut Self, answer: Result<Draft, Error>, _: &mut Window, cx: &mut Context<Self>| {

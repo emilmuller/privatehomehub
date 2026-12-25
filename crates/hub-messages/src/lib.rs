@@ -21,7 +21,7 @@ mod signals;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -77,8 +77,10 @@ struct Inner {
     /// The page that guests open, if it is not the usual one.
     guest_page: Option<String>,
     renewing_links: tokio::sync::Mutex<()>,
-    /// Which chats have a change in their calls, or among their guests. Taken by [`Messages::work`].
-    changed: Mutex<Option<[UnboundedReceiver<Uuid>; 2]>>,
+    /// Which chats have a change in their calls. Only [`Messages::work`] listens.
+    changed_calls: tokio::sync::Mutex<UnboundedReceiver<Uuid>>,
+    /// Which chats have a change among their guests.
+    changed_guests: tokio::sync::Mutex<UnboundedReceiver<Uuid>>,
 }
 
 /// How people without an account reach this hub.
@@ -160,23 +162,21 @@ impl Messages {
             far_guests: Default::default(),
             guest_page: page,
             renewing_links: Default::default(),
-            changed: Mutex::new(Some([changed_calls, changed_guests])),
+            changed_calls: changed_calls.into(),
+            changed_guests: changed_guests.into(),
         })))
     }
 
     /// Keeps up with other homes, throws away what everybody has, and tells people about calls and guests, for as long
     /// as the hub runs.
     pub async fn work(self) {
-        let changed = self.0.changed.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some([calls, guests]) = changed {
-            tokio::join!(
-                self.clone().follow_calls(calls),
-                self.clone().follow_guests(guests),
-                self.clone().follow_homes(),
-                self.clone().fetch_files(),
-                self.throw_away()
-            );
-        }
+        tokio::join!(
+            self.clone().follow_calls(),
+            self.clone().follow_guests(),
+            self.clone().follow_homes(),
+            self.clone().fetch_files(),
+            self.throw_away()
+        );
     }
 
     async fn throw_away(self) {

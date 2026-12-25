@@ -12,8 +12,8 @@ use hub_client::protocol::{
     wiki::{NewWikiMemo, WikiCard, WikiEdit, WikiQuestion},
 };
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Scrolls, StyledText, Tone, Toolbar, badge,
-    motion::Rise, row, screen, smooth,
+    ActiveStyle, Button, Card, Field, Icon, Kind, Notice, PAGE_WIDTH, Scrolls, StyledText, Tone, Toolbar, badge, high,
+    motion::Rise, row, screen, smooth, wide,
 };
 use uuid::Uuid;
 
@@ -247,7 +247,7 @@ impl Overview {
                     .flex_col()
                     .gap(px(5.))
                     .min_w_0()
-                    .h(px(128.))
+                    .h(high(128.))
                     .p(px(16.))
                     .rounded(style.metrics.card_radius)
                     .bg(c.card)
@@ -290,7 +290,7 @@ impl Overview {
             .flex()
             .flex_wrap()
             .gap(px(12.))
-            .children(tiles.into_iter().map(|tile| div().flex_1().min_w(px(240.)).child(tile)));
+            .children(tiles.into_iter().map(|tile| div().flex_1().min_w(wide(240.)).child(tile)));
         part("Recently updated", None, grid, cx)
     }
 

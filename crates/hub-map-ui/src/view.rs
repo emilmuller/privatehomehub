@@ -12,7 +12,7 @@ use gpui_kit::{
     ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, canvas, div, point, px, quad, rgb, size,
 };
 use hub_map::{Lettering, Sight, Spot, Tile, World};
-use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, pt, takes_steps};
+use hub_ui::{ActiveStyle, Icon, StyledText, progress_ring, takes_steps};
 use uuid::Uuid;
 
 use crate::{
@@ -700,9 +700,7 @@ impl MapView {
             .py(px(1.))
             .rounded(px(6.))
             .bg(style.colors.flyout.opacity(0.66))
-            .text_caption(&style)
-            .text_size(pt(10.5))
-            .line_height(pt(14.))
+            .text_fine(&style)
             .text_color(style.colors.text_secondary)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| {

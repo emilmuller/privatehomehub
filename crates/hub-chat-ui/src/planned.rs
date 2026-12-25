@@ -177,7 +177,7 @@ impl Render for Planned {
             .flex()
             .gap(px(12.))
             .child(Icon::Eye.size(px(16.)).mt(px(3.)).text_color(c.accent_text))
-            .child(div().flex_1().min_w_0().text_strong(&style).line_height(px(22.)).child(summary.clone()))
+            .child(div().flex_1().min_w_0().text_strong(&style).child(summary.clone()))
             .child(
                 div()
                     .flex_none()

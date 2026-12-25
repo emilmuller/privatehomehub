@@ -4,8 +4,8 @@ use std::{collections::HashSet, time::Duration};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, ElementId, SharedString, Subscription, Task, WeakEntity,
-    Window, div, px,
+    AnyWindowHandle, App, ClickEvent, ClipboardItem, Context, ElementId, SharedString, Task, WeakEntity, Window, div,
+    px,
 };
 use hub_app::{Reveals, failure, online, reveals, words::until};
 use hub_call_in::{Waiting, link_of};
@@ -15,7 +15,7 @@ use hub_client::{
     messenger::{Address, ChatKind, ChatView, Wish},
     protocol::chats::Contact,
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Icon, Style, StyledText, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Follows, Icon, Style, StyledText, smooth};
 use uuid::Uuid;
 
 use crate::{
@@ -131,7 +131,7 @@ pub(crate) fn who_wants_to_join(waiting: &[Waiting]) -> String {
 /// The small window about whoever wants to join.
 struct AtDoor {
     calls: WeakEntity<Calls>,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl AtDoor {

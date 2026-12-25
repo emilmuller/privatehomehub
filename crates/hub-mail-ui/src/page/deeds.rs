@@ -1,6 +1,10 @@
 //! What somebody does with conversations, from the buttons, the menus and the keys. It shows at once, and can be undone.
 
-use super::*;
+use hub_app::did_not_work;
+use hub_client::protocol::mail::Erase;
+use hub_ui::Sure;
+
+use super::{writing::next_of, *};
 use crate::{labels, when};
 
 /// What a menu offers.
@@ -14,14 +18,17 @@ pub(super) enum Deed {
     /// Asks which folder.
     MoveTo,
     Block(Party),
+    /// Deletes them permanently.
+    Erase,
     /// Makes a rule that begins with this sender.
     Rule(Party),
 }
 
 impl MailPage {
-    /// Those that a key or a button is about.
+    /// The conversations that a key or a button is about. Among the drafts, that is never the one that a draft answers.
     pub(super) fn meant(&self, cx: &App) -> Vec<Uuid> {
         match self.chosen.is_empty() {
+            _ if self.lists_drafts(cx) => Vec::new(),
             true => self.open.iter().map(|open| open.read(cx).id).collect(),
             false => self.chosen.iter().copied().collect(),
         }
@@ -151,10 +158,101 @@ impl MailPage {
             return None;
         }
         // Where there is no list next to it, somebody goes back to it.
-        let lines = self.list.ready()?;
-        let at = lines.iter().position(|line| threads.contains(&line.id))?;
-        let stays = |line: &&ThreadLine| !threads.contains(&line.id);
-        Some(lines[at..].iter().find(stays).or(lines[..at].iter().rfind(stays)).map(|line| line.id))
+        self.list.ready()?.iter().any(|line| threads.contains(&line.id)).then(|| next_of(&self.listed(cx), threads))
+    }
+
+    /// What the key for that means here. What is in the trash already can only go permanently.
+    pub(super) fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.place(cx) {
+            _ if self.lists_drafts(cx) => self.delete_drafts(self.meant_drafts(cx), window, cx),
+            Place::Trash | Place::Spam => self.ask_to_erase(self.meant(cx), window, cx),
+            _ => self.change(self.meant(cx), Change::Move(FolderRole::Trash), window, cx),
+        }
+    }
+
+    /// Asks first, because nobody can take this back.
+    pub(super) fn ask_to_erase(&mut self, threads: Vec<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        let mailboxes: BTreeSet<Uuid> = self.known(&threads, cx).iter().map(|line| line.mailbox).collect();
+        let (title, what) = match threads.len() {
+            0 => return,
+            1 => ("Permanently delete this conversation?".to_owned(), "It's"),
+            count => (format!("Permanently delete {count} conversations?"), "They're"),
+        };
+        let from = self.services(|mailbox| mailboxes.contains(&mailbox.id), cx);
+        let erase = self.erases(Erase::Threads(threads), window, cx);
+        Sure::lose(title, words::erases(what, &from), "Delete permanently", erase, window, cx);
+    }
+
+    /// The same for everything in the trash or among the spam, also what the list has not loaded yet.
+    pub(super) fn ask_to_empty(&mut self, role: FolderRole, window: &mut Window, cx: &mut Context<Self>) {
+        let mailbox = self.mailbox;
+        let (title, yes) = match role {
+            FolderRole::Spam => ("Permanently delete all spam?", "Delete all spam"),
+            _ => ("Empty the trash?", "Empty trash"),
+        };
+        let from = self.services(|one| mailbox.is_none_or(|id| id == one.id), cx);
+        let erase = self.erases(Erase::All { role, mailbox }, window, cx);
+        Sure::lose(title, words::erases("All emails in there are", &from), yes, erase, window, cx);
+    }
+
+    /// Does it once somebody has said yes, which they do in the middle of an event of the same window.
+    fn erases(&self, erase: Erase, window: &Window, cx: &Context<Self>) -> impl Fn(&mut App) + use<> {
+        let (this, window) = (cx.weak_entity(), window.window_handle());
+        move |cx| {
+            let (this, erase) = (this.clone(), erase.clone());
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.erase(erase, window, cx));
+                });
+            });
+        }
+    }
+
+    /// Where else mail is, by the names that people know.
+    fn services(&self, is_meant: impl Fn(&Mailbox) -> bool, cx: &App) -> Vec<String> {
+        let mailboxes = self.post.read(cx).mailboxes.ready().into_iter().flatten();
+        let names: BTreeSet<String> =
+            mailboxes.filter(|mailbox| is_meant(mailbox)).map(words::service).map(str::to_owned).collect();
+        names.into_iter().collect()
+    }
+
+    fn erase(&mut self, erase: Erase, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.place(cx);
+        let gone = match &erase {
+            Erase::Threads(threads) => threads.clone(),
+            Erase::All { .. } => self.listed(cx),
+        };
+        let opened = self.opened(cx).filter(|id| gone.contains(id));
+        let next = opened.map(|_| next_of(&self.listed(cx), &gone));
+        self.chosen.clear();
+        self.asked += 1;
+        self.is_loading_more = false;
+        if let Loaded::Ready(lines) = &mut self.list {
+            lines.retain(|line| !gone.contains(&line.id));
+        }
+        let session = Account::session(cx);
+        let answer = online(cx, async move {
+            // Only what is in the trash can go. From elsewhere it takes the same way, in one step for the person.
+            if let (Erase::Threads(threads), false) = (&erase, matches!(place, Place::Trash | Place::Spam)) {
+                session.change_mail(threads.clone(), Change::Move(FolderRole::Trash)).await?;
+            }
+            session.erase_mail(&erase).await
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = answer {
+                    did_not_work("Couldn't delete the emails permanently.", &error, cx);
+                }
+                this.load(cx);
+            });
+        })
+        .detach();
+        match next {
+            Some(Some(next)) => self.show(next, window, cx),
+            Some(None) => self.close(cx),
+            None => cx.notify(),
+        }
     }
 
     /// Shows it at once. The hub says the same a moment later.
@@ -261,13 +359,17 @@ impl MailPage {
         }
 
         let moves = [
-            (FolderRole::Inbox, "Move to inbox", ENVELOPE, None),
+            (FolderRole::Inbox, "Move to inbox", INBOX, None),
             (FolderRole::Archive, "Archive", Icon::Archive, Some("E")),
             (FolderRole::Trash, "Move to trash", Icon::Delete, Some("Del")),
             (FolderRole::Spam, "Report spam", Icon::Named("not-allowed"), Some("!")),
         ];
         let mut is_first = true;
         for (role, words, icon, keys) in moves {
+            if is_gone && role == FolderRole::Trash {
+                add(Picked::from("Delete permanently").icon(ERASE).keys("Del"), Deed::Erase);
+                continue;
+            }
             // Only where that changes something. In the inbox and its like, nothing has to go back.
             let is_there = !words::leaves(place, Change::Move(role));
             let is_odd = role == FolderRole::Inbox && !matches!(place, Place::Archive | Place::Spam | Place::Trash);
@@ -344,6 +446,7 @@ impl MailPage {
             Deed::Label => self.ask_label(threads, spot, window, cx),
             Deed::MoveTo => self.ask_folder(threads, spot, window, cx),
             Deed::Block(who) => self.block(threads, who, window, cx),
+            Deed::Erase => self.ask_to_erase(threads, window, cx),
             Deed::Rule(who) => RuleForm::begin(&who, window, cx),
         }
     }

@@ -28,8 +28,21 @@ pub struct Look {
     pub width: f32,
     /// How many pixels a point has.
     pub scale: f32,
-    /// What is behind it, if that is dark: red, green and blue.
-    pub dark: Option<[u8; 3]>,
+    /// How many times larger than the sender made it, for people who want larger text.
+    pub text: f32,
+    pub paper: Paper,
+    /// Without the parts that whoever hands it over has marked with `data-earlier`.
+    pub hides_earlier: bool,
+}
+
+/// What a page is drawn on. The colours are red, green and blue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paper {
+    White,
+    /// A page that was made for white paper looks as if it was made for this.
+    Toned([u8; 3]),
+    /// It has no paper and no room at its sides, because it stands among other things. They have this colour behind them.
+    Clear([u8; 3]),
 }
 
 /// A page that is open. It goes when this does.
@@ -42,6 +55,7 @@ enum Ask {
     Point(f32, f32),
     Press { x: f32, y: f32, clicks: usize },
     Drag(f32, f32),
+    SelectAll,
     Clear,
 }
 
@@ -133,6 +147,10 @@ impl Page {
         let _ = self.0.send(Ask::Drag(x, y));
     }
 
+    pub fn select_all(&self) {
+        let _ = self.0.send(Ask::SelectAll);
+    }
+
     /// Selects nothing any more.
     pub fn clear(&self) {
         let _ = self.0.send(Ask::Clear);
@@ -155,6 +173,7 @@ fn run(html: &str, asked: &Receiver<Ask>, say: &dyn Fn(Said)) -> Option<()> {
                 Ask::Point(x, y) => point = Some((x, y)),
                 Ask::Press { x, y, clicks } => drawing.press(x, y, clicks),
                 Ask::Drag(x, y) => drawing.drag(x, y),
+                Ask::SelectAll => drawing.select_all(),
                 Ask::Clear => drawing.clear(),
             }
         }

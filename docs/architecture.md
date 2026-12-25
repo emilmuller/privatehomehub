@@ -220,7 +220,7 @@ flowchart LR
 | `hub-index` | Everything in the hub that can be found, on a shelf for each group of people that may see it. Every part of the hub tells it what it has. |
 | `hub-reader` | Gets the words out of PDFs, office documents, mails, scans and photos, and draws the pages of PDFs |
 | `hub-papers` | Letters, invoices and invitations: reads them and proposes what to remember because of them |
-| `hub-page` | Draws an email as its sender designed it, light or dark, without a browser and without any way into the internet |
+| `hub-page` | Draws an email with the formatting of its sender, light or dark, without a browser and without any way into the internet |
 | `hub-mail` | The mailboxes people have elsewhere: keeps a copy at home, sends, and has the AI sort what comes in |
 | `hub-pretend-mail` | A mail service that is only made up, for tests and the test home |
 | `hub-pretend-storage` | A made-up storage service that speaks S3 (with Deep Archive) and WebDAV, and remembers everything it was sent, for tests |
@@ -263,6 +263,7 @@ flowchart LR
 | `hub-keeper` | Keeps the hub running, puts new versions in place and goes back when one does not work. Knows nothing about homes. |
 | `hub-updates` | When the hub looks for a new version and installs it, and handing the app its own |
 | `hub-setup` | Puts the app onto this computer, and the hub onto this one or one that is reached with SSH |
+| `hub-installer` | `PrivateHomeHubSetup.exe`, the packed app and what unpacks it |
 | `hub-publish` | `homehub-release`, which packs and signs a version |
 | `hub-stamp` | Puts the icon and the version into the programs for Windows |
 | `hub-server` | Puts the server together |
@@ -353,7 +354,8 @@ A user interface crate depends on `hub-app` and `hub-ui` and exports a `Section`
 - `Section::finds` adds what only the app knows to the search for everything, such as chats, which the hub cannot read. The index of the hub finds the rest, `creates` says what Ctrl+N makes, and `reopens` brings back the smaller windows of a section, such as one chat, when the app starts again.
 - `failure(&error, cx)` turns an error into words and notices when the user was signed out. `words` also has dates and sizes.
 - `cx.style()` has the colours, sizes and fonts of the platform. Use them and the controls in `hub-ui` instead of your own, and add what is missing there, so that it exists once and suits Windows, macOS and GNOME.
-- Everyone can choose how large text is (`TextSize`), so a size of text or a line in the code goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
+- Text has a name from the type ramp, such as `text_body`, and never a size of its own. What people read from beginning to end is `text_reading`, in a column no wider than `metrics.measure`. [reading.md](reading.md) has the rules and the research behind them, and `cargo test -p hub-wording` checks them.
+- Everyone can choose how large text is (`TextSize`) and in which font they read (`ReadingFont`), so the size of an icon beside text goes through `pt`, and the height or width of what is around text through `high` and `wide`. `px` is for everything else.
 - `PlaceSearch` finds a place on the map, and `SavedPlaces` offers those that are saved already below any field that asks for one.
 - `gpui-kit` brings the matching `gpui`. Never add `gpui` on its own.
 
@@ -390,6 +392,7 @@ Rules:
 
 - The administrator role only connects to the `postgres` database, never to `home` or a copy of it. Code left there could otherwise run with full rights.
 - Get connections to `home` from `Home::connection()`. It waits while a restore point is being made.
+- Every open connection is a process that takes a few megabytes, and a home has dozens of databases. So a connection is closed after two minutes (`provision.rs`), and opened again when it is needed. Only one that listens for changes stays open.
 - Migrations of `home` meet tables that may have changed on their own, so they check before they change.
 - Something private to one person never goes into `home`, because everyone's AI can read `home`. It belongs into that person's own database, which `hub_home::PrivateHomes::open` creates on first use and which looks and behaves like `home`. The AI then gets the connection of the person it works for and no other, so PostgreSQL enforces the privacy and not a prompt.
 - What only some people at home see goes into the database of their group, see [Who sees what](#who-sees-what).
@@ -571,11 +574,13 @@ There is one way to build something, and that is a program (`hub-screens`). Befo
 
 **The icons** are our own (`hub-icons`). `drawings.txt` describes them on a grid of 24 by 24, a few words for each shape, and the program draws each one for the number of pixels it gets on this screen: edges and lines lie on whole pixels, and details that do not fit are left out. So they are as sharp at 150 % as at 100 %. Every icon is drawn in lines in the color of the text, with a detail in the accent color, for menus, buttons and lists. Things, such as a calendar, are also painted, and a large icon that is not given a color shows itself that way: on Home, and with `.painted()` also in the title of a page. On the taskbar they always are. The painted ones share one small family, blue in three depths with grey and white. Amber, red and green are only there where they say something, and a test keeps it at that. A theme can lead with another color than blue (`Style::lead`): then all the others turn with it and stay as light as they were, except those three. The icon of the app and those on the taskbar are blue in every theme. On a button that has a color itself the lines are all in one color, without anybody asking for it. A new icon is a few lines in `drawings.txt`, and `cargo run -p hub-icons --example sheet -- /tmp/icons.png 16,24,48 calendar` shows it. The hub uses the same list, so the AI knows which icons it can give the screens it makes.
 
-**The assistant** has one icon everywhere: two arcs around a small light. In menus and on buttons it is `Icon::Assistant`, also for everything that is done with AI. Where the assistant itself is meant, and while it works, it is `AssistantIcon`, whose arcs circle the light. `hub_icons::parts` hands out the shapes of a painted icon one by one, and `AssistantIcon` gives each a `TimedTransformation`. The graphics card moves those in every picture of the screen, and nothing in the window is drawn again for it. Whatever turns or pulses for longer than a moment should be done that way, as `progress_ring` is, because an animation that asks for the next frame draws the whole page around it each time. `cargo run -p hub-ui --example assistant_icon` counts that.
+**The assistant** has one icon everywhere: a big sparkle and two small ones, the sign that people know for AI. Nothing else gets sparkles, so that they keep that meaning. In menus and on buttons it is `Icon::Assistant`, also for everything that is done with AI. Where the assistant itself is meant, and while it works, it is `AssistantIcon`, whose big sparkle turns while the small ones take turns to shine. `hub_icons::parts` hands out the shapes of a painted icon one by one, and `AssistantIcon` gives each a `TimedTransformation`. The graphics card moves those in every picture of the screen, and nothing in the window is drawn again for it. Whatever turns or pulses for longer than a moment should be done that way, as `progress_ring` is, because an animation that asks for the next frame draws the whole page around it each time. `cargo run -p hub-ui --example assistant_icon` counts that.
 
 **Movement** answers at once and never makes anybody wait. What follows the pointer is a spring, so that it can change its mind halfway. If the system is set to show no animations, there are none. Each step of a mouse wheel is a short glide in every window (`glide.rs` in `hub-ui`), and whatever scrolls has nothing to do for it. Something where a step of the wheel is one thing, such as an hour of the weather, has `takes_steps()` in it.
 
-**One page becomes the next.** A page knows nothing when it opens, because everything is with the hub. So the page that is there stays until the next one has what it needs, and then one fades into the other (`turn.rs` in `hub-ui`). Whoever has a place where pages take turns gives it to `turns(id, page, window, cx)`, or to `Turn` if the pages are not views. `Loaded` says by itself that its first answer is on its way. Anything else that a page waits for keeps a `Coming` until it is there. After a quarter of a second the new page comes anyway and says what it is waiting for, because whoever clicks wants an answer. What came with a page doesn't appear by itself, so `rise` does nothing on a page that has everything.
+**One page becomes the next.** A page knows nothing when it opens, because everything is with the hub. So the page that is there stays until the next one has what it needs, and then one fades into the other (`turn.rs` in `hub-ui`). Whoever has a place where pages take turns gives it to `turns(id, page, window, cx)`, or to `Turn` if the pages are not views. Everything that goes through `online` is waited for by itself. Only what doesn't ask the hub, such as a picture from the disk, keeps a `Coming` until it is there. A window does the same before it shows for the first time (`Arrival`, in `windows.rs`). After a quarter of a second the new page comes anyway and says what it is waiting for, because whoever clicks wants an answer. What came with a page doesn't appear by itself, so `rise` does nothing on a page that has everything.
+
+**People see what a choice leads to before they pick it.** An option in a list says it in a few words under its name (`Picked::note`), and one in a row of buttons while the pointer rests on it (`Segmented::notes`). What the picked one means also stands beside it.
 
 **Everything that scrolls has a scrollbar**, and it is always there, so that people see that there is more. Write `.scrolls()` instead of `overflow_y_scroll()`, `.scrolls_sideways()` for a row, and `with_bar(list, &handle)` around a `uniform_list` or `list`. The bar gets wider under the pointer, and it can be dragged. `.bar(false)` is only for a place that shows in another way where it is, such as the years beside the photos.
 
@@ -633,13 +638,15 @@ A hub that cannot start writes the reason into `trouble.txt` in its data folder,
 
 The log is in `logs` in the data folder, and the one of the keeper in `update-hub` next to the programs.
 
+What a part of the hub does in the background, such as fetching mail, is a job in `hub-server/src/jobs.rs`. `Hub::start` hands it over with `Jobs::keep`, under the name of the page in the app that it belongs to. After a crash the job starts again, first after a second and then after longer pauses, up to ten minutes. If it crashes three times in a row, the owner and the administrators see a notice on Home. So a job has to be able to start again: it reads what is left to do from its database, and it doesn't take anything out of its struct that it needs the next time. Work on many things, such as mailboxes, letters or photos, catches a crash for each of them, so that one bad photo doesn't stop the others.
+
 Only one hub can use a data folder. If the last one was killed, the next one finds its PostgreSQL still running, stops it and starts its own.
 
 ## Installing
 
 Everything that is installed belongs to the user who installs it, so nothing asks for an administrator, and the programs can replace themselves later. They are in `%LOCALAPPDATA%\Programs\PrivateHomeHub` on Windows and in `~/.local/lib/private-home-hub` on Linux. The data is elsewhere, and nothing that installs, updates or removes programs touches it.
 
-- **The app.** `PrivateHomeHubSetup.exe` is the app itself under another name. When somebody opens it, it puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
+- **The app.** `PrivateHomeHubSetup.exe` (`hub-installer`) holds the packed app, unpacks it into a temporary folder and starts it with `--install`. The app then puts itself in place, adds itself to the Start menu and to the list of apps in the settings of Windows, and opens from there. It asks nothing, because everything there is to choose comes in the app. `--uninstall` takes the programs away again, which is what the settings of Windows call.
 - **The hub.** `homehub-server install` is the only thing that puts a hub in place: it gets the programs, stops the hub that may be there, starts the new one, and waits until it runs. Everything else only brings that program to where the hub is to live. `hub-setup` does that for the app, on the same computer or on a small one that it reaches with SSH, such as a Raspberry Pi. `scripts/install.sh` does it for whoever prefers a terminal. With `--for-app` it says how it goes in lines of JSON (`hub_protocol::setup`), and at the end the link with which the owner makes the hub theirs. That link is a secret until then, so it is only ever handed to the app that asked.
 - **The rest of the family** gets an invitation, which the owner copies under People. It says where to get the app and has the link in it that works once. People paste all of it into the app, which finds the link in there. A build that trusts no release key leaves out where to get the app, because there is nothing to get.
 - **PostgreSQL** needs three libraries of Microsoft that a fresh Windows does not have. They are in the package of the hub, and the hub shows PostgreSQL where they are. Our own programs are built so that they need none.
@@ -834,7 +841,11 @@ People let the hub into the mailboxes they have elsewhere, and `hub-mail` keeps 
 
 **What a mail says** (`content`, `text`) becomes simple text. Signs of a design go, tables that are tables stay, and what a mail repeats of earlier ones is folded away. This is what the index, the AI and every list see. Files are fetched again when somebody opens them, so that the copy stays small. When the hub learns to see more in a mail, `READING` goes up, and it reads what it already has again: the last year by itself, and older mail when somebody opens it.
 
-**What a mail looks like** (`page`, `pictures`, `hub-page`). Mail that somebody designed, such as a newsletter, is shown as it was designed. What people write to each other is shown as text, in the style of the app.
+**What a mail looks like** (`page`, `pictures`, `hub-page`). Every mail is shown with the formatting that its sender gave it. "Show text only" in its menu shows the simple text instead, and mail that has no formatting is always shown that way.
+
+- What somebody designed, such as a newsletter, is a sheet of its own (`is_designed`). What people write to each other goes on where the mail around it stops: without a frame, without room at the sides, and with nothing of its own behind it (`Paper::Clear`).
+- What a mail repeats of earlier ones is folded away here as well. The hub finds those parts with the same rules as for the simple text and marks them (`earlier`), and `hub-page` leaves out what is marked until somebody wants to see it.
+- The hub keeps the pages of new mail. It has to ask the mail service for the page of an older one, so the simple text stands there if that takes longer than a moment, and stays if the service cannot be reached.
 
 - The hub cleans the page first: no scripts, no forms, nothing that reaches out into the internet. Its pictures only have numbers, and the marks that say who follows a link are gone.
 - The hub gets the pictures when the mail comes in, and after the rules went through it. So whoever sent it learns that a hub took it, and not whether, when or where somebody reads it. Pictures that are only there to count readers are left out, and the app says whose they were. Spam never gets any. Each mailbox has a switch to be asked first (`loads_pictures`).
@@ -885,6 +896,14 @@ Nothing is hidden because of a doubt. The app shows it above the mail and in the
 **Searching** (`asked`) understands what people know from Gmail, such as `from:kari has:attachment older_than:1m -label:school`. What it does not know is looked for as a word.
 
 **Sending** (`write`). A mail waits for ten seconds before it leaves, so that it can be taken back. The AI writes drafts. It can only send one after its person has seen exactly that version and said yes, or if they always allow mail to these people, see above. A mail can also leave at a later time, and come back if nobody has answered it by then. People write with a few signs of Markdown that the app shows as what they mean (`hub-format`), and the mail has a page and a plain text.
+
+**Deleting.** What somebody deletes goes to the trash, here and at the mail service, and "Undo" brings it back. Only from the trash and from spam can mail go permanently (`Mail::erase`, `Errand::Erase`), and the app asks first, because the hub has no other copy and nobody can bring it back.
+
+- The service is asked for exactly these mails, by their ids (`UID EXPUNGE`). Where it can't do that, whatever else somebody marked as deleted there loses that mark for a moment, so that it stays.
+- How long mail stays in the trash is up to the mail service. The app says so where the hub knows it.
+- A draft only exists at the hub, so it has no trash. "Undo" brings it back, and the hub lets go of it after a day (`gone_at`).
+- In the list, drafts and what is scheduled behave like conversations, with the same keys. What a key does counts for what the list shows, and never for a conversation behind it.
+- The assistant has a tool of its own for this (`delete_mail_permanently`). It asks its person every time, whatever the mailbox allows, and shows what would go.
 
 **What else it does.** A conversation can be handed to the [letters](#letters), which proposes events and reminders. What it finds in a mail goes only into calendars of the person's own, unless they choose another one. Newsletters stop with one press if they say how (RFC 8058, or a mail). Mail that waits for an answer is a `Notice`, too. The AI can wait for a certain mail and then do something, because it hears of everything that the index hears of.
 

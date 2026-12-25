@@ -18,10 +18,7 @@ use hub_protocol::{
 use hub_reach::{Flow, FlowsWith};
 use hub_relay::{Joining, Passing, RelayError, Way};
 use serde::{Deserialize, Serialize};
-use tokio::{
-    sync::{mpsc::UnboundedReceiver, oneshot},
-    time::timeout,
-};
+use tokio::{sync::oneshot, time::timeout};
 use uuid::Uuid;
 
 use crate::{Messages, MessagesError, Result, Sender, between::By, hub_key};
@@ -261,7 +258,8 @@ impl Messages {
     }
 
     /// Tells the members of a chat whenever somebody comes into its call or leaves it.
-    pub(crate) async fn follow_calls(self, mut changed: UnboundedReceiver<Uuid>) {
+    pub(crate) async fn follow_calls(self) {
+        let mut changed = self.0.changed_calls.lock().await;
         while let Some(chat) = changed.recv().await {
             self.0.guests.look_at_calls(&self.0.calls.going().await);
             if let Err(error) = self.tell_chat_and_homes(chat, CALLS).await {

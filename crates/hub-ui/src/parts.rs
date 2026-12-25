@@ -156,9 +156,9 @@ pub fn words_below(
 
 /// A line in a list: a name, and when something was at the end of it. The name matters more, so the time goes away where
 /// there is no room for both, however narrow somebody makes the list.
-pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_kit::Div {
-    // As high as the words of a body. What does not fit wraps to a second line, which nobody sees.
-    let line = pt(20.);
+pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>, style: &Style) -> gpui_kit::Div {
+    // What does not fit wraps to a second line, which nobody sees.
+    let line = style.metrics.body.line;
     div()
         .min_w_0()
         .h(line)
@@ -169,7 +169,7 @@ pub fn name_and_time(name: gpui_kit::Div, time: Option<gpui_kit::Div>) -> gpui_k
         .justify_between()
         .gap_x(px(8.))
         .child(name.flex_none().h(line).max_w_full().truncate())
-        .children(time.map(|time| time.flex_none().h(line).line_height(line)))
+        .children(time.map(|time| time.flex_none().h(line).flex().items_center()))
 }
 
 /// The name of what is pulled up over Home, with quiet words on the same line and `tools` at the end of it.
@@ -350,7 +350,7 @@ impl RenderOnce for Door {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(div().text_strong(&style).text_size(pt(15.)).truncate().child(self.name.clone()))
+            .child(div().text_strong(&style).truncate().child(self.name.clone()))
             .children((!self.note.is_empty()).then(|| div().text_caption(&style).child(self.note)));
         div()
             .id(self.id.clone())
@@ -521,28 +521,27 @@ impl RenderOnce for Launcher {
 
 /// A small lamp with the number of new things in it.
 pub fn badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.waiting, style.colors.on_waiting)
+    number(count, style.colors.waiting, style.colors.on_waiting, style)
 }
 
 /// The same for what nobody wants to be reminded of, such as a muted chat.
 pub fn quiet_badge(count: usize, style: &Style) -> impl IntoElement + use<> {
-    number(count, style.colors.selected, style.colors.text_secondary)
+    number(count, style.colors.selected, style.colors.text_secondary, style)
 }
 
-fn number(count: usize, behind: Hsla, ink: Hsla) -> impl IntoElement + use<> {
+fn number(count: usize, behind: Hsla, ink: Hsla, style: &Style) -> impl IntoElement + use<> {
     let count = if count > 99 { "99+".into() } else { count.to_string() };
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .min_w(px(16.))
-        .h(px(16.))
-        .px(px(4.))
+        .min_w(px(18.))
+        .h(px(18.))
+        .px(px(5.))
         .rounded_full()
         .bg(behind)
-        .text_size(pt(10.))
-        .line_height(pt(16.))
+        .text_fine(style)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink)
         .child(count)
