@@ -18,9 +18,9 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, RightClickMenu, StyledText, Sure, Tone, Toolbar,
-    badge, flyout, glass, list_folds, menu, motion::Rise, page_width, progress_ring, screen, side, side_heading,
-    side_title, smooth, to_go_to, with_list,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, RightClickMenu, Side, StyledText, Sure, Tone,
+    Toolbar, badge, flyout, glass, list_folds, menu, motion::Rise, page_width, progress_ring, screen, side,
+    side_heading, side_title, smooth, to_go_to, with_list,
 };
 use uuid::Uuid;
 
@@ -327,7 +327,7 @@ impl Paperwork {
         .detach();
     }
 
-    fn list(&self, papers: &[Paper], window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, papers: &[Paper], window: &Window, cx: &mut Context<Self>) -> Side {
         let add = Button::icon_only("add-letter", Icon::Add, "Add document")
             .on_click(cx.listener(|this, _, window, cx| this.choose(window, cx)));
         let on_the_way = self.handing_in.read(cx).on_the_way;
@@ -365,7 +365,7 @@ impl Paperwork {
                 .child(smooth("to-look-at").in_gap(px(1.)).children(open))
                 .child(smooth("done").in_gap(px(1.)).children(done)),
         );
-        side("papers-list", Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+        side("papers-list", Edge::Left, LIST_WIDTH, content, cx)
     }
 
     fn line(&self, paper: &Paper, cx: &mut Context<Self>) -> AnyElement {

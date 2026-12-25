@@ -21,7 +21,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, StyledText, Tone, Toolbar,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Picked, Segmented, Side, StyledText, Tone, Toolbar,
     close_list, list_room, menu, open_menu, over_photo, page_width, progress_ring, region, screen, side, side_heading,
     side_item, side_item_with, side_title, with_list,
 };
@@ -405,7 +405,7 @@ impl WeatherPage {
         (options, Rc::new(on_pick))
     }
 
-    fn list(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&self, all: &[Spot], window: &Window, cx: &mut Context<Self>) -> Side {
         let items: Vec<_> = all.iter().enumerate().map(|(at, spot)| self.item(at, spot, cx)).collect();
         let content = div().size_full().flex().flex_col().child(side_title("Weather", div(), window, cx)).child(
             div()
@@ -425,7 +425,7 @@ impl WeatherPage {
                     this.child(side_heading("Add places you want to follow, such as a holiday destination.", cx))
                 }),
         );
-        side(LIST, Edge::Left, LIST_WIDTH, content, cx).into_any_element()
+        side(LIST, Edge::Left, LIST_WIDTH, content, cx)
     }
 
     fn toolbar(&self, spot: &Spot, cx: &mut Context<Self>) -> Toolbar {

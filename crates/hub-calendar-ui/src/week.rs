@@ -17,6 +17,7 @@ use crate::{
     marks::marks,
     month::{ROOM_FOR_FACES, event},
     page::{CalendarPage, Tints, View},
+    photos::{row, share, strip},
     pull::{self, Pull},
     tasks::{circle, done, faces},
     words,
@@ -60,9 +61,11 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     let days: Vec<Date> = (0..count).map(|day| words::days_after(from, day as i32)).collect();
     let left = px(labels(page));
     let photos = match page.view {
-        View::Day => crate::photos::strip(page, from, 104., window, cx)
-            .map(|it| div().pl(px(10.)).pb(px(8.)).child(it).into_any_element()),
-        _ => crate::photos::row(page, &days, window, cx),
+        View::Day => {
+            let size = (page.room.get().0 - labels(page) - 20., share(page, 0.14, 96., 200.));
+            strip(page, from, size, window, cx).map(|it| div().pl(px(10.)).pb(px(8.)).child(it).into_any_element())
+        }
+        _ => row(page, &days, (page.room.get().0 - labels(page)) / count as f32, window, cx),
     };
     let photos = photos.map(|photos| div().flex_none().ml(left).child(photos));
     let mut strip = div().relative().flex().flex_none().ml(px(labels(page))).h(px(lanes as f32 * LANE + 10.));
@@ -295,7 +298,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
             .px(px(10.))
             .child(number)
             .child(name)
-            .children(marks(page, day, 20., room, cx))
+            .children(marks(page, day, 20., room, false, cx))
             .child(div().flex_1())
             .children(facts.map(|facts| div().text_caption(&style).child(facts)))
             .child(moon)
@@ -311,6 +314,7 @@ fn heading(page: &CalendarPage, day: Date, cx: &mut Context<CalendarPage>) -> An
             day,
             18.,
             page.room.get().0 / 7. - 56.,
+            false,
             cx,
         )))
         .into_any_element()

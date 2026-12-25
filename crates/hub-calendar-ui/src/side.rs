@@ -5,8 +5,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, FontWeight, SharedString, Window, div, px, transparent_black};
 use hub_client::protocol::calendar::{Audience, Calendar, CalendarContent};
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, StyledText, open_menu, region, side, side_item,
-    side_title,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, open_menu, region, side,
+    side_item, side_title,
 };
 use jiff::{ToSpan, civil::Date};
 
@@ -23,7 +23,7 @@ pub const NAME: &str = "calendar-panel";
 pub const WIDTH: f32 = 236.;
 
 /// The panel on the left: a small month to get around quickly, and the calendars.
-pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> AnyElement {
+pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
     let style = cx.style();
     let of = |wanted: fn(&Calendar) -> bool| page.calendars.iter().filter(move |calendar| wanted(calendar));
     let is_combined = |calendar: &Calendar| matches!(calendar.details.content, CalendarContent::Combined { .. });
@@ -82,7 +82,7 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .children(groups)
                 .child(add),
         );
-    side(NAME, Edge::Left, WIDTH, content, cx).into_any_element()
+    side(NAME, Edge::Left, WIDTH, content, cx)
 }
 
 fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {

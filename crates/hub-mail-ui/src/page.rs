@@ -21,7 +21,7 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, AssistantIcon, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, Segmented,
+    ActiveStyle, AfterClick, AssistantIcon, Button, Edge, Field, Icon, Kind as Look, Notice, Picked, Segmented, Side,
     StyledText, Tone, Toolbar, drag_area, menu, motion::Rise, open_menu, page_width, progress_ring, screen, share_ring,
     side, side_heading, side_item, side_item_with, side_title, smooth, to_go_to, with_list,
 };
@@ -571,7 +571,7 @@ impl MailPage {
 
     // Drawing
 
-    fn places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn places(&self, mailboxes: &[Mailbox], window: &Window, cx: &mut Context<Self>) -> Side {
         let post = self.post.read(cx);
         let (counts, drafts) = (post.counts, post.open_drafts().count());
         let is_searching = !self.words(cx).is_empty();
@@ -637,7 +637,7 @@ impl MailPage {
                 .children(boxes)
                 .child(add),
         );
-        side("mail-places", Edge::Left, PLACES, content, cx).into_any_element()
+        side("mail-places", Edge::Left, PLACES, content, cx)
     }
 
     fn folder(&self, folder: &Folder, is_searching: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -1370,9 +1370,7 @@ impl Render for MailPage {
         let page = match is_wide {
             true => {
                 let list = self.list(&mailboxes, false, cx);
-                let list = side("mail-list", Edge::Left, LIST, list, cx).into_any_element();
-                let pane = div().flex_1().min_w_0().h_full().child(self.pane(false, cx));
-                div().size_full().flex().child(list).child(pane).into_any_element()
+                side("mail-list", Edge::Left, LIST, list, cx).lay(self.pane(false, cx), cx).into_any_element()
             }
             false if shows_one => self.pane(true, cx),
             false => {

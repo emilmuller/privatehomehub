@@ -21,7 +21,7 @@ use gpui_kit::{
 use hub_ui::{
     ActiveStyle, AssistantIcon, Button, Faces, Icon, Picked, Sign, Style, StyledText, app_window_options, drag_area,
     face_icon, forget_window, has_material, keep_on_top, menu_layer, open_menu, set_corner, set_rail, set_strip,
-    set_window_face, set_window_icon, show_window_menu, smooth, window_buttons, window_menu_button,
+    set_window_face, set_window_icon, show_window_menu, smooth, window_buttons, window_menu_arrow,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -1047,9 +1047,7 @@ impl HubWindow {
             None => (key.clone(), None),
         };
         let now = (sign.clone(), whole, window.scale_factor());
-        // Tabs have their own signs, so the corner of the window says what they all are.
-        let corner = of_whole.clone().filter(|_| self.has_strip()).unwrap_or_else(|| now.0.clone());
-        set_corner(corner, window, cx);
+        set_corner(now.0.clone(), window, cx);
         if self.signed.as_ref() == Some(&now) {
             return;
         }
@@ -1366,6 +1364,8 @@ impl HubWindow {
             .flex_none()
             .w_full()
             .h(STRIP)
+            // At night the page is hardly brighter than the window, and the tab in front would not stand out.
+            .when(style.dark, |this| this.bg(gpui_kit::black().opacity(0.3)))
             .child(drag_area())
             .child(
                 div()
@@ -1374,17 +1374,21 @@ impl HubWindow {
                     .flex_1()
                     .min_w_0()
                     .items_end()
-                    .pl(px(if mac { 78. } else { 6. }))
+                    .pl(px(if mac { 78. } else { 8. }))
                     .gap(px(2.))
-                    .children(
-                        window_menu_button(window, cx).map(|menu| div().flex_none().pb(px(4.)).pr(px(4.)).child(menu)),
-                    )
                     .children(tabs)
                     .child(
-                        div().flex_none().occlude().pl(px(2.)).pb(px(2.)).child(
-                            Button::icon_only("new-tab", Icon::Add, "New tab")
-                                .on_click(|_, window, cx| new_tab(window, cx)),
-                        ),
+                        div()
+                            .flex()
+                            .flex_none()
+                            .occlude()
+                            .pl(px(2.))
+                            .pb(px(2.))
+                            .child(
+                                Button::icon_only("new-tab", Icon::Add, "New tab")
+                                    .on_click(|_, window, cx| new_tab(window, cx)),
+                            )
+                            .children(window_menu_arrow(window, cx)),
                     )
                     .child(div().id("after-tabs").flex_1().min_w(px(40.)).h_full().on_drop(cx.listener(
                         |this, _: &TabRef, window, cx| {
