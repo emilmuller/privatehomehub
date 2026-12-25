@@ -9,8 +9,8 @@ use hub_client::protocol::{
     homes::CALENDARS,
 };
 use hub_ui::{
-    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, open_menu, region, side,
-    side_item, side_title,
+    ActiveStyle, Button, Edge, Icon, Picked, Picture, RightClickMenu, Side, StyledText, list_folds, open_menu, region,
+    side, side_item, side_title, side_width,
 };
 use jiff::{ToSpan, civil::Date};
 use uuid::Uuid;
@@ -26,6 +26,10 @@ use crate::{
 /// For [`hub_ui::side_width`].
 pub const NAME: &str = "calendar-panel";
 pub const WIDTH: f32 = 236.;
+/// Left and right of what is in it.
+const PADDING: f32 = 8.;
+/// September with its year goes next to the two buttons from here on.
+const ROOM_FOR_MONTH: f32 = 184.;
 
 /// The panel on the left: a small month to get around quickly, and the calendars.
 pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>) -> Side {
@@ -76,6 +80,10 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
     }
     let add = side_item("add-calendar", Icon::Add, "Add calendar", None, false, cx)
         .on_click(cx.listener(|this, _, window, cx| CalendarEditor::open(None, this.known(), window, cx)));
+    // Where it hangs under its name, it is never narrower than usual.
+    let width = side_width(NAME, WIDTH, cx);
+    let width = if list_folds(window, cx) { width.max(WIDTH) } else { width };
+    let room = width - 2. * PADDING - 1.;
     let content = div()
         .size_full()
         .flex()
@@ -88,20 +96,21 @@ pub fn draw(page: &CalendarPage, window: &Window, cx: &mut Context<CalendarPage>
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .px(px(8.))
+                .px(px(PADDING))
                 .pt(px(2.))
                 .pb(px(12.))
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .child(small_month(page, cx))
+                .child(small_month(page, room, cx))
                 .children(groups)
                 .child(add),
         );
     side(NAME, Edge::Left, WIDTH, content, cx)
 }
 
-fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElement {
+/// `room` is how wide it can be.
+fn small_month(page: &CalendarPage, room: f32, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let first = region().first_weekday;
@@ -120,15 +129,17 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
         let name = words::days_after(start, day).strftime("%a").to_string();
         div().flex_1().text_center().child(name.chars().take(2).collect::<String>())
     });
+    let circle = (room / 7.).floor().min(24.);
     // Always six weeks, so that nothing below it jumps.
     let weeks = (0..6).map(|week| {
         let days = (0..7).map(|day| {
             let day = words::days_after(start, week * 7 + day);
-            small_day(page, day, highlights && from <= day && day < to, cx)
+            small_day(page, day, highlights && from <= day && day < to, circle, cx)
         });
         div().flex().h(px(26.)).children(days.collect::<Vec<_>>())
     });
     let weeks: Vec<_> = weeks.collect();
+    let month = page.small.strftime(if room < ROOM_FOR_MONTH { "%b %Y" } else { "%B %Y" }).to_string();
     div()
         .flex()
         .flex_none()
@@ -139,7 +150,7 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
                 .items_center()
                 .pl(px(8.))
                 .pb(px(6.))
-                .child(div().flex_1().text_strong(&style).child(page.small.strftime("%B %Y").to_string()))
+                .child(div().flex_1().min_w_0().truncate().text_strong(&style).child(month))
                 .child(back)
                 .child(on),
         )
@@ -156,7 +167,7 @@ fn small_month(page: &CalendarPage, cx: &mut Context<CalendarPage>) -> AnyElemen
         .into_any_element()
 }
 
-fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<CalendarPage>) -> AnyElement {
+fn small_day(page: &CalendarPage, day: Date, inside: bool, circle: f32, cx: &mut Context<CalendarPage>) -> AnyElement {
     let style = cx.style();
     let c = &style.colors;
     let (is_today, picked) = (day == page.today, day == page.day);
@@ -173,7 +184,7 @@ fn small_day(page: &CalendarPage, day: Date, inside: bool, cx: &mut Context<Cale
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(24.))
+                .size(px(circle))
                 .rounded_full()
                 .text_size(px(11.5))
                 .text_color(match (is_today, outside) {
@@ -245,7 +256,27 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
             .tooltip(move |window, cx| Tooltip::new(words.clone()).build(window, cx))
             .child(Icon::Named("homes").size(px(14.)).text_color(c.text_tertiary))
     });
+    let icon = calendar.details.icon.as_ref();
+    let icon = icon.map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45)));
     let from_button = deeds.clone();
+    // In the place of the icon while somebody points at the row, so that the name has all the room that is left.
+    let more = Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "More").on_click(
+        move |event, window, cx| {
+            cx.stop_propagation();
+            let deeds = from_button.clone();
+            let run = move |index, window: &mut Window, cx: &mut App| deeds(index, window, cx);
+            open_menu(event.position(), options(), run, window, cx);
+        },
+    );
+    let more = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .invisible()
+        .group_hover(group.clone(), |this| this.visible())
+        .child(more);
     div()
         .id(SharedString::from(format!("row-{id}")))
         .group(group.clone())
@@ -288,22 +319,16 @@ fn row(page: &CalendarPage, calendar: &Calendar, cx: &mut Context<CalendarPage>)
                 .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
                 .child(Icon::Warning.size(px(14.)).text_color(c.waiting_text))
         }))
-        .children(
-            calendar
-                .details
-                .icon
-                .as_ref()
-                .map(|icon| Picture::new(icon).size(px(16.)).when(!on, |this| this.opacity(0.45))),
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .children(icon.map(|icon| div().group_hover(group.clone(), |this| this.invisible()).child(icon)))
+                .child(more),
         )
-        .child(div().invisible().group_hover(group, |this| this.visible()).child(
-            Button::icon_only(SharedString::from(format!("edit-{id}")), Icon::More, "More").on_click(
-                move |event, window, cx| {
-                    cx.stop_propagation();
-                    let deeds = from_button.clone();
-                    let run = move |index, window: &mut Window, cx: &mut App| deeds(index, window, cx);
-                    open_menu(event.position(), options(), run, window, cx);
-                },
-            ),
-        ))
         .into_any_element()
 }

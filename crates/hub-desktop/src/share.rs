@@ -101,7 +101,7 @@ impl Render for Share {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().text_label(&style).child("Sign in with"))
+                .child(div().text_label(&style).child("Next time on this computer"))
                 .child(div().flex().child(self.way_in.choice(move |way_in, window, cx| pick(&way_in, window, cx))))
                 .child(div().text_caption(&style).child(self.way_in.words()))
                 .children(self.trouble.clone().map(|words| Notice::new(Tone::Critical, words))),

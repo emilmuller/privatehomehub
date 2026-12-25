@@ -4,10 +4,12 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, SharedString, Window, div, px};
-use hub_app::{Go, Reference, icon_of_kind, show, thing, words::capital};
+use hub_app::{Go, Reference, icon_of_kind, words::capital};
 use hub_client::protocol::{Audience, wiki::WikiSource};
+use hub_elements_ui::links::is_safe;
 use hub_ui::{ActiveStyle, Icon, StyledText};
 use jiff::tz::TimeZone;
+use uuid::Uuid;
 
 /// Longer words are cut, because this is for a glance.
 const LONGEST: usize = 280;
@@ -57,18 +59,20 @@ pub fn details(source: &WikiSource) -> SharedString {
     words.join(" · ").into()
 }
 
-/// Opens it. `None` for what there is only here.
+/// Opens what was said, for whoever can read that chat.
+pub fn said(talk: Uuid, message: Option<Uuid>, is_chat: bool, cx: &App) -> Option<Go> {
+    let (source, kind) = if is_chat { ("messages", "chat") } else { ("conversations", "conversation") };
+    let (source, kind) = (source.into(), kind.into());
+    Reference { source, id: talk, kind, part: message, at: None, audience: Audience::Home }.way(cx)
+}
+
+/// Opens it. `None` for what there is only in the wiki.
 pub fn way(source: &WikiSource, cx: &App) -> Option<Go> {
-    if let Some(address) = source.address.clone().filter(|address| address.starts_with("http")) {
+    if let Some(address) = source.address.clone().filter(|address| is_safe(address)) {
         return Some(Rc::new(move |_, cx| cx.open_url(&address)));
     }
     if let Some(talk) = source.talk {
-        let key = format!("{}:{talk}", if source.is_chat { "messages" } else { "assistant" });
-        return Some(Rc::new(move |_, cx| {
-            if let Some(talk) = thing(&key, cx) {
-                show(talk, cx);
-            }
-        }));
+        return said(talk, source.message, source.is_chat, cx);
     }
     let reference = Reference {
         source: source.part.clone()?,

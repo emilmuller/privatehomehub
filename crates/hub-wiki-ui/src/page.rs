@@ -235,6 +235,7 @@ impl WikiPages {
     fn led<T: 'static>(&mut self, _: &Entity<T>, leads: &Leads, window: &mut Window, cx: &mut Context<Self>) {
         match leads {
             Leads::To(of, id) => self.go(Here::Page(*of, *id), window, cx),
+            Leads::Memory(of, id) => self.go(Here::Memories(Some((*of, *id))), window, cx),
             Leads::New(name) => self.write(None, name, window, cx),
             Leads::Edit(page) => self.write(Some(page.clone()), "", window, cx),
             Leads::Away => self.go(Here::Overview, window, cx),

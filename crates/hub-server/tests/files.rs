@@ -207,13 +207,12 @@ async fn private_files_do_not_exist_for_others() {
     assert!(sent > 0);
     // The shared database, which everyone's AI can read, has not heard of either.
     let mut home = hub.home().await;
-    let known: i64 = sqlx::query_scalar(
-        "select count(*) from entities where kind not in ('person', 'calendar', 'assistant', 'list')",
-    )
-    .fetch_one(&mut home)
-    .await
-    .unwrap();
-    assert_eq!(known, 0);
+    let known: Vec<(String, String)> =
+        sqlx::query_as("select kind, name from entities where kind not in ('person', 'calendar', 'assistant', 'list')")
+            .fetch_all(&mut home)
+            .await
+            .unwrap();
+    assert_eq!(known, []);
 
     // Sharing works, and only the one who shared can take it back.
     let refused = anna.add_to_album(album.id, mine.id).await.unwrap_err();
@@ -914,7 +913,7 @@ async fn photos_for_home() {
         // Photos taken in the same moment are one for Home.
         let days = add.len() as i64 * 3 + 100;
         let taken = std::time::SystemTime::now() - Duration::from_secs(days as u64 * 86_400);
-        std::fs::File::open(&path).unwrap().set_modified(taken).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(taken).unwrap();
         add.push(with_preview(&emil, emil.upload(&path, space, None, |_| ()).await.unwrap().id).await.id);
     }
     let [busy, calm, _, upright, secret] = add[..] else { panic!() };
@@ -986,7 +985,7 @@ async fn photos_in_the_calendar() {
         let taken = format!("2026-03-{day}T{}:00Z", if name == "late.png" { "23:30" } else { "12:00" });
         let taken = taken.parse::<jiff::Timestamp>().unwrap().as_second() as u64 + second;
         let taken = std::time::UNIX_EPOCH + Duration::from_secs(taken);
-        std::fs::File::open(&path).unwrap().set_modified(taken).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(taken).unwrap();
         add.push(with_preview(&emil, emil.upload(&path, space, None, |_| ()).await.unwrap().id).await.id);
     }
     let [one, screenshot, secret, private, _, late] = add[..] else { panic!() };

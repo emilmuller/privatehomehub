@@ -56,7 +56,7 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           fltmc load cldflt || true
-          fltmc
+          fltmc attach cldflt "${RUNNER_TEMP:0:2}"
           printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Get PostgreSQL

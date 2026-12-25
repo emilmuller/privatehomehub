@@ -7,8 +7,8 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollHandle,
-    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollAnchor,
+    ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
 };
 use hub_app::{
     Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, seen_by, seen_by_icon, words::ago,
@@ -20,7 +20,10 @@ use hub_client::{
         wiki::{SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiPage, WikiSource, with_notes},
     },
 };
-use hub_elements_ui::{look, ready, with_figures};
+use hub_elements_ui::{
+    links::{is_safe, open_link},
+    look, ready, with_figures,
+};
 use hub_ui::{
     ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, StyledText, Tone, Toolbar, menu,
     motion::{Fades, Rise},
@@ -42,6 +45,7 @@ const HISTORY_WIDTH: f32 = 300.;
 /// Where somebody wants to go from here.
 pub enum Leads {
     To(Audience, Uuid),
+    Memory(Audience, Uuid),
     /// To a page that somebody has yet to write.
     New(String),
     Edit(Arc<WikiPage>),
@@ -65,6 +69,9 @@ pub struct Reading {
     /// Somebody else changed the same lines, so both are there now.
     is_both: bool,
     scroll: ScrollHandle,
+    /// The source that somebody asked for, in the list of them.
+    lit: Option<u32>,
+    lit_at: ScrollAnchor,
 }
 
 /// A page, ready to be drawn.
@@ -124,6 +131,7 @@ impl Reading {
     pub fn new(of: Audience, id: Uuid, cx: &mut Context<Self>) -> Self {
         on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
         every_minute(cx);
+        let scroll = ScrollHandle::new();
         let mut this = Self {
             of,
             id,
@@ -134,7 +142,9 @@ impl Reading {
             is_busy: false,
             trouble: None,
             is_both: false,
-            scroll: ScrollHandle::new(),
+            lit: None,
+            lit_at: ScrollAnchor::for_handle(scroll.clone()),
+            scroll,
         };
         this.load(cx);
         this
@@ -387,12 +397,22 @@ impl Reading {
         match target {
             Target::Page(of, id) => cx.emit(Leads::To(*of, *id)),
             Target::NewPage(name) => cx.emit(Leads::New(name.clone())),
-            Target::Source { number, .. } => {
-                let source = self.laid.ready().and_then(|laid| laid.source(*number));
-                if let Some(go) = source.and_then(|source| source::way(source, cx)) {
-                    window.defer(cx, move |window, cx| go(window, cx));
-                }
-            }
+            Target::Source { number, .. } => self.open_source(*number, window, cx),
+        }
+    }
+
+    /// Opens a source where it is. What there is only in the wiki is shown there: a memory among the others, and what
+    /// somebody wrote here themselves in the list of sources.
+    fn open_source(&mut self, number: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = self.laid.ready().and_then(|laid| laid.source(number)) else { return };
+        if let Some(go) = source::way(source, cx) {
+            window.defer(cx, move |window, cx| go(window, cx));
+        } else if source.kind == "memo" {
+            cx.emit(Leads::Memory(self.of, source.id));
+        } else {
+            self.lit = Some(number);
+            self.lit_at.scroll_to(window, cx);
+            cx.notify();
         }
     }
 
@@ -405,11 +425,13 @@ impl Reading {
         let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
         let this: WeakEntity<Self> = cx.weak_entity();
         let targets = laid.targets.clone();
-        let on_link =
-            move |url: &SharedString, _: &ClickEvent, window: &mut Window, cx: &mut App| match target(url, &targets) {
-                Some(target) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
-                None => cx.open_url(url),
-            };
+        let on_link = move |url: &SharedString, click: &ClickEvent, window: &mut Window, cx: &mut App| match target(
+            url, &targets,
+        ) {
+            Some(target) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
+            None => open_link(url, click, cx),
+        };
+        let links = laid.targets.clone();
         let (targets, page) = (laid.targets.clone(), laid.page.clone());
         let tooltip = move |url: &SharedString, window: &mut Window, cx: &mut App| -> AnyView {
             let words: SharedString = match target(url, &targets) {
@@ -436,6 +458,7 @@ impl Reading {
             .line_height(look::line_height(&style))
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
+            .link(move |link, _| (target(&link.url, &links).is_some() || is_safe(&link.url)).then(|| link.clone()))
             .on_link_click(on_link)
             .link_tooltip(tooltip)
             .when(is_current, |text| {
@@ -698,9 +721,11 @@ impl Reading {
             .iter()
             .enumerate()
             .map(|(at, source)| {
-                let go = source::way(source, cx);
+                let number = at as u32 + 1;
+                let leads = source.kind == "memo" || source::way(source, cx).is_some();
                 let row = div()
                     .id(("source", at))
+                    .when(self.lit == Some(number), |this| this.anchor_scroll(Some(self.lit_at.clone())).bg(c.selected))
                     .flex()
                     .items_center()
                     .gap(px(12.))
@@ -714,7 +739,7 @@ impl Reading {
                             .text_right()
                             .text_caption(&style)
                             .text_color(c.text_tertiary)
-                            .child(SharedString::from((at + 1).to_string())),
+                            .child(SharedString::from(number.to_string())),
                     )
                     .child(source::icon(source).size(px(17.)).flex_none().text_color(c.text_secondary))
                     .child(
@@ -724,15 +749,13 @@ impl Reading {
                             .child(div().text_body(&style).truncate().child(source::title(source)))
                             .child(div().text_caption(&style).truncate().child(source::details(source))),
                     );
-                match go {
-                    Some(go) => row
-                        .cursor_pointer()
+                row.when(leads, |this| {
+                    this.cursor_pointer()
                         .hover(|this| this.bg(c.subtle_hover))
-                        .on_click(move |_, window, cx| go(window, cx))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_source(number, window, cx)))
                         .child(Icon::ChevronRight.size(px(13.)).flex_none().text_color(c.text_tertiary))
-                        .into_any_element(),
-                    None => row.into_any_element(),
-                }
+                })
+                .into_any_element()
             })
             .collect();
         Some(section("Sources", div().mx(px(-10.)).children(rows), cx))

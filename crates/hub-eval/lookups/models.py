@@ -13,12 +13,13 @@
 # ///
 """Compares models that read texts for the search, before the hub gets one of them.
 
-    uv run models.py embed <model on Hugging Face> [--write] [--slow] [--norwegian]
+    uv run models.py embed <model on Hugging Face> [--write] [--slow] [--norwegian] [--only names] [--device cpu]
     uv run models.py rerank <model for meaning> <model that reranks> [--slow]
 
 Every run prints one line of JSON for each thing it measured. `--write` keeps the numbers a model makes of the questions
 and texts here in `vectors/`, so that the search can be tried with them where the model cannot run. `--slow` measures
-the speed on four threads of the processor, and `--norwegian` runs the public benchmarks for Norwegian.
+the speed on four threads of the processor, and `--norwegian` runs the public benchmarks for Norwegian. `--only` reads
+one of the homes and measures no speed.
 
 It says nothing about single questions of `held_out.json`, see the README.
 """
@@ -32,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).parent
+HOMES = ("practice", "names", "held_out")
 
 # What some models want to read before a question or a text. Others bring it along.
 ASK = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
@@ -115,9 +117,9 @@ def allowed(home, question):
 
 
 def embed(args):
-    reader = Reader(args.model, "cuda")
+    reader = Reader(args.model, args.device)
     dims = None
-    for name in ("practice", "held_out"):
+    for name in [args.only] if args.only else HOMES:
         all = home(name)
         texts = reader.read([written(text) for text in all["texts"]], False)
         questions = reader.read([question["words"] for question in all["questions"]], True)
@@ -144,11 +146,13 @@ def embed(args):
             folder.mkdir(exist_ok=True)
             what = {"model": args.model, "texts": pack(texts), "questions": pack(questions)}
             (folder / f"{args.model.split('/')[-1]}.{name}.json").write_text(json.dumps(what), encoding="utf-8")
+    if args.only:
+        return
     texts = [written(text) for text in home("practice")["texts"]]
     texts = [(text + "\n" + texts[(n + 1) % len(texts)] + "\n" + texts[(n + 2) % len(texts)])[:1000] for n, text in enumerate(texts)]
     began = time.time()
     reader.read(texts * 8, False, 64)
-    say(model=args.model, device="graphics card", texts_per_second=round(len(texts) * 8 / (time.time() - began), 1))
+    say(model=args.model, device=args.device, texts_per_second=round(len(texts) * 8 / (time.time() - began), 1))
     if args.slow:
         slow(args.model, texts)
     if args.norwegian:
@@ -207,7 +211,7 @@ def rerank(args):
 
     reader, judge = Reader(args.model, "cuda"), load("cuda")
     pairs = []
-    for name in ("practice", "held_out"):
+    for name in HOMES:
         all = home(name)
         texts = [written(text) for text in all["texts"]]
         close = reader.read([q["words"] for q in all["questions"]], True) @ reader.read(texts, False).T
@@ -243,6 +247,8 @@ if __name__ == "__main__":
     one.add_argument("--write", action="store_true")
     one.add_argument("--slow", action="store_true")
     one.add_argument("--norwegian", action="store_true")
+    one.add_argument("--only", choices=HOMES)
+    one.add_argument("--device", default="cuda", choices=("cuda", "cpu"))
     one.set_defaults(run=embed)
     two = kinds.add_parser("rerank")
     two.add_argument("model")
