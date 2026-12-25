@@ -13,7 +13,7 @@ use common::{
 use hub_client::{
     Hub as FoundHub, Session,
     messenger::{ChatKind, Wish},
-    protocol::{Audience, HubLink, ProblemCode, accounts::NewAccount, mail::NewMailbox},
+    protocol::{Audience, HubLink, ProblemCode, accounts::NewAccount},
 };
 use hub_pretend_mail::{PretendMail, Skills};
 use sqlx::PgConnection;
@@ -36,9 +36,7 @@ async fn nothing_private_is_left_of_a_deleted_account() {
     let account = account_of(&hub, annas).await;
 
     // She keeps something for herself, connects her mailbox, shares something, and is in a chat with everybody.
-    let elsewhere =
-        NewAccount { service: "other".into(), address: None, username: MAILBOX.into(), password: "abcd efgh".into() };
-    anna.add_mailbox(&NewMailbox { account: elsewhere, sends: None }).await.unwrap();
+    anna.add_mailbox(&NewAccount::mailbox(MAILBOX, "abcd efgh")).await.unwrap();
     upload(&anna, Audience::Private, "diary.txt", b"nobody knows").await;
     let shared = upload(&anna, Audience::Home, "recipe.txt", b"flour and sugar").await;
     until("her own database", async || {

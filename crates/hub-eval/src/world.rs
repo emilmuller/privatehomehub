@@ -20,7 +20,7 @@ use hub_client::{
             AiPart, Answer, Content, ConversationDetails, ConversationState, EntryBody, NewConversation, NewMessage,
             Preview, WaitsFor,
         },
-        mail::{MailAccess, MailboxDetails, NewMailbox},
+        mail::{MailAccess, MailboxDetails},
         screens::{Look, Part, Touch},
     },
 };
@@ -199,8 +199,7 @@ impl World {
     pub async fn mailbox(&self, access: MailAccess) -> anyhow::Result<()> {
         let password = "password".to_owned();
         self.post.add_mailbox(ADDRESS, &password);
-        let account = NewAccount { service: "other".into(), address: None, username: ADDRESS.into(), password };
-        let mailbox = self.emil.add_mailbox(&NewMailbox { account, sends: None }).await?;
+        let mailbox = self.emil.add_mailbox(&NewAccount::mailbox(ADDRESS, &password)).await?;
         self.emil.change_mailbox(mailbox.id, &MailboxDetails { access, ..mailbox.details }).await?;
         Ok(())
     }

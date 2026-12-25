@@ -44,6 +44,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
             pages::HOME_SCREEN,
             pages::CUSTOMIZE,
             pages::SECURITY,
+            hub_accounts_ui::ACCOUNTS,
             hub_apps_ui::CONNECTED_APPS,
             hub_import_ui::BRING,
             hub_export_ui::EXPORT,

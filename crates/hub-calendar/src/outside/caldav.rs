@@ -47,7 +47,7 @@ type Result<T> = std::result::Result<T, Trouble>;
 impl From<Problem> for Trouble {
     fn from(problem: Problem) -> Self {
         match problem {
-            Problem::Unreachable(_) => Self::Later("It can't be reached right now".into()),
+            Problem::Unreachable(_) => Self::Later("The calendar server can't be reached right now".into()),
             other => Self::Refused(other.to_string()),
         }
     }
@@ -178,8 +178,12 @@ impl Client<'_> {
                 Err(Trouble::Later("The hub sent too many requests".into()))
             }
             StatusCode::PAYLOAD_TOO_LARGE | StatusCode::INSUFFICIENT_STORAGE => refused("There isn't enough space"),
-            status if status.is_server_error() => Err(Trouble::Later(format!("It has a problem right now ({status})"))),
-            status if status.is_client_error() => Err(Trouble::Refused(format!("It rejected the change ({status})"))),
+            status if status.is_server_error() => {
+                Err(Trouble::Later(format!("The calendar server has a problem right now ({status})")))
+            }
+            status if status.is_client_error() => {
+                Err(Trouble::Refused(format!("The calendar server rejected the change ({status})")))
+            }
             _ => Ok(response),
         }
     }
@@ -192,7 +196,7 @@ impl Client<'_> {
         match response.status {
             StatusCode::MULTI_STATUS => {}
             StatusCode::FORBIDDEN | StatusCode::CONFLICT => {
-                return Err(Trouble::Refused("It denied access to the hub".into()));
+                return Err(Trouble::Refused("The calendar server denied access to the hub".into()));
             }
             _ => return Err(Trouble::Refused("There are no calendars at this address".into())),
         }
