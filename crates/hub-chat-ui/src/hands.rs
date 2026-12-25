@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, Context, Entity, SharedString, Task, Window};
-use hub_app::{Account, ask_folder, failure, folder, go_to, keep, kept, online, own_folder};
+use hub_app::{Account, ask_folder, failure, folder, go_to, keep, kept, online, online_at_quit, own_folder};
 use hub_client::protocol::ai::{
     Computer, Freedom,
     computers::{Ask, KnownComputer},
@@ -52,8 +52,7 @@ impl Hands {
         // The browser would go on without the app.
         cx.on_app_quit(|this: &mut Self, cx| {
             let works = this.works.clone();
-            let stopped = online(cx, async move { works.pages().stop().await });
-            async move { stopped.await }
+            online_at_quit(cx, async move { works.pages().stop().await })
         })
         .detach();
         Self { folders, works, _work: work }

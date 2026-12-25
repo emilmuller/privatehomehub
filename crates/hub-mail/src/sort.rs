@@ -36,6 +36,7 @@ kind:
 letter from school, a doctor or an authority, a warning that something is wrong with an account.
 - updates: tells them about something they did or have: receipts, parcels, bookings, sign-in codes, statements.
 - news: sent to many people: newsletters, offers, posts from social networks, surveys.
+Behind an address stands who that is, if the person knows them. Use what the person calls them.
 
 gist: what it says in at most 12 words, in the language of the mail. The point itself with its day, amount or place, \
 such as \"Wants to move dinner to Friday 18:00\", and never \"An email about dinner\". Leave out codes and passwords.
@@ -163,7 +164,7 @@ impl Mail {
                 rule.details.is_on && !rule.is_paused && to_judge.values().any(|wanted| wanted.contains(&rule.id))
             });
             let looked_at = Timestamp::now();
-            let facts = self.describe(&store, &threads, &rules, &to_judge).await?;
+            let facts = self.describe(user, &store, &threads, &rules, &to_judge).await?;
             let purpose = Purpose { title: "Sorted new mail", reason: Some("New mail arrived") };
             let reply = (self.0.setup.sorter)(user, purpose, SORTER, &[tool()], &[Message::user(facts)]).await?;
             let form = reply.calls().find(|call| call.name == "sort_mail");
@@ -206,6 +207,7 @@ impl Mail {
 
     async fn describe(
         &self,
+        user: Uuid,
         store: &crate::store::Store,
         threads: &[Uuid],
         rules: &[Rule],
@@ -217,6 +219,7 @@ impl Mail {
             facts += &format!("\n<rule number=\"{}\">{}</rule>\n", index + 1, rule.details.fits.about.trim());
         }
         let invited = store.with_invitations(threads).await?;
+        let known = self.who_for(user).await;
         for (index, thread) in threads.iter().enumerate() {
             let mails = store.mails_of(*thread).await?;
             let Some(mail) = mails.last() else { continue };
@@ -232,7 +235,7 @@ impl Mail {
             facts += &format!(
                 "\n<mail number=\"{}\"{check}>\nFrom: {}\nTo {} others as well\nSubject: {}\n{}{}{}{}\n{body}\n</mail>\n",
                 index + 1,
-                mail.sender.0,
+                known.wrote(mail),
                 (mail.receivers.len() + mail.copied.len()).saturating_sub(1),
                 mail.subject,
                 if before > 0 { "The person wrote in this conversation before.\n" } else { "" },

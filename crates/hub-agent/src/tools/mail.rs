@@ -6,7 +6,7 @@
 
 use hub_protocol::{
     Audience, Destination, File,
-    ai::Area,
+    ai::{AiUse, Area},
     mail::{
         Begins, Change, ChangeThreads, Doubt, Draft, DraftContent, DraftState, FindThreads, FolderRole, Kind, Label,
         Last, Mail, MailAccess, Mailbox, NewDraft, Party, Place, SENDS_TO, SendDraft, Thread, ThreadLine, Threads,
@@ -24,6 +24,7 @@ use crate::{
     books::{Body, Talk, text_of},
     chat, clock,
     deeds::{HubRequest, in_an_address},
+    recorder,
     secrecy::Secrecy,
     unasked::Back,
 };
@@ -189,8 +190,25 @@ impl Job for BrowseMail {
         unread or flagged, what waits for an answer, what they have to do, and what is from someone or from a certain time, with the ids of \
         the conversations. To find mail about something, use search with the kind mail.";
 
-    fn title(_: &Self::Input) -> String {
-        "Checking the mail".into()
+    fn title(input: &Self::Input) -> String {
+        let place = match input.place {
+            Where::Everywhere => None,
+            Where::Inbox => Some("inbox"),
+            Where::ToAnswer => Some("needs a reply"),
+            Where::ToDo => Some("to do"),
+            Where::Flagged => Some("flagged"),
+            Where::Snoozed => Some("snoozed"),
+            Where::Sent => Some("sent"),
+            Where::Archive => Some("archive"),
+            Where::Spam => Some("spam"),
+            Where::Trash => Some("trash"),
+        };
+        let given = [place, input.only_unread.then_some("unread"), input.label.as_deref(), input.fits.as_deref()];
+        let given: Vec<_> = given.into_iter().chain([input.mailbox.as_deref()]).flatten().collect();
+        if given.is_empty() {
+            return "Checking the mail".into();
+        }
+        format!("Checking the mail: {}", first_words(&given.join(", "), 120))
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -224,8 +242,14 @@ impl Job for BrowseMail {
             }
             None => place,
         };
-        let find =
-            FindThreads { place, mailbox, words: input.fits.unwrap_or_default(), unread: input.only_unread, after };
+        let find = FindThreads {
+            place,
+            mailbox,
+            words: input.fits.unwrap_or_default(),
+            unread: input.only_unread,
+            person: None,
+            after,
+        };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
         let closed = closed(mailboxes.iter().filter(|one| mailbox.is_none_or(|id| id == one.id)));
         if found.threads.is_empty() {
@@ -301,6 +325,7 @@ impl Job for ReadMail {
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let thread: Thread = get(work, format!("/mail/threads/{}", input.id)).await?;
+        recorder::about([&*thread.line.subject]);
         let zone = zone(work).await?;
         if let Some(whole) = input.whole {
             let mail = thread.mails.iter().find(|mail| mail.id == whole);
@@ -353,6 +378,7 @@ impl Job for KeepMailFile {
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
         let to = Destination { space: Audience::Private, parent: None };
         let kept: File = post(work, &format!("/mail/mails/{}/files/{}/keep", input.mail, input.file), &to).await?;
+        recorder::about([&*kept.name]);
         Ok(Output::new(format!("“{}” is in their files, with the id {}.", kept.name, kept.id), Secrecy::Own))
     }
 }
@@ -558,6 +584,7 @@ impl Job for ChangeMail {
             for id in &input.ids {
                 threads.push(get(work, format!("/mail/threads/{id}")).await?);
             }
+            recorder::about(threads.iter().map(|thread| &*thread.line.subject));
             work.can_go_back(Back::Mail { changes: opposites(change, &threads, &mailboxes) }).await?;
         }
         let _: Value = post(work, "/mail/threads/change", &ChangeThreads { threads: input.ids, change }).await?;
@@ -603,13 +630,13 @@ pub struct WriteMailInput {
 async fn receiver(work: &Work, written: &str) -> Result<Party, Failure> {
     let written = written.trim();
     if let Some((name, address)) = written.trim_end_matches('>').rsplit_once('<') {
-        return Ok(Party { name: name.trim().trim_matches('"').into(), address: address.trim().into() });
+        return Ok(Party::new(name.trim().trim_matches('"'), address.trim()));
     }
     let mut found: Vec<Party> = get(work, format!("/mail/people?beginning={}", in_an_address(written))).await?;
     if written.contains('@') {
         // With the name that they know.
         let known = found.into_iter().find(|party| party.address.eq_ignore_ascii_case(written));
-        return Ok(known.unwrap_or_else(|| Party { name: String::new(), address: written.into() }));
+        return Ok(known.unwrap_or_else(|| Party::new("", written)));
     }
     match found.len() {
         1 => Ok(found.remove(0)),
@@ -864,7 +891,7 @@ async fn says_too_much(work: &Work, letter: &Letter) -> Result<Option<String>, F
         cut(&told.collect::<Vec<_>>().join("\n\n"), OF_A_MAIL),
         letter.whole()
     );
-    let line = account.hub.settings.small_line(account.books.model().await?.as_deref());
+    let line = account.line_for(AiUse::Reading).await?;
     let occasion = account.part_of(&work.talk.shown, "Checked an email for private information");
     let job = "whether an email says too much";
     let answer = chat::ask(account, &line, job, &occasion, SAYS_TOO_MUCH, question).await;
@@ -937,7 +964,8 @@ impl Job for SendMail {
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
-        as_it_was(work, &input).await?;
+        let letter = as_it_was(work, &input).await?;
+        recorder::about([&*letter.draft.content.subject]);
         // Checked once more where it is sent, because somebody can be writing on it right now.
         let how = input.how(work).await?;
         let draft: Draft = post(work, &format!("/mail/drafts/{}/send", input.draft), &how).await?;

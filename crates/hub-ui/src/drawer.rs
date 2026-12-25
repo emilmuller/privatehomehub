@@ -1,6 +1,6 @@
 //! A page with a list beside it. In a narrow window, such as one of several side by side, there is no room for the list.
 //! The name of where somebody is becomes a button there, in the [`Toolbar`](crate::Toolbar), and the list opens under
-//! it, the way a menu does.
+//! it, the way a menu does. A list that people seldom need is always there: [`Side::under_title`].
 
 use std::collections::HashMap;
 
@@ -73,10 +73,10 @@ fn open(under: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 }
 
 /// Opens the list under its name, for what somebody chose on the page and the list tells more about. Where the list is
-/// beside the page, it is there already.
+/// beside the page, it is there already, and no name is a button.
 pub fn open_list(window: &mut Window, cx: &mut App) {
     let name = cx.try_global::<Names>().and_then(|names| names.0.get(&window.window_handle().window_id()).copied());
-    if let Some(name) = name.filter(|_| list_folds(window, cx)) {
+    if let Some(name) = name {
         open(name, window, cx);
     }
 }
@@ -165,11 +165,12 @@ impl RenderOnce for WhereButton {
     }
 }
 
-/// Puts `list` beside `page`. Where there is no room for that, it opens under the
-/// name in the toolbar of the page.
+/// Puts `list` beside `page`. Where there is no room for that, or it asks for it, it opens under the name in the toolbar
+/// of the page.
 pub fn with_list(content: Side, page: impl IntoElement, after: AfterClick, window: &mut Window, cx: &mut App) -> Div {
-    if !list_folds(window, cx) {
+    if !content.is_under_title(window, cx) {
         close_list(window, cx);
+        cx.default_global::<Names>().0.remove(&window.window_handle().window_id());
         return content.lay(page, cx);
     }
     let whole = div().relative().size_full().flex();

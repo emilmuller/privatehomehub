@@ -1,11 +1,16 @@
 //! One task for each mailbox stays connected to its service, for as long as the hub runs.
 
-use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 use async_imap::extensions::idle::IdleResponse;
 use futures::FutureExt;
 use hub_accounts::Account;
-use hub_protocol::mail::{DRAFTS, DraftState, FolderRole, MAIL, MailboxState};
+use hub_live::Changed;
+use hub_protocol::{
+    contacts::{CONTACTS, KNOWN},
+    homes::PEOPLE,
+    mail::{DRAFTS, DraftState, FolderRole, MAIL, MailboxState},
+};
 use jiff::Timestamp;
 use tokio::{
     sync::Notify,
@@ -70,6 +75,10 @@ impl Worker {
     }
 }
 
+fn users_of(accounts: &[Account]) -> BTreeSet<Uuid> {
+    accounts.iter().map(|account| account.user).collect()
+}
+
 struct Signals {
     state: std::sync::Mutex<MailboxState>,
     /// Somebody did something here that the service should know.
@@ -82,7 +91,21 @@ impl Mail {
     /// Has everything up to date, for as long as the hub runs.
     pub async fn work(self) {
         self.begin(self.accounts().all().unwrap_or_default()).await;
-        tokio::join!(self.keep_all(), self.keep_sorting());
+        tokio::join!(self.keep_all(), self.keep_sorting(), self.keep_knowing());
+    }
+
+    /// Whom somebody knows decides which mail is doubtful, so it is looked at again when that changes.
+    async fn keep_knowing(&self) {
+        let mut news = self.0.setup.live.listen_for_all();
+        while let Some(changed) = news.next().await {
+            let is_about_people = match changed {
+                Changed::Everything => true,
+                Changed::Topics(topics) => [CONTACTS, KNOWN, PEOPLE].iter().any(|topic| topics.contains(*topic)),
+            };
+            if is_about_people {
+                users_of(&self.accounts().all().unwrap_or_default()).into_iter().for_each(|user| self.sort_soon(user));
+            }
+        }
     }
 
     async fn begin(&self, mut accounts: Vec<Account>) {
@@ -90,8 +113,7 @@ impl Mail {
         for account in &accounts {
             let _ = self.0.jobs.send(Job::Keep(account.user, account.id));
         }
-        let users: std::collections::BTreeSet<Uuid> = accounts.iter().map(|account| account.user).collect();
-        for user in users {
+        for user in users_of(&accounts) {
             self.bring_back(user).await;
             self.sort_soon(user);
             if let Err(error) = self.go_on_sending(user).await {

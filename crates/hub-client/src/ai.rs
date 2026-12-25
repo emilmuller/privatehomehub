@@ -1,12 +1,13 @@
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use hub_protocol::{
     RestorePoint,
     activity::ModelRequest,
     ai::{
-        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, Answer, AutonomySettings, Begun,
-        ChatStep, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails, FirstWords,
-        HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask, Notification, Permission,
-        Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone,
+        AiEvent, AiOffer, AiProvider, AiSettings, AiSpending, AiStatus, AiTrouble, AiUses, Answer, AutonomySettings,
+        Begun, ChatStep, ChooseForUse, ChooseModel, Content, Conversation, ConversationChange, ConversationDetails,
+        FirstWords, HouseholdAutonomy, Ideas, LookedAround, NewConversation, NewMessage, NewTask, Notification,
+        Permission, Preview, Queued, Schedule, ScheduleChange, Skill, SkillGoBack, SkillName, SkillVersion, Undone,
+        browser::{BrowserNews, Glimpse, Unpack},
     },
     projects::{AddThings, NewProject, Project, ProjectChange, ProjectThing},
     screens::{Look, Touch},
@@ -30,6 +31,15 @@ impl Session {
 }
 
 impl Ai {
+    /// Which model does what for the person who asks.
+    pub async fn uses(&self) -> Result<AiUses, Error> {
+        self.get("/uses").await
+    }
+
+    pub async fn choose_for_use(&self, choice: &ChooseForUse) -> Result<AiUses, Error> {
+        self.with(Method::PUT, "/uses", choice).await
+    }
+
     /// Chooses the model for everything the AI does for this person. The default one when there is no name.
     pub async fn choose_model(&self, model: Option<String>) -> Result<(), Error> {
         self.with(Method::PUT, "/model", &ChooseModel { model }).await
@@ -91,6 +101,35 @@ impl Ai {
     /// Exactly what a model got to read for one answer.
     pub async fn model_request(&self, conversation: Uuid, answer: Uuid) -> Result<ModelRequest, Error> {
         self.get(&format!("/conversations/{conversation}/answers/{answer}/request")).await
+    }
+
+    /// The page that the assistant has open for this conversation, live. It ends when its browser is closed, and is not
+    /// found as long as there is none.
+    pub async fn browser(&self, conversation: Uuid) -> Result<impl Stream<Item = Glimpse> + Send + use<>, Error> {
+        let path = format!("/ai/conversations/{conversation}/browser");
+        // A copy for later would wait for the end.
+        let bytes = self.0.send_large(Method::GET, &path, |request| request).await?.bytes_stream();
+        let begin = (Box::pin(bytes), Unpack::default());
+        Ok(futures::stream::unfold(begin, |(mut bytes, mut unpack)| async move {
+            loop {
+                match unpack.take() {
+                    Some(Glimpse::News(BrowserNews::Gone)) => return None,
+                    Some(glimpse) => return Some((glimpse, (bytes, unpack))),
+                    None => unpack.push(&bytes.next().await?.ok()?),
+                }
+            }
+        }))
+    }
+
+    /// Something large that a step in a conversation put aside, see
+    /// [`Kept`](hub_protocol::ai::record::Kept).
+    pub async fn kept(&self, conversation: Uuid, kept: Uuid) -> Result<Vec<u8>, Error> {
+        self.bytes(&format!("/ai/conversations/{conversation}/kept/{kept}")).await
+    }
+
+    /// The same for a chat between people, with the same limits as for [`Ai::chat_step`].
+    pub async fn chat_kept(&self, chat: Uuid, kept: Uuid) -> Result<Vec<u8>, Error> {
+        self.bytes(&format!("/chats/{chat}/ai/kept/{kept}")).await
     }
 
     /// Shows a piece of an answer, after doing something with it if there is something to do. It is known by the call
@@ -305,6 +344,11 @@ impl Ai {
 
     pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
         self.0.get(&format!("/ai{path}")).await
+    }
+
+    async fn bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let response = self.0.send(Method::GET, path, |request| request).await?;
+        Ok(response.bytes().await?.to_vec())
     }
 
     pub(crate) async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, Error> {

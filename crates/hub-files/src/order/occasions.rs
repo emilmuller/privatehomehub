@@ -1,10 +1,13 @@
 //! Which photos belong together because of when and where somebody took them. Only looks at times and places, so it is
 //! done with a whole life of photos in a moment.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use hub_places::{Atlas, Place};
-use jiff::{SignedDuration, Timestamp, civil::Date};
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
 use uuid::Uuid;
 
 type At = (f64, f64);
@@ -43,6 +46,13 @@ impl Occasion {
 
     pub fn last(&self) -> &Shot {
         self.shots.last().expect("an occasion has photos")
+    }
+
+    /// Another number for other photos.
+    pub fn mark(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.shots.iter().for_each(|shot| (shot.item, shot.at, shot.place.is_some()).hash(&mut hasher));
+        hasher.finish()
     }
 
     fn places(&self) -> impl Iterator<Item = At> {
@@ -146,6 +156,24 @@ pub fn find(shots: &[Shot], home: Option<At>) -> Vec<Occasion> {
     all
 }
 
+/// Leaves out what was there `before`, going by its mark. What is no more than `near` days from something new stays,
+/// because the two may belong together.
+pub fn changed(mut all: Vec<Occasion>, before: &HashSet<u64>, near: i32) -> Vec<Occasion> {
+    if before.is_empty() {
+        return all;
+    }
+    let days = |one: &Occasion| (one.first().day, one.last().day);
+    let new: Vec<_> = all.iter().filter(|one| !before.contains(&one.mark())).map(days).collect();
+    all.retain(|one| {
+        let (first, last) = days(one);
+        let is_near = |(from, to): &(Date, Date)| {
+            *from <= last.saturating_add(near.days()) && first <= to.saturating_add(near.days())
+        };
+        new.iter().any(is_near)
+    });
+    all
+}
+
 /// The trips of one person, and everything else.
 fn trips_of(shots: Vec<Shot>, homes: &[At]) -> (Vec<Occasion>, Vec<Shot>) {
     let away = |shot: &Shot| shot.place.map(|at| homes.iter().all(|home| km(at, *home) > NEAR_HOME));
@@ -215,7 +243,7 @@ pub fn with_months(name: &str, first: Date, last: Date) -> String {
 
 #[cfg(test)]
 mod tests {
-    use jiff::{ToSpan, civil::DateTime, tz::TimeZone};
+    use jiff::{civil::DateTime, tz::TimeZone};
 
     use super::*;
 
@@ -311,5 +339,17 @@ mod tests {
             with_months("Bali 2026", day("2025-12-28"), day("2026-01-10")),
             "Bali, December 2025 to January 2026"
         );
+    }
+
+    #[test]
+    fn looks_again_only_near_what_is_new() {
+        let mut life = a_year_in_oslo();
+        let before = find(&life.shots, None).iter().map(Occasion::mark).collect();
+        assert!(changed(find(&life.shots, None), &before, 4).is_empty());
+
+        life.take("2026-05-13T18:00", 3, Some(OSLO));
+        life.shots.sort_by_key(|shot| shot.at);
+        let days: Vec<Date> = changed(find(&life.shots, None), &before, 4).iter().map(|one| one.first().day).collect();
+        assert_eq!(days, ["2026-05-11", "2026-05-13"].map(|day| day.parse().unwrap()));
     }
 }

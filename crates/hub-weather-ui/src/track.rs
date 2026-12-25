@@ -1,7 +1,7 @@
 //! Where every hour of a forecast is on a strip that goes from the past to the last day. An hour is as wide as it needs
 //! to be to read it, and six hours further ahead are not much wider.
 
-use hub_client::protocol::weather::{Forecast, WeatherHour};
+use hub_client::protocol::weather::{Forecast, Lights, More, WeatherHour};
 use hub_sky::Weather;
 use jiff::Timestamp;
 
@@ -36,6 +36,7 @@ impl Step {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Track {
     pub steps: Vec<Step>,
+    pub more: More,
 }
 
 impl Track {
@@ -46,7 +47,7 @@ impl Track {
             left += width;
             Step { hour: hour.clone(), left: left - width, width }
         };
-        Self { steps: forecast.hours.iter().map(step).collect() }
+        Self { steps: forecast.hours.iter().map(step).collect(), more: forecast.more.clone() }
     }
 
     /// The step at a moment, or the nearest one.
@@ -87,8 +88,32 @@ impl Track {
         &self.steps[from.min(to)..to]
     }
 
-    /// The weather for the sky at a moment, on its way from one hour to the next.
+    /// The weather for the sky at a moment, with what the radar and the sun say about it.
     pub fn weather(&self, at: f64) -> Weather {
+        let (weather, moment) = (self.forecast(at), timestamp(at));
+        let rate = self.more.soon.as_ref().and_then(|soon| soon.at(moment));
+        let weather = match (rate, self.step(at)) {
+            (Some(rate), Some(step)) => words::with_radar(weather, &step.hour, rate),
+            _ => weather,
+        };
+        // Weak ones are for cameras. The eye hardly sees them.
+        let lights = self.lights(at);
+        let seen = ((lights - 0.1) / 0.35).clamp(0., 1.);
+        Weather { aurora: (lights * seen * seen * (3. - 2. * seen)) as f32, ..weather }
+    }
+
+    /// How strong the northern lights are, on their way from one step of three hours to the next.
+    fn lights(&self, at: f64) -> f64 {
+        let half = Lights::LONG.as_secs_f64() / 2.;
+        let strength = |at: f64| self.more.lights_at(timestamp(at)).map(|lights| (lights.strength, lights.from));
+        let Some((here, from)) = strength(at - half) else { return strength(at).map_or(0., |(here, _)| here) };
+        let Some((next, _)) = strength(at + half) else { return here };
+        let far = (at - half - seconds(from)) / (half * 2.);
+        here + (next - here) * far.clamp(0., 1.)
+    }
+
+    /// The forecast alone, on its way from one hour to the next.
+    fn forecast(&self, at: f64) -> Weather {
         let index = self.index(at);
         let Some(step) = self.steps.get(index) else { return Weather::default() };
         let far = (((at - step.from()) / step.long()) as f32).clamp(0., 1.);
@@ -112,7 +137,7 @@ pub fn timestamp(seconds: f64) -> Timestamp {
 
 #[cfg(test)]
 mod tests {
-    use hub_client::protocol::weather::{Conditions, Sky, Strength};
+    use hub_client::protocol::weather::Sky;
     use jiff::SignedDuration;
 
     use super::*;
@@ -122,29 +147,12 @@ mod tests {
     fn track() -> Track {
         let mut from: Timestamp = START.parse().unwrap();
         let mut hour = |hours: u8, kind, precipitation| {
-            let sky = Conditions { kind, strength: Strength::Normal, showers: false, thunder: false };
-            let hour = WeatherHour {
-                from,
-                hours,
-                sky,
-                night: false,
-                temperature: 3.,
-                precipitation,
-                chance: None,
-                wind: 2.,
-                gusts: None,
-                wind_from: None,
-                clouds: 0.5,
-                layers: None,
-                humidity: None,
-                uv: None,
-                range: None,
-            };
+            let hour = WeatherHour { precipitation, wind: 2., clouds: 0.5, ..WeatherHour::new(from, hours, kind, 3.) };
             from += SignedDuration::from_hours(hours.into());
             hour
         };
         let hours = vec![hour(1, Sky::Clear, 0.), hour(1, Sky::Rain, 2.), hour(6, Sky::Rain, 6.)];
-        Track::of(&Forecast { time_zone: "UTC".into(), made_at: START.parse().unwrap(), hours, days: vec![] })
+        Track::of(&Forecast::new("UTC", START.parse().unwrap(), hours, vec![]))
     }
 
     #[test]

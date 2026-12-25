@@ -10,8 +10,9 @@ mod occasions;
 pub(crate) mod sorts;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, OnceLock, PoisonError},
+    time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
@@ -31,6 +32,9 @@ const BATCH: i64 = 400;
 const VERSION: u32 = 1;
 /// What happens within half a day is one thing to look at, and to take back.
 const TOGETHER: &str = "12 hours";
+/// What has the same name and is no further apart, in days, is one album. Christmas goes on for days.
+const NEAR: i32 = 4;
+const DAY: Duration = Duration::from_hours(24);
 /// So many photos of a deed are shown.
 const SHOWN: usize = 8;
 
@@ -56,8 +60,18 @@ pub struct DiaryDay {
 #[derive(Default)]
 pub(crate) struct Order {
     diary: OnceLock<Arc<dyn Diary>>,
-    /// What the photos of each audience were like when their albums were last made.
-    seen: Mutex<HashMap<Uuid, String>>,
+    /// What each audience had when its albums were last made.
+    seen: Mutex<HashMap<Uuid, Seen>>,
+}
+
+#[derive(Default, Clone)]
+struct Seen {
+    /// Changes with every photo.
+    state: String,
+    /// The marks of all occasions, with or without an album.
+    occasions: HashSet<u64>,
+    /// When it last looked at all of them, and not only at what is new.
+    all_at: Option<Instant>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -240,9 +254,15 @@ impl Files {
         .fetch_one(&self.0.pool)
         .await?;
         let seen = || self.0.order.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        if seen().get(&audience) == Some(&state) {
+        let mut before = seen().get(&audience).cloned().unwrap_or_default();
+        if before.state == state {
             return Ok(());
         }
+        // Somebody may have put what happened then into the calendar since.
+        let all_at = before.all_at.filter(|at| at.elapsed() < DAY).unwrap_or_else(|| {
+            before.occasions.clear();
+            Instant::now()
+        });
         let zone = TimeZone::system();
         let rows: Vec<(Uuid, Uuid, SqlTimestamp, Option<f64>, Option<f64>)> = sqlx::query_as(
             "select i.id, i.uploaded_by, i.taken_at, i.latitude, i.longitude from items i
@@ -265,18 +285,20 @@ impl Files {
         let found = tokio::task::spawn_blocking(move || {
             let mut found = occasions::find(&shots, home);
             found.retain(|one| one.is_trip || one.shots.len() > 2);
+            let marks: HashSet<u64> = found.iter().map(Occasion::mark).collect();
+            let found = occasions::changed(found, &before.occasions, NEAR);
             let atlas = found.iter().any(|one| one.is_trip).then(Atlas::open);
             let named = found.into_iter().map(|one| {
                 let to = atlas.as_ref().filter(|_| one.is_trip).and_then(|atlas| one.destination(atlas));
                 (one, to)
             });
-            named.collect::<Vec<_>>()
+            (named.collect::<Vec<_>>(), marks)
         });
-        let found = found.await.expect("looking at times and places does not panic");
+        let (found, occasions) = found.await.expect("looking at times and places does not panic");
         for (name, occasion) in self.named(owner, found).await {
             self.make_album(audience, owner, &name, &occasion).await?;
         }
-        seen().insert(audience, state);
+        seen().insert(audience, Seen { state, occasions, all_at: Some(all_at) });
         Ok(())
     }
 
@@ -284,6 +306,9 @@ impl Files {
     /// name there is no album: nobody misses one that is called "Tuesday".
     async fn named(&self, owner: Option<Uuid>, found: Vec<(Occasion, Option<String>)>) -> Vec<(String, Occasion)> {
         let mut named: Vec<(String, Occasion)> = Vec::new();
+        // Asked for a year at a time, because twelve questions are answered sooner than one for each of a thousand parties.
+        let ends: Vec<Date> = found.iter().map(|(one, _)| one.last().day).collect();
+        let mut known: Option<(Date, Vec<DiaryDay>)> = None;
         for (mut occasion, to) in found {
             let name = match to {
                 Some(to) => Some(occasions::with_year(&to, occasion.last().day)),
@@ -291,17 +316,22 @@ impl Files {
                 None => match self.0.order.diary.get() {
                     Some(diary) => {
                         let (first, last) = (occasion.first().day, occasion.last().day);
-                        let days = diary.between(owner, first, last).await;
-                        occasion_day(&days, &occasion).map(|day| occasions::with_year(&day.name, day.last))
+                        if known.as_ref().is_none_or(|(until, _)| *until < last) {
+                            let year = first.saturating_add(1.year());
+                            let until =
+                                ends.iter().filter(|day| **day <= year).max().map_or(last, |day| last.max(*day));
+                            known = Some((until, diary.between(owner, first, until).await));
+                        }
+                        let days = known.as_ref().map_or(&[][..], |(_, days)| days);
+                        occasion_day(days, &occasion).map(|day| occasions::with_year(&day.name, day.last))
                     }
                     None => None,
                 },
             };
             let Some(name) = name else { continue };
-            // Christmas goes on for days.
             let is_same = |(other, before): &&mut (String, Occasion)| {
                 let days = before.last().day.until(occasion.first().day).map_or(99, |span| span.get_days());
-                *other == name && days.abs() <= 4
+                *other == name && days.abs() <= NEAR
             };
             match named.iter_mut().rev().take(3).find(is_same) {
                 Some((_, before)) => before.shots.append(&mut occasion.shots),
@@ -635,14 +665,15 @@ fn is_a_name<'a>(text: &str, known: impl IntoIterator<Item = &'a str>) -> bool {
 /// The entry of the calendar that photos of one day belong to.
 fn occasion_day<'a>(days: &'a [DiaryDay], occasion: &Occasion) -> Option<&'a DiaryDay> {
     let (first, last) = (occasion.first(), occasion.last());
-    days.iter().find(|day| match day.time {
+    let mut that_day = days.iter().filter(|day| day.first <= last.day && first.day <= day.last);
+    that_day.find(|day| match day.time {
         // Most photos were taken while it was going on.
         Some((begins, ends)) => {
             let (from, to) = (begins - 1.hour(), ends + 2.hours());
             let during = occasion.shots.iter().filter(|shot| (from..to).contains(&shot.at)).count();
             during * 10 >= occasion.shots.len() * 7
         }
-        None => day.first <= last.day && first.day <= day.last,
+        None => true,
     })
 }
 

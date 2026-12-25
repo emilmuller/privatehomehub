@@ -62,6 +62,9 @@ pub struct Only {
     pub with: Vec<Vec<Uuid>>,
     pub from: Option<Timestamp>,
     pub until: Option<Timestamp>,
+    /// All shelves that whoever looks can reach. What is on one of them can say something about what is on another, such as
+    /// who is in a photo.
+    pub reach: Vec<Audience>,
 }
 
 impl Only {

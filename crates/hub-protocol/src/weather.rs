@@ -1,14 +1,14 @@
 //! The weather at some place: now, in the coming days, and what it was like lately.
 
+mod more;
+mod turn;
+
 use jiff::{SignedDuration, Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::Weather;
-
-/// So far ahead people want to know when the weather turns.
-const AHEAD: SignedDuration = SignedDuration::from_hours(24);
-/// Rain that stops for less than this comes and goes.
-const BREAK: SignedDuration = SignedDuration::from_hours(3);
+pub use more::*;
+pub use turn::Turn;
 
 /// What is known about one place.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,9 +21,21 @@ pub struct Forecast {
     pub hours: Vec<WeatherHour>,
     /// In order. Days that are over stay as they were.
     pub days: Vec<WeatherDay>,
+    #[serde(default)]
+    pub more: More,
 }
 
 impl Forecast {
+    /// The usual forecast, and nothing beyond it.
+    pub fn new(
+        time_zone: impl Into<String>,
+        made_at: Timestamp,
+        hours: Vec<WeatherHour>,
+        days: Vec<WeatherDay>,
+    ) -> Self {
+        Self { time_zone: time_zone.into(), made_at, hours, days, more: More::default() }
+    }
+
     pub fn at(&self, moment: Timestamp) -> Option<&WeatherHour> {
         self.hours.iter().rev().find(|hour| hour.from <= moment).filter(|hour| moment < hour.until())
     }
@@ -31,48 +43,6 @@ impl Forecast {
     pub fn day(&self, day: Date) -> Option<&WeatherDay> {
         self.days.iter().find(|weather| weather.day == day)
     }
-
-    /// When rain or snow begins next, or when it stops. It goes by the symbols of the hours, because everybody sees
-    /// those beside what is said here, and however little falls, both have to agree. None if nothing is known.
-    pub fn turn(&self, now: Timestamp) -> Option<Turn<'_>> {
-        let mut ahead = self.hours.iter().filter(|hour| hour.until() > now && hour.from < now + AHEAD).peekable();
-        if !ahead.peek()?.sky.is_wet() {
-            return Some(ahead.find(|hour| hour.sky.is_wet()).map_or(Turn::StaysDry, Turn::Starts));
-        }
-        let (mut on_and_off, mut dry_from) = (false, None);
-        for hour in ahead {
-            match dry_from {
-                None if !hour.sky.is_wet() => dry_from = Some(hour.from),
-                Some(at) if hour.sky.is_wet() && hour.from.duration_since(at) >= BREAK => {
-                    return Some(Turn::Stops { at, on_and_off, again: Some(hour.from) });
-                }
-                Some(_) if hour.sky.is_wet() => (on_and_off, dry_from) = (true, None),
-                _ => {}
-            }
-        }
-        Some(match dry_from {
-            Some(at) => Turn::Stops { at, on_and_off, again: None },
-            None => Turn::Continues { on_and_off },
-        })
-    }
-}
-
-/// What rain and snow do in the next 24 hours.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Turn<'a> {
-    StaysDry,
-    /// It is dry until this hour.
-    Starts(&'a WeatherHour),
-    Stops {
-        at: Timestamp,
-        /// It has short breaks before that.
-        on_and_off: bool,
-        /// When it begins once more.
-        again: Option<Timestamp>,
-    },
-    Continues {
-        on_and_off: bool,
-    },
 }
 
 /// The weather from one moment on.
@@ -87,12 +57,18 @@ pub struct WeatherHour {
     pub night: bool,
     /// In degrees Celsius, like all temperatures here.
     pub temperature: f64,
+    /// What it feels like, where the weather service says so. See [`feels_like`](Self::feels_like).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feels: Option<f64>,
     /// In millimetres, during all of it.
     #[serde(default)]
     pub precipitation: f64,
     /// Of any rain or snow, in percent. Not known everywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chance: Option<f64>,
+    /// Of thunder, in percent. Not known everywhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thunder: Option<f64>,
     /// In metres per second.
     #[serde(default)]
     pub wind: f64,
@@ -133,13 +109,39 @@ pub struct CloudLayers {
 }
 
 impl WeatherHour {
+    /// Nothing else is known, and nothing falls or blows.
+    pub fn new(from: Timestamp, hours: u8, sky: impl Into<Conditions>, temperature: f64) -> Self {
+        Self {
+            from,
+            hours,
+            sky: sky.into(),
+            night: false,
+            temperature,
+            feels: None,
+            precipitation: 0.0,
+            chance: None,
+            thunder: None,
+            wind: 0.0,
+            gusts: None,
+            wind_from: None,
+            clouds: 0.0,
+            layers: None,
+            humidity: None,
+            uv: None,
+            range: None,
+        }
+    }
+
     pub fn until(&self) -> Timestamp {
         self.from.saturating_add(SignedDuration::from_hours(self.hours.into())).unwrap_or(Timestamp::MAX)
     }
 
-    /// What it feels like, with the wind when it is cold and the damp when it is hot. The formulas are those of the
-    /// weather services of Canada and the United States.
+    /// What it feels like. Where nobody says so, the wind counts when it is cold and the damp when it is hot, with the
+    /// formulas of the weather services of Canada and the United States.
     pub fn feels_like(&self) -> f64 {
+        if let Some(feels) = self.feels {
+            return feels;
+        }
         let (t, kmh) = (self.temperature, self.wind * 3.6);
         if t <= 10.0 && kmh > 4.8 {
             let wind = kmh.powf(0.16);
@@ -232,6 +234,12 @@ pub enum Strength {
     #[default]
     Normal,
     Heavy,
+}
+
+impl From<Sky> for Conditions {
+    fn from(kind: Sky) -> Self {
+        Self { kind, strength: Strength::Normal, showers: false, thunder: false }
+    }
 }
 
 impl Conditions {

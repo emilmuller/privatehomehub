@@ -129,7 +129,7 @@ async fn look_into(
     let providers = account.hub.calendar_providers.clone();
     let homes = in_reach(account, database).await?;
     let own = Own { viewer: viewer.filter(|_| !homes.is_empty()), homes };
-    Ok((overview(account.home.home.clone(), own, providers, request).await?, zone))
+    Ok((overview(account.home.home.clone(), own, providers, request, |_| true).await?, zone))
 }
 
 /// One line for each of them, under the day it begins on.
