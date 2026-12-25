@@ -7990,6 +7990,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-installer"
+version = "0.1.0"
+dependencies = [
+ "hub-release",
+ "hub-setup",
+ "hub-stamp",
+ "tempfile",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "hub-internet"
 version = "0.1.0"
 dependencies = [
