@@ -3,6 +3,7 @@
 
 mod clock;
 mod desk;
+mod smoothness;
 mod trouble;
 
 use std::{
@@ -27,11 +28,19 @@ use gpui_kit::{
 use hub_gpu::Picture;
 use image::{Frame, RgbaImage};
 
-use crate::{MovingPicture, covered::is_covered, number_of, system::wants_motion};
+use crate::{
+    MovingPicture,
+    covered::is_covered,
+    number_of,
+    system::wants_motion,
+    watch::{is_watched, mark},
+};
 use clock::Clock;
 use desk::{Desk, Done, Drawn, Easel, Order};
+use smoothness::Count;
 
 pub use hub_gpu::Scene;
+pub use smoothness::Smoothness;
 pub use trouble::Trouble;
 
 /// What there is to know when somebody asks for the next picture.
@@ -111,6 +120,7 @@ pub struct Live<S: Scene> {
     lean: Point<f32>,
     touched: Instant,
     effort: Effort,
+    count: Count,
     /// Whether the system wants to see movement, and when it said so.
     moves: (bool, Instant),
     place: Rc<Cell<Place>>,
@@ -201,6 +211,7 @@ impl<S: Scene> Live<S> {
             lean: Point::default(),
             touched: now,
             effort: Effort::default(),
+            count: Count::default(),
             moves: (wants_motion(), now),
             place: Rc::new(Cell::new(Place { bounds: Bounds::default(), seen: now, is_hidden: false })),
             drawn: (0, 0),
@@ -254,6 +265,11 @@ impl<S: Scene> Live<S> {
     /// Whether there is a picture that moves.
     pub fn is_moving(&self) -> bool {
         self.picture.is_some() && self.can_move()
+    }
+
+    /// How smooth it was since somebody asked the last time.
+    pub fn smoothness(&mut self) -> Smoothness {
+        self.count.take()
     }
 
     fn can_move(&self) -> bool {
@@ -377,6 +393,14 @@ impl<S: Scene> Live<S> {
                 self.bring_pictures(&error);
                 return Ok(());
             }
+        }
+        if let Some(size) = self.picture.as_ref().map(MovingPicture::size) {
+            self.count.add(drawn.took, size, self.is_direct);
+        }
+        if is_watched()
+            && let Some(seen) = self.count.take_now_and_then()
+        {
+            mark(&format!("scene: {seen:?}"));
         }
         if self.began.is_none() {
             self.began = Some(Instant::now());
