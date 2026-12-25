@@ -45,7 +45,10 @@ pub fn upcoming(everybody: &Entity<Everybody>, size: HomeSize, width: Pixels, cx
         let words = tile_words(icon, "No events", "You have no events in the next two months", cx);
         return Some(Tile::new("no-events", "No events", go).child(words).into_any_element());
     }
-    let lines = found.into_iter().enumerate().map(|(index, found)| line(index, index == 0, found, &now, cx));
+    // Among others below it, the next one stands out. Alone it looks like everything else on the page.
+    let stands_out = found.len() > 1;
+    let lines =
+        found.into_iter().enumerate().map(|(index, found)| line(index, stands_out && index == 0, found, &now, cx));
     Some(div().flex().flex_col().children(lines.collect::<Vec<_>>()).into_any_element())
 }
 
