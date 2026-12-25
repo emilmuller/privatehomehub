@@ -272,6 +272,9 @@ async fn save(who: &Session, page: &WikiPage, text: String) -> anyhow::Result<()
 
 /// What the keeper does: whose wiki it looks after, what is new, what the tools said, and how often it was asked since.
 pub fn keep(of: Audience, new: &str, results: &str, turn: usize) -> Say {
+    if new.contains("no line of the wiki rests on these memos") {
+        return Say { text: "They don't belong on a page.", ..Say::default() };
+    }
     let is_missing =
         |page: &&Page| page.of == of && !new.contains(&format!("- {}/{}: ", page.folder, page.name).to_lowercase());
     let missing: Vec<&Page> = PAGES.iter().filter(is_missing).collect();

@@ -76,8 +76,8 @@ pub use own::{forget_account, own_folder};
 pub use place_search::{PlacePicked, PlaceSearch};
 pub use reference::{Go, Reference, Ways, icon_of_kind};
 pub use section::{
-    BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and, go_to_screen,
-    go_to_screen_called, offer_access, set_badge, when_badges,
+    ASSISTANT_MAY, BRING, Badges, Create, Destination, Find, Goal, Hit, Part, Section, access_rows, go_to, go_to_and,
+    go_to_screen, go_to_screen_called, offer_access, set_badge, when_badges,
 };
 pub use share::{ToShare, access_words, hide_shared, share};
 pub use taskbar::{OPEN, Quick, fill_taskbar_menus};

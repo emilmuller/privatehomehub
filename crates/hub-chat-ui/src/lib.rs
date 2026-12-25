@@ -65,7 +65,7 @@ pub use mind::MIND;
 pub use model::ModelInUse;
 pub use naming::Naming;
 pub use page::{Page, begin, show};
-pub use setup::{MODELS, SEARCH};
+pub use setup::MODELS;
 pub use transcript::{InChat, Moved, Shape, Transcript};
 
 /// Chats with the assistant, and the projects they belong to.

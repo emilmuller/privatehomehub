@@ -2,8 +2,8 @@
 //! [`crate::autonomy`].
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, Context, EventEmitter, Hsla, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, access_rows, failure, online, words::ago};
+use gpui_kit::{AnyElement, Context, Entity, EventEmitter, Hsla, SharedString, Window, div, px};
+use hub_app::{Account, Loaded, failure, online, words::ago};
 use hub_client::{
     Error,
     protocol::ai::{AiEvent, Answer, Idea, IdeaOutcome, Ideas, NOT_NOW, Report},
@@ -12,7 +12,7 @@ use hub_ui::{ActiveStyle, Button, Card, Icon, StyledText, row};
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use crate::{assistant::Assistant, tasks::ShowChat};
+use crate::{assistant::Assistant, autonomy::HowMuch, tasks::ShowChat};
 
 /// Older ones only show on request.
 const AT_FIRST: usize = 4;
@@ -21,15 +21,14 @@ const AT_FIRST: usize = 4;
 const IS_NEWS: SignedDuration = SignedDuration::from_hours(24);
 
 pub struct Noticed {
-    pub(crate) ideas: Loaded<Ideas>,
+    ideas: Loaded<Ideas>,
     shows_all: bool,
     /// The one that shows its details, or hides them.
     opened: Option<Uuid>,
     /// What came of the last time somebody asked it to look.
     looked: Option<SharedString>,
     is_looking: bool,
-    /// What the sections of the app say about it, such as what it may do with mail.
-    pub(crate) access: Vec<AnyView>,
+    how_much: Entity<HowMuch>,
 }
 
 impl EventEmitter<ShowChat> for Noticed {}
@@ -42,7 +41,7 @@ impl Noticed {
             opened: None,
             looked: None,
             is_looking: false,
-            access: access_rows(cx),
+            how_much: cx.new(|cx| HowMuch::new(false, cx)),
         };
         this.load(cx);
         let listening = Assistant::listening(cx);
@@ -61,11 +60,7 @@ impl Noticed {
     }
 
     /// Does something on the hub. What changes comes back as news from there.
-    pub(crate) fn ask(
-        &mut self,
-        call: impl Future<Output = Result<(), Error>> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    fn ask(&mut self, call: impl Future<Output = Result<(), Error>> + Send + 'static, cx: &mut Context<Self>) {
         let answer = online(cx, call);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -275,15 +270,10 @@ impl Noticed {
     }
 }
 
-/// Two cards: how much it does without being asked, and what it did.
+/// Two cards: what it did, and how much it does without being asked.
 impl Render for Noticed {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let style = cx.style();
-        let heading = div().text_subtitle(&style).pt(px(16.)).child("Activity");
-        let settings = self.ideas.show(cx, |ideas| self.settings(ideas, cx));
-        let is_there = self.ideas.ready().is_some();
-        let activity = is_there.then(|| self.ideas.show(cx, |ideas| self.all(ideas, cx)));
-        let activity = activity.map(|activity| div().flex().flex_col().gap(px(16.)).child(heading).child(activity));
-        div().flex().flex_col().gap(px(16.)).child(settings).children(activity)
+        let activity = self.ideas.show(cx, |ideas| self.all(ideas, cx));
+        div().flex().flex_col().gap(px(16.)).child(self.how_much.clone()).child(activity)
     }
 }

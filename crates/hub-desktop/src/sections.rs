@@ -47,7 +47,7 @@ pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
         ],
     ),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::FILES_HERE]),
-    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::SEARCH]),
+    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
     ("Your hub", &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
 ];
 
