@@ -13,7 +13,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, ExternalPaths, ListAlignment, ListOffset, ListState, Pixels, Role, Subscription,
     Window, div, list, px,
 };
-use hub_app::{DraggedFiles, Loaded, go_to_and, keep_in};
+use hub_app::{DraggedFiles, Loaded, every_minute, go_to_and, keep_in};
 use hub_client::{Source, protocol::Post};
 use hub_ui::{
     ActiveStyle, Card, Icon, Notice, StyledText, Tone, Toolbar, motion::Rise, page_width, progress_ring, screen, smooth,
@@ -81,16 +81,7 @@ impl Feed {
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // How long ago something was has to grow by itself.
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        every_minute(cx);
         let composer = cx.new(|cx| Composer::new(window, cx));
         let outbox = Outbox::of(cx);
         let newest = cx.new(Newest::new);

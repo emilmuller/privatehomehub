@@ -48,8 +48,8 @@ impl Job for ReadLetter {
     const NAME: &'static str = "read_letter";
     const ABOUT: &'static str = "Reads one letter, invoice, invitation, school note, appointment or email that the person \
         gives you, and shows them in the conversation which events, reminders and chores would come out of it, each with \
-        buttons to add, change or dismiss it. Use it without being asked whenever something with dates, bills or tasks by \
-        somebody else is pasted, photographed or attached, instead of adding events yourself. Call it once for each letter. \
+        buttons to add, change or dismiss it. Use it without being asked whenever something with dates, bills or tasks from \
+        someone else is pasted, photographed or attached, instead of adding events yourself. Call it once for each letter. \
         For files and pictures that are something else, and for questions about them, read_document or looking at the \
         picture is enough.";
 

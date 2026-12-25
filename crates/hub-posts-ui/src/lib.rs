@@ -14,6 +14,8 @@ mod newest;
 mod news;
 mod outbox;
 
+use std::rc::Rc;
+
 use hub_app::Section;
 use hub_client::protocol::{POSTS as CHANGED, TALK, homes::HOMES};
 use hub_ui::Icon;
@@ -32,6 +34,10 @@ pub const POSTS: Section = Section::new("posts", "Posts", SIGN, |window, cx| fee
         outbox::Outbox::of(cx);
     })
     .things(alone::thing)
+    .opens(|thing, _| {
+        let post = thing.is("posts", "post")?;
+        Some(Rc::new(move |_, cx| alone::open(post, cx)))
+    })
     .creates("New post", |window, cx| {
         feed::Feed::of(window, cx).update(cx, |feed, cx| feed.write(window, cx));
     });

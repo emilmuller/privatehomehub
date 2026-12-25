@@ -1,8 +1,7 @@
 //! Long documents in parts: what is where, some of it, and where something is written.
 //!
-//! Lines are counted from 1 on every page, and a document without pages is one page.
-
-use std::ops::RangeInclusive;
+//! Lines are counted from 1 on every page, and a document without pages is one page. A line that is as long as a chapter
+//! counts as several, so that everything can be read bit by bit.
 
 use hub_search::Folded;
 
@@ -14,6 +13,8 @@ const MOST_HEADINGS: usize = 200;
 const LONGEST: usize = 120;
 /// How many lines around a place are shown with it.
 const AROUND: usize = 2;
+/// Bytes of a line.
+const LONGEST_LINE: usize = 1_000;
 
 /// A page, a sheet, a chapter, or something with a heading in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +42,34 @@ pub struct Line {
     pub words: usize,
 }
 
+/// What is written on one page, or some of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece {
+    pub page: u32,
+    /// Where it begins on the page.
+    pub line: usize,
+    /// How many there are.
+    pub lines: usize,
+    pub text: String,
+}
+
+/// The lines of a page as they are counted here.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().flat_map(|line| {
+        let mut rest = Some(line);
+        std::iter::from_fn(move || {
+            let line = rest?;
+            if line.len() <= LONGEST_LINE {
+                return rest.take();
+            }
+            let most = line.floor_char_boundary(LONGEST_LINE);
+            let end = line[..most].rfind(' ').map_or(most, |at| at + 1);
+            rest = Some(&line[end..]);
+            Some(&line[..end])
+        })
+    })
+}
+
 /// What is where. Pages without a name or a heading are left out if there are others.
 pub fn outline(pages: &[TextPage]) -> Vec<Section> {
     let mut sections: Vec<Section> = Vec::new();
@@ -48,7 +77,7 @@ pub fn outline(pages: &[TextPage]) -> Vec<Section> {
         let title = page.name.clone().unwrap_or_default();
         sections.push(Section { page: page.page, line: 1, level: 0, title, lines: 0, characters: 0 });
         let mut count = 0;
-        for (nr, line) in (1..).zip(page.text.lines()) {
+        for (nr, line) in (1..).zip(lines(&page.text)) {
             count = nr;
             if let Some((level, title)) = heading(line) {
                 let title = title.chars().take(LONGEST).collect();
@@ -56,7 +85,7 @@ pub fn outline(pages: &[TextPage]) -> Vec<Section> {
             }
         }
         // Everything on this page that is still open ends here.
-        let lengths: Vec<usize> = page.text.lines().map(|line| line.chars().count() + 1).collect();
+        let lengths: Vec<usize> = lines(&page.text).map(|line| line.chars().count() + 1).collect();
         let from = sections.iter().rposition(|section| section.level == 0).unwrap_or_default();
         for at in from..sections.len() {
             let level = sections[at].level;
@@ -88,11 +117,39 @@ pub fn outline(pages: &[TextPage]) -> Vec<Section> {
     sections
 }
 
-/// Some lines of a page.
-pub fn lines(pages: &[TextPage], page: u32, lines: RangeInclusive<usize>) -> Option<String> {
-    let all = pages.iter().find(|it| it.page == page)?.text.lines();
-    let count = (lines.end() + 1).saturating_sub(*lines.start());
-    Some(all.skip(lines.start().saturating_sub(1)).take(count).collect::<Vec<_>>().join("\n"))
+/// What is written from this line of this page on, until the end of another page, as far as it fits into so many characters.
+/// Also says on which page and line the rest begins. Pages with nothing on them are left out.
+pub fn excerpt(
+    pages: &[TextPage],
+    (first, line): (u32, usize),
+    last: u32,
+    mut room: usize,
+) -> (Vec<Piece>, Option<(u32, usize)>) {
+    let mut pieces = Vec::new();
+    for page in pages.iter().filter(|page| (first..=last).contains(&page.page)) {
+        let begin = if page.page == first { line.max(1) } else { 1 };
+        let mut piece = Piece { page: page.page, line: begin, lines: 0, text: String::new() };
+        let mut rest = None;
+        for (nr, line) in (1..).zip(lines(&page.text)).skip(begin - 1) {
+            let length = line.chars().count() + 1;
+            if length > room {
+                rest = Some((page.page, nr));
+                break;
+            }
+            room -= length;
+            piece.lines += 1;
+            piece.text += line;
+            piece.text.push('\n');
+        }
+        if !piece.text.trim().is_empty() {
+            pieces.push(piece);
+        }
+        if rest.is_some() {
+            return (pieces, rest);
+        }
+    }
+    let next = pages.iter().find(|page| page.page > last && !page.text.trim().is_empty());
+    (pieces, next.map(|page| (page.page, 1)))
 }
 
 /// Where words are written, also within longer words. Lines with the most of them come first.
@@ -101,7 +158,7 @@ pub fn find(pages: &[TextPage], words: &str, most: usize) -> Vec<Line> {
     let words: Vec<&str> = folded.split(' ').filter(|word| word.chars().count() > 1).collect();
     let mut found: Vec<Line> = Vec::new();
     for page in pages {
-        let lines: Vec<&str> = page.text.lines().collect();
+        let lines: Vec<&str> = lines(&page.text).collect();
         let counts: Vec<usize> = lines
             .iter()
             .map(|line| {
@@ -166,8 +223,6 @@ mod tests {
             shown(&all),
             [of(1, 1, "House", 6), of(3, 2, "Roof", 3), of(6, 2, "Walls", 1), of(7, 1, "Garden", 2)]
         );
-        assert_eq!(lines(&all, 1, 3..=4).unwrap(), "## Roof\nnew");
-        assert_eq!(lines(&all, 2, 3..=4), None);
         assert_eq!(outline(&all)[3].characters, 15);
     }
 
@@ -180,6 +235,26 @@ mod tests {
         assert_eq!(shown(&plain), [(1, 1, 0, String::new(), 1), (2, 1, 0, String::new(), 2)]);
         let book = text(&[(Some("The sea"), "# The sea\nblue"), (None, "")]);
         assert_eq!(shown(&book), [(1, 1, 1, "The sea".into(), 2)]);
+    }
+
+    #[test]
+    fn everything_can_be_read_bit_by_bit() {
+        let chapter = "word ".repeat(1_000);
+        let all = text(&[(None, "one\ntwo\nthree"), (None, ""), (None, &chapter), (None, "the end")]);
+        let piece = |page, line, lines, text: &str| Piece { page, line, lines, text: text.into() };
+        assert_eq!(excerpt(&all, (1, 2), 1, 100), (vec![piece(1, 2, 2, "two\nthree\n")], Some((3, 1))));
+        assert_eq!(excerpt(&all, (1, 1), 1, 9), (vec![piece(1, 1, 2, "one\ntwo\n")], Some((1, 3))));
+        assert_eq!(excerpt(&all, (4, 1), 9, 100), (vec![piece(4, 1, 1, "the end\n")], None));
+
+        let (mut place, mut read) = (Some((1, 1)), String::new());
+        while let Some(from) = place {
+            let (pieces, next) = excerpt(&all, from, 4, 1_200);
+            assert!(next.is_none_or(|next| next > from));
+            read.extend(pieces.into_iter().map(|piece| piece.text));
+            place = next;
+        }
+        assert_eq!(read.matches("word").count(), 1_000);
+        assert!(read.starts_with("one\n") && read.ends_with("the end\n"));
     }
 
     #[test]

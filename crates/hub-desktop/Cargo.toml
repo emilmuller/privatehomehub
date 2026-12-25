@@ -42,6 +42,7 @@ hub-sync.workspace = true
 hub-themes.workspace = true
 hub-ui.workspace = true
 hub-weather-ui.workspace = true
+hub-wiki-ui.workspace = true
 interprocess.workspace = true
 jiff.workspace = true
 serde.workspace = true

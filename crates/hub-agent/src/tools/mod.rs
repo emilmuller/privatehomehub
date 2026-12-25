@@ -207,7 +207,8 @@ trait Job: Send + Sync + 'static {
     /// down the way back with [`Work::can_go_back`].
     const UNASKED: Option<Area> = None;
 
-    /// Why the hub could not undo this call, for the AI. Only asked if there is an area.
+    /// Why the hub could not undo this call, or why it is not a call to make without being asked, for the AI. Only asked if
+    /// there is an area.
     fn cannot_undo(_work: &Work, _input: &Self::Input) -> Option<String> {
         None
     }
@@ -316,10 +317,8 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<data::ChangeData>(),
         hidden::<calendar::LookAtAgenda>(),
         hidden::<whereabouts::WhereAreThey>(),
-        hidden::<reading::FindText>(),
         hidden::<reading::ReadDocument>(),
         hidden::<letter::ReadLetter>(),
-        hidden::<library::FindFiles>(),
         hidden::<library::BrowseFiles>(),
         hidden::<library::ChangeFiles>(),
         hidden::<library::ArrangePhotos>(),
@@ -349,7 +348,7 @@ static TOOLS: LazyLock<Vec<Box<dyn Tool>>> = LazyLock::new(|| {
         hidden::<schedule::ListSchedules>(),
         hidden::<schedule::ChangeSchedule>(),
         hidden::<hub::UseHub>(),
-        hidden::<mail::FindMail>(),
+        hidden::<mail::BrowseMail>(),
         hidden::<mail::ReadMail>(),
         hidden::<mail::KeepMailFile>(),
         hidden::<mail::ChangeMail>(),
@@ -444,9 +443,7 @@ const FOR_IDEAS: &[&str] = &[SUGGEST, REPORT, <memory::Remember as Job>::NAME, <
 
 /// What works with the photos and files of the home, which guests in a chat must not see.
 const OF_THE_FILES: &[&str] = &[
-    <reading::FindText as Job>::NAME,
     <reading::ReadDocument as Job>::NAME,
-    <library::FindFiles as Job>::NAME,
     <library::BrowseFiles as Job>::NAME,
     <library::ChangeFiles as Job>::NAME,
     <library::ArrangePhotos as Job>::NAME,
@@ -454,7 +451,7 @@ const OF_THE_FILES: &[&str] = &[
 
 /// What works with the mail of one person, and is there only for them.
 const OF_THE_MAIL: &[&str] = &[
-    <mail::FindMail as Job>::NAME,
+    <mail::BrowseMail as Job>::NAME,
     <mail::ReadMail as Job>::NAME,
     <mail::KeepMailFile as Job>::NAME,
     <mail::ChangeMail as Job>::NAME,

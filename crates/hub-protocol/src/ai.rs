@@ -111,8 +111,6 @@ pub struct AiSettings {
     /// Names of the models that step in when another one does not answer, in this order. What was meant for a model at
     /// home only goes to others at home.
     pub standins: Vec<String>,
-    /// Turns texts into numbers for searching by meaning.
-    pub embeddings: Option<AiEmbeddings>,
     /// How many tokens the AI may use per person and day for work it does on its own. Conversations with a person are
     /// never cut off.
     pub daily_tokens: Option<u64>,
@@ -207,12 +205,6 @@ pub struct AiModel {
     pub price: Option<AiPrice>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AiEmbeddings {
-    pub provider: String,
-    pub model: String,
-}
-
 /// A model a provider offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiOffer {
@@ -249,9 +241,9 @@ pub enum Autonomy {
     /// It looks for things to help with, and changes nothing before someone says yes.
     #[default]
     Suggests,
-    /// It does what can be undone and says so. It asks before anything else.
+    /// It adds things and fills in what is empty, as far as that can be undone, and says so. It asks before anything else.
     HelpsOut,
-    /// The same, as often as there is something to do.
+    /// It also changes what is there already, as often as there is something to do.
     WorksFreely,
 }
 
@@ -265,7 +257,7 @@ pub enum Area {
     Files,
     /// Where it is, and drafts. Without being asked it never sends one.
     Mail,
-    /// To people at home.
+    /// Questions to people at home, when nobody else knows. What it has to tell them stands in its report.
     Messages,
     Devices,
 }

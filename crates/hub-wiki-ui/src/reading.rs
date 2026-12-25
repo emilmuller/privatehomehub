@@ -1,0 +1,1040 @@
+//! One page, to read it and to change single lines of it.
+
+use std::{collections::HashMap, sync::Arc};
+
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, AnyElement, AnyView, App, ClickEvent, Context, Entity, EventEmitter, MouseButton, Pixels, ScrollHandle,
+    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px,
+};
+use hub_app::{Account, Loaded, can_undo, every_minute, failure, gone, on_change, online, words::ago};
+use hub_client::{
+    Error, Session,
+    protocol::wiki::{
+        SaveWikiPage, SettleWiki, WikiCard, WikiEdit, WikiLine, WikiOf, WikiPage, WikiSource, with_notes,
+    },
+};
+use hub_elements_ui::{look, ready, with_figures};
+use hub_ui::{
+    ActiveStyle, Beside, Button, Icon, InView, Kind, Notice, Picked, StyledText, Tone, Toolbar, menu,
+    motion::{Fades, Rise},
+    progress_ring, screen, smooth,
+};
+use uuid::Uuid;
+
+use crate::{
+    blocks::{Block, Change, Piece, Target, mark, next_mark, pieces, rewritten, target},
+    change::{unchanged, undo},
+    source::{self, Preview, changed_since},
+    words::{edited, icon_of, path, whose},
+};
+
+/// Lines longer than this are hard to read.
+const READING_WIDTH: Pixels = px(760.);
+const HISTORY_WIDTH: f32 = 300.;
+
+/// Where somebody wants to go from here.
+pub enum Leads {
+    To(WikiOf, Uuid),
+    /// To a page that somebody has yet to write.
+    New(String),
+    Edit(Arc<WikiPage>),
+    /// The page is not there any more.
+    Away,
+}
+
+impl EventEmitter<Leads> for Reading {}
+
+pub struct Reading {
+    of: WikiOf,
+    id: Uuid,
+    laid: Loaded<Laid>,
+    /// An earlier version, if somebody looks at one.
+    then: Option<u32>,
+    history: Option<Loaded<Vec<WikiEdit>>>,
+    line: Option<LineEdit>,
+    /// The hub is working on a change.
+    is_busy: bool,
+    trouble: Option<SharedString>,
+    /// Somebody else changed the same lines, so both are there now.
+    is_both: bool,
+    scroll: ScrollHandle,
+}
+
+/// A page, ready to be drawn.
+struct Laid {
+    page: Arc<WikiPage>,
+    pieces: Vec<Piece>,
+    targets: Arc<Vec<Target>>,
+    /// By what is written in them, so that nothing flickers when another line changes.
+    texts: HashMap<String, Entity<TextViewState>>,
+}
+
+/// A line that somebody is writing.
+struct LineEdit {
+    what: Edited,
+    /// What the line begins with, such as the sign of a list. Nobody has to know about it to write something.
+    mark: String,
+    text: Entity<TextareaState>,
+    /// The sources that it keeps.
+    notes: Vec<u32>,
+    in_view: InView,
+    _typing: Subscription,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edited {
+    Line(u32),
+    /// A new one, behind this one or at the beginning.
+    After(Option<u32>),
+}
+
+impl Laid {
+    fn new(page: WikiPage, before: Option<&Self>, cx: &mut App) -> Self {
+        let (pieces, targets) = pieces(&page);
+        let mut texts = HashMap::new();
+        let blocks = pieces.iter().flat_map(|piece| match piece {
+            Piece::Block(block) => std::slice::from_ref(block),
+            Piece::Conflict(sides) => sides,
+        });
+        for block in blocks {
+            let known = before.and_then(|before| before.texts.get(&block.markdown)).cloned();
+            let text = known.unwrap_or_else(|| cx.new(|cx| TextViewState::markdown(&ready(&block.markdown), cx)));
+            texts.insert(block.markdown.clone(), text);
+        }
+        Self { page: Arc::new(page), pieces, targets: Arc::new(targets), texts }
+    }
+
+    fn line(&self, number: u32) -> Option<&WikiLine> {
+        self.page.lines.iter().find(|line| line.number == number)
+    }
+
+    fn source(&self, number: u32) -> Option<&WikiSource> {
+        self.page.sources.get((number as usize).checked_sub(1)?)
+    }
+}
+
+impl Reading {
+    pub fn new(of: WikiOf, id: Uuid, cx: &mut Context<Self>) -> Self {
+        on_change(cx, &["wiki", "files", "mail", "entities"], |this, cx| this.load(cx));
+        every_minute(cx);
+        let mut this = Self {
+            of,
+            id,
+            laid: Loaded::Loading,
+            then: None,
+            history: None,
+            line: None,
+            is_busy: false,
+            trouble: None,
+            is_both: false,
+            scroll: ScrollHandle::new(),
+        };
+        this.load(cx);
+        this
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let (session, of, id, then) = (Account::session(cx), self.of, self.id, self.then);
+        let answer = online(cx, async move {
+            match then {
+                Some(version) => session.wiki_page_then(of, id, version).await,
+                None => session.wiki_page(of, id).await,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                // Somebody may look at another version by now.
+                if this.then == then {
+                    this.arrived(answer, cx);
+                }
+            })
+        })
+        .detach();
+        if self.history.is_some() {
+            self.load_history(cx);
+        }
+    }
+
+    fn arrived(&mut self, answer: Result<WikiPage, Error>, cx: &mut Context<Self>) {
+        match answer {
+            Ok(page) => self.show(page, cx),
+            Err(error) if error.is_not_found() => cx.emit(Leads::Away),
+            Err(error) => {
+                let words = failure(&error, cx);
+                match self.laid {
+                    Loaded::Ready(_) => self.trouble = Some(words),
+                    _ => self.laid = Loaded::Failed(words),
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn show(&mut self, page: WikiPage, cx: &mut Context<Self>) {
+        if self.laid.ready().is_none_or(|laid| *laid.page != page) {
+            self.laid = Loaded::Ready(Laid::new(page, self.laid.ready(), cx));
+        }
+    }
+
+    fn load_history(&mut self, cx: &mut Context<Self>) {
+        let (session, of, id) = (Account::session(cx), self.of, self.id);
+        let answer = online(cx, async move { session.wiki_page_history(of, id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                if this.history.is_some() {
+                    this.history = Some(match answer {
+                        Ok(edits) => Loaded::Ready(edits),
+                        Err(error) => Loaded::Failed(failure(&error, cx)),
+                    });
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
+    fn toggle_history(&mut self, cx: &mut Context<Self>) {
+        if self.history.take().is_none() {
+            self.history = Some(Loaded::Loading);
+            self.load_history(cx);
+        } else {
+            self.look_at(None, cx);
+        }
+        cx.notify();
+    }
+
+    fn look_at(&mut self, version: Option<u32>, cx: &mut Context<Self>) {
+        if self.then != version {
+            self.then = version;
+            self.line = None;
+            self.load(cx);
+            cx.notify();
+        }
+    }
+
+    /// Asks the hub for a change that gives the page back as it is then.
+    fn ask<F>(
+        &mut self,
+        call: impl FnOnce(Session) -> F,
+        then: impl FnOnce(&mut Self, &WikiPage, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: Future<Output = Result<(WikiPage, bool), Error>> + Send + 'static,
+    {
+        if self.is_busy {
+            return;
+        }
+        (self.is_busy, self.trouble) = (true, None);
+        let answer = online(cx, call(Account::session(cx)));
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                this.is_busy = false;
+                match answer {
+                    Ok((page, is_both)) => {
+                        (this.then, this.is_both) = (None, is_both);
+                        then(this, &page, cx);
+                        this.show(page, cx);
+                    }
+                    Err(error) => this.trouble = Some(failure(&error, cx)),
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Changes the page and offers to undo that.
+    fn save(&mut self, change: SaveWikiPage, cx: &mut Context<Self>) {
+        let Some(before) = self.laid.ready().map(|laid| unchanged(&laid.page)) else { return };
+        let call = async move |session: Session| {
+            let saved = session.save_wiki_page(&change).await?;
+            Ok((saved.page, !saved.both.is_empty()))
+        };
+        let then = move |this: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
+            this.line = None;
+            let after = unchanged(page);
+            can_undo(move |session| undo(session, before, after), cx);
+        };
+        self.ask(call, then, cx);
+    }
+
+    fn change(&mut self, change: &Change, cx: &mut Context<Self>) {
+        if let Some(laid) = self.laid.ready() {
+            let save = SaveWikiPage { text: rewritten(&laid.page, change), ..unchanged(&laid.page) };
+            self.save(save, cx);
+        }
+    }
+
+    fn settle(&mut self, right: u32, wrong: Vec<u32>, cx: &mut Context<Self>) {
+        let Some(before) = self.laid.ready().map(|laid| unchanged(&laid.page)) else { return };
+        let (of, page) = (self.of, self.id);
+        let call = async move |session: Session| {
+            let mut last = None;
+            // It is another line after every step, and the last one of the page.
+            let mut right = right;
+            for wrong in wrong {
+                let settled = session.settle_in_wiki(&SettleWiki { of, page, right, wrong }).await?;
+                right = settled.lines.iter().map(|line| line.number).max().unwrap_or(right);
+                last = Some(settled);
+            }
+            last.map(|page| (page, false)).ok_or(Error::Protocol)
+        };
+        let then = move |_: &mut Self, page: &WikiPage, cx: &mut Context<Self>| {
+            let after = unchanged(page);
+            can_undo(move |session| undo(session, before, after), cx);
+        };
+        self.ask(call, then, cx);
+    }
+
+    fn restore(&mut self, version: u32, cx: &mut Context<Self>) {
+        let (of, id) = (self.of, self.id);
+        let call = async move |session: Session| Ok((session.go_back_in_wiki(of, id, version).await?, false));
+        self.ask(call, |_, _, _| {}, cx);
+    }
+
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        let Some(version) = self.laid.ready().map(|laid| laid.page.version) else { return };
+        let (session, of, id) = (Account::session(cx), self.of, self.id);
+        let answer = online(cx, async move { session.remove_wiki_page(of, id).await });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(()) => {
+                    let back = async move |session: Session| session.go_back_in_wiki(of, id, version).await.map(drop);
+                    gone("Page deleted", back, cx);
+                    cx.emit(Leads::Away);
+                }
+                Err(error) => {
+                    this.trouble = Some(failure(&error, cx));
+                    cx.notify();
+                }
+            })
+        })
+        .detach();
+    }
+
+    fn write(&mut self, what: Edited, window: &mut Window, cx: &mut Context<Self>) {
+        let line = match what {
+            Edited::Line(number) => self.laid.ready().and_then(|laid| laid.line(number)),
+            Edited::After(_) => None,
+        };
+        let (mark, words) = match (what, line, self.laid.ready()) {
+            (Edited::After(after), _, Some(laid)) => (next_mark(&laid.page, after), String::new()),
+            (_, Some(line), _) => {
+                let (mark, words) = mark(&line.text);
+                (mark.to_owned(), words.to_owned())
+            }
+            _ => Default::default(),
+        };
+        let notes = line.map(|line| line.sources.iter().map(|cite| cite.source).collect()).unwrap_or_default();
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 12)
+                .submit_on_enter(true)
+                .placeholder("Add a fact")
+                .default_value(words)
+        });
+        text.update(cx, |text, cx| text.focus(window, cx));
+        let typing = cx.subscribe(&text, |this, _, event, cx| match event {
+            InputEvent::PressEnter { shift: false, .. } => this.write_done(cx),
+            _ => cx.notify(),
+        });
+        self.line = Some(LineEdit { what, mark, text, notes, in_view: InView::default(), _typing: typing });
+        cx.notify();
+    }
+
+    fn write_done(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = &self.line else { return };
+        // What is one line on the page stays one.
+        let text = edit.text.read(cx).value().split_whitespace().collect::<Vec<_>>().join(" ");
+        let with = (!text.is_empty()).then(|| {
+            // Somebody who writes a sign knows what it does.
+            let mark = if mark(&text).0.is_empty() { edit.mark.as_str() } else { "" };
+            with_notes(&format!("{mark}{text}"), edit.notes.iter().copied())
+        });
+        let change = match (edit.what, with) {
+            (Edited::Line(line), with) => Change::Replace { line, with },
+            (Edited::After(after), Some(text)) => Change::Add { after, text },
+            (Edited::After(_), None) => {
+                self.line = None;
+                return cx.notify();
+            }
+        };
+        self.change(&change, cx);
+    }
+
+    /// Ticks or unticks something in a list.
+    fn tick(&mut self, number: u32, is_done: bool, cx: &mut Context<Self>) {
+        let Some(line) = self.laid.ready().and_then(|laid| laid.line(number)) else { return };
+        let (from, to) = if is_done { ("[ ]", "[x]") } else { ("[x]", "[ ]") };
+        let text = line.text.replacen(&from.to_uppercase(), from, 1).replacen(from, to, 1);
+        let with = with_notes(&text, line.sources.iter().map(|cite| cite.source));
+        self.change(&Change::Replace { line: number, with: Some(with) }, cx);
+    }
+
+    fn follow(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            Target::Page(of, id) => cx.emit(Leads::To(*of, *id)),
+            Target::NewPage(name) => cx.emit(Leads::New(name.clone())),
+            Target::Source { number, .. } => {
+                let source = self.laid.ready().and_then(|laid| laid.source(*number));
+                if let Some(go) = source.and_then(|source| source::way(source, cx)) {
+                    window.defer(cx, move |window, cx| go(window, cx));
+                }
+            }
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.then.is_none()
+    }
+
+    fn text(&self, laid: &Laid, block: &Block, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let Some(state) = laid.texts.get(&block.markdown) else { return div().into_any_element() };
+        let this: WeakEntity<Self> = cx.weak_entity();
+        let targets = laid.targets.clone();
+        let on_link =
+            move |url: &SharedString, _: &ClickEvent, window: &mut Window, cx: &mut App| match target(url, &targets) {
+                Some(target) => drop(this.update(cx, |this, cx| this.follow(target, window, cx))),
+                None => cx.open_url(url),
+            };
+        let (targets, page) = (laid.targets.clone(), laid.page.clone());
+        let tooltip = move |url: &SharedString, window: &mut Window, cx: &mut App| -> AnyView {
+            let words: SharedString = match target(url, &targets) {
+                Some(Target::Source { number, quote, changed }) => {
+                    if let Some(source) = (*number as usize).checked_sub(1).and_then(|at| page.sources.get(at)) {
+                        return cx.new(|_| Preview::new(source.clone(), quote.clone(), *changed)).into();
+                    }
+                    "Source".into()
+                }
+                Some(Target::Page(..)) => "Open page".into(),
+                Some(Target::NewPage(_)) => "This page doesn't exist yet. Click to create it.".into(),
+                None => url.clone(),
+            };
+            Tooltip::new(words).build(window, cx)
+        };
+        let (this, lines, markdown) = (cx.weak_entity(), block.lines.clone(), block.markdown.clone());
+        let is_current = self.is_current();
+        let ink =
+            if block.heading.is_some_and(|level| level > 3) { style.colors.text_secondary } else { style.colors.text };
+        with_figures(TextView::new(state))
+            .selectable(true)
+            .style(look::markdown(&style, cx))
+            .text_size(look::text_size(&style))
+            .line_height(look::line_height(&style))
+            .text_color(ink)
+            .list_style(StyleRefinement::default().text_color(style.colors.text_tertiary))
+            .on_link_click(on_link)
+            .link_tooltip(tooltip)
+            .when(is_current, |text| {
+                text.on_task_toggle(move |event, _, cx| {
+                    let above = markdown.get(..event.marker_range().start).unwrap_or_default();
+                    if let Some(line) = lines.get(above.matches('\n').count()) {
+                        let _ = this.update(cx, |this, cx| this.tick(*line, event.checked(), cx));
+                    }
+                })
+            })
+            .into_any_element()
+    }
+
+    /// A piece of the page, with what can be done to it next to it as soon as the pointer is there.
+    fn block(&self, laid: &Laid, block: &Block, is_first: bool, cx: &mut Context<Self>) -> AnyElement {
+        let above = match block.heading {
+            _ if is_first => 0.,
+            Some(1 | 2) => 26.,
+            Some(_) => 18.,
+            None if block.gap => 14.,
+            None => 5.,
+        };
+        let whole = div().pt(px(above));
+        if let [line] = block.lines[..]
+            && let Some(edit) = self.line.as_ref().filter(|edit| edit.what == Edited::Line(line))
+        {
+            return whole.child(self.writing(laid, edit, cx)).into_any_element();
+        }
+        let style = cx.style();
+        let last = block.lines.last().copied();
+        let lines = || block.lines.iter().filter_map(|number| laid.line(*number));
+        let name = SharedString::from(format!("line-{}", last.unwrap_or_default()));
+        let is_private = self.of == WikiOf::Mine && lines().any(|line| line.private);
+        let notes = lines().flat_map(|line| &line.sources).any(|cite| cite.changed).then(|| changed_since(cx));
+        let tools = (self.is_current() && !self.is_busy && self.line.is_none()).then(|| self.tools(&name, block, cx));
+        let text = div()
+            .group(name.clone())
+            .relative()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.text(laid, block, cx))
+                    .children(notes.map(|notes| div().pt(px(2.)).child(notes))),
+            )
+            .when(is_private, |this| {
+                let hint = "Your assistant doesn't use this in shared chats";
+                this.child(
+                    div()
+                        .id("private")
+                        .flex_none()
+                        .pt(px(5.))
+                        .child(Icon::Lock.size(px(13.)).text_color(style.colors.text_tertiary))
+                        .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx)),
+                )
+            })
+            .children(tools);
+        let added = self.line.as_ref().filter(|edit| last.is_some() && edit.what == Edited::After(last));
+        whole
+            .child(text)
+            .children(added.map(|edit| div().pt(px(5.)).child(self.writing(laid, edit, cx))))
+            .into_any_element()
+    }
+
+    fn tools(&self, name: &SharedString, block: &Block, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let only = if let [line] = block.lines[..] { Some(line) } else { None };
+        let last = block.lines.last().copied();
+        let edit = Button::icon_only("edit-line", Icon::Edit, "Edit").small().on_click(cx.listener(
+            move |this, _, window, cx| match (only, this.laid.ready()) {
+                (Some(line), _) => this.write(Edited::Line(line), window, cx),
+                // A table or a list with more under its items is easier to change as a whole.
+                (None, Some(laid)) => cx.emit(Leads::Edit(laid.page.clone())),
+                _ => {}
+            },
+        ));
+        let add = Button::icon_only("add-below", Icon::Add, "Add below")
+            .small()
+            .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+        let remove = only.map(|line| {
+            Button::icon_only("remove-line", Icon::Delete, "Delete line")
+                .small()
+                .on_click(cx.listener(move |this, _, _, cx| this.change(&Change::Replace { line, with: None }, cx)))
+        });
+        div()
+            .absolute()
+            .top(px(-4.))
+            .right(px(0.))
+            .flex()
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(c.flyout)
+            .border_1()
+            .border_color(c.flyout_border)
+            .shadow_sm()
+            // Not `occlude`, because then the pointer would leave the line, and these would go away under it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .invisible()
+            .group_hover(name.clone(), |this| this.visible())
+            .child(edit)
+            .child(add)
+            .children(remove)
+            .into_any_element()
+    }
+
+    /// The field for a line, with the sources that stay behind it.
+    fn writing(&self, laid: &Laid, edit: &LineEdit, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let sources: Vec<AnyElement> = edit
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let (note, source) = (*note, laid.source(*note)?);
+                let chip = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .max_w(px(260.))
+                    .h(px(24.))
+                    .pl(px(8.))
+                    .pr(px(2.))
+                    .rounded(px(7.))
+                    .bg(c.subtle_pressed)
+                    .text_caption(&style)
+                    .child(source::icon(source).size(px(13.)).flex_none())
+                    .child(div().min_w_0().truncate().child(source::title(source)))
+                    .child(
+                        Button::icon_only(("without", note as usize), Icon::Close, "Remove source").small().on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(edit) = &mut this.line {
+                                    edit.notes.retain(|other| *other != note);
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    );
+                Some(chip.into_any_element())
+            })
+            .collect();
+        let field = Textarea::new(&edit.text)
+            .appearance(false)
+            .px(px(0.))
+            .py(px(0.))
+            .text_size(look::text_size(&style))
+            .line_height(look::line_height(&style))
+            .aria_label("Text");
+        let is_line = matches!(edit.what, Edited::Line(_));
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(9.))
+            .rounded(px(10.))
+            .bg(c.field_focused)
+            .border_1()
+            .border_color(c.accent)
+            .child(edit.in_view.mark(&self.scroll))
+            .child(field)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .children(sources)
+                    .child(div().flex_1())
+                    .child(Button::new("cancel-line", "Cancel").kind(Kind::Subtle).small().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.line = None;
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        Button::new("save-line", if is_line { "Save" } else { "Add" })
+                            .primary()
+                            .small()
+                            .busy(self.is_busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.write_done(cx))),
+                    ),
+            )
+            .rise("writing", 0)
+            .into_any_element()
+    }
+
+    /// Facts that contradict each other, for somebody who knows which one is right.
+    fn conflict(&self, laid: &Laid, sides: &[Block], is_first: bool, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let all: Vec<u32> = sides.iter().flat_map(|side| side.lines.iter().copied()).collect();
+        let rows: Vec<AnyElement> = sides
+            .iter()
+            .filter_map(|side| {
+                let line = laid.line(*side.lines.first()?)?;
+                let (right, wrong) = (line.number, all.iter().copied().filter(|other| *other != line.number).collect());
+                let wrong: Vec<u32> = wrong;
+                let keep = Button::new(("keep", right as usize), "Keep this")
+                    .busy(self.is_busy)
+                    .on_click(cx.listener(move |this, _, _, cx| this.settle(right, wrong.clone(), cx)));
+                let row = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(14.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(c.divider)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .child(self.text(laid, side, cx))
+                            .child(div().text_caption(&style).child(known_from(laid, line))),
+                    )
+                    .when(self.is_current(), |this| this.child(keep));
+                Some(row.into_any_element())
+            })
+            .collect();
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(9.))
+            .text_strong(&style)
+            .text_color(c.waiting_text)
+            .child(Icon::Warning.size(px(15.)))
+            .child("Conflicting information");
+        div()
+            .pt(px(if is_first { 0. } else { 12. }))
+            .pb(px(6.))
+            .child(
+                div()
+                    .rounded(style.metrics.card_radius)
+                    .border_1()
+                    .border_color(c.waiting_text.opacity(0.3))
+                    .bg(c.waiting_background)
+                    .overflow_hidden()
+                    .child(head)
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    fn sources(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if laid.page.sources.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let rows: Vec<AnyElement> = laid
+            .page
+            .sources
+            .iter()
+            .enumerate()
+            .map(|(at, source)| {
+                let go = source::way(source, cx);
+                let row = div()
+                    .id(("source", at))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(9.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(18.))
+                            .text_right()
+                            .text_caption(&style)
+                            .text_color(c.text_tertiary)
+                            .child(SharedString::from((at + 1).to_string())),
+                    )
+                    .child(source::icon(source).size(px(17.)).flex_none().text_color(c.text_secondary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_body(&style).truncate().child(source::title(source)))
+                            .child(div().text_caption(&style).truncate().child(source::details(source))),
+                    );
+                match go {
+                    Some(go) => row
+                        .cursor_pointer()
+                        .hover(|this| this.bg(c.subtle_hover))
+                        .on_click(move |_, window, cx| go(window, cx))
+                        .child(Icon::ChevronRight.size(px(13.)).flex_none().text_color(c.text_tertiary))
+                        .into_any_element(),
+                    None => row.into_any_element(),
+                }
+            })
+            .collect();
+        Some(section("Sources", div().mx(px(-10.)).children(rows), cx))
+    }
+
+    fn linked_from(&self, laid: &Laid, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if laid.page.linked_from.is_empty() {
+            return None;
+        }
+        let style = cx.style();
+        let c = &style.colors;
+        let pages: Vec<AnyElement> = laid
+            .page
+            .linked_from
+            .iter()
+            .map(|WikiCard { of, id, name, .. }| {
+                let (of, id) = (*of, *id);
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .h(px(30.))
+                    .px(px(11.))
+                    .rounded(px(9.))
+                    .bg(c.subtle_hover)
+                    .hover(|this| this.bg(c.subtle_pressed))
+                    .cursor_pointer()
+                    .text_body(&style)
+                    .child(Icon::Book.size(px(14.)).text_color(c.accent_text))
+                    .child(name.clone())
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::To(of, id))))
+                    .into_any_element()
+            })
+            .collect();
+        Some(section("Linked from", div().flex().flex_wrap().gap(px(8.)).pt(px(2.)).children(pages), cx))
+    }
+
+    fn head(&self, laid: &Laid, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let card = &laid.page.card;
+        let quiet = |icon: Icon, words: SharedString| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_caption(&style)
+                .child(icon.size(px(13.)).flex_none().text_color(c.text_tertiary))
+                .child(words)
+        };
+        let changed = edited(card.changed_by.as_deref(), card.changed_at);
+        let by = if card.changed_by.is_some() { Icon::Edit } else { Icon::Sparkle };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .pb(px(18.))
+            .mb(px(20.))
+            .border_b_1()
+            .border_color(c.divider)
+            .child(div().text_title(&style).child(card.name.clone()))
+            .when(!card.about.is_empty(), |this| {
+                this.child(
+                    div()
+                        .text_size(look::text_size(&style))
+                        .line_height(look::line_height(&style))
+                        .text_color(c.text_secondary)
+                        .child(card.about.clone()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(16.))
+                    .gap_y(px(4.))
+                    .pt(px(4.))
+                    .child(quiet(icon_of(card.of), whose(card.of).into()))
+                    .when(self.is_current(), |this| this.child(quiet(by, changed.into())))
+                    .when(card.always, |this| {
+                        this.child(quiet(Icon::Named("pin"), "Used in every conversation".into()))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Toolbar {
+        let Some(laid) = self.laid.ready() else { return Toolbar::new("").inner() };
+        let page = laid.page.clone();
+        let always = page.card.always;
+        let options = vec![
+            Picked::from("Use in every conversation").icon(Icon::Named("pin")).chosen(always),
+            Picked::from("Delete").icon(Icon::Delete).divided(),
+        ];
+        let this = cx.weak_entity();
+        let trigger = Button::icon_only("more", Icon::More, "More");
+        let more = menu("page-menu", trigger, Anchor::TopRight, options, move |index, _, cx| {
+            let _ = this.update(cx, |this, cx| match index {
+                0 => {
+                    let Some(page) = this.laid.ready().map(|laid| laid.page.clone()) else { return };
+                    this.save(SaveWikiPage { always: !always, ..unchanged(&page) }, cx);
+                }
+                _ => this.remove(cx),
+            });
+        });
+        let history = Button::icon_only("history", Icon::History, "Version history")
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx)));
+        let edit = Button::new("edit-page", "Edit")
+            .icon(Icon::Edit)
+            .folds()
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(Leads::Edit(page.clone()))));
+        let place = laid.page.card.folder.as_str();
+        let toolbar = Toolbar::new("").inner();
+        let toolbar = if place.is_empty() { toolbar } else { toolbar.detail(path(place)) };
+        let toolbar = if self.is_current() { toolbar.right(edit) } else { toolbar };
+        toolbar.right(history).right(more)
+    }
+
+    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let laid = match &self.laid {
+            Loaded::Ready(laid) => laid,
+            Loaded::Loading => {
+                let ring = progress_ring("loading", px(28.), cx);
+                return div().size_full().flex().justify_center().pt(px(80.)).child(ring).into_any_element();
+            }
+            Loaded::Failed(words) => {
+                let notice = Notice::new(Tone::Critical, "Couldn't load this page").text(words.clone());
+                return div().p(px(28.)).child(notice).into_any_element();
+            }
+        };
+        let notices = [
+            self.trouble.clone().map(|words| Notice::new(Tone::Caution, "Couldn't save").text(words)),
+            self.is_both.then(|| {
+                Notice::new(Tone::Caution, "Someone else changed the same text")
+                    .text("Both versions are on the page. Choose which one to keep.")
+            }),
+        ];
+        let then = self.then.map(|version| {
+            let edits = self.history.as_ref().and_then(Loaded::ready);
+            let edit = edits.and_then(|edits| edits.iter().find(|edit| edit.version == version));
+            let when =
+                edit.map_or_else(|| format!("Version {version}"), |edit| format!("Version from {}", ago(edit.at)));
+            Notice::new(Tone::Info, when).child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .pt(px(8.))
+                    .child(
+                        Button::new("restore", "Restore this version")
+                            .primary()
+                            .busy(self.is_busy)
+                            .on_click(cx.listener(move |this, _, _, cx| this.restore(version, cx))),
+                    )
+                    .child(
+                        Button::new("current", "Show current version")
+                            .on_click(cx.listener(|this, _, _, cx| this.look_at(None, cx))),
+                    ),
+            )
+        });
+        let notices: Vec<AnyElement> =
+            notices.into_iter().flatten().chain(then).map(IntoElement::into_any_element).collect();
+        let pieces: Vec<AnyElement> = laid
+            .pieces
+            .iter()
+            .enumerate()
+            .map(|(at, piece)| match piece {
+                Piece::Block(block) => self.block(laid, block, at == 0, cx),
+                Piece::Conflict(sides) => self.conflict(laid, sides, at == 0, cx),
+            })
+            .collect();
+        let last = laid.page.lines.last().map(|line| line.number);
+        let add = (self.is_current() && self.line.is_none()).then(|| {
+            let add = Button::new("add-line", "Add a fact")
+                .icon(Icon::Add)
+                .kind(Kind::Subtle)
+                .on_click(cx.listener(move |this, _, window, cx| this.write(Edited::After(last), window, cx)));
+            div().flex().ml(px(-10.)).pt(px(10.)).child(add)
+        });
+        let column = div()
+            .w_full()
+            .max_w(READING_WIDTH)
+            .child(smooth("notices").children(
+                (!notices.is_empty()).then(|| div().flex().flex_col().gap(px(10.)).pb(px(18.)).children(notices)),
+            ))
+            .child(self.head(laid, cx))
+            .children(pieces)
+            .children(add)
+            .children(self.sources(laid, cx))
+            .children(self.linked_from(laid, cx));
+        div()
+            .id("page")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(32.))
+            .pt(px(26.))
+            .pb(px(60.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(column.shown("page-text", !self.is_busy || self.line.is_some()))
+            .into_any_element()
+    }
+
+    fn versions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let style = cx.style();
+        let c = &style.colors;
+        let edits = self.history.as_ref().map(|history| {
+            history.show(cx, |edits| {
+                let rows: Vec<AnyElement> = edits
+                    .iter()
+                    .enumerate()
+                    .map(|(at, edit)| {
+                        let version = (at > 0).then_some(edit.version);
+                        let is_shown = self.then == version;
+                        let who = edit.by.clone().unwrap_or_else(|| "Automatic".into());
+                        let why = if edit.why.is_empty() { None } else { Some(edit.why.clone()) };
+                        div()
+                            .id(("version", edit.version as usize))
+                            .px(px(12.))
+                            .py(px(9.))
+                            .rounded(px(9.))
+                            .cursor_pointer()
+                            .map(|this| match is_shown {
+                                true => this.bg(c.selected),
+                                false => this.hover(|this| this.bg(c.subtle_hover)),
+                            })
+                            .child(div().text_body(&style).child(hub_app::words::capital(&ago(edit.at))))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .text_caption(&style)
+                                    .child(
+                                        if edit.by.is_some() { Icon::Person } else { Icon::Sparkle }
+                                            .size(px(12.))
+                                            .flex_none(),
+                                    )
+                                    .child(who),
+                            )
+                            .children(why.map(|why| div().text_caption(&style).child(why)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.look_at(version, cx)))
+                            .into_any_element()
+                    })
+                    .collect();
+                div().flex().flex_col().gap(px(2.)).children(rows).into_any_element()
+            })
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(c.divider)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .pl(px(20.))
+                    .pr(px(8.))
+                    .h(px(44.))
+                    .child(div().flex_1().text_strong(&style).child("Version history"))
+                    .child(
+                        Button::icon_only("close-history", Icon::Close, "Close")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
+                    ),
+            )
+            .child(div().id("versions").flex_1().min_h_0().overflow_y_scroll().px(px(8.)).pb(px(12.)).children(edits))
+            .into_any_element()
+    }
+}
+
+/// What a line rests on, in short. That is what tells somebody which of two is right.
+fn known_from(laid: &Laid, line: &WikiLine) -> SharedString {
+    match line.sources.first().and_then(|cite| laid.source(cite.source)) {
+        Some(source) => format!("{} · {}", source::title(source), source::details(source)).into(),
+        None => edited(line.by.as_deref(), line.at).into(),
+    }
+}
+
+fn section(title: &'static str, content: impl IntoElement, cx: &App) -> AnyElement {
+    let style = cx.style();
+    div()
+        .mt(px(30.))
+        .pt(px(16.))
+        .border_t_1()
+        .border_color(style.colors.divider)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(div().text_strong(&style).child(title))
+        .child(content)
+        .into_any_element()
+}
+
+impl Render for Reading {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const LEAST: f32 = 480.;
+        let room = hub_ui::page_width(window, cx) - px(hub_ui::list_room(crate::LIST.0, crate::LIST.1, window, cx));
+        let beside = Beside::new("wiki-history", self.history.is_some(), HISTORY_WIDTH, LEAST, room, window, cx);
+        let versions = beside.is_there().then(|| self.versions(cx));
+        let body = beside.lay(self.body(cx), versions, cx);
+        screen(self.toolbar(cx), body, cx)
+    }
+}

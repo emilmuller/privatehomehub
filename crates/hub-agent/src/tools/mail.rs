@@ -88,11 +88,7 @@ pub enum Where {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct FindMailInput {
-    /// Words that all have to be in the mail: names, addresses, the subject, the text or the names of files. The
-    /// beginning of a word is enough. Leave it out to see the newest.
-    #[serde(default)]
-    words: String,
+pub struct BrowseMailInput {
     #[serde(default)]
     place: Where,
     #[serde(default)]
@@ -141,20 +137,32 @@ fn line(thread: &ThreadLine, mailboxes: &[Mailbox], zone: &TimeZone) -> String {
     )
 }
 
-pub struct FindMail;
+/// A line for each mailbox that the assistant has no access to, so that it does not say that there is nothing.
+fn closed<'a>(mailboxes: impl Iterator<Item = &'a Mailbox>) -> Vec<String> {
+    let closed = mailboxes.filter(|one| one.details.access == MailAccess::Off);
+    closed.map(|one| format!("Not searched: {}.", one.details.access.refusal(&one.address))).collect()
+}
 
-impl Job for FindMail {
-    type Input = FindMailInput;
-    const NAME: &'static str = "find_mail";
-    const ABOUT: &'static str = "Finds mail in the person's own mailboxes, the newest first, with the ids of the \
-        conversations. Only words that are really there count, so try others, in the languages they get mail in, before you \
-        say that there is nothing.";
+/// The same for a search of everything.
+pub(super) async fn not_searched(work: &Work) -> Result<Vec<String>, Failure> {
+    if !super::has_mail(&work.account) {
+        return Ok(Vec::new());
+    }
+    let mailboxes: Vec<Mailbox> = get(work, "/mail/mailboxes").await?;
+    Ok(closed(mailboxes.iter()))
+}
 
-    fn title(input: &Self::Input) -> String {
-        match input.words.trim() {
-            "" => "Checking the mail".into(),
-            words => format!("Searching the mail for “{words}”"),
-        }
+pub struct BrowseMail;
+
+impl Job for BrowseMail {
+    type Input = BrowseMailInput;
+    const NAME: &'static str = "browse_mail";
+    const ABOUT: &'static str = "Looks through the person's own mailboxes, the newest first: what is in the inbox, what is \
+        unread or flagged, and what waits for an answer, with the ids of the conversations. To find mail about something \
+        or from someone, use search with the kind mail.";
+
+    fn title(_: &Self::Input) -> String {
+        "Checking the mail".into()
     }
 
     async fn run(work: &Work, input: Self::Input) -> Result<Output, Failure> {
@@ -179,12 +187,9 @@ impl Job for FindMail {
             Where::Spam => Place::Spam,
             Where::Trash => Place::Trash,
         };
-        let find = FindThreads { place, mailbox, words: input.words, unread: input.only_unread, after };
+        let find = FindThreads { place, mailbox, words: String::new(), unread: input.only_unread, after };
         let found: Threads = post(work, "/mail/threads/find", &find).await?;
-        let closed = mailboxes.iter().filter(|one| one.details.access == MailAccess::Off);
-        let closed: Vec<_> = closed.filter(|one| mailbox.is_none_or(|id| id == one.id)).collect();
-        let closed = closed.iter().map(|one| format!("Not searched: {}.", one.details.access.refusal(&one.address)));
-        let closed: Vec<_> = closed.collect();
+        let closed = closed(mailboxes.iter().filter(|one| mailbox.is_none_or(|id| id == one.id)));
         if found.threads.is_empty() {
             let text = ["There is no such mail.".to_owned()].into_iter().chain(closed).collect::<Vec<_>>().join("\n");
             return Ok(Output { text, private: true });
@@ -201,7 +206,7 @@ impl Job for FindMail {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ReadMailInput {
-    /// The id of a conversation.
+    /// The id of a conversation, or of a mail in it.
     id: Uuid,
     /// The id of one mail in it, to read all of it, with the earlier mails that it repeats.
     #[serde(default)]
@@ -328,7 +333,7 @@ pub enum Deed {
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeMailInput {
-    /// The ids of the conversations.
+    /// The ids of the conversations, or of mails in them.
     ids: Vec<Uuid>,
     what: Deed,
     /// The name of a folder of that mailbox.

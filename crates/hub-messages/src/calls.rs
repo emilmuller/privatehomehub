@@ -244,6 +244,7 @@ impl Messages {
             call: call.call,
             video: call.video,
             people: call.people,
+            guests: call.guests.len(),
             seconds: call.lasted.as_secs() as u32,
         });
         going.collect()

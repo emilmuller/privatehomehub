@@ -3,7 +3,10 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -26,6 +29,8 @@ struct Room {
     devices: Mutex<Vec<(Uuid, Uuid, Caller)>>,
     over: Mutex<Vec<(Uuid, Ending)>>,
     epoch: Mutex<u64>,
+    /// The hub does not know the chat yet.
+    is_new: AtomicBool,
     /// The hub, in a group.
     hub: Option<(hub_relay::Calls, Runtime)>,
     /// Those who are in another home, and what their hub does for them.
@@ -69,6 +74,9 @@ impl Chats for Chat {
     }
 
     fn key(&self, _: Uuid, call: Uuid) -> Option<(u64, Zeroizing<[u8; 32]>)> {
+        if self.room.is_new.load(Ordering::Relaxed) {
+            return None;
+        }
         let epoch = *self.room.epoch.lock().unwrap();
         let mut key = [epoch as u8; 32];
         key[..16].copy_from_slice(call.as_bytes());
@@ -232,6 +240,22 @@ fn somebody_calls_and_somebody_answers() {
     sees(&at_bob, "the end", <[_]>::is_empty);
     let over = room.over.lock().unwrap().clone();
     assert!(matches!(over[..], [(who, Ending::Done { lasted })] if who == anna && lasted.as_secs() >= 3), "{over:?}");
+}
+
+#[test]
+fn a_call_waits_for_a_chat_that_was_only_just_started() {
+    let room = Arc::new(Room::default());
+    let two = [device(&room, Uuid::new_v4()), device(&room, Uuid::new_v4())];
+    room.is_new.store(true, Ordering::Relaxed);
+    two[0].call(Uuid::new_v4(), false);
+    two[0].look_at_keys();
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(two.iter().all(|caller| caller.calls().borrow().is_empty()));
+    room.is_new.store(false, Ordering::Relaxed);
+    two[0].look_at_keys();
+    let call = sees(&two[1], "that it rings", |calls| !calls.is_empty())[0].clone();
+    two[1].answer(call.id, false);
+    sees(&two[0], "that they talk", is_talking);
 }
 
 #[test]

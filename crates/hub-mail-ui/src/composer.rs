@@ -564,7 +564,12 @@ impl Composer {
 
     /// Where the assistant gets told what to say. It doesn't help with a mailbox that it has no access to.
     fn helper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.post.read(cx).mailbox(self.draft.content.mailbox).is_some_and(|one| one.details.access == MailAccess::Off) {
+        if self
+            .post
+            .read(cx)
+            .mailbox(self.draft.content.mailbox)
+            .is_some_and(|one| one.details.access == MailAccess::Off)
+        {
             return None;
         }
         let style = cx.style();

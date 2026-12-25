@@ -31,9 +31,9 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "files",
-        about: "photos, videos and files: find them by what they show, organize, share, rename and move them",
+        about: "photos, videos and files: browse albums and folders, organize, share, rename and move them. search \
+            finds them already",
         tools: &[
-            <library::FindFiles as Job>::NAME,
             <library::BrowseFiles as Job>::NAME,
             <library::ChangeFiles as Job>::NAME,
             <library::ArrangePhotos as Job>::NAME,
@@ -41,7 +41,7 @@ const GROUPS: &[Group] = &[
     },
     Group {
         name: "mail",
-        about: "their email: find, read, organize, reply, write and send it, and save attachments",
+        about: "their email: browse the inbox, read, organize, reply, write and send it, and save attachments",
         tools: super::OF_THE_MAIL,
     },
     Group {

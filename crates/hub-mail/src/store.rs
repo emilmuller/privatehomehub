@@ -942,6 +942,16 @@ impl Store {
         Ok(())
     }
 
+    /// The conversations with these ids. Somebody who has found a mail only knows the id of that one.
+    pub async fn threads_of(&self, ids: &[Uuid]) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar(
+            "select id from threads where id = any($1) union select thread from mails where id = any($1)",
+        )
+        .bind(ids)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// The mailboxes of these conversations.
     pub async fn mailboxes_of(&self, threads: &[Uuid]) -> Result<Vec<Uuid>> {
         Ok(sqlx::query_scalar("select distinct mailbox from threads where id = any($1)")
@@ -1004,7 +1014,10 @@ impl Store {
 
     /// Lets these be, because the AI has nothing to say about them.
     pub async fn give_up_sorting(&self, threads: &[Uuid]) -> Result<()> {
-        sqlx::query("update threads set sorted_at = now() where id = any($1)").bind(threads).execute(&self.pool).await?;
+        sqlx::query("update threads set sorted_at = now() where id = any($1)")
+            .bind(threads)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

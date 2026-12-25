@@ -1,7 +1,9 @@
 //! Everything there is in the app.
 
+use std::rc::Rc;
+
 use gpui_kit::{App, px, size};
-use hub_app::{Section, Thing};
+use hub_app::{Go, Reference, Section, Thing};
 
 use crate::{
     pages,
@@ -18,6 +20,7 @@ static PLACES: &[Section] = &[
     hub_messages_ui::MAP,
     hub_weather_ui::WEATHER,
     hub_house_ui::HOUSE,
+    hub_wiki_ui::WIKI,
     hub_files_ui::PHOTOS,
     hub_files_ui::FILES,
     hub_homes_ui::OTHER_HOMES,
@@ -29,7 +32,7 @@ static PLACES: &[Section] = &[
 pub static SETTINGS_FOR: &[(&str, &[Section])] = &[
     ("You", &[pages::APPEARANCE, pages::DEVICES, pages::PASSKEYS, hub_apps_ui::CONNECTED_APPS, hub_import_ui::BRING]),
     ("This computer", &[pages::NOTIFICATIONS, hub_calls_ui::CALL_SETTINGS, pages::START_AND_LOCK, pages::FILES_HERE]),
-    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS]),
+    ("AI", &[hub_chat_ui::MIND, hub_chat_ui::MODELS, hub_chat_ui::SEARCH]),
     ("Your hub", &[pages::YOUR_HOME, hub_house_ui::PLUGINS, hub_files_ui::BACKUPS, pages::UPDATES]),
 ];
 
@@ -73,6 +76,14 @@ pub fn thing(key: &str, cx: &mut App) -> Option<Thing> {
         Some(within) => self::section(within.section)?.thing(),
         None => section.thing(),
     })
+}
+
+/// How to open something that the hub keeps, if one of the sections can. A letter can be in several of them.
+pub fn way(thing: &Reference, cx: &App) -> Option<Go> {
+    if let Some(paper) = thing.is("home", "paper") {
+        return Some(Rc::new(move |window, cx| hub_day_ui::open_paper(paper, window, cx)));
+    }
+    sections().filter(|section| section.is_for_me(cx)).find_map(|section| (section.opens?)(thing, cx))
 }
 
 pub fn settings(section: Option<&'static Section>) -> Thing {

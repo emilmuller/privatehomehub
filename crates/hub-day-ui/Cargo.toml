@@ -17,6 +17,7 @@ hub-messages-ui.workspace = true
 hub-ui.workspace = true
 hub-weather-ui.workspace = true
 jiff.workspace = true
+tracing.workspace = true
 uuid.workspace = true
 
 [lints]

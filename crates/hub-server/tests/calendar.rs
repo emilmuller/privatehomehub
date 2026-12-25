@@ -66,6 +66,7 @@ fn event(calendar: Uuid, title: &str, when: When, repeat: Option<Repeat>) -> Eve
         reminders: vec![],
         people: vec![],
         about: vec![],
+        meeting: None,
     }
 }
 

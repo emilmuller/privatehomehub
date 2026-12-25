@@ -74,6 +74,9 @@ pub struct ToGuest {
     /// When the link begins to work, in seconds since 1970, if it does not yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<i64>,
+    /// When the next meeting starts, a little later than that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starts: Option<i64>,
     /// A [`Card`], sealed by the device that made the link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card: Option<Bytes>,
