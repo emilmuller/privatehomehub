@@ -21,7 +21,7 @@ function view(state) {
             <div class="text-sm text-quiet">230 degrees, bottom shelf</div>
             <div class="mt-4 flex flex-col gap-1">${steps.map(([name, text], index) => html`
                 <button class="flex items-center gap-3 rounded-xl px-3 py-2 text-left ${index === step ? "bg-selected" : "hover:bg-subtle"}" press=${set({ step: index })}>
-                    <span class="flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${index < step ? "bg-emerald-500 text-white" : index === step ? "bg-accent text-on-accent" : "bg-track text-quiet"}">${index < step ? html`<icon name="check" class="size-3.5" />` : index + 1}</span>
+                    <span class="flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${index < step ? "bg-emerald-500 text-white" : index === step ? "bg-accent text-on-accent" : "bg-track text-quiet"}">${index < step ? html`<icon name="check" class="size-4" />` : index + 1}</span>
                     <span class="min-w-0"><b class="font-semibold">${name}</b> <span class="text-quiet">${text}</span></span>
                 </button>`)}</div>
         </div>

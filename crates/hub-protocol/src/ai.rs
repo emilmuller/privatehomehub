@@ -13,7 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use self::computer::{FileChange, Picture, RunningCommand};
-use crate::{changes::ChangedThing, notices::Notice, screens::Look};
+use crate::{activity::Sent, changes::ChangedThing, notices::Notice, screens::Look};
 
 /// Whether the AI can be used, and what this person may choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,6 +588,10 @@ pub struct NewMessage {
     /// Where the person is, such as `Europe/Oslo`. The AI needs it for times.
     #[serde(default)]
     pub time_zone: Option<String>,
+    /// The AI wrote these words, and the person pressed something of it that sends them. This is what stood there, or
+    /// nothing if nobody can tell what they saw, such as in a design. So the words prove nothing about what they want.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<String>,
 }
 
 /// A conversation that begins with a message, so that there is never one with nothing in it.
@@ -643,6 +647,12 @@ pub enum EntryBody {
         /// The letter it read, which is shown with what the hub would add because of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         paper: Option<Uuid>,
+        /// What left the home with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sent: Vec<Sent>,
+        /// The [`Change`](crate::changes::Change) that it may have made, together with other steps.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deed: Option<Uuid>,
     },
     /// The AI summarised everything before this to have room for more. Earlier entries are still there for people.
     Summary {
@@ -676,6 +686,9 @@ pub struct ChatAnswer {
     pub parts: Vec<AnswerPart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<Made>,
+    /// By which members who live where the AI does can ask what the model got to read for the last of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -718,7 +731,7 @@ impl ChatAnswer {
 
 impl From<String> for ChatAnswer {
     fn from(text: String) -> Self {
-        Self { parts: vec![AnswerPart::Text { text }], made: None }
+        Self { parts: vec![AnswerPart::Text { text }], ..Self::default() }
     }
 }
 
@@ -731,6 +744,12 @@ pub struct ChatStep {
     /// Nothing while it is still going on.
     pub output: Option<String>,
     pub failed: bool,
+    /// What left the home with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<Sent>,
+    /// The [`Change`](crate::changes::Change) that it may have made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deed: Option<Uuid>,
 }
 
 /// A tool call that is not finished.

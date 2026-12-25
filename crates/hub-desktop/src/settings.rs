@@ -1,34 +1,33 @@
 //! The settings, in a window of their own: what there is to set on the left, and the one that is open next to it.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, Context, Pixels, Window, div, px};
-use hub_app::{Section, now_showing};
+use gpui_kit::{AnyView, Context, Window, div, px};
+use hub_app::{InTab, Section};
 use hub_ui::{
-    ActiveStyle, Icon, Platform, StyledText, motion::Rise, page_bounds, side_heading, side_item, window_menu_button,
+    ActiveStyle, Icon, Platform, Scrolls, StyledText, page_bounds, side_heading, side_item, turns, wide,
+    window_menu_button,
 };
 
 use crate::sections::{SETTINGS, SETTINGS_FOR};
 
-pub const LIST: Pixels = px(212.);
+pub const LIST: f32 = 212.;
 
 pub struct Settings {
     section: &'static Section,
     page: AnyView,
-    visit: usize,
 }
 
 impl Settings {
     pub fn new(section: Option<&'static Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let first = || SETTINGS_FOR.iter().flat_map(|(_, all)| *all).find(|section| section.is_for_me(cx));
         let section = section.or_else(first).expect("everybody has something to set");
-        Self { section, page: (section.open)(window, cx), visit: 0 }
+        Self { section, page: (section.open)(window, cx) }
     }
 
     pub fn open(&mut self, section: &'static Section, window: &mut Window, cx: &mut Context<Self>) {
         if section.id != self.section.id {
             (self.section, self.page) = (section, (section.open)(window, cx));
-            self.visit += 1;
-            now_showing(format!("{SETTINGS}:{}", section.id), "Settings", Icon::Settings, window, cx);
+            InTab::here(window, cx).shows(format!("{SETTINGS}:{}", section.id), "Settings", Icon::Settings, window, cx);
             cx.notify();
         }
     }
@@ -62,7 +61,7 @@ impl Render for Settings {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .w(LIST)
+                    .w(wide(LIST))
                     .h_full()
                     .bg(c.side)
                     .border_r_1()
@@ -87,18 +86,12 @@ impl Render for Settings {
                             .flex_col()
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
+                            .scrolls()
                             .px(px(8.))
                             .pb(px(12.))
                             .children(groups),
                     ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(div().size_full().child(self.page.clone()).rise(("setting", self.visit), 0)),
-            )
+            .child(div().flex_1().min_w_0().h_full().child(turns("setting", self.page.clone(), window, cx)))
     }
 }

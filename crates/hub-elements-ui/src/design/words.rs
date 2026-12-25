@@ -9,7 +9,7 @@ use gpui_kit::{
 };
 use hub_client::protocol::design::{Align, Ink, Paint, Role, Span, Tone, Type};
 use hub_design::{Rgba, Use};
-use hub_ui::{Style, pt};
+use hub_ui::{Letters, Style, StyledText as _, pt};
 use serde_json::Map;
 
 use super::{Around, Artist, look::hsla, told};
@@ -37,7 +37,7 @@ pub struct Words {
 impl Default for Words {
     fn default() -> Self {
         Self {
-            size: 14.,
+            size: hub_design::BODY,
             line: None,
             weight: None,
             italic: false,
@@ -80,10 +80,10 @@ impl Words {
         }
     }
 
-    fn sizes(&self) -> (Pixels, Pixels) {
+    fn letters(&self) -> Letters {
         let size = pt(self.size);
         let line = self.line.unwrap_or(self.size * 1.5) / self.size;
-        (size, px((size.as_f32() * line).round()))
+        Letters { size, line: px((size.as_f32() * line).round()) }
     }
 
     fn font(&self, style: &Style) -> Font {
@@ -104,7 +104,7 @@ impl Words {
 
     /// How far it is from the line that they stand on to the bottom of it.
     pub fn below_line(&self, style: &Style, window: &Window) -> Pixels {
-        let (size, line) = self.sizes();
+        let Letters { size, line } = self.letters();
         let system = window.text_system();
         line - system.baseline_offset(system.resolve_font(&self.font(style)), size, line)
     }
@@ -185,8 +185,7 @@ impl Artist<'_, '_, '_, '_> {
                 })
                 .into_any_element()
         };
-        let (size, line) = words.sizes();
-        let place = div().w_full().text_size(size).line_height(line);
+        let place = div().w_full().letters(words.letters());
         let place = match words.align {
             Align::Center => place.text_center(),
             Align::End => place.text_right(),

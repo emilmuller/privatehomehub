@@ -4,12 +4,19 @@ use std::{
     time::Duration,
 };
 
-use futures::{Stream, StreamExt};
-use gpui_kit::{App, Context, Global, Task};
+use futures::{
+    Stream, StreamExt,
+    future::{Either, select},
+};
+use gpui_kit::{App, AsyncApp, Context, Global, SharedString, Task};
+use hub_client::{Error, Session};
+use hub_ui::{Coming, PATIENCE};
 use tokio::{
     runtime::{Builder, Handle, Runtime},
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
 };
+
+use crate::{Account, failure};
 
 /// How long the app waits at its end for what is being written or looked up. Windows can take many seconds to find out
 /// that a computer is not there, and nobody wants to wait for that any more.
@@ -54,17 +61,44 @@ pub fn runtime(cx: &App) -> Handle {
     cx.global::<Online>().handle.clone()
 }
 
-/// Runs a call to the hub. Await the task on the user interface side, or detach it.
+/// Runs a call to the hub. Await the task on the user interface side, or detach it. A page or a window that opens at the
+/// same time waits a moment for the answer, see [`Coming`].
 pub fn online<T: Send + 'static>(cx: &App, call: impl Future<Output = T> + Send + 'static) -> Task<T> {
     let call = cx.global::<Online>().handle.spawn(call);
-    cx.background_executor().spawn(async move {
-        match call.await {
+    let coming = Coming::new(cx);
+    cx.spawn(async move |_| {
+        let answer = call.await;
+        drop(coming);
+        match answer {
             Ok(answer) => answer,
             // The app is about to be gone.
             Err(error) if error.is_cancelled() => pending().await,
             // A bug inside of the call.
             Err(error) => std::panic::resume_unwind(error.into_panic()),
         }
+    })
+}
+
+/// Waits for what a page shows before it goes there, but not for longer than anybody wants to. Then it gives the task back,
+/// and the page can say itself that it's waiting.
+pub async fn soon<T: Unpin + 'static>(answer: Task<T>, cx: &AsyncApp) -> Result<T, Task<T>> {
+    let patience = cx.background_executor().timer(PATIENCE);
+    match select(answer, pin!(patience)).await {
+        Either::Left((answer, _)) => Ok(answer),
+        Either::Right(((), answer)) => Err(answer),
+    }
+}
+
+/// Asks the hub for something, and has words for it if that does not work.
+pub fn ask_hub<T, F>(call: impl FnOnce(Session) -> F, cx: &mut App) -> Task<Result<T, SharedString>>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, Error>> + Send + 'static,
+{
+    let answer = online(cx, call(Account::session(cx)));
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        answer.map_err(|error| cx.update(|cx| failure(&error, cx)))
     })
 }
 

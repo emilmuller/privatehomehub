@@ -6,6 +6,11 @@ use hub_protocol::design::{Fill, Node, Stop, Tone};
 
 use crate::{Rgba, Scheme, Surface, Use};
 
+/// How large words are that do not say so, like `text_body` in the app. See `docs/reading.md`.
+pub const BODY: f32 = 15.;
+/// Nothing is smaller than this, except in a drawing, which grows as a whole.
+pub const SMALLEST: f32 = 12.;
+
 /// Words that are so large that they need less contrast to be read.
 pub fn is_large(size: f32, weight: u16) -> bool {
     size >= 24. || size >= 18. && weight >= 600

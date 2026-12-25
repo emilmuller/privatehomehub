@@ -10,10 +10,10 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::{TaskToggleEvent, TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, SharedString, StyleRefinement,
-    Subscription, Task, Window, div, px, relative,
+    Anchor, AnyElement, App, ClipboardItem, Context, Entity, KeyDownEvent, SharedString, StyleRefinement, Subscription,
+    Task, Window, div, px, relative,
 };
-use hub_app::{Account, Thing, failure, now_showing, on_change, online, open, show, words::ago};
+use hub_app::{Account, InTab, Thing, failure, on_change, online, open, show, words::ago};
 use hub_client::{
     Error, Session,
     protocol::{Bytes, File},
@@ -21,7 +21,7 @@ use hub_client::{
 use hub_elements_ui::{look, ready, with_figures};
 use hub_ui::{
     ActiveStyle, Button, Icon, Notice, Picked, StyledText, Tone, Toolbar, is_markdown, menu, page_width, progress_ring,
-    pt, screen, smooth,
+    screen, smooth,
 };
 use uuid::Uuid;
 
@@ -35,8 +35,6 @@ pub const TEXT: &str = "text";
 const SENT: &str = "text-sent";
 
 const SIZE: (f32, f32) = (820., 760.);
-/// Longer lines are hard to read.
-const COLUMN: Pixels = px(720.);
 /// Longer Markdown is shown as it is written.
 const LONGEST_LAID_OUT: usize = 512 << 10;
 /// How long somebody stops writing before it is saved.
@@ -442,7 +440,7 @@ impl Reader {
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
         let c = &style.colors;
-        let beside = ((page_width(window, cx) - COLUMN) / 2.).max(px(28.));
+        let beside = ((page_width(window, cx) - style.metrics.measure) / 2.).max(px(28.));
         match &self.state {
             State::Loading => {
                 let ring = progress_ring("loading", px(28.), cx);
@@ -463,9 +461,7 @@ impl Reader {
                         .selectable(true)
                         .scrollable(true)
                         .style(look::markdown(&style, cx))
-                        .text_size(look::text_size(&style))
-                        .line_height(look::line_height(&style))
-                        .text_color(c.text)
+                        .text_reading(&style)
                         .list_style(StyleRefinement::default().text_color(c.text_secondary))
                         .pt(px(18.))
                         .px(beside);
@@ -486,8 +482,7 @@ impl Reader {
                             .appearance(false)
                             .bordered(false)
                             .h(relative(1.))
-                            .font_family(style.mono_font.clone())
-                            .text_size(pt(13.))
+                            .text_code(&style)
                     });
                     let beside = if is_code { px(8.) } else { beside - px(12.) };
                     div().size_full().px(beside).pt(px(8.)).children(editor).into_any_element()
@@ -577,7 +572,7 @@ impl Render for Reader {
         }
         if std::mem::take(&mut self.is_new) {
             let kind = if matches!(self.from, From::Hub) { TEXT } else { SENT };
-            now_showing(format!("{kind}:{}", self.id), self.name.clone(), Icon::Notes, window, cx);
+            InTab::here(window, cx).shows(format!("{kind}:{}", self.id), self.name.clone(), Icon::Notes, window, cx);
             self.is_copied = false;
             self.bring_in(window, cx);
         }

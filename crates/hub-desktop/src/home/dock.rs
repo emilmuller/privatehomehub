@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use hub_app::{arrange, arrangement, go_to, go_to_and, hide_page, is_arranged, open_window};
 use hub_ui::{
-    ActiveStyle, Button, Icon, Launcher, Picked, RightClickMenu, Tile, badge, front, high,
+    ActiveStyle, Button, Icon, Launcher, Picked, RightClickMenu, Scrolls, Tile, badge, front, high,
     motion::{Fades, GLIDE, PAGE, Rise, TOUCH},
     open_menu, pane, raised, smooth, two_lines, wide,
 };
@@ -170,7 +170,7 @@ impl Home {
             .p(AROUND)
             .m(-AROUND)
             .max_h(above.max(px(120.)) + AROUND * 2.)
-            .overflow_y_scroll()
+            .scrolls()
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let (is_on, steps) = match event.keystroke.key.as_str() {
                     "down" => (true, 1),

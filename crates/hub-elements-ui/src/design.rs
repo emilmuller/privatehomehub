@@ -32,7 +32,7 @@ use hub_client::protocol::{
     screens::Act,
 };
 use hub_design::{Scheme, Surface, Use};
-use hub_ui::{KeyboardFocus, motion::Rise, text_scale};
+use hub_ui::{KeyboardFocus, motion::Rise};
 use jiff::Timestamp;
 use serde_json::Map;
 
@@ -109,7 +109,7 @@ pub fn draw(draw: &mut Draw<'_, '_, '_>, node: &Node, design: &str) -> AnyElemen
         design: design.to_owned(),
         scheme,
         now: Timestamp::now(),
-        points: text_scale(),
+        points: draw.style.metrics.text,
         is_new,
         is_first,
         changes: u64::MAX,
@@ -566,16 +566,16 @@ impl Artist<'_, '_, '_, '_> {
                 Some(back) => this.bg(back),
                 None => this.opacity(0.82),
             })
-            .on_click(self.press(press))
+            .on_click(self.press(press, node.undo.clone()))
             .children(ring);
         self.moving(this, node, path)
     }
 
-    fn press(&self, press: Act) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<> {
+    fn press(&self, press: Act, undo: Option<Act>) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static + use<> {
         let live = self.draw.cx.weak_entity();
         move |_, window, cx| {
             cx.stop_propagation();
-            let _ = live.update(cx, |live, cx| live.press(&press, Map::new(), window, cx));
+            let _ = live.update(cx, |live, cx| live.press_called(None, &press, undo.as_ref(), Map::new(), window, cx));
         }
     }
 

@@ -10,7 +10,9 @@ use gpui_kit::{
 };
 use hub_app::words::size as size_of;
 use hub_client::protocol::mail::MailFile;
-use hub_ui::{ActiveStyle, Button, FileIcon, Icon, Notice, StyledText, Tone, motion::Rise, on_photo, progress_ring_on};
+use hub_ui::{
+    ActiveStyle, Button, FileIcon, Icon, Notice, Scrolls, StyledText, Tone, motion::Rise, on_photo, progress_ring_on,
+};
 use uuid::Uuid;
 
 use crate::looks::{Looks, Sheet};
@@ -242,7 +244,7 @@ impl Viewer {
         div()
             .id("pages")
             .size_full()
-            .overflow_scroll()
+            .scrolls_both_ways()
             .track_scroll(&self.scroll)
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {

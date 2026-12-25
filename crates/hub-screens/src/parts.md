@@ -17,7 +17,7 @@ An action can also switch something in the house: `use_device(id, "on")`, `use_d
 - `progress(0.4, { label, end: "4 of 10", color })`
 - `chart("line" | "bar" | "donut", labels, [{ name, values, color }], { unit })`
 - `empty(title, { icon, text, button: button(…) })` whenever there is nothing to show yet.
-- `button(label, act, { icon, primary, danger })`
+- `button(label, act, { icon, primary, danger, undo })`
 - `form([fields], act, { title, button })`. `field(name, label, { kind, value, options, placeholder, optional })`, kind is "text", "long", "number", "date", "time", "choice" or "switch". Options are texts or `{ value, label }`. Fields that are not optional have to be filled in.
 - `fields([fields], act)` the same without a button: it is saved as soon as someone changes something. For the details of one thing, such as what you add to an event.
 - `event(id, { day })` one event of the calendar, which people open and change right there. `day` says which one of those that repeat. `agenda(from, until, { calendars, text })` is what is on between two days. Both are always up to date, so do not write events out by hand.
@@ -42,7 +42,7 @@ html`<div class="flex items-center gap-6 rounded-2xl bg-card p-6">
   </div>
 </div>`
 ```
-- `${…}` takes texts, numbers, lists of them, more ``html`…` `` and any part, such as `${event(id)}`. In an attribute it takes the whole value or a piece of it. `press=${…}` goes on any element or shape and takes what a button does. `about="…"` says in words what a drawing shows.
+- `${…}` takes texts, numbers, lists of them, more ``html`…` `` and any part, such as `${event(id)}`. In an attribute it takes the whole value or a piece of it. `press=${…}` goes on any element or shape and takes what a button does, `undo=${act(…)}` next to it is the way back. `about="…"` says in words what a drawing shows.
 - `<icon name="plane" class="size-5" />` is one of the icons below, `<photo id=${id} class="h-40 rounded-xl" />` a photo of the family. No other pictures, fonts or scripts.
 - One thing is the largest, the one that people look for first: `text-3xl` to `text-5xl font-semibold`, with small quiet words around it. Two or three sizes are enough. Space keeps things apart, not lines: `p-5` or `p-6` outside, gaps of 2 to 6, `rounded-2xl` outside and `rounded-xl` inside. Leave out headings that repeat your answer, labels that explain what is obvious, and decoration that says nothing.
 - Colours have names for what they are for: `bg-card`, `bg-subtle`, `bg-track`, `bg-selected`, `bg-accent` with `text-on-accent`, `text-quiet`, `text-faint`, `text-accent`, `text-critical`, `border-line`. The palette of Tailwind, tints such as `bg-emerald-50` too, fits itself to light and dark, so never write `dark:`. One strong colour or one gradient for what matters is enough. `#hex` stays as it is, so use it only for a colour that something really has.
@@ -52,7 +52,7 @@ html`<div class="flex items-center gap-6 rounded-2xl bg-card p-6">
 - A design that will be useful again can be saved with save_element. Every program and every answer can then use it as `<boarding-pass from="CPH" to="LHR" boards=${time} />`.
 
 ## What a press does
-`act("name", { … }, { confirm: "Delete it for good?" })` runs an action. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `share(id, name)` lets people choose who can see a thing, such as a list: it moves with everything that belongs to it, so give each thing that people could want to share an id in entities. `link("https://…")` opens a page in the browser, and also takes `tel:` and `mailto:`. `ask("…")` says something to the AI, such as "Suggest three dinners with what is in the pantry". As the act of a form or dialog it also passes on what was filled in.
+`act("name", { … }, { confirm: "Delete it for good?" })` runs an action. A button that deletes something needs a way back: `button("Delete", act("remove", { id }), { icon: "delete", undo: act("restore", { id, name, due }) })` with all it takes to put it back, and `remove` returns "“Milk” deleted", which appears next to Undo. Use `confirm` only for what cannot be put back. `dialog([fields], act(…), { title, button })` opens a form, for adding with many details and for changing. `set({ … })` changes the state. `screen("Name")` opens another screen. `share(id, name)` lets people choose who can see a thing, such as a list: it moves with everything that belongs to it, so give each thing that people could want to share an id in entities. `link("https://…")` opens a page in the browser, and also takes `tel:` and `mailto:`. `ask("…")` says something to the AI, such as "Suggest three dinners with what is in the pantry". As the act of a form or dialog it also passes on what was filled in.
 
 Colours: red, orange, yellow, green, teal, blue, purple, pink, gray.
 

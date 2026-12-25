@@ -6,19 +6,23 @@ use futures::future::BoxFuture;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, Entity, Pixels, Point, ScrollHandle, SharedString, Task, Window, div, px};
-use hub_app::{Account, Loaded, ToShare, failure, go_to_screen_called, on_any_change, online, share};
+use hub_app::{
+    Account, Loaded, ToShare, failure, go_to_screen_called, gone, on_any_change, on_fetch_again, online, share,
+};
 use hub_client::{
     Error, Session,
     protocol::{
         ProblemCode,
         homes::THINGS,
-        screens::{Act, Doing, Look, Part, Subject, Touch},
+        screens::{Act, Button as ButtonPart, Doing, Look, Part, Subject, Touch},
     },
 };
-use hub_ui::{ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, StyledText, Tone, motion::Rise, open_dialog};
+use hub_ui::{
+    ActiveStyle, Asked, Button, Icon, Notice, PAGE_WIDTH, Scrolls, StyledText, Sure, Tone, motion::Rise, open_dialog,
+};
 use serde_json::{Map, Value};
 
-use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, make_sure, own};
+use crate::{design, draw::Draw, drawing::Drawing, form::FormView, links::is_safe, own, own::Pressed};
 
 type Answer = BoxFuture<'static, Result<Look, Error>>;
 
@@ -34,7 +38,7 @@ pub struct Program {
     /// Runs it on the hub.
     pub touch: Rc<dyn Fn(Session, Touch) -> Answer>,
     /// Says something to the AI.
-    pub ask: Rc<dyn Fn(String, &mut App)>,
+    pub ask: Rc<dyn Fn(Pressed, &mut App)>,
 }
 
 /// How much of the window it has.
@@ -88,6 +92,14 @@ struct Said {
     tone: Tone,
 }
 
+/// What came of doing something: what the program says about it, or why it was not done.
+pub(crate) type Outcome = Result<Option<SharedString>, Trouble>;
+
+pub(crate) struct Trouble {
+    pub words: SharedString,
+    tone: Tone,
+}
+
 /// The hub does not have it, or has it but not for this person.
 fn is_out_of_reach(error: &Error) -> bool {
     matches!(error, Error::Refused(problem) if matches!(problem.code, ProblemCode::NotFound | ProblemCode::NotAllowed))
@@ -97,7 +109,13 @@ impl Live {
     pub fn new(program: Program, cx: &mut Context<Self>) -> Self {
         if program.is_live {
             // It can show anything, so anything can change it. Asking again takes the hub a few milliseconds.
-            on_any_change(cx, |this: &mut Self, cx| this.fetch(None, cx));
+            on_any_change(cx, |this: &mut Self, cx| this.look_again(cx));
+        } else {
+            on_fetch_again(cx, |this: &mut Self, cx| {
+                if this.look.ready().is_none() {
+                    this.look_again(cx).detach();
+                }
+            });
         }
         let mut this = Self {
             program,
@@ -121,7 +139,7 @@ impl Live {
             broken: None,
             sayings: 0,
         };
-        this.fetch(None, cx).detach();
+        this.look_again(cx).detach();
         this
     }
 
@@ -163,24 +181,40 @@ impl Live {
         self.program.room
     }
 
-    /// Asks the hub what the screen looks like, after doing something if there is something to do.
-    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) -> Task<()> {
+    /// Asks the hub what the screen looks like now.
+    fn look_again(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let answer = self.fetch(None, cx);
+        cx.spawn(async move |this, cx| {
+            let said = match answer.await {
+                Ok(None) => return,
+                Ok(Some(words)) => (words, Tone::Success),
+                Err(trouble) => (trouble.words, trouble.tone),
+            };
+            let _ = this.update(cx, |this, cx| this.say(said.0, said.1, cx));
+        })
+    }
+
+    /// Does something and shows what the screen looks like after it.
+    pub(crate) fn run(&mut self, doing: Doing, cx: &mut Context<Self>) -> Task<Outcome> {
+        self.fetch(Some(doing), cx)
+    }
+
+    fn fetch(&mut self, act: Option<Doing>, cx: &mut Context<Self>) -> Task<Outcome> {
         self.asked += 1;
         let (asked, acts) = (self.asked, act.is_some());
         let touch = Touch { state: self.state.clone(), act, on: self.program.on.clone(), time_zone: None };
         let answer = online(cx, (self.program.touch)(Account::session(cx), touch));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = &answer {
-                    tracing::debug!(%error, program = %this.program.name, "a program cannot be shown");
-                }
-                match answer {
+            if let Err(error) = &answer {
+                tracing::debug!(%error, "a program cannot be shown");
+            }
+            let outcome = this.update(cx, |this, cx| {
+                cx.notify();
+                let error = match answer {
                     Ok(mut look) => {
                         this.broken = None;
-                        if let Some(words) = look.say.take() {
-                            this.say(words.into(), Tone::Success, cx);
-                        }
+                        let said = look.say.take();
                         if acts {
                             this.state = std::mem::take(&mut look.state);
                         }
@@ -189,33 +223,37 @@ impl Live {
                             this.is_picture = false;
                             this.show(look);
                         }
+                        return Ok(said.map(SharedString::from));
                     }
-                    Err(Error::Refused(problem)) if problem.code == ProblemCode::BadRequest => {
-                        this.ticked.clear();
-                        if this.program.room != Room::Added {
-                            this.broken = Some(problem.title);
-                        } else if acts {
-                            this.say("Couldn't save the change".into(), Tone::Critical, cx);
+                    Err(error) => error,
+                };
+                this.ticked.clear();
+                match error {
+                    Error::Refused(problem) if problem.code == ProblemCode::BadRequest => {
+                        if this.program.room == Room::Added {
+                            let words = "Couldn't save the change".into();
+                            return if acts { Err(Trouble { words, tone: Tone::Critical }) } else { Ok(None) };
                         }
+                        this.broken = Some(problem.title);
+                        // The screen says so itself, and offers to have it fixed.
+                        let words = "This screen has an error".into();
+                        if acts { Err(Trouble { words, tone: Tone::Critical }) } else { Ok(None) }
                     }
-                    Err(error) if this.is_picture && is_out_of_reach(&error) => {
-                        this.ticked.clear();
-                        if acts {
-                            this.say("This is an old version and is read-only.".into(), Tone::Caution, cx);
-                        }
+                    error if this.is_picture && is_out_of_reach(&error) => {
+                        let words = "This is an old version and is read-only.".into();
+                        if acts { Err(Trouble { words, tone: Tone::Caution }) } else { Ok(None) }
                     }
-                    Err(error) => {
+                    error => {
                         let words = failure(&error, cx);
-                        this.ticked.clear();
                         if acts || this.look.ready().is_some() {
-                            this.say(words, Tone::Critical, cx);
-                        } else {
-                            this.look = Loaded::Failed(words);
+                            return Err(Trouble { words, tone: Tone::Critical });
                         }
+                        this.look = Loaded::Failed(words);
+                        Ok(None)
                     }
                 }
-                cx.notify();
             });
+            outcome.unwrap_or(Ok(None))
         })
     }
 
@@ -253,18 +291,43 @@ impl Live {
 
     /// Does what a press is for. `values` go to the action on top of what the screen said to pass on.
     pub(crate) fn press(&mut self, act: &Act, values: Map<String, Value>, window: &mut Window, cx: &mut Context<Self>) {
+        self.press_called(None, act, None, values, window, cx);
+    }
+
+    /// The same for a button, which says what it does and may have a way back.
+    pub(crate) fn press_button(&mut self, button: &ButtonPart, window: &mut Window, cx: &mut Context<Self>) {
+        let label = SharedString::from(button.label.clone());
+        self.press_called(Some(label), &button.press, button.undo.as_ref(), Map::new(), window, cx);
+    }
+
+    pub(crate) fn press_called(
+        &mut self,
+        label: Option<SharedString>,
+        act: &Act,
+        undo: Option<&Act>,
+        values: Map<String, Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match act {
             Act::Run { action, with, confirm } => {
                 let doing = Doing { action: action.clone(), with: with.clone(), values };
+                let undo = match undo {
+                    Some(Act::Run { action, with, .. }) => {
+                        Some(Doing { action: action.clone(), with: with.clone(), values: Map::new() })
+                    }
+                    _ => None,
+                };
                 match confirm {
                     Some(question) => {
                         let this = cx.weak_entity();
-                        let then = move |_: &mut Window, cx: &mut App| {
-                            let _ = this.update(cx, |this, cx| this.fetch(Some(doing.clone()), cx).detach());
+                        let then = move |cx: &mut App| {
+                            let _ = this.update(cx, |this, cx| this.do_it(doing.clone(), undo.clone(), cx));
                         };
-                        make_sure("Are you sure?", question.clone(), "Yes", then, window, cx);
+                        let label = label.unwrap_or_else(|| "Continue".into());
+                        Sure::ask(label.clone(), question.clone(), label, "Cancel", then, window, cx);
                     }
-                    None => self.fetch(Some(doing), cx).detach(),
+                    None => self.do_it(doing, undo, cx),
                 }
             }
             Act::Set(changes) => self.remember(changes.clone(), cx),
@@ -281,7 +344,10 @@ impl Live {
                 };
                 open_dialog(title, px(440.), make, window, cx);
             }
-            Act::Ask(words) => (self.program.ask)(with_answers(words, &values), cx),
+            Act::Ask(words) => {
+                let on = label.map(String::from).unwrap_or_default();
+                (self.program.ask)(Pressed { words: with_answers(words, &values), on }, cx);
+            }
             Act::Screen(name) => go_to_screen_called(name.clone().into(), cx),
             Act::Link(address) => {
                 if is_safe(address) {
@@ -290,6 +356,27 @@ impl Live {
             }
             Act::Share { id, name } => share(ToShare::new(THINGS, id, name.clone()), window, cx),
         }
+    }
+
+    fn do_it(&mut self, doing: Doing, undo: Option<Doing>, cx: &mut Context<Self>) {
+        let answer = self.run(doing, cx);
+        cx.spawn(async move |this, cx| {
+            let outcome = answer.await;
+            let _ = this.update(cx, |this, cx| match (outcome, undo) {
+                (Ok(words), Some(undo)) => {
+                    let (touch, on) = (this.program.touch.clone(), this.program.on.clone());
+                    let back = move |session: Session| {
+                        let answer = touch(session, Touch { act: Some(undo), on, ..Touch::default() });
+                        async move { answer.await.map(drop) }
+                    };
+                    gone(words.unwrap_or_else(|| "Done".into()), back, cx);
+                }
+                (Ok(Some(words)), None) => this.say(words, Tone::Success, cx),
+                (Ok(None), None) => {}
+                (Err(trouble), _) => this.say(trouble.words, trouble.tone, cx),
+            });
+        })
+        .detach();
     }
 
     /// Makes the view of a part that another crate draws, see [`crate::draws`]. When it changes, it may need more room.
@@ -317,16 +404,16 @@ impl Live {
         view
     }
 
+    /// What was picked, typed or set under this name.
+    pub(crate) fn remembered(&self, name: &str) -> Option<&Value> {
+        self.state.get(name)
+    }
+
     /// Changes what the screen remembers and shows it again.
     pub(crate) fn remember(&mut self, changes: Map<String, Value>, cx: &mut Context<Self>) {
         self.state.extend(changes);
-        self.fetch(None, cx).detach();
+        self.look_again(cx).detach();
         cx.notify();
-    }
-
-    /// What it remembers under this name.
-    pub(crate) fn remembered(&self, name: &str) -> Option<&Value> {
-        self.state.get(name)
     }
 
     /// Somebody moves a slider. The hub hears of it as often as it can answer, and always of where it stops.
@@ -339,7 +426,7 @@ impl Live {
     }
 
     fn follow_slide(&mut self, cx: &mut Context<Self>) {
-        let (told, answer) = (self.state.clone(), self.fetch(None, cx));
+        let (told, answer) = (self.state.clone(), self.look_again(cx));
         cx.spawn(async move |this, cx| {
             answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -389,7 +476,8 @@ impl Live {
         let problem = self.broken.clone()?;
         let (name, ask) = (self.program.name.clone(), self.program.ask.clone());
         let fix = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut App| {
-            ask(format!("{name} has an error. Please fix it. The error is: {problem}"), cx);
+            let words = format!("{name} has an error. Please fix it. The error is: {problem}");
+            ask(Pressed { words, on: "Fix it".into() }, cx);
         };
         let what = match self.program.room {
             Room::Page => "Part of this screen has an error",
@@ -451,7 +539,7 @@ impl Render for Live {
                 .relative()
                 .size_full()
                 .child(
-                    div().id("page").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(
+                    div().id("page").size_full().scrolls().track_scroll(&self.scroll).child(
                         div()
                             .flex()
                             .flex_col()

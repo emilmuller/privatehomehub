@@ -147,12 +147,12 @@
         }
         return String(value);
     };
-    const PRESS = /^(press|on-?click)$/i;
+    const PRESS = /^(press|undo|on-?click)$/i;
     const attribute = (tag, name, parts, values) => {
         const isOwn = tag.includes('-');
         if (parts.length > 1 || typeof parts[0] === 'string') {
             if (PRESS.test(name)) {
-                if (parts.length > 1) throw new Error(`press on <${tag}>: write press=\${act("name", { … })}`);
+                if (parts.length > 1) throw new Error(`${name} on <${tag}>: write ${name}=\${act("name", { … })}`);
                 return hub.press(parts[0]);
             }
             return parts.map(part => typeof part === 'number' ? written(values[part], name) : part).join('');

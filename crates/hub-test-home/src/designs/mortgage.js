@@ -12,11 +12,11 @@ function view(state) {
         <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
                 <div class="text-sm text-quiet">Every month</div>
-                <div class="text-5xl font-semibold tabular-nums">${kr(pays)}</div>
+                <div class="text-5xl font-semibold">${kr(pays)}</div>
             </div>
             <div class="text-right">
-                <div class="text-sm text-quiet">Interest in all</div>
-                <div class="text-xl font-semibold tabular-nums text-rose-600">${kr(interest)}</div>
+                <div class="text-sm text-quiet">Total interest</div>
+                <div class="text-xl font-semibold text-rose-600">${kr(interest)}</div>
             </div>
         </div>
         <svg viewBox="0 0 300 104" class="mt-5 w-full" about="What is left of the loan over ${years} years">

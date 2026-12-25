@@ -171,7 +171,7 @@ fn set(look: &mut Look, name: &str, value: &str) -> Option<()> {
         }
 
         "font-size" => {
-            text.size = Some(points(value)?.clamp(6., 200.));
+            text.size = Some(points(value)?.clamp(crate::SMALLEST, 200.));
             text.line = None;
         }
         "font-weight" => {

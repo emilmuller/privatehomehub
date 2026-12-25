@@ -5,11 +5,11 @@ use std::sync::Arc;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, Context, FontWeight, Role, SharedString, div, px};
 use hub_app::HomeAssistant;
-use hub_chat_ui::bubble::Side;
+use hub_chat_ui::bubble::{self, Side};
 use hub_client::messenger::{Address, Body, ChatView, MemberRole, Message, Sharing};
 use hub_map_ui::{LABEL, MapEvent, MapView};
 use hub_position::Problem;
-use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, flyout, high, menu, on_photo, pt};
+use hub_ui::{ActiveStyle, AssistantIcon, Button, Icon, Link, Picked, StyledText, flyout, high, menu, on_photo};
 use jiff::{Timestamp, ZonedDateTime};
 
 use super::{Conversation, number};
@@ -75,7 +75,7 @@ impl Conversation {
         let style = cx.style();
         let c = &style.colors;
         let ink = if side == Side::Mine { c.on_said } else { c.text };
-        let quiet = ink.opacity(0.68);
+        let quiet = ink.opacity(bubble::QUIET);
         let now = ZonedDateTime::now();
         let whose: SharedString = match message.is_mine {
             true => "Your live location".into(),
@@ -85,8 +85,8 @@ impl Conversation {
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(pt(14.5)).line_height(pt(20.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_size(pt(12.5)).line_height(pt(17.)).text_color(quiet).child(more))
+                .child(div().letters(style.metrics.body).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().letters(style.metrics.caption).text_color(quiet).child(more))
         };
         let short = |icon: Icon, more: SharedString| {
             let sign = div().flex().flex_none().items_center().justify_center().size(px(36.)).rounded_full();
@@ -144,7 +144,7 @@ impl Conversation {
             .rounded_full()
             .bg(c.waiting)
             .shadow_sm()
-            .text_size(pt(12.))
+            .text_fine(&style)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(c.on_waiting)
             .child(div().size(px(6.)).rounded_full().bg(c.on_waiting))
@@ -154,10 +154,9 @@ impl Conversation {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .text_size(pt(12.))
-                .line_height(pt(17.))
+                .letters(style.metrics.caption)
                 .text_color(quiet)
-                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(11.)))
+                .child(AssistantIcon::new(("location-light", number(sharing.id)), px(14.)))
                 .child(format!("Also shared with {}", HomeAssistant::called(cx)))
         });
         let mine = message.is_mine.then(|| self.steer(sharing, cx));
@@ -167,7 +166,7 @@ impl Conversation {
                 Problem::Unknown => ("Windows can't find your location right now.", true),
                 Problem::NotHere => ("Location sharing isn't supported on this system yet.", false),
             };
-            div().text_size(pt(12.5)).line_height(pt(18.)).text_color(ink).child(words).when(can_allow, |this| {
+            div().letters(style.metrics.body).text_color(ink).child(words).when(can_allow, |this| {
                 this.child(Link::new(("allow", number(sharing.id)), "Open Windows settings", |_, _, cx| {
                     cx.open_url(hub_position::SETTINGS);
                 }))

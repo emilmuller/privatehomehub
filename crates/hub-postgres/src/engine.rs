@@ -149,7 +149,7 @@ impl Engine {
              listen_addresses = '127.0.0.1'\n\
              port = {port}\n\
              unix_socket_directories = ''\n\
-             max_connections = 200\n\
+             max_connections = 400\n\
              track_activities = off\n\
              shared_buffers = '256MB'\n\
              wal_keep_size = '256MB'\n\

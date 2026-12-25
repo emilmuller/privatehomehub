@@ -15,7 +15,7 @@ use hub_ui::{
     motion::{GLIDE, Rise},
     paper, pt,
 };
-use serde_json::Map;
+use serde_json::{Map, Value};
 
 use crate::{
     chart, design,
@@ -83,8 +83,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 let text = with_figures(TextView::markdown(SharedString::from(path.to_owned()), text))
                     .selectable(true)
                     .style(look)
-                    .text_size(style.metrics.body)
-                    .line_height(pt(22.));
+                    .letters(style.metrics.body);
                 div().w_full().child(text).into_any_element()
             }
             Part::Row { parts } => {
@@ -172,6 +171,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 div().w_full().child(view).into_any_element()
             }
             Part::Tabs { name, options, value } => {
+                // What was picked a moment ago shows before the hub has answered.
+                let value = self.page.remembered(name).and_then(Value::as_str).unwrap_or(value);
                 let selected = options.iter().position(|option| option.value == *value).unwrap_or(0);
                 let names = options.iter().map(|option| option.label.clone().into()).collect();
                 let (name, values) = (name.clone(), options.iter().map(|o| o.value.clone()).collect::<Vec<_>>());
@@ -222,7 +223,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 }
             }
             Part::Slider { name, label, value, least, most, step, unit } => {
-                let value = self.page.remembered(name).and_then(serde_json::Value::as_f64).unwrap_or(*value);
+                let value = self.page.remembered(name).and_then(Value::as_f64).unwrap_or(*value);
                 let (least, most) = (*least, most.max(*least));
                 let step = step.filter(|step| *step > 0.).unwrap_or_else(|| usual_step(most - least));
                 let share = if most > least { ((value - least) / (most - least)) as f32 } else { 0. };
@@ -291,10 +292,10 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
     }
 
     pub fn button(&mut self, button: &ButtonPart, path: &str) -> Button {
-        let press = button.press.clone();
+        let pressed = button.clone();
         let answer = self.page.answer();
         // Once the conversation went on, one of them is what somebody chose, and none asks for attention any more.
-        let is_chosen = matches!((answer, &press), (Some(said), Act::Ask(words)) if said.trim() == words.trim());
+        let is_chosen = matches!((answer, &button.press), (Some(said), Act::Ask(words)) if said.trim() == words.trim());
         let is_past = answer.is_some();
         let kind = match (button.primary, button.danger) {
             (_, true) => Kind::Danger,
@@ -307,7 +308,7 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
         }
         let drawn = drawn.kind(kind).on_click(self.cx.listener(move |page, _, window, cx| {
             cx.stop_propagation();
-            page.press(&press, Map::new(), window, cx);
+            page.press_button(&pressed, window, cx);
         }));
         match &button.icon {
             Some(name) => drawn.icon(icon(name)),
@@ -361,13 +362,8 @@ impl<'a, 'b, 'c> Draw<'a, 'b, 'c> {
                 .border_color(c.divider)
                 .text_body(&style)
                 .children(cells.collect::<Vec<_>>());
-            let line = match row.press.clone() {
-                Some(press) => line
-                    .hover(|this| this.bg(c.subtle_hover))
-                    .on_click(self.cx.listener(move |page, _, window, cx| page.press(&press, Map::new(), window, cx))),
-                None => line,
-            };
-            lines.push(line.into_any_element());
+            let name = row.cells.first().map_or("", |cell| &cell.0);
+            lines.push(self.pressable(line, name, row.press.as_ref()).into_any_element());
         }
         self.sheet(div().flex().flex_col().w_full().pb(px(4.)).child(head).children(lines), path)
     }
@@ -447,7 +443,7 @@ fn words(text: &str, size: Size, color: Option<Color>, style: &Style) -> Div {
     let text = text.to_owned();
     let drawn = match size {
         Size::Small => div().text_caption(style),
-        Size::Normal => div().text_body(style).line_height(pt(22.)),
+        Size::Normal => div().text_body(style),
         Size::Heading => div().pt(px(10.)).text_subtitle(style),
         Size::Big => div().text_title(style),
     };

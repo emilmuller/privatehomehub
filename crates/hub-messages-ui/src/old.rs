@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use hub_app::{Account, Loaded, Thing, failure, keep, keep_in, online, words};
 use hub_chat_ui::{
-    bubble::{self, Side, WIDEST, WIDTH},
+    bubble::{self, Side, WIDTH},
     days::{between, day_name},
     written::Writings,
 };
@@ -167,22 +167,23 @@ impl OldTalk {
     fn open_page(&mut self, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.read(cx).chat(self.id) else { return };
         let Some(page) = self.closed.checked_sub(1).and_then(|at| chat.pages.get(at)) else { return };
+        let page = page.id;
         if self.is_opening {
             return;
         }
         self.is_opening = true;
-        let (session, chat, page) = (Account::session(cx), self.id, page.id);
+        let (session, chat) = (Account::session(cx), self.id);
         let answer = online(cx, async move { session.old_page(chat, page).await });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 this.is_opening = false;
                 match answer {
                     Ok(messages) => this.put_before(messages, cx),
                     Err(error) => this.trouble = Some(failure(&error, cx)),
                 }
                 cx.notify();
-            })
+            });
         })
         .detach();
     }
@@ -289,16 +290,16 @@ impl OldTalk {
         let side = if is_mine { Side::Mine } else { Side::Theirs };
         let ink = if is_mine { c.on_said } else { c.text };
 
-        let frame = div().max_w(px(WIDEST)).min_w_0();
+        let frame = div().max_w(bubble::widest(&style)).min_w_0();
         let bubble = if message.files.is_empty() && !message.is_left_out && is_only_emoji(&message.text) {
             let emoji = message.text.trim().to_owned();
-            frame.text_emoji().text_size(pt(46.)).line_height(pt(58.)).px(px(4.)).child(emoji)
+            frame.text_emoji(pt(46.)).px(px(4.)).child(emoji)
         } else {
             let room = self.room;
             let files = self.files.update(cx, |files, cx| files.of(&message.files, id, side, room, window, cx));
             let words = (!message.text.trim().is_empty())
                 .then(|| self.writings.draw(id, &message.text, ink, side == Side::Mine, cx))
-                .map(|words| div().px(px(15.)).py(px(9.)).child(words));
+                .map(|words| div().px(bubble::BESIDE).py(px(8.)).child(words));
             let left_out = message.is_left_out.then(|| {
                 div()
                     .px(px(15.))
@@ -308,7 +309,7 @@ impl OldTalk {
                     .items_center()
                     .gap(px(8.))
                     .text_body(&style)
-                    .text_color(ink.opacity(0.65))
+                    .text_color(ink.opacity(bubble::QUIET))
                     .child(Icon::Photos.size(px(16.)))
                     .child("Attachment not included in the export")
             });
@@ -318,7 +319,7 @@ impl OldTalk {
         };
         let time = closes.then(|| {
             let time = message.at.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string();
-            let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).text_size(pt(11.5)).child(time);
+            let time = div().px(px(8.)).pt(px(5.)).text_caption(&style).child(time);
             time.text_color(c.text_tertiary)
         });
         let named = (opens && is_group && !is_mine).then(|| {

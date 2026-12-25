@@ -30,7 +30,6 @@ pub mod look;
 mod own;
 mod paint;
 mod screens;
-mod sure;
 pub mod written;
 
 pub use additions::{Additions, additions};
@@ -38,9 +37,8 @@ pub use change::{Half, ask_for_change, ask_to_remove};
 pub use figures::{ready, with_figures};
 pub use gallery::Gallery;
 pub use live::{Live, Program, Room};
-pub use own::{asks, draws, shows_photos};
+pub use own::{Pressed, asks, draws, shows_photos};
 pub use screens::{SCREEN, Screens, Whereabouts};
-pub use sure::make_sure;
 
 use hub_ui::Icon;
 

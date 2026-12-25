@@ -8,10 +8,11 @@ use std::{
     time::Duration,
 };
 
+use gpui_kit::base::Theme as BaseTheme;
 use gpui_kit::component::{Theme, highlighter::HighlightTheme};
 use gpui_kit::{
-    App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription, Window,
-    WindowAppearance, linear_color_stop, linear_gradient, px,
+    App, Background, ColorSpace, Context, FontWeight, Global, Hsla, Pixels, SharedString, Styled, Subscription,
+    TextSystem, Window, WindowAppearance, font, linear_color_stop, linear_gradient, px,
 };
 use hub_icons::Lead;
 use hub_themes::{Scene, Theme as Look, Tones};
@@ -22,6 +23,7 @@ use crate::{
     colors::Colors,
     motion::blend,
     outside::{Place, Sky, Weather},
+    scroll::bars,
     system::{self, Accent, System},
 };
 
@@ -84,18 +86,53 @@ impl TextSize {
     }
 }
 
+/// The font of what people read ([`StyledText::text_reading`]). Which one somebody reads fastest differs from person to
+/// person, so everybody chooses for themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReadingFont {
+    /// Any font of this computer. Nothing for the one of the system.
+    pub name: Option<SharedString>,
+    /// Also for names, buttons and everything else, for people who read all text easier in it.
+    pub everywhere: bool,
+}
+
+impl Global for ReadingFont {}
+
+impl ReadingFont {
+    /// The app brings these along, each with what it is good for.
+    pub const OWN: [(&'static str, &'static str); 2] =
+        [("Atkinson Hyperlegible Next", "Clear letter shapes"), ("Literata", "Made for long texts")];
+
+    /// The other fonts on this computer that have letters, by name. Takes a while, so it does not belong on the main thread.
+    pub fn installed(system: &TextSystem) -> Vec<SharedString> {
+        let has_letters = |name: &str| {
+            let font = font(name.to_owned());
+            let id = system.resolve_font(&font);
+            // Another one stands in for a font that cannot be opened.
+            let is_itself = system.get_font_for_id(id).is_some_and(|found| found.family == font.family);
+            let shape = |letter| system.typographic_bounds(id, px(16.), letter).ok();
+            // Fonts of signs show the same empty box for every letter they do not have.
+            is_itself
+                && ['a', 'g'].iter().all(|letter| shape(*letter).is_some_and(|it| Some(it) != shape('\u{10ffff}')))
+        };
+        let names = system.all_font_names().into_iter();
+        // The system hides its own with a dot, and turns those with an @ on their side.
+        names
+            .filter(|name| !name.starts_with(['.', '@']) && Self::OWN.iter().all(|(own, _)| own != name))
+            .filter(|name| has_letters(name))
+            .map(SharedString::from)
+            .collect()
+    }
+}
+
 /// As the bits of an f32, because a size is needed in places that know neither the app nor its style.
 static TEXT_SCALE: AtomicU32 = AtomicU32::new(1_f32.to_bits());
 
-/// The size of letters, or the height of a line of them, for whoever wants larger text. Everything that is not in the type
-/// ramp ([`StyledText`]) goes through this.
+/// The size of something that has to grow with the letters beside it, such as an icon in a line. Letters themselves have
+/// the sizes of the type ramp ([`StyledText`]).
 pub fn pt(size: f32) -> Pixels {
     grown(size, f32::from_bits(TEXT_SCALE.load(Relaxed)))
-}
-
-/// How much larger than usual text is, for what is measured in the size of its letters.
-pub fn text_scale() -> f32 {
-    f32::from_bits(TEXT_SCALE.load(Relaxed))
 }
 
 /// How high something with text in it is, such as a row. The room around its text does not grow.
@@ -203,6 +240,8 @@ fn set_outside(outside: Outside, cx: &mut App) {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Metrics {
+    /// How many times larger text is than usual, for what has sizes of its own, such as an email that somebody designed.
+    pub text: f32,
     pub control_height: Pixels,
     pub control_radius: Pixels,
     pub button_radius: Pixels,
@@ -211,33 +250,72 @@ pub struct Metrics {
     pub row_height: Pixels,
     pub title_bar_height: Pixels,
 
-    pub caption: Pixels,
-    pub body: Pixels,
-    pub subtitle: Pixels,
+    pub fine: Letters,
+    pub caption: Letters,
+    pub body: Letters,
+    pub reading: Letters,
+    pub subtitle: Letters,
+    /// For what is read letter by letter, such as a command.
+    pub code: Letters,
     pub title: Pixels,
     pub display: Pixels,
+
+    /// How wide a column of [`reading`](Self::reading) gets, about 70 letters. In longer lines the eyes lose the beginning
+    /// of the next one.
+    pub measure: Pixels,
+}
+
+/// Keeps a window in the style of the app, see [`Style::follow_system`].
+pub type Follows = [Subscription; 7];
+
+/// How large letters are, and how high a line of them is. The two belong together: neither changes alone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Letters {
+    pub size: Pixels,
+    pub line: Pixels,
+}
+
+impl Letters {
+    /// For text that is so many times larger. A line stays as many times higher than its letters.
+    fn of(size: f32, line: f32, text: f32) -> Self {
+        let letters = grown(size, text);
+        Self { size: letters, line: (letters * (line / size)).round() }
+    }
 }
 
 impl Metrics {
     /// As large and as round as the controls of the system, with text that is so many times larger.
+    ///
+    /// `docs/reading.md` says where the sizes come from.
     fn of(platform: Platform, text: f32) -> Self {
-        let [control, radius, card, row, body, title] = match platform {
-            Platform::Windows => [32., 4., 8., 34., 14., 24.],
-            Platform::MacOs => [28., 6., 10., 30., 13., 22.],
-            Platform::Gnome => [34., 8., 12., 36., 14.5, 23.],
+        let [control, radius, card, row, title] = match platform {
+            Platform::Windows => [32., 4., 8., 34., 25.],
+            Platform::MacOs => [28., 6., 10., 30., 23.],
+            Platform::Gnome => [34., 8., 12., 36., 24.],
         };
+        // The points of a Mac are smaller on most of its screens, but they are also looked at from closer.
+        let [caption, body, reading] = match platform {
+            Platform::Windows | Platform::Gnome => [[13., 18.], [15., 21.], [17., 26.]],
+            Platform::MacOs => [[12., 16.], [14., 20.], [16., 24.]],
+        }
+        .map(|[size, line]| Letters::of(size, line, text));
         Self {
+            text,
             control_height: grown(control, text),
             control_radius: px(radius),
             button_radius: px(radius),
             card_radius: px(card),
             row_height: grown(row, text),
             title_bar_height: px(46.),
-            caption: grown(12., text),
-            body: grown(body, text),
-            subtitle: grown(body + 2., text),
+            fine: Letters::of(12., 16., text),
+            caption,
+            body,
+            reading,
+            subtitle: Letters::of(17., 24., text),
+            code: Letters::of(13., 20., text),
             title: grown(title, text),
             display: grown(48., text),
+            measure: (reading.size * 34.).round(),
         }
     }
 }
@@ -254,7 +332,11 @@ pub struct Style {
     pub lead: Lead,
     pub metrics: Metrics,
     pub text_font: SharedString,
+    /// The one that the system uses itself, also when somebody has chosen another one for all text.
+    pub system_font: SharedString,
     pub display_font: SharedString,
+    /// What people write is in this one, see [`ReadingFont`].
+    pub reading_font: SharedString,
     pub mono_font: SharedString,
     /// The system's own font for window buttons, when it has one.
     pub(crate) window_font: Option<SharedString>,
@@ -296,6 +378,18 @@ const FONTS: [&[u8]; 3] = [
     include_bytes!("../fonts/Onest-SemiBold.ttf"),
 ];
 
+/// Those of [`ReadingFont::OWN`].
+const READING_FONTS: [&[u8]; 8] = [
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-Regular.ttf"),
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-Italic.ttf"),
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-SemiBold.ttf"),
+    include_bytes!("../fonts/AtkinsonHyperlegibleNext-Bold.ttf"),
+    include_bytes!("../fonts/Literata-Regular.ttf"),
+    include_bytes!("../fonts/Literata-Italic.ttf"),
+    include_bytes!("../fonts/Literata-SemiBold.ttf"),
+    include_bytes!("../fonts/Literata-Bold.ttf"),
+];
+
 /// A regular and a strong font, for whoever draws letters into a picture.
 pub fn font_for_pictures() -> (&'static [u8], &'static [u8]) {
     (FONTS[1], FONTS[2])
@@ -307,11 +401,13 @@ pub(crate) fn drawn_font(is_strong: bool) -> &'static [u8] {
 }
 
 pub(crate) fn init(cx: &mut App) {
-    if let Err(error) = cx.text_system().add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
+    if let Err(error) = cx.text_system().add_fonts(FONTS.into_iter().chain(READING_FONTS).map(Cow::Borrowed).collect())
+    {
         tracing::error!(%error, "the fonts of the app could not be loaded");
     }
     cx.set_global(Appearance::default());
     cx.set_global(TextSize::default());
+    cx.set_global(ReadingFont::default());
     cx.set_global(Worn(&hub_themes::themes()[0]));
     cx.set_global(Outside::default());
     cx.set_global(Night::default());
@@ -342,7 +438,7 @@ fn every_window(cx: &mut App) {
 
 impl Style {
     /// Keeps a window in step with the system and with the sky. Lasts as long as what it returns.
-    pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> [Subscription; 6] {
+    pub fn follow_system<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Follows {
         let again = |_: &mut V, window: &mut Window, cx: &mut Context<V>| {
             apply(window.appearance(), cx);
             system::dress(cx.style().dark, window, cx);
@@ -359,6 +455,7 @@ impl Style {
             }),
             cx.observe_global_in::<Appearance>(window, again),
             cx.observe_global_in::<TextSize>(window, again),
+            cx.observe_global_in::<ReadingFont>(window, again),
             cx.observe_global_in::<Outside>(window, again),
             cx.observe_global_in::<System>(window, again),
         ]
@@ -378,6 +475,7 @@ impl Style {
             Platform::MacOs => &["SF Pro Display", ".AppleSystemUIFont"],
             Platform::Gnome => &["Adwaita Sans", "Cantarell"],
         };
+        let text_font = SharedString::from(installed(text).unwrap_or("Onest"));
         let mono = ["Cascadia Mono", "SF Mono", "Adwaita Mono", "Consolas", "Menlo", "DejaVu Sans Mono"];
         Self {
             platform,
@@ -387,7 +485,9 @@ impl Style {
             lead: lead(theme.tones.as_ref()),
             theme,
             metrics: Metrics::of(platform, 1.),
-            text_font: installed(text).unwrap_or("Onest").into(),
+            reading_font: text_font.clone(),
+            system_font: text_font.clone(),
+            text_font,
             display_font: installed(display).unwrap_or("Onest").into(),
             mono_font: installed(&mono).unwrap_or(".SystemUIFont").into(),
             window_font: (platform == Platform::Windows)
@@ -407,6 +507,17 @@ impl Style {
     /// The same style with text that is so many times larger.
     fn with_text(self, scale: f32) -> Self {
         Self { metrics: Metrics::of(self.platform, scale), ..self }
+    }
+
+    /// The same style with another font for reading, if this computer has it.
+    fn with_reading(self, font: &ReadingFont, fonts: &[String]) -> Self {
+        let Some(name) = font.name.as_ref().filter(|name| fonts.iter().any(|font| font == name.as_ref())) else {
+            return self;
+        };
+        match font.everywhere {
+            true => Self { reading_font: name.clone(), text_font: name.clone(), display_font: name.clone(), ..self },
+            false => Self { reading_font: name.clone(), ..self },
+        }
     }
 
     /// The same style when it is dark.
@@ -466,8 +577,10 @@ fn apply(system: WindowAppearance, cx: &mut App) {
     let accent = cx.global::<System>().accent;
     let scale = cx.global::<TextSize>().scale(cx);
     TEXT_SCALE.store(scale.to_bits(), Relaxed);
-    let style = Style::new(Platform::current(), dark, accent, worn(cx), &cx.text_system().all_font_names());
-    let style = style.with_text(scale);
+    let fonts = cx.text_system().all_font_names();
+    let style = Style::new(Platform::current(), dark, accent, worn(cx), &fonts)
+        .with_text(scale)
+        .with_reading(cx.global::<ReadingFont>(), &fonts);
     if cx.try_global::<ActiveStyleGlobal>().is_some_and(|current| *current.0 == style) {
         return;
     }
@@ -482,7 +595,7 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         theme.highlight_theme = Arc::new(highlights);
         theme.font_family = style.text_font.clone();
         theme.mono_font_family = style.mono_font.clone();
-        theme.font_size = style.metrics.body;
+        theme.font_size = style.metrics.body.size;
         theme.radius = style.metrics.control_radius;
         theme.radius_lg = style.metrics.card_radius;
         theme.focus_ring = false;
@@ -503,22 +616,46 @@ fn apply(system: WindowAppearance, cx: &mut App) {
         // The colors of changed lines.
         theme.colors.success = colors.added_line;
         theme.colors.danger = colors.removed_line;
-        theme.colors.scrollbar = gpui_kit::transparent_black();
-        theme.colors.scrollbar_thumb = colors.text_disabled;
-        theme.colors.scrollbar_thumb_hover = colors.text_tertiary;
     });
+    BaseTheme::global_mut(cx).scrollbar = bars(&style.colors);
     cx.set_global(ActiveStyleGlobal(Arc::new(style), RefCell::default()));
     cx.refresh_windows();
 }
 
-/// The type ramp. Sizes, weights and fonts that belong together.
+/// The type ramp. Sizes, weights and fonts that belong together. Pages use these names and no sizes of their own, which
+/// `cargo test -p hub-wording` checks. `docs/reading.md` says why they are what they are.
 pub trait StyledText: Styled + Sized {
-    fn text_caption(self, style: &Style) -> Self {
-        self.text_size(style.metrics.caption).line_height(pt(16.)).text_color(style.colors.text_secondary)
+    /// Letters of a size, in lines that are as high as they should be for it.
+    fn letters(self, letters: Letters) -> Self {
+        self.text_size(letters.size).line_height(letters.line)
     }
 
+    /// The smallest there is, for a number or a word that has little room, such as a badge or an event of a busy week.
+    /// Nothing that people have to read to understand something.
+    fn text_fine(self, style: &Style) -> Self {
+        self.letters(style.metrics.fine)
+    }
+
+    /// For what goes with something else and is taken in at a glance, such as a time or a size.
+    fn text_caption(self, style: &Style) -> Self {
+        self.letters(style.metrics.caption).text_color(style.colors.text_secondary)
+    }
+
+    /// For names, buttons and everything else on a page.
     fn text_body(self, style: &Style) -> Self {
-        self.text_size(style.metrics.body).line_height(pt(20.)).text_color(style.colors.text)
+        self.letters(style.metrics.body).text_color(style.colors.text)
+    }
+
+    /// For a sentence that explains something, such as what a setting does. As large as everything else, because it is
+    /// there to be read.
+    fn text_note(self, style: &Style) -> Self {
+        self.letters(style.metrics.body).text_color(style.colors.text_secondary)
+    }
+
+    /// For what people read from beginning to end: messages, emails, answers, posts, pages of the wiki and documents. Also
+    /// for the fields where they write them. Goes into a column that is no wider than [`Metrics::measure`].
+    fn text_reading(self, style: &Style) -> Self {
+        self.font_family(style.reading_font.clone()).letters(style.metrics.reading).text_color(style.colors.text)
     }
 
     /// What a field is called, above it.
@@ -526,9 +663,14 @@ pub trait StyledText: Styled + Sized {
         self.text_body(style).font_weight(FontWeight::MEDIUM)
     }
 
+    /// For commands, code and everything else in which every letter counts.
+    fn text_code(self, style: &Style) -> Self {
+        self.font_family(style.mono_font.clone()).letters(style.metrics.code)
+    }
+
     /// For emoji that stand alone. Other fonts have some of them too, but only in black.
-    fn text_emoji(self) -> Self {
-        self.font_family(if cfg!(windows) {
+    fn text_emoji(self, size: Pixels) -> Self {
+        self.text_as_large_as(size).font_family(if cfg!(windows) {
             "Segoe UI Emoji"
         } else if cfg!(target_os = "macos") {
             "Apple Color Emoji"
@@ -542,7 +684,7 @@ pub trait StyledText: Styled + Sized {
     }
 
     fn text_subtitle(self, style: &Style) -> Self {
-        self.text_strong(style).text_as_large_as(style.metrics.subtitle)
+        self.text_strong(style).letters(style.metrics.subtitle)
     }
 
     fn text_title(self, style: &Style) -> Self {
@@ -553,7 +695,12 @@ pub trait StyledText: Styled + Sized {
         self.heading(style, style.metrics.display)
     }
 
-    /// Another size than usual, with a line as high as the fonts of all systems are. In a lower one the end of a g is
+    /// Letters as a sign, such as the first ones of a name: in the middle of something, and that part of its height.
+    fn text_as_sign(self, part: f32, whole: Pixels) -> Self {
+        self.text_size(whole * part).line_height(whole)
+    }
+
+    /// Another size than usual, for a headline or a large number. With a line as high as the fonts of all systems are. In a lower one the end of a g is
     /// missing where something is cut to fit.
     fn text_as_large_as(self, size: Pixels) -> Self {
         self.text_size(size).line_height((size * 1.36).ceil())
@@ -569,3 +716,37 @@ pub trait StyledText: Styled + Sized {
 }
 
 impl<T: Styled + Sized> StyledText for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLATFORMS: [Platform; 3] = [Platform::Windows, Platform::MacOs, Platform::Gnome];
+
+    /// `docs/reading.md` says why.
+    #[test]
+    fn text_is_large_enough_with_room_between_the_lines() {
+        for platform in PLATFORMS {
+            for text in [1., 1.15, 1.3, 1.5] {
+                let all = Metrics::of(platform, text);
+                for Letters { size, line } in [all.fine, all.caption, all.body, all.reading, all.subtitle, all.code] {
+                    assert!(size >= px(12.) && line >= size * 1.3, "{platform:?} at {text}: {size} in {line}");
+                }
+                assert!(all.reading.size > all.body.size && all.body.size > all.caption.size);
+                assert!(all.reading.line >= all.reading.size * 1.45, "{platform:?} at {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_font_that_is_not_there_changes_nothing() {
+        let fonts = ["Literata".to_owned()];
+        let accent = || Accent::from_one(gpui_kit::rgb(0x0067c0).into());
+        let system = || Style::new(Platform::Windows, false, accent(), &hub_themes::themes()[0], &fonts);
+        let chosen = |name: &str, everywhere| ReadingFont { name: Some(name.to_owned().into()), everywhere };
+        assert_eq!(system().with_reading(&chosen("Papyrus", true), &fonts), system());
+        let read = system().with_reading(&chosen("Literata", false), &fonts);
+        assert_eq!((read.reading_font.as_ref(), &read.text_font), ("Literata", &system().text_font));
+        assert_eq!(system().with_reading(&chosen("Literata", true), &fonts).text_font.as_ref(), "Literata");
+    }
+}

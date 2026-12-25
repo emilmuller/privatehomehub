@@ -2,20 +2,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Pixels, SharedString, div, px};
 
 use crate::{
-    ActiveStyle, StyledText,
+    ActiveStyle, Scrolls, Style, StyledText,
     frame::{Toolbar, screen},
 };
 
 /// A page to read and set things in: its title in the title bar, what it is for, and `body` as wide as is good to read.
 pub fn page(id: &'static str, title: &'static str, text: &'static str, body: impl IntoElement, cx: &App) -> Div {
     let style = cx.style();
-    let content = div().id(id).size_full().overflow_y_scroll().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
+    let content = div().id(id).size_full().scrolls().px(px(28.)).pt(px(18.)).pb(px(36.)).child(
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
             .max_w(PAGE_WIDTH)
-            .child(div().text_body(&style).text_color(style.colors.text_secondary).child(text))
+            .child(div().text_note(&style).max_w(note_width(&style)).child(text))
             .child(body),
     );
     screen(Toolbar::new(title), content, cx)
@@ -23,6 +23,11 @@ pub fn page(id: &'static str, title: &'static str, text: &'static str, body: imp
 
 /// Lines longer than this are hard to read, however wide the window is.
 pub const PAGE_WIDTH: Pixels = px(860.);
+
+/// How wide a sentence gets that explains something. A little wider than text for reading, because it is short.
+pub fn note_width(style: &Style) -> Pixels {
+    style.metrics.body.size * 42.
+}
 
 /// The heading of a part of a page, with quiet words under it that explain it.
 pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, cx: &App) -> Div {
@@ -32,7 +37,7 @@ pub fn heading(title: impl Into<SharedString>, words: impl Into<SharedString>, c
         .flex_col()
         .gap(px(2.))
         .child(div().text_strong(&style).child(title.into()))
-        .child(div().text_caption(&style).text_color(style.colors.text_secondary).child(words.into()))
+        .child(div().text_note(&style).max_w(note_width(&style)).child(words.into()))
 }
 
 /// A row in a card: something to recognise it by, a title, a text that may need several lines in a narrow window, and
@@ -52,7 +57,7 @@ pub fn row(
         .flex()
         .flex_col()
         .child(div().text_strong(&style).truncate().child(title.into()))
-        .child(div().text_caption(&style).child(text.into()));
+        .child(div().text_note(&style).max_w(note_width(&style)).child(text.into()));
     div()
         .flex()
         .flex_wrap()

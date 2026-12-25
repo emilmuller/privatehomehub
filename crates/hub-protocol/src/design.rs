@@ -57,6 +57,9 @@ pub struct Node {
     pub moves: Option<Moves>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub press: Option<Act>,
+    /// The action that takes back what a press did. The app offers it afterwards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Act>,
     /// Appears next to the pointer, and is what a screen reader says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,

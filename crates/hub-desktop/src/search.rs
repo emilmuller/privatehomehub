@@ -9,9 +9,8 @@ use std::{ops::Range, time::Duration};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Entity, FontWeight, Global,
-    HighlightStyle, KeyBinding, MouseButton, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, actions, div, point, px, size,
+    AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight, HighlightStyle, KeyBinding, Pixels, Role,
+    ScrollHandle, SharedString, Task, Window, actions, div, px, size,
 };
 use hub_app::{
     Account, Hit, Reference, bring_back, gather, go_to_and, online, open_window_set, show_twice, window_sets,
@@ -20,17 +19,13 @@ use hub_app::{
 use hub_client::protocol::search::{Find, Found};
 use hub_files_ui::Shelf;
 use hub_screens_ui::Screens;
-use hub_ui::{
-    ActiveStyle, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, glides, high,
-    motion::{PAGE, settle},
-    pt, remove_system_shadow, see_through, shortcut,
-};
+use hub_ui::{ActiveStyle, Follows, Icon, Scrolls, Style, StyledText, high, shortcut};
 
 use jiff::{Timestamp, ZonedDateTime, civil::Time, tz::TimeZone};
 use uuid::Uuid;
 
 use crate::{
-    desk, dock,
+    anywhere, desk, dock, floating, quick_add,
     sections::{all_places, creates, sections},
     window_menu,
 };
@@ -39,6 +34,8 @@ actions!(finder, [Up, Down, Take, Leave, NextFilter, LastFilter]);
 
 /// Where the keys of the search count.
 const CONTEXT: &str = "Finder";
+/// Which one of the [`floating`] windows it is.
+const SEARCH: &str = "search";
 const WIDTH: Pixels = px(640.);
 const HEIGHT: Pixels = px(500.);
 const LINE: f32 = 38.;
@@ -78,12 +75,6 @@ const FILTERS: &[Filter] = &[
     Filter { name: "Assistant", kinds: &["conversation", "skill"] },
 ];
 
-/// The window with the search, while it is open.
-#[derive(Default)]
-struct Open(Option<AnyWindowHandle>);
-
-impl Global for Open {}
-
 pub fn init(cx: &mut App) {
     let keys = format!("{CONTEXT} > Input");
     cx.bind_keys([
@@ -98,53 +89,10 @@ pub fn init(cx: &mut App) {
 
 /// Opens it over the window that is in front, or closes it again.
 pub fn open(cx: &mut App) {
-    if let Some(open) = cx.default_global::<Open>().0.take() {
-        cx.defer(move |cx| drop(open.update(cx, |_, window, _| window.remove_window())));
-        return;
-    }
     if !Account::is_in(cx) {
         return desk::show_home(cx);
     }
-    let from = cx.active_window();
-    // The window in front may be the one that asks.
-    cx.defer(move |cx| {
-        let over = from.and_then(|from| from.update(cx, |_, window, cx| (window.bounds(), window.display(cx))).ok());
-        let (over, display) = match over {
-            Some((bounds, display)) => (Some(bounds), display),
-            None => (None, cx.primary_display()),
-        };
-        let screen = display.as_ref().map_or_else(Bounds::default, |display| display.visible_bounds());
-        let over = over.unwrap_or(screen);
-        let whole = size(WIDTH + FLOATING_SHADOW * 2., HEIGHT + FLOATING_SHADOW * 2.);
-        let mut origin = point(over.center().x - whole.width / 2., over.top() + over.size.height * 0.14);
-        origin.x = origin.x.min(screen.right() - whole.width).max(screen.left());
-        origin.y = origin.y.min(screen.bottom() - whole.height).max(screen.top());
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size: whole })),
-            titlebar: None,
-            // X11 gives no keys to windows that pop up.
-            kind: if cfg!(target_os = "linux") { WindowKind::Floating } else { WindowKind::PopUp },
-            is_movable: false,
-            is_resizable: false,
-            is_minimizable: false,
-            display_id: display.map(|display| display.id()),
-            window_background: WindowBackgroundAppearance::Transparent,
-            ..Default::default()
-        };
-        let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-            remove_system_shadow(window);
-            see_through(window, cx);
-            cx.new(|cx| Finder::new(from, window, cx))
-        });
-        cx.spawn(async move |cx| match opening.await {
-            Ok((window, _)) => cx.update(|cx| {
-                cx.default_global::<Open>().0 = Some(window);
-                let _ = window.update(cx, |_, window, _| window.activate_window());
-            }),
-            Err(error) => tracing::error!(%error, "the search could not be opened"),
-        })
-        .detach();
-    });
+    floating::toggle(SEARCH, size(WIDTH, HEIGHT), Finder::new, cx);
 }
 
 /// What was found in one section.
@@ -179,8 +127,7 @@ struct Finder {
     asking: Vec<Task<()>>,
     shelf: Shelf,
     scroll: ScrollHandle,
-    was_active: bool,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl Finder {
@@ -190,14 +137,6 @@ impl Finder {
         cx.subscribe_in(&words, window, |this, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.look(cx);
-            }
-        })
-        .detach();
-        cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
-                this.was_active = true;
-            } else if this.was_active {
-                Self::close(window, cx);
             }
         })
         .detach();
@@ -213,16 +152,10 @@ impl Finder {
             asking: Vec::new(),
             shelf: Shelf::new(cx),
             scroll: ScrollHandle::new(),
-            was_active: false,
             _follows: Style::follow_system(window, cx),
         };
         this.look(cx);
         this
-    }
-
-    fn close(window: &mut Window, cx: &mut Context<Self>) {
-        cx.default_global::<Open>().0 = None;
-        window.remove_window();
     }
 
     /// Looks for what somebody typed, everywhere at once.
@@ -397,7 +330,7 @@ impl Finder {
     fn take(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(hit) = self.hits(cx).into_iter().nth(index) else { return };
         let (from, here) = (self.from, window.window_handle());
-        Self::close(window, cx);
+        floating::close(SEARCH, window, cx);
         cx.defer(move |cx| {
             // Without another window, this one is still there for a moment.
             let there = from.is_some_and(|from| from.update(cx, |_, window, cx| (hit.open)(window, cx)).is_ok());
@@ -639,6 +572,9 @@ fn known(with_parts: bool, cx: &mut App) -> Vec<Hit> {
             known.push(Hit::new(part.icon, part.name, place, go));
         }
     }
+    // Its settings have the same name, and come after it.
+    let keys = anywhere::name_now(cx).unwrap_or_default();
+    known.push(Hit::new(Icon::Add, "Quick add", keys, |_, cx| quick_add::open(cx)));
     for section in mine.iter().filter(|section| section.setting) {
         let id = section.id;
         let go = move |_: &mut Window, cx: &mut App| hub_app::go_to(id, cx);
@@ -664,7 +600,6 @@ impl Render for Finder {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = cx.style();
         let c = &style.colors;
-        let radius = style.metrics.card_radius;
         let mut lines = Vec::new();
         let mut index = 0;
         for group in self.groups(cx) {
@@ -695,17 +630,18 @@ impl Render for Finder {
             let names: Vec<_> = names.collect();
             div().relative().flex().flex_none().gap(px(4.)).px(px(12.)).pt(px(8.)).children(names)
         });
-        let card = div()
-            .relative()
-            .flex()
-            .flex_col()
-            .w(WIDTH)
-            .max_h(HEIGHT)
-            .rounded(radius)
-            // What is next to the card is nothing, but a click in it is not for nothing.
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(floating_sheet(radius))
+        let card = floating::card(size(WIDTH, HEIGHT), cx)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
+            .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
+            .on_action(cx.listener(|_, _: &Leave, window, cx| floating::close(SEARCH, window, cx)))
+            .on_action(cx.listener(|this, _: &NextFilter, _, cx| {
+                this.turn_to((this.filter + 1) % FILTERS.len(), cx);
+            }))
+            .on_action(cx.listener(|this, _: &LastFilter, _, cx| {
+                this.turn_to((this.filter + FILTERS.len() - 1) % FILTERS.len(), cx);
+            }))
             .child(
                 div()
                     .relative()
@@ -725,8 +661,7 @@ impl Render for Finder {
                             .focus_bordered(false)
                             .aria_label("Search")
                             .px(px(0.))
-                            .text_size(pt(17.))
-                            .line_height(pt(26.)),
+                            .letters(style.metrics.reading),
                     ),
             )
             .children(filters)
@@ -738,33 +673,11 @@ impl Render for Finder {
                     .flex_col()
                     .min_h_0()
                     .p(px(6.))
-                    .overflow_y_scroll()
+                    .scrolls()
                     .track_scroll(&self.scroll)
                     .children(lines),
             );
-        div()
-            .key_context(CONTEXT)
-            .size_full()
-            .p(FLOATING_SHADOW)
-            .font_family(style.text_font.clone())
-            .text_body(&style)
-            .text_color(c.text)
-            .on_action(cx.listener(|this, _: &Up, _, cx| this.step(-1, cx)))
-            .on_action(cx.listener(|this, _: &Down, _, cx| this.step(1, cx)))
-            .on_action(cx.listener(|this, _: &Take, window, cx| this.take(this.chosen, window, cx)))
-            .on_action(cx.listener(|_, _: &Leave, window, cx| Self::close(window, cx)))
-            .on_action(cx.listener(|this, _: &NextFilter, _, cx| {
-                this.turn_to((this.filter + 1) % FILTERS.len(), cx);
-            }))
-            .on_action(cx.listener(|this, _: &LastFilter, _, cx| {
-                this.turn_to((this.filter + FILTERS.len() - 1) % FILTERS.len(), cx);
-            }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, window, cx| Self::close(window, cx)))
-            .child(card)
-            .child(glides())
-            .with_animation("comes-in", Animation::new(PAGE).with_easing(settle), |this, t| {
-                this.opacity(t).relative().top(px(-8. * (1. - t)))
-            })
+        floating::around(SEARCH, card, cx)
     }
 }
 

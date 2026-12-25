@@ -3,12 +3,17 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, div, px};
 use hub_client::protocol::ai::{AiProvider, AiSettings, AiSpending, AiUse};
-use hub_ui::{ActiveStyle, Card, Choice, StyledText};
+use hub_ui::{ActiveStyle, Card, Choice, Picked, StyledText};
 
 use super::Setup;
 
 /// How many tokens the AI may use for each person and day when nobody asked it to do something.
-const ALLOWANCES: [(u64, &str); 4] = [(0, "None"), (500_000, "Low"), (2_000_000, "Medium"), (10_000_000, "High")];
+const ALLOWANCES: [(u64, &str, &str); 4] = [
+    (0, "None", "No scheduled tasks or suggestions"),
+    (500_000, "Low", "500,000 tokens a day"),
+    (2_000_000, "Medium", "2 million tokens a day"),
+    (10_000_000, "High", "10 million tokens a day"),
+];
 
 /// How many dollars the AI may cost in a month.
 const LIMITS: [Option<u32>; 7] = [Some(5), Some(10), Some(20), Some(50), Some(100), Some(200), None];
@@ -104,7 +109,7 @@ impl Setup {
     pub(super) fn allowance(&self, settings: &AiSettings, cx: &Context<Self>) -> impl IntoElement + use<> {
         let style = cx.style();
         let now = settings.daily_tokens.unwrap_or_default();
-        let selected = ALLOWANCES.iter().rposition(|(tokens, _)| *tokens <= now);
+        let selected = ALLOWANCES.iter().rposition(|(tokens, ..)| *tokens <= now);
         let this = cx.weak_entity();
         Card::new().child(
             div()
@@ -126,13 +131,17 @@ impl Setup {
                         ),
                 )
                 .child(
-                    Choice::new("allowance", ALLOWANCES.map(|(_, name)| name.into()).into(), selected)
-                        .width(px(190.))
-                        .on_pick(move |index, _, cx| {
-                            let _ = this.update(cx, |this, cx| {
-                                this.change(|settings| settings.daily_tokens = Some(ALLOWANCES[index].0), cx);
-                            });
-                        }),
+                    Choice::new(
+                        "allowance",
+                        ALLOWANCES.map(|(_, name, about)| Picked::from(name).note(about)).into(),
+                        selected,
+                    )
+                    .width(px(190.))
+                    .on_pick(move |index, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.change(|settings| settings.daily_tokens = Some(ALLOWANCES[index].0), cx);
+                        });
+                    }),
                 ),
         )
     }

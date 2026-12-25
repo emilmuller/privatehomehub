@@ -2,9 +2,8 @@
 //! again. See `hub-design` for what a design is, and `hub_screens::Element` for how a saved one is kept.
 
 use base64::{Engine, prelude::BASE64_STANDARD};
-use hub_ai::Picture;
 use hub_protocol::{
-    ai::{Area, ConversationKind},
+    ai::{Area, ConversationKind, computer::Picture},
     screens::{Look, Part},
 };
 use hub_screens::{Change, Element, Row, Task, outline};
@@ -80,7 +79,8 @@ pub async fn attach(work: &Work, look: &Look) -> bool {
         tracing::warn!("A design could not be drawn");
         return false;
     };
-    work.show_picture(Picture { media_type: "image/png".into(), data: BASE64_STANDARD.encode(png) });
+    let picture = Picture { media_type: "image/png".into(), data: BASE64_STANDARD.encode(png) };
+    work.show(|extras| extras.pictures.push(picture));
     true
 }
 

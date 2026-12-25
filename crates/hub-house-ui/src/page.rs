@@ -3,14 +3,11 @@
 use std::{collections::HashSet, rc::Rc};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, ScrollHandle, SharedString, Task, Window, div,
-    point, px,
-};
-use hub_app::{Account, Hit, Loaded, go_to, keep_in};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, MouseButton, SharedString, Task, Window, div, px};
+use hub_app::{Account, Hit, Loaded, could_not_load, go_to, keep_in};
 use hub_client::protocol::house::{Device, DeviceKind};
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Notice, Side, StyledText, Tone, Toolbar, list_room,
+    ActiveStyle, AfterClick, Button, Edge, Icon, Kind, Scrolls, Side, StyledText, Toolbar, Turn, high, list_room,
     motion::Rise, page_width, paper, progress_ring, screen, side, side_heading, side_item, side_title, smooth,
     with_list,
 };
@@ -88,7 +85,6 @@ pub struct HousePage {
     with_hidden: bool,
     /// Where somebody wanted to see the rest too.
     unfolded: HashSet<Option<String>>,
-    scroll: ScrollHandle,
 }
 
 impl HousePage {
@@ -96,13 +92,12 @@ impl HousePage {
         keep_in(window, cx, |_, cx| {
             let house = House::of(cx);
             cx.observe(&house, |_, _, cx| cx.notify()).detach();
-            Self { house, room: None, with_hidden: false, unfolded: HashSet::new(), scroll: ScrollHandle::new() }
+            Self { house, room: None, with_hidden: false, unfolded: HashSet::new() }
         })
     }
 
     fn go(&mut self, room: Option<String>, cx: &mut Context<Self>) {
         self.room = room;
-        self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
 
@@ -136,7 +131,7 @@ impl HousePage {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .gap(px(1.))
                 .px(px(8.))
                 .pb(px(12.))
@@ -272,7 +267,7 @@ fn readings(key: &str, devices: &[&Device], cx: &App) -> Option<Div> {
             .max_w_full()
             .items_center()
             .gap(px(8.))
-            .h(px(34.))
+            .h(high(34.))
             .pl(px(10.))
             .pr(px(13.))
             .rounded_full()
@@ -342,7 +337,7 @@ fn known(notes: Vec<Note>, all: &Rc<Vec<Device>>, cx: &App) -> Option<Div> {
             .max_w_full()
             .items_center()
             .gap(px(10.))
-            .h(px(44.))
+            .h(high(44.))
             .pl(px(14.))
             .pr(px(if has_button { 6. } else { 16. }))
             .rounded(px(12.))
@@ -396,9 +391,7 @@ impl Render for HousePage {
         let house = self.house.read(cx);
         let Some(all) = house.devices().map(Rc::new) else {
             let shown = match house.loaded() {
-                Loaded::Failed(words) => {
-                    Notice::new(Tone::Critical, "Couldn't load your devices").text(words.clone()).into_any_element()
-                }
+                Loaded::Failed(words) => could_not_load("Couldn't load your devices", words.clone()),
                 _ => progress_ring("loading", px(28.), cx).into_any_element(),
             };
             let shown = div().size_full().flex().justify_center().p(px(28.)).child(shown);
@@ -410,7 +403,24 @@ impl Render for HousePage {
         let hidden = all.iter().filter(|device| device.hidden).count();
         let rooms = rooms(&all, self.with_hidden);
         // A room can go away while somebody looks at it, and then this is the whole house again.
-        let here = self.room.as_deref().filter(|here| rooms.iter().any(|room| room.name == Some(here)));
+        let here = self.room.clone().filter(|here| rooms.iter().any(|room| room.name == Some(here)));
+        let turn = Turn::to("here", here, window, cx);
+        let page = turn.draw(|here| self.page_of(here.as_deref(), &all, &rooms, window, cx));
+        let list = self.list(&rooms, hidden, window, cx);
+        with_list(list, page, AfterClick::Goes, window, cx).into_any_element()
+    }
+}
+
+impl HousePage {
+    /// One room, or all of them.
+    fn page_of(
+        &self,
+        here: Option<&str>,
+        all: &Rc<Vec<Device>>,
+        rooms: &[Room<'_>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let is_alone = here.is_some();
         let here_now: Vec<Device> = match here {
             Some(_) => all.iter().filter(|device| device.room.as_deref() == here).cloned().collect(),
@@ -451,32 +461,22 @@ impl Render for HousePage {
                 }
             }
         }
-        let known = known(notes(&here_now), &all, cx);
-        let content = div()
-            .id("house")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .px(px(edge))
-            .pt(px(18.))
-            .pb(px(32.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(26.))
-                    .max_w(px(WIDEST))
-                    .mx_auto()
-                    .child(smooth("known").in_gap(px(26.)).children(known))
-                    .children(scenes.map(|scenes| {
-                        let heading = div().text_subtitle(&cx.style()).child("Scenes");
-                        div().flex().flex_col().gap(px(10.)).child(heading).child(scenes)
-                    }))
-                    .children(sections),
-            );
-        let list = self.list(&rooms, hidden, window, cx);
-        let page = screen(Toolbar::new(title).detail(detail).inner(), content, cx);
-        with_list(list, page, AfterClick::Goes, window, cx).into_any_element()
+        let known = known(notes(&here_now), all, cx);
+        let content = div().id("house").size_full().scrolls().px(px(edge)).pt(px(18.)).pb(px(32.)).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(26.))
+                .max_w(px(WIDEST))
+                .mx_auto()
+                .child(smooth("known").in_gap(px(26.)).children(known))
+                .children(scenes.map(|scenes| {
+                    let heading = div().text_subtitle(&cx.style()).child("Scenes");
+                    div().flex().flex_col().gap(px(10.)).child(heading).child(scenes)
+                }))
+                .children(sections),
+        );
+        screen(Toolbar::new(title).detail(detail).inner(), content, cx).into_any_element()
     }
 }
 

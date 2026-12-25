@@ -11,6 +11,7 @@ mod classes;
 mod colors;
 mod css;
 mod doubts;
+mod drawn;
 mod look;
 mod read;
 mod rules;
@@ -19,10 +20,11 @@ mod values;
 
 pub use colors::{Rgba, Scheme, Surface, Use, after, is_backdrop};
 pub use doubts::{compare, is_icon, no_icon};
+pub use drawn::{Around, Drawn, between, svg};
 pub use look::merge;
 pub use read::{Reader, own_elements, plainly, settle};
-pub use rules::{gives_way, is_large, pieces};
-pub use shapes::{Drawn, between, is_shape, svg};
+pub use rules::{BODY, SMALLEST, gives_way, is_large, pieces};
+pub use shapes::is_shape;
 
 /// Whether an address only opens something to read, or a call or a mail that somebody still has to send.
 pub fn is_safe_link(address: &str) -> bool {

@@ -165,7 +165,7 @@ pub struct Inherited {
 
 impl Default for Inherited {
     fn default() -> Self {
-        Self { size: 14., leading: None, case: Case::AsIs, align: Align::Start }
+        Self { size: crate::BODY, leading: None, case: Case::AsIs, align: Align::Start }
     }
 }
 

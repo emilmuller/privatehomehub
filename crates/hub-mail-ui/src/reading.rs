@@ -39,10 +39,10 @@ use hub_client::{
 };
 use hub_papers_ui::Suggestions;
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, StyledText, Sure, Tick, Tone, high, menu,
-    motion::Rise, progress_ring, pt, smooth,
+    ActiveStyle, AssistantIcon, Avatar, Button, Icon, Kind, Notice, Picked, Scrolls, StyledText, Sure, Tick, Tone,
+    high, menu, motion::Rise, progress_ring, pt, smooth,
 };
-use jiff::{Timestamp, ToSpan, ZonedDateTime};
+use jiff::ZonedDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -50,7 +50,7 @@ use crate::{
     designed::{Designed, Did, trackers_said, whole},
     ideas::ideas,
     invitation::{self, Deed, Shown, Size},
-    labels,
+    labels, leaving,
     links::{self, Sender},
     looks::Looks,
     post::Post,
@@ -69,10 +69,10 @@ pub struct Reading {
     post: Entity<Post>,
     /// What the mails say, laid out.
     texts: HashMap<(Uuid, bool), Entity<TextViewState>>,
-    /// Those that somebody designed, as they should look.
+    /// Those that have a page, as their senders formatted them.
     designed: HashMap<Uuid, Entity<Designed>>,
-    /// Those that are shown as they were designed, or not, because somebody wanted it like that.
-    chosen: HashMap<Uuid, bool>,
+    /// Those that are only words, because somebody wanted it like that or because nobody can draw their page.
+    plain: HashSet<Uuid>,
     /// Where the link leads that the pointer is over.
     leads_to: Option<SharedString>,
     /// The mails that are folded, or not, because somebody clicked them.
@@ -116,6 +116,8 @@ pub enum Wants {
     /// Something that waits for its time should not leave after all, because somebody wants to change it.
     Edit(Uuid),
     SendNow(Uuid),
+    /// Somebody deleted what they were writing.
+    Dropped(Uuid),
     /// To what a search finds.
     Find(SharedString),
     /// Makes a rule for them.
@@ -146,7 +148,7 @@ impl Reading {
             post,
             texts: HashMap::new(),
             designed: HashMap::new(),
-            chosen: HashMap::new(),
+            plain: HashSet::new(),
             leads_to: None,
             folded: HashMap::new(),
             were_new: HashSet::new(),
@@ -370,7 +372,7 @@ impl Reading {
         self._answers = Some(cx.subscribe_in(&answer, window, |this, _, done: &Done, window, cx| {
             match done {
                 Done::Written => return this.show_end(window, cx),
-                Done::Dropped => {}
+                Done::Dropped(id) => cx.emit(Wants::Dropped(*id)),
                 Done::Sent(id) => {
                     cx.emit(Wants::Sent(*id));
                     this.show_end(window, cx);
@@ -516,29 +518,31 @@ impl Reading {
             })
             .selectable(true)
             .style(look::markdown(&style, cx))
-            .text_size(look::text_size(&style))
-            .line_height(look::line_height(&style))
+            .text_reading(&style)
+            .max_w(style.metrics.measure)
             .text_color(ink)
             .list_style(StyleRefinement::default().text_color(ink.opacity(0.75)))
             .into_any_element()
     }
 
     fn shows_design(&self, mail: &Mail) -> bool {
-        mail.has_page && self.chosen.get(&mail.id).copied().unwrap_or(mail.is_designed)
+        mail.has_page && !self.plain.contains(&mail.id)
     }
 
-    /// A mail as it was designed, which is drawn from the first time that somebody sees it.
+    /// A mail with the formatting of its sender, which is drawn from the first time that somebody sees it.
     fn design(&mut self, mail: &Mail, cx: &mut Context<Self>) -> Entity<Designed> {
         let sender = Sender::of(mail);
         if let Some(known) = self.designed.get(&mail.id) {
             known.update(cx, |designed, _| designed.sender = sender);
             return known.clone();
         }
+        let shows_earlier = self.quotes.contains(&mail.id);
+        let designed = cx.new(|cx| Designed::new(mail, shows_earlier, cx));
         let mail = mail.id;
-        let designed = cx.new(|cx| Designed::new(mail, sender, cx));
         cx.subscribe(&designed, move |this, _, did: &Did, cx| {
             match did {
-                Did::Failed => drop(this.chosen.insert(mail, false)),
+                Did::Failed => drop(this.plain.insert(mail)),
+                Did::Shown => {}
                 Did::Over(to) => this.leads_to = to.clone(),
             }
             cx.notify();
@@ -610,7 +614,7 @@ impl Reading {
         if line.gist.is_none() && thread.points.is_empty() && to_do.is_none() && deeds.is_empty() {
             return None;
         }
-        let large = || div().text_body(&style).text_size(look::text_size(&style));
+        let large = || div().text_reading(&style).max_w(style.metrics.measure);
         // The points say the same as the one sentence, and more.
         let points = thread.points.iter().map(|point| {
             div()
@@ -681,11 +685,14 @@ impl Reading {
             let (said, urgency) = words::due(due, ZonedDateTime::now().date());
             div().flex_none().text_caption(&style).text_color(urgency.color(c)).child(said)
         });
-        div()
+        // The day goes below the words where both don't fit beside each other.
+        let words = div()
+            .flex_1()
+            .min_w_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap(px(12.))
-            .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
+            .gap_x(px(12.))
             .child(
                 div()
                     .min_w_0()
@@ -693,7 +700,13 @@ impl Reading {
                     .when(is_done, |this| this.line_through().text_color(c.text_tertiary))
                     .child(to_do.text.clone()),
             )
-            .children(due)
+            .children(due);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(Tick::new("done", format!("Mark “{}” as done", to_do.text), is_done).on_change(tick))
+            .child(words)
             .into_any_element()
     }
 
@@ -731,7 +744,7 @@ impl Reading {
                 .into_any_element()
         };
         if let Some(until) = line.snoozed_until {
-            let words = format!("Snoozed until {}", when::said_of(until));
+            let words = format!("Snoozed until {}", when::until(until));
             chips.push(state(Icon::Clock, words, Some(("Unsnooze", Change::Snooze(None)))));
         }
         if line.muted {
@@ -781,93 +794,22 @@ impl Reading {
 
     /// The answers that are on their way out. They stand where they will be in a moment.
     fn leaving(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let style = cx.style();
-        let c = &style.colors;
-        let post = self.post.read(cx);
-        let name = cx.global::<Account>().me.person.name.clone();
-        let drafts = post.drafts.iter().filter(|draft| draft.thread == Some(self.id));
+        let drafts = self.post.read(cx).drafts.iter().filter(|draft| draft.thread == Some(self.id));
         let drafts = drafts.filter(|draft| matches!(draft.state, DraftState::Waiting { .. } | DraftState::Sending));
-        let soon = Timestamp::now() + 30.seconds();
-        let show = |draft: &Draft| {
-            let id = draft.id;
-            let state = match draft.state {
-                DraftState::Waiting { until } if until > soon => {
-                    let edit = Button::new(("edit-scheduled", id.as_u64_pair().1), "Edit")
-                        .kind(Kind::Subtle)
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wants::Edit(id))));
-                    let now = Button::new(("send-scheduled", id.as_u64_pair().1), "Send now")
-                        .kind(Kind::Subtle)
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(Wants::SendNow(id))));
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(Icon::Clock.size(px(14.)).text_color(c.accent_text))
-                        .child(
-                            div()
-                                .pr(px(6.))
-                                .text_caption(&style)
-                                .text_color(c.accent_text)
-                                .child(format!("Scheduled for {}", when::said_of(until))),
-                        )
-                        .child(edit)
-                        .child(now)
-                }
-                _ => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(progress_ring(("leaving", id.as_u64_pair().1), px(12.), cx))
-                    .child(div().text_caption(&style).child("Sending")),
+        let drafts: Vec<Draft> = drafts.cloned().collect();
+        let this = cx.weak_entity();
+        let show = |draft: Draft| {
+            let (this, id) = (this.clone(), draft.id);
+            let act = move |act: leaving::Act, _: &mut Window, cx: &mut App| {
+                let wants = match act {
+                    leaving::Act::Edit => Wants::Edit(id),
+                    leaving::Act::SendNow => Wants::SendNow(id),
+                };
+                let _ = this.update(cx, |_, cx| cx.emit(wants));
             };
-            div()
-                .flex()
-                .gap(px(12.))
-                .py(px(16.))
-                .border_t_1()
-                .border_color(c.divider)
-                .child(Self::avatar(&name, 38., cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(div().flex_1().text_strong(&style).child("You"))
-                                .child(state),
-                        )
-                        .children(draft.content.answer.map(|_| {
-                            let icon = Icon::Calendar.size(px(16.)).flex_none().text_color(c.accent_text);
-                            let line = div().flex().items_center().gap(px(8.)).pt(px(8.)).text_body(&style);
-                            line.child(icon).child(draft.content.subject.clone())
-                        }))
-                        .child(
-                            div()
-                                .pt(px(8.))
-                                .text_body(&style)
-                                .line_height(pt(24.))
-                                .text_color(c.text_secondary)
-                                .child(hub_format::to_plain(draft.content.text.trim())),
-                        )
-                        .children(draft.content.event.as_ref().map(|event| {
-                            let when = hub_calendar_ui::when(&event.when, ZonedDateTime::now().date());
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .pt(px(12.))
-                                .text_caption(&style)
-                                .child(Icon::Calendar.size(px(15.)).flex_none().text_color(c.accent_text))
-                                .child(format!("{}, {when} · added when this is sent", event.title))
-                        })),
-                )
-                .rise("leaving", 0)
-                .into_any_element()
+            leaving::card(&draft, act, cx).border_t_1().rise("leaving", 0).into_any_element()
         };
-        drafts.map(show).collect()
+        drafts.into_iter().map(show).collect()
     }
 
     /// Everything that somebody can do with one mail.
@@ -921,7 +863,10 @@ impl Reading {
                 Deed::Rule => cx.emit(Wants::Rule(from)),
                 Deed::Block => cx.emit(Wants::Block(from)),
                 Deed::Design(shows) => {
-                    this.chosen.insert(id, shows);
+                    match shows {
+                        true => this.plain.remove(&id),
+                        false => this.plain.insert(id),
+                    };
                     this.leads_to = None;
                     cx.notify();
                 }
@@ -1012,20 +957,29 @@ impl Reading {
             .child(div().flex_none().text_caption(&style).child(hub_app::words::capital(&ago(mail.at))))
             .children(trackers)
             .child(more);
-        let text = (design.is_none() && !mail.text.trim().is_empty()).then(|| self.text(mail, false, cx));
+        // Its words are there at once, and the page may not be.
+        let needs_words = design.as_ref().is_none_or(|design| design.read(cx).needs_words());
+        let is_sheet = design.as_ref().is_some_and(|design| design.read(cx).is_sheet(cx));
+        let text = (needs_words && !mail.text.trim().is_empty()).then(|| self.text(mail, false, cx));
         let is_empty = text.is_none() && design.is_none() && mail.files.is_empty();
         let shows_quote = self.quotes.contains(&id);
-        let quote = shows_quote.then(|| {
+        let quote = (shows_quote && design.is_none()).then(|| {
             let quoted = self.text(mail, true, cx);
             div().pl(px(14.)).border_l_2().border_color(c.divider).child(quoted)
         });
-        // What somebody designed has everything in it already.
-        let quote_button = (!mail.quoted.is_empty() && design.is_none()).then(|| {
+        let has_quote = match &design {
+            Some(design) => design.read(cx).has_earlier(),
+            None => !mail.quoted.is_empty(),
+        };
+        let quote_button = has_quote.then(|| {
             let name = if shows_quote { "Hide quoted text" } else { "Show quoted text" };
             let button =
                 Button::icon_only(("quote", turn), Icon::More, name).on_click(cx.listener(move |this, _, _, cx| {
                     if !this.quotes.remove(&id) {
                         this.quotes.insert(id);
+                    }
+                    if let Some(design) = this.designed.get(&id) {
+                        design.update(cx, |design, cx| design.show_earlier(!shows_quote, cx));
                     }
                     cx.notify();
                 }));
@@ -1034,8 +988,8 @@ impl Reading {
         let files = self.files(mail, turn, cx);
         let warning = self.warning(mail, turn, cx);
         let invitation = mail.invitation.as_deref().map(|one| self.invitation(mail, one, cx));
-        // What somebody designed fills the page from side to side, but this belongs to the mail like its text.
-        let invitation = invitation.map(|one| div().when(design.is_some(), |this| this.pl(px(50.))).child(one));
+        // A sheet goes from side to side, but this belongs to the mail like its text.
+        let invitation = invitation.map(|one| div().when(is_sheet, |this| this.pl(px(50.))).child(one));
         div()
             .flex()
             .flex_col()
@@ -1048,7 +1002,7 @@ impl Reading {
                     .flex_col()
                     .gap(px(12.))
                     // It has its own room at the sides.
-                    .when(design.is_none(), |this| this.pl(px(50.)))
+                    .when(!is_sheet, |this| this.pl(px(50.)))
                     .child(smooth(("warning", turn)).in_gap(px(12.)).children(warning))
                     .child(smooth(("invitation", turn)).in_gap(px(12.)).children(invitation))
                     .children(design)
@@ -1195,7 +1149,7 @@ impl Render for Reading {
             div()
                 .id(SharedString::from(format!("reading-{}", self.id)))
                 .size_full()
-                .overflow_y_scroll()
+                .scrolls()
                 .track_scroll(&self.scroll)
                 .child(
                     div()

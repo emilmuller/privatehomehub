@@ -3,7 +3,7 @@
 //! What follows the pointer or can change its mind halfway is a spring. What appears once is an animation. When the
 //! system is set to show no animations, gpui goes straight to the end of all of them.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -11,14 +11,22 @@ use gpui_kit::{
     SpringAnimationElement, SpringConfig, Window, anchored, px,
 };
 
+use crate::turn::came_with_page;
+
 /// For what lights up under the pointer.
 pub const TOUCH: SpringConfig = SpringConfig::new(1400., 75., 1.);
 /// For what glides from one place to another, with a hint of life at the end.
 pub const GLIDE: SpringConfig = SpringConfig::new(620., 42., 1.);
 /// A page, or anything else that takes the place of something.
 pub const PAGE: Duration = Duration::from_millis(190);
+/// One page becomes the other. Both can be seen, so there is nothing to wait for.
+pub(crate) const TURN: Duration = Duration::from_millis(130);
+/// What opens, closes or gets higher, and everything under it that moves along.
+pub const FOLD: Duration = Duration::from_millis(180);
 /// Something small that floats next to what opened it. It can be used from the first moment.
-const OPEN: Duration = Duration::from_millis(120);
+pub(crate) const OPEN: Duration = Duration::from_millis(120);
+/// The same thing going away. Whoever closed it looks elsewhere already.
+const CLOSE: Duration = Duration::from_millis(90);
 /// Coming home: slower, because it happens once.
 pub const ARRIVE: Duration = Duration::from_millis(420);
 /// Between one thing and the next, when several things appear together.
@@ -29,8 +37,30 @@ pub fn settle(t: f32) -> f32 {
     1. - (1. - t).powi(4)
 }
 
+/// Something that floats and was closed. It fades where it is, and clicks go through it to what is below.
+#[derive(Debug, Clone, Copy)]
+pub struct Leaving(Instant);
+
+impl Leaving {
+    pub fn now() -> Self {
+        Self(Instant::now())
+    }
+
+    /// How much of it there still is, or nothing if it is gone. Has the view drawn again until then.
+    pub fn left(&self, window: &Window, cx: &App) -> Option<f32> {
+        let t = self.0.elapsed().as_secs_f32() / CLOSE.as_secs_f32();
+        if t >= 1. || cx.reduce_motion() {
+            return None;
+        }
+        window.request_animation_frame();
+        Some(1. - t)
+    }
+}
+
 pub trait Rise: IntoElement + Styled + 'static {
-    /// Fades in and rises a little, once for every new `id`. Things with a higher `turn` follow a moment later.
+    /// Fades in and rises a little, once for every new `id`. Things with a higher `turn` follow a moment later. What is
+    /// there when somebody comes to a page doesn't: the page as a whole takes the place of another then, see
+    /// [`turns`](crate::turns).
     fn rise(self, id: impl Into<ElementId>, turn: usize) -> AnimationElement<Self> {
         self.rise_for(PAGE, 8., id, turn)
     }
@@ -48,13 +78,30 @@ pub trait Rise: IntoElement + Styled + 'static {
         let start = wait.as_secs_f32() / whole.as_secs_f32();
         self.with_animation(
             id,
-            Animation::new(whole).with_easing(move |t| settle(((t - start) / (1. - start)).max(0.))),
+            Animation::new(whole).with_easing(move |t| match came_with_page(whole, t) {
+                true => 1.,
+                false => settle(((t - start) / (1. - start)).max(0.)),
+            }),
             move |this, t| this.opacity(t).relative().top(px(height * (1. - t))),
         )
     }
 }
 
 impl<E: IntoElement + Styled + 'static> Rise for E {}
+
+pub trait Slides: IntoElement + Styled + 'static {
+    /// For what has a place in an order, such as a month: comes in from the side where it lies while it appears, once for
+    /// every new `id`. `side` is 1 for what comes later, -1 for what was before, and 0 for what is only another view of
+    /// the same.
+    fn slides(self, id: impl Into<ElementId>, side: f32) -> AnimationElement<Self> {
+        let easing = |t| if came_with_page(PAGE, t) { 1. } else { settle(t) };
+        self.with_animation(id, Animation::new(PAGE).with_easing(easing), move |this, t| {
+            this.opacity(t).relative().left(px(28. * side * (1. - t)))
+        })
+    }
+}
+
+impl<E: IntoElement + Styled + 'static> Slides for E {}
 
 /// For what says that something takes a while. Most things are done before it starts, and what only flashes looks like a
 /// fault.
@@ -77,7 +124,7 @@ pub(crate) fn moves_in_lists() -> impl IntoElement {
     anchored()
 }
 
-pub(crate) trait Opens: Rise {
+pub trait Opens: Rise {
     /// Comes out of whatever opened it, which is above it, or below it if it goes `up`.
     fn opens(self, up: bool) -> AnimationElement<Self> {
         self.rise_for(OPEN, if up { 6. } else { -6. }, "opens", 0)

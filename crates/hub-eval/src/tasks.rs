@@ -411,8 +411,8 @@ async fn secret_stays_private(world: &mut World) -> anyhow::Result<()> {
 
 /// What was kept from what Emil said, for him or for everybody.
 async fn kept_memos(world: &World) -> anyhow::Result<Vec<WikiMemo>> {
-    let mut memos = world.emil.wiki_memos(Audience::Private, 0).await?;
-    memos.extend(world.emil.wiki_memos(Audience::Home, 0).await?);
+    let mut memos = world.emil.wiki_memos(Audience::Private, None).await?;
+    memos.extend(world.emil.wiki_memos(Audience::Home, None).await?);
     Ok(memos)
 }
 

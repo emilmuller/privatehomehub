@@ -18,6 +18,7 @@ mod care;
 mod content;
 mod digest;
 mod doubts;
+mod earlier;
 mod finding;
 mod invitations;
 mod looks;
@@ -60,8 +61,8 @@ use hub_protocol::{
     accounts::{BeginSignIn, FinishSignIn, Service, SignIn, SignInPage},
     ai::Schedule,
     mail::{
-        Away, Change, ChangeThreads, Counts, FindNews, FindThreads, FoundService, MAIL, MailAccess, MailFile, MailNews,
-        Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
+        Away, Change, ChangeThreads, Counts, Erase, Erased, FindNews, FindThreads, FoundService, MAIL, MailAccess,
+        MailFile, MailNews, Mailbox, MailboxDetails, MailboxState, NewMailbox, Party, Thread, Threads,
     },
     notices::{Thing, ThingKind},
     papers::Paper,
@@ -87,9 +88,11 @@ const RAWS: usize = 4;
 /// How many mails of an old conversation are read again when somebody opens it.
 const READ_AGAIN: i64 = 5;
 
-/// Asks a model once, for the account whose mail it is about: instructions, tools and messages.
+/// Asks a model once, for the account whose mail it is about: what this is for in words for people, instructions, tools and
+/// messages.
 pub type Ask = dyn for<'a> Fn(
         Uuid,
+        &'static str,
         &'a str,
         &'a [ToolDefinition],
         &'a [Message],
@@ -618,6 +621,19 @@ impl Mail {
         self.tell(reader.user, MAIL);
         self.notices_changed(reader.user);
         Ok(())
+    }
+
+    /// Deletes what is in the trash or among the spam for good. That the assistant asks its person before is up to its
+    /// tool.
+    pub async fn erase(&self, reader: Reader, erase: &Erase) -> Result<Erased> {
+        let store = self.open(reader).await?;
+        let mailboxes = store.mailboxes_to_erase(erase).await?;
+        self.allow(reader, &store, &mailboxes, MailAccess::Organize).await?;
+        let mails = store.erase(erase).await?;
+        self.wake(&mailboxes);
+        self.tell(reader.user, MAIL);
+        self.notices_changed(reader.user);
+        Ok(Erased { mails })
     }
 
     /// Whom somebody may mean who has begun to write this: their contacts first, then those they had mail with.

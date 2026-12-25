@@ -23,7 +23,7 @@ pub fn weather(when: String, hour: &WeatherHour, about: String, size: f32, cx: &
             div()
                 .heading(&style, px(size))
                 // Figures have nothing below the line.
-                .line_height(px(size * 1.12))
+                .text_as_sign(1. / 1.12, px(size * 1.12))
                 .child(region().temperature(hour.temperature)),
         )
         .child(div().text_title(&style).child(hour.sky.words()))
@@ -60,6 +60,7 @@ pub fn facts(hour: Option<&WeatherHour>, day: Date, zone: &TimeZone, place: (f64
             (true, Some(chance)) => format!("{}, {chance:.0} %", words::millimetres(hour.precipitation)),
             (true, None) => words::millimetres(hour.precipitation),
             (false, Some(chance)) => format!("{chance:.0} %"),
+            (false, None) if hour.sky.is_wet() => "Under 0.1 mm".into(),
             (false, None) => "None".into(),
         };
         facts.push(Fact::new("Precipitation", falls));

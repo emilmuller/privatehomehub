@@ -6,12 +6,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Pixels, Point, SharedString, Window, div, px};
 use hub_app::Account;
 use hub_client::protocol::{Person, calendar::Occurrence};
-use hub_ui::{ActiveStyle, Picture, StyledText, high};
+use hub_ui::{ActiveStyle, Picture, Scrolls, StyledText, high};
 use jiff::ZonedDateTime;
 
 use crate::{
     Plan,
-    board::{Board, Hands, LEAST, ROW},
+    board::{Board, Hands, LEAST, row_high},
     marks::marks,
     page::CalendarPage,
     person::plans_on,
@@ -22,9 +22,14 @@ use crate::{
 /// Between the board and the edges of the page.
 const EDGE: f32 = 20.;
 /// Rows share the height of the window, but nobody needs one that is higher than this.
-const HIGHEST: f32 = 104.;
+fn highest() -> f32 {
+    high(104.).into()
+}
+
 /// What is above the rows: the marks of the day, the weather and the hours.
-const HEAD: f32 = 130.;
+fn head_high() -> f32 {
+    high(130.).into()
+}
 
 pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarPage>) -> AnyElement {
     let (width, height) = page.room.get();
@@ -38,7 +43,7 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
     let people = people(page, cx);
     let high = share(page, 0.1, 72., 120.);
     let photos = strip(page, day, (width, high), window, cx).map(|it| div().pb(px(10.)).child(it));
-    let head = HEAD + if photos.is_some() { high + 10. } else { 0. };
+    let head = head_high() + if photos.is_some() { high + 10. } else { 0. };
     let row = (height - head) / (people.len() + 1) as f32;
     let board = Board {
         hands: hands(cx),
@@ -49,14 +54,14 @@ pub fn draw(page: &CalendarPage, window: &mut Window, cx: &mut Context<CalendarP
         forecast: page.forecast.ready().and_then(Option::as_ref),
         light: page.sky.on(day, &page.zone, cx),
         width,
-        row: row.clamp(ROW, HIGHEST),
+        row: row.clamp(row_high(), highest()),
     };
     let board = board.draw(cx);
     let about_the_day = about_the_day(page, &plans, width, cx);
     div()
         .id("family")
         .size_full()
-        .overflow_y_scroll()
+        .scrolls()
         .px(px(EDGE))
         .py(px(12.))
         .children(about_the_day)

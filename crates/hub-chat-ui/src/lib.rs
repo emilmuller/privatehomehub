@@ -29,13 +29,16 @@ mod exactly;
 mod folder;
 mod glance;
 mod hands;
+mod how;
 mod ideas;
 mod jobs;
 mod json;
 mod list;
+pub mod made;
 mod mention;
 mod mind;
 mod model;
+pub mod model_input;
 pub mod motion;
 mod naming;
 mod news;
@@ -104,5 +107,10 @@ pub const ASSISTANT: Section =
 
 /// Asks the AI from anywhere in the app, and shows the answer.
 pub fn ask(words: String, cx: &mut App) {
-    page::in_the_window(move |page, window, cx| page.ask(words, window, cx), cx);
+    page::in_the_window(move |page, window, cx| page.ask(words, None, window, cx), cx);
+}
+
+/// The same for words that the AI wrote itself, on something that somebody pressed.
+pub fn press(hub_elements_ui::Pressed { words, on }: hub_elements_ui::Pressed, cx: &mut App) {
+    page::in_the_window(move |page, window, cx| page.ask(words, Some(on), window, cx), cx);
 }

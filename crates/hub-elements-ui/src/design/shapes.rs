@@ -2,10 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Bounds, Pixels, SharedString, Size, div, point, px, size};
-use hub_client::protocol::{
-    design::{Drawing, Tone},
-    screens::Act,
-};
+use hub_client::protocol::{design::Drawing, screens::Act};
 use hub_design::Use;
 use resvg::usvg;
 
@@ -55,15 +52,12 @@ impl Artist<'_, '_, '_, '_> {
             turned
         };
         let same = self.scheme.paint(around.words.ink(None), Use::Shape, &around.on);
-        let ink = |ink: hub_client::protocol::design::Ink, is_words: bool| {
-            let color = match ink.tone {
-                Tone::Same => same.faded(ink.opacity),
-                _ => self.scheme.paint(ink, if is_words { Use::LargeWords } else { Use::Shape }, &around.on),
-            };
-            color.to_string()
-        };
+        // The app writes in a cut of the font for each size, which a drawing does not know.
+        let font = &self.draw.style.text_font;
+        let font = format!("{}, Onest, sans-serif", font.split(" Variable").next().unwrap_or(font));
+        let there = hub_design::Around { scheme: &self.scheme, on: &around.on, ink: same, font: &font };
         let sides = [room.width.as_f32().round().max(1.), room.height.as_f32().round().max(1.)];
-        let drawn = hub_design::svg(drawing, Some(sides), self.now, turned, &ink);
+        let drawn = hub_design::svg(drawing, Some(sides), self.now, turned, &there);
         self.changes = self.changes.min(drawn.changes);
         let is_moving = drawn.changes != u64::MAX || spins;
         let known = self.state.drawings.remove(&path);
@@ -117,7 +111,7 @@ impl Artist<'_, '_, '_, '_> {
                 .aria_label(spot.about.unwrap_or_default())
                 .cursor_pointer()
                 .hover(move |this| this.bg(light))
-                .on_click(self.press(press))
+                .on_click(self.press(press, None))
                 .into_any_element(),
             None => this.into_any_element(),
         }

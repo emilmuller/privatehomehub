@@ -5,11 +5,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Stateful, Window, div, px};
 use hub_app::{Account, HomeAssistant, words::ago};
 use hub_client::protocol::ai::{Content, Conversation, ConversationState, Notification};
-use hub_ui::{ActiveStyle, Icon, StyledText, high, side_heading};
+use hub_ui::{ActiveStyle, Icon, Scrolls, StyledText, high, side_heading};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
-use crate::{assistant::InView, composer::WIDEST, look, news::beginning, page::Page};
+use crate::{assistant::InView, composer::WIDEST, news::beginning, page::Page};
 
 impl Page {
     pub(crate) fn greeting(&self, cx: &App) -> AnyElement {
@@ -39,8 +39,7 @@ impl Page {
                     .child(div().text_title(&style).child(format!("{greeting}, {name}")))
                     .child(
                         div()
-                            .text_size(look::text_size(&style))
-                            .line_height(look::line_height(&style))
+                            .letters(style.metrics.subtitle)
                             .text_color(style.colors.text_secondary)
                             .child("How can I help?"),
                     ),
@@ -77,7 +76,7 @@ impl Page {
         div()
             .id("to-begin-with")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .flex()
             .flex_col()
             .items_center()

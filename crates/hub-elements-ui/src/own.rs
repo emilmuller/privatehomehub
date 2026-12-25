@@ -8,21 +8,36 @@ use crate::Live;
 /// Draws parts of one kind, and fetches what they are about with the account of whoever looks. None for all others.
 pub type Draws = fn(&Part, &mut Window, &mut Context<Live>) -> Option<AnyView>;
 
+/// What a press on something says to the AI that the AI made itself.
+pub struct Pressed {
+    pub words: String,
+    /// What stood there, see [`hub_client::protocol::ai::NewMessage::pressed`].
+    pub on: String,
+}
+
 /// Says something to the AI, in a conversation that opens for it.
 type Asks = fn(String, &mut App);
+type Presses = fn(Pressed, &mut App);
 
-struct Asked(Asks);
+struct Asked(Asks, Presses);
 
 impl Global for Asked {}
 
-/// Lets a crate pass on what somebody asks the AI from a program. Called once, when the app starts.
-pub fn asks(ask: Asks, cx: &mut App) {
-    cx.set_global(Asked(ask));
+/// Lets a crate pass on what somebody asks the AI, with a button of the app or from a program. Called once, when the app
+/// starts.
+pub fn asks(ask: Asks, press: Presses, cx: &mut App) {
+    cx.set_global(Asked(ask, press));
 }
 
 pub fn ask(words: String, cx: &mut App) {
-    if let Some(Asked(ask)) = cx.try_global::<Asked>() {
+    if let Some(Asked(ask, _)) = cx.try_global::<Asked>() {
         ask(words, cx);
+    }
+}
+
+pub fn press(pressed: Pressed, cx: &mut App) {
+    if let Some(Asked(_, press)) = cx.try_global::<Asked>() {
+        press(pressed, cx);
     }
 }
 

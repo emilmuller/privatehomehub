@@ -5,7 +5,7 @@ use gpui_kit::{App, Context, ElementId, Entity, Focusable, Pixels, SharedString,
 use crate::{
     ActiveStyle, Icon, Style, StyledText,
     motion::{Late, Warm, blend},
-    pt, smooth,
+    smooth,
 };
 
 /// A text field with its label, and a hint or an error under it.
@@ -127,8 +127,7 @@ impl RenderOnce for Field {
             .px(px(0.))
             .py(px(0.))
             .text_color(c.text)
-            .text_size(style.metrics.body)
-            .line_height(pt(20.));
+            .letters(style.metrics.body);
 
         let control = div()
             .id(id.clone())
@@ -247,8 +246,7 @@ impl RenderOnce for LongField {
             .h(self.height)
             .px(px(0.))
             .py(px(0.))
-            .text_size(style.metrics.body)
-            .line_height(pt(20.))
+            .letters(style.metrics.body)
             .aria_label(self.label.clone());
         div()
             .flex()

@@ -19,7 +19,7 @@ use gpui_kit::{
 use hub_client::protocol::screens::Color;
 pub use hub_figures::ready;
 use hub_figures::{Figure, Look, Series, diagram, formula, is_formula};
-use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText, pt};
+use hub_ui::{ActiveStyle, Button, Icon, Style, StyledText};
 use markdown::mdast;
 
 use crate::{
@@ -101,7 +101,7 @@ impl MarkdownPlugin for Apart {
         if source.is_empty() {
             return div().into_any_element();
         }
-        let size = style.metrics.body + px(3.);
+        let size = style.metrics.reading.size + px(2.);
         let Some(shown) = written(&source, true, size, style.colors.text, window, cx) else {
             return plain(&source, &style).into_any_element();
         };
@@ -380,9 +380,7 @@ fn plain(source: &SharedString, style: &Style) -> impl IntoElement {
         .border_1()
         .border_color(style.colors.control_border)
         .bg(style.colors.field)
-        .font_family(style.mono_font.clone())
-        .text_size(pt(13.))
-        .line_height(pt(20.))
+        .text_code(style)
         .child(source.clone())
 }
 

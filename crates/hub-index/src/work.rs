@@ -62,16 +62,14 @@ enum Step {
 }
 
 impl Index {
-    /// Keeps the index up to date for as long as the hub runs. `audiences` are all there are. Shelves of others are taken
-    /// away, because their accounts are gone.
+    /// Keeps the index up to date for as long as the hub runs. `audiences` are all there were when it started.
     pub async fn work(self, audiences: Vec<Audience>, live: Live) {
         // Listening comes first, or something would get lost in between.
         let rows = live.listen_to_rows();
-        if let Err(error) = self.take_away_others(&audiences).await {
-            tracing::error!("Shelves that nobody needs any more could not be taken away: {error:#}");
-        }
-        for audience in &audiences {
-            self.look_at_everything_again(*audience);
+        // After a crash it begins again, and more of them can be there by then.
+        let known: HashSet<Audience> = lock(&self.0.places).keys().copied().chain(audiences).collect();
+        for audience in known {
+            self.look_at_everything_again(audience);
         }
         tokio::join!(self.take_in(), self.read_meanings(), self.tidy(), self.hear_of_rows(rows), async {
             loop {
@@ -88,7 +86,15 @@ impl Index {
         }
     }
 
-    async fn take_away_others(&self, audiences: &[Audience]) -> std::io::Result<()> {
+    /// Takes the shelves away that belong to nobody in `audiences`, because their accounts are gone. Only before anybody can
+    /// get an account.
+    pub async fn take_away_others(&self, audiences: &[Audience]) {
+        if let Err(error) = self.try_to_take_away_others(audiences).await {
+            tracing::error!("Shelves that nobody needs any more could not be taken away: {error:#}");
+        }
+    }
+
+    async fn try_to_take_away_others(&self, audiences: &[Audience]) -> std::io::Result<()> {
         let known: HashSet<_> = audiences.iter().map(|audience| self.folder_of(*audience)).collect();
         let mut folders = match tokio::fs::read_dir(&self.0.folder).await {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

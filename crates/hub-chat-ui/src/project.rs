@@ -9,7 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent,
-    Pixels, Point, SharedString, WeakEntity, Window, div, px,
+    Pixels, Point, SharedString, Task, WeakEntity, Window, div, px,
 };
 use hub_app::{Account, ask_folder, failure};
 use hub_client::{
@@ -20,8 +20,8 @@ use hub_client::{
     },
 };
 use hub_ui::{
-    ActiveStyle, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, NameForm, Notice, Picked,
-    Picture, Segmented, StyledText, Sure, Tone, ask_name, close_dialog, dialog_buttons, dialog_content, high,
+    ActiveStyle, AskName, Asked, AssistantIcon, Button, Field, FileIcon, Icon, IconChoice, LongField, Notice, Picked,
+    Picture, Scrolls, Segmented, StyledText, Sure, Tone, close_dialog, dialog_buttons, dialog_content, high,
     open_dialog, open_menu, smooth,
 };
 use jiff::ZonedDateTime;
@@ -75,14 +75,11 @@ pub(crate) fn ask_other_name(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-        let form = NameForm::new("Name", "Save", window, cx, move |name, window, cx| {
-            close_dialog(window, cx);
-            act(name, cx);
-        });
-        form.starting_with(&now, window, cx)
+    let save = move |name: String, cx: &mut App| {
+        act(name, cx);
+        Task::ready(Ok(()))
     };
-    ask_name(title, make, window, cx);
+    AskName::new(title, "Name", "Save").now(now).ask(save, |(), _, _| {}, window, cx);
 }
 
 fn cannot_make(error: std::io::Error, cx: &mut App) -> SharedString {
@@ -346,7 +343,7 @@ impl Page {
         div()
             .id("project-chats")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .flex()
             .flex_col()
             .items_center()
@@ -583,7 +580,8 @@ impl NewProjectForm {
                     this.is_shared = index == 1;
                     cx.notify();
                 });
-            });
+            })
+            .notes(["Only you can see it.", SHARED]);
         let note = self.is_shared.then(|| div().pt(px(6.)).text_caption(&style).child(SHARED));
         div()
             .flex()

@@ -140,7 +140,8 @@ pub async fn move_in(owner: &Session) -> anyhow::Result<()> {
     }
     projects::fill(owner).await?;
     tasks::fill(owner).await?;
-    change_the_app(owner).await
+    change_the_app(owner).await?;
+    designs::fill(owner).await
 }
 
 /// Lets it add something to pages of the app, as a family would want it.

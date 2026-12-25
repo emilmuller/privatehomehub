@@ -14,7 +14,7 @@ use hub_client::{
         mail::{Answer, AnswerInvitation, DayPlan, Guest, Invitation, InvitationState, ReplyIdea, Told},
     },
 };
-use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, pt, region, smooth};
+use hub_ui::{ActiveStyle, Avatar, Button, Field, Icon, Kind, StyledText, region, smooth};
 use jiff::ZonedDateTime;
 use uuid::Uuid;
 
@@ -72,7 +72,11 @@ pub fn say(
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(now) => {
-                if is_mail { gone(format!("Sending your reply to {whom}…"), back, cx) } else { can_undo(back, cx) }
+                if is_mail {
+                    gone(format!("Sending your reply to {whom}…"), back, cx)
+                } else {
+                    can_undo(back, cx)
+                }
                 took(Some(now), cx);
             }
             Err(error) => {
@@ -116,12 +120,10 @@ fn whole(
         .when(one.state == InvitationState::Cancelled, |this| this.line_through().text_color(c.text_secondary))
         .child(one.details.title.clone());
     let from = from_said(one).map(|said| div().text_caption(&style).child(said));
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(px(16.))
-        .child(leaf(&one.when, is_open(one), 58., cx))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).children(from).child(title).child(time(one, cx)));
+    let head =
+        div().flex().items_center().gap(px(16.)).child(leaf(&one.when, is_open(one), 58., cx)).child(
+            div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).children(from).child(title).child(time(one, cx)),
+        );
     let facts = div().flex_1().min_w(px(240.)).flex().flex_col().gap(px(10.)).child(head).child(facts(shown, on, cx));
     let top = div().flex().flex_wrap().items_start().gap(px(20.)).child(facts).children(that_day(one, cx));
     let field = note.map(|note| Field::new(note, "Note"));
@@ -138,9 +140,10 @@ fn whole(
     let deeds = div()
         .flex()
         .flex_col()
-        .child(smooth(SharedString::from(format!("note-field-{}", shown.mail))).children(field.map(|field| {
-            div().pb(px(10.)).child(field)
-        })))
+        .child(
+            smooth(SharedString::from(format!("note-field-{}", shown.mail)))
+                .children(field.map(|field| div().pb(px(10.)).child(field))),
+        )
         .children(buttons);
     div()
         .flex()
@@ -200,8 +203,8 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
                 .bg(band)
                 .flex()
                 .justify_center()
-                .text_size(pt(11.))
-                .line_height(pt(18.))
+                .py(px(1.))
+                .text_fine(&style)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(on_band)
                 .child(day.strftime("%b").to_string()),
@@ -214,7 +217,7 @@ fn leaf(when: &When, is_open: bool, size: f32, cx: &App) -> Div {
                 .when(!is_open, |this| this.text_color(c.text_secondary))
                 .child(day.day().to_string()),
         )
-        .child(div().pb(px(4.)).text_caption(&style).text_size(pt(11.)).child(day.strftime("%a").to_string()))
+        .child(div().pb(px(4.)).text_fine(&style).text_color(c.text_secondary).child(day.strftime("%a").to_string()))
 }
 
 /// When it is, and when it was before that.
@@ -222,21 +225,18 @@ fn time(one: &Invitation, cx: &App) -> Div {
     let style = cx.style();
     let c = &style.colors;
     let today = ZonedDateTime::now().date();
-    let before = one.was.as_ref().map(|was| {
-        div().text_caption(&style).line_through().text_color(c.text_tertiary).child(said_when(was, today))
-    });
+    let before = one
+        .was
+        .as_ref()
+        .map(|was| div().text_caption(&style).line_through().text_color(c.text_tertiary).child(said_when(was, today)));
     let is_moved = before.is_some();
-    div()
-        .flex()
-        .flex_col()
-        .children(before)
-        .child(
-            div()
-                .text_body(&style)
-                .when(is_moved, |this| this.text_color(c.accent_text))
-                .when(!is_open(one), |this| this.text_color(c.text_secondary))
-                .child(said_when(&one.when, today)),
-        )
+    div().flex().flex_col().children(before).child(
+        div()
+            .text_body(&style)
+            .when(is_moved, |this| this.text_color(c.accent_text))
+            .when(!is_open(one), |this| this.text_color(c.text_secondary))
+            .child(said_when(&one.when, today)),
+    )
 }
 
 fn from_said(one: &Invitation) -> Option<String> {
@@ -514,7 +514,9 @@ fn another_time(one: &Invitation) -> ReplyIdea {
     let title = &one.details.title;
     ReplyIdea {
         label: "Suggest another time".into(),
-        says: format!("Say that I can't come to “{title}” at that time, and suggest one or two other times that suit me."),
+        says: format!(
+            "Say that I can't come to “{title}” at that time, and suggest one or two other times that suit me."
+        ),
         event: None,
         clash: None,
     }

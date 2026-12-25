@@ -41,6 +41,11 @@ impl Rgba {
         Self(mixed)
     }
 
+    fn is_colorful(self) -> bool {
+        let [r, g, b, _] = self.0;
+        r.max(g).max(b) - r.min(g).min(b) > 0.25
+    }
+
     pub fn luminance(self) -> f32 {
         let line = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
         let [r, g, b, _] = self.0;
@@ -183,7 +188,50 @@ impl Scheme {
             _ => return color,
         };
         let seen = color.over(on.color);
-        if seen.contrast(on.color) >= least { color } else { seen.legible(on.color, least) }
+        if seen.contrast(on.color) >= least {
+            return color;
+        }
+        if !on.own || seen.is_colorful() {
+            return seen.legible(on.color, least);
+        }
+        // Black and white stay what they are, and only get as strong as they have to be. White on a strong color reads
+        // better than its contrast says.
+        let [r, g, b, opacity] = color.0;
+        let stronger = (1..=10).map(|step| Rgba([r, g, b, opacity + (1. - opacity) * step as f32 / 10.]));
+        let enough = |color: &Rgba| {
+            let is_white = color.0[3] > 0.99 && color.luminance() > 0.85;
+            let least = match for_ {
+                Use::LargeWords if is_white => 2.4,
+                _ if is_white => 3.,
+                _ => least,
+            };
+            color.over(on.color).contrast(on.color) >= least
+        };
+        // The other one instead of something in between, which would look dirty.
+        let other = Rgba::hex(if on.color.luminance() < 0.18 { 0xffffff } else { 0 }).faded(0.9);
+        stronger.into_iter().find(enough).unwrap_or(other)
+    }
+
+    /// What a shape in a drawing looks like to what is on it.
+    pub(crate) fn shape(&self, ink: Ink, on: &Surface) -> Surface {
+        let (color, own) = self.area(ink, Use::Shape, on);
+        Surface { color, own, unknown: on.unknown && ink.opacity < 0.8 }
+    }
+
+    /// The color of an area as it looks in the end, and whether it is one of the design and not of the theme.
+    fn area(&self, ink: Ink, for_: Use, on: &Surface) -> (Rgba, bool) {
+        let own = match ink.tone {
+            // Only as much of the color as is there.
+            _ if ink.opacity < 0.35 => on.own,
+            Tone::Exact(_) => true,
+            Tone::White => on.own || for_ == Use::Shape,
+            Tone::Black => true,
+            Tone::Hue(Hue::Gray, shade) => on.own || shade >= 500,
+            Tone::Hue(_, shade) => on.own || shade > TINT,
+            Tone::Role(Role::Accent) => true,
+            Tone::Role(_) | Tone::Same => on.own,
+        };
+        (self.paint(ink, for_, on).over(on.color), own)
     }
 
     fn look(&self, ink: Ink, for_: Use, on: &Surface) -> Rgba {
@@ -211,7 +259,7 @@ impl Scheme {
         if !on.own {
             return self.role(role);
         }
-        let ink = Rgba::hex(if on.unknown || on.color.luminance() < 0.36 { 0xffffff } else { 0 });
+        let ink = Rgba::hex(if on.unknown || on.color.luminance() < 0.3 { 0xffffff } else { 0 });
         match role {
             Role::Text => ink.faded(if ink.0[0] > 0.5 { 1. } else { 0.9 }),
             Role::Quiet => ink.faded(0.8),
@@ -263,20 +311,7 @@ impl Scheme {
 
     /// What is behind the things in a box that is painted like this.
     pub fn behind(&self, paint: &Paint, on: &Surface) -> Surface {
-        let one = |ink: Ink| {
-            let own = match ink.tone {
-                // Only as much of the color as is there.
-                _ if ink.opacity < 0.35 => on.own,
-                Tone::Exact(_) => true,
-                Tone::White => on.own,
-                Tone::Black => true,
-                Tone::Hue(Hue::Gray, shade) => on.own || shade >= 500,
-                Tone::Hue(_, shade) => on.own || shade > TINT,
-                Tone::Role(Role::Accent) => true,
-                Tone::Role(_) | Tone::Same => on.own,
-            };
-            (self.paint(ink, Use::Back, on).over(on.color), own)
-        };
+        let one = |ink: Ink| self.area(ink, Use::Back, on);
         match &paint.back {
             None => *on,
             Some(Fill::Plain(ink)) => {
@@ -435,7 +470,8 @@ mod tests {
                 for words in words {
                     let seen = scheme.paint(ink(words), Use::Words, &on).over(on.color);
                     let is = seen.contrast(on.color);
-                    assert!(is >= 3.5, "{words} on {back}, dark {dark}: {is}");
+                    let least = if seen.luminance() > 0.99 { 3. } else { 3.5 };
+                    assert!(is >= least, "{words} on {back}, dark {dark}: {is}");
                 }
             }
         }

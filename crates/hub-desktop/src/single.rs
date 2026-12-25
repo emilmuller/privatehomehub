@@ -28,6 +28,8 @@ pub enum Ask {
     /// Something new in the section with this id.
     New(String),
     Search,
+    /// The small window that adds something.
+    QuickAdd,
 }
 
 impl Ask {
@@ -38,6 +40,7 @@ impl Ask {
             Self::Thing(key) => (b'o', key),
             Self::New(section) => (b'n', section),
             Self::Search => (b's', ""),
+            Self::QuickAdd => (b'a', ""),
         }
     }
 
@@ -48,6 +51,7 @@ impl Ask {
             b'o' => Self::Thing(words),
             b'n' => Self::New(words),
             b's' => Self::Search,
+            b'a' => Self::QuickAdd,
             _ => return None,
         })
     }

@@ -459,6 +459,18 @@ impl Conversation {
             .into_any_element()
     }
 
+    /// Why the photo that somebody chose for the group did not get to the others, until they click it away.
+    fn photo_trouble(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let words = self.chats.read(cx).photo_trouble(self.id)?;
+        let style = cx.style();
+        let trouble = div().id("photo-trouble").w_full().pb(px(8.)).text_caption(&style);
+        let forget = cx.listener(|this, _, _, cx| {
+            let id = this.id;
+            this.chats.update(cx, |chats, cx| chats.forget_photo_trouble(id, cx));
+        });
+        Some(trouble.text_color(style.colors.critical).on_click(forget).child(words))
+    }
+
     /// Something the AI said. `next` is what somebody wrote after it.
     fn answered(
         &mut self,
@@ -512,7 +524,7 @@ impl Conversation {
             .relative()
             .flex_1()
             .min_w_0()
-            .max_w(px(bubble::WIDEST + 60.))
+            .max_w(bubble::widest(&style) + px(60.))
             .on_mouse_down(MouseButton::Right, open)
             .when(lit > 0., |this| {
                 let glow = style.colors.selected.opacity(lit);
@@ -570,7 +582,6 @@ impl Conversation {
                 .px(px(8.))
                 .pt(px(if has_reactions { 2. } else { 5. }))
                 .text_caption(&style)
-                .text_size(pt(11.5))
                 .text_color(if has_failed { c.critical } else { c.text_tertiary })
                 .child(note)
                 .when(has_failed, |this| {
@@ -658,7 +669,7 @@ impl Conversation {
             })
         };
         let frame =
-            div().id(("bubble", id)).max_w(px(bubble::WIDEST)).min_w_0().on_mouse_down(MouseButton::Right, open);
+            div().id(("bubble", id)).max_w(bubble::widest(&style)).min_w_0().on_mouse_down(MouseButton::Right, open);
         let (text, edited, answers, files) = match &message.body {
             Body::Location { sharing, .. } => {
                 let card = self.location(message, sharing, side, cx);
@@ -714,9 +725,7 @@ impl Conversation {
         };
         if files.is_empty() && answers.is_none() && is_only_emoji(text) {
             return frame
-                .text_emoji()
-                .text_size(pt(46.))
-                .line_height(pt(58.))
+                .text_emoji(pt(46.))
                 .px(px(4.))
                 .on_click(love)
                 .child(text.trim().to_owned())
@@ -736,10 +745,8 @@ impl Conversation {
             .when(is_on_its_way, |this| this.opacity(0.7))
             .child(div().relative().flex().flex_col().text_color(ink).children(quote).children(files).children(
                 words.map(|words| {
-                    div().px(px(15.)).py(px(9.)).child(words).when(edited, |this| {
-                        this.child(
-                            div().text_caption(&style).text_size(pt(11.)).text_color(ink.opacity(0.6)).child("edited"),
-                        )
+                    div().px(bubble::BESIDE).py(px(8.)).child(words).when(edited, |this| {
+                        this.child(div().text_caption(&style).text_color(ink.opacity(bubble::QUIET)).child("edited"))
                     })
                 }),
             ))
@@ -777,12 +784,11 @@ impl Conversation {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(pt(13.))
-                    .line_height(pt(18.))
+                    .letters(style.metrics.body)
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(first_name(&quote.name).to_owned()))
                     .child(
                         div()
-                            .text_color(ink.opacity(0.75))
+                            .text_color(ink.opacity(bubble::QUIET))
                             .line_clamp(2)
                             .child(quote.text.split_whitespace().collect::<Vec<_>>().join(" ")),
                     ),
@@ -855,7 +861,7 @@ impl Conversation {
                     cx.stop_propagation();
                     this.react(&message, &chosen, cx);
                 }))
-                .child(div().text_emoji().text_size(pt(15.)).line_height(pt(20.)).child(emoji.clone()))
+                .child(div().text_emoji(pt(15.)).child(emoji.clone()))
                 .when(people.len() > 1, |this| {
                     this.child(div().text_caption(&style).text_color(c.text).child(people.len().to_string()))
                 })
@@ -884,7 +890,7 @@ impl Conversation {
         });
         div()
             .group(group.clone())
-            .max_w(px(bubble::WIDEST))
+            .max_w(bubble::widest(&style))
             .flex()
             .items_center()
             .gap(px(6.))
@@ -959,10 +965,8 @@ impl Conversation {
                 .justify_center()
                 .size(px(42.))
                 .rounded_full()
-                .text_emoji()
-                .text_size(pt(25.))
-                .line_height(pt(42.))
-                .hover(|this| this.bg(c.subtle_hover).text_size(pt(30.)))
+                .text_emoji(pt(25.))
+                .hover(|this| this.bg(c.subtle_hover).text_emoji(pt(30.)))
                 .active(|this| this.bg(c.subtle_pressed))
                 .on_click(cx.listener(move |this, _, _, cx| this.react(&message, emoji, cx)))
                 .child(*emoji)
@@ -1138,6 +1142,7 @@ impl Render for Conversation {
         self.held.keep(&self.scroller, cx);
         let popup = self.popup(window, cx);
         let (viewer, trouble) = self.files.update(cx, |files, cx| (files.viewer(window, cx), files.trouble(cx)));
+        let photo_trouble = self.photo_trouble(cx);
         let ended = match self.chat.as_deref() {
             Some(chat) if chat.kind == ChatKind::Direct && (chat.gone || cut_off(chat).is_some()) => {
                 let home = others(chat).next().and_then(|other| other.home.as_deref()).unwrap_or("the other home");
@@ -1220,6 +1225,7 @@ impl Render for Conversation {
                     .px(px(24.))
                     .pb(px(16.))
                     .children(trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
+                    .children(photo_trouble.map(|trouble| div().w_full().max_w(px(WIDTH)).child(trouble)))
                     .child(div().w_full().max_w(px(WIDTH)).children(silence).child(bottom)),
             )
             .children(popup)

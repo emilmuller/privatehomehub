@@ -12,15 +12,14 @@ use gpui_kit::base::motion::transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, ExternalPaths, Pixels, SharedString, Subscription, Window, div, px};
 use hub_app::{
-    Account, DraggedFiles, Loaded, Thing, failure, go_to_and, keep_in, now_showing, online, own_window,
-    show as show_thing,
+    Account, DraggedFiles, InTab, Loaded, Thing, failure, go_to_and, keep_in, online, own_window, show as show_thing,
 };
 use hub_client::protocol::{
-    ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, Notification},
+    ai::{AiEvent, Answer, Begun, Computer, Content, ConversationState, NewConversation, NewMessage, Notification},
     projects::{Project, ProjectChange},
 };
 use hub_ui::{
-    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, list_room, page_bounds, page_width,
+    ActiveStyle, AfterClick, Button, Icon, Kind, Notice, Tone, Toolbar, Turn, list_room, page_bounds, page_width,
     smooth as smooth_box, with_list,
 };
 use jiff::{SignedDuration, Timestamp};
@@ -51,6 +50,8 @@ const REST: SignedDuration = SignedDuration::from_mins(60);
 
 pub struct Page {
     pub(crate) place: Place,
+    /// The tab with this page.
+    tab: InTab,
     pub(crate) assistant: Entity<Assistant>,
     pub(crate) shown: Shown,
     /// Those that were opened since the window is there, so that going back to one is instant.
@@ -96,6 +97,14 @@ pub(crate) enum Shown {
     Tasks,
 }
 
+/// What stands over the field.
+#[derive(Clone, PartialEq)]
+enum Top {
+    Greeting,
+    Project(Uuid),
+    Chat(Entity<Timeline>),
+}
+
 pub(crate) struct Open {
     pub transcript: Entity<Transcript>,
     timeline: Entity<Timeline>,
@@ -136,6 +145,7 @@ impl Page {
         let in_view = assistant.update(cx, |assistant, _| assistant.add_page(window.window_handle().window_id()));
         let mut this = Self {
             place,
+            tab: InTab::here(window, cx),
             shown: Shown::Start(None),
             known: HashMap::new(),
             composer: None,
@@ -189,7 +199,7 @@ impl Page {
             (_, Shown::Start(None)) => (ASSISTANT.id.into(), None),
             (_, Shown::Tasks) => (ASSISTANT.id.into(), Some(jobs::NAME.into())),
         };
-        now_showing(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
+        self.tab.shows(key, title.unwrap_or(ASSISTANT.name.into()), ASSISTANT.icon, window, cx);
     }
 
     /// Shows what somebody left here. A chat goes on for a while, and later there is room for a new one.
@@ -399,7 +409,7 @@ impl Page {
     pub(crate) fn say(&mut self, content: Vec<Content>, window: &mut Window, cx: &mut Context<Self>) {
         self.trouble = None;
         let Some(open) = self.open().cloned() else {
-            return self.begin(content, window, cx);
+            return self.begin(message(content), window, cx);
         };
         let words = content.iter().find_map(|c| if let Content::Text { text } = c { Some(text.clone()) } else { None });
         open.update(cx, |open, cx| match (open.question(), words) {
@@ -410,24 +420,24 @@ impl Page {
     }
 
     /// Says these words in a chat of their own, from somewhere else in the app.
-    pub fn ask(&mut self, words: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn ask(&mut self, words: String, pressed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.start(None, cx);
-        self.begin(vec![Content::Text { text: words }], window, cx);
+        self.begin(NewMessage { pressed, ..message(vec![Content::Text { text: words }]) }, window, cx);
     }
 
     /// The first words of a chat, in the project whose page is open if there is one.
-    fn begin(&mut self, content: Vec<Content>, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin(&mut self, words: NewMessage, window: &mut Window, cx: &mut Context<Self>) {
         let project = match self.shown {
             Shown::Start(project) => project,
             _ => None,
         };
         let about = project.and_then(|id| self.assistant.read(cx).project(id).cloned());
-        let begun = cx.new(|cx| Transcript::begin(&content, about.as_ref(), cx));
+        let begun = cx.new(|cx| Transcript::begin(&words.content, about.as_ref(), cx));
         self.watch(&begun, cx);
         self.turn_to(begun.clone(), cx);
         cx.notify();
         let ai = Account::session(cx).ai();
-        let words = message(content.clone());
+        let content = words.content.clone();
         let new = NewConversation { project, ..Default::default() };
         let answer = online(cx, async move { ai.begin(new, words).await });
         cx.spawn_in(window, async move |this, cx| {
@@ -727,13 +737,19 @@ impl Page {
             Some(project) => (height - if project.computer.is_some() { 200. } else { 150. }).max(120.),
             None => (height * 0.52).min(height - 290.).max(90.),
         };
-        let top = match &self.shown {
-            Shown::Chat(open) => open.timeline.clone().into_any_element(),
-            _ => match &project {
-                Some(project) => self.project_head(project, window, cx),
-                None => self.greeting(cx),
-            },
+        let top = match (&self.shown, &project) {
+            (Shown::Chat(open), _) => Top::Chat(open.timeline.clone()),
+            (_, Some(project)) => Top::Project(project.id),
+            (_, None) => Top::Greeting,
         };
+        let top = Turn::to("top", top, window, cx).draw(|top| match top {
+            Top::Chat(timeline) => timeline.clone().into_any_element(),
+            Top::Project(id) => match self.assistant.read(cx).project(*id).cloned() {
+                Some(project) => self.project_head(&project, window, cx),
+                None => div().into_any_element(),
+            },
+            Top::Greeting => self.greeting(cx),
+        });
         let bottom = (calm > 0.).then(|| match &project {
             Some(project) => self.project_chats(project, window, cx),
             None => self.first_steps(window, cx),

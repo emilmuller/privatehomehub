@@ -5,14 +5,13 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, Div, FontWeight, Hsla, Pixels, Role, SharedString, Subscription,
-    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px,
-    size,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Div, FontWeight, Hsla, Pixels, Role, SharedString, WeakEntity,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, hsla, point, px, size,
 };
 use hub_app::{Reveals, reveals};
 use hub_calls::{CallView, Stage};
 use hub_ui::{
-    ActiveStyle, Avatar, FLOATING_SHADOW, Icon, Style, StyledText, floating_sheet, keep_on_top, pt,
+    ActiveStyle, Avatar, FLOATING_SHADOW, Follows, Icon, Style, StyledText, floating_sheet, keep_on_top,
     remove_system_shadow, see_through,
 };
 
@@ -100,9 +99,7 @@ pub fn in_corner(face: impl IntoElement, name: String, words: impl IntoElement, 
     let c = &style.colors;
     let name = div()
         .truncate()
-        .text_body(&style)
-        .text_size(pt(16.))
-        .line_height(pt(24.))
+        .letters(style.metrics.subtitle)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(c.text)
         .child(name);
@@ -131,7 +128,7 @@ struct Ringing {
     calls: WeakEntity<Calls>,
     call: CallView,
     other: Other,
-    _follows: [Subscription; 6],
+    _follows: Follows,
 }
 
 impl Render for Ringing {
@@ -141,7 +138,7 @@ impl Render for Ringing {
         let other = self.other.clone();
         let kind = if self.call.video { "Video call" } else { "Voice call" };
         // In a group, the name matters more. What kind of call it is, the picture in front says.
-        let mut words = other.group.clone().unwrap_or_else(|| kind.to_owned());
+        let mut words = other.group.clone().map_or_else(|| kind.to_owned(), |(_, title)| title);
         let mut name = other.name.clone();
         let hides = reveals(cx) == Reveals::Nothing;
         if hides {

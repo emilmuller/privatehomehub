@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use hub_design::{Rgba, Scheme, Surface, Use};
+use hub_design::{BODY, Rgba, Scheme, Surface, Use};
 use hub_emoji::{Emoji, find};
 use hub_icons::Layer;
 use hub_protocol::{
@@ -49,14 +49,14 @@ pub fn write(parts: &[Part], scheme: &Scheme, edge: f32, now: Timestamp, outline
     let _ = write!(
         writer.html,
         "<!doctype html><html><head><style>* {{ box-sizing: border-box; }} html, body {{ margin: 0; }}
-         body {{ background: {}; color: {}; font: 400 14px/1.5 Onest; padding: {edge}px; }}
+         body {{ background: {}; color: {}; font: 400 {BODY}px/1.5 Onest; padding: {edge}px; }}
          div {{ position: relative; }}</style></head><body>
          <div style=\"display:flex;flex-direction:column;gap:12px;overflow:hidden\">",
         scheme.page,
         scheme.text.over(scheme.page),
     );
     let around =
-        Around { on: Surface::theme(scheme.page), ink: Ink::role(Role::Text), size: 14., weight: 400, in_row: false };
+        Around { on: Surface::theme(scheme.page), ink: Ink::role(Role::Text), size: BODY, weight: 400, in_row: false };
     parts.iter().for_each(|part| writer.part(part, &around));
     writer.html.push_str("</div></body></html>");
     Page { html: writer.html, pictures: writer.pictures }
@@ -344,15 +344,9 @@ impl Writer<'_> {
 
     fn drawing(&mut self, drawing: &Drawing, turned: f32, around: &Around) {
         let same = self.scheme.paint(around.ink, Use::Shape, &around.on);
-        let ink = |ink: Ink, is_words: bool| {
-            let color = match ink.tone {
-                Tone::Same => same.faded(ink.opacity),
-                _ => self.scheme.paint(ink, if is_words { Use::LargeWords } else { Use::Shape }, &around.on),
-            };
-            color.to_string()
-        };
+        let place = hub_design::Around { scheme: self.scheme, on: &around.on, ink: same, font: "Onest" };
         let [_, _, width, height] = drawing.view;
-        let svg = hub_design::svg(drawing, Some([width, height]), self.now, turned, &ink).svg;
+        let svg = hub_design::svg(drawing, Some([width, height]), self.now, turned, &place).svg;
         let fit = if drawing.stretch { "fill" } else { "contain" };
         self.image(
             drawn(&svg, DRAWING),

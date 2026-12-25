@@ -8,10 +8,10 @@ use hub_client::protocol::{
     Audience,
     screens::{Screen, Twin},
 };
-use hub_ui::{Asked, Button, Icon, close_dialog, dialog_buttons, open_dialog};
+use hub_ui::{Asked, Button, Icon, Sure, close_dialog, dialog_buttons, open_dialog};
 use uuid::Uuid;
 
-use crate::{make_sure, own};
+use crate::own;
 
 /// One of the programs that share a place.
 #[derive(Clone)]
@@ -87,7 +87,7 @@ pub fn ask_to_remove(
             (format!("Delete {}?", half.name), format!("This deletes it for {who}. {question}"), "Delete")
         }
     };
-    let then = move |_: &mut Window, cx: &mut App| {
+    let then = move |cx: &mut App| {
         let session = Account::session(cx);
         let answer = online(cx, async move { session.remove_screen(id).await });
         let failed = failed.clone();
@@ -101,7 +101,7 @@ pub fn ask_to_remove(
         })
         .detach();
     };
-    make_sure(title, question, button, then, window, cx);
+    Sure::ask(title, question, button, "Cancel", then, window, cx);
 }
 
 /// Where people say what should be different. The AI does it in a conversation.

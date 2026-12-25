@@ -585,7 +585,7 @@ fn set(look: &mut Look, key: &str, value: &str, is_negative: bool) -> Option<()>
                 None => value.split_once('/').map_or((value, None), |(name, high)| (name, Some(high))),
             };
             let named = [
-                ("2xs", 10., 14.),
+                ("2xs", 12., 16.),
                 ("xs", 12., 16.),
                 ("sm", 14., 20.),
                 ("base", 16., 24.),
@@ -604,7 +604,7 @@ fn set(look: &mut Look, key: &str, value: &str, is_negative: bool) -> Option<()>
             let size = size.or_else(|| Some((points(&own(name)?)?, None)));
             match size {
                 Some((size, line)) => {
-                    text.size = Some(size.clamp(6., 200.));
+                    text.size = Some(size.clamp(crate::SMALLEST, 200.));
                     text.line = match high {
                         Some(high) => points(&own(high).unwrap_or_default()).or_else(|| Some(number(high)? * 4.)),
                         None => line,

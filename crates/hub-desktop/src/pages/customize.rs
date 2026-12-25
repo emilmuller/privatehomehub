@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Window, WindowId, div, px,
+    Anchor, AnyElement, App, Context, DragMoveEvent, Entity, Pixels, SharedString, Task, Window, WindowId, div, px,
 };
 use hub_app::{
     Account, HomePeople, Loaded, Section, arrange, arrangement, can_undo, failure, on_arrangement, online, seen_by,
@@ -18,8 +18,8 @@ use hub_client::{
 };
 use hub_elements_ui::{Gallery, Half, Screens, ask_for_change, ask_to_remove};
 use hub_ui::{
-    ActiveStyle, Button, Card, Field, Icon, NameForm, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, ask_name,
-    close_dialog, high, menu, on_off, page, row,
+    ActiveStyle, AskName, Button, Card, Field, Icon, Notice, ON_OFF, Picked, Segmented, StyledText, Tone, high, menu,
+    on_off, page, row,
 };
 use uuid::Uuid;
 
@@ -36,6 +36,9 @@ pub const CUSTOMIZE: Section = Section::new("customize", "Customize", Icon::Name
 const LINE: Pixels = px(46.);
 /// How many changes there are to see before somebody asks for more.
 const FEW: usize = 8;
+
+const ONLY_YOU: &str = "Only you see these changes.";
+const FOR_EVERYONE: &str = "Everyone sees these changes.";
 
 /// The pages of the app and everything that was changed about it. What the AI can do here people can do as well.
 struct Customizing {
@@ -225,16 +228,13 @@ impl Customizing {
 
     fn rename(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
-        let make = move |window: &mut Window, cx: &mut Context<NameForm>| {
-            let name = place.name.clone();
-            let done = move |name: String, window: &mut Window, cx: &mut App| {
-                let change = PageChange { name: Some(name), ..Default::default() };
-                let _ = this.update(cx, |this, cx| this.change_page(&place.key, change, cx));
-                close_dialog(window, cx);
-            };
-            NameForm::new("Name", "Rename", window, cx, done).starting_with(&name, window, cx)
+        let now = place.name.clone();
+        let rename = move |name: String, cx: &mut App| {
+            let change = PageChange { name: Some(name), ..Default::default() };
+            let _ = this.update(cx, |this, cx| this.change_page(&place.key, change, cx));
+            Task::ready(Ok(()))
         };
-        ask_name("Rename page", make, window, cx);
+        AskName::new("Rename page", "Name", "Rename").now(now).ask(rename, |(), _, _| {}, window, cx);
     }
 
     /// `before` and `after` are the pinned pages next to it.
@@ -460,13 +460,14 @@ impl Customizing {
                     choose(&index, window, cx);
                 },
             )
+            .notes([ONLY_YOU, FOR_EVERYONE])
         });
         let reset = Button::new("reset", "Reset")
             .icon(Icon::Undo)
             .on_click(cx.listener(|this, _, _, cx| this.change(Arrangement { reset: true, ..Default::default() }, cx)));
         let words = match self.for_everyone {
-            true => "Everyone sees these changes.",
-            false => "Only you see these changes.",
+            true => FOR_EVERYONE,
+            false => ONLY_YOU,
         };
         let front = Icon::Named("screen").size(px(24.)).text_color(cx.style().colors.text_secondary);
         let actions = whose.map(IntoElement::into_any_element).into_iter().chain([reset.into_any_element()]);

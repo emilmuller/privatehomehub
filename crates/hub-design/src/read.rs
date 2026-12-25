@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use hub_protocol::{
-    design::{Align, Amount, Ink, Length, LiveText, Node, Order, Photo, Role, Span, TimePart},
+    design::{Align, Amount, Ink, Length, LiveText, Node, Order, Photo, Place, Role, Span, TimePart},
     screens::{Act, Part},
 };
 use jiff::tz::TimeZone;
@@ -203,8 +203,12 @@ impl<'a> Reader<'a> {
         if look.display == Display::None {
             return Ok(None);
         }
+        if tag == "button" && look.display != Display::Flex {
+            // As in a browser, also from top to bottom.
+            look.node.place.justify = look.node.place.justify.or(Some(Align::Center));
+        }
         let attrs = &value["attrs"];
-        let press = self.press(value)?;
+        let (press, undo) = (self.press(value)?, self.undo(value)?);
         let inner = from.inside(&mut look);
         let inside = children(value);
         match tag {
@@ -272,7 +276,8 @@ impl<'a> Reader<'a> {
                 let Some(press) = press else {
                     return Err(format!("The button “{label}” needs press=${{act(…)}}"));
                 };
-                let button = hub_protocol::screens::Button { label, icon: None, primary: false, danger: false, press };
+                let button =
+                    hub_protocol::screens::Button { label, icon: None, primary: false, danger: false, press, undo };
                 return Ok(Some(Node { part: Some(Box::new(Part::Button(button))), ..Node::default() }.into()));
             }
             _ => {
@@ -306,7 +311,9 @@ impl<'a> Reader<'a> {
         }
         look.finish();
         let mut node = look.node;
+        keep_shape(&mut node.place);
         node.press = press;
+        node.undo = undo;
         if node.press.is_some() && node.about.is_none() && node.inside.iter().all(|inside| inside.words.is_empty()) {
             let mut has_words = false;
             node.each(&mut |inside| has_words |= !inside.words.is_empty() || inside.part.is_some());
@@ -366,17 +373,10 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn press(&mut self, value: &Value) -> Read<Option<Act>> {
         let (tag, attrs) = (value["tag"].as_str().unwrap_or_default(), &value["attrs"]);
-        let given =
-            ["press", "onclick", "onClick", "on-click"].iter().map(|name| &attrs[*name]).find(|given| !given.is_null());
-        if let Some(given) = given {
-            if !given.is_object() {
-                return Err(format!(
-                    "press on <{tag}> has to be act(…), set(…), dialog(…), ask(…), screen(…) or link(…) in ${{}}"
-                ));
+        for name in ["press", "onclick", "onClick", "on-click"] {
+            if let Some(act) = act(tag, name, &attrs[name])? {
+                return Ok(Some(act));
             }
-            return serde_json::from_value(given.clone())
-                .map(Some)
-                .map_err(|error| format!("press on <{tag}>: {error}"));
         }
         let Some(address) = attrs["href"].as_str().filter(|_| tag == "a") else { return Ok(None) };
         if !crate::is_safe_link(address) {
@@ -384,6 +384,17 @@ impl<'a> Reader<'a> {
             return Ok(None);
         }
         Ok(Some(Act::Link(address.to_owned())))
+    }
+
+    /// The way back from what a press on it does.
+    fn undo(&mut self, value: &Value) -> Read<Option<Act>> {
+        let tag = value["tag"].as_str().unwrap_or_default();
+        match act(tag, "undo", &value["attrs"]["undo"])? {
+            Some(other) if !matches!(other, Act::Run { .. }) => {
+                Err(format!("undo on <{tag}> has to be act(…) in ${{}}"))
+            }
+            undo => Ok(undo),
+        }
     }
 
     pub(crate) fn live(&self, given: &Value) -> Read<LiveText> {
@@ -453,7 +464,7 @@ fn born(look: &mut Look, tag: &str, is_bare: bool) {
         "h1" => heading(24., 32., 600),
         "h2" => heading(20., 28., 600),
         "h3" => heading(17., 24., 600),
-        "h4" | "h5" | "h6" | "th" => heading(14., 20., 600),
+        "h4" | "h5" | "h6" | "th" => heading(15., 21., 600),
         "b" | "strong" => text.weight = Some(600),
         "i" | "em" | "cite" | "var" => text.italic = Some(true),
         "u" | "ins" => node.paint.underline = true,
@@ -466,11 +477,37 @@ fn born(look: &mut Look, tag: &str, is_bare: bool) {
         "button" => {
             // As in a browser, what is in it stands in the middle.
             node.text.align = Some(Align::Center);
-            node.place.justify = Some(Align::Center);
             look.display = Display::InlineBlock;
         }
         "center" => node.text.align = Some(Align::Center),
         _ => {}
+    }
+}
+
+/// What has the shape of 4:3 also has it where it cannot get any wider. Nothing that lays out boxes sees to that.
+fn keep_shape(place: &mut Place) {
+    let Some(ratio) = place.ratio else { return };
+    let times = |most: Option<Length>, by: f32| match most? {
+        Length::Points(Amount::Always(most)) => Some(Length::Points(Amount::Always(most * by))),
+        _ => None,
+    };
+    match (place.width, place.height) {
+        (Some(_), None) => place.most[1] = place.most[1].or(times(place.most[0], 1. / ratio)),
+        (None, Some(_)) => place.most[0] = place.most[0].or(times(place.most[1], ratio)),
+        _ => {}
+    }
+}
+
+/// What is in an attribute that says what happens.
+fn act(tag: &str, name: &str, given: &Value) -> Read<Option<Act>> {
+    match given {
+        Value::Null => Ok(None),
+        Value::Object(_) => {
+            serde_json::from_value(given.clone()).map(Some).map_err(|error| format!("{name} on <{tag}>: {error}"))
+        }
+        _ => {
+            Err(format!("{name} on <{tag}> has to be act(…), set(…), dialog(…), ask(…), screen(…) or link(…) in ${{}}"))
+        }
     }
 }
 
@@ -483,6 +520,7 @@ fn is_known_attribute(name: &str, tag: &str) -> bool {
         "about",
         "alt",
         "press",
+        "undo",
         "onclick",
         "onClick",
         "on-click",

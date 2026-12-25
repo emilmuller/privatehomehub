@@ -525,6 +525,9 @@ pub struct Button {
     #[serde(default)]
     pub danger: bool,
     pub press: Act,
+    /// The action that takes it back. The app offers it afterwards.
+    #[serde(default)]
+    pub undo: Option<Act>,
 }
 
 /// Fields with a button. What was typed goes to the action in `values`.

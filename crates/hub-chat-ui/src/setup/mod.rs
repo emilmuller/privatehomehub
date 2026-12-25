@@ -16,17 +16,17 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, EventEmitter, SharedString, Window, div, px};
-use hub_app::{Account, Loaded, Part, Section, failure, keep_in, online, words};
+use hub_app::{Account, Loaded, Part, Section, could_not_load, failure, keep_in, online, words};
 use hub_client::{
-    Error,
+    Error, Session,
     protocol::{
         ProblemCode,
         ai::{AiProvider, AiSettings, AiSpending, AiTrouble},
     },
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Card, Icon, Notice, StyledText, Tile, Tone, motion::Rise, page, progress_ring, pt, row,
-    smooth,
+    ActiveStyle, AssistantIcon, Card, Icon, Notice, Scrolls, StyledText, Tile, Tone, motion::Rise, page, progress_ring,
+    row, smooth,
 };
 
 use adding::Adding;
@@ -146,6 +146,10 @@ impl Setup {
         if cx.global::<Account>().me.role.is_in_charge() {
             Self::load(cx);
             let ai = Account::session(cx).ai();
+            let spending = |session: Session| async move { session.ai().spending().await };
+            Loaded::follow(cx, &[], |this: &mut Self| &mut this.spending, spending);
+            let settings = |session: Session| async move { session.ai().settings().await };
+            Loaded::follow(cx, &[], |this: &mut Self| &mut this.settings, settings);
             let found = online(cx, async move { ai.at_home().await });
             cx.spawn(async move |this, cx| {
                 if let Ok(found) = found.await {
@@ -291,7 +295,7 @@ impl Setup {
 
     fn waiting(&self, cx: &Context<Self>) -> AnyElement {
         match &self.settings {
-            Loaded::Failed(problem) => Notice::new(Tone::Critical, problem.clone()).into_any_element(),
+            Loaded::Failed(why) => could_not_load("Couldn't load AI settings", why.clone()),
             _ => progress_ring("waiting", px(22.), cx).into_any_element(),
         }
     }
@@ -322,7 +326,6 @@ impl Setup {
     /// Where the first one is still missing.
     fn as_a_welcome(&self, cx: &Context<Self>) -> AnyElement {
         let style = cx.style();
-        let c = &style.colors;
         let is_in_charge = cx.global::<Account>().me.role.is_in_charge();
         let (title, words) = match is_in_charge {
             true => ("Choose your AI", "It runs on your hub and works for everyone at home."),
@@ -349,7 +352,7 @@ impl Setup {
         div()
             .id("setup")
             .size_full()
-            .overflow_y_scroll()
+            .scrolls()
             .child(
                 div()
                     .relative()
@@ -368,14 +371,7 @@ impl Setup {
                             .gap(px(6.))
                             .child(div().pb(px(16.)).child(AssistantIcon::new("setup", px(60.)).working(is_asking)))
                             .child(div().text_title(&style).child(title))
-                            .child(
-                                div()
-                                    .text_body(&style)
-                                    .text_size(pt(15.))
-                                    .text_center()
-                                    .text_color(c.text_secondary)
-                                    .child(words),
-                            )
+                            .child(div().text_note(&style).text_center().child(words))
                             .rise("title", 0),
                     )
                     .children(below),

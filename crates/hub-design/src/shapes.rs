@@ -1,4 +1,4 @@
-//! The part of SVG that is lines and shapes.
+//! Reads the part of SVG that is lines and shapes. `drawn` writes it again, in the colors of a theme.
 
 use std::{collections::BTreeMap, sync::LazyLock};
 
@@ -18,7 +18,7 @@ use crate::{
 const LARGEST: usize = 200_000;
 const DEEPEST: usize = 24;
 
-const SHAPES: &[&str] = &[
+pub(crate) const SHAPES: &[&str] = &[
     "g",
     "path",
     "circle",
@@ -54,9 +54,9 @@ const SHAPES: &[&str] = &[
 ];
 
 /// Those that say which color something has. An app gives them the ones of its theme.
-const INKS: &[&str] = &["fill", "stroke", "stop-color", "color", "flood-color"];
+pub(crate) const INKS: &[&str] = &["fill", "stroke", "stop-color", "color", "flood-color"];
 
-const ATTRIBUTES: &[&str] = &[
+pub(crate) const ATTRIBUTES: &[&str] = &[
     "id",
     "d",
     "x",
@@ -340,7 +340,7 @@ fn counted(kind: &str, with: &mut BTreeMap<String, String>) {
     }
 }
 
-fn is_elsewhere(text: &str) -> bool {
+pub(crate) fn is_elsewhere(text: &str) -> bool {
     text.split("url(").skip(1).any(|rest| !rest.trim_start_matches([' ', '"', '\'']).starts_with('#'))
 }
 
@@ -366,212 +366,9 @@ fn dressed(look: &Look, all: &mut BTreeMap<String, String>) {
     }
 }
 
-/// How SVG says the same, for whatever draws it, in a picture of this size. `ink` says how a color looks in the end,
-/// and gets whether it is one of words. Shapes that do something get an id, see [`Drawn::spots`].
-pub fn svg<'d>(
-    drawing: &'d Drawing,
-    size: Option<[f32; 2]>,
-    now: Timestamp,
-    turned: f32,
-    ink: &dyn Fn(Ink, bool) -> String,
-) -> Drawn<'d> {
-    let [x, y, width, height] = drawing.view;
-    let mut drawn = Drawn { svg: String::with_capacity(1024), changes: u64::MAX, spots: Vec::new() };
-    let ratio = if drawing.stretch { " preserveAspectRatio=\"none\"" } else { "" };
-    drawn
-        .svg
-        .push_str(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {width} {height}\"{ratio}"));
-    if let Some([width, height]) = size {
-        drawn.svg.push_str(&format!(" width=\"{width}\" height=\"{height}\""));
-    }
-    let same = Ink { tone: hub_protocol::design::Tone::Same, opacity: 1. };
-    if !drawing.all.contains_key("color") {
-        drawn.with("color", &ink(same, false));
-    }
-    if !drawing.all.contains_key("fill") {
-        drawn.with("fill", "currentColor");
-    }
-    drawn.all(&drawing.all, now, &|given| ink(given, false));
-    drawn.svg.push('>');
-    if turned != 0. {
-        let (middle, center) = (x + width / 2., y + height / 2.);
-        drawn.svg.push_str(&format!("<g transform=\"rotate({turned} {middle} {center})\">"));
-    }
-    drawing.shapes.iter().for_each(|shape| drawn.shape(shape, now, ink));
-    drawn.svg.push_str(if turned != 0. { "</g></svg>" } else { "</svg>" });
-    drawn
-}
-
-pub struct Drawn<'d> {
-    pub svg: String,
-    /// The shapes that can be pressed or have something to say, by their ids.
-    pub spots: Vec<(String, &'d Shape)>,
-    /// In how many milliseconds it can look different, because something in it moves with the time.
-    pub changes: u64,
-}
-
-impl<'d> Drawn<'d> {
-    fn with(&mut self, name: &str, value: &str) {
-        self.svg.push_str(&format!(" {name}=\"{}\"", escaped(value)));
-    }
-
-    fn all(&mut self, all: &BTreeMap<String, String>, now: Timestamp, ink: &dyn Fn(Ink) -> String) {
-        for (name, value) in all {
-            // The hub has looked at this before. It can also come from the hub of somebody else, though.
-            let points_inside = name != "href" || value.starts_with('#');
-            if !ATTRIBUTES.contains(&name.as_str()) || !points_inside || is_elsewhere(value) {
-                continue;
-            }
-            match value.parse::<Ink>() {
-                Ok(given) if INKS.contains(&name.as_str()) => self.with(name, &ink(given)),
-                _ => {
-                    let (value, changes) = hub_protocol::design::right_now(value, now);
-                    self.changes = self.changes.min(changes);
-                    self.with(name, &value);
-                }
-            }
-        }
-    }
-
-    fn shape(&mut self, shape: &'d Shape, now: Timestamp, ink: &dyn Fn(Ink, bool) -> String) {
-        if !SHAPES.contains(&shape.kind.as_str()) {
-            return;
-        }
-        self.svg.push('<');
-        self.svg.push_str(&shape.kind);
-        if shape.press.is_some() || shape.about.is_some() {
-            let id = shape.with.get("id").cloned().unwrap_or_else(|| format!("spot-{}", self.spots.len()));
-            if !shape.with.contains_key("id") {
-                self.with("id", &id);
-            }
-            self.spots.push((id, shape));
-        }
-        let is_words = matches!(shape.kind.as_str(), "text" | "tspan");
-        self.all(&shape.with, now, &|given| ink(given, is_words));
-        self.svg.push('>');
-        match &shape.live {
-            Some(live) => {
-                let (text, changes) = live.now(now);
-                self.changes = self.changes.min(changes);
-                self.svg.push_str(&escaped(&text));
-            }
-            None => self.svg.push_str(&escaped(&shape.text)),
-        }
-        shape.inside.iter().for_each(|shape| self.shape(shape, now, ink));
-        self.svg.push_str(&format!("</{}>", shape.kind));
-    }
-}
-
-fn escaped(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// A drawing on its way from one to another: every number is somewhere in between. None if they differ in more than
-/// numbers. Both are written by [`svg`].
-pub fn between(from: &str, to: &str, share: f32) -> Option<String> {
-    let mut told = String::with_capacity(to.len() + to.len() / 4);
-    let (mut from, mut to) = (from, to);
-    // Words stay what they are, so only what is between < and > counts.
-    let mut in_tag = false;
-    while !to.is_empty() {
-        let end = |text: &str| text.find(if in_tag { '>' } else { '<' }).unwrap_or(text.len());
-        let (old, new) = (&from[..end(from)], &to[..end(to)]);
-        if in_tag {
-            numbers_between(old, new, share, &mut told)?;
-        } else {
-            told.push_str(new);
-        }
-        let edge = |text: &str, at: usize| text.get(at..at + 1).map(str::to_owned);
-        if edge(from, old.len()) != edge(to, new.len()) {
-            return None;
-        }
-        told.push_str(to.get(new.len()..new.len() + 1).unwrap_or_default());
-        from = from.get(old.len() + 1..).unwrap_or_default();
-        to = to.get(new.len() + 1..).unwrap_or_default();
-        in_tag = !in_tag;
-    }
-    from.is_empty().then_some(told)
-}
-
-fn numbers_between(from: &str, to: &str, share: f32, told: &mut String) -> Option<()> {
-    if from == to {
-        told.push_str(to);
-        return Some(());
-    }
-    let (mut from, mut to) = (from, to);
-    loop {
-        let (old, new) = (next_number(from), next_number(to));
-        let (Some((a, a_end)), Some((b, b_end))) = (old, new) else {
-            told.push_str(to);
-            return (old.is_none() && new.is_none() && from == to).then_some(());
-        };
-        if from[..a] != to[..b] {
-            return None;
-        }
-        told.push_str(&to[..b]);
-        let (old, new) = (from[a..a_end].parse::<f32>().ok()?, to[b..b_end].parse::<f32>().ok()?);
-        if old == new {
-            told.push_str(&to[b..b_end]);
-        } else {
-            // Two numbers can stand right next to each other, such as `10-5`.
-            if told.ends_with(|letter: char| letter.is_ascii_digit()) {
-                told.push(' ');
-            }
-            told.push_str(&format!("{:.3}", old + (new - old) * share));
-        }
-        (from, to) = (&from[a_end..], &to[b_end..]);
-    }
-}
-
-/// Where the next number is.
-fn next_number(text: &str) -> Option<(usize, usize)> {
-    let is_part = |letter: char| letter.is_ascii_digit() || matches!(letter, '.' | '-' | '+');
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    loop {
-        start += text[start..].find(is_part)?;
-        let mut end = start + 1;
-        let mut has_point = bytes[start] == b'.';
-        while let Some(letter) = bytes.get(end).map(|byte| *byte as char)
-            && (letter.is_ascii_digit() || letter == '.' && !has_point)
-        {
-            has_point |= letter == '.';
-            end += 1;
-        }
-        // The `-` in `stroke-width` is none.
-        if text[start..end].parse::<f32>().is_ok() {
-            return Some((start, end));
-        }
-        start = end;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_drawing_never_points_outside() {
-        let shape = |kind: &str, name: &str, value: &str| Shape {
-            kind: kind.into(),
-            with: [(name.to_owned(), value.to_owned())].into(),
-            text: "a < b".into(),
-            ..Shape::default()
-        };
-        let shapes = vec![
-            shape("image", "href", "file:///etc/passwd"),
-            shape("use", "href", "file:///etc/passwd"),
-            shape("text", "fill", "url(http://x)"),
-            shape("rect", "onload\"><script", "x"),
-            shape("circle", "r", "during(0,1000,0,8)"),
-        ];
-        let drawing = Drawing { view: [0., 0., 9., 9.], shapes, ..Drawing::default() };
-        let drawn = svg(&drawing, None, Timestamp::from_millisecond(500).unwrap(), 0., &|_, _| "red".into());
-        for bad in ["passwd", "http://x", "script", "a < b"] {
-            assert!(!drawn.svg.contains(bad), "{}", drawn.svg);
-        }
-        assert!(drawn.svg.contains("r=\"4\"") && drawn.changes == 25, "{}", drawn.changes);
-    }
 
     #[test]
     fn dashes_are_counted_in_shares_of_a_line() {
@@ -587,19 +384,5 @@ mod tests {
         let dashes: Vec<f32> = ring["stroke-dasharray"].split(' ').map(|dash| dash.parse().unwrap()).collect();
         assert!((dashes[0] - 15.708).abs() < 0.01 && (dashes[1] - 62.832).abs() < 0.01, "{dashes:?}");
         assert!(ring["stroke-dashoffset"].starts_with("during(0,9,0,62.8") && !ring.contains_key("pathLength"));
-    }
-
-    #[test]
-    fn a_drawing_goes_from_one_to_another() {
-        let ring = |dash: &str, words: &str| {
-            format!(
-                "<svg viewBox=\"0 0 9 9\"><circle id=\"a1\" stroke-dasharray=\"{dash} 9\" x1=\"2\"/><text>{words}</text></svg>"
-            )
-        };
-        assert_eq!(between(&ring("0", "1"), &ring("5", "20"), 0.5).unwrap(), ring("2.500", "20"));
-        let path = |d: &str| format!("<path d=\"{d}\"/>");
-        assert_eq!(between(&path("M10-5L.5.5"), &path("M20-7L.5.5"), 0.5).unwrap(), path("M15.000 -6.000L.5.5"));
-        assert!(between(&path("M1 2"), &path("M1 2L3 4"), 0.5).is_none());
-        assert!(between(&path("M1 2"), "<path d=\"M1 2\"/><g></g>", 0.5).is_none());
     }
 }

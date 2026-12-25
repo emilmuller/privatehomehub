@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui_kit::prelude::*;
 use gpui_kit::{Anchor, AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, SharedString, Window, div, px};
 use hub_app::{
-    Account, HomePeople, Loaded, Sign, Thing, failure, now_showing, online,
+    Account, HomePeople, InTab, Loaded, Sign, Thing, failure, online,
     words::{capital, until},
 };
 use hub_calendar_ui::{Birthday, With, birthdays, next_with};
@@ -14,7 +14,8 @@ use hub_elements_ui::{Additions, additions};
 use hub_files_ui::{Shown, choose_picture, photos_of};
 use hub_messages_ui::{ShareWith, WhereIs, can_write_to, write_to};
 use hub_ui::{
-    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, StyledText, Tone, Toolbar, flyout, pt, smooth, switch,
+    ActiveStyle, Avatar, Button, Changeable, Icon, Notice, Scrolls, StyledText, Tone, Toolbar, flyout, pt, smooth,
+    switch,
 };
 use jiff::{Unit, ZonedDateTime, civil::Date, tz::TimeZone};
 use uuid::Uuid;
@@ -81,9 +82,10 @@ impl Person {
         Loaded::follow(cx, &["wiki"], |this: &mut Self| &mut this.wiki, |session| async move { session.wiki().await });
         if !is_inner {
             // Windows come back before the hub has said who is at home, and names change.
+            let tab = InTab::here(window, cx);
             let say = move |window: &mut Window, cx: &mut App| {
                 let (key, name, sign) = known(id, cx);
-                now_showing(key, name, sign, window, cx);
+                tab.shows(key, name, sign, window, cx);
             };
             window.defer(cx, say);
             cx.observe_global_in::<HomePeople>(window, move |_, window, cx| say(window, cx)).detach();
@@ -466,7 +468,7 @@ impl Render for Person {
                 .id("person")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scrolls()
                 .px(px(32.))
                 .pt(px(8.))
                 .pb(px(32.))

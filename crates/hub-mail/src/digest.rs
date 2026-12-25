@@ -276,7 +276,9 @@ impl Mail {
             facts += INVITED;
         }
         facts += &self.retell(store, thread, MOST_TO_READ, &zone).await?;
-        let reply = (self.0.setup.sorter)(user, READER, &[tool()], &[Message::user(facts)]).await?;
+        let reply =
+            (self.0.setup.sorter)(user, "Summarized an email conversation", READER, &[tool()], &[Message::user(facts)])
+                .await?;
         let form = reply.calls().find(|call| call.name == "note_down").filter(|_| reply.stop != Stop::Refused);
         let form = form.and_then(|call| serde_json::from_value::<Form>(call.input.clone()).ok()).unwrap_or_default();
         store.digested(thread, &Digest::new(form, &zone), looked_at).await?;
@@ -347,8 +349,10 @@ impl Mail {
         let viewer = Viewer { user: reader.user, person: reader.person };
         let own = if plans.is_some() { self.own_calendar(viewer).await.unwrap_or_default().zip(plans) } else { None };
         let show = |idea: Idea| {
-            let known =
-                idea.event.zip(own.as_ref()).map(|(event, (own, plans))| (event.details(*own), plans.clash(&event.when)));
+            let known = idea
+                .event
+                .zip(own.as_ref())
+                .map(|(event, (own, plans))| (event.details(*own), plans.clash(&event.when)));
             let (event, clash) = known.unzip();
             ReplyIdea { label: idea.label, says: idea.says, event, clash: clash.flatten() }
         };
@@ -521,7 +525,8 @@ mod tests {
         let judo = Uuid::from_u128(1);
         let plan = |event, starts_at: Timestamp, ends_at, title: &str| {
             let start = zone.to_datetime(starts_at);
-            let when = When::Times { start, end: zone.to_datetime(ends_at), time_zone: "UTC".into(), end_time_zone: None };
+            let when =
+                When::Times { start, end: zone.to_datetime(ends_at), time_zone: "UTC".into(), end_time_zone: None };
             Plan { event, starts_at, ends_at, when, title: title.into() }
         };
         let theirs = vec![plan(Some(judo), at(17), at(18), "Judo"), plan(None, leaves, returns, "Conference")];

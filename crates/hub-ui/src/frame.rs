@@ -10,12 +10,12 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, MouseButton, Pixels, Point, Role,
-    SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px, relative, size,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Global, KeyDownEvent, MouseButton, Pixels, Point,
+    Role, SharedString, Stateful, Window, WindowControlArea, WindowId, div, point, px, relative, size,
 };
 
 use crate::{
-    ActiveStyle, Icon, Platform, Sign, StyledText,
+    ActiveStyle, Icon, Platform, Reachable, Sign, StyledText,
     arranged::{self, WithBeside, called_here, width_beside},
     button::{Button, OnClick},
     drawer::{self, WhereButton, list_folds},
@@ -30,9 +30,15 @@ use crate::{
 struct Around {
     /// How high the row of tabs is. It is the title bar then, with the buttons of the window.
     strip: Pixels,
-    /// What a list on the left takes that stays while pages change.
-    rail: Pixels,
+    /// What a list on the left takes that stays while pages change, at the usual text size.
+    rail: f32,
     has_menu: bool,
+}
+
+impl Around {
+    fn rail(&self) -> Pixels {
+        wide(self.rail)
+    }
 }
 
 #[derive(Default)]
@@ -65,9 +71,10 @@ pub fn set_strip(height: Pixels, window: &Window, cx: &mut App) {
     change_around(window, cx, |around| around.strip = height);
 }
 
-/// Says that the page in a window has a list on its left that is not part of it.
-pub fn set_rail(width: Pixels, window: &Window, cx: &mut App) {
-    change_around(window, cx, |around| around.rail = width);
+/// Says that the page in a window has a list on its left that is not part of it. It gets wider with larger text, as
+/// [`wide`] says.
+pub fn set_rail(usual: f32, window: &Window, cx: &mut App) {
+    change_around(window, cx, |around| around.rail = usual);
 }
 
 /// Forgets a window that is closed.
@@ -146,12 +153,13 @@ pub fn page_width(window: &Window, cx: &App) -> Pixels {
 
 /// The same with what is beside it, see [`Arranged`](crate::Arranged).
 pub(crate) fn whole_page_width(window: &Window, cx: &App) -> Pixels {
-    window.viewport_size().width - around(window, cx).rail
+    window.viewport_size().width - around(window, cx).rail()
 }
 
 /// Where the page is in its window.
 pub fn page_bounds(window: &Window, cx: &App) -> Bounds<Pixels> {
-    let Around { strip, rail, .. } = around(window, cx);
+    let around = around(window, cx);
+    let (strip, rail) = (around.strip, around.rail());
     let whole = window.viewport_size();
     Bounds { origin: point(rail, strip), size: size(whole.width - rail, whole.height - strip) }
 }
@@ -272,7 +280,7 @@ impl RenderOnce for Toolbar {
         let at_top = is_at_top(window, cx);
         let room = page_width(window, cx) - px(if inner { LIST } else { 0. });
         let is_stacked = self.detail.is_some() && name.is_none() && room < px(ROOM_FOR_ONE_LINE);
-        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= px(0.));
+        let menu = window_menu_button(window, cx).filter(|_| at_top && !inner && around(window, cx).rail <= 0.);
         let sign = self.sign.filter(|_| menu.is_none() || !has_sign(window, cx));
         // In a narrow window a name that opens the list needs all of the room.
         let is_told = name.is_none() || room >= px(ROOM_FOR_ONE_LINE);
@@ -326,6 +334,7 @@ impl RenderOnce for Toolbar {
                 .rounded(style.metrics.control_radius)
                 .hover(|this| this.bg(c.subtle_hover))
                 .active(|this| this.bg(c.subtle_pressed))
+                .reachable(cx)
                 .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                 .on_click(move |event, window, cx| on_click(event, window, cx))
                 .children(sign)
@@ -386,8 +395,14 @@ impl RenderOnce for Toolbar {
     }
 }
 
-/// Makes a row of a list into one that leads somewhere. Where somebody is looks the same in every list.
+/// Makes a row of a list into one that leads somewhere, such as to another page. Where somebody is looks the same in every
+/// list. In one where people select something, [`ListKeys::row`](crate::ListKeys::row) does this instead.
 pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
+    marked(row, is_here, cx).reachable(cx).on_key_down(up_and_down)
+}
+
+/// How a row looks where somebody is, and everywhere else.
+pub(crate) fn marked(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let side = relative(0.27);
@@ -396,6 +411,19 @@ pub fn to_go_to(row: Stateful<Div>, is_here: bool, cx: &App) -> Stateful<Div> {
         true => this.bg(c.subtle_pressed).child(mark()),
         false => this.hover(|this| this.bg(c.subtle_hover)).active(|this| this.bg(c.subtle_pressed)),
     })
+}
+
+/// Goes from one row of a list to the next with the arrow keys, when every row is [`Reachable`].
+pub fn up_and_down(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.modifiers.modified() {
+        return;
+    }
+    match event.keystroke.key.as_str() {
+        "up" => window.focus_prev(cx),
+        "down" => window.focus_next(cx),
+        _ => return,
+    }
+    cx.stop_propagation();
 }
 
 /// A place to go in the list beside a page. `count` says how much is there.
@@ -421,12 +449,23 @@ pub fn side_item_with(
     is_here: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    to_go_to(item(id, front, name, count, is_here, cx).role(Role::Tab), is_here, cx)
+}
+
+/// What is in such a row.
+pub(crate) fn item(
+    id: impl Into<ElementId>,
+    front: impl IntoElement,
+    name: impl Into<SharedString>,
+    count: Option<SharedString>,
+    is_here: bool,
+    cx: &App,
+) -> Stateful<Div> {
     let style = cx.style();
     let c = &style.colors;
     let name = name.into();
     div()
         .id(id)
-        .role(Role::Tab)
         .aria_label(name.clone())
         .aria_selected(is_here)
         .relative()
@@ -441,7 +480,6 @@ pub fn side_item_with(
             true => this.font_weight(FontWeight::MEDIUM),
             false => this.text_color(c.text_secondary),
         })
-        .map(|this| to_go_to(this, is_here, cx))
         .child(front)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| div().flex_none().text_caption(&style).text_color(c.text_tertiary).child(count)))
@@ -466,9 +504,9 @@ fn edge(window: &Window, cx: &App) -> Pixels {
     let at_top = around.strip <= px(0.);
     match cx.style().platform {
         // The traffic lights of macOS stand here.
-        Platform::MacOs if at_top && around.rail <= px(0.) => px(84.),
+        Platform::MacOs if at_top && around.rail <= 0. => px(84.),
         // The button in the corner has room of its own around it.
-        _ if at_top && around.has_menu && around.rail <= px(0.) => px(9.),
+        _ if at_top && around.has_menu && around.rail <= 0. => px(9.),
         _ => px(16.),
     }
 }

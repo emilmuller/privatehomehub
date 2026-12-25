@@ -328,10 +328,19 @@ impl Wiki {
         Ok(self.with_pages(memo).await?.pop())
     }
 
-    /// Memos, the last first, with the pages that rest on them.
-    pub async fn memos(&self, most: u32, skip: u32) -> Result<Vec<WikiMemo>> {
-        let query = format!("select {SOURCE} from sources where kind = 'memo' order by id desc limit $1 offset $2");
-        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(i64::from(most)).bind(i64::from(skip));
+    /// Memos, the last first, with the pages that rest on them. If there is a `before`, only the ones that are older.
+    pub async fn memos(&self, most: u32, before: Option<Uuid>) -> Result<Vec<WikiMemo>> {
+        self.memos_by(None, most, before).await
+    }
+
+    /// The same for only what one account has said.
+    pub(crate) async fn memos_by(&self, who: Option<Uuid>, most: u32, before: Option<Uuid>) -> Result<Vec<WikiMemo>> {
+        let query = format!(
+            "select {SOURCE} from sources
+             where kind = 'memo' and ($1::uuid is null or said_by = $1) and ($2::uuid is null or id < $2)
+             order by id desc limit $3"
+        );
+        let memos = sqlx::query_as(sqlx::AssertSqlSafe(query)).bind(who).bind(before).bind(i64::from(most));
         self.with_pages(memos.fetch_all(&self.pool).await?).await
     }
 
@@ -367,6 +376,7 @@ impl Wiki {
                 text: memo.text,
                 quote: memo.quote,
                 by: Some(memo.said_by_name).filter(|name| !name.is_empty()),
+                said_by: memo.said_by,
                 at: memo.said_at.unwrap_or(memo.added_at).to_jiff(),
                 talk: memo.talk,
                 message: memo.message,

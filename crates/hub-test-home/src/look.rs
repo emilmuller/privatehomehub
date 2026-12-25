@@ -277,7 +277,7 @@ async fn chats(session: &Session, folder: &Path) -> anyhow::Result<Seen> {
             messages.push(json!([message.at, message.name, format!("{:?}", message.body)]));
         }
         let members: Vec<_> = chat.members.iter().map(|member| (&member.name, format!("{:?}", member.role))).collect();
-        let shown = json!({ "title": chat.title, "emoji": chat.emoji, "members": members, "messages": messages });
+        let shown = json!({ "title": chat.title, "emblem": chat.emblem, "members": members, "messages": messages });
         found.insert(format!("chat {}", chat.id), shown);
     }
     Ok(found)

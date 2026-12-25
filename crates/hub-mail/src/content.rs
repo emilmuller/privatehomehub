@@ -9,7 +9,7 @@ use mail_parser::{AddressList, Message, MessageParser, MessagePart};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::{page::Page, text};
+use crate::{earlier, page::Page, text};
 
 /// More of a mail than this is not kept, in bytes.
 const MOST_TEXT: usize = 200_000;
@@ -150,7 +150,8 @@ fn attached<'m>(mail: &'m Message<'m>) -> Vec<MessagePart<'m>> {
 fn invite(parts: &[MessagePart<'_>]) -> (Option<Invite>, Vec<usize>) {
     let read = |(index, part): (usize, &MessagePart<'_>)| {
         let mime = mime_of(part);
-        let is_calendar = mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
+        let is_calendar =
+            mime == "text/calendar" || mime == "application/ics" || name_of(part, index).ends_with(".ics");
         if !is_calendar || part.decoded_len() > LARGEST_INVITE {
             return None;
         }
@@ -190,11 +191,13 @@ pub fn file(raw: &[u8], index: u32, name: &str) -> Option<(MailFile, Vec<u8>)> {
 
 /// The page of a mail as its sender designed it.
 pub fn page(raw: &[u8]) -> Option<Page> {
-    page_of(&MessageParser::default().parse(raw)?).map(|(page, _)| page)
+    let mail = MessageParser::default().parse(raw)?;
+    let (_, quoted) = words(&mail);
+    page_of(&mail, !quoted.is_empty()).map(|(page, _)| page)
 }
 
-/// Also the ids of the pictures that it shows, of those that came with it.
-fn page_of(mail: &Message<'_>) -> Option<(Page, Vec<String>)> {
+/// Also the ids of the pictures that it shows, of those that came with it. `is_answer` if it repeats earlier mails.
+fn page_of(mail: &Message<'_>, is_answer: bool) -> Option<(Page, Vec<String>)> {
     mail.html_body().find(|part| part.is_content_type("text", "html"))?;
     let html = mail.html_bodies().collect::<Vec<_>>().join("<hr>");
     let shown = shown(&html);
@@ -203,7 +206,33 @@ fn page_of(mail: &Message<'_>) -> Option<(Page, Vec<String>)> {
         let is_shown = is_in_page(&mime, Some(id), &shown) && !mime.contains("svg");
         is_shown.then(|| (id.to_owned(), part.decoded().into_owned()))
     });
-    Some((Page::new(&html, pictures.collect())?, shown))
+    let mut page = Page::new(&html, pictures.collect())?;
+    if let Some(marked) = is_answer.then(|| earlier::mark(&page.html)).flatten() {
+        page.html = marked;
+    }
+    Some((page, shown))
+}
+
+/// What a mail says, and what it repeats below that.
+fn words(mail: &Message<'_>) -> (String, String) {
+    let html = mail
+        .html_body()
+        .any(|part| part.is_content_type("text", "html"))
+        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
+    let plain = || {
+        let is_flowed =
+            mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
+                kind.attribute("format").is_some_and(|format| format.eq_ignore_ascii_case("flowed"))
+            });
+        text::from_plain(&mail.text_bodies().collect::<Vec<_>>().join("\n\n"), is_flowed)
+    };
+    let from_page = html.as_deref().map(text::from_page).filter(|text| !text.is_empty());
+    let (own, quoted) = from_page.unwrap_or_else(plain).split();
+    if PASSED_ON.is_match(mail.subject().unwrap_or_default()) || own.is_empty() {
+        // What was passed on is what this mail is about.
+        return ([own, quoted].join("\n\n").trim().to_owned(), String::new());
+    }
+    (own, quoted)
 }
 
 /// Whether a picture within a page is one that somebody wanted to show, and not the logo below their name. Whoever only sees
@@ -212,16 +241,28 @@ pub fn is_pasted(is_designed: bool, size: u64) -> bool {
     !is_designed && size >= 20_000
 }
 
-/// Whether somebody designed it, so that its words alone are not what they wanted to show. What people write to each other
-/// also has a page, in which their program put nothing but a font.
-fn is_designed(page: &Page, is_automatic: bool, is_answer: bool) -> bool {
-    let tables = page.html.matches("<table").count();
-    let has_looks = !page.pictures.is_empty() || page.html.contains("bgcolor") || page.html.contains("background");
-    match is_automatic {
-        true => tables > 0 && has_looks || page.html.contains("<img"),
-        false => !is_answer && tables > 2 && has_looks,
-    }
+/// Whether somebody designed it as a sheet of its own. What people write to each other also has a page, in which their
+/// program put a font and maybe a picture, and which goes on where the mail around it stops.
+fn is_designed(page: &Page, is_automatic: bool) -> bool {
+    // What it repeats of others says nothing about it.
+    let own = page.html.split(earlier::MARK).next().unwrap_or_default();
+    let tables = own.matches("<table").count();
+    let has_looks = own.contains("<img") || own.contains("bgcolor") || own.contains("background");
+    let has_ground = GROUND.captures(own).is_some_and(|ground| {
+        let color = ground[1].trim().to_ascii_lowercase();
+        !["#fff", "#ffffff", "white", "transparent", "none", "inherit", "initial", "windowtext"].contains(&&*color)
+    });
+    has_ground
+        || match is_automatic {
+            true => tables > 0 && has_looks || own.contains("<img"),
+            false => tables > 2 && has_looks,
+        }
 }
+
+/// The colour that a page has behind everything.
+static GROUND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<body[^>]*?(?:bgcolor="|background(?:-color)?\s*:)\s*([^";]+)"#).expect("the pattern is right")
+});
 
 /// Addresses that nobody reads.
 static NOBODY: LazyLock<Regex> = LazyLock::new(|| {
@@ -356,24 +397,7 @@ pub fn read(raw: &[u8]) -> Option<Content> {
         format!("{}@made-up.homehub", &blake3::hash(head).to_hex()[..32])
     });
 
-    let html = mail
-        .html_body()
-        .any(|part| part.is_content_type("text", "html"))
-        .then(|| mail.html_bodies().collect::<Vec<_>>().join("\n"));
-    let plain = || {
-        let is_flowed =
-            mail.text_body().next().and_then(|part| part.content_type()).is_some_and(|kind| {
-                kind.attribute("format").is_some_and(|format| format.eq_ignore_ascii_case("flowed"))
-            });
-        text::from_plain(&mail.text_bodies().collect::<Vec<_>>().join("\n\n"), is_flowed)
-    };
-    let from_page = html.as_deref().map(text::from_page).filter(|text| !text.is_empty());
-    let whole = from_page.unwrap_or_else(plain);
-    let (mut text, mut quoted) = whole.split();
-    if PASSED_ON.is_match(&subject) || text.is_empty() {
-        // What was passed on is what this mail is about.
-        text = [text, std::mem::take(&mut quoted)].join("\n\n").trim().to_owned();
-    }
+    let (text, quoted) = words(&mail);
     let cut = |mut text: String| {
         text.truncate(text.floor_char_boundary(MOST_TEXT));
         text
@@ -394,18 +418,16 @@ pub fn read(raw: &[u8]) -> Option<Content> {
     } else {
         Kind::ForYou
     };
-    let (page, shown) = page_of(&mail).unzip();
+    let (page, shown) = page_of(&mail, !quoted.is_empty()).unzip();
     let shown = shown.unwrap_or_default();
-    let is_answer = mail.in_reply_to().is_some() || !quoted.is_empty();
-    let is_designed = page.as_ref().is_some_and(|page| is_designed(page, is_automatic, is_answer));
+    let is_designed = page.as_ref().is_some_and(|page| is_designed(page, is_automatic));
     let is_file = |part: &MessagePart<'_>| {
         !is_in_page(&mime_of(part), part.content_id(), &shown) || is_pasted(is_designed, part.decoded_len() as u64)
     };
     let attached = attached(&mail);
     let (invite, same) = invite(&attached);
     let files = attached.into_iter().enumerate();
-    let files =
-        files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
+    let files = files.filter(|(index, part)| is_file(part) && !same.contains(index) && !is_for_programs(part));
     let files = files.map(|(index, part)| MailFile {
         index: index as u32,
         name: name_of(&part, index),
@@ -571,7 +593,14 @@ mod tests {
         };
         let table = "<table bgcolor=#eeeeee><tr><td>Sale</td></tr></table>";
         assert!(html("List-Id: <news>\n", table).is_designed && !html("", table).is_designed);
-        assert!(html("", &table.repeat(3)).is_designed && !html("In-Reply-To: <x@y>\n", &table.repeat(3)).is_designed);
+        let sheet = table.repeat(3);
+        assert!(html("", &sheet).is_designed);
+        let answer = html("In-Reply-To: <x@y>\n", &format!("<p>Yes!</p><div class=gmail_quote>{sheet}</div>"));
+        assert!(
+            !answer.is_designed && answer.page.unwrap().html.contains("<div data-earlier=\"\" class=\"gmail_quote\">")
+        );
+        assert!(html("", "<body bgcolor=#223344><p>Hi</p>").is_designed);
+        assert!(!html("", "<body style='background-color:#ffffff'><p>Hi</p>").is_designed);
         assert!(
             !html("List-Id: <news>\n", "<p>Hi<img width=1 height=1 src='https://x.example/a.gif'></p>").is_designed
         );

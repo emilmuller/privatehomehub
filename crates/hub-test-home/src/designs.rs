@@ -1,9 +1,35 @@
 //! What the pretend AI designs itself, to see that a design looks right in the app: a ticket that it saves, a timer, times
 //! that count down, sliders, shapes to press and words on a photo.
 
+use hub_client::{
+    Session,
+    protocol::ai::{Answer, NewConversation},
+};
 use serde_json::{Value, json};
 
-use crate::pretend_ai::Say;
+use crate::{pretend_ai::Say, projects::wait};
+
+/// One chat with all of them.
+pub async fn fill(owner: &Session) -> anyhow::Result<()> {
+    let id = owner.ai().start(&NewConversation::default()).await?.id;
+    for question in [
+        "Can you show our flight to Lisbon like a boarding pass?",
+        "How long does the bread need?",
+        "When is the next bus?",
+        "What would the mortgage cost us each month?",
+        "Who sits where on Saturday?",
+        "Write a postcard to Grandma",
+    ] {
+        owner.ai().say(id, question).await?;
+        wait(owner, id).await?;
+        // It asks before everyone at home gets the element.
+        for call in owner.ai().conversation(id).await?.calls {
+            owner.ai().answer(call.id, &Answer::AllowOnce).await?;
+            wait(owner, id).await?;
+        }
+    }
+    Ok(())
+}
 
 /// The answer to a question about one of them.
 pub fn turn(question: &str, turn: usize) -> Option<Say> {

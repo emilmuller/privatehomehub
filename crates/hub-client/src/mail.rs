@@ -2,10 +2,10 @@ use hub_protocol::{
     Destination, File,
     accounts::{FinishSignIn, Service},
     mail::{
-        AnswerInvitation, Away, Change, ChangeThreads, Counts, Draft, DraftContent, FileLook, FindNews, FindThreads, FoundService, Invitation, Label,
-        MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel, NewMailbox, NewRule, Overview, Party, Rule,
-        RuleDetails, SendDraft, StopSubscription, Subscription, Template, TemplateContent, Thread, Threads, TriedRule,
-        Wish,
+        AnswerInvitation, Away, Change, ChangeThreads, Counts, Draft, DraftContent, Erase, Erased, FileLook, FindNews,
+        FindThreads, FoundService, Invitation, Label, MailNews, MailPage, Mailbox, MailboxDetails, NewDraft, NewLabel,
+        NewMailbox, NewRule, Overview, Party, Rule, RuleDetails, SendDraft, StopSubscription, Subscription, Template,
+        TemplateContent, Thread, Threads, TriedRule, Wish,
     },
     papers::Paper,
 };
@@ -87,6 +87,11 @@ impl Session {
     pub async fn change_mail(&self, threads: Vec<Uuid>, change: Change) -> Result<(), Error> {
         let change = ChangeThreads { threads, change };
         self.send(Method::POST, "/mail/threads/change", |request| request.json(&change)).await.map(drop)
+    }
+
+    /// Deletes what is in the trash or among the spam permanently.
+    pub async fn erase_mail(&self, erase: &Erase) -> Result<Erased, Error> {
+        self.post("/mail/threads/erase", erase).await
     }
 
     /// Tells whoever sends this to stop.
@@ -224,6 +229,11 @@ impl Session {
 
     pub async fn change_mail_draft(&self, id: Uuid, content: &DraftContent) -> Result<Draft, Error> {
         self.put(&format!("/mail/drafts/{id}"), content).await
+    }
+
+    /// Brings back a draft that somebody deleted a moment ago.
+    pub async fn restore_mail_draft(&self, id: Uuid) -> Result<Draft, Error> {
+        self.post(&format!("/mail/drafts/{id}/restore"), &()).await
     }
 
     pub async fn remove_mail_draft(&self, id: Uuid) -> Result<(), Error> {

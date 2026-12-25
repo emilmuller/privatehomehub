@@ -3,15 +3,16 @@ use std::{collections::HashSet, time::Duration};
 use gpui_kit::component::input::InputContentType;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Context, Div, Entity, Pixels, SharedString, Window, div, px, relative,
+    Animation, AnimationExt, AnyElement, Context, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px,
+    relative,
 };
 use hub_client::{
     Error, Hub,
     protocol::{LinkDetails, LinkPurpose},
 };
 use hub_ui::{
-    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, StyledText,
-    TitleBar, Tone, by_night, has_scene, logo,
+    ActiveStyle, AssistantIcon, Avatar, Button, CodeField, Door, Field, Icon, Kind, Link, Notice, Portrait, Scrolls,
+    StyledText, TitleBar, Tone, by_night, has_scene, logo,
     motion::{ARRIVE, Rise},
     on_photo, progress_ring, pt, sheet, smooth, switch,
 };
@@ -61,7 +62,7 @@ impl Welcome {
             .pb(px(28.))
             .rise((self.page_name(), self.before.len()), 1);
         // The next page may need more room or less.
-        let page = div().id("form").min_h_0().overflow_y_scroll().child(smooth("page").child(page));
+        let page = div().id("form").min_h_0().scrolls().child(smooth("page").child(page));
         // Beside what there is to see in the scene, or below it where there is no room beside it.
         let size = window.viewport_size();
         let has_room = has_scene(cx) && size.width > size.height * 1.05;
@@ -311,7 +312,7 @@ impl Welcome {
             .gap(px(11.))
             .h(px(20.))
             .text_caption(&cx.style())
-            .child(AssistantIcon::new("searching", px(12.)).working(true))
+            .child(progress_ring("searching", px(14.), cx))
             .child("Searching your network…");
         let page = column()
             .child(heading("Connect to your hub", "Choose a hub on your network.", cx))
@@ -717,8 +718,8 @@ pub(super) fn heading(title: impl Into<SharedString>, text: impl Into<SharedStri
         .flex_col()
         .gap(px(6.))
         .pb(px(6.))
-        .child(div().text_title(&style).text_size(pt(34.)).line_height(pt(40.)).child(title.into()))
-        .child(div().text_body(&style).text_size(pt(15.)).text_color(style.colors.text_secondary).child(text.into()))
+        .child(div().heading(&style, pt(34.)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+        .child(div().text_note(&style).child(text.into()))
 }
 
 /// Four bars that fill up as the password gets better.
